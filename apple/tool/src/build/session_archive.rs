@@ -88,7 +88,8 @@ impl SessionArchive {
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
             localized: plan.locale.is_some(),
-            wall_clock: exact_origin_state::time::reads_wall_clock(plan),
+            // A `live` read that waits after a failure asks when the app returns.
+            wall_clock: exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources(),
         };
         (archive != Self::default()).then_some(archive)
     }

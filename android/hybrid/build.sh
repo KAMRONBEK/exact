@@ -140,6 +140,10 @@ nv_stage=""
 trap 'rm -rf "$stage" ${nv_stage:+"$nv_stage"}' EXIT
 mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
 
+if [ -n "$play_input" ] && [ -e "$play_input" ]; then
+    echo "Remove $play_input before you export Play inputs to it" >&2
+    exit 2
+fi
 if [ -n "$play_input" ] && [ "$profile:$use_core:$allow_cleartext:$origin_set" != "release:1:0:0" ]; then
     echo "Play needs a core release without cleartext traffic or a local origin" >&2
     exit 2
@@ -281,7 +285,7 @@ if [ -z "$play_input" ]; then
     if [ -d "$icon_res" ]; then export EXACT_ANDROID_ICON="$icon_res"; fi
 fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
-    KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
+    R8_JAR="$r8_jar" KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$stage/assets/app.plan" "$app_dir" "$nv_stage/src" > "$stage/providers.meta"
 provider_flag() {
     value=$(sed -n "s/^$1=//p" "$stage/providers.meta")
@@ -304,7 +308,7 @@ api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
 [ "$installed" = 1 ] || require_ndk
-for name in ExactModules.json ExactResources.json ExactNotices.txt; do
+for name in ExactModules.json ExactResources.json ExactNotices.txt ExactKeep.json; do
     if [ -f "$nv_stage/src/$name" ]; then
         cp "$nv_stage/src/$name" "$stage/assets/"
     fi
@@ -420,6 +424,7 @@ for option in \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_invokers:--cfg exact_invokers" \
     "$has_select:--cfg exact_select_control" \
+    "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_sizing_titles:--cfg exact_sizing_titles"
 do
     if [ "${option%:*}" = 1 ]; then
@@ -519,7 +524,8 @@ for option in \
     "$has_status_bar:status-bar" \
     "$has_shadows:box-shadows" \
     "$has_hit_slop:hit-slop" \
-    "$has_select:select"; do
+    "$has_select:select" \
+    "$has_toggles:toggles"; do
     if [ "${option%:*}" = 1 ]; then
         cargo_feature_flags="$cargo_feature_flags --features ${option#*:}"
     fi
@@ -778,6 +784,7 @@ for f in "$host_dir"/*.kt; do
         LinkRoleStub.kt) [ "$has_link_role" = 0 ] || f="$host_dir/links/LinkRole.kt" ;;
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         ProgressStub.kt) [ "$has_progress" = 0 ] || f="$host_dir/controls/Progress.kt" ;;
+        TogglesStub.kt) [ "$has_toggles" = 0 ] || f="$host_dir/controls/Toggles.kt" ;;
         MaterialBackdropStub.kt) [ "$material_backdrop" = 0 ] || f="$host_dir/glass/MaterialBackdrop.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
         SelectMenuStub.kt) [ "$has_select" != 1 ] || f="$host_dir/pickers/SelectMenu.kt" ;;
@@ -916,6 +923,11 @@ if [ "$has_video$has_audio" != "00" ]; then
     [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
     if [ "$has_background_playback" = "1" ]; then
         set -- "$@" "$host_dir/media/PlaybackService.kt"
+        if [ "$has_media_artwork" = "1" ]; then
+            set -- "$@" "$host_dir/media/MediaArtwork.kt"
+        else
+            set -- "$@" "$host_dir/media/MediaArtworkStub.kt"
+        fi
     else
         set -- "$@" "$host_dir/media/PlaybackServiceStub.kt"
     fi
@@ -991,127 +1003,7 @@ if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
 fi
 printf '%s\0' "$@" > "$stage/kt-sources.list"
 
-# Only the DEX depends on the minimum API. A class hit restores both host jars
-# together and never restores providers, SDKs, R or DEX.
-host_product() {
-    EXACT_HOST_CACHE="${storage:-$root/target/android}" python3 -I - "$1" "$2" "$stage" "$nv_stage" "$root" "$kotlinc" \
-        "$kotlin_compiler_cp" "$kotlin_stdlib" "$android_jar" "$r8_jar" "$api_level" <<'PYEOF'
-from hashlib import sha256
-from pathlib import Path
-import os, shutil, sys, tempfile
-
-kind, mode, stage, modules, root, runner, compiler_cp, stdlib, android, r8, minimum = sys.argv[1:]
-stage, modules, root = Path(stage), Path(modules), Path(root)
-if any(os.getenv(k) for k in ("JAVACMD", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
-                               "JDK_JAVA_OPTIONS", "JDK_JAVAC_OPTIONS", "KOTLIN_RUNNER", "KOTLIN_COMPILER",
-                               "KOTLIN_TOOL", "KOTLIN_HOME", "KOTLINC", "ZIPOPT")):
-    sys.exit(1)
-java = Path(shutil.which("java") or "").resolve()
-jdk = java.parent.parent
-if os.getenv("JAVA_HOME") and (Path(os.environ["JAVA_HOME"]) / "bin/java").resolve() != java:
-    sys.exit(1)
-
-recipe = root / "android/hybrid"
-inputs = [recipe / "build.sh", recipe / "plan-features.sh", java, jdk / "lib/modules",
-          Path(stdlib), Path(android)]
-inputs.extend(sorted((jdk / "lib/server").glob("libjvm.*")))
-if compiler_cp:
-    inputs.extend(map(Path, compiler_cp.split(os.pathsep)))
-else:
-    kotlin = Path(runner).resolve()
-    libs = kotlin.parent.parent / "lib"
-    if not (libs / "kotlin-compiler.jar").is_file():
-        sys.exit(1)
-    inputs.extend([kotlin, *sorted(libs.glob("*.jar"))])
-if kind == "dex":
-    inputs.extend([Path(r8), recipe / "app/proguard-rules.pro", recipe / "app/proguard-ibex.pro",
-                   recipe / "app/proguard-hrefs.pro", recipe / "app/proguard-delivery.pro"])
-    outputs = [stage / "dex/classes.dex"]
-else:
-    outputs = [stage / "app-classes.jar", modules / "exact-native-api.jar"]
-    if (stage / "java-sources.list").exists():
-        javac = Path(shutil.which("javac") or "").resolve()
-        if javac != jdk / "bin/javac":
-            sys.exit(1)
-        inputs.append(javac)
-for language in ["kt", "java"]:
-    sources = stage / (language + "-sources.list")
-    if language == "kt" or sources.exists():
-        inputs.extend(Path(os.fsdecode(p)) for p in sources.read_bytes().split(b"\0") if p)
-
-key = sha256(kind.encode())
-if kind == "dex":
-    key.update(minimum.encode())
-for path in inputs:
-    key.update(os.fsencode(path) + b"\0")
-    digest = sha256()
-    try:
-        with path.open("rb") as f:
-            for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        sys.exit(1)
-    key.update(digest.digest())
-
-before = stage / (kind + "-key")
-cache = Path(os.environ["EXACT_HOST_CACHE"]) / ("host." + kind)
-try:
-    if mode == "load":
-        before.write_bytes(key.digest())
-        if not cache.is_file() or cache.stat().st_size > 32 * 1024 * 1024:
-            sys.exit(1)
-        record = cache.read_bytes()
-        key.update(record[32:])
-        if record[:32] != key.digest():
-            sys.exit(1)
-        body = record[32:]
-        for output in outputs:
-            length = int.from_bytes(body[:4], "little")
-            if not length or length + 4 > len(body):
-                sys.exit(1)
-            output.write_bytes(body[4:4+length])
-            body = body[4+length:]
-        if body:
-            sys.exit(1)
-    else:
-        if before.read_bytes() != key.digest():
-            sys.exit(1)
-        if kind == "dex" and list(outputs[0].parent.glob("*.dex")) != outputs:
-            sys.exit(1)
-        body = bytearray()
-        for output in outputs:
-            content = output.read_bytes()
-            body.extend(len(content).to_bytes(4, "little"))
-            body.extend(content)
-        key.update(body)
-        with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
-            fresh = Path(tmp) / cache.name
-            fresh.write_bytes(key.digest() + body)
-            fresh.replace(cache)
-except OSError:
-    sys.exit(1)
-PYEOF
-}
-
-# A whole DEX can only stand in for an app with no native providers.
-host_dex() {
-    [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls" = "00" ] && [ -z "$world_game$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
-    host_product dex "$1"
-}
-
-compile_kotlin() {
-    jvm=$1
-    shift
-    # Both launchers must use only the standard library passed on the classpath.
-    set -- -jvm-target 17 -no-stdlib -no-reflect "$@"
-    if [ -n "$kotlin_compiler_jar" ]; then
-        "$jvm" -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler "$@"
-    elif [ -f "$kotlinc" ] && [ ! -x "$kotlinc" ]; then
-        bash "$kotlinc" "$@"
-    else
-        "$kotlinc" "$@"
-    fi
-}
+. "$root/android/hybrid/host-products.sh"
 
 compile_host() {
     if [ -n "$world_game" ]; then
@@ -1161,7 +1053,7 @@ compile_host() {
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
             RustSourcesStubKt.class \
             ExactPageStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
-            ProgressStubKt.class AppSchemeStubKt.class \
+            ProgressStubKt.class TogglesStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
             FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
             InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class \
@@ -1187,15 +1079,6 @@ compile_host() {
         rm -f "$stage/classes/exact/android/ExactNativeViewHostStubKt.class"
     fi
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
-}
-
-# A provider edit invokes two short-lived JVMs. Avoid optimizing the compilers themselves.
-app_java() {
-    if [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls" != "00" ] &&
-        java -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -version >/dev/null 2>&1; then
-        set -- -XX:TieredStopAtLevel=1 -XX:+UseSerialGC "$@"
-    fi
-    java "$@"
 }
 
 if host_dex load; then
@@ -1229,6 +1112,9 @@ else
     has_app_modules_jar=0
     if [ -d "$stage/app-module-classes" ]; then
         (cd "$stage/app-module-classes" && zip -q -r "$stage/app-modules.jar" .)
+        if [ -d "$nv_stage/src/META-INF/services" ]; then
+            (cd "$nv_stage/src" && zip -q "$stage/app-modules.jar" META-INF/services/*)
+        fi
         has_app_modules_jar=1
     fi
     if [ -f "$r8_jar" ]; then
@@ -1242,6 +1128,11 @@ else
         fi
         if [ "$has_delivery" = 1 ]; then
             set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-delivery.pro"
+        fi
+        if [ -f "$nv_stage/src/consumer-marker" ]; then
+            python3 -I "$root/android/hybrid/consumer_rules.py" "$nv_stage/src" \
+                "$stage/app-modules.jar" "$kotlin_stdlib"
+            set -- "$@" --pg-conf "$nv_stage/src/consumer.pro"
         fi
         if [ -f "$nv_stage/src/activities.pro" ]; then
             set -- "$@" --pg-conf "$nv_stage/src/activities.pro"
@@ -1305,8 +1196,12 @@ Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
 PYEOF
 delivery_manifest
 
+has_pictures=$has_images
+if [ "$has_background_playback$has_media_artwork" = "11" ]; then
+    has_pictures=1
+fi
 if [ "$has_images$has_video$has_audio$has_fonts" != "0000" ] && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
-    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" "$has_fonts" "$has_audio" <<'PYEOF'
+    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_pictures" "$has_video" "$has_fonts" "$has_audio" <<'PYEOF'
 import os, shutil, sys
 src_root, dst_root, has_images, has_video, has_fonts, has_audio = sys.argv[1], sys.argv[2], *(arg == "1" for arg in sys.argv[3:7])
 AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"}
@@ -1343,32 +1238,13 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
 PYEOF
 fi
 delivery_assets
-
-# Generate FULL debug metadata on the NDK-equipped builder. Keep the
-# unstripped ELF for the publisher's code and build-ID checks.
-play_debug_metadata() {
-    objcopy="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-objcopy"
-    if [ ! -x "$objcopy" ]; then
-        echo "Install the selected Android NDK with llvm-objcopy to prepare Play debug metadata." >&2
-        exit 2
-    fi
-    mkdir -p "$play_input/debug/arm64-v8a"
-    for lib in "$stage/lib/arm64-v8a/"*.so; do
-        name=$(basename "$lib")
-        "$objcopy" --only-keep-debug "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
-    done
-}
+if [ -d "$nv_stage/src/META-INF/services" ]; then
+    cp -R "$nv_stage/src/META-INF" "$stage/"
+fi
 
 # A Play worker needs the original module inputs. Stop before APK linking and signing.
 if [ -n "$play_input" ]; then
-    host_tool exact-android-tool check-hybrid-entries --play-input "$stage"
-    mkdir "$play_input"
-    cp -R "$stage/assets" "$stage/lib" "$stage/dex" "$stage/unstripped" "$play_input/"
-    play_debug_metadata
-    cp "$stage/AndroidManifest.xml" "$play_input/"
-    if [ -f "$nv_stage/src/resources.zip" ]; then
-        cp "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt" "$play_input/"
-    fi
+    . "$root/android/hybrid/play-input.sh"
     exit 0
 fi
 
@@ -1418,6 +1294,9 @@ fi
     cd "$stage"
     cp dex/classes*.dex .
     zip -q -0 -u unsigned.apk classes*.dex
+    if [ -d META-INF/services ]; then
+        zip -q -0 -u unsigned.apk META-INF/services/*
+    fi
     zip -q -0 -u unsigned.apk lib/arm64-v8a/*.so
 )
 

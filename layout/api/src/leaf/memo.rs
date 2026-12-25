@@ -117,3 +117,72 @@ impl Pages<LeafMemo> {
         entry
     }
 }
+
+/// The `(min_w, max_w)` of a `natural_block_is_final()` leaf. A text no wider than `enough`
+/// unwrapped is not asked for its minimum, and `min_w` is then its unwrapped width.
+#[inline(never)]
+pub fn measure_leaf_over(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    src: &dyn MeasureLeaf,
+    env: EnvRevision,
+    enough: U,
+    leaf_memos: &mut Pages<LeafMemo>,
+) -> Option<(U, U)> {
+    if enough < ZERO {
+        // Every width is over it.
+        let (min, max, _, _) = measure_leaf_cached(tree, node, src, env, [None; 2], leaf_memos)?;
+        return Some((min, max));
+    }
+    let epoch = tree.epoch(node);
+    let known = (leaf_memos.get(&node))
+        .filter(|m| m.epoch == epoch && m.env == env && m.max_w != NO_LEAF_UNIT);
+    if let Some(memo) = known {
+        let widest = U::from_raw(memo.max_w);
+        if widest <= enough {
+            return Some((widest, widest));
+        }
+        if memo.min_w != NO_LEAF_UNIT {
+            return Some((U::from_raw(memo.min_w), widest));
+        }
+    } else if let Some(text) = unwrapped(src).ok()? {
+        if text[0] <= enough {
+            record_unwrapped(tree, node, src, epoch, env, text, leaf_memos);
+            return Some((text[0], text[0]));
+        }
+    }
+    let (min, max, _, _) = measure_leaf_cached(tree, node, src, env, [None; 2], leaf_memos)?;
+    Some((min, max))
+}
+
+/// `unwrapped_text()`, checked.
+#[inline]
+pub(super) fn unwrapped(src: &dyn MeasureLeaf) -> Result<Option<[U; 3]>, LeafFailure> {
+    let text = src.unwrapped_text()?;
+    match text {
+        Some([w, h, b]) if w < ZERO || b < ZERO || b > h => Err(LeafFailure::InvalidReply),
+        _ => Ok(text),
+    }
+}
+
+#[inline]
+pub(super) fn record_unwrapped(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    src: &dyn MeasureLeaf,
+    epoch: Epoch,
+    env: EnvRevision,
+    [w, h, b]: [U; 3],
+    leaf_memos: &mut Pages<LeafMemo>,
+) {
+    let memo = leaf_memos.current(node, epoch, env);
+    (
+        memo.max_w,
+        memo.nat_h,
+        memo.nat_baseline,
+        memo.nat_block_cap,
+    ) = (w.raw(), h.raw(), b.raw(), NO_LEAF_UNIT);
+    if let Some(floor) = invariant_from(src, tree, node, w).filter(|&f| f < w) {
+        memo.invariant_from = floor.raw();
+    }
+}

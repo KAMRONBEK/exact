@@ -15,6 +15,8 @@ mod messages;
 pub(crate) use messages::folds;
 mod native;
 mod part;
+mod required;
+pub(crate) use required::REQUIRES;
 pub(crate) mod shadow;
 mod title;
 mod value;
@@ -927,7 +929,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     };
     let span = *span;
     let mut context = Vec::new();
-    if class.inspect {
+    if class.inspect || attrs.iter().any(|a| a.name == REQUIRES) {
         context.push(attr("grouped-row", Expr::Bool(true, span), span));
     }
     if tag == "button" {

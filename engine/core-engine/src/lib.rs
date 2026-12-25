@@ -86,6 +86,8 @@ pub mod drag;
 pub mod forms;
 #[cfg(not(exact_core_no_std))]
 mod host_commands;
+#[cfg(all(exact_native, exact_android_frames, not(exact_core_no_std)))]
+pub use host_commands::FrameCommand;
 #[cfg(not(exact_core_no_std))]
 pub use host_commands::{
     EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition, ShareRequest,
@@ -797,6 +799,12 @@ where
         let inputs = self
             .host
             .session_inputs(self.view.scene.session(), &self.window);
+        #[cfg(exact_inline_atoms)]
+        let inputs = {
+            let mut inputs = inputs;
+            inputs.markdown_runs = Some(self.view.sites.atoms.runs());
+            inputs
+        };
         let launch_rooted =
             (ROUTES && self.window.rooted).then_some(exact_core_plan::LAUNCH_ROOTED);
         let split_geom = if ROUTES {
@@ -874,7 +882,7 @@ where
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.orientation.open();
         #[cfg(exact_live_reads)]
-        session.hide_feeds(self.window_page().hidden);
+        session.show_feeds(self.window_page().hidden, self.window_page().has_focus);
         self.session = Some(session);
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {

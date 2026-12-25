@@ -110,7 +110,7 @@ private final class MacOuterShadowView: SceneIdentifiedView {
     let entry = entries[id] ?? Carriers()
     if entry.paint?.wire != wire {
       guard let decoded = ShadowWire.decode(wire) else { return retire(id) }
-      entry.specs = decoded.reversed()
+      entry.specs = decoded.reversed().filter { !$0.drop }
       entries[id] = entry
     }
     let frame = view.frame

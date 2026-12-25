@@ -454,6 +454,7 @@ extension SessionView: UITextFieldDelegate {
         font: platformFont(id), adjustsFont: snapshot.font(id) == nil, color: color,
         alignment: alignment)
     }
+    if let field { applyFieldSpacing(field, id) }
     applyTextInputDirection(id, input)
   }
   func fieldFace(_ id: UInt32) {

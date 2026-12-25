@@ -56,8 +56,8 @@ fn render_into(out: &mut String, d: &Diagnostic, depth: usize) {
         Severity::Warning => "warning",
     };
     let (cls, id, msg) = (class_word(d.class), &d.id, &d.message);
-    let title = crate::catalog::find(id).map_or("", |e| e.id.title);
-    let _ = writeln!(out, "{p:w$}{sev}[{id}] {cls}: {title}\n{p:w$}  {msg}");
+    let title = crate::catalog::find(id).map_or("".into(), |e| format!(": {}", e.id.title));
+    let _ = writeln!(out, "{p:w$}{sev}[{id}] {cls}{title}\n{p:w$}  {msg}");
     if let Some(r) = &d.range {
         let (f, l, c, s, e) = (&r.file, r.line, r.column, r.start, r.end);
         let _ = writeln!(out, "{p:w$}  at        {f}:{l}:{c} (bytes {s}..{e})");

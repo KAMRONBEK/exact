@@ -42,6 +42,43 @@ fn uikit_reads_shadow_layers_from_state() {
 }
 
 #[test]
+fn a_text_shadow_from_state_uses_the_current_ink_and_no_spread() {
+    use exact_core_plan::{paint::ShadowColour, parse_scalar_open, BindingKey, Declaration};
+    let plan = contract::compile(
+        r#"component App:
+  state shade = "1px 2px 6px"
+  view:
+    text "7" text-shadow=shade
+"#,
+    )
+    .unwrap();
+    exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
+    let binding = plan
+        .bindings
+        .iter()
+        .find(|b| b.is_style(exact_kernel_style::StyleId::TextShadow))
+        .unwrap();
+    let parse = |s: &str| parse_scalar_open(&plan, &binding, &exact_plan::Value::str(s));
+    let Some(Declaration::Shadows(list)) = parse("1px 2px 6px") else {
+        panic!("expected a text shadow")
+    };
+    let layer = list.layers()[0];
+    assert_eq!(layer.geometry.map(f32::from_bits), [1., 2., 3., 0.]);
+    assert_eq!(layer.colour, ShadowColour::Current);
+    let value = exact_plan::Value::str("1px 2px 6px rgba(31,111,235,0.6)");
+    let fixed = exact_core_link::parse_style(&plan, &binding, &value);
+    assert!(matches!(fixed, Some(Declaration::Shadows(_))));
+    assert_eq!(
+        exact_core_plan::parse_scalar_open_with::<true>(&plan, &binding, &value),
+        fixed
+    );
+    assert_eq!(parse("none"), Some(Declaration::EmptyShadow));
+    for invalid in ["0 0 0 1px red", "inset 0 0 red", "0 0 red, 1px 0 red"] {
+        assert_eq!(parse(invalid), None);
+    }
+}
+
+#[test]
 fn absent_class_paint_clears_the_shadow_and_gradient() {
     use exact_core::layout_seam::Constraints;
     use exact_core_plan::StyleColumn;
@@ -80,6 +117,75 @@ component App
         session.action(exact_plan::ActionsId(0), &[]).unwrap();
     }
     exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
+}
+
+#[test]
+fn alpha_shadows_are_uikit_only_and_keep_each_declaration() {
+    let compile =
+        |body: &str| contract::compile(&format!("component App:\n  view:\n    {body}\n")).unwrap();
+    let emit = |p: &exact_plan::Plan| exact_core_link::emit_uikit(p, false, false, true, false);
+    for body in [
+        r#"text "7" text-shadow="0 1px 3px red""#,
+        r#"column filter="drop-shadow(1px 2px blue)":
+      text "7""#,
+    ] {
+        let plan = compile(body);
+        emit(&plan).unwrap();
+        assert!(!exact_core_link::plan_uses_box_shadow(&plan));
+        assert!(exact_core_link::plan_uses_alpha_shadow(&plan));
+        assert!(!exact_core_link::plan_uses_foreground_blur(&plan));
+        assert!(exact_core_link::emit_appkit(&plan, false, false, true, false).is_err());
+        assert!(exact_core_link::emit_android(&plan).is_err());
+    }
+    for shadow in [
+        r#"text-shadow="0 1px red""#,
+        r#"filter="drop-shadow(0 1px red)""#,
+    ] {
+        let caption = format!(
+            r#"text:
+      text "7" {shadow}"#
+        );
+        assert!(emit(&compile(&caption)).is_err(), "{caption}");
+    }
+    let filter = |chain: &str| compile(&format!(r#"text "7" filter="{chain}""#));
+    assert!(emit(&filter("drop-shadow(0 2px red) drop-shadow(1px 0 blue)")).is_err());
+    assert!(emit(&filter("blur(1px) drop-shadow(0 2px red)")).is_err());
+    assert!(emit(&compile(r#"column text-shadow="0 1px red""#)).is_err());
+}
+
+#[test]
+fn shadow_choices_preserve_the_box_when_the_filter_clears() {
+    use exact_core::layout_seam::Constraints;
+    use exact_core_plan::StyleColumn;
+    let plan = contract::compile(
+        r#"component App:
+  state active = true
+  action flip:
+    active = !active
+  view:
+    text "7" box-shadow="0 3px red" filter=(active ? "drop-shadow(2px 0 green)" : "none")
+"#,
+    )
+    .unwrap();
+    exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
+    let mut links = exact_core_link::dynamic(StyleColumn::Ios);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    let mut session = exact_core_plan::boot_selected(
+        &plan,
+        1,
+        Constraints::new(320 * 64, 640 * 64),
+        "/",
+        0.,
+        links,
+    )
+    .unwrap();
+    for active in [true, false, true] {
+        let row = session.reader().node_at(0).unwrap();
+        let paint = session.style_reader().paint(0, &row, [40., 20.]).unwrap();
+        assert_eq!(paint.shadows.len(), 1);
+        assert_eq!(paint.drop_shadows.len(), usize::from(active));
+        session.action(exact_plan::ActionsId(0), &[]).unwrap();
+    }
 }
 
 #[test]

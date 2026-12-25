@@ -317,6 +317,32 @@ pub struct OperationDecl {
     pub doc: String,
 }
 
+impl OperationDecl {
+    /// An operation that a resource can repeat, and that asks for nothing.
+    pub fn reading(name: &str, slice: &str, args: Vec<FieldDecl>, result: TypeRef) -> Self {
+        Self {
+            name: name.into(),
+            slice: slice.into(),
+            args,
+            result,
+            affinity: ExecutionAffinity::Pool,
+            read_only: true,
+            contention: ContentionPolicy::Busy,
+            sync_from_owner: false,
+            requires_foreground: false,
+            requires_user_activation: false,
+            retain_lease_across_callbacks: false,
+            durable: None,
+            errors: vec![],
+            resources: vec![],
+            coordinators: vec![],
+            callbacks: vec![],
+            grants: vec![],
+            doc: String::new(),
+        }
+    }
+}
+
 const fn default_contention() -> ContentionPolicy {
     ContentionPolicy::Queue
 }
@@ -343,6 +369,17 @@ pub struct StreamDecl {
     pub grants: Vec<GrantSpec>,
     #[serde(default)]
     pub doc: String,
+}
+
+impl StreamDecl {
+    /// The stream as a call. It answers with the last value when the stream ends.
+    pub fn call(&self) -> OperationDecl {
+        let (args, item) = (self.args.clone(), self.item.clone());
+        OperationDecl {
+            grants: self.grants.clone(),
+            ..OperationDecl::reading(&self.name, &self.slice, args, item)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

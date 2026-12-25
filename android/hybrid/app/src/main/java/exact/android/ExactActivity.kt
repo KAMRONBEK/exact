@@ -472,8 +472,8 @@ open class ExactActivity : AudioActivity() {
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }
         }
-        if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, src ->
-            dispatchGestureCommitOnOwner(canvasView, rev, id, gen, 21, src)
+        if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, kind, value ->
+            dispatchGestureCommitOnOwner(canvasView, rev, id, gen, kind, value)
         }
         if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {

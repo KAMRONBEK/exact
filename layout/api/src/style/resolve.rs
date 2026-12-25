@@ -55,12 +55,44 @@ impl BoxStyle {
         self.automatic_content_minimum(axis) && !self.max_size[axis].is_intrinsic_keyword()
     }
 
+    /// Whether the width is `max-content` or `fit-content`, in a box that the cold flex path
+    /// sizes in a flex container as one with an automatic width that nothing stretches.
+    pub fn fits_content(&self) -> bool {
+        matches!(
+            self.size[0],
+            LengthValue::Keyword(SizeKeyword::MaxContent | SizeKeyword::FitContent)
+        ) && self.display == Display::Flex
+            && self.aspect_ratio.is_none()
+    }
+
+    /// Whether the box gives the same width to the boxes around it whatever it holds: its
+    /// automatic minimum is at most its width (CSS Flexbox 1 §4.5).
+    pub(crate) fn hides_content_width(&self) -> bool {
+        self.size[0].is_nonneg_finite_px()
+            && matches!(self.display, Display::Block | Display::Flex)
+            && self.flex_basis == LengthValue::Auto
+            && !self.has_intrinsic_bounds(0)
+            && self.aspect_ratio.is_none()
+            && self.writing == Writing::default()
+    }
+
     pub fn uses_intrinsic_keyword(&self, axis: usize) -> bool {
         self.size[axis].is_intrinsic_keyword() || self.has_intrinsic_bounds(axis)
     }
 
     pub fn has_intrinsic_bounds(&self, axis: usize) -> bool {
         self.min_size[axis].is_intrinsic_keyword() || self.max_size[axis].is_intrinsic_keyword()
+    }
+
+    /// Whether the max-content contribution of the box follows from the max-content width of
+    /// its content alone. A sizing keyword, a ratio, a table or a replaced box can read the
+    /// minimum too.
+    pub fn reads_max_content_alone(&self) -> bool {
+        !self.uses_intrinsic_keyword(0)
+            && self.aspect_ratio.is_none()
+            && self.display != Display::Table
+            && self.part.is_none()
+            && !self.leaf_sizing.is_replaced()
     }
 
     pub fn has_content_block_limits(&self) -> bool {
@@ -106,12 +138,17 @@ impl BoxStyle {
 
     /// Whether the cold flex path can lay out a container of this style, whatever it holds.
     pub fn is_simple_flex(&self) -> bool {
+        !self.size[0].is_intrinsic_keyword() && self.is_simple_flex_of_width()
+    }
+
+    /// `is_simple_flex` for a container whose width its parent has set.
+    pub fn is_simple_flex_of_width(&self) -> bool {
         self.display == Display::Flex
             && self.writing == Writing::default()
             && matches!(self.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
             && self.has_no_gutter()
             && self.block.is_none()
-            && !self.uses_intrinsic_keyword(0)
+            && !self.has_intrinsic_bounds(0)
             && !self.needs_general_sizing()
     }
 
@@ -122,7 +159,10 @@ impl BoxStyle {
             && self.float == FloatSide::None
             && self.writing == Writing::default()
             && self.block.is_none()
-            && !self.has_item_keywords()
+            && self.flex_item_keywords == FlexItemKeywords::default()
+            && !self.has_intrinsic_bounds(0)
+            && (!self.size[0].is_intrinsic_keyword() || self.fits_content())
+            && !self.size[1].is_intrinsic_keyword()
             && !self.needs_general_sizing()
     }
 

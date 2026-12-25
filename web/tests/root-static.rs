@@ -11,8 +11,14 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
+/// Whether a page has no script but the listener for Back after a reload.
 fn zero_script(html: &str) -> bool {
-    !html.contains("<script")
+    let listener = concat!(
+        "<script>",
+        include_str!("../src/back-reload.js"),
+        "</script>"
+    );
+    !html.replace(listener, "").contains("<script")
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

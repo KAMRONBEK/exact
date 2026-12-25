@@ -8,7 +8,7 @@ use super::*;
 const MAX_JSON_DEPTH: usize = 128;
 
 impl Parser<'_> {
-    fn fetch_filter(&mut self, word: &str) -> R<(String, Option<String>)> {
+    pub(super) fn fetch_filter(&mut self, word: &str) -> R<(String, Option<String>)> {
         let prefix = self.launch_str(word, "the URL prefix a fetch starts with")?;
         let method = if self.at_ident("method") {
             self.next();

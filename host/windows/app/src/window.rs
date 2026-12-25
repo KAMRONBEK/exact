@@ -1,7 +1,7 @@
 //! The Windows side of a packaged app.
 use crate::{check_linked, request, Asked, Request, Standard, PACKAGE};
 use exact_plan::Plan;
-use exact_windows::{alert, Shell, Sources, Window};
+use exact_windows::{alert, Shell, Sources, Window, WindowKind};
 use exact_windows_api::{App, Runner};
 use std::{
     io::{Read, Write},
@@ -66,8 +66,13 @@ fn open<C: Sources>(plan: Plan, app: App, calls: C, dev: bool) -> Result<(), Str
     let shell = Shell {
         place,
         title: app.name,
-        size: (app.window.width, app.window.height),
-        minimum: (app.window.min_width, app.window.min_height),
+        kind: match app.window.kind {
+            exact_windows_api::WindowKind::Overlay => WindowKind::Overlay,
+            exact_windows_api::WindowKind::Framed => WindowKind::Framed {
+                size: (app.window.width, app.window.height),
+                minimum: (app.window.min_width, app.window.min_height),
+            },
+        },
         #[cfg(feature = "standard")]
         keep: app.window.keep_running,
         opened: dev.then(|| Box::new(report) as _),

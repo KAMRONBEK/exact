@@ -308,6 +308,48 @@ fn soft_hyphen_is_a_shaped_source_cluster() {
     assert_eq!(p.layout(&mut s, None)[0].glyphs.len(), 4);
 }
 #[test]
+fn first_line_indent_measures_from_inline_start() {
+    for (direction, word) in [
+        (Direction::Ltr, "hello"),
+        (Direction::Rtl, "שלום"),
+        (Direction::Rtl, "سلام"),
+    ] {
+        let offsets = |text: &str, white_space| {
+            let mut shaper = DeterministicShaper { em: 1. };
+            let p = Prepared::new(
+                &Items::plain(text),
+                &[TextStyle {
+                    white_space,
+                    ..Default::default()
+                }],
+                Settings {
+                    direction,
+                    width: px(200.),
+                    indent: px(24.),
+                    ..Default::default()
+                },
+                &mut shaper,
+            )
+            .unwrap();
+            let lines = p.layout(&mut shaper, None);
+            lines
+                .iter()
+                .map(|line| match direction {
+                    Direction::Rtl => px(200.) - line.origin - line.used,
+                    _ => line.origin,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(offsets(word, WhiteSpace::Normal), [px(24.)], "{word}");
+        assert_eq!(
+            offsets(&format!("{word}\n{word}"), WhiteSpace::Pre),
+            [px(24.), px(0.)],
+            "{word}"
+        );
+    }
+}
+
+#[test]
 fn tabs_indent_and_bands() {
     let style = TextStyle {
         white_space: WhiteSpace::Pre,

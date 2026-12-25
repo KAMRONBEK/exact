@@ -234,16 +234,18 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Crossorigin => Attribute("crossorigin", Printer::String, media),
         P::Controlslist => Attribute("controlslist", Printer::String, media),
         P::Volume | P::PlaybackRate | P::CurrentTime | P::Paused | P::PreservesPitch
-        | P::PlaybackVisibilityThreshold => {
+        | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy => {
             Elsewhere("the media controller synchronizes live playback properties")
         }
         P::AllowsPictureInPicturePlayback | P::CanStartPictureInPictureAutomaticallyFromInline
         | P::EntersFullScreenWhenPlaybackBegins | P::ExitsFullScreenWhenPlaybackEnds
         | P::ShowsTimecodes | P::AllowsVideoFrameAnalysis | P::RequiresLinearPlayback
         | P::PreferredPeakBitRate | P::PreferredForwardBufferDuration
-        | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback
-        | P::AudiovisualBackgroundPlaybackPolicy => {
+        | P::AutomaticallyWaitsToMinimizeStalling | P::PreventsDisplaySleepDuringVideoPlayback => {
             Behaviour("platform video player hints have no HTML attribute equivalent on the web")
+        }
+        P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork => {
+            Elsewhere("the media controller passes them to the system's controls")
         }
         P::Virtualized => List("data-exact-list", Printer::Boolean),
         P::EstimatedItemHeight => List("data-exact-estimate", Printer::Number),
@@ -286,6 +288,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             Inert("the browser owns native scroll and indicator adjustment"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
+        P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
@@ -294,9 +297,9 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::EstimatedItemWidth | P::InitialItemCount |
         P::NavigationSplit | P::ScrollStart | P::Action |
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
-        P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
+        P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
-        P::ListRows | P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
+        P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
@@ -326,6 +329,7 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
         || (binding.kind == exact_plan::BindingKind::Prop
             && (binding.id == PropId::FocusGuide as u16
                 || binding.id == PropId::GlassGroup as u16
+                || binding.id == PropId::ListRows as u16
                 || binding.id == PropId::ToolbarPlacement as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
                 || binding.id == PropId::ScrollRestoration as u16
@@ -717,6 +721,29 @@ pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A visible password still belongs to the login form.
+pub(crate) fn password_type(plan: &Plan, site: usize) -> Result<bool, String> {
+    let Some(binding) = binding(plan, site, PropId::Type) else {
+        return Ok(false);
+    };
+    if let Some(value) = literal(plan, site, PropId::Type) {
+        return Ok(value.eq_ignore_ascii_case("password"));
+    }
+    let probe = plan.unselected();
+    let mut scope = Scope::at_arm(&probe, plan.node(exact_plan::NodesId(site as u32)).arm);
+    scope.finite_items = true;
+    let mut password = false;
+    crate::expr::finite(&probe, binding.expr, &scope, &mut |value| {
+        match value.as_str() {
+            Some("password") => password = true,
+            Some("text") => {}
+            _ => return Err("a changing input type needs text or password in every arm".into()),
+        }
+        Ok(String::new())
+    })?;
+    Ok(password)
+}
+
 /// Maps internal `link window=` target sentinels lowered onto `PropId::Target`
 /// (`LLP 1212.002` D3) to their public `data-route-window` attribute value.
 pub(crate) fn exact_link_window(target: &str) -> Option<&'static str> {
@@ -807,17 +834,6 @@ pub(crate) fn expression_scoped(
                 }
             };
         }
-    }
-    if id == PropId::Type
-        && plan.router.is_some()
-        && plan.node(exact_plan::NodesId(site as u32)).node_type == NodeType::TextInput as u8
-        && literal(plan, site, id).is_none()
-    {
-        let typ = binding(plan, site, id).ok_or("a changing input type needs a binding")?;
-        crate::expr::finite(plan, typ.expr, scope, &mut |value| match value.as_str() {
-            Some("text" | "password") => Ok(String::new()),
-            _ => Err("a changing input type needs text or password in every arm".into()),
-        })?;
     }
     if id == PropId::ImageSource && artwork::dynamic(plan, code) {
         plan.facts.live_rows.borrow_mut().symbols = true;
@@ -1036,59 +1052,6 @@ fn alert_targets(
     }
     Ok(out)
 }
-pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usize, String)> {
-    let root = plan.nodes.iter().position(|node| node.parent.is_none());
-    let mut content = String::new();
-    for (prop, name, choices) in [
-        (
-            PropId::ViewportFit,
-            "viewport-fit",
-            ["auto", "contain", "cover"],
-        ),
-        (
-            PropId::InteractiveWidget,
-            "interactive-widget",
-            ["resizes-content", "resizes-visual", "overlays-content"],
-        ),
-    ] {
-        if fragment && prop == PropId::ViewportFit {
-            continue;
-        }
-        let mut selected = None;
-        for (site, node) in plan.nodes.iter().enumerate() {
-            for binding in crate::plan::bindings(plan, &node).filter(|binding| {
-                binding.kind == exact_plan::BindingKind::Prop && binding.id == prop as u16
-            }) {
-                if prop == PropId::InteractiveWidget && (fragment || root != Some(site)) {
-                    return Err((
-                        site,
-                        format!("{name} belongs on the first root of a standalone document"),
-                    ));
-                }
-                let value: String = lower(plan, binding.expr, &Scope::default())
-                    .ok()
-                    .and_then(|value| serde_json::from_str(&value).ok())
-                    .ok_or_else(|| (site, format!("{name} needs constant document metadata")))?;
-                if !choices.contains(&value.as_str())
-                    || selected.as_ref().is_some_and(|old| old != &value)
-                {
-                    return Err((
-                        site,
-                        format!(
-                            "{name} conflicts or has an invalid value {value:?}; choose one of {}",
-                            choices.join(", ")
-                        ),
-                    ));
-                }
-                selected = Some(value);
-            }
-        }
-        if let Some(value) = selected {
-            content.push_str(&format!(",{name}={value}"));
-        }
-    }
-    Ok(content)
-}
 
 pub(crate) fn attribute_at(
     plan: &Plan,
@@ -1253,7 +1216,10 @@ fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str) -> Strin
 
 #[path = "symbol.rs"]
 pub(crate) mod artwork;
+#[path = "viewport_meta.rs"]
+mod viewport;
 pub(crate) use artwork::symbol;
+pub(crate) use viewport::{settle_fits, viewport_meta};
 
 pub(crate) const RASTER_TINT: &str = "style tint_color on browser images needs a template image mask; use a symbol or inline SVG with currentColor";
 

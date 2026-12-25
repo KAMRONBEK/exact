@@ -373,15 +373,7 @@ impl PaintJob {
             let used = end - self.origin;
             let spare = self.available - used;
             let spare = if spare < -FIT_ALLOWANCE { 0. } else { spare };
-            let aligned = self.origin
-                + match style.text_align {
-                    TextAlign::Center => spare / 2.,
-                    TextAlign::Right => spare,
-                    TextAlign::End if base == 0 => spare,
-                    TextAlign::Start | TextAlign::Justify if base == 1 => spare,
-                    _ => 0.,
-                };
-            (aligned, Some(used))
+            (self.aligned_origin(p, base, spare), Some(used))
         };
         let mut glyphs = Vec::with_capacity(total_glyphs);
         let mut pen = aligned;

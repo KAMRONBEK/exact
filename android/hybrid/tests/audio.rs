@@ -194,7 +194,10 @@ fn a_sound_sends_its_title_after_its_source() {
     .unwrap();
     let frame = session.take_and_acknowledge_delta().unwrap();
     let list = wire::Mirror::default().apply(&frame).audio.unwrap();
-    assert_eq!(list[0].src, "assets/song.mp3\0Chapter one\0Reader\0Stories");
+    assert_eq!(
+        list[0].src,
+        "assets/song.mp3\0Chapter one\0Reader\0Stories\0"
+    );
     assert_eq!(list[0].flags & exact_android::audio::AUDIO_COVERED, 0);
 }
 

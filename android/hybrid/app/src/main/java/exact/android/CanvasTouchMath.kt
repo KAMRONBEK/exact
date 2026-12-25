@@ -551,6 +551,10 @@ internal interface VideoTouch {
     fun tap()
 }
 
+/** A date, a `select`, a checkbox and a switch have an action of their own, which needs no record of the press. */
+internal fun SceneState.recordsPress(id: Int) = !(DATE_PICKERS && isPicker(id)) &&
+    !(SELECT_MENUS && isSelect(id)) && !(TOGGLES && nodes[id]?.isToggle == true)
+
 internal fun shouldFirePressOnUp(
     dragging: Boolean,
     downTargetId: Int,

@@ -375,7 +375,7 @@ impl Cell {
         if self.ch_and_tag & LETTER_SPACING != 0 {
             *advance += style.letter_spacing.to_f64();
         }
-        if self.ch() == ' ' {
+        if matches!(self.ch(), ' ' | '\u{a0}') {
             *advance += style.word_spacing.to_f64();
         }
     }

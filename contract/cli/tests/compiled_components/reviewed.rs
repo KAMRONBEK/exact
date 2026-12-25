@@ -11,6 +11,10 @@ pub const PROGRAMS: &[(&str, &str)] = &[
     ("injected-action-through-wrappers", injects::CHOICES),
     ("uses-omit-a-callback", super::OPTIONAL),
     (
+        "merged-button-names-its-children",
+        super::repeated_children::MERGED,
+    ),
+    (
         "uses-set-aria-state-from-a-bool-prop",
         r#"component App:
   state open = false

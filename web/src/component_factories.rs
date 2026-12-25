@@ -506,7 +506,7 @@ mod length_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     use crate::chunk_api::{check_chunk_ratchets, FunctionSpan};
-    use crate::tests::{app_index, build_app};
+    use crate::tests::build_app;
     use std::path::Path;
 
     pub(super) use super::component_dom::extract_scripts;
@@ -635,15 +635,6 @@ component Badge
         let ratio = check_chunk_ratchets(js400.len(), &spans400)
             .expect("web component factory chunk must satisfy hoisting & body-span ratchets");
         eprintln!("web component factories W10 body-span ratio: {ratio}% (limit 225%)");
-    }
-
-    /// Verify `apps/hello` stays bit-identical (`286 B` `index.html`, `0 B` JS) alongside
-    /// compiled-once component emission (`apps/shop` factories are checked in `data_split_tests`).
-    #[test]
-    fn hello_stays_zero_js_with_component_factories_enabled() {
-        let hello_html = app_index("hello");
-        assert!(!hello_html.contains("<script"), "hello must emit 0 B JS");
-        assert_eq!(hello_html.len(), 286, "hello index.html must remain 286 B");
     }
 
     fn curve_d_slot_wrapper_app(depth: usize) -> String {

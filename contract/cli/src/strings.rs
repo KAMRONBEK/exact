@@ -7,7 +7,8 @@
 use super::{CompileError, Manifest};
 use contract_syntax::Span;
 use contract_types::strings::Strings;
-use std::collections::BTreeMap;
+use exact_plan::i18n::{compile_message, Message};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -153,7 +154,7 @@ fn load_tables(
         match read_table(path, policy.as_deref_mut(), app_root) {
             Ok(table) => {
                 for (key, text) in &table {
-                    if let Err(message) = exact_plan::strings::validate_message(text) {
+                    if let Err(message) = compile_message(text) {
                         errors.push(refusal(
                             "strings-message",
                             path,
@@ -178,6 +179,15 @@ fn load_tables(
         return Err(errors);
     };
     let base = base.clone();
+    // The first table that chooses a key's text by a value says which value that is.
+    let selector = |text: &str| match compile_message(text) {
+        Ok(Message::Match { selector, .. }) => Some(selector.to_owned()),
+        _ => None,
+    };
+    let mut chosen: BTreeMap<&str, (&str, String)> = BTreeMap::new();
+    for (key, text) in base_table {
+        chosen.extend(selector(text).map(|name| (key.as_str(), (base.as_str(), name))));
+    }
     // A translation may lag the base, never lead it: a key or placeholder
     // the base lacks is a typo or a leftover no `t` could ever show.
     for (locale, table) in tables.iter().filter(|(l, _)| **l != base) {
@@ -191,12 +201,43 @@ fn load_tables(
                 ));
                 continue;
             };
-            let known: Vec<&str> = exact_plan::strings::placeholders(base_text).collect();
-            for name in exact_plan::strings::placeholders(text).filter(|n| !known.contains(n)) {
+            let (Ok(known), Ok(names)) = (compile_message(base_text), compile_message(text)) else {
+                continue;
+            };
+            if let Some(name) = selector(text) {
+                let (first, by) = chosen.entry(key).or_insert((locale, name.clone()));
+                if *by != name {
+                    errors.push(refusal(
+                        "strings-placeholder",
+                        &path,
+                        format!(
+                            "\"{key}\" chooses its text by `${name}`, and {first}.json by `${by}`"
+                        ),
+                    ));
+                }
+            }
+            let known = known.placeholders();
+            for name in BTreeSet::from_iter(names.placeholders())
+                .into_iter()
+                .filter(|n| !known.contains(n))
+            {
                 errors.push(refusal(
                     "strings-placeholder",
                     &path,
                     format!("\"{key}\" has `{{{name}}}`, which its {base}.json text does not"),
+                ));
+            }
+        }
+    }
+    // An arm of `key` is stored under `key`, U+001F and the arm's name.
+    for (locale, table) in &tables {
+        for key in table.keys() {
+            let stem = key.split_once('\u{1f}').map(|(stem, _)| stem);
+            if stem.is_some_and(|stem| chosen.contains_key(stem)) {
+                errors.push(refusal(
+                    "strings-table",
+                    &dir.join(format!("{locale}.json")),
+                    format!("rename {key:?}: it cannot begin with a message that has arms, and then U+001F"),
                 ));
             }
         }

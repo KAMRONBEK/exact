@@ -100,8 +100,7 @@ impl BoxStyle {
                         seen_len += 1;
                         false
                     } else {
-                        let mut map: alloc::collections::BTreeMap<_, _> =
-                            seen[..seen_len].iter().copied().collect();
+                        let mut map = crate::small_map(seen[..seen_len].iter().copied());
                         map.insert(b.name, computed);
                         overflow = Some(map);
                         false

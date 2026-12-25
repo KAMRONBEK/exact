@@ -181,6 +181,7 @@ locale last (LLP 1054.000.003 D6): `""` is `en-US`, another a table's data.
 A style the compiler would have refused is refused as unsupported. -/
 def formatting (tables : Format.Tables) (f : String) (args : List Value) : Result Value :=
   match f, args with
+  | "formatShortcut", [.str chord, .str host] => .ok (.str (Format.shortcut chord host))
   | "formatTime", [.num e, .num o, .str "short", .str ""] => .ok (.str (Format.formatTime e o))
   | "formatTime", [.num e, .num o, .str "2-digit", .str ""] => .ok (.str (Format.formatTime e o true))
   | "formatDate", [.num e, .num o, .str "month-day", .str ""] => .ok (.str (Format.formatMonthDay e o))
@@ -341,7 +342,8 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
         | _ => .error (.type "join of an item that is not a string, number or bool")
       .ok (.str (sep.intercalate parts))
   -- LLP 1088 D2: over UTF-16 code units, well formed. `toLowerCase` and
-  -- `toUpperCase` are left out (their case tables are Unicode's).
+  -- `toUpperCase` are left out (their case tables are Unicode's), as is
+  -- `firstGraphemes` (its boundary properties are).
   | "slice", [v, .num a, .num b] => sliceOf v a b
   | "replaceAll", [.str s, .str find, .str w] => .ok (.str (Str.replaceAll s find w))
   -- LLP 1088 §9.1: JavaScript's `Array.prototype.concat`.
@@ -352,6 +354,7 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
   -- Formatting and localized text (`Contract.Format`).
   | "formatTime", vs => formatting env.prog.strings "formatTime" vs
   | "formatDate", vs => formatting env.prog.strings "formatDate" vs
+  | "formatShortcut", vs => formatting env.prog.strings "formatShortcut" vs
   | "formatDay", vs => formatting env.prog.strings "formatDay" vs
   | "formatNumber", vs => formatting env.prog.strings "formatNumber" vs
   | "t", vs => text env.prog.strings vs

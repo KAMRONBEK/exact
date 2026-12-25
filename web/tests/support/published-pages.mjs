@@ -44,16 +44,19 @@ export function publishedPages() {
   }
 
   // Publishes `source` in both modes and runs `check` on the page at `path`. A page may not report
-  // an error. A null path lets the check mount the published HTML itself.
-  function published(title, name, source, path, check, flags = []) {
+  // an error. A null path lets the check mount the published HTML itself. `files` stand beside it.
+  function published(title, name, source, path, check, flags = [], files = {}) {
     test(title, async () => {
+      mkdirSync(join(dir, name), {recursive: true});
+      for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, name, file), text);
       for (const dev of [false, true]) {
         const {site} = publish(name, source, ...(dev ? ['--dev'] : []), ...flags);
         const routes = Bun.file(join(site, 'routes.json'));
         const table = await routes.exists() ? await routes.json() : [{pattern: '/', document: 'index.html'}];
         const server = path && Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
-          const {pathname} = new URL(request.url);
-          const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : documentFor(table, pathname).document));
+          const {pathname, search} = new URL(request.url);
+          const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname
+            : documentFor(table, pathname + search).document));
           if (scripts && file.type.startsWith('text/html')) return new Response(late(await file.text(), scripts), {
             headers: {'content-type': file.type}});
           return await file.exists() ? new Response(file) : new Response(null, {status: 404});

@@ -41,11 +41,14 @@ pub(crate) fn session_unavailable(request: &Request) -> exact_op::Outcome {
 
 /// The command line of a request, and the index of its target in it: the
 /// last word equal to it, since the target follows the verb and the host.
+/// Without a target, the index is the verb's.
 pub(crate) fn target_at(request: &Request) -> (CommandLine, usize) {
     let line = CommandLine::new(&request.argv[1..]);
-    let target = request.target.as_deref().unwrap_or_default();
-    let at = (2..line.argv.len())
-        .rfind(|&i| line.argv[i] == target)
-        .unwrap_or(line.argv.len() - 1);
+    let last = line.argv.len() - 1;
+    let at = match request.target.as_deref() {
+        Some(target) => (2..=last).rfind(|&i| line.argv[i] == target),
+        None => (1..last).find(|&i| !line.argv[i].starts_with('-')),
+    }
+    .unwrap_or(last);
     (line, at)
 }

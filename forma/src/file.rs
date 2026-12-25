@@ -36,6 +36,18 @@ pub enum FileError<E> {
     Host(E),
 }
 
+/// Check an edit of the token or dial `name` in the design text `before`.
+pub fn set_token_text(
+    before: &str,
+    name: &str,
+    value: &str,
+    vocab: &Vocab,
+    params: &crate::params::Params,
+) -> Result<Edited, Vec<Diagnostic>> {
+    let op = EditNames::parse(before, vocab)?.resolve(name)?.set(value)?;
+    crate::apply_all_with(before, &[op], vocab, params)
+}
+
 /// Read and check a token edit, then hand the preimage and checked edit to the
 /// host's transaction. The command keeps its multi-file journal in that callback.
 pub fn set_token_file_with<E>(
@@ -48,12 +60,7 @@ pub fn set_token_file_with<E>(
 ) -> Result<FileEdit, FileError<E>> {
     let before = std::fs::read_to_string(path)
         .map_err(|e| FileError::File(format!("{}: {e}; read a design file", path.display())))?;
-    let names = EditNames::parse(&before, vocab).map_err(FileError::Design)?;
-    let op = names
-        .resolve(name)
-        .and_then(|target| target.set(value))
-        .map_err(FileError::Design)?;
-    let edited = crate::apply_all_with(&before, &[op], vocab, params).map_err(FileError::Design)?;
+    let edited = set_token_text(&before, name, value, vocab, params).map_err(FileError::Design)?;
     let diff = if edited.text == before {
         String::new()
     } else {

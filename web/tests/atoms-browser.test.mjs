@@ -76,7 +76,7 @@ for(const markdown of [false,true])test('atom faces preserve the source selectio
     for(const host of ['ios','android','macos','linux']){
       const checked=Bun.spawnSync([cli,'check',host,'--json'],{cwd:app});
       expect(checked.exitCode).toBe(1);
-      expect(checked.stdout.toString()).toContain('Remove `atoms`');
+      expect(checked.stdout.toString()).toMatch(/remove `atoms`/i);
     }
     if(!markdown){
       const path=join(app,'app.contract'),code=readFileSync(path,'utf8');

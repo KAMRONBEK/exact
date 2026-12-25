@@ -285,7 +285,9 @@ impl Pass<'_> {
         let (first, count) = batch.range.unwrap_or((0, elements));
         let end = first.checked_add(count);
         let inside = end.is_some_and(|end| end <= elements);
-        let (lowest, highest) = match inside && count > 0 {
+        // Registration and index writes refuse an index past the vertices, so a
+        // range without a base vertex needs none of its indices read.
+        let (lowest, highest) = match inside && count > 0 && batch.base_vertex != 0 {
             true => geometry.reach(first, count),
             false => (0, 0),
         };

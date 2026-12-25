@@ -51,7 +51,9 @@ function readNetwork(nav) {
   };
 }
 
-const UNSETTLED = Object.freeze({ connection: "unknown", isInternetReachable: null, saveData: false });
+const UNSETTLED = Object.freeze({ connection: "unknown", isInternetReachable: null, saveData: false, revision: 0 });
+
+const reads = ({ connection, isInternetReachable, saveData }) => `${connection} ${isInternetReachable} ${saveData}`;
 
 /**
  * Creates a session-scoped `@exact/device` web host instance.
@@ -68,12 +70,22 @@ export function createDeviceSession(env = globalThis) {
 
   let destroyed = false;
   let hintRequest, releaseHint;
-  let currentNetwork = readNetwork(nav);
+  let currentNetwork = null;
+  observe(readNetwork(nav));
   let pendingSnapshot = null;
   let flushTimer = null;
   const subscribers = new Set();
+  // Iterators of `networkChanges`: each is called for a change and at the end.
+  const readers = new Set();
   // Reads waiting for the first signal: each `{ resolve, timer }`.
   const waiting = new Set();
+
+  /** Whether `snapshot` is a change. The browser also signals new speed estimates. */
+  function observe(snapshot) {
+    if (!snapshot || (currentNetwork && reads(snapshot) === reads(currentNetwork))) return false;
+    currentNetwork = { ...snapshot, revision: (currentNetwork?.revision ?? 0) + 1 };
+    return true;
+  }
 
   function settledNetwork() {
     if (currentNetwork) return { ...currentNetwork };
@@ -103,10 +115,10 @@ export function createDeviceSession(env = globalThis) {
   }
 
   function scheduleUpdate(snapshot) {
-    if (destroyed || !snapshot) return;
-    currentNetwork = { ...snapshot };
+    if (destroyed || !observe(snapshot)) return;
     pendingSnapshot = currentNetwork;
     answerWaiting();
+    for (const wake of readers) wake();
     if (flushTimer !== null) return;
     if (hasTimers) {
       flushTimer = timerHost.setTimeout(flushPending, COALESCE_WINDOW_MS);
@@ -171,9 +183,31 @@ export function createDeviceSession(env = globalThis) {
       return () => subscribers.delete(handler);
     },
 
+    /** The settled network, then the latest change since the last `next()`. */
+    async *networkChanges({ signal }) {
+      let wake;
+      const changed = () => wake?.();
+      readers.add(changed);
+      signal.addEventListener("abort", changed, { once: true });
+      try {
+        let value = await this.getNetwork();
+        while (!destroyed && !signal.aborted) {
+          yield { ...value };
+          while (!destroyed && !signal.aborted && (currentNetwork ?? value).revision === value.revision) {
+            await new Promise((resolve) => { wake = resolve; });
+          }
+          value = currentNetwork;
+        }
+      } finally {
+        readers.delete(changed);
+        signal.removeEventListener("abort", changed);
+      }
+    },
+
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      for (const wake of readers) wake();
       releaseHint?.();
       pendingSnapshot = null;
       if (flushTimer !== null) timerHost.clearTimeout(flushTimer);

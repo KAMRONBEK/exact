@@ -39,6 +39,7 @@ const QUERIES: &[&str] = &[
     "--has-list-placement",
     "--has-list-reveals",
     "--has-markdown",
+    "--has-media-artwork",
     "--has-page",
     "--has-pan",
     "--has-paragraphs",
@@ -60,6 +61,7 @@ const QUERIES: &[&str] = &[
     "--has-text-box",
     "--has-text-decoration",
     "--has-tier2",
+    "--has-toggles",
     "--has-transforms",
     "--has-vectors",
     "--has-video",
@@ -110,6 +112,7 @@ fn main() {
                     exact_core_link::app_background_playback(&plan, path)
                         .unwrap_or_else(|e| fail(e))
                 }
+                "--has-media-artwork" => exact_core_link::plan_uses_media_artwork(&plan),
                 "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
@@ -149,6 +152,7 @@ fn main() {
                 "--has-colour-roles" => exact_core_link::plan_uses_android_palette(&plan),
                 "--has-progress" => exact_core_link::plan_uses_android_progress(&plan),
                 "--has-select" => exact_core_link::plan_uses_select(&plan),
+                "--has-toggles" => exact_core_plan::needs_toggle(&plan),
                 "--has-sizing-titles" => exact_core_plan::sizing_titles(&plan),
                 "--has-date-picker" => exact_core_plan::needs_date_picker(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),

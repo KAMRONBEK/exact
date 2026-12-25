@@ -8,6 +8,7 @@ final class StoryPlayback: NSObject {
   private static let claimed = Notification.Name("ExactStoryClaimed")
   private weak var player: AVPlayer?
   private var fields: [String] = []
+  private let artwork = NowPlayingArtwork()
   private var active = false
   private var playing = false
   private var observations: [NSKeyValueObservation] = []
@@ -72,11 +73,13 @@ final class StoryPlayback: NSObject {
       MPMediaItemPropertyTitle: name,
       MPNowPlayingInfoPropertyPlaybackRate: player.timeControlStatus == .playing ? player.rate : 0,
     ]
-    if fields.count == 4 {
+    if fields.count == 5 {
       if !fields[1].isEmpty { info[MPMediaItemPropertyTitle] = fields[1] }
       info[MPMediaItemPropertyArtist] = fields[2]
       info[MPMediaItemPropertyAlbumTitle] = fields[3]
     }
+    let cover = fields.count == 5 ? fields[4] : ""
+    info[MPMediaItemPropertyArtwork] = artwork.at(cover) { [weak self] in self?.update() }
     let elapsed = player.currentTime().seconds
     if elapsed.isFinite { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
     let duration = item.duration.seconds
@@ -132,6 +135,8 @@ final class StoryPlayback: NSObject {
     commands.pauseCommand.removeTarget(self)
     commands.togglePlayPauseCommand.removeTarget(self)
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    // Only the player that the system shows keeps its picture in memory.
+    _ = artwork.at("") {}
   }
 
   isolated deinit { relinquish() }

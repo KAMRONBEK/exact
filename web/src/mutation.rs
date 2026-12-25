@@ -171,7 +171,7 @@ pub(crate) fn script(
     let kept_windows = if routed {
         crate::list_window::kept_ports(
             cap_plan,
-            crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
+            crate::resource::repeat_keys_qualified(plan, instances, census),
         )
     } else {
         None
@@ -180,7 +180,7 @@ pub(crate) fn script(
     let shell = authored.unwrap_or(plan);
     let startup = routed && page.initial_read && !platform && large_view(shell);
     if launch {
-        js.push_str(&crate::routes::requests::attach_launch(startup));
+        js.push_str(&crate::routes::requests::attach_launch(plan, startup));
         js.push_if(development, "r.routeRequestWork=launch.work;");
     }
     js.push_str(&page.cold.activation());
@@ -556,7 +556,7 @@ pub(crate) fn script(
         &mut js,
         &controls,
         adoption_inputs,
-        (shaped, offsets, focus, restore_controls, development),
+        (shaped, offsets, focus, development),
     );
     let viewport_lists = crate::viewport_list::enabled(plan);
     // The viewport patch leaves every child without a key in place, the sheet included.
@@ -1115,7 +1115,7 @@ pub(crate) fn script(
             kinds.contains(&E::Intersect),
             (
                 crate::bindings::scoped(plan),
-                crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
+                crate::resource::repeat_keys_qualified(plan, instances, census),
                 crate::projection::nodes::scoped_ids(plan),
             ),
         )?;
@@ -1183,13 +1183,11 @@ pub(crate) fn script(
     // A guard may read a derive, so the caches and the scopes above must exist.
     let foreign = plan.facts.embed_non_doc.get();
     let waits = crate::resource::sources::guards_wait(plan);
-    let opening = guards.then(|| crate::routes::requests::guard_opening(foreign, waits));
+    let part = crate::routes::codec::keeps_part(plan);
+    let opening = guards.then(|| crate::routes::requests::guard_opening(foreign, waits, part));
     let opening = opening.unwrap_or_default();
     let asks = js.len();
     js.push_if(!startup, &opening);
-    // A guard can name another first page, or postpone mounting every pane until after the first commit.
-    let sheet_page = pick(sheets, "sheetPage=routeTop()[0];");
-    js.push_if(!startup, sheet_page);
     if plan.facts.tx_split {
         page.boot.writer.relative_to(js.len());
         js.push_str(crate::region_tx::TX_BOOT_MARK);
@@ -1228,7 +1226,7 @@ pub(crate) fn script(
             restore_controls,
             page.cold.actions(),
             data_module && page.cold.shared,
-            (&opening, sheet_page),
+            &opening,
             first.as_ref(),
             locals,
             &controls,
@@ -1347,7 +1345,10 @@ pub(crate) fn script(
     tail::cold_links(plan, census, &mut head)?;
     let encodes = tail::encodes(plan, page, launch, routed || standalone);
     let head_length = head.len();
-    let mut activation = crate::expr::script(plan, head, !equality.is_empty(), encodes, census)?;
+    let mut activation = {
+        let after = [view.as_str(), js.as_str()];
+        crate::expr::script(plan, head, !equality.is_empty(), encodes, census, &after)?
+    };
     page.boot.root = activation.len() - head_length;
     page.region_edits
         .iter_mut()

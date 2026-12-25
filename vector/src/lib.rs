@@ -20,7 +20,7 @@ pub fn bake_android(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Android)
 }
 
-/// AppKit shares UIKit's bound shapes but cannot present clips.
+/// AppKit shares UIKit's bound shapes but cannot present clips or gradients.
 pub fn bake_appkit(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Appkit)
 }
@@ -55,6 +55,7 @@ fn bake_catalogue(plan: &exact_plan::Plan, catalogue: Catalogue) -> Result<Vec<u
         }
         record::try_encode_into(&r.record, &mut scratch)
             .and_then(|()| record::append_clips(&mut scratch, &r.clips))
+            .and_then(|()| record::append_gradients(&mut scratch, &r.gradients))
             .map_err(|error| format!("svg plan node {}: {error}", r.site))?;
         bytes.extend_from_slice(&r.site.to_le_bytes());
         let hash = buckets.hasher().hash_one(&scratch);

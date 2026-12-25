@@ -147,3 +147,26 @@ fn a_mutation_only_fill_in_a_row_is_refused_even_when_checking_shared_panels() {
     let err = contract::compile(&rows).err().expect("a mutation in a row");
     assert_eq!(err.id, "syntax-child-request-place", "{err}");
 }
+
+/// `outlet` gives a screen only its parameters, so the refusal names `provide`.
+#[test]
+fn a_screen_with_a_mutation_is_told_to_take_the_action_from_the_root() {
+    let app = |root: &str, screen: &str| {
+        contract::compile(&format!(
+            "type Saved = {{ ok: bool }}\nroutes nav:\n  home \"/\" Home\ncomponent App:\n{root}  view:\n    main:\n      outlet\ncomponent Home:\n{screen}  view:\n    button \"Save\" press=save\n"
+        ))
+    };
+    let send = "  mutation saved as shape Saved\n  action save:\n    send saved = write()\n";
+    let err = app("", send).err().expect("a screen's mutation");
+    assert_eq!(err.id, "syntax-child-request-place", "{err}");
+    assert!(
+        err.to_string()
+            .contains("`provide` the action and `inject` it in `Home`"),
+        "{err}"
+    );
+    app(
+        &format!("{send}  provide:\n    save\n"),
+        "  inject:\n    save: action\n",
+    )
+    .unwrap();
+}

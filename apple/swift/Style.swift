@@ -639,7 +639,7 @@ extension SessionView {
       } else {
         let cg = color?.resolvedColor(with: traitCollection).cgColor
         if layer.backgroundColor != cg { layer.backgroundColor = cg }
-        let clip = radius > 0 || clipsTextInk(self, id)
+        let clip = (radius > 0 && !castsDropShadow(snapshot, id)) || clipsTextInk(self, id)
         if layer.masksToBounds != clip { layer.masksToBounds = clip }
       }
       if layer.cornerRadius != radius { layer.cornerRadius = radius }
@@ -661,7 +661,8 @@ extension SessionView {
       let solidDirect = true
     #endif
     if solidDirect, let view = views[id], view is SceneBox || view is UILabel,
-      !separateTextPaint(self, view), view.layer.mask == nil,
+      !separateTextPaint(self, view), !(view is UILabel && castsTextShadow(snapshot, id)),
+      view.layer.mask == nil,
       p.top == 0 && p.right == 0 && p.bottom == 0 && p.left == 0
         && p.top_left_x == p.top_left_y && p.top_left_x == p.top_right_x
         && p.top_left_x == p.top_right_y && p.top_left_x == p.bottom_right_x
@@ -1038,6 +1039,8 @@ private func detachBackgroundPaint(_: some UIView, _: UInt32) {}
 private func applySelectableParagraph(_: some UIView, _: UInt32, _: UIView) {}
 private func refreshGradientForTraits(_: some UIView) {}
 private func syncGradient(_: some UIView, _: UInt32, _: Snapshot) {}
+private func castsTextShadow<T>(_: T, _: UInt32) -> Bool { false }
+private func castsDropShadow<T>(_: T, _: UInt32) -> Bool { false }
 private func separateTextPaint(_: some UIView, _: UIView) -> Bool { false }
 private func clipsTextInk(_: some UIView, _: UInt32) -> Bool { false }
 

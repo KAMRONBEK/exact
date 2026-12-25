@@ -86,7 +86,7 @@ Each window has its own `nav`, state and tasks. A saved collection can have read
 
 On macOS, changing a root `persist` setting updates the other windows. Web tabs share settings unless you scope them to a window. On iPad and Android, a scene or activity reads saved settings when it opens. An already open one can still show the old value.
 
-On the Mac, `exactPage().name` is the window's name: `main` for the first window, the link's `target` for a named one, and empty for the rest. It is empty on iOS, and the web refuses it.
+On the Mac, `exactPage().name` is the window's name: `main` for the first window, the link's `target` for a named one, and empty for the rest. It is empty on iOS. On the web it is the tab's [`window.name`](https://developer.mozilla.org/en-US/docs/Web/API/Window/name), which is empty in a tab that the reader opened.
 
 ## The Settings window on a Mac
 
@@ -98,7 +98,7 @@ Set the first Mac window's size with [`host.macos.window`](platforms/macos.md#wi
 
 A Mac app relaunches with one window. When you open a named window again, such as `target="compose"` or Settings, it returns to its [saved position and size](../../@main/contract/reference/APP-JSON.md#macos-window-size), even after a relaunch. Settings remembers the last pane only until the app quits.
 
-With `host.macos.workspace`, the main window and each named window also remember their own divider positions and table columns. For example, `link href="/library" target="reading"` opens a window whose pane widths are saved separately from the main window's. Shrinking the window leaves its preferred widths intact. An unnamed window starts with the main window’s pane widths and table visibility. It uses the default table columns and saves no changes.
+With [`host.macos.workspace`](platforms/macos.md#lay-out-a-window-with-panes-and-a-table), the main window and each named window also remember their own divider positions and table columns. For example, `link href="/library" target="reading"` opens a window whose pane widths are saved separately from the main window's. Shrinking the window leaves its preferred widths intact. An unnamed window starts with the main window’s pane widths and table visibility. It uses the default table columns and saves no changes.
 
 A [route split](navigation.md#show-a-list-beside-its-detail) keeps its width only while the window is open.
 

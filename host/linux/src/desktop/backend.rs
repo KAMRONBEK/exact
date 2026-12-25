@@ -29,7 +29,7 @@ impl Surface<'_> {
     pub fn inert(&self, node: u32) -> bool {
         let scene = self.view.snapshot;
         self.nav.covered(scene, node)
-            || scene.authored_inert(node)
+            || self.nav.inert(scene, self.view.companion, node)
             || self
                 .view
                 .menus

@@ -17,25 +17,44 @@ struct RecordingButton: ControlWidget {
   }
 }
 
+private func microphone(_ started: Date?) -> String {
+  started == nil ? "mic.slash.fill" : "mic.fill"
+}
+
+private struct RecordingLabel: View {
+  let started: Date?
+  var body: some View {
+    Label(
+      started == nil ? "Open the app to allow the microphone" : "Recording",
+      systemImage: microphone(started))
+  }
+}
+
+private struct RecordingTime: View {
+  let started: Date?
+  var body: some View {
+    if let started { Text(started, style: .timer).monospacedDigit() }
+  }
+}
+
 struct RecordingActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: RecordingAttributes.self) { context in
       HStack {
-        Label("Recording", systemImage: "mic.fill")
+        RecordingLabel(started: context.state.started)
         Spacer()
-        Text(context.state.started, style: .timer).monospacedDigit().multilineTextAlignment(
-          .trailing)
+        RecordingTime(started: context.state.started).multilineTextAlignment(.trailing)
       }.padding()
     } dynamicIsland: { context in
       DynamicIsland {
-        DynamicIslandExpandedRegion(.leading) { Label("Recording", systemImage: "mic.fill") }
-        DynamicIslandExpandedRegion(.trailing) { Text(context.state.started, style: .timer) }
+        DynamicIslandExpandedRegion(.leading) { RecordingLabel(started: context.state.started) }
+        DynamicIslandExpandedRegion(.trailing) { RecordingTime(started: context.state.started) }
       } compactLeading: {
-        Image(systemName: "mic.fill")
+        Image(systemName: microphone(context.state.started))
       } compactTrailing: {
-        Text(context.state.started, style: .timer).monospacedDigit().frame(width: 52)
+        RecordingTime(started: context.state.started).frame(width: 52)
       } minimal: {
-        Image(systemName: "mic.fill")
+        Image(systemName: microphone(context.state.started))
       }
     }
   }

@@ -103,6 +103,25 @@ fn seeded_paragraph_properties_must_match_the_pinned_origins_stops_and_heights()
                     "{row}"
                 );
             }
+            ["words", value, space, after_fixed, after_space, after_first] => {
+                // A no-break space separates words too (CSS Text 3, 7.1).
+                let advance: f32 = space.parse().unwrap();
+                let px = value.strip_suffix("px").unwrap().parse().unwrap();
+                style.word_spacing = LayoutUnit::from_f64(px, Rounding::Trunc).unwrap();
+                for (text, cells) in [
+                    ("aa\u{a0}bb cc", vec![(3, after_fixed), (6, after_space)]),
+                    ("\u{a0}x", vec![(1, after_first)]),
+                ] {
+                    let (_, lines) = paragraph(SimpleTree::default(), text, style.clone(), advance);
+                    for (cell, expected) in cells {
+                        assert_eq!(
+                            lines[0].glyphs[cell].position.x.raw(),
+                            read(expected),
+                            "{row}, {text:?}"
+                        );
+                    }
+                }
+            }
             ["height", value, font, expected] => {
                 style.font.size = 20.;
                 let value = match *value {

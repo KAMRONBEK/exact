@@ -178,6 +178,7 @@ fn fn_dag_expansion_is_bounded_and_refused_promptly() {
             "fn f{i}(x: number) -> number = (x > 0 ? f{p}(x) : 0) + (x > 0 ? f{p}(x) : 0) + (x > 0 ? f{p}(x) : 0)\n"
         ));
     }
+    only_first_assert_exceeds_limit(&distinct, 8, "lower-fn-size");
     let tail = "component App\n  view\n    text `${f20(0)}`\n";
     for src in [format!("{distinct}{tail}"), format!("{conditional}{tail}")] {
         let started = std::time::Instant::now();
@@ -397,6 +398,64 @@ fn a_shared_leaf_counts_towards_depth_and_expanded_work() {
         let err = contract::compile(&source).err().expect(limit);
         assert_eq!(err.id, limit, "{err}");
     }
+}
+
+/// A refused expansion says which calls led to it and which `fn`s are large.
+#[test]
+fn a_refused_expansion_names_its_chain_and_its_largest_fns() {
+    let page = |fns: &str, call: &str| {
+        let source =
+            format!("{fns}component App:\n  state n = 2\n  view:\n    text `${{{call}}}`\n");
+        contract::compile(&source).err().expect("too large")
+    };
+    let sum = vec!["x"; 90].join(" + ");
+    let wide = format!("({sum}) * ({sum})");
+    let twice = |name: &str, of: &str| {
+        format!(
+            "fn {name}(x: number) -> number = {of}(x) + {of}(x + 1) + {of}(x + 2) + {of}(x + 3)\n"
+        )
+    };
+    let fns = format!(
+        "fn small(x: number) -> number = x + 1\nfn wide(x: number) -> number = small(x) + {wide}\n{}{}{}{}",
+        twice("mix", "wide"),
+        twice("fit", "mix"),
+        twice("gamut", "fit"),
+        twice("shade", "gamut")
+    );
+    let e = page(&fns, "shade(n)");
+    assert_eq!(e.id, "lower-fn-size", "{e}");
+    let chain = "`shade` → `gamut` → `fit` → `mix` → `wide` expands past 32768 steps. ";
+    assert!(e.message.starts_with(chain), "{e}");
+    let largest = "The most steps so far: `wide` 31989 in 89 calls, `mix` 379 in 23 calls, `small` 267 in 89 calls. ";
+    assert!(e.message.contains(largest), "{e}");
+    for remedy in ["its own `derive`", "`app.ts` behind a `resource`"] {
+        assert!(e.message.contains(remedy), "{e}");
+    }
+    let mut deep = "fn f0(x: number) -> number = x > 0 ? x : 1\n".to_owned();
+    for i in 1..=33 {
+        deep += &format!("fn f{i}(x: number) -> number = f{}(x)\n", i - 1);
+    }
+    let e = page(&deep, "f33(n)");
+    assert_eq!(e.id, "lower-fn-depth", "{e}");
+    assert!(e.message.starts_with("`f33` → `f32` → "), "{e}");
+    assert!(
+        e.message
+            .contains(" → `f1` → `f0` calls go more than 32 deep. "),
+        "{e}"
+    );
+    only_first_assert_exceeds_limit(&deep, 33, "lower-fn-depth");
+}
+
+fn only_first_assert_exceeds_limit(fns: &str, height: usize, id: &str) {
+    let next = height - 1;
+    let asserts = format!(
+        "{fns}assert f{height}(1) > 0\nassert f{next}(1) > 0\ncomponent App:\n  view:\n    text \"ok\"\n"
+    );
+    let errors = contract::compile_path_source_all(Path::new("app.contract"), &asserts, false)
+        .err()
+        .expect("the first assertion exceeds the expansion limit");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].id, id);
 }
 
 #[test]

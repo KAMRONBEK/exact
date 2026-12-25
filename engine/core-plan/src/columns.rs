@@ -29,6 +29,8 @@ pub struct ColumnLink {
     pub publish: Publish,
     #[cfg(exact_field_decorations)]
     pub decoration: fn(&str, &str) -> Option<[u32; 5]>,
+    #[cfg(exact_inline_atoms)]
+    pub atoms: crate::AtomLink,
 }
 pub type Publish = fn(
     &'static Link,
@@ -45,7 +47,10 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     },
     #[cfg(exact_field_decorations)]
     decoration: |_, _| None,
+    #[cfg(exact_inline_atoms)]
+    atoms: crate::AtomLink::NONE,
     kind: if support::FIELD_PAINT
+        || support::INLINE_ATOMS
         || support::VIDEO_POLICY
         || support::WAKE_ROWS
         || support::ORIENTATION_ROWS
@@ -120,6 +125,13 @@ fn publish(
         let paint = value.map(|_| json.as_deref().map_or(Operand::Other, Operand::Text));
         return turn.set_column(store, id, column, kind, paint);
     }
+    #[cfg(exact_inline_atoms)]
+    if column == crate::vocab::PropId::AtomFaces as u16 {
+        let json = value.and_then(crate::atoms::faces_json);
+        turn.set_atoms(id, true, json.as_deref())?;
+        let faces = value.map(|_| json.as_deref().map_or(Operand::Other, Operand::Text));
+        return turn.set_column(store, id, column, kind, faces);
+    }
     let operand = value.map(|value| match value {
         Value::Bool(on) => Operand::Bool(*on),
         Value::Number(n) => Operand::Number(*n),
@@ -168,6 +180,10 @@ fn publish(
                 .and_then(Value::as_str)
                 .is_some_and(|s| s.eq_ignore_ascii_case("markdown"));
         turn.set_markdown(id, markdown)?;
+    }
+    #[cfg(exact_inline_atoms)]
+    if column == crate::vocab::PropId::Atoms as u16 {
+        turn.set_atoms(id, false, value.and_then(Value::as_str))?;
     }
     if column == crate::vocab::PropId::ViewBox as u16 {
         let size = if ok {

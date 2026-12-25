@@ -5,6 +5,67 @@ use std::path::Path;
 #[path = "../tests/support/bun.rs"]
 pub(crate) mod bun;
 
+struct Mono;
+impl exact_engine_api::StyledPlatform for Mono {
+    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
+        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
+        exact_engine_api::Metrics::new(len as f32 * size / 2., size, size * 0.8)
+    }
+}
+
+pub(crate) fn host() -> exact_core_engine::HostInputs {
+    exact_core_engine::HostInputs {
+        viewport: exact_engine_api::DEFAULT_VIEWPORT,
+        platform: Box::new(Mono),
+        column: exact_kernel_style::style::metrics::column(),
+    }
+}
+
+#[track_caller]
+pub(crate) fn run_js(script: &str) -> Vec<u8> {
+    let output = bun::run(script);
+    assert!(
+        output.status.success(),
+        "Bun exited with {}\n{}{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
+pub(crate) fn copy_fixture(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let dest = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_fixture(&path, &dest);
+        } else {
+            std::fs::copy(path, dest).unwrap();
+        }
+    }
+}
+
+pub(crate) fn build_with_work(
+    build: &Build,
+    cold: ColdEntries,
+    measure: Measure,
+    work: census::PublicationWork,
+) -> Envelope {
+    let mut census = census::Census::default();
+    census.publication_work = std::rc::Rc::new(work);
+    build_for(
+        build,
+        None,
+        cold,
+        drawing::Transport::Worker,
+        measure,
+        &mut census,
+    )
+}
+
 pub(crate) fn options(app: &Path, out: &Path) -> Build {
     Build {
         app: app.into(),
@@ -76,22 +137,40 @@ fn source_to_document_and_provenance() {
     let result = build(&dev);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let release = options(&hello(), &temp.path().join("release"));
-    assert_eq!(build(&release).verdict, Verdict::Pass);
+    let published = publish(&release.app, &release.out);
+    assert_eq!(published.len(), 286, "{published}");
+    for marker in [
+        "<script",
+        "worldExact",
+        "data-exact-world",
+        "mediaSync",
+        "mediaDestroyAll",
+        "$modHost",
+        "exact-modules.",
+        "exact-motion.",
+        "keptPersist",
+        "exact:kept:v1:",
+    ] {
+        assert!(!published.contains(marker), "Hello includes {marker}");
+    }
+    for asset in ["motion.*.wasm", "exact-motion.*.mjs", "exact-modules.*.mjs"] {
+        assert!(
+            addressed(&release.out, asset).is_none(),
+            "Hello ships {asset}"
+        );
+    }
+    assert!(!release.out.join("exact-pkg").exists());
     let bytes = std::fs::read(dev.out.join("index.html")).unwrap();
-    assert_ne!(
-        bytes,
-        std::fs::read(release.out.join("index.html")).unwrap()
-    );
+    assert_ne!(bytes, published.as_bytes());
     assert!(!release.out.join("provenance.json").exists());
     let html = String::from_utf8(bytes).unwrap();
     assert!(html.contains("Hello world</div>"), "{html}");
     assert!(html.contains("r.sessionHost="));
-    let release_bytes = std::fs::read(release.out.join("index.html")).unwrap();
     eprintln!(
         "HELLO_SURFACE_BYTES={} development={} release={}",
-        html.len() - release_bytes.len(),
+        html.len() - published.len(),
         html.len(),
-        release_bytes.len()
+        published.len()
     );
     let source = std::fs::read_to_string(hello().join("app.contract")).unwrap();
     let range = why(&dev.out, "/#0").unwrap();
@@ -145,6 +224,22 @@ fn icons_and_install_manifest_publish_with_or_without_an_empty_head() {
     assert_eq!(files[href("icon")], icon);
     let install: serde_json::Value = serde_json::from_slice(&files[href("manifest")]).unwrap();
     assert_eq!(install["icons"][0]["src"], format!("/{}", href("icon")));
+
+    // The start of a PNG, as an interrupted copy leaves it.
+    std::fs::write(app.join("assets/icon.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let manifest = json!({
+        "app": {"id": "dev.exact.test", "name": "Test"},
+        "icons": [{"src": "assets/icon.png"}],
+    });
+    std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let Err(refused) = prepare(&request) else {
+        panic!("published a damaged icon");
+    };
+    let message = &refused[0].message;
+    assert!(
+        message.contains("\"assets/icon.png\" cannot be decoded"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -361,4 +456,135 @@ fn read_only_bindings_omit_unused_transaction_helpers() {
         .filter(|helper| html.contains(helper))
         .collect::<Vec<_>>();
     assert!(dead.is_empty(), "unused helpers {dead:?}");
+}
+
+#[test]
+fn seeded_web_head_refusals_name_the_entry_and_remedy() {
+    let check = |web: serde_json::Value, field: &str| {
+        let manifest = json!({"app":{"id":"dev.example.test","name":"Test"},"host":{"web":web}});
+        let (_, result) = build_app(
+            &manifest.to_string(),
+            "component App:\n  view:\n    text \"Home\"\n",
+            false,
+        );
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|d| d.message.contains("host.web.") && d.message.contains(field)),
+            "{web}: {:?}",
+            result.findings
+        );
+    };
+    for (entry, field) in [
+        (json!({"meta":{"charset":"utf-8"}}), "web build"),
+        (json!({"meta":{"NAME":" ViewPort "}}), "web build"),
+        (json!({"meta":{"name":"Description"}}), "head.description"),
+        (json!({"meta":{"name":"robots"}}), "head.robots"),
+        (json!({"meta":{"property":"OG:image"}}), "head.image"),
+        (json!({"meta":{"name":"twitter:title"}}), "head.title"),
+        (json!({"meta":{"name":"theme-color"}}), "theme_color"),
+        (
+            json!({"meta":{"name":"color-scheme"}}),
+            "userInterfaceStyle",
+        ),
+        (json!({"meta":{"name":"exact-native"}}), "web build"),
+        (json!({"meta":{"http-equiv":"refresh"}}), "narrow"),
+        (json!({"link":{"REL":"shortcut ICON"}}), "icons"),
+        (json!({"link":{"rel":"manifest"}}), "start_url"),
+        (json!({"link":{"rel":"canonical"}}), "head.canonical"),
+        (json!({"script":{"text":"<!--"}}), "text"),
+        (json!({"script":{"text":"</SCRIPT>"}}), "text"),
+        (json!({"style":{"text":"</style>"}}), "text"),
+        (json!({"meta":{"name":"foo","NAME":"bar"}}), "name"),
+    ] {
+        check(json!({"head":[entry]}), field);
+    }
+    check(
+        json!({"head":[{"script":{"type":"module","text":"x"}},{"script":{"type":"importmap","text":{}}}]}),
+        "before",
+    );
+    for web in [
+        json!({"csp":false}),
+        json!({"cspReportOnly":{}}),
+        json!({"csp":{"connect-src":"'self'"}}),
+        json!({"csp":{"img-src":["https://*.example.com"]}}),
+        json!({"csp":{"img-src":["https://abc.example/path"]}}),
+        json!({"csp":{"connect-src":["https://a,b"]}}),
+    ] {
+        check(web, "the web build takes a list of origins per directive");
+    }
+}
+
+#[test]
+fn web_head_manifest_rules_agree() {
+    let bad = [
+        json!({"head":[{"meta":{"name":"og:title"}}]}),
+        json!({"head":[{"meta":{"property":"twitter:card"}}]}),
+        json!({"head":[{"meta":{"name":"charset"}}]}),
+        json!({"head":[{"script":{"src":"https://example.com/a.js","text":"x"}}]}),
+        json!({"head":[{"script":{"type":"importmap","text":{"imports":{"regions/":"/other/"}}}}]}),
+        json!({"head":[{"script":{"type":"importmap","text":r#"{"imports":{"regions/url":"/x"}}"#}}]}),
+        json!({"head":[{"script":{"type":"importmap","text":{"scopes":{"/":{"regions/x":"/x"}}}}}]}),
+        json!({"csp":{"connect-src":["https://example.com:"]}}),
+        json!({"head":[{"script":{"type":"importmap","text":[]}}]}),
+        json!({"head":[{"script":{"src":"relative.js"}}]}),
+        json!({"csp":{"unknown-src":[]}}),
+        json!({"csp":{"style-src":["https://example.com"]}}),
+    ];
+    let good = [
+        json!({"head":[{"script":{"type":"importmap","text":{"imports":{"lib":"/lib.js"}}}}]}),
+        json!({"csp":{"connect-src":["wss://example.com:443"],"img-src":["https://example.com"]}}),
+    ];
+    let cases: Vec<_> = bad.iter().chain(&good).collect();
+    let results = run_js(&format!(
+        r#"
+        import {{webHeadProblems, webCspProblems}} from '../tools/browser/web-head.mjs';
+        console.log(JSON.stringify({}.map(web => {{
+            const m = {{host:{{web}}}};
+            return !webHeadProblems(m).length && !webCspProblems(m).length;
+        }})));
+    "#,
+        json!(cases)
+    ));
+    let script: Vec<bool> = serde_json::from_slice(&results).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let check_web = |web: &serde_json::Value| {
+        let m = json!({"app":{"id":"dev.example.test","name":"Test"},"host":{"web":web}});
+        std::fs::write(app.join("app.json"), m.to_string()).unwrap();
+        check(&options(app, &app.join("out")))
+    };
+    let source = app.join("app.contract");
+    std::fs::write(&source, "component App:\n  view:\n    text \"Home\"\n").unwrap();
+    for (i, web) in cases.into_iter().enumerate() {
+        let findings = check_web(web);
+        assert_eq!(
+            (script[i], findings.is_empty()),
+            (i >= bad.len(), i >= bad.len()),
+            "{web}: {findings:?}"
+        );
+        if web.pointer("/head/0/script/type") == Some(&json!("importmap")) && i < bad.len() {
+            assert!(findings[0].message.contains("host.web.head[0]"));
+        }
+    }
+    std::fs::write(
+        &source,
+        "component App:\n  view:\n    remote-surface:\n      text \"Waiting\"\n",
+    )
+    .unwrap();
+    for web in [
+        json!({"head":[{"style":{"text":"body{}"}}]}),
+        json!({"head":[{"link":{"rel":"stylesheet","href":"https://example.com/site.css"}}]}),
+        json!({"head":[{"script":{"type":"application/ld+json","text":{}}}]}),
+        json!({"csp":{}}),
+    ] {
+        assert!(
+            check_web(&web)
+                .iter()
+                .any(|d| d.message.contains("server-driven") && d.message.contains("Remove")),
+            "{web}"
+        );
+    }
+    assert!(check_web(&json!({"head":[{"meta":{"name":"verification"}}]})).is_empty());
 }

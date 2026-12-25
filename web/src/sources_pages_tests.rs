@@ -43,12 +43,7 @@ pageAnswer(r,r.active,{failure:['offline','tail','']});
             crate::derive::equality()
         ));
     }
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -141,16 +136,7 @@ component App:
             ),
         crate::app_data::esm::runtime(&plan)
     );
-    check_page_script(&script);
-}
-
-fn check_page_script(script: &str) {
-    let output = crate::tests::bun::run(script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -270,7 +256,7 @@ pageGate(row,0);
 pageAnswer(row,row.active,{value:row.decode({token:null,items:[{},{},{}]})});
 if(row.count!==1||row.size.nodes!==10)throw Error('refresh at exact limit');
 "#;
-    check_page_script(&format!(
+    crate::tests::run_js(&format!(
         "{}{}{runtime}const row={source};{check}",
         crate::derive::equality(),
         super::super::helpers(&plan),
@@ -369,12 +355,7 @@ appEsmSync();appEsmRelease();
 if(meta.pending||meta.failed||meta.value!==2)throw Error('retry '+JSON.stringify(meta));
 "#;
     let script = format!("{}{check}", esm::runtime(&plan));
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -486,12 +467,7 @@ if(row.count!==1||row.hasMore)throw Error('new head budget');
                 "{{let cause='';try{{(()=>{{{body}{check}}})();}}catch(e){{cause=e.message;}}if(cause!=={expected})throw Error('expected '+{expected}+', got '+cause);}}"
             ));
     }
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -572,12 +548,7 @@ if(cause!=={expected})throw Error('expected '+{expected}+', got '+cause);
 }}"#
         ));
     }
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -784,7 +755,7 @@ for(const i of prices.members){
 }
 if(prices.pending)throw Error('spent family still pending');
 "#;
-    check_page_script(&format!(
+    crate::tests::run_js(&format!(
         "{}{}{}{}{dispatch}{deliver}{failed}const resources=[{},{},{}];{check}",
         crate::derive::equality(),
         page_helpers(true),
@@ -893,12 +864,7 @@ if(resources[0].count!==2||resources[0].failedMore||resources[0].pendingMore)thr
         row(&plan, &plan.resource_pages[0]).unwrap(),
         esm::resource_row(&plan, &plan.resources[1]).unwrap(),
     );
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -997,12 +963,7 @@ for(const deferred of [true,false]){
         super::super::helpers(&plan),
         esm::runtime(&plan)
     );
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -1075,12 +1036,7 @@ for(const [expected,fn] of cases){
 if(getterRuns!==0)throw Error('code getter ran '+getterRuns+' times');
 "#;
     let script = format!("{}{app_mutation}\n{check}", esm::runtime(&plan));
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -1133,10 +1089,5 @@ const text=await send({text:"hi"});
 if(text!=='{"value":{"text":"hi"}}')throw Error("answer became "+text);
 "#;
     let script = format!("{}{app_mutation}\n{check}", esm::runtime(&plan));
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }

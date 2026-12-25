@@ -217,14 +217,18 @@ fn svg_references_publish_ids_that_css_escapes() {
   view:
     column:
       svg width=40 height=20:
-        path d="M0 0L20 10" fill="url('#soft shade')" stroke="url('#edge(ink') currentcolor"
+        defs:
+          linearGradient id="edge(ink)":
+            stop offset="0%" stop-color="red"
+            stop offset="100%" stop-color="blue"
+        path d="M0 0L20 10" fill="url('#soft shade')" stroke="url('#edge(ink)') currentcolor"
           marker-end="url('#arrow head')" mask="url('#soft mask')"
 "#,
     )
     .unwrap();
     for css in [
         r"fill:url(#soft\20 shade)",
-        r"stroke:url(#edge\(ink) currentcolor",
+        r"stroke:url(#edge\(ink\)) currentcolor",
         r"marker-end:url(#arrow\20 head)",
         r"mask:url(#soft\20 mask)",
     ] {
@@ -834,17 +838,17 @@ fn authored_notfound_renders_its_own_state_and_provenance() {
 
 #[test]
 fn authored_notfound_with_unsupported_view_is_refused() {
-    // PressScale is Behaviour: it needs the host's held-press state.
+    // PressOpacity is Behaviour: it needs the host's held-press state.
     let source = NOTFOUND.replace(
         "text \"Authored missing page\"",
-        "text \"Authored missing page\"\n          :active\n            scale=0.9",
+        "text \"Authored missing page\" -exact-press-opacity=0.9",
     );
     let (_temp, mut request) = fixture(&source);
     request.development = false;
-    let d = refused(&request, "press_scale");
+    let d = refused(&request, "press_opacity");
     assert!(d.message.contains("notfound"), "{d:?}");
     let range = d.range.unwrap();
-    assert_eq!(&source[range.start..range.end], "scale");
+    assert_eq!(&source[range.start..range.end], "-exact-press-opacity");
 }
 
 #[test]
@@ -873,12 +877,7 @@ fn repeated_active_site_is_refused_with_its_range_and_fix() {
     let temp = tempfile::tempdir().unwrap();
     let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repeated-active");
     let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
-    let request = Build {
-        app,
-        out: temp.path().join("site"),
-        development: false,
-        fragment: None,
-    };
+    let request = crate::tests::options(&app, &temp.path().join("site"));
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Findings, "{:?}", result.findings);
     let d = &result.findings[0];
@@ -1029,16 +1028,43 @@ fn an_interactive_day_label_publishes_in_the_scalar_page() {
     refused(&request, "Live formatDay needs the default en-US locale");
 }
 
+/// The exceptions of LLP 1172.011 E1 do not reach a page that no other page opens in place.
 #[test]
-fn repeated_static_sites_still_ship_no_script() {
-    let (_temp, request) = fixture("component App\n  view\n    column\n      for item in [1, 2] key=item\n        text \"Static\"\n");
-    let mut request = request;
-    request.development = false;
-    let result = build(&request);
-    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-    assert_eq!(html.matches(">Static</div>").count(), 2);
-    assert!(!html.contains("<script"));
+fn a_single_page_and_pages_with_ordinary_links_ship_no_script() {
+    let single = r#"component App:
+  view:
+    column:
+      for item in [1, 2] key=item:
+        text "Static"
+"#;
+    let linked = r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        link "About" href="/about"
+      if top(nav).name == "about":
+        link "Home" href="/"
+"#;
+    for (source, pages) in [
+        (single, &["index.html"][..]),
+        (linked, &["about/index.html", "index.html"]),
+    ] {
+        let (_temp, mut request) = fixture(source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        for page in pages {
+            let html = std::str::from_utf8(&site.files[*page]).unwrap();
+            assert!(html.contains("Static") || html.contains("<a "), "{html}");
+        }
+        for (file, bytes) in &site.files {
+            let module = file.ends_with(".js") || file.ends_with(".mjs");
+            let inline = bytes.windows(7).any(|part| part == b"<script");
+            assert!(!module && !inline, "{file} has a script");
+        }
+    }
 }
 
 fn url_script(request: &Build) {
@@ -1232,4 +1258,20 @@ fn text_shadow_and_font_settings_print_as_css() {
     ] {
         assert!(html.contains(css), "{css}");
     }
+}
+
+#[test]
+fn css_keeps_missing_colour_components() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  view:
+    text "Ink" color="rgb(10 none 30 / none)" background-color="light-dark(red, hsl(none 30% 10%))"
+"#,
+    )
+    .unwrap();
+    assert!(
+        html.contains("color:color(srgb 0.0392156862745098 none 0.11764705882352941 / none)"),
+        "{html}"
+    );
+    assert!(html.contains("hsl(none 30% 10%)"), "{html}");
 }

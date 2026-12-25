@@ -101,7 +101,7 @@ pub fn uses_image_data(plan: &Plan) -> bool {
                 .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
         })
     };
-    let mut open = false;
+    let mut open = exact_core_plan::atom_faces(plan);
     for b in plan
         .bindings
         .iter()
@@ -219,6 +219,7 @@ pub(crate) fn check_saved_host_support(
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
     errors.extend(writing_mode_refusals(plan, target, None));
+    errors.extend(send_key_refusal(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -239,6 +240,16 @@ pub(crate) fn check_saved_host_support(
         error.file.get_or_insert_with(|| input.into());
     }
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn send_key_refusal(plan: &Plan, target: &str, span: Option<Span>) -> Option<CompileError> {
+    let row = plan.send_keys.first()?;
+    let name = contract_syntax::inline::calls::shown(plan.str(plan.mutation(row.mutation).name));
+    Some(contract_lower::LowerError {
+        id: "send-key-target",
+        message: format!("`{target}` cannot track parallel sends to `{name}` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list."),
+        span: span.unwrap_or_default(),
+    }.into())
 }
 
 fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
@@ -291,6 +302,11 @@ impl SourceMap {
         &self.sites.event_fields
     }
 
+    /// The `fn` bodies that the plan holds in place of calls.
+    pub fn expansions(&self) -> &contract_lower::Expansions {
+        &self.sites.expansions
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
         &self,
@@ -302,6 +318,7 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
+        errors.extend(send_key_refusal(full, target, sites.send_key));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -392,7 +409,15 @@ impl SourceMap {
                 format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
             ));
         }
-        if let Some(span) = sites.atoms {
+        if target == "ios" {
+            errors.extend(sites.unfaced_atoms.map(|span| {
+                refusal(
+                    "lower-atom-field",
+                    span,
+                    "`ios` draws inline atoms in a `text` with `atomFaces`. Add `atomFaces` to a text, or remove `atoms` to show a field's source.".into(),
+                )
+            }));
+        } else if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),

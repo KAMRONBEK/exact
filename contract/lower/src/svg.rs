@@ -103,7 +103,7 @@ pub(crate) fn in_svg(inside: bool, parent_tag: Option<&str>) -> bool {
 
 /// What an SVG container may hold (LLP 1055.000 D7): a gradient holds
 /// `stop`s only, and a `stop` only sits in a gradient.
-fn holds(parent: &str, child: &str) -> bool {
+pub(crate) fn holds(parent: &str, child: &str) -> bool {
     match parent {
         // SVG text holds its runs.
         "text" | "tspan" => child == "tspan",
@@ -219,7 +219,7 @@ pub(crate) fn svg_only_prop(attr: &str) -> bool {
 }
 
 /// The elements an SVG-specific attribute belongs to.
-fn owners(attr: &str) -> Option<&'static [&'static str]> {
+pub(crate) fn owners(attr: &str) -> Option<&'static [&'static str]> {
     Some(match attr {
         "viewBox" | "preserveAspectRatio" => &["svg", "symbol", "marker", "pattern"],
         "markerWidth" | "markerHeight" | "refX" | "refY" | "orient" | "markerUnits" => &["marker"],
@@ -1204,7 +1204,7 @@ fn check_length_text(name: &str, text: &str, span: Span) -> Result<(), LowerErro
     let refuse = |value: &str| {
         err(
             "lower-svg-length",
-            format!("`{value}` on SVG `{name}` is refused: use user units (unitless), px, in, cm, mm, pt, pc or %, with no space before the unit"),
+            format!("`{value}` on SVG `{name}` is refused: use user units (unitless), px, in, cm, mm, Q, pt, pc or %, with no space before the unit"),
             span,
         )
     };
@@ -1217,7 +1217,7 @@ fn check_length_text(name: &str, text: &str, span: Span) -> Result<(), LowerErro
     }
     for word in text.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
         // Apart from its number a unit is no length (CSS Values 4 §6), and draws at 0.
-        let alone = |(unit, _): &(&str, f32)| !unit.is_empty() && word.eq_ignore_ascii_case(unit);
+        let alone = |(unit, _): &(&str, f64)| word.eq_ignore_ascii_case(unit);
         if word == "%" || Length::ABSOLUTE_UNITS.iter().any(alone) {
             return refuse(&format!(" {word}"));
         }

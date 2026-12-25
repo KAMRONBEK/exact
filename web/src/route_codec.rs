@@ -256,6 +256,19 @@ pub(crate) fn pattern_literals(pattern: &str) -> Vec<Option<String>> {
         .collect()
 }
 
+/// Whether the page that a guard names takes the refused address as `next`.
+fn takes_next(plan: &Plan, guard: &exact_plan::RouteGuardsRow) -> bool {
+    let next = |id| plan.str(id) == "next";
+    (plan.route_params.iter()).any(|p| p.route == guard.redirect_to && p.is_query && next(p.name))
+        || plan.query_params.iter().any(|q| next(q.name))
+}
+
+/// Whether `routePart` keeps the fragment of the opening address for a guard that decides later.
+pub(crate) fn keeps_part(plan: &Plan) -> bool {
+    crate::resource::sources::guards_wait(plan)
+        && plan.route_guards.iter().any(|g| takes_next(plan, g))
+}
+
 /// Emit standalone guard admission (`routeGuards`, `routeAdmit`, `routeGuardEnforce`)
 /// compiled from full plan predicate bytecode (`plan.route_guards[].predicate`), placed
 /// after slot and `resources` declarations in `mutation.rs` so `routeURL` stays pure and
@@ -273,7 +286,6 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
     };
     let mut by_route = std::collections::BTreeMap::<&str, Vec<String>>::new();
     let has_settled = crate::resource::sources::guards_wait(plan);
-    let mut forwards_next = false;
     for g in &plan.route_guards {
         let Some(route) = plan.routes.get(g.route.0 as usize) else {
             continue;
@@ -282,10 +294,6 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             continue;
         };
         let target_idx = g.redirect_to.0 as usize;
-        let accepts_next = plan.route_params.iter().any(|rp| {
-            rp.route.0 as usize == target_idx && rp.is_query && plan.str(rp.name) == "next"
-        }) || plan.query_params.iter().any(|q| plan.str(q.name) == "next");
-        forwards_next |= accepts_next;
         let pred_js = crate::expr::expr(plan, g.predicate)?;
         let res_ids = plan.route_guard_resources(g);
         let res_js = comma(res_ids.iter());
@@ -295,7 +303,7 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             .push(format!(
                 "[()=>({pred_js})===true,{},{},[{res_js}]{}]",
                 quote(plan.str(target.pattern)),
-                if accepts_next { "1" } else { "0" },
+                if takes_next(plan, g) { "1" } else { "0" },
                 tab_of(target_idx).map_or(String::new(), |name| format!(",{}", quote(name))),
             ));
     }
@@ -306,8 +314,13 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             .and_then(|id| reached.binary_search(&id.0).ok())
             .map(|idx| format!("s{idx}=v;"))
             .unwrap_or_default();
+        let part = keeps_part(plan);
+        let (part, decided) = (
+            pick(part, ",routePart=[]"),
+            pick(part, "if(!v)routePart=[];"),
+        );
         js.push_str(&format!(
-            "var routeSettled=new Set(),routeAsk;let routeHolding=false;function routeSetHold(v){{routeHolding=!!v;{hold_set}}}"
+            "var routeSettled=new Set(),routeAsk;let routeHolding=false{part};function routeSetHold(v){{routeHolding=!!v;{decided}{hold_set}}}"
         ));
     }
     js.push_str("const routeGuards=new Map([");
@@ -362,19 +375,30 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
     // `next` names the page that the visitor asked for, also where a page below it or another tab
     // is the refused one. The page that a guard names can have a guard that reads the router, so
     // `routeGuardEnforce` asks again once that page is open.
-    let (from, top, forward) = if forwards_next {
+    let part = pick(
+        keeps_part(plan),
+        "routePart[0]===top&&routePart[1]?'#'+routePart[1]:",
+    );
+    let (from, top, forward) = if plan.route_guards.iter().any(|g| takes_next(plan, g)) {
         (
             "(d,top=[0,d.row.name,d.url,0,0,d.fragment])",
             ",asked",
-            "if(routeURL(t,true).row.name!==top[1]&&g[2]&&!t.includes('next='))t+=(t.includes('?')?'&':'?')+'next='+urlEncode(top[2]+(top[5]?'#'+top[5]:''));",
+            format!("if(routeURL(t,true).row.name!==top[1]&&g[2]&&!t.includes('next='))t+=(t.includes('?')?'&':'?')+'next='+urlEncode(top[2]+(top[5]?'#'+top[5]:{part}''));"),
         )
     } else {
-        ("d", "", "")
+        ("d", "", String::new())
     };
     let tabs = plan.routes.iter().any(|row| row.tab);
     let tab = pick(tabs, "cur.tab=g[4];");
     // The compact router has one tab and does not name it.
     let same_tab = pick(super::expanded(plan), "&&(!adm.tab||adm.tab===nav.tab)");
+    // What opens over a refused first page is no sheet, since that page no longer shows. A modal page
+    // that is open already stays what it is.
+    let sheets = super::split::declared_sheets(plan);
+    let page = pick(
+        sheets,
+        "if(!(routeTop()[0]<published?.next))sheetShown.delete(e[0]);",
+    );
     // A message of another window can arrive before the slots and the guard table exist. Hoist
     // only the binding, so its `typeof` check waits for this assignment.
     js.push_str(&format!(
@@ -403,7 +427,7 @@ const stack=nav.stack,top=stack.at(-1);if(!top)return;asked??=top;\
 for(const e of stack){{\
 const d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d{top});\
 if(adm.held){{{set_hold_true}return;}}\
-if(adm.redirected&&(stack.length!==2||adm.row.name!==top[1])){{{set_hold_false}const back=e===top&&stack.length>1{same_tab};nav=routeMove(back?'go':'open',back?routeMove('back',nav,''):nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);if(hop<routeRows.length)return routeGuardEnforce(hop+1,asked);break;}}\
+if(adm.redirected&&(stack.length!==2||adm.row.name!==top[1])){{{set_hold_false}const back=e===top&&stack.length>1{same_tab};nav=routeMove(back?'go':'open',back?routeMove('back',nav,''):nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);{page}if(hop<routeRows.length)return routeGuardEnforce(hop+1,asked);break;}}\
 }}\
 if(nav.tabs){{\
 let tabs=nav.tabs,cloned=false;{refusals}\

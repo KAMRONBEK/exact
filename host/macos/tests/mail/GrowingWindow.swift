@@ -111,14 +111,57 @@ extension ExactMacAppDelegate {
           && spacedLayout.usageBoundsForTextContainer.height == height
       }
     }
+    func kern(_ text: NSAttributedString?, at index: Int = 0) -> CGFloat? {
+      guard let text, index < text.length else { return nil }
+      return text.attribute(.kern, at: index, effectiveRange: nil) as? CGFloat
+    }
+    guard let codeID = find("code"), let code = host.views[codeID] as? NSTextField,
+      let plainLine = host.views[find("plain")!] as? NSTextField,
+      let note = (host.views[find("note")!] as? SceneTextAreaScroll)?.textArea
+    else { fatalError("missing spaced fields") }
+    func checkCode(_ spacing: CGFloat?) {
+      until("still text with spacing \(String(describing: spacing))") {
+        code.currentEditor() == nil && kern(code.attributedStringValue) == spacing
+          && kern(code.placeholderAttributedString) == spacing
+      }
+      for text in [code.attributedStringValue, code.placeholderAttributedString] {
+        guard let text, text.length > 0 else { continue }
+        let line = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        precondition(line?.alignment == .center, "the letter-spacing lost the alignment")
+      }
+      precondition(code.accessibilityValue() as? String == code.stringValue)
+      precondition(kern(plainLine.attributedStringValue) == nil)
+    }
+    checkCode(8)
+    precondition(kern(note.textStorage) == 8 && note.typingAttributes[.kern] as? CGFloat == 8)
+    precondition(note.defaultParagraphStyle?.minimumLineHeight ?? 0 == 0)
+    precondition(window.makeFirstResponder(code))
+    guard let line = code.currentEditor() as? NSTextView else { fatalError("missing code editor") }
+    precondition(kern(line.textStorage) == 8, "the editor missed the letter-spacing")
+    line.insertText("7", replacementRange: NSRange(location: 6, length: 0))
+    until("typed digit") { host.snapshot?.text(codeID) == "1234567" }
+    precondition(kern(line.textStorage, at: 6) == 8)
+    line.insertText("", replacementRange: NSRange(location: 0, length: 7))
+    until("empty code") { host.snapshot?.text(codeID) == "" }
+    line.insertText("5", replacementRange: NSRange(location: 0, length: 0))
+    until("first digit") { host.snapshot?.text(codeID) == "5" }
+    precondition(kern(line.textStorage) == 8, "a cleared field lost its letter-spacing")
+    precondition(window.makeFirstResponder(plainLine))
+    guard let next = plainLine.currentEditor() as? NSTextView else { fatalError("missing editor") }
+    next.insertText("7", replacementRange: NSRange(location: 6, length: 0))
+    precondition(
+      kern(next.textStorage) == nil && kern(next.textStorage, at: 6) == nil,
+      "the next field kept the letter-spacing")
     checkSpaced(20)
     precondition(window.makeFirstResponder(spaced))
     spaced.insertText(" text", replacementRange: NSRange(location: 11, length: 0))
     checkSpaced(40)
     press("width")
     checkSpaced(20)
+    checkCode(nil)
     press("width")
     checkSpaced(40)
+    checkCode(8)
     let fullSize = richScroll.frame.size
     precondition(rich.frame.height == richScroll.contentSize.height)
     richScroll.setFrameSize(NSSize(width: fullSize.width, height: 44))

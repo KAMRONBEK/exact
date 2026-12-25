@@ -16,6 +16,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
     let mut default_mask = 0u128;
     let mut function_mask = 0u128;
     let mut timer_mask: u128 = 0;
+    let mut send_key_mask = 0u128;
     let mut failure_mask: u128 = 0;
     let mut refusal_mask: u128 = 0;
     let mut live_mask: u128 = 0;
@@ -67,6 +68,8 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
             function_mask |= bit;
         } else if t.timer_extension {
             timer_mask |= bit;
+        } else if t.send_key_extension {
+            send_key_mask |= bit;
         } else if t.failure_extension {
             failure_mask |= bit;
         } else if t.refusal_extension {
@@ -90,6 +93,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
         | comp_mask
         | frames_mask
         | paginated_mask
+        | send_key_mask
         | failure_mask
         | function_mask
         | timer_mask
@@ -112,6 +116,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
         "    /// Limits on one request.\n    pub const TIMEOUT_MASK: u128 = {timeout_mask:#034x};"
     );
     let _ = writeln!(w, "    /// Mask admitting delays evaluated at arm time.\n    pub const TIMER_MASK: u128 = {timer_mask:#034x};");
+    let _ = writeln!(w, "    /// Local keys on parallel sends.\n    pub const SEND_KEY_MASK: u128 = {send_key_mask:#034x};");
     let _ = writeln!(w, "    /// Mask admitting mutation failure handlers.\n    pub const FAILURE_MASK: u128 = {failure_mask:#034x};");
     let _ = writeln!(
         w,
@@ -1113,7 +1118,8 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     }
     let _ = writeln!(w, "        if (ADMITTED & table_id::DEFAULT_MASK) != 0 {{ self.validate_field_defaults()?; }}");
     let _ = writeln!(w, "        #[cfg(exact_functions)] if (ADMITTED & table_id::FUNCTION_MASK) != 0 {{ self.validate_functions_in(code)?; }}");
-    let _ = writeln!(w, "        if (ADMITTED & table_id::FAILURE_MASK) != 0 {{ self.validate_mutation_failures()?; }}");
+    let _ = writeln!(w, "        #[cfg(exact_send_keys)] if (ADMITTED & table_id::SEND_KEY_MASK) != 0 {{ self.validate_send_keys()?; }}");
+    let _ = writeln!(w, "        if (ADMITTED & table_id::FAILURE_MASK) != 0 {{ self.validate_mutation_failures::<ADMITTED>()?; }}");
     let _ = writeln!(
         w,
         "        if (ADMITTED & table_id::PAGINATED_MASK) != 0 {{ self.validate_resource_pages_in(code)?; }}"

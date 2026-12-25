@@ -91,6 +91,13 @@ fn seeded_sources(
         "the editor kept its old letter-spacing",
     );
     seed(
+        "unspaced-field",
+        "FieldSpacing.swift",
+        "if field.defaultTextAttributes[.kern] as? CGFloat != kern {",
+        "if !$active, field.defaultTextAttributes[.kern] as? CGFloat != kern {",
+        "the field missed its letter-spacing",
+    );
+    seed(
         "missing-mark",
         "Field.swift",
         "if marked && sendMarkedInput",
@@ -647,6 +654,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         "TextAreaSelection.swift",
         "MarkdownMenu.swift",
         "InsetTextField.swift",
+        "FieldSpacing.swift",
         "GrowingTextArea.swift",
         "Typography.swift",
         "TextStyle.swift",
@@ -656,6 +664,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
     sources.push(manifest.join("tests/s2_textarea/Scrolling.swift"));
     sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
+    sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
     sources.push(dir.join("Scene.swift"));

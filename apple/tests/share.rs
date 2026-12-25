@@ -74,3 +74,29 @@ fn a_shared_link_reaches_the_route_with_its_title() {
         ]
     );
 }
+
+/// The request of a share handler carries a kept secret only to a declared origin.
+#[test]
+fn a_shared_secret_goes_only_to_a_declared_origin() {
+    let send = include_str!("../share/Send.swift")
+        .replace("private nonisolated static func", "nonisolated static func")
+        .replace("Bundle.main.object(forInfoDictionaryKey: ", "value(")
+        .replace(
+            "SecItemCopyMatching(query as CFDictionary, &found)",
+            "keychain(query, &found)",
+        );
+    assert!(!send.contains("Bundle.main") && !send.contains("SecItemCopy"));
+    let result = screen::compile_and_run(
+        "share-send",
+        &[
+            ("Send.swift", &send),
+            ("ShareSend.swift", include_str!("swift/ShareSend.swift")),
+        ],
+        &["-parse-as-library"],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}

@@ -5736,6 +5736,30 @@
    "absent": true,
    "inherited": false
   },
+  "fit=\"none\"": {
+   "generated": "position:relative;display:flex;text-fit:none;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "fit=\"shrink 90%\"": {
+   "generated": "position:relative;display:flex;text-fit:shrink 90%;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "fit=\"shrink 62.5%\"": {
+   "generated": "position:relative;display:flex;text-fit:shrink 62.5%;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "fit=<absent>": {
+   "generated": "position:relative;display:flex;",
+   "same": true,
+   "absent": true,
+   "inherited": true
+  },
   "text_box_trim=\"none\"": {
    "generated": "position:relative;text-box-trim:none;",
    "same": true,

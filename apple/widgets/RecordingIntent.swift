@@ -4,7 +4,8 @@ import Foundation
 
 struct RecordingAttributes: ActivityAttributes {
   struct ContentState: Codable, Hashable {
-    let started: Date
+    /// Without a date the activity says to open the app, which then asks for the microphone.
+    let started: Date?
   }
 }
 

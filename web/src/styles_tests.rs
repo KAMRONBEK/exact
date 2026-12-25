@@ -185,6 +185,7 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
         StrokeMiterlimit => return pairs(&[("0", "1"), ("1", "1"), ("4", "4")]),
         Perspective => return pairs(&[("0", "none"), ("100", "100px"), ("300", "300px")]),
         FontStretch => return pairs(&[("\"75%\"", "75%"), ("\"125%\"", "125%")]),
+        Fit => return quoted(&["none", "shrink 90%", "shrink 62.5%"]),
         ContentVisibility => return quoted(&["visible", "auto"]),
         ContainIntrinsicHeight => return quoted(&["none", "auto 36px", "auto 36.5px"]),
         _ => {}
@@ -259,13 +260,8 @@ pub(crate) enum Outcome {
 /// Every case through one build of one fixture; a refused case is set aside
 /// and the rest built again, so one run reports every refusal.
 pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
-    let temp = std::env::temp_dir().join(format!(
-        "exact-styles-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&temp);
-    std::fs::create_dir_all(&temp).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let temp = dir.path();
     let hello = repository().join("apps/hello/app.json");
     std::fs::copy(hello, temp.join("app.json")).unwrap();
     let mut outcomes: Vec<Option<Outcome>> = cases.iter().map(|_| None).collect();
@@ -362,12 +358,7 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
             }
             continue;
         }
-        let result = crate::build(&crate::Build {
-            app: temp.clone(),
-            out: out.clone(),
-            development: false,
-            fragment: None,
-        });
+        let result = crate::build(&crate::tests::options(temp, &out));
         if result.exit_code == 0 {
             break std::fs::read_to_string(out.join("index.html")).unwrap();
         }
@@ -385,7 +376,6 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
             });
         }
     };
-    let _ = std::fs::remove_dir_all(&temp);
     let outcomes = outcomes
         .into_iter()
         .enumerate()
@@ -853,12 +843,7 @@ fn guide_examples_publish_logical_insets_and_a_script_free_grid() {
         let source = blocks.next().unwrap().split_once("```").unwrap().0;
         fs::write(app.path().join("app.contract"), source).unwrap();
         let out = app.path().join(name);
-        let result = crate::build(&crate::Build {
-            app: app.path().into(),
-            out: out.clone(),
-            development: false,
-            fragment: None,
-        });
+        let result = crate::build(&crate::tests::options(app.path(), &out));
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         fs::read_to_string(out.join("index.html")).unwrap()
     };
@@ -1126,4 +1111,39 @@ theme
             assert_eq!(html.matches("direction:rtl;").count(), copies);
         }
     }
+}
+
+/// `:active` takes the authored opacity and scale. A press eases, and the element's own
+/// `transition` outranks that rule.
+#[test]
+fn a_press_changes_opacity_and_scale() {
+    let page = crate::expr_tests::build(
+        r##"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button press=flip padding=8 scale=2:
+        :active:
+          scale=1.5
+          opacity=0.8
+        text "Fixed"
+      button press=flip padding=8 transition="scale 300ms linear":
+        :active:
+          scale=(on ? 0.5 : 0.9)
+        text (on ? "On" : "Off")
+"##,
+    )
+    .unwrap();
+    for css in [
+        ":active{scale:1.5!important}",
+        ":active{opacity:0.8!important}",
+        ":active{scale:0.5!important}",
+        ":active{scale:0.9!important}",
+        "]){transition:scale .12s ease-out,opacity .12s ease-out}}",
+    ] {
+        assert!(page.contains(css), "{css} in {page}");
+    }
+    assert!(page.contains("transition:scale 0.3s linear"), "{page}");
 }

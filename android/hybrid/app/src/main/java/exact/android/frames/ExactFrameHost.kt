@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.Rect
+import android.net.Uri
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
@@ -20,32 +21,36 @@ internal val SceneState.frames get() = videoTailHook as? ExactFrameHost
 private const val EXWF = 0x46575845
 private const val EXWR = 0x52575845
 
+internal class FrameCommand(val id: Int, val kind: Int, val delta: Int, val url: String)
+
 internal fun SceneState.readFrameTail(
     buf: ByteBuffer,
     pages: MutableMap<Int, FrameDocument>,
-    reloads: MutableList<Int>,
+    asked: MutableList<FrameCommand>,
 ) {
     fun tag() = if (buf.remaining() >= 4) buf.getInt(buf.position()) else 0
     if (tag() != EXWF && tag() != EXWR) return
     val updates = mutableMapOf<Int, FrameDocument>()
-    val commands = mutableListOf<Int>()
+    val commands = mutableListOf<FrameCommand>()
     while (true) {
         val kind = tag()
         if (kind != EXWF && kind != EXWR) break
-        check(buf.remaining() >= if (kind == EXWF) 13 else 8) { "truncated iframe record" }
+        check(buf.remaining() >= if (kind == EXWF) 13 else 17) { "truncated iframe record" }
         buf.int
         val id = buf.int
         check(id > 0) { "invalid iframe id" }
         if (kind == EXWR) {
-            commands.add(id)
+            val command = buf.get().toInt()
+            check(command in 0..3) { "invalid iframe command" }
+            commands.add(FrameCommand(id, command, buf.int, readUtf8(buf)))
         } else {
             val flags = buf.get().toInt()
-            check(flags in 0..3) { "invalid iframe flags" }
+            check(flags in 0..63) { "invalid iframe flags" }
             updates[id] = FrameDocument(readUtf8(buf), flags)
         }
     }
     pages.putAll(updates)
-    reloads.addAll(commands)
+    asked.addAll(commands)
 }
 
 internal inline fun SceneState.projectFrame(
@@ -70,12 +75,12 @@ internal class ExactFrameHost(
     private val root: FrameLayout,
     private val scene: SceneState,
     private val canvas: ExactCanvasView,
-    private val loaded: (Long, Int, Int, String) -> Unit,
+    private val report: (Long, Int, Int, Int, String) -> Unit,
 ) : (ByteBuffer) -> Unit {
     private val applyVideo = scene.videoTailHook
     private val pages = mutableMapOf<Int, FrameDocument>()
     private val mounts = mutableMapOf<Int, Mount>()
-    private val reloads = mutableListOf<Int>()
+    private val commands = mutableListOf<FrameCommand>()
 
     init {
         val videos = canvas.videoAncestorCheck
@@ -89,7 +94,7 @@ internal class ExactFrameHost(
 
     override fun invoke(buf: ByteBuffer) {
         applyVideo?.invoke(buf)
-        scene.readFrameTail(buf, pages, reloads)
+        scene.readFrameTail(buf, pages, commands)
     }
 
     fun hasFrameIn(id: Int) = pages.keys.any { it == id || scene.isWithin(it, id) }
@@ -98,7 +103,7 @@ internal class ExactFrameHost(
 
     fun clear(hard: Boolean) {
         pages.clear()
-        reloads.clear()
+        commands.clear()
         if (hard) {
             mounts.values.forEach { if (!it.page.gone) it.dispose() }
             mounts.clear()
@@ -128,8 +133,8 @@ internal class ExactFrameHost(
             mount.visibility = if (p == null) View.INVISIBLE else View.VISIBLE
             if (p != null) mount.place(node, p)
         }
-        for (id in reloads) mounts[id]?.let { if (!it.page.gone) it.web.reload() }
-        reloads.clear()
+        for (command in commands) mounts[command.id]?.let { if (!it.page.gone) it.run(command) }
+        commands.clear()
     }
 
     private inner class Mount(node: SceneNode, val page: FrameDocument) : FrameLayout(root.context) {
@@ -140,6 +145,8 @@ internal class ExactFrameHost(
         private val radii = FloatArray(8) { Float.NaN }
         private val next = FloatArray(8)
         val web = WebView(context)
+        private val client = FrameClient(page, ::dispose, ::send)
+        private var shown = ""
 
         init {
             addView(web)
@@ -152,20 +159,73 @@ internal class ExactFrameHost(
                 setSupportMultipleWindows(true)
                 javaScriptEnabled = page.scripts
             }
-            val client = FrameClient(page, ::dispose) {
-                val target = scene.nodes[idAtMount]
-                if (target != null && current() && mounts[idAtMount] === this) {
-                    loaded(scene.revision, idAtMount, target.generation, page.source)
-                }
-            }
             web.webViewClient = client
-            if (page.scripts) web.webChromeClient = object : WebChromeClient() {
+            web.webChromeClient = object : WebChromeClient() {
+                override fun onReceivedTitle(view: WebView, title: String?) {
+                    if (state() != shown) send(FrameDocument.CHANGED)
+                }
+
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                     if (message.message() == BLOCKED) Log.w(TAG, BLOCKED)
                     return true
                 }
             }
-            if (page.canLoad) web.loadUrl(client.url) else Log.w(TAG, "Blocked iframe source")
+            if (page.canLoad) {
+                page.ask()
+                web.loadUrl(client.url)
+            } else Log.w(TAG, "Blocked iframe source")
+        }
+
+        fun run(command: FrameCommand) {
+            when (command.kind) {
+                1 -> {
+                    val url = command.url.trim { it <= ' ' }
+                    // WebView ignores an address without a host, and finds one after any number of slashes.
+                    val host = Uri.parse("http://" + url.substringAfter(':').trimStart('/', '\\')).host
+                    val opens = FrameDocument.link(Uri.parse(url).scheme) && host != ""
+                    if (!opens && !url.equals("about:blank", true)) {
+                        Log.w(TAG, BLOCKED)
+                        return send(FrameDocument.FAILED, "NotSupportedError", "navigate takes an http or https address")
+                    }
+                    page.ask()
+                    web.loadUrl(url)
+                }
+                3 -> {
+                    web.stopLoading()
+                    if (page.stop()) send(FrameDocument.FAILED, "AbortError", "stopLoading")
+                }
+                else -> {
+                    if (command.delta != 0 && !web.canGoBackOrForward(command.delta)) {
+                        return send(FrameDocument.FAILED, "InvalidStateError", "no history entry at ${command.delta}")
+                    }
+                    page.ask()
+                    if (command.delta == 0) web.reload() else web.goBackOrForward(command.delta)
+                }
+            }
+        }
+
+        // The two history bits, the address and the title.
+        private fun state(): String {
+            val url = web.url.orEmpty()
+            val history = (if (web.canGoBack()) 1 else 0) or (if (web.canGoForward()) 2 else 0)
+            // The private address of inline HTML is no address of the app's.
+            val address = if (page.inline && url.startsWith(client.url)) url.replaceFirst(client.url, "about:blank") else url
+            return "$history\n$address\n${page.title(web.title, url)}"
+        }
+
+        // Eight lines that the engine reads in `input/frames.rs`.
+        private fun send(event: Int, error: String = "", message: String = "", destination: String = "") {
+            if (!page.listens(event)) return
+            val target = scene.nodes[idAtMount]
+            if (target == null || !current() || mounts[idAtMount] !== this) return
+            val rev = scene.revision
+            if (event == FrameDocument.LOAD) return report(rev, idAtMount, target.generation, 21, page.source)
+            val state = state()
+            if (event == FrameDocument.CHANGED) shown = state
+            val (history, url, title) = state.split('\n')
+            val bits = history.toInt() or (if (page.loading) 4 else 0)
+            val lines = listOf(event, bits, url, destination, title, error, message, page.source)
+            report(rev, idAtMount, target.generation, 3, lines.joinToString("\n"))
         }
 
         fun current() = scene.nodes[idAtMount]?.inputToken === token
@@ -242,7 +302,7 @@ private const val TAG = "ExactFrame"
 private class FrameClient(
     private val page: FrameDocument,
     private val dispose: () -> Unit,
-    private val loaded: () -> Unit,
+    private val send: (Int, String, String, String) -> Unit,
 ) : WebViewClient() {
     val url = if (page.inline) "https://${UUID.randomUUID()}.exact.invalid/" else page.address
 
@@ -256,34 +316,56 @@ private class FrameClient(
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-        if (FrameDocument.link(request.url.scheme)) return false
+        if (FrameDocument.link(request.url.scheme)) {
+            if (!request.isForMainFrame) return false
+            if (request.hasGesture() && !request.isRedirect) {
+                send(FrameDocument.NAVIGATE, "", "", request.url.toString())
+            }
+            page.ask()
+            return false
+        }
         Log.w(TAG, BLOCKED)
         return true
     }
 
     override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) = page.start()
 
+    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        val failure = page.commit()
+        send(FrameDocument.CHANGED, "", "", "")
+        if (failure != null) failed(failure)
+    }
+
     override fun onPageCommitVisible(view: WebView, url: String) {
         if (page.scripts && (!page.inline || url != this.url)) view.evaluateJavascript(LINK_POLICY, null)
     }
 
     override fun onPageFinished(view: WebView, url: String) {
-        if (view.url != url || !page.finish()) return
-        if (page.listens) loaded()
+        val failure = page.finish(url, view.url) ?: return
+        if (failure.isNotEmpty()) return failed(failure)
+        send(FrameDocument.LOAD, "", "", "")
+        send(FrameDocument.SUCCEEDED, "", "", "")
     }
 
-    private fun failed(request: WebResourceRequest, code: Int) {
-        if (request.isForMainFrame && page.finish()) Log.w(TAG, "iframe load failed ($code)")
+    private fun failed(reason: String) {
+        Log.w(TAG, "iframe load failed ($reason)")
+        send(FrameDocument.FAILED, "NetworkError", reason, "")
+    }
+
+    private fun failed(request: WebResourceRequest, reason: String, answered: Boolean) {
+        if (request.isForMainFrame) page.fail(request.url.toString(), reason, answered)
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
-        failed(request, error.errorCode)
+        failed(request, error.description.toString(), answered = false)
 
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) =
-        failed(request, response.statusCode)
+        failed(request, "HTTP ${response.statusCode}", answered = true)
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         Log.w(TAG, "iframe renderer exited")
+        page.stop()
+        send(FrameDocument.FAILED, "crashed", "the page's renderer ended", "")
         return page.rendererGone(dispose)
     }
 }

@@ -367,6 +367,115 @@ ${data ? '      for item in items key=item:\n        text item' : ''}
 const opened = (page, id) => page.getByTestId(id)
   .evaluate(node => node.matches(':popover-open'));
 
+const singleItem = item => `component App:
+  view:
+    column:
+      button "Open" popovertarget="menu"
+      column id="menu" testId="menu" popover="auto" role="menu":
+        ${item}
+      button "After"
+`;
+
+async function leaveMenu(page, selector) {
+  await press(page, 'Open');
+  await page.getByTestId('menu').locator(selector).focus();
+  expect(await opened(page, 'menu')).toBe(true);
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('After');
+  expect(await opened(page, 'menu')).toBe(false);
+}
+
+published('Tab leaves a menu with only a tabindex', 'tab-index',
+  singleItem('view tabindex=0'), '/', page => leaveMenu(page, '[tabindex]'));
+published('Tab leaves a menu with only a Markdown link', 'tab-markdown',
+  singleItem('text "[Guide](https://example.com/)" markup="markdown"'), '/', page => leaveMenu(page, 'a'));
+published('Tab leaves a menu already open when a nested fragment starts', 'tab-fragment',
+  singleItem('button "Item"'), null, async (page, mode, html) => {
+    await page.setContent('<main data-exact-tabs><div id="mount"></div></main>');
+    const mount = page.locator('#mount');
+    // A host can insert the fragment and use its HTML before running its scripts.
+    await mount.evaluate((node, source) => { node.innerHTML = source; }, html);
+    await press(page, 'Open');
+    await mount.evaluate(node => {
+      for (const script of node.querySelectorAll('script'))
+        script.replaceWith(Object.assign(document.createElement('script'), {text:script.text}));
+    });
+    await page.getByRole('button', {name:'Item'}).focus();
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('After');
+    expect(await opened(page, 'menu')).toBe(false);
+  }, ['--fragment', 'mount']);
+
+published('Tab keeps only the menu that opened a manual popover', 'tab-manual', `component App:
+  view:
+    column:
+      button "Open" popovertarget="menu"
+      column id="menu" testId="menu" popover="auto" role="menu":
+        button "Item" popovertarget="panel"
+      column id="panel" popover="manual" testId="panel":
+        button "Write"
+      button "After"
+`, '/', async page => {
+  for (const related of [true, false]) {
+    await press(page, 'Open');
+    const item = page.getByRole('button', {name:'Item'});
+    if (related) await item.click();
+    else await page.getByTestId('panel').evaluate(node => node.showPopover());
+    await item.focus();
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('Write');
+    expect(await opened(page, 'panel')).toBe(true);
+    expect(await opened(page, 'menu')).toBe(related);
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('After');
+    expect(await opened(page, 'menu')).toBe(false);
+    await page.getByTestId('panel').evaluate(node => node.hidePopover());
+  }
+});
+
+published('a static entry keeps the other route’s menu keys', 'entry-keys', `routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state seen = ""
+  action remember(key: string):
+    seen = key
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        button "Menu" popovertarget="menu"
+        column id="menu" role="menu" popover="auto" testId="menu" keydown=remember:
+          button "Cut"
+          button "Copy"
+        button "After"
+        text seen testId="seen"
+      else:
+        link "Home" href="/"
+        row role="radiogroup" aria-label="Size":
+          button "Small" role="radio" aria-checked=true
+          button "Large" role="radio" aria-checked=false
+`, '/other', async (page, mode) => {
+  await page.evaluate(() => { window.entry = true; });
+  await page.getByRole('link', {name:'Home'}).click();
+  await page.getByRole('link', {name:'Other'}).click();
+  await page.getByRole('link', {name:'Home'}).waitFor();
+  await page.goBack();
+  if (mode === 'development') expect(await page.evaluate(() => window.entry)).toBe(true);
+  await press(page, 'Menu');
+  await page.getByRole('button', {name:'Cut'}).focus();
+  await page.keyboard.press('ArrowDown');
+  expect(await text(page, 'seen')).toBe('ArrowDown');
+  expect(await page.locator(':focus').textContent()).toBe('Cut');
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('Copy');
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('After');
+  expect(await opened(page, 'menu')).toBe(false);
+});
+
 for (const [kind, opener, action] of [
   ['popovertarget', 'popovertarget="more"', ''],
   ['showPopover', 'id="opener" press=reveal', '  action reveal:\n    showPopover("more", source="opener")'],
@@ -487,16 +596,40 @@ component App:
   await page.getByText('Count 1', {exact: true}).waitFor();
 });
 
-published('a page beside static documents shows its fragment', 'fragment-documents', `routes nav:
-  home "/" render=request
+for (const [what, name, state, shown, query = ''] of [
+  ['text', 'text', '', 'text fragment(top(nav)) testId="part"'],
+  ['a derive', 'derive', '  derive part = fragment(top(nav))\n', 'text part testId="part"'],
+  ['the address of a link beside a button', 'link', '  state count = 0\n  action add:\n    count = count + 1\n',
+    'button `Add ${count}` press=add\n        link "Same part" href=`/articles/intro#${fragment(top(nav))}` testId="part"'],
+  ['text of a page with a query parameter', 'query', '', 'text fragment(top(nav)) testId="part"', ' ?q: string = ""'],
+]) published(`a page beside static documents follows its fragment in ${what}`, 'fragment-documents-' + name, `routes nav:
+  home "/"${query} render=request
   article "/articles/:slug" render=build pages=["intro"]
 component App:
-  view:
+${state}  view:
     column:
-      link "Home" href="/"
+      link "Second part" href="/#second"
+      link "Intro" href="/articles/intro"
       if top(nav).name == "home":
-        text fragment(top(nav)) testId="part"
-`, '/#first', page => page.getByText('first', {exact: true}).waitFor());
+        ${shown}
+`, '/#first', async page => {
+  const shows = part => page.waitForFunction(part => {
+    const node = document.querySelector('[data-testid="part"]');
+    return (node?.getAttribute('href')?.split('#')[1] ?? node?.textContent) === part;
+  }, part);
+  await shows('first');
+  await page.getByRole('link', {name: 'Second part'}).click();
+  await shows('second');
+  await page.goBack();
+  await shows('first');
+  await page.goForward();
+  await shows('second');
+  // The page after the link has the script with the router.
+  await page.getByRole('link', {name: 'Intro'}).click();
+  await page.getByTestId('part').waitFor({state: 'detached'});
+  await page.goBack();
+  await shows('second');
+});
 
 for (const [what, name, routes] of [
   ['', 'markdown-link', ''],
@@ -555,5 +688,55 @@ ${routes}component App:
       await heading(page, to);
       await page.goto(new URL('/counter', page.url()).href);
     }
+  });
+}
+
+// The link opens the help page in the document of the first page.
+const home = 'home "/" render', help = 'help "/help" render';
+for (const [what, name, routes, parts, path = '/'] of [
+  ['request-rendered', 'reload-request', `${home}=request\n  ${help}=request`, ['state', 'follow']],
+  ['build-rendered', 'reload-build', `${home}=build\n  ${help}=build`, ['state', 'follow']],
+  ['nested, in an app without an action for links', 'reload-nested',
+    `${home}=request:\n    ${help}=request`, ['state']],
+  ['beside a page that only a query gives a script', 'reload-query',
+    `${home}=request\n  ${help}=request`, ['follow', 'query'], '/?q=x'],
+]) {
+  const has = (part, source) => parts.includes(part) ? source : '';
+  published(`Back after a reload leaves a page without a script: ${what}`, name, `routes nav:
+  ${routes}
+component App:
+${has('state', `  state count = 0
+  action add:
+    count = count + 1
+`)}${has('follow', `  action follow(url: string):
+    nav = go(nav, url)
+`)}  view:
+    column navigationKey=\`\${top(nav).id}\`${has('follow', ' navigate=follow')}:
+      h1 top(nav).name
+      if top(nav).name == "home":
+${has('state', `        button "Add" press=add
+        text \`Count \${count}\`
+`)}${has('query', `        text searchParam(top(nav), "q")
+`)}        link "Help" href="/help"
+      if top(nav).name == "help":
+        text "No script"
+`, path, async page => {
+    await page.evaluate(() => { window.same = true; });
+    await page.getByRole('link', {name: 'Help'}).click();
+    await heading(page, 'help');
+    expect(await page.evaluate(() => window.same)).toBe(true);
+    await page.reload();
+    // A part of the page that is open is no other page.
+    await page.evaluate(() => {
+      window.same = true;
+      location.hash = 'part';
+    });
+    await page.goBack();
+    expect(new URL(page.url()).pathname + new URL(page.url()).hash).toBe('/help');
+    await page.goForward();
+    await page.goBack();
+    expect(await page.evaluate(() => window.same)).toBe(true);
+    await page.goBack();
+    await heading(page, 'home');
   });
 }

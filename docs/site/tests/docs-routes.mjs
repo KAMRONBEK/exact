@@ -21,11 +21,11 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     await page.waitForURL('**/docs/agents');
     expect(await page.getByTestId('toc').isVisible()).toBe(true);
     await page.getByTestId('page-previous').click();
-    await page.waitForURL('**/docs/learn/porting-from-mobile');
+    await page.waitForURL('**/docs/examples/caltrain');
     await page.getByTestId('page-previous').click();
-    await page.waitForURL('**/docs/migrate');
+    await page.waitForURL('**/docs/examples/badge');
     await page.getByTestId('page-next').click();
-    await page.waitForURL('**/docs/learn/porting-from-mobile');
+    await page.waitForURL('**/docs/examples/caltrain');
     await page.getByTestId('page-next').click();
     await page.waitForURL('**/docs/agents');
     await page.getByTestId('page-next').click();
@@ -33,6 +33,21 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     expect(await page.getByTestId('page-next').count()).toBe(0);
     await page.getByTestId('page-previous').click();
     await page.waitForURL('**/docs/agents');
+  }));
+
+  test('the Recipes sidebar group starts collapsed in Home and expands on click or on a recipe page', () => withPage({}, async page => {
+    await visit(page, '/docs/start');
+    const toggle = page.getByTestId('nav-toggle-recipes');
+    const tabsLink = page.getByTestId('nav-recipeTabs');
+    expect(await toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(await tabsLink.isVisible()).toBe(false);
+    await toggle.click();
+    expect(await toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(await tabsLink.isVisible()).toBe(true);
+    await tabsLink.click();
+    await page.waitForURL('**/docs/recipes/tabs');
+    expect(await page.getByTestId('nav-toggle-recipes').getAttribute('aria-expanded')).toBe('true');
+    expect(await page.getByTestId('nav-recipeTabs').getAttribute('aria-current')).toBe('page');
   }));
 
   test('a chapter opens its guide group and its breadcrumb leads back to the overview', () => withPage({}, async page => {
@@ -71,6 +86,19 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     await visit(page, '/missing-website');
     await page.getByTestId('not-found').waitFor();
     await page.getByTestId('suggestions').locator('a[href="/docs/start-site"]').waitFor();
+  }));
+
+  test('an unknown path suggests pages of its own version first and names the archived version of a page', () => withPage({}, async page => {
+    for (const [path, first] of [['/docs/layout', false], ['/docs/recipes/keyboard', false], ['/docs/exact2/layout', true]]) {
+      await visit(page, path);
+      const links = page.getByTestId('suggestions').getByRole('link');
+      await links.first().waitFor();
+      const shown = await links.evaluateAll(all => all.map(a => [a.pathname.startsWith('/docs/exact2/'), a.textContent]));
+      const archived = shown.map(([old]) => old);
+      expect(archived, path).toEqual([...archived.filter(old => old === first), ...archived.filter(old => old !== first)]);
+      expect(archived[0], path).toBe(first);
+      for (const [old, title] of shown) expect(title.endsWith(' (Exact 2)'), title).toBe(old);
+    }
   }));
 
   test('a negative vote offers the page issue link and a positive vote only thanks the reader', () => withPage({}, async page => {

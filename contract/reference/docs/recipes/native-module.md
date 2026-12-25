@@ -7,8 +7,8 @@ plan. Each host needs a working implementation for the operation it runs
 (LLP 1172.008 E7).
 
 On iOS, macOS, Android and Linux, Contract can call `writeText` from
-`@exact/clipboard` as a statement. The
-web also supports selected calls such as `getInfo` from `@exact/device`.
+`@exact/clipboard` as a statement. iOS, macOS, Android and the web also
+support selected calls such as `getInfo` from `@exact/device`.
 Check each target with `exact check <host>`. An import can pass a check
 without a host even when no host can run the operation.
 

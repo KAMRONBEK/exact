@@ -284,9 +284,20 @@ fn a_rebuild_replaces_only_what_the_last_build_wrote() {
     fs::write(&index, page).unwrap();
     assert!(bake(&app, &out, &[]).status.success());
     fs::write(out.join("CNAME"), "example.com").unwrap();
-    refuse(&app, &out, "files were added");
-    fs::create_dir(scratch.0.join("unrelated")).unwrap();
-    refuse(&app, &scratch.0.join("unrelated"), "no build record");
+    refuse(&app, &out, "did not write CNAME");
+    let text = String::from_utf8(bake(&app, &out, &[]).stdout).unwrap();
+    assert!(
+        text.contains("error[web.environment] environment\n"),
+        "{text}"
+    );
+    fs::remove_file(out.join("CNAME")).unwrap();
+    assert!(bake(&app, &out, &[]).status.success());
+    records();
+    let unrelated = scratch.0.join("unrelated");
+    fs::create_dir(&unrelated).unwrap();
+    refuse(&app, &unrelated, "no build record");
+    fs::write(unrelated.join("notes.txt"), "mine").unwrap();
+    refuse(&app, &unrelated, "holds notes.txt but has no record");
 }
 
 #[test]

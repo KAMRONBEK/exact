@@ -281,6 +281,7 @@ impl CoreLayoutDriver {
                 Align::Baseline => AlignItems::Baseline,
             },
             align_self: pick(&SELF_ALIGNMENT, style.align_self)?,
+            order: style.order(),
             justify_content: pick(&CONTENT, style.justify)?.0,
             align_content: pick(&CONTENT, style.align_content)?.1,
             writing,

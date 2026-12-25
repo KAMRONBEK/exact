@@ -1204,7 +1204,7 @@ pub(super) fn inspect<const SELECT: u32>(
         && (!matches!(
             host,
             AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
-        ) || cfg!(all(exact_core_product, not(exact_list_selection))))
+        ) || cfg!(not(exact_list_selection)))
     {
         count(
             crate::support::LIST_SELECTION.into(),

@@ -240,18 +240,21 @@ fn migrate_reports_a_finding_with_a_source_range_for_each_refusal() {
   id: string
 component App
   view
-    text "été" --top="var(--exact-safe-area-inset-top)" --left="var(--exact-safe-area-inset-left)"
+    text "été" color=(1 + )
+component Badge
+  view
+    text "été" color=(2 + ]
 "#;
     let found: Vec<_> = migration_refusals(source)
         .iter()
         .map(|finding| {
             let range = finding.range.as_ref().unwrap();
-            assert_eq!((range.file.as_str(), range.line), ("app.contract", 5));
-            assert!(finding.message.starts_with("[migrate-scoped-property] "));
-            (&source[range.start..range.end], range.column)
+            assert_eq!(range.file, "app.contract");
+            assert!(finding.message.starts_with("[syntax-expected-expression] "));
+            (&source[range.start..range.end], range.line, range.column)
         })
         .collect();
-    assert_eq!(found, [("--top", 16), ("--left", 57)]);
+    assert_eq!(found, [(")", 5, 27), ("]", 8, 27)]);
 }
 
 #[test]
@@ -270,15 +273,18 @@ fn migrate_locates_the_end_of_an_unfinished_file() {
 
 #[test]
 fn migrate_labels_a_converted_position_without_claiming_a_source_range() {
-    let source = "shape Note\n  id: string\ncomponent App:\n  view:\n    column(id=\"été\", --pad=4, gap=2)\n";
+    let source = "component App\n  view\n    button(\"é\", -exact-press-scale=0.5, padding=4)\n";
     let errors = migration_refusals(source);
     let [error] = errors.as_slice() else {
         panic!("{errors:?}");
     };
     assert!(error.range.is_none());
-    assert!(error.message.starts_with(
-        "[syntax-expected-expression] At line 6, column 21 after the syntax conversion, "
-    ));
+    assert!(
+        error.message.starts_with(
+            "[syntax-expected-expression] At line 4, column 7 after the syntax conversion, "
+        ),
+        "{error:?}"
+    );
 }
 
 #[test]

@@ -9,12 +9,13 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Button (`button`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Text field (`input`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Text area (`textarea`) | Yes | Yes | Yes | Yes | Yes | Refused |
-| Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Not yet | Yes | Yes |
-| Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Not yet | Yes | Yes |
+| Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Yes | Yes | Yes |
+| Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Yes | Yes | Yes |
 | Radio button (`input type="radio"`) | Refused | Refused | Refused | Not yet | Refused | Refused |
 | Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes | Yes |
-| Date or time (`input type="date"`, `type="time"`) | Yes | Yes | Yes | Not yet | Yes | Refused |
+| Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
+| Time (`input type="time"`) | Yes | Yes | Yes | Not yet | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Refused | Refused | Not yet | Refused | Refused |
 | Colour (`input type="color"`) | Yes | Not yet | Refused | Not yet | Not yet | Refused |
 | File (`input type="file"`) | Refused | Yes | Refused | Refused | Yes | Refused |
@@ -26,7 +27,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIDatePicker`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSDatePicker` (date or time), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, and a canvas for buttons, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, a `DatePickerDialog` for a date, and a canvas for buttons, switches, checkboxes, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
@@ -59,6 +60,8 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add on
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 
+The web accepts `buttonStyle` and ignores it: every style is the browser's plain button. To draw a prominent button there, give the button its own `background-color` in place of `buttonStyle`.
+
 On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` uses the system accent color. `filled` uses the same color. Neither `accent-color` nor a Forma `AccentColor` override changes these button faces. AppKit keeps the button’s natural size and draws its pressed and disabled states. If you lower `opacity` on a disabled prominent button, that value controls the dimming. The style leaves the window’s default action and Return key behavior unchanged.
 
 On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
@@ -67,7 +70,7 @@ On Android, `filled` and `bordered-prominent` use the accent with a contrasting 
 
 A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
 
-The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
+Linux refuses `buttonStyle`. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
 ## Text fields
 
@@ -117,7 +120,9 @@ A component can declare one pair. To validate an edit or handle an optional reco
 
 ## Switches, pickers and radio buttons
 
-Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS, macOS and Linux refuse `input type="radio"`. Android accepts it but does not draw it yet.
+Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS, macOS, Linux and Windows refuse `input type="radio"`. Android accepts it but does not draw it yet.
+
+On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
 
 ```contract
 component App:
@@ -138,7 +143,7 @@ component App:
 
 This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A `select` holds only `option` elements, and each `option` belongs in a `select` (`lower-option-parent`).
 
-On the web and iOS, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. On these two hosts, the picker stays blank until an option matches the bound value.
+On the web, iOS and macOS, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. On these three hosts, the picker stays blank until an option matches the bound value.
 
 ```contract
 component App:
@@ -154,7 +159,25 @@ component App:
       button "Show business plan" press=add
 ```
 
-On macOS, Linux and Windows, use fixed options and bind a value that matches one of them. Android accepts fixed options but does not draw a picker yet. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
+On Android, Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
+
+### Limit a time to an overnight range
+
+On `input type="time"`, a `min` later than `max` sets a range that runs past midnight. This app keeps a time from 23:00 through 02:00:
+
+```contract
+component App:
+  state start = "23:30"
+  action setStart(v: string):
+    if v >= "23:00" || (v != "" && v <= "02:00"):
+      start = v
+  view:
+    input type="time" min="23:00" max="02:00" value=start change=setStart aria-label="Start"
+```
+
+The macOS and Linux pickers accept only times in the range. In a browser, a person can still type a time outside it, so check the value in the action as shown. The `v != ""` test ignores a cleared field.
+
+iOS refuses a `min` later than `max` (`host.ios.time-precision`). For iOS, leave out `min` and `max` and keep the check in the action. Android accepts this app but does not draw a time input yet, and Windows refuses time inputs.
 
 ### State-bound attributes on the web
 
@@ -246,7 +269,7 @@ This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses 
 3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
 4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
 
-On Android, use a wrapping `label` for text fields only. For a checkbox, switch or `select`, put `aria-label` directly on the control.
+On Android, a `label` can wrap a text field, a `textarea`, a checkbox or a switch. Put `aria-label` directly on any other control.
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 
@@ -304,7 +327,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. `EmptyS
 
 ### Props of the other parts
 
-Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last column lists the hosts where a call inside a `column` with every option set to `none` passes `exact check`. Keep `AnswerTile` and `RoundButton` inside a parent element. Both choose what to draw with a conditional, which cannot be the root of a view.
+Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last column says on which of the web, iOS, Android, macOS and Linux a call inside a `column` with every option set to `none` passes `exact check`. Keep `AnswerTile` and `RoundButton` inside a parent element. Both choose what to draw with a conditional, which cannot be the root of a view.
 
 | Part | Props | Passes `exact check` on |
 | --- | --- | --- |
@@ -313,9 +336,9 @@ Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last col
 | `StatBar` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web, Android, macOS |
 | `AnswerTile` | `label: string`, `status: string`, `press: action`, `testId: string` | Web, iOS, Android, macOS |
 | `RoundButton` | `label: string`, `tint: string?`, `press: action`, `disabled: bool`, `testId: string` | iOS, Android, macOS |
-| `SummaryCard` | `label: string`, `value: string`, `detail: string`, `progress: number?`, `symbol: string?` | None yet |
-| `RingProgress` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | None yet |
-| `DoneMark` | `caption: string`, `done: bool` | None yet |
+| `SummaryCard` | `label: string`, `value: string`, `detail: string`, `progress: number?`, `symbol: string?` | Web, iOS, Android, macOS |
+| `RingProgress` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web |
+| `DoneMark` | `caption: string`, `done: bool` | Web, iOS, Android, Linux |
 
 - **`fraction` and `progress`** run from 0 to 1.
 - **`status`** is `"idle"`, `"selected"`, `"correct"`, `"wrong"`, `"dimmed"` or `"chosen"`.

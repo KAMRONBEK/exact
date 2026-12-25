@@ -450,6 +450,9 @@ function holdScrollEnd() {
   document.addEventListener('scrollend', event => {
     if (window.holdScrollEnd) event.stopImmediatePropagation();
   }, true);
+  addEventListener('scroll', event => {
+    if (window.holdScroll) event.stopImmediatePropagation();
+  }, true);
 }
 
 // A large scroll runs the band before paint, without requesting a frame.
@@ -588,12 +591,15 @@ async function edgeSequence(page, port, frames, scenario, settlesInside = false)
   await frames(page);
   const first = await sample();
   expect(first.edges, 'the first measured approach reports the end').toBe(1);
-  if (scenario === 'S6') {
+  if (scenario === 'S6' || scenario === 'S6-quiet') {
     await page.getByTestId(first.leading.key.replace('row-', 'detail-')).evaluate(link => link.click());
     await page.getByTestId('detail').waitFor();
+    // Chrome does not always send a scroll event when Back restores the document's position.
+    await page.evaluate(quiet => { window.holdScroll = quiet; }, scenario === 'S6-quiet');
     await page.goBack();
     await page.getByTestId(first.tail.key).waitFor();
     await frames(page);
+    await page.evaluate(() => { window.holdScroll = false; });
     const restored = await sample();
     expect(restored.offset, 'Back restores the previous offset').toBe(first.offset);
     console.info('WINDOW_EDGE_SEQUENCE=' + JSON.stringify({ scenario, port, reports: restored.edges, first, after: restored }));
@@ -1159,7 +1165,7 @@ export function registerMeasuredCases({ withPage, frames, seed, changeDocument, 
   // A first paint can measure the tall row before the refused crossing begins.
   const heldTail = [...heldMeasurements, () => { window.holdRowMeasurements = 'row-20'; }];
   function sequence(port, mode, scenario, change = html => html, suffix = '', settlesInside = false) {
-    const short = ['S1', 'S2', 'S3', 'S6', 'S7', 'S8', 'return'].includes(scenario);
+    const short = ['S1', 'S2', 'S3', 'S6', 'S6-quiet', 'S7', 'S8', 'return'].includes(scenario);
     const fixture = settlesInside ? '-edge-short-settled' : short ? '-edge-short-page' : '-edge-long-page';
     const name = '-' + scenario + suffix;
     changeDocument(port + '-' + mode + fixture, name, html => change(holdGrowingBand(html)));
@@ -1174,8 +1180,8 @@ export function registerMeasuredCases({ withPage, frames, seed, changeDocument, 
       withPage(port, mode, page => widthApproach(page, port, frames, kind), '-approach-tall', holdScrollEnd));
   }
   for (const mode of ['release', 'development']) for (const port of ['element', 'document']) {
-    for (const scenario of ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', 'S10', 'S11', 'return']) {
-      if ((scenario === 'S8' && port !== 'document') || (scenario === 'S11' && port !== 'element')) continue;
+    for (const scenario of ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S6-quiet', 'S7', 'S8', 'S9', 'S10', 'S11', 'return']) {
+      if ((['S6-quiet', 'S8'].includes(scenario) && port !== 'document') || (scenario === 'S11' && port !== 'element')) continue;
       test(scenario === 'return' ? `${port} ${mode} a return to the measured end within one gesture` :
         `edge sequence ${scenario} on ${port} in ${mode}`, () => sequence(port, mode, scenario));
     }

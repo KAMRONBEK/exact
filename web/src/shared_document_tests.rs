@@ -1,7 +1,7 @@
 //! Later documents of a shared publication: each is projected for its own route only when
 //! the split replaces its activation, and its handler census counts its own records.
-use crate::census::{Census, PublicationWork};
-use crate::{build_for, drawing, ColdEntries, Envelope};
+use crate::census::PublicationWork;
+use crate::{ColdEntries, Envelope, Measure};
 
 /// Nine parameter shells share one URL module; `item` holds `body` beside its link to `about`.
 fn shared(common: &str, body: &str) -> String {
@@ -39,16 +39,7 @@ component App
 fn publish(source: &str, cold: ColdEntries, work: PublicationWork) -> (Envelope, String) {
     let (_temp, mut build) = crate::regressions_tests::fixture(source);
     build.development = false;
-    let mut census = Census::default();
-    census.publication_work = std::rc::Rc::new(work);
-    let result = build_for(
-        &build,
-        None,
-        cold,
-        drawing::Transport::Worker,
-        crate::Measure::ExactBrotli,
-        &mut census,
-    );
+    let result = crate::tests::build_with_work(&build, cold, Measure::ExactBrotli, work);
     let shell = std::fs::read_to_string(build.out.join("routes/1.html")).unwrap_or_default();
     (result, shell)
 }

@@ -97,6 +97,7 @@ pub(crate) struct Page {
     pub grouped_style: String,
     pub part_style: String,
     pub tooltip: bool,
+    pub shortcut_blur: bool,
     dialog_popover: bool,
     popover_display: bool,
     dialog_display: bool,
@@ -221,6 +222,7 @@ pub(crate) fn project_plan<'p>(
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(runner.plan());
     plan.idref_sources = sources.map(|(map, _)| map);
     plan.event_fields = sources.map(|(map, _)| map.event_fields());
+    plan.expansions = sources.map(|(map, _)| map.expansions());
     // The handler census compares this document's records with what it emits.
     census.document_handlers.clear();
     #[cfg(test)]
@@ -500,8 +502,18 @@ pub(crate) fn project_plan<'p>(
     }
     page.animation_style = crate::keyframes::stylesheet(plan, exits);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
-    page.part_style
-        .extend(plan.facts.materials.borrow().iter().cloned());
+    // Only the finished page tells us whether a hint can need ::after for a shortcut.
+    for rule in plan.facts.materials.borrow().iter() {
+        if page.shortcut_blur && rule.contains("::after") {
+            let blur = "[data-exact-material=progressive-blur]";
+            page.part_style.push_str(&rule.replace(
+                &format!("{blur}::after"),
+                &format!("{blur}:not([data-tooltip-shortcut])::after,{blur}[data-tooltip-shortcut]::before"),
+            ));
+        } else {
+            page.part_style.push_str(rule);
+        }
+    }
     if page.popover_display {
         page.part_style.push_str("[popover]:not(");
         page.part_style
@@ -981,7 +993,6 @@ fn open(
                 PropId::Min if stepped_range => {}
                 PropId::NativeViewModuleName | PropId::NativeViewProps if native_view.is_some() => {
                 }
-                PropId::ListRows if cold_mount || window.is_some() => {}
                 PropId::AccessibilityRole
                     if part.role.is_some()
                         || part.wrapper.is_some() && value.as_str() == Some("listitem") => {}
@@ -1025,12 +1036,7 @@ fn open(
                                 attrs.push_str(" inert");
                             }
                         }
-                    } else if !*split
-                        && crate::routes::joined(plan)
-                        && (crate::output::plan_has_tabpanel(plan)
-                            || crate::output::page_in_flow(plan)
-                                && crate::output::is_page(plan, &plan.node(site)))
-                    {
+                    } else if !*split && crate::output::marks_page(plan, &plan.node(site)) {
                         attrs.push_str(" data-route-pane=\"0\"");
                     }
                 }
@@ -1123,6 +1129,7 @@ fn open(
                         attrs.push_str(&attribute()?);
                     }
                 }
+                PropId::Type if pressable => {}
                 PropId::Type
                     if node.node_type == NodeType::Control
                         && matches!(tag, "progress" | "select") => {}

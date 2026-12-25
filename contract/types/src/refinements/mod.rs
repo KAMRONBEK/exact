@@ -601,8 +601,8 @@ impl<'a> Checker<'a, '_> {
                         self.reset_component_state_facts(env, c, &locals);
                     }
                 }
-                Stmt::Send { args, .. } => {
-                    for arg in args {
+                Stmt::Send { args, key, .. } => {
+                    for arg in args.iter().chain(key) {
                         self.check_expr(arg, env, &scope, Some(c));
                     }
                 }

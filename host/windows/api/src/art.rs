@@ -78,6 +78,10 @@ impl Art {
                 for source in
                     exact_linux_api::image_sources(plan, &node, &binding).unwrap_or_default()
                 {
+                    // A module of the app writes the file later.
+                    if source.starts_with("app:/data/") && !plan.modules.is_empty() {
+                        continue;
+                    }
                     if let Err(message) = art.add(root, &source, &mut left) {
                         refusals.push(Refusal {
                             message: format!("`{source}`: {message}"),
@@ -137,7 +141,7 @@ impl Art {
         }
         if !source.starts_with("assets/") {
             return Err(
-                "Windows shows a picture from the app's assets folder, or by HTTPS or numeric loopback HTTP."
+                "Windows shows a picture from the app's assets folder, by HTTPS or numeric loopback HTTP, or from `app:/data/` in an app with native modules."
                     .into(),
             );
         }

@@ -40,8 +40,6 @@ component Now:
 - **The answer** is the JSON at `pointer` (`/data/items/0`), read field by field: other
   fields are left out, an absent `option` is `none`, anything else missing is `shape`.
   Rename in a `derive`.
-- **Android** does not draw the `progress` spinner yet. Show a line of text beside it if the
-  app ships there.
 - **A server that never answers** keeps `now` pending on the web until you add `timeout 20000`
   (milliseconds). The request then fails with `timeout`.
 - **A failure** can be `offline`, `timeout` or `refused`. Only successful replies use `pointer`.

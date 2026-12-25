@@ -51,6 +51,17 @@ fn server(source: &str) -> Server {
     prepare(dir.path()).unwrap_or_else(|errors| panic!("{errors:?}"))
 }
 
+fn open_detail(server: &Server) -> CoreEngine {
+    let mut engine = server
+        .request
+        .as_ref()
+        .unwrap()
+        .engine(snapshot::host())
+        .unwrap();
+    engine.open(DETAIL).unwrap();
+    engine
+}
+
 fn serve(
     server: &Server,
     url: &str,
@@ -97,11 +108,12 @@ fn body_text(html: &str) -> String {
 
 fn document(answer: Answer) -> (u16, String) {
     assert!(answer.refusal.is_none(), "{answer:?}");
+    let html = answer.html.replace(crate::native_route::RELOAD, "");
     assert!(
-        !answer.html.contains("<script"),
+        !html.contains("<script"),
         "activation would repeat the GETs"
     );
-    (answer.status, body_text(&answer.html))
+    (answer.status, body_text(&html))
 }
 
 #[test]
@@ -201,13 +213,7 @@ fn web_entry_filters_unrelated_parameters_and_refuses_duplicate_values() {
 #[test]
 fn refused_delivery_is_a_server_error() {
     let server = server(FIXTURE);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     engine
         .test_identifiers(None, |_, _, name| panic!("mounted {name}"))
         .unwrap();
@@ -268,6 +274,22 @@ fn a_rendered_page_takes_the_accent_of_its_design() {
     }
 }
 
+/// Back after a reload changes the address of a page that a link opened in place, and loads nothing.
+#[test]
+fn a_rendered_page_that_another_page_opens_in_place_loads_the_page_that_back_leads_to() {
+    let rendered = edit(
+        "        button press=increment testId=\"increment\":\n          text `${count}`\n",
+        "",
+    )
+    .replace("render=build", "render=request");
+    for (source, opened) in [(FIXTURE, true), (&rendered, false)] {
+        let (answer, _) = serve(&server(source), DETAIL, LIMITS, answers);
+        let reloads = answer.html.matches(crate::native_route::RELOAD).count();
+        assert_eq!(reloads, usize::from(opened), "{source}\n{}", answer.html);
+        document(answer);
+    }
+}
+
 #[test]
 fn a_rendered_page_measures_its_own_header() {
     let source = edit("    main navigationKey", "    main height=\"100%\" navigationKey").replace(
@@ -276,8 +298,9 @@ fn a_rendered_page_measures_its_own_header() {
     );
     let (answer, _) = serve(&server(&source), DETAIL, LIMITS, answers);
     assert!(answer.refusal.is_none(), "{answer:?}");
-    assert_eq!(answer.html.matches("<script").count(), 1);
-    assert!(answer.html.contains("--exact-page-bar"), "{}", answer.html);
+    let html = answer.html.replace(crate::native_route::RELOAD, "");
+    assert_eq!(html.matches("<script").count(), 1);
+    assert!(html.contains("--exact-page-bar"), "{html}");
     // The session places a bound offset, so the published shell serves that page.
     let placed = source.replace("scroll document", "scroll document scrollTop=300");
     let placed = render_compiled(&server(&placed), DETAIL, LIMITS, |get| answers(get.url));
@@ -496,13 +519,7 @@ fn held_guard_must_decide_before_the_item_is_fetched() {
         );
     }
     assert_guard_allows_detail(&server);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     let _unanswered = engine.take_work();
     let budget = &mut Budget::new(LIMITS, &Instant::now);
     assert!(
@@ -940,13 +957,7 @@ fn independent_gets_overlap() {
 #[test]
 fn changing_destinations_cannot_reset_limits() {
     let server = server(FIXTURE);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     let mut request = engine.take_work().remove(0);
     for (waves, requests, limit) in [(2, 3, "wave"), (3, 2, "request")] {
         let mut budget = Budget::new(
@@ -1106,13 +1117,7 @@ fn the_earlier_deadline_stops_a_stream_before_the_next_read() {
 #[test]
 fn only_encoded_single_hop_destinations_reach_transport() {
     let server = server(FIXTURE);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     let mut work = engine.take_work();
     // A label change must leave the capability's declared origin intact.
     work[0].target = "member[a]".into();

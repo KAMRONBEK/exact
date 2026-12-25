@@ -259,7 +259,7 @@ pub fn decode(bytes: &[u8]) -> Result<(App, Plan), String> {
         .ok_or("unknown Linux region binding")?;
     header.schema = None;
     header.app.regions = Some(profile);
-    let p = Plan::decode(payload).map_err(|e| format!("{e:?}"))?;
+    let p = Plan::decode_runtime(payload).map_err(|e| format!("{e:?}"))?;
     let app = validate_header::<false, true>(header, &p)?;
     profile.validate(&app, &p)?;
     Ok((app, p))

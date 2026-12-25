@@ -246,3 +246,36 @@ export async function embeddedKeys(build, visit) {
     expect(await page.locator('[data-exact-keys]').count()).toBe(0);
   }, path => path === '/index.js' ? new Response(Bun.file(join(out,'index.js'))) : null);
 }
+
+export async function shortcutLabels(build, visit) {
+  const cases = JSON.parse(readFileSync(new URL('../fixtures/shortcuts/labels.json', import.meta.url)));
+  for (const live of [false,true]) {
+    const source = `component App:
+  ${live ? 'state' : 'derive'} label = formatShortcut("Mod+Shift+O")
+  view:
+    column:
+      text label testId="label"
+${live ? `      for chord in ${JSON.stringify(cases.map(row => row[0]))} key=chord:
+        text formatShortcut(chord) testId=chord` : ''}
+`;
+    const {result,out} = build('shortcut-labels-'+live, source, false);
+    expect(result.exitCode, result.stdout.toString()+result.stderr.toString()).toBe(0);
+    const html = readFileSync(join(out,'index.html'),'utf8');
+    expect(html).toMatch(/data-testid="label"[^>]*><\//);
+    if (!live) expect(html).not.toContain('Print Screen');
+    for (const [platform,index] of [['MacIntel',1],['iPad',1],['Win32',2],['Linux x86_64',3],['Android',4]]) {
+      await visit(html, async (page,url) => {
+        await page.addInitScript(platform => {
+          Object.defineProperty(navigator,'platform',{value:platform});
+          Object.defineProperty(navigator,'userAgentData',{value:undefined});
+        }, platform);
+        await page.goto(url.href);
+        const label = row => row[index] ?? row[3] ?? '';
+        expect(await page.getByTestId('label').textContent()).toBe(label(cases[0]));
+        if (live) {
+          expect(await page.locator('[data-testid]').allTextContents()).toEqual([label(cases[0]), ...cases.map(label)]);
+        }
+      });
+    }
+  }
+}

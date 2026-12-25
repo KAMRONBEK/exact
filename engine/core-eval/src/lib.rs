@@ -1081,15 +1081,13 @@ pub mod op {
         f.scope.demand(index as usize, demand, s.pc)
     }
     pub fn failure_mutation(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let index = f.index(s, f.plan.mutations.len())?;
-        f.stack
-            .push(f.scope.mutation_failure(index as usize, s.pc)?);
+        let index = f.index(s, f.plan.mutations.len())? as usize;
+        f.stack.push(f.scope.mutation_failure(index, s.pc)?);
         Ok(())
     }
     fn mutation(f: &mut Frame<'_>, s: &Step, failed: bool) -> Result<(), Trap> {
-        let index = f.index(s, f.plan.mutations.len())?;
-        f.stack
-            .push(f.scope.mutation(index as usize, failed, s.pc)?);
+        let index = f.index(s, f.plan.mutations.len())? as usize;
+        f.stack.push(f.scope.mutation(index, failed, s.pc)?);
         Ok(())
     }
     pub fn send(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -1180,6 +1178,8 @@ macro_rules! handlers {
             match op {
                 $($(Opcode::$local)|+ => $arity,)+
                 $(Opcode::$read)|+ => Some(0),
+                #[cfg(exact_send_keys)]
+                Opcode::SendKey | Opcode::PendingKey => None,
                 Opcode::Call | $(Opcode::$other)|+ => None,
             }
         }

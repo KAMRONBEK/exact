@@ -105,6 +105,25 @@ pub(crate) fn picker(kind: u32) -> bool {
         || cfg!(all(exact_native, exact_select_control)) && kind == Kind::Select as u32
 }
 
+/// A checkbox or switch, which the canvas draws and a press changes.
+pub(crate) fn toggle(kind: u32) -> bool {
+    use exact_scene::Kind;
+    cfg!(all(exact_native, exact_android_toggles))
+        && (kind == Kind::Checkbox as u32 || kind == Kind::Switch as u32)
+}
+
+/// The state of a checkbox or switch. A press asks for the other one.
+#[cfg(exact_native)]
+pub(crate) fn checked(scene: &Snapshot, id: u32) -> Option<bool> {
+    if cfg!(not(exact_android_toggles)) {
+        return None;
+    }
+    toggle(scene.item(id)?.node.kind).then(|| {
+        let authored = scene.row::<exact_scene::Authored>(id);
+        authored.is_some_and(|(row, _)| row.state & exact_scene::state::CHECKED != 0)
+    })
+}
+
 /// The select whose record a change to `id` renews. Its record carries its options.
 #[cfg(exact_select_control)]
 pub(crate) fn changed_select(scene: &Snapshot, id: u32, bit: u8) -> Option<u32> {

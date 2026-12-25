@@ -390,3 +390,57 @@ fn an_absolute_box_with_children_is_as_wide_as_they_are() {
         ],
     );
 }
+
+/// By choice, as in Chromium, the content is a minimum of the width of an absolute box with a ratio
+/// and a height, also beside a width of its own. Firefox keeps that width. In flow both do.
+#[test]
+fn an_absolute_box_with_a_height_and_a_ratio_is_as_wide_as_its_content() {
+    let auto = LengthValue::Auto;
+    let percent = LengthValue::Percent;
+    for (position, wide) in [
+        (Position::Absolute, 102.),
+        (Position::Fixed, 102.),
+        (Position::Static, 25.),
+    ] {
+        for display in [Display::Grid, Display::Flex, Display::Block] {
+            for (size, minimum, expected) in [
+                ([px(25.), px(0.)], auto, [wide, 0.]),
+                ([px(25.), px(10.)], auto, [wide, 10.]),
+                ([px(25.), auto], auto, [25., 25.]),
+                ([px(25.), px(0.)], percent(0.05), [25., 0.]),
+            ] {
+                let mut inner = style(Display::Block);
+                (inner.size[0], inner.flex_shrink) = (px(102.), 0.);
+                let mut held = style(display);
+                (held.position, held.size, held.min_size[0]) = (position, size, minimum);
+                held.aspect_ratio = Some(AspectRatio::new(1., 1.));
+                held.align_items = AlignItems::FlexStart;
+                let mut around = style(Display::Block);
+                around.position = Position::Relative;
+                let [width, height] = expected;
+                let line = if position == Position::Static {
+                    height
+                } else {
+                    0.
+                };
+                assert_boxes(
+                    node(around, vec![node(held, vec![node(inner, vec![])])]),
+                    &[
+                        [0., 0., 320., line],
+                        [0., 0., width, height],
+                        [0., 0., 102., 0.],
+                    ],
+                );
+            }
+        }
+    }
+    let mut held = style(Display::Block);
+    (held.position, held.size) = (Position::Absolute, [px(30.), px(20.)]);
+    held.aspect_ratio = Some(AspectRatio::new(16., 1.));
+    let mut row = style(Display::Flex);
+    row.position = Position::Relative;
+    assert_boxes(
+        node(row, vec![text(held)]),
+        &[[0., 0., 320., 0.], [0., 0., 40., 20.]],
+    );
+}

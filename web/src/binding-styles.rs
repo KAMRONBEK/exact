@@ -23,9 +23,13 @@ pub(crate) fn has_live_shadow(plan: &Plan, site: exact_plan::NodesId) -> bool {
 pub(crate) fn live_choice(plan: &Plan, b: &BindingsRow) -> bool {
     b.kind == exact_plan::BindingKind::Style
         && match StyleId::from_bit(b.id.into()) {
-            Some(StyleId::PressColor | StyleId::PressBackgroundColor | StyleId::PressCursor) => {
-                crate::expr::constant(plan, b.expr, &Scope::default()).is_none()
-            }
+            Some(
+                StyleId::PressColor
+                | StyleId::PressBackgroundColor
+                | StyleId::PressCursor
+                | StyleId::PressOpacityTo
+                | StyleId::PressScale,
+            ) => crate::expr::constant(plan, b.expr, &Scope::default()).is_none(),
             Some(
                 StyleId::BoxShadow | StyleId::Animation | StyleId::ClipPath | StyleId::PressHaptic,
             ) => crate::active::reads_state(plan, b.expr),

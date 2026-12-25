@@ -1,0 +1,16 @@
+component App:
+  state name = ""
+  action type(value: string):
+    name = value
+  action send:
+    name = "sent"
+  view:
+    column gap=8:
+      input value=name input=type aria-label="Name"
+      button "Filled" press=send disabled=(name == "") background-color="#1f5fbf" color="#fff" padding=8
+      fieldset disabled=(name == ""):
+        legend:
+          text "Group"
+        button "Grouped" press=send background-color="#1f5fbf" color="#fff"
+        button "Kept" press=send background-color="#1f5fbf" opacity=1
+      button "Never" press=send background-color="#1f5fbf"

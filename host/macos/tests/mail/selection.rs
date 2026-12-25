@@ -117,3 +117,16 @@ fn character_ranges_on_appkit() {
         super::exercise_list_fixture(worker, case, contract, &window);
     }
 }
+
+#[test]
+#[ignore = "reads the pixels of paragraphs in an offscreen window"]
+fn inline_pills_on_appkit() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Pills",
+            include_str!("pills.contract"),
+            include_str!("PillsWindow.swift"),
+        );
+    }
+}

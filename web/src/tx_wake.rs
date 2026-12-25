@@ -193,12 +193,12 @@ const q=await fetch('/'+p,{integrity:i,mode:'same-origin'});\
 if(!q.ok)throw Error(p);\
 const u=URL.createObjectURL(new Blob([await q.arrayBuffer()],{type:'text/javascript'}));\
 try{return await import(u);}finally{URL.revokeObjectURL(u)}}\
-let mp,api,aw=0,t,w=500;const dirty=new Map(),q=[],ac=new AbortController(),sig={capture:1,signal:ac.signal},\
+let mp,api,aw=0,t,w=250;const dirty=new Map(),q=[],ac=new AbortController(),sig={capture:1,signal:ac.signal},\
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
 inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"]/*widgets*/',\
 hold=(e,k,t)=>{e.preventDefault();e.stopPropagation();q.push([k,t,e]);go()},\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{bubbles:1,cancelable:1})),\
-go=e=>{if(e)w=500;wake().catch(()=>{if(!aw){q.length=0;/*retry*/addEventListener('online',go,{once:1})}})},\
+go=e=>{w=e?250:w;wake().catch(()=>{if(!aw){q.length=0;/*retry*/addEventListener('online',go,{once:1})}})},\
 load=()=>mp||=(async()=>{const m=document.querySelector('script[type=\"importmap\"]'),\
 e=m&&Object.entries(JSON.parse(m.textContent).integrity||{})[0];\
 if(!e)throw Error('SRI');return(await verifiedRegion(e[0].slice(1),e[1])).default;})().catch(e=>{mp=0;throw e}),\

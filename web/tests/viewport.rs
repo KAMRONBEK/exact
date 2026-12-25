@@ -158,6 +158,7 @@ fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
             "safeAreaRight",
             "safeAreaBottom",
             "safeAreaLeft",
+            "segments",
         ]
         .contains(f)
             && !TOPOLOGY_FIELDS.iter().any(|(field, ..)| field == *f)
@@ -1078,6 +1079,69 @@ fn viewport_topology_publication() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn viewport_topology_segments_follow_the_declared_record() {
+    let source = r#"type Segment = { width: number, x: number, height: number }
+type Window = { segments: Segment[] }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    column:
+      text `${viewport.segments.length}` testId="count"
+      text viewport.segments.map(s => `${s.width} at ${s.x}`).join(", ") testId="frames"
+"#;
+    for development in [false, true] {
+        let (temp, result) = publish("site", source, false, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+        assert!(html.contains("data-testid=\"count\">0</"));
+        if let Some(out) = std::env::var_os("EXACT_VIEWPORT_TOPOLOGY_OUTPUT") {
+            let mode = if development { "dev" } else { "release" };
+            let path = Path::new(&out).join(format!("segments-{mode}.html"));
+            std::fs::write(path, &html).unwrap();
+        }
+        let unread = source.replace(
+            "{ segments: Segment[] }",
+            "{ width: number, segments: Segment[] }",
+        );
+        let (view, _) = unread.split_once("      text `").unwrap();
+        let unread = format!("{view}      text `${{viewport.width}}`\n");
+        let (temp, result) = publish("site", &unread, false, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+        assert!(!html.contains("platformSegmentFrames"));
+        assert!(!html.contains("watchViewportSegments"));
+    }
+}
+
+#[test]
+fn viewport_segment_records_name_invalid_fields_and_refuse_empty_shapes() {
+    for (fields, detail) in [
+        ("", "at least one"),
+        ("width: number, left: number", "`left`"),
+        ("height: string", "`height`"),
+    ] {
+        let source = format!(
+            r#"type Segment = {{ {fields} }}
+type Window = {{ segments: Segment[] }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    text `${{viewport.segments.length}}`
+"#
+        );
+        let (_, result) = publish("site", &source, false, false);
+        assert!(
+            result.findings.iter().any(|finding| finding.range.is_some()
+                && finding.message.contains("viewport.segments")
+                && finding.message.contains(detail)
+                && finding.message.contains("x, y, width or height")),
+            "{fields}: {:?}",
+            result.findings
+        );
+    }
 }
 
 #[test]

@@ -398,7 +398,8 @@ component Wrap:
       text "small" font="-exact-footnote"@
       text "code" testId="word" font-family="monospace" font-variant-numeric="tabular-nums"@
       text "all" letter-spacing="1px" text-decoration="underline" text-transform="uppercase"@
-      text "a  b" white-space="pre"@"#;
+      text "a  b" white-space="pre"@
+      text "pill" background-color="red" border-radius=4@"#;
     let called = r#"      text "Read "@
       Mark(url="https://example.org/")"#;
     let slotted = r#"      Wrap():
@@ -413,7 +414,7 @@ component Wrap:
             r#" user-select="none""#,
             r#" overflow-wrap="anywhere""#,
             r#" display="none""#,
-            r##" background-color="#eee""##,
+            r#" border="1px solid red""#,
             r#" role="button""#,
         ] {
             if runs == called {

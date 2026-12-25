@@ -149,56 +149,6 @@ pub(super) fn flex_item_bookmark_ok(
             <= i64::from(left.raw()) + i64::from(inner_w.raw())
 }
 
-/// Compute automatic minimum main size when `flex-basis` is definite (`opt_base`) and
-/// the item has children or a measured leaf, returning `None` when `FlexJob` is needed.
-/// A container's minimum is not measured: it is zero, with an upper bound when the
-/// bound exceeds the base size, which the line then checks its targets against.
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn auto_min_for_opt_base(
-    a: usize,
-    base: U,
-    it: &SimpleItem,
-    cross_known: Option<U>,
-    leaf_src: Option<&dyn MeasureLeaf>,
-    m: &ContainerMetrics,
-    env: EnvRevision,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-    depth: u8,
-) -> Option<(U, Option<U>)> {
-    if a == 1 {
-        return None;
-    }
-    if let Some(src) = leaf_src {
-        let known_b = cross_known.map(|v| (v - it.edges[1]).max(ZERO));
-        let (min_w, _, _, _) = measure_leaf_cached(
-            ctx.tree,
-            it.node,
-            src,
-            env,
-            [None, known_b],
-            cold.leaf_memos,
-        )?;
-        return Some((it.content_minimum(0, min_w + it.edges[0]), None));
-    }
-    if height_sets_width(m, ctx, cold, it.node) {
-        return None;
-    }
-    let min_w = crate::intrinsic::simple_content_width(
-        it.node,
-        (env, m.item_basis[0]),
-        false,
-        ctx,
-        cold,
-        budget,
-        depth,
-    )?;
-    let bound = it.content_minimum(0, min_w);
-    Some((ZERO, (bound > base).then_some(bound)))
-}
-
 /// Chunk-shared incremental patch for a column, or for a wrapping row of automatic height,
 /// when a small set of children changed height without changing widths or line breaks.
 /// The caller drops the observations of a patch that returns `None`.
@@ -464,7 +414,7 @@ impl<'a> FlexPatch<'a, '_> {
             // A line can have given the item its width and its height.
             let ineligible = self.m.a == 0
                 && (cs.flex_basis != LengthValue::Auto
-                    || cs.size[0] == LengthValue::Auto
+                    || cs.size[0].is_auto_or_intrinsic()
                     || arena.with_space(item.id, |_, space| space.fixed[1].is_some()));
             cold.record_obs(ColdObs { ineligible, ..obs });
         }
@@ -735,16 +685,17 @@ impl<'a> FlexPatch<'a, '_> {
                 if height_sets_width(&self.m, ctx, cold, ch) {
                     return None;
                 }
-                let min_w = crate::intrinsic::simple_content_width(
+                let env = self.space.env;
+                if crate::intrinsic::content_width_over(
                     ch,
-                    (self.space.env, self.m.item_basis[0]),
-                    false,
+                    (env, self.m.item_basis[0]),
+                    fb_w,
                     ctx,
                     cold,
                     budget,
                     4,
-                )?;
-                if min_w > fb_w {
+                )? > fb_w
+                {
                     return None;
                 }
             }

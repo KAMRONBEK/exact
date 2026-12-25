@@ -34,6 +34,8 @@ pub struct Frame {
     pub width: f32,
     /// Border-box height in points.
     pub height: f32,
+    /// Bottom padding in points, with percentages and `env()` resolved.
+    pub padding_bottom: f32,
 }
 
 fn px(v: f32) -> LayoutUnit {
@@ -555,6 +557,7 @@ fn walk_fragments(
                 y: origin_y,
                 width: from_unit(f.size.width),
                 height: from_unit(f.size.height),
+                padding_bottom: from_unit(f.padding.bottom),
             },
         );
     }
@@ -590,6 +593,18 @@ pub fn compute_layout_with_text(
     fixed_text: Option<(f32, f32)>,
     frames: &mut HashMap<u32, Frame>,
 ) -> Result<(), String> {
+    lay_out(tree, root, (width, height), fixed_text, None, frames)
+}
+
+/// [`compute_layout_with_text`]. `extra` adds a child of the given height to one view.
+pub(super) fn lay_out(
+    tree: &StyleTree,
+    root: u32,
+    (width, height): (f32, f32),
+    fixed_text: Option<(f32, f32)>,
+    extra: Option<(u32, f32)>,
+    frames: &mut HashMap<u32, Frame>,
+) -> Result<(), String> {
     let Some(root_node) = tree.node(root) else {
         return Err(format!("unknown layout root {root}"));
     };
@@ -613,6 +628,7 @@ pub fn compute_layout_with_text(
         parent: Option<NodeKey>,
         env: &Env,
         fixed_text: Option<(f32, f32)>,
+        extra: Option<(u32, f32)>,
         simple: &mut SimpleTree,
         key_to_view: &mut HashMap<NodeKey, u32>,
     ) -> Option<NodeKey> {
@@ -641,7 +657,25 @@ pub fn compute_layout_with_text(
             let _ = simple.set_measured_leaf(key, epoch, Some(leaf));
         } else {
             for child in node.children() {
-                build(tree, child, Some(key), env, fixed_text, simple, key_to_view);
+                build(
+                    tree,
+                    child,
+                    Some(key),
+                    env,
+                    fixed_text,
+                    extra,
+                    simple,
+                    key_to_view,
+                );
+            }
+            if let Some((_, height)) = extra.filter(|&(at, _)| at == view) {
+                let style = BoxStyle {
+                    display: el::Display::Block,
+                    size: [LengthValue::Auto, LengthValue::Px(height)],
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                };
+                simple.insert(Some(key), style);
             }
         }
         Some(key)
@@ -653,6 +687,7 @@ pub fn compute_layout_with_text(
         None,
         &env,
         fixed_text,
+        extra,
         &mut simple,
         &mut key_to_view,
     ) else {

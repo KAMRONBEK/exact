@@ -3,7 +3,8 @@ import { site } from '../constants/site.ts';
 import { archivedNotice, resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
 import { movedTarget, pageDetails, type PageInfo, sectionsOf } from '../markdown-sections.ts';
 import type { Assets } from './redirects.ts';
-import { bodyWithin, edgeCache, hitTitle, MAX_BODY_BYTES, MAX_QUERY_LENGTH, normalized, searchIndex, type Wait } from './ask.ts';
+import { bodyWithin, edgeCache, MAX_BODY_BYTES, MAX_QUERY_LENGTH, normalized, searchIndex, type Wait } from './ask.ts';
+import { hitTitle } from '../search-hit.ts';
 
 export const MCP_PATH = '/mcp';
 export const SERVER_CARD_PATH = `${MCP_PATH}/server-card`;

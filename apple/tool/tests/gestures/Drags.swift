@@ -94,6 +94,69 @@ final class Observe: XCTestCase {
     try touches([[(start, 0), (flick, 0.1)], [(start, 0.15), (stop, 0.25)]])
   }
 
+  func testPhotoContacts() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    var left = app.buttons["Left"]
+    var right = app.buttons["Right"]
+    XCTAssertTrue(left.waitForExistence(timeout: 10))
+    let totals = app.staticTexts["totals"]
+    var original = left.frame
+    var spot = 0.0
+    func pinch(_ from: CGFloat, _ to: CGFloat) throws {
+      let (seam, y) = (original.maxX, original.midY)
+      try touches(
+        [-1.0, 1.0].map { sign in
+          let end = CGPoint(x: seam + sign * to, y: y)
+          // Both moves must reach the photo before either finger lifts.
+          return [(CGPoint(x: seam + sign * from, y: y), 0), (end, 0.3), (end, 0.4)]
+        })
+    }
+    func check(_ expected: [Double]) {
+      // Wait for the commit and the spring. The next pinch starts at the scale it catches.
+      let settled = NSPredicate { _, _ in
+        self.numbers(totals.label) == expected + [spot]
+          && abs(left.frame.width - original.width) < 0.5
+      }
+      let arrival = XCTNSPredicateExpectation(predicate: settled, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [arrival], timeout: 4), .completed, totals.label)
+    }
+    try pinch(40, 80)
+    check([1, 2, 0, 0])
+    try pinch(80, 40)
+    check([2, 0.5, 0, 0])
+    right.press(forDuration: 0.6)
+    left.tap()
+    check([2, 0.5, 1, 1])
+    // The photo delivers a double tap with its place in the box that handles it.
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: right.frame.maxX + 20, dy: right.frame.midY)).doubleTap()
+    spot = 20
+    check([2, 0.5, 1, 1])
+    // A sheet around the photo leaves its touches alone.
+    (left, right) = (app.buttons["Sheet left"], app.buttons["Sheet right"])
+    original = left.frame
+    left.tap()
+    right.press(forDuration: 0.6)
+    check([2, 0.5, 2, 2])
+    try pinch(40, 80)
+    check([3, 2, 2, 2])
+    // A pager around the photo turns under a press that the photo delivers.
+    left = app.buttons["First page"]
+    original = left.frame
+    let (from, to) = (CGPoint(x: original.midX + 100, y: original.midY), original.midX - 100)
+    try touches([
+      (0...8).map {
+        (CGPoint(x: from.x + (to - from.x) * CGFloat($0) / 8, y: from.y), Double($0) / 32)
+      }
+    ])
+    let turned = NSPredicate { _, _ in left.frame.minX < original.minX - 300 }
+    let arrival = XCTNSPredicateExpectation(predicate: turned, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [arrival], timeout: 4), .completed, "\(left.frame)")
+    check([3, 2, 2, 2])
+  }
+
   func testDragTakesThePress() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -150,6 +213,12 @@ final class Observe: XCTestCase {
     expect("drawer down", [2: 100])
     try drag("Drawer", [y(100)])
     expect("drawer at its lowest", [:])
+    app.buttons["Between"].tap()
+    expect("tap on a button between two gestures", [6: 1])
+    try drag("Between", [y(-100)])
+    expect("drawer up from a button between two gestures", [2: 200])
+    try drag("Between", [y(100)])
+    expect("drawer down from a button between two gestures", [2: 100])
     // Start on the text, left of the switch.
     try drag("Agree", [y(-20), y(100)], at: -1)
     expect("sheet from a label", [0: 120, 1: 1])
@@ -186,6 +255,27 @@ final class Observe: XCTestCase {
     expect("swipe", [5: 1])
     try drag("Swipe", [CGVector(dx: -20, dy: 0)])
     expect("short swipe", [6: 1])
+    app.buttons["Card"].tap()
+    expect("tap on a button around a pan", [6: 1])
+    try drag("Card", [CGVector(dx: 60, dy: 0)])
+    expect("pan inside a button", [4: 1])
+    try drag("Card", [CGVector(dx: 7, dy: 0)])
+    expect("pan of 7 points inside a button", [4: 1, 6: 1])
+    try drag("Slip", [CGVector(dx: -110, dy: 0)])
+    expect("swipe inside a button", [5: 1])
+    try drag("Slip", [CGVector(dx: -50, dy: 0)], at: 0.9)
+    expect("short swipe inside a button", [6: 1])
+    try drag("Hold", [.zero], step: 0.8)
+    expect("hold inside a button", [5: 1])
+    let hold = app.buttons["Hold"].frame
+    let first = CGPoint(x: hold.midX - 12, y: hold.midY)
+    let second = CGPoint(x: hold.midX + 12, y: hold.midY)
+    try touches([[(first, 0), (first, 0.2)], [(second, 0.1), (second, 0.3)]])
+    expect("two fingers on a gesture inside a button", [6: 1])
+    app.buttons["Line"].tap()
+    expect("tap on a button in a list", [6: 1])
+    try drag("Line", [y(-16)])
+    expect("list scrolled by a button", [:])
     try drag("Sheet", [y(7)])
     expect("tap that moves 7 points", [1: 1, 6: 1])
     app.buttons["Sheet"].tap()

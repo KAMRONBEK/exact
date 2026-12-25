@@ -245,6 +245,9 @@ pub fn value_in(
         (P::LINE_CLAMP, Literal::Number(n)) if n == f64::from(n as u32) => {
             Some(V::Integer(n as u32))
         }
+        (P::ORDER, Literal::Number(n)) if cfg!(exact_item_order) && n == f64::from(n as i32) => {
+            Some(V::Integer(n as i32 as u32))
+        }
         (P::SHRINK | P::FLEX_GROW, Literal::Number(n)) if n >= 0. && (n as f32).is_finite() => {
             Some(V::Factor((n as f32).to_bits()))
         }

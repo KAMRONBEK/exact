@@ -1,6 +1,5 @@
 use super::*;
-#[test]
-fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
+fn covered_view() -> String {
     let compiled = contract::compile(
         "component App\n  state count = 0\n  view\n    column\n      text `${count}`\n",
     )
@@ -8,7 +7,7 @@ fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
     let mut plan = Plan::new(&compiled);
     plan.facts.development = true;
     plan.facts.binding_graph.set(true);
-    let view = hidden(
+    hidden(
         &plan,
         0,
         &Scope::default(),
@@ -17,22 +16,31 @@ fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
         "sample()".into(),
         &mut Default::default(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn covered_runtime(seed: &str) -> String {
+    if seed == "excess" {
+        assert_eq!(RUNTIME.matches("const value=compute();").count(), 2);
+        RUNTIME.replace(
+            "const value=compute();",
+            "const value=(compute(),compute());",
+        )
+    } else {
+        RUNTIME.into()
+    }
+}
+
+#[test]
+fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
+    let view = covered_view();
     for seed in ["", "stale", "excess", "cold-mount"] {
         let view = if seed == "cold-mount" {
             crate::events::replace_once(&view, "visible||", "visible||!regionCache.size||").unwrap()
         } else {
             view.clone()
         };
-        let runtime = if seed == "excess" {
-            assert_eq!(RUNTIME.matches("const value=compute();").count(), 2);
-            RUNTIME.replace(
-                "const value=compute();",
-                "const value=(compute(),compute());",
-            )
-        } else {
-            RUNTIME.into()
-        };
+        let runtime = covered_runtime(seed);
         let edit = include_str!("host-edit.js");
         let edit = if seed == "stale" {
             crate::events::replace_once(
@@ -69,10 +77,7 @@ for(const size of [8,64])for(const phase of ['warm','cold','delayed']){{bindingC
  for(const node of nodes)node.isConnected=false;}}
 "#
         );
-        let output = std::process::Command::new("bun")
-            .args(["-e", &script])
-            .output()
-            .unwrap();
+        let output = crate::tests::bun::run(&script);
         assert_eq!(
             output.status.code(),
             Some(match seed {
@@ -93,23 +98,7 @@ for(const size of [8,64])for(const phase of ['warm','cold','delayed']){{bindingC
 }
 #[test]
 fn covered_text_read_matches_fresh_with_one_changed_walk_and_no_repeat_work() {
-    let compiled = contract::compile(
-        "component App\n  state count = 0\n  view\n    column\n      text `${count}`\n",
-    )
-    .unwrap();
-    let mut plan = Plan::new(&compiled);
-    plan.facts.development = true;
-    plan.facts.binding_graph.set(true);
-    let view = hidden(
-        &plan,
-        0,
-        &Scope::default(),
-        ",inert:covered",
-        false,
-        "sample()".into(),
-        &mut Default::default(),
-    )
-    .unwrap();
+    let view = covered_view();
     for seed in ["", "stale-read", "excess"] {
         let hook = "||(typeof hostReading!=='undefined'&&hostReading&&regionCache.has(id+'|'+key))";
         assert_eq!(view.matches(hook).count(), 1);
@@ -118,14 +107,7 @@ fn covered_text_read_matches_fresh_with_one_changed_walk_and_no_repeat_work() {
         } else {
             view.clone()
         };
-        let runtime = if seed == "excess" {
-            RUNTIME.replace(
-                "const value=compute();",
-                "const value=(compute(),compute());",
-            )
-        } else {
-            RUNTIME.into()
-        };
+        let runtime = covered_runtime(seed);
         let script = format!(
             r#"{EQUALITY}{runtime}
 const $work={{}},hostStyles={{0:''}},k='';let covered=false,hostReading=false,s0=0,n=0,visits=0;
@@ -140,10 +122,7 @@ for(n of [8,64]){{bindingCache.clear();regionCache.clear();covered=false;s0=0;vi
  console.log(JSON.stringify({{n,changed,repeat:visits-after,ms:performance.now()-start}}));}}
 "#
         );
-        let output = std::process::Command::new("bun")
-            .args(["-e", &script])
-            .output()
-            .unwrap();
+        let output = crate::tests::bun::run(&script);
         assert_eq!(
             output.status.success(),
             seed.is_empty(),
@@ -323,7 +302,7 @@ fn counter(routes: &str, attribute: &str, sibling: &str, fragment: bool) -> Stri
 fn press_counter(html: &str, check: &str) {
     assert!(!html.contains("function turn("));
     let js = crate::component_factories::component_dom::extract_scripts(html);
-    let output = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"import assert from 'node:assert/strict';
 const nodes = new Map(), root = {{querySelector: key => nodes.get(key)}};
 const script = {{parentElement:root, parentNode:root, remove(){{}}, replaceWith(){{}}}};
@@ -345,11 +324,6 @@ for (const count of [2,1]) {{
 }}"#,
         html = crate::resource::quote(html),
     ));
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 #[test]
@@ -609,12 +583,7 @@ for (const colour of ['#ff0000', '#0000FF']) {{
 assert.throws(() => links('blue'), /Expected #RRGGBB/);
 "#
     );
-    let output = crate::tests::bun::run(&probe);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -648,7 +617,7 @@ component Card(label: string, add: action):
     let mut census = Default::default();
     let view = crate::resource::children(&plan, None, None, &mut census).unwrap();
     let functions = census.view_functions.take();
-    let output = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"import assert from 'node:assert/strict';
 {EQUALITY}{RUNTIME}{functions}
 const k='',turn=run=>run();
@@ -665,9 +634,249 @@ assert.equal(text(next), 'p3 Add c3 x Add y');
 assert.strictEqual(next.at(-1), first.at(-1), 'reuse the unchanged caption');
 "#
     ));
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+}
+
+#[test]
+fn a_shared_root_can_declare_one_document_fit() {
+    let source = r#"component App:
+  state full = false
+  view:
+    column viewport-fit=(full ? "cover" : "auto") interactive-widget="resizes-content" padding-top="env(safe-area-inset-top)":
+      text "Title"
+"#;
+    let manifest =
+        r#"{"app":{"id":"dev.exact.shared","name":"Shared"},"web_viewport_fit":"contain"}"#;
+    let unset = r#"{"app":{"id":"dev.exact.shared","name":"Shared"}}"#;
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    std::fs::write(request.app.join("app.json"), manifest).unwrap();
+    let entry = request.app.join("app.contract");
+    for development in [false, true] {
+        request.development = development;
+        request.fragment = None;
+        std::fs::write(&entry, source).unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.matches(r#"<meta name="viewport""#).count(), 1);
+        assert_eq!(html.matches("viewport-fit=").count(), 1);
+        assert!(!std::str::from_utf8(&site.files["404.html"])
+            .unwrap()
+            .contains("viewport-fit"));
+        assert!(html.contains(r#"viewport-fit=contain,interactive-widget=resizes-content""#));
+        assert!(html.contains("env(safe-area-inset-top)"));
+        if !development {
+            assert!(!html.contains("<script"));
+        }
+
+        request.fragment = Some("mount".into());
+        let refused = crate::prepare(&request).err().unwrap();
+        assert!(refused
+            .iter()
+            .any(|d| d.message.contains("interactive-widget")));
+        std::fs::write(
+            &entry,
+            source.replace(r#" interactive-widget="resizes-content""#, ""),
+        )
+        .unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let fragment = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(!fragment.contains("viewport-fit"));
+        std::fs::write(request.app.join("app.json"), unset).unwrap();
+        let without = crate::prepare(&request).unwrap();
+        // The provenance names the sources by their digest, `app.json` among them.
+        for (name, bytes) in site.files.iter().filter(|(n, _)| *n != "provenance.json") {
+            assert_eq!(
+                String::from_utf8_lossy(bytes),
+                String::from_utf8_lossy(&without.files[name]),
+                "{development} {name}"
+            );
+        }
+        std::fs::write(request.app.join("app.json"), manifest).unwrap();
+
+        // The page around a fragment owns the fit, so only a standalone document can conflict.
+        let fixed = "component App:\n  view:\n    column viewport-fit=\"cover\"\n";
+        std::fs::write(&entry, fixed).unwrap();
+        assert!(crate::prepare(&request).is_ok());
+        request.fragment = None;
+        let refused = crate::prepare(&request).err().unwrap();
+        assert!(refused.iter().any(|d| d.message.contains("conflicts")));
+        std::fs::write(&entry, fixed.replace(r#" viewport-fit="cover""#, "")).unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains(r#",viewport-fit=contain""#), "{html}");
+    }
+}
+
+#[test]
+fn test_hooks_keep_a_derive_that_only_the_fit_reads() {
+    let source = r#"component App:
+  state full = false
+  derive fit = full ? "cover" : "auto"
+  view:
+    column viewport-fit=fit:
+      text "Title"
+"#;
+    let manifest =
+        r#"{"app":{"id":"dev.exact.shared","name":"Shared"},"web_viewport_fit":"contain"}"#;
+    let (temp, mut request) = crate::regressions_tests::fixture(source);
+    std::fs::write(request.app.join("app.json"), manifest).unwrap();
+    for (hooks, kept) in [(false, false), (true, true)] {
+        request.out = temp.path().join(if hooks { "hooked" } else { "site" });
+        let result = if hooks {
+            crate::build_with_test_hooks(&request)
+        } else {
+            crate::build(&request)
+        };
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        assert!(html.contains("viewport-fit=contain"));
+        assert_eq!(html.contains("cover"), kept, "{html}");
+    }
+}
+
+#[test]
+fn a_document_fit_only_overrides_a_dynamic_root_binding() {
+    let source = r#"component App:
+  state full = false
+  derive fixed = "cover"
+  derive layout = "edge"
+  derive chosen = layout == "edge" ? "cover" : "auto"
+  action toggle:
+    full = !full
+  view:
+    let local = layout == "edge" ? "cover" : "auto"
+    let literal = "cover"
+    main ROOT:
+      button press=toggle CHILD:
+        text (full ? "Full" : "Normal")
+"#;
+    let dynamic = r#"viewport-fit=(full ? "cover" : "auto")"#;
+    let widget = r#"interactive-widget=(full ? "resizes-content" : "resizes-visual")"#;
+    let both = format!("{dynamic} {widget}");
+    for development in [false, true] {
+        let contract = source.replace("ROOT", dynamic).replace("CHILD", "");
+        let build = |setting: Option<&str>, contract: &str| {
+            let mut manifest = serde_json::json!({"app":{"id":"dev.exact.shared","name":"Shared"}});
+            if let Some(fit) = setting {
+                manifest["web_viewport_fit"] = fit.into();
+            }
+            crate::tests::build_app(&manifest.to_string(), contract, development)
+        };
+        for fit in ["auto", "cover"] {
+            let (dir, result) = build(Some(fit), &contract);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+            assert!(html.contains(&format!(r#"viewport-fit={fit}""#)));
+        }
+        // A resource that only the fit reads leaves the page.
+        for (resources, facts, text) in [
+            ("page = exactPage() as shape Page", "page.hasFocus", ""),
+            (
+                "clock = exactTime() as shape Clock\n  resource device = exactViewport() as shape Device",
+                r#"device.pointer == "coarse""#,
+                "clock.locale",
+            ),
+        ] {
+            let text = if text.is_empty() { r#""Title""# } else { text };
+            let inline = format!(r#"({facts} ? "cover" : "auto")"#);
+            let edge = format!("  derive edge = {facts}\n");
+            let named = "  derive fit = edge ? \"cover\" : \"auto\"\n";
+            for (derives, fit) in [
+                (String::new(), inline.as_str()),
+                (format!("{edge}{named}"), "fit"),
+                (format!("{named}{edge}"), "fit"),
+            ] {
+                let contract = format!(
+                    r#"type Page = {{hasFocus: bool}}
+type Clock = {{locale: string}}
+type Device = {{pointer: string}}
+component App:
+  resource {resources}
+{derives}  view:
+    main viewport-fit={fit}:
+      text {text}
+"#
+                );
+                let (_, result) = build(None, &contract);
+                assert_ne!(result.exit_code, 0, "{facts}");
+                let (dir, result) = build(Some("cover"), &contract);
+                assert_eq!(result.exit_code, 0, "{facts}: {:?}", result.findings);
+                let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+                assert!(html.contains(r#"viewport-fit=cover""#));
+                if !development {
+                    assert_eq!(html.contains("<script"), text != r#""Title""#, "{html}");
+                    assert!(!html.contains("matchMedia"), "{html}");
+                }
+            }
+        }
+        for (setting, root, child, reason) in [
+            (None, dynamic, "", "viewport-fit"),
+            (Some("stretch"), dynamic, "", "web_viewport_fit"),
+            (Some("auto"), r#"viewport-fit="cover""#, "", "conflicts"),
+            (Some("auto"), "viewport-fit=fixed", "", "conflicts"),
+            (Some("auto"), "viewport-fit=chosen", "", "conflicts"),
+            (Some("auto"), "viewport-fit=literal", "", "conflicts"),
+            (Some("auto"), "viewport-fit=local", "", "viewport-fit"),
+            (
+                None,
+                r#"interactive-widget=(true ? "resizes-content" : "resizes-visual")"#,
+                "",
+                "interactive-widget",
+            ),
+            (Some("auto"), dynamic, dynamic, "viewport-fit"),
+            (Some("auto"), dynamic, widget, "interactive-widget"),
+            (Some("auto"), both.as_str(), "", "interactive-widget"),
+        ] {
+            let contract = source.replace("ROOT", root).replace("CHILD", child);
+            let (_, result) = build(setting, &contract);
+            assert!(
+                result.exit_code != 0 && result.findings.iter().any(|d| d.message.contains(reason)),
+                "{development} {setting:?} {root} {child}: {:?}",
+                result.findings
+            );
+        }
+        // An embedded module takes no setting, also in an arm that a caller excludes.
+        let fixed = r#"component App:
+  view:
+    main viewport-fit="cover":
+      Card(shown=false)
+component Card(shown: bool):
+  view:
+    column:
+      if shown:
+        text "Shown"
+"#;
+        let (_dir, mut request) = crate::regressions_tests::fixture(fixed);
+        let manifest =
+            r#"{"app":{"id":"dev.exact.shared","name":"Shared"},"web_viewport_fit":"auto"}"#;
+        std::fs::write(request.app.join("app.json"), manifest).unwrap();
+        request.development = development;
+        let result = crate::build_embed(&request, &Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        // The page that mounts a fragment or a module owns the tag.
+        for (setting, fragment) in [(None, true), (Some("auto"), true), (Some("auto"), false)] {
+            let mut manifest = serde_json::json!({"app":{"id":"dev.exact.shared","name":"Shared"}});
+            if let Some(fit) = setting {
+                manifest["web_viewport_fit"] = fit.into();
+            }
+            let root = if fragment { "" } else { dynamic };
+            let child = if fragment { dynamic } else { "" };
+            let contract = source.replace("ROOT", root).replace("CHILD", child);
+            let (_dir, mut request) = crate::regressions_tests::fixture(&contract);
+            std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
+            request.development = development;
+            request.fragment = fragment.then(|| "mount".into());
+            let result = if fragment {
+                crate::build(&request)
+            } else {
+                crate::build_embed(&request, &Default::default())
+            };
+            // A fragment carries the binding and leaves it without an effect.
+            assert_eq!(
+                result.exit_code == 0,
+                fragment,
+                "{development} {setting:?} {fragment}: {:?}",
+                result.findings
+            );
+        }
+    }
 }

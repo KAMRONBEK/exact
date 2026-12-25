@@ -333,6 +333,77 @@ component App:
     }
 }
 
+/// The compiler shares calls that it cannot expand, or that would expand too far.
+#[test]
+fn lean_embeds_a_page_that_compiles_with_its_calls_shared() {
+    let calls = "      Fold(start=false):\n        Ask()\n".repeat(8);
+    let page = format!(
+        "type P = {{
+  n: number,
+}}
+component App:
+  resource late = wait() as shape P[]
+  view:
+    column:
+{calls}      Fold(start=late.length > 0):
+        Ask()
+component Fold(start: bool):
+  slot
+  state open = start
+  action turn:
+    open = !open
+  view:
+    column:
+      button(\"turn\", press=turn, appearance=\"none\")
+      if open:
+        children
+component Ask:
+  resource rows = wait() as shape P[]
+  view:
+    text(rows.length.toString())
+"
+    );
+    contract::compile(&page).unwrap();
+    contract::lean::lean_components(&page, "Page").unwrap();
+    let error = contract::lean::lean(&page, "Page").unwrap_err();
+    assert_eq!(error.id, "lean-unexpanded", "{error}");
+    assert!(
+        error.message.contains("`contract lean --components`"),
+        "{error}"
+    );
+
+    let calls: String = (0..6)
+        .map(|i| format!("{}Arms(k=k):\n", "  ".repeat(3 + i)))
+        .collect();
+    let arms: String = (0..4)
+        .map(|arm| format!("      if k == {arm}:\n        children\n"))
+        .collect();
+    let page = format!(
+        "type P = {{
+  n: number,
+}}
+component App:
+  state k = 0
+  view:
+    column:
+{calls}{}Ask()
+component Arms(k: number):
+  slot
+  view:
+    column:
+{arms}component Ask:
+  resource rows = wait() as shape P[]
+  view:
+    text(rows.length.toString())
+",
+        "  ".repeat(9)
+    );
+    contract::compile(&page).unwrap();
+    for emit in [contract::lean::lean, contract::lean::lean_components] {
+        emit(&page, "Page").unwrap();
+    }
+}
+
 #[test]
 fn lean_keeps_the_item_shape_of_an_empty_bounded_list() {
     let source = r#"type Item = { name: string }

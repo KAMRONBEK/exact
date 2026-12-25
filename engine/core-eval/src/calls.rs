@@ -177,6 +177,7 @@ roster! {
         Sum => sum,
         ToLowerCase => to_lower_case,
         ToUpperCase => to_upper_case,
+        FirstGraphemes => first_graphemes,
         Sin => sin,
         Cos => cos,
         Sqrt => sqrt,
@@ -189,6 +190,7 @@ roster! {
         CalendarAdd => calendar_add,
         UtcOffsetAt => utc_offset_at,
         FormatDecimal => format_decimal,
+        FormatShortcut => format_shortcut,
         FormatDate => format_date,
         FormatNumber => format_number,
         FormatDay => format_day,
@@ -342,6 +344,12 @@ impl Args<'_> {
     #[inline(always)]
     fn localized_format(&self, function: Stdlib) -> Result<Value, Trap> {
         self.formatted(format::formatting(function, self.values, self.plan))
+    }
+    fn format_shortcut(&self) -> Result<Value, Trap> {
+        Ok(Value::str(&exact_stdlib::shortcut::label(
+            self.text(0)?,
+            self.text(1)?,
+        )))
     }
     fn format_date(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatDate)
@@ -576,12 +584,18 @@ impl Args<'_> {
         Ok(Value::Number(n))
     }
     fn trim(&mut self) -> Result<Value, Trap> {
-        let text = self.text(0)?;
-        let trimmed = exact_stdlib::text::trim(text);
-        Ok(if trimmed.len() == text.len() {
+        self.part(exact_stdlib::text::trim(self.text(0)?))
+    }
+    fn first_graphemes(&mut self) -> Result<Value, Trap> {
+        let count = self.number(1)?;
+        self.part(exact_stdlib::text::first_graphemes(self.text(0)?, count))
+    }
+    /// Part of the first argument. The whole of it keeps its storage.
+    fn part(&self, part: &str) -> Result<Value, Trap> {
+        Ok(if part.len() == self.text(0)?.len() {
             self.values[0].clone()
         } else {
-            Value::str(trimmed)
+            Value::str(part)
         })
     }
     fn min(&mut self) -> Result<Value, Trap> {

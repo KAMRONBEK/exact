@@ -1054,6 +1054,7 @@ component Chip
         true,
         true,
         None,
+        &mut false,
         &mut work,
     );
     assert_eq!(prepared.unwrap().defs.len(), 1);

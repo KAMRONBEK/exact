@@ -10,6 +10,8 @@ private final class DrawingWindow: NSWindow {
 }
 
 final class SessionView: NSView {
+  var editorData: SessionView { self }
+  weak var glyphAnchor: MacGlyphTextView?
   var scrollReports: SessionView { self }
   var textImages: MacRowImages?
   let font = NSFont.systemFont(ofSize: 14)

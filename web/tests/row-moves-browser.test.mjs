@@ -350,3 +350,14 @@ test('rows removed after the others are placed would move them', async () => {
     await open('chromium', seed(name, late('node.remove();')), async page => expect(await removal(page)).toBeGreaterThan(0));
   }
 }, 60000);
+
+test('a refused first patch discards cached rows without a journal', async () => {
+  const name = seed('large',
+    ['commitView();verdict=', 'commitView();if(coldPatch){window.before=bindingCache.size;throw Error("refuse");}verdict='],
+    ['turn.error=error;', 'turn.error=error;window.after=bindingCache.size;']);
+  await open('chromium', name, async page => {
+    await page.getByTestId('last').click();
+    expect(await page.evaluate(() => window.before)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.after)).toBe(0);
+  });
+});

@@ -8,10 +8,24 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-/// A window's content size in layout units.
+/// What kind of window an app opens.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowKind {
+    /// A frame that the person can move and resize.
+    #[default]
+    #[serde(skip)]
+    Framed,
+    /// No frame, above every other window and over all displays.
+    Overlay,
+}
+
+/// The sizes are those of the content of a framed window, in layout units.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Window {
+    #[serde(skip_serializing_if = "framed")]
+    pub kind: WindowKind,
     pub width: f64,
     pub height: f64,
     pub min_width: f64,
@@ -20,9 +34,14 @@ pub struct Window {
     pub keep_running: bool,
 }
 
+fn framed(kind: &WindowKind) -> bool {
+    *kind == WindowKind::Framed
+}
+
 impl Default for Window {
     fn default() -> Self {
         Self {
+            kind: WindowKind::Framed,
             width: 960.,
             height: 720.,
             min_width: 320.,
@@ -33,6 +52,19 @@ impl Default for Window {
 }
 
 impl Window {
+    /// Read `host.windows.window`.
+    fn read(value: &Value) -> Result<Self, String> {
+        let window: Self = serde_json::from_value(value.clone())
+            .map_err(|e| format!("host.windows.window: {e}"))?;
+        let mut sizes = ["width", "height", "minWidth", "minHeight"].into_iter();
+        match sizes.find(|name| !framed(&window.kind) && value.get(name).is_some()) {
+            Some(name) => Err(format!(
+                "Remove host.windows.window.{name}. A window of the kind `overlay` covers all displays."
+            )),
+            None => window.checked(),
+        }
+    }
+
     fn checked(mut self) -> Result<Self, String> {
         for (name, value) in [
             ("width", self.width),
@@ -138,9 +170,7 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         return Err("app.name needs 1 to 100 printable characters".into());
     }
     let window = match json.pointer("/host/windows/window") {
-        Some(value) => serde_json::from_value::<Window>(value.clone())
-            .map_err(|e| format!("host.windows.window: {e}"))?
-            .checked()?,
+        Some(value) => Window::read(value)?,
         None => Window::default(),
     };
     let local = match json.pointer("/host/windows/local") {
@@ -187,8 +217,8 @@ fn device(stem: &str) -> bool {
         || matches!(port, Some("¹" | "²" | "³"))
 }
 
-/// Whether the app needs a folder. Its processes then share one at a time. A window
-/// that a person closed has no taskbar button, so a second start has to find it.
+/// Whether the app needs a folder. Its processes then share one at a time. An overlay and a
+/// window that a person closed have no taskbar button, so a second start has to find them.
 pub fn keeps(app: &App, plan: &Plan) -> bool {
     // A native module can write files of its own there.
     #[cfg(feature = "modules")]
@@ -196,6 +226,7 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
     #[cfg(not(feature = "modules"))]
     let modules = false;
     app.window.keep_running
+        || !framed(&app.window.kind)
         || plan_uses_menu_placement(plan, "status")
         || app.local.is_some()
         || modules
@@ -267,7 +298,7 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
         .ok_or("app.exact is incomplete. Build the app again.")?;
     header.app.module = module.into();
     let art = Art::read(header.art, rest).ok_or("app.exact is incomplete. Build the app again.")?;
-    let plan = Plan::decode(plan).map_err(|e| format!("app.exact: {e:?}"))?;
+    let plan = Plan::decode_runtime(plan).map_err(|e| format!("app.exact: {e:?}"))?;
     if admit(&plan, &header.app).map_err(first)? != runner {
         return Err("app.exact names the wrong program for its plan".into());
     }

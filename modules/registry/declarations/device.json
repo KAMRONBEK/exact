@@ -83,6 +83,15 @@
           "kind": "option"
         }
       },
+      "revision": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 0
+        }
+      },
       "saveData": {
         "optional": false,
         "type": "bool",
@@ -94,6 +103,23 @@
   },
   "slices": {
     "core": {
+      "adapterSources": {
+        "android": [
+          "android/ExactDevice.kt",
+          "android/DeviceProvider.kt"
+        ],
+        "ios": [
+          "swift/ExactDevice.swift",
+          "swift/DeviceProvider.swift"
+        ],
+        "macos": [
+          "swift/ExactDevice.swift",
+          "swift/DeviceProvider.swift"
+        ],
+        "web": [
+          "web/device.mjs"
+        ]
+      },
       "androidPermissions": [
         "android.permission.ACCESS_NETWORK_STATE"
       ],
@@ -117,7 +143,11 @@
       "slice": "core"
     }
   },
-  "targetRefusals": {},
+  "targetRefusals": {
+    "linux": "Read the device and its network on iOS, Android, macOS or the web.",
+    "tvos": "Read the device and its network on iOS, Android, macOS or the web.",
+    "windows": "Read the device and its network on iOS, Android, macOS or the web."
+  },
   "version": "0.1.0",
   "views": {}
 }

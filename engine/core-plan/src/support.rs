@@ -87,8 +87,10 @@ const HOST_TOOL: bool = !cfg!(any(
 ));
 pub(crate) const URL_ROWS: bool = HOST_TOOL || crate::ANDROID_URL_BRIDGE;
 pub(crate) const SHARE_ROWS: bool = HOST_TOOL || crate::host_facts::NATIVE_SHARE;
+pub(crate) const FRAME_ROWS: bool = HOST_TOOL || cfg!(exact_android_frames);
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
+pub(crate) const INLINE_ATOMS: bool = HOST_TOOL || cfg!(exact_inline_atoms);
 pub(crate) const VIDEO_POLICY: bool = HOST_TOOL || cfg!(exact_video_policy);
 pub(crate) const POPOVER_SIDE: bool = HOST_TOOL || cfg!(exact_popover_side);
 pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
@@ -113,6 +115,7 @@ pub(crate) fn screen(host: crate::AdmissionHost, key: &str, mask: u32) -> Option
 pub(crate) fn held_kind(prop: u16) -> Option<K> {
     carried(prop).or_else(|| {
         ((FIELD_PAINT && prop == crate::vocab::PropId::Decorations as u16)
+            || (INLINE_ATOMS && prop == crate::vocab::PropId::AtomFaces as u16)
             || (VIDEO_POLICY
                 && prop == crate::vocab::PropId::AudiovisualBackgroundPlaybackPolicy as u16)
             || (WAKE_ROWS && prop == crate::vocab::PropId::Wakelock as u16)
@@ -159,6 +162,11 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "prop.decorations" if FIELD_PAINT && host == crate::AdmissionHost::UIKit => {
             Some(Column(crate::vocab::PropId::Decorations as u16, K::Str))
         }
+        #[cfg(any(not(exact_core_product), exact_inline_atoms))]
+        "prop.atomFaces" if INLINE_ATOMS && host == crate::AdmissionHost::UIKit => {
+            Some(Column(crate::vocab::PropId::AtomFaces as u16, K::Str))
+        }
+        "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),
@@ -169,9 +177,20 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "handlers.event.toggle" if !appkit => None,
         "command.showPopover" | "command.hidePopover" if !apple => None,
         "style.resize" if !appkit => None,
+        #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
+        "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips))]
-        "node.SvgDefs" | "node.SvgClipPath" | "node.SvgMask" | "style.clip_path"
-        | "style.svg_mask"
+        "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask"
+            if host != crate::AdmissionHost::UIKit =>
+        {
+            None
+        }
+        #[cfg(any(not(exact_core_product), exact_vector_gradients))]
+        "node.SvgLinearGradient"
+        | "node.SvgRadialGradient"
+        | "node.SvgStop"
+        | "style.stop_color"
+        | "style.stop_opacity"
             if host != crate::AdmissionHost::UIKit =>
         {
             None

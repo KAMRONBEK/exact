@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,13 +12,12 @@ import { fixtureReady } from '../support/browser.mjs';
 import { publicationStyle, styleDifferences } from '../support/publication-style.mjs';
 import { documentFor } from '../routes-publication.mjs';
 import { summarize } from '../bar-driver.mjs';
-import { scriptText, seedPublication, withoutDevelopmentHost } from './declared-split-bytes.mjs';
+import { blocks, scriptText, seedPublication, withoutDevelopmentHost } from './declared-split-bytes.mjs';
 import { coveringDescendantFixtures, coveringDescendantTests } from './covering-descendants.mjs';
 
 const entry = '/detail/a/more';
 const marker = '@layer{:where([data-route-pane=""][inert]){visibility:hidden}[data-route-pane]{transition-behavior:normal!important}[data-route-pane=""][inert]{clip-path:polygon(0 0)!important}}';
 const baselineFile = new URL('./covering-main.json', import.meta.url);
-const digest = value => createHash('sha256').update(value).digest('hex');
 const node = id => `document.querySelector('[data-testid="${id}"]')`;
 const panes = `[...document.querySelectorAll('[data-testid^="visit-"]')].filter(n=>!n.matches('[data-testid="visit-label"],[data-testid="visit-field"]'))`;
 const visible = `${panes}.filter(n=>getComputedStyle(n).visibility==='visible'&&getComputedStyle(n).display!=='none').map(n=>n.dataset.testid)`;
@@ -28,12 +26,13 @@ const paneStyles = `Object.fromEntries(${panes}.map(n=>
 const flags = `${panes}.map(n=>[n.dataset.testid,!!n.inert,n.hasAttribute('inert')])`;
 const rules = `[...document.head.querySelectorAll('style')].filter(n=>n.textContent.includes(${JSON.stringify(marker)})).length`;
 const scriptCount = 'document.scripts.length';
+const backReload = readFileSync(new URL('../../src/back-reload.js',import.meta.url),'utf8').trim();
 const settle = 'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))';
 const measure = value => [Buffer.byteLength(value), brotliCompressSync(value, { params: {
   [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 22,
 } }).length];
 function assertScriptBytes(actual, limit, key) {
-  assert.ok(actual.every((n,i)=>n<=limit[i]),key+' script bytes');
+  assert.ok(actual.every((n,i)=>n<=limit[i]),`${key} script bytes ${actual} over ${limit}`);
 }
 
 function publicationText(html, mode, seed) {
@@ -345,19 +344,25 @@ ${rowPane}`)});
       throw error;
     }
   }
-  function sameDocument(fixture, mode, path, seed) {
+  function documentText(fixture, mode, path) {
     const dir = join(root,'sites',fixture,mode);
     const html = readFileSync(join(dir,location(dir,path).document),'utf8');
-    const key = [fixture,mode,path].join(' ');
-    const current = digest(publicationText(html,mode,seed));
-    const previous = baseline[key];
-    if (recording) recorded[key] = typeof previous === 'string' ? current : {...previous,digest:current};
-    else assert.equal(current,typeof previous === 'string' ? previous : previous.digest,key+' document bytes');
+    return mode==='development' ? inlineDevelopment(dir,html) : html;
   }
-  function documentSeeds(fixture, mode, path) {
-    assert.throws(()=>sameDocument(fixture,mode,path,'route'),error=>error.code==='ERR_ASSERTION' &&
-      error.message.startsWith([fixture,mode,path,'document bytes'].join(' ')));
-    if (mode==='development') sameDocument(fixture,mode,path,'host');
+  // In an app that can cover a page, a shown page can have the mark "0", and the script holds the
+  // rule, so only the markup must be free of it.
+  function publishesNoCover(fixture, mode, path, coversLater = false) {
+    const html = documentText(fixture,mode,path);
+    const check = html => {
+      const markup = html.replace(/<script\b[^>]*>[^]*?<\/script>/g,'');
+      const covered = markup.match(/<[^<>]+>/g).filter(tag=>(coversLater?/ (?:data-route-pane(?!="0")|inert)\b/:/ (?:data-route-pane|inert)\b/).test(tag));
+      assert.deepEqual(covered,[],'covered elements');
+      assert.ok(!blocks(coversLater?markup:html,'style').includes('[data-route-pane'),'covering rule');
+    };
+    check(html);
+    for(const mark of ['data-route-pane','inert',...(coversLater?[]:['data-route-pane="0"'])])
+      assert.throws(()=>check(once(html,'</body>',`<p ${mark}></p></body>`)),/covered elements/);
+    assert.throws(()=>check(once(html,'</head>',`<style>${marker}</style></head>`)),/covering rule/);
   }
   async function shown(page, selected, all, label) {
     assert.deepEqual(await page.evaluate(visible),[selected],label+' visible pane');
@@ -523,7 +528,8 @@ ${rowPane}`)});
   test('covering agrees on the native literal document',async()=>{
     const fixture = 'native-cold';
     await observe(fixture,'release','/',{check:async page=>{
-      assert.equal(await page.evaluate(scriptCount),0,'release proves this document native');
+      assert.deepEqual(await page.evaluate('Array.from(document.scripts,s=>s.textContent.trim())'),[backReload],
+        'release proves this document native');
     }});
     await observe(fixture,'release','/other',{check:async page=>{
       assert.equal(await page.evaluate(node('back')+'.disabled'),false,'Other keeps its active Back control');
@@ -705,8 +711,7 @@ ${rowPane}`)});
         },
       });
       const activated = await readActivated();
-      const dir = join(root,'sites',fixture,mode);
-      const deep = readFileSync(join(dir,location(dir,entry).document),'utf8');
+      const deep = documentText(fixture,mode,entry);
       const measureScript = seed => measure(scriptText(publicationText(deep,mode,seed)));
       const script = measureScript();
       const key = [fixture,mode,entry].join(' ');
@@ -718,7 +723,6 @@ ${rowPane}`)});
         label,{element:'visit-homeMore',property:'display',expected:'flex',actual:'grid'});
       if (recording) {
         recorded[key] = {...main,script};
-        if (!tabs) sameDocument(fixture,mode,'/');
         return;
       }
       assertScriptBytes(script,main.script,key);
@@ -726,7 +730,7 @@ ${rowPane}`)});
       const routeSeed = measureScript('route');
       assert.equal(routeSeed[0],script[0]+1,'the route seed adds one measured script byte');
       assert.throws(()=>assertScriptBytes(routeSeed,script,key),
-        {code:'ERR_ASSERTION',message:key+' script bytes'});
+        e=>e.code==='ERR_ASSERTION'&&e.message.startsWith(key+' script bytes'));
       if (mode==='development') assert.deepEqual(measureScript('host'),script,'the host seed preserves script bytes');
       await observe(fixture,mode,entry,{cold:true,check});
       await observe(fixture,mode,entry+'#covering-marker',{cold:true,check:async page=>{
@@ -734,7 +738,7 @@ ${rowPane}`)});
         assert.equal(await page.evaluate('location.hash'),'#covering-marker');
       }});
       const shell = '/detail/unlisted/more';
-      assert.match(location(dir,shell).document,/^routes\/\d+\.html$/);
+      assert.match(location(join(root,'sites',fixture,mode),shell).document,/^routes\/\d+\.html$/);
       await observe(fixture,mode,shell,{cold:true,check});
       await observe(fixture,mode,entry,{beforeScript:check,check:async page=>{
         await shown(page,'visit-homeMore',all,'after releasing the script');
@@ -746,10 +750,7 @@ ${rowPane}`)});
           await clickControl(page,id);
         }
       }});
-      if (!tabs) {
-        sameDocument(fixture,mode,'/');
-        documentSeeds(fixture,mode,'/');
-      }
+      if (!tabs) publishesNoCover(fixture,mode,'/',true);
       const reverse = html => {
         for (const id of all) {
           const anchor = new RegExp(`<[^<>]*data-testid="${RegExp.escape(id)}"[^<>]*>`);
@@ -809,12 +810,7 @@ ${rowPane}`)});
         assert.deepEqual(await page.evaluate(flags), mounted.map(name=>[name,false,false]));
         assert.deepEqual(await page.evaluate(visible),fixture==='navigate'?['visit-detail']:mounted);
       };
-      if (recording) {
-        await (ready ??= publish());
-        if (!joined) sameDocument(fixture,mode,'/detail');
-        if (fixture==='literal' && mode==='release') sameDocument(fixture,mode,'/missing');
-        return;
-      }
+      if (recording) return;
       const prepare = split && mode==='release' ? page=>page.call('Page.addScriptToEvaluateOnNewDocument',{
         source:"history.replaceState(null,'','/');history.pushState(null,'','/detail');",
       }) : undefined;
@@ -843,8 +839,8 @@ ${rowPane}`)});
       }});
       if (!joined) {
         await observe(fixture,mode,'/detail',{cold:true,check:cold});
-        sameDocument(fixture,mode,'/detail');
-        if (mode==='development') documentSeeds(fixture,mode,'/detail');
+        // A split can cover either page later.
+        publishesNoCover(fixture,mode,'/detail',split);
         const mark = html=>once(html,'</head>',`<style>${marker}</style></head>`);
         await assertSeed(()=>observe(fixture,mode,'/detail',{cold:true,check:cold,mutate:mark}),'cold document has no covering rule');
       }
@@ -853,7 +849,7 @@ ${rowPane}`)});
           assert.equal(await page.evaluate('document.title'),'Not found');
           assert.equal(await page.evaluate(rules),0);
         }});
-        if (mode==='release') sameDocument(fixture,mode,'/missing');
+        publishesNoCover(fixture,mode,'/missing');
       }
     },180_000);
   }

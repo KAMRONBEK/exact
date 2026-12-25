@@ -9,7 +9,7 @@ use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::{GetDC, GetPixel, ReleaseDC, CLR_INVALID},
     System::{Com::*, Threading::*},
-    UI::{Accessibility::*, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+    UI::{Accessibility::*, HiDpi::*, WindowsAndMessaging::*},
 };
 use windows_core::{Interface, Result, BSTR, HSTRING};
 
@@ -23,6 +23,7 @@ mod taskbar;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
+#[track_caller]
 fn until<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
     let start = Instant::now();
     loop {
@@ -133,13 +134,13 @@ fn packaged(
     source: &str,
     check: unsafe fn(&HSTRING, &Path) -> Result<()>,
 ) -> Result<()> {
-    installed(program, source, false, check)
+    installed(program, source, Default::default(), check)
 }
 
 fn installed(
     program: &str,
     source: &str,
-    keep_running: bool,
+    window: exact_windows_api::Window,
     check: unsafe fn(&HSTRING, &Path) -> Result<()>,
 ) -> Result<()> {
     let folder = tempfile::tempdir().unwrap();
@@ -148,9 +149,9 @@ fn installed(
     let plan = contract::compile(source).unwrap();
     let mut app = App {
         id: format!("test.exact.desktop{}", std::process::id()),
+        window,
         ..describe(&root, false).unwrap()
     };
-    app.window.keep_running = keep_running;
     let copies = source.contains("copyText(");
     app.grants = copies
         .then(|| "clipboard.write".into())
@@ -166,14 +167,18 @@ fn installed(
     operated(&copy, &app.id, check)
 }
 
+/// The folder of an app that these tests run.
+fn kept(id: &str) -> std::path::PathBuf {
+    let data = std::env::var_os("LOCALAPPDATA").unwrap();
+    Path::new(&data).join("Exact").join("apps").join(id)
+}
+
 /// Run `check` against `program` on a desktop of its own, and forget what the app keeps.
 fn operated(
     program: &Path,
     id: &str,
     check: unsafe fn(&HSTRING, &Path) -> Result<()>,
 ) -> Result<()> {
-    let data = std::env::var_os("LOCALAPPDATA").unwrap();
-    let kept = Path::new(&data).join("Exact").join("apps").join(id);
     let desktop = isolated::enter()?;
     let result = unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
@@ -181,7 +186,7 @@ fn operated(
         CoUninitialize();
         result
     };
-    let _ = std::fs::remove_dir_all(kept);
+    let _ = std::fs::remove_dir_all(kept(id));
     result
 }
 
@@ -372,7 +377,112 @@ component App:
     installed(
         env!("CARGO_BIN_EXE_exact-windows-standard"),
         PAGE,
-        true,
+        exact_windows_api::Window {
+            keep_running: true,
+            ..Default::default()
+        },
+        check,
+    )
+}
+
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_an_overlay_covers_every_display_until_its_page_hides_it() -> Result<()> {
+    const PAGE: &str = r##"component App:
+  state note = ""
+  action edit(v: string):
+    note = v
+  action leave:
+    hideWindow()
+  view:
+    column align-items="start":
+      input value=note input=edit aria-label="Note"
+      text `Note ${note}.`
+      button "Leave" -exact-menu="file" aria-keyshortcuts="Escape" press=leave
+"##;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let window = Window::open(desktop, program)?;
+        let hwnd = window.hwnd;
+        let edge = |n| unsafe { GetSystemMetrics(n) };
+        let (x, y) = (edge(SM_XVIRTUALSCREEN), edge(SM_YVIRTUALSCREEN));
+        let (w, h) = (edge(SM_CXVIRTUALSCREEN), edge(SM_CYVIRTUALSCREEN));
+        let over = || {
+            let mut at = RECT::default();
+            GetWindowRect(hwnd, &mut at).unwrap();
+            [at.left, at.top, at.right, at.bottom] == [x, y, x + w, y + h]
+        };
+        let has = |style: WINDOW_EX_STYLE| GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & style.0 != 0;
+        let whole = || over() && has(WS_EX_TOPMOST);
+        assert!(whole() && has(WS_EX_TOOLWINDOW));
+        let mut inside = RECT::default();
+        GetClientRect(hwnd, &mut inside)?;
+        assert_eq!((inside.right, inside.bottom), (w, h), "it has a frame");
+        assert!(GetMenu(hwnd).is_invalid());
+
+        until("the page", || window.find("Leave"));
+
+        let small = |after, flags| SetWindowPos(hwnd, Some(after), 30, 40, 300, 200, flags);
+        small(HWND_TOPMOST, SWP_NOACTIVATE)?;
+        assert!(whole(), "another place was accepted");
+        // Without a question to the window, as when its displays change.
+        let shrink = || {
+            small(HWND_NOTOPMOST, SWP_NOACTIVATE | SWP_NOSENDCHANGING).unwrap();
+            assert!(!over() && !has(WS_EX_TOPMOST));
+        };
+        shrink();
+        SendMessageW(hwnd, WM_DISPLAYCHANGE, None, None);
+        assert!(whole(), "it does not follow the displays");
+
+        let again = || ended(&process::start(desktop, program.to_str().unwrap(), "")?.0);
+        shrink();
+        PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(0x1b), LPARAM(1))?;
+        window.wait_visible(false);
+        again()?;
+        window.wait_visible(true);
+        assert!(whole(), "it came back in another place");
+        ShowWindowAsync(hwnd, SW_MINIMIZE).ok()?;
+        until("the icon", || IsIconic(hwnd).as_bool().then_some(()));
+        // The window's thread answers after it has finished with the icon.
+        SendMessageW(hwnd, WM_NULL, None, None);
+        assert!(!over(), "the icon covers the displays");
+        again()?;
+        until("the window", || whole().then_some(()));
+        until("the page", || window.find("Leave"));
+
+        until("the field", || window.find("Note")).SetFocus()?;
+        let editor = until("the editor", || {
+            let child = FindWindowExW(Some(hwnd), None, None, None).ok()?;
+            IsWindowVisible(child).as_bool().then_some(child)
+        });
+        let (mut alpha, mut flags) = (0, Default::default());
+        GetLayeredWindowAttributes(editor, None, Some(&mut alpha), Some(&mut flags))?;
+        assert_eq!(
+            (alpha, flags),
+            (255, LWA_ALPHA),
+            "the desktop is in the field"
+        );
+        PostMessageW(Some(editor), WM_CHAR, WPARAM('a' as usize), LPARAM(1))?;
+        window.shows("Note a.");
+        PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(1), LPARAM(0))?;
+        ended(&window.process)?;
+        let folder = kept(&format!("test.exact.desktop{}", std::process::id()));
+        assert!(folder.is_dir());
+        assert!(
+            !folder.join("window").exists(),
+            "a framed window opens there"
+        );
+        Ok(())
+    }
+    installed(
+        env!("CARGO_BIN_EXE_exact-windows-standard"),
+        PAGE,
+        exact_windows_api::Window {
+            kind: exact_windows_api::WindowKind::Overlay,
+            keep_running: true,
+            ..Default::default()
+        },
         check,
     )
 }
@@ -857,6 +967,12 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
             let button: IUIAutomationInvokePattern = window.pattern(name, UIA_InvokePatternId);
             button.Invoke()
         };
+        press("Beat")?;
+        window.shows("9 of 9, heard 123456789");
+        press("Save")?;
+        window.shows("1 shown");
+        press("Spin")?;
+        window.shows("Turning");
         press("Hold")?;
         window.close()?;
 
@@ -900,7 +1016,86 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
     std::fs::write(&provider, reads).unwrap();
     let (built, said) = build();
     assert!(!built && said.contains("self-contained"), "{said}");
-    Ok(())
+
+    // The ready-made module.
+    std::fs::write(&provider, source).unwrap();
+    let arguments = ["module", "install", "global-shortcuts"];
+    let mut install = std::process::Command::new(&cli);
+    assert!(install
+        .args(arguments)
+        .current_dir(root)
+        .status()
+        .unwrap()
+        .success());
+    let manifest = std::fs::read_to_string(root.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["grants"] = serde_json::json!(["device.global-shortcuts"]);
+    manifest["host"]["windows"]["window"]["keepRunning"] = true.into();
+    std::fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    let page = include_str!("fixtures/shortcuts.contract");
+    std::fs::write(root.join("app.contract"), page).unwrap();
+    let (built, said) = build();
+    assert!(built, "{said}");
+    operated(&program, &id, shortcut)
+}
+
+/// Windows sends a registered chord to the thread that asked for it. The keyboard belongs to the
+/// person's own desktop, so the test sends the message to each thread of the program.
+#[cfg(feature = "modules")]
+unsafe fn shortcut(desktop: &HSTRING, program: &Path) -> Result<()> {
+    use exact_windows_app::modules::windows_sys::Win32::{
+        System::Diagnostics::ToolHelp::*, UI::Input::KeyboardAndMouse::*,
+        UI::WindowsAndMessaging::PostThreadMessageW,
+    };
+    use std::ptr::null_mut;
+    let window = Window::open(desktop, program)?;
+    let process = GetProcessId(*window.process.0);
+    let press = || {
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        let mut thread = THREADENTRY32 {
+            dwSize: size_of::<THREADENTRY32>() as u32,
+            ..std::mem::zeroed()
+        };
+        let mut more = Thread32First(list, &mut thread);
+        while more != 0 {
+            if thread.th32OwnerProcessID == process {
+                PostThreadMessageW(thread.th32ThreadID, WM_HOTKEY, 1, 0);
+            }
+            more = Thread32Next(list, &mut thread);
+        }
+        CloseHandle(HANDLE(list)).unwrap();
+    };
+    let take = || RegisterHotKey(null_mut(), 2, MOD_CONTROL | MOD_SHIFT, VK_F9.into()) != 0;
+    window.shows("Ready");
+    window.shows("Heard 0");
+    // One of two spellings of the same keys gets them.
+    window.shows("Refused unsupported unsupported taken");
+    assert!(!take(), "the app holds its keys");
+    press();
+    window.shows("Heard 1");
+    // The window comes back when the keys are pressed.
+    PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+    window.wait_visible(false);
+    press();
+    window.wait_visible(true);
+    window.shows("Heard 2");
+
+    window.press("Stop")?;
+    window.shows("Off");
+    until("the free keys", || take().then_some(()));
+    window.press("Listen")?;
+    window.shows("Choose other keys: taken");
+    assert_ne!(UnregisterHotKey(null_mut(), 2), 0);
+    window.press("Stop")?;
+    window.press("Listen")?;
+    window.shows("Ready");
+    press();
+    window.shows("Heard 3");
+    // An action closes one shortcut and opens the next with the same keys.
+    window.press("Respell")?;
+    window.shows("Respelled 1, true");
+    TerminateProcess(*window.process.0, 0)?;
+    ended(&window.process)
 }
 
 #[cfg(feature = "modules")]

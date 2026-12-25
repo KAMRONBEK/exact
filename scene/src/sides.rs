@@ -243,8 +243,8 @@ impl Visit for Decode<'_> {
                 let key = row.key();
                 previous.replace(key).is_none_or(|p| p < key) && check(row).is_ok()
             }) {
-                target.extend_sorted_text(rows.iter().map(|&row| {
-                    let mut clean = row;
+                target.extend_sorted_text(rows, &|row| {
+                    let mut clean = *row;
                     let (offset, count) = row.text();
                     clean.set_text((0, 0));
                     let text = if count == 0 {
@@ -253,7 +253,7 @@ impl Visit for Decode<'_> {
                         text_slice(utf8, self.utf8_str, offset, count).expect("validated text")
                     };
                     (clean.key(), clean, text)
-                }));
+                });
                 return;
             }
         }
@@ -375,11 +375,11 @@ pub(crate) fn validate_sides(r: &Revision) -> Refused<(u64, Rows<Entry>, Option<
     let mut entries = Rows::new();
     #[cfg(any(test, exact_chunked_rows))]
     if !r.entries.is_empty() && r.entries.windows(2).all(|w| w[0].key() < w[1].key()) {
-        entries.extend_sorted_text(r.entries.iter().map(|row| {
+        entries.extend_sorted_text(&r.entries, &|row| {
             let mut clean = *row;
             clean.set_text((0, 0));
             (clean.key(), clean, "")
-        }));
+        });
         return Ok((check.present_mask, entries, utf8_str));
     }
     for row in &r.entries {
@@ -773,10 +773,7 @@ impl Pass<'_> {
                 if (incoming.len() > 1 || held.is_empty())
                     && incoming.windows(2).all(|pair| pair[0].key() < pair[1].key())
                 {
-                    held.extend_sorted_text(incoming.iter().map(|row| {
-                        let clean = *row;
-                        (clean.key(), clean, "")
-                    }));
+                    held.extend_sorted_text(incoming, &|row| (row.key(), *row, ""));
                     return;
                 }
                 for row in incoming {
@@ -803,12 +800,12 @@ impl Pass<'_> {
             if (incoming.len() > 1 || held.is_empty())
                 && incoming.windows(2).all(|pair| pair[0].key() < pair[1].key())
             {
-                held.extend_sorted_text(incoming.iter().map(|row| {
+                held.extend_sorted_text(incoming, &|row| {
                     let mut clean = *row;
                     let (offset, count) = clean.text();
                     clean.set_text((0, 0));
                     (clean.key(), clean, slice_of(offset, count))
-                }));
+                });
                 return;
             }
             for row in incoming {

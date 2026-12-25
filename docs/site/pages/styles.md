@@ -10,7 +10,7 @@ A `style` block names a set of attribute rows, written as on an element. A line 
 - `style Badge(urgent: bool):` takes parameters, and a row can compute from them.
 - `style=[Card, Badge(true)]` applies several styles, with arguments for a parameterized one. A later style wins over an earlier one, and the element's own attributes win over every style.
 - `use Card from "./styles.contract"` brings in a style that another file declares.
-- `with style(...)` gives the elements inside it attributes that children inherit: `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `color-scheme`, `direction` and `accent-color`.
+- `with style(...)` gives the elements inside it attributes that children inherit: `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `color-scheme`, `direction` and `accent-color`. As in a browser, an `input` or `textarea` does not inherit `letter-spacing`. Set it on the field itself.
 
 ```contract
 style Card:
@@ -67,6 +67,27 @@ The first title fills the space beside the count and ends in an ellipsis when it
 - A component that starts with another component passes the style on: `Title(value=name, style=[style])`.
 - No style of the app can be named `style` (`syntax-sizing-name`).
 - `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
+
+### Change a style with the width of the window
+
+Give a style other values in a narrow or a wide window with `@media (max-width: …)` and `@media (min-width: …)`. The width is in pixels, and a window of exactly that width matches.
+
+```contract
+style Card:
+  padding=16  border-radius=12
+  background-color="light-dark(#f1f3f5, #1c1f24)"
+  @media (max-width: 480px):
+    padding=8  border-radius=0
+  @media (min-width: 1024px):
+    padding=32
+
+component App:
+  view:
+    column class=Card testId="card":
+      text "Milk" testId="milk"
+```
+
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. An element's own attributes win over the rows in `@media`, as they win over the rest of the style. An element also takes `@media` directly, among its attributes. To show other elements in a narrow window, read `width` from [`exactViewport()`](../../@main/modules/BUILTINS.md#viewport-fields) and branch on it.
 
 ### Choose a style from state
 
@@ -132,7 +153,7 @@ To refer to another property in a declaration, write the reference in a string l
 
 When a value is `none` or `""`, Exact tries the next declaration outward, then a [design token](forma.md) of that name, then the fallback. If none supplies a value, the row clears. If the property is declared only in another branch, provide a fallback or a token. A name the app never declares is an error even with a fallback.
 
-`contract migrate` preserves declarations in current-format Slate files. It inlines local literals and leaves computed reads for the compiler. It removes the declarations only when converting older syntax to Slate.
+`contract migrate` keeps declarations and reads as written, in [older files](migrate.md#update-contract-files) too.
 
 ## States
 
@@ -171,10 +192,12 @@ This app passes `exact check` on the web, iOS, macOS and Android, so one style s
 | --- | --- | --- | --- | --- | --- |
 | `:hover`, `:focus-visible` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:active` with `background-color` | Yes | Yes | Not yet | Not yet | Refused |
-| `:active` with `opacity` or `scale` | Refused | Yes | Not yet | Not yet | Refused |
+| `:active` with `opacity` or `scale` | Yes | Yes | Not yet | Not yet | Refused |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
 | `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
 | `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |
+
+A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing.
 
 "Not yet" means that `exact check` accepts the look and the host shows the resting style. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
 
@@ -496,7 +519,7 @@ On the web, set `background-color` on the app's full-width root to extend it beh
 
 ## Foldables
 
-`exactViewport()` reports how a foldable device is held. `devicePosture` is `"folded"` or `"continuous"`, and `horizontalViewportSegments` and `verticalViewportSegments` count the screen's segments on each axis. `env(viewport-segment-<side> x y)` reads an edge of the segment in column `x` and row `y`, counted from 0. `<side>` is `top`, `right`, `bottom`, `left`, `width` or `height`. This app places its pane on the second of two side-by-side segments:
+`exactViewport()` reports how a foldable device is held. `devicePosture` is `"folded"` or `"continuous"`, and `horizontalViewportSegments` and `verticalViewportSegments` count the screen's segments on each axis. `env(viewport-segment-<side> x y)` reads an edge of the segment in column `x` and row `y`, counted from 0. `<side>` is `top`, `right`, `bottom`, `left`, `width` or `height`. For the numbers in Contract, declare `segments` as a list of records with `x`, `y`, `width` and `height`. The list is empty while the display is undivided. This app places its pane on the second of two side-by-side segments:
 
 ```contract
 type Viewport = {

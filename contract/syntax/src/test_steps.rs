@@ -144,7 +144,9 @@ impl Step {
         match self {
             Step::AnswerFetch { prefix, .. }
             | Step::FailFetch { prefix, .. }
-            | Step::PassFetch { prefix, .. } => Some(prefix),
+            | Step::PassFetch { prefix, .. }
+            | Step::DeferFetch { prefix, .. }
+            | Step::ReleaseFetch { prefix, .. } => Some(prefix),
             Step::ExpectFetch { assertion, .. } => Some(&mut assertion.prefix),
             Step::ExpectRequest { url, .. } => Some(url),
             _ => None,
@@ -388,6 +390,26 @@ pub enum Step {
     ReleaseSend {
         /// The mutation name in the app.
         slot: String,
+        /// Where.
+        span: Span,
+    },
+    /// Keep replies to matching requests pending until `release fetch`.
+    DeferFetch {
+        /// Prefix of the released request URL.
+        prefix: String,
+        /// Optional method restriction.
+        method: Option<String>,
+        /// Where.
+        span: Span,
+    },
+    /// Land the live replies that the same selector deferred, in readiness order.
+    ReleaseFetch {
+        /// The prefix of the `defer fetch`.
+        prefix: String,
+        /// The method of the `defer fetch`.
+        method: Option<String>,
+        /// How many of the oldest replies land while the deferral stays; `None` ends it.
+        times: Option<u32>,
         /// Where.
         span: Span,
     },

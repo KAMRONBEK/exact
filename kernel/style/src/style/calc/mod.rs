@@ -552,7 +552,7 @@ impl Comparison {
                 }
             }
         }
-        self.substituted(env)
+        self.substitute(env)
     }
 
     /// A text's value under `env` as its row reads it with every `env()`
@@ -562,6 +562,12 @@ impl Comparison {
     /// computed-value time. A tree is itself.
     #[doc(hidden)]
     pub fn substituted(&self, env: &Env) -> Option<Dimension> {
+        // Only Core knows the value of an owner's variable, which comes back as a text.
+        self.substitute(env)
+            .filter(|d| !matches!(d, Dimension::Compare(c) if c.node().is_none()))
+    }
+
+    fn substitute(&self, env: &Env) -> Option<Dimension> {
         match &self.0.value {
             Entry::Tree(_) => Some(Dimension::Compare(self.clone())),
             Entry::Text { text, row } => {
@@ -769,6 +775,24 @@ mod tests {
                     assert_eq!(value.reads_local_edge(other), edge == other, "{name}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_owners_variable_stays_live_for_core_and_is_initial_without_it() {
+        let env = Env::default();
+        let variable = "var(--exact-safe-area-inset-start)";
+        for text in [
+            variable.to_string(),
+            format!("env(viewport-segment-width 1 0, {variable})"),
+        ] {
+            let value = Comparison::substitution(&text, StyleId::Width);
+            let Some(Dimension::Compare(live)) = value.resolve_substituted(&env) else {
+                panic!("{text}");
+            };
+            assert!(live.owner_expression().is_some(), "{text}");
+            assert_eq!(value.substituted(&env), None, "{text}");
+            assert_eq!(Dimension::Compare(value).resolve(&env), Dimension::Auto);
         }
     }
 

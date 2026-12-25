@@ -31,6 +31,30 @@ fn android_host_pack_requires_plain_contract_during_admission() {
     }
 }
 
+/// Replacing the file would leave its second name with the old text.
+#[cfg(unix)]
+#[test]
+fn migration_refuses_a_file_with_a_second_hard_link() {
+    let old = "shape Entry\n  id: string\n\ncomponent App\n  view\n    text \"Hi\"\n";
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["app.contract", "other.contract"].map(|name| dir.path().join(name));
+    std::fs::write(&names[0], old).unwrap();
+    let migrate = || {
+        let args = ["migrate", "app.contract", "--write"].map(String::from);
+        crate::run(&args, dir.path())
+    };
+    std::fs::hard_link(&names[0], &names[1]).unwrap();
+    let refused = migrate();
+    assert_eq!(refused.exit_code, 1, "{refused:?}");
+    assert!(refused.findings[0].message.contains("2 hard links"));
+    for name in &names {
+        assert_eq!(std::fs::read_to_string(name).unwrap(), old);
+    }
+    std::fs::remove_file(&names[1]).unwrap();
+    assert_eq!(migrate().exit_code, 0);
+    assert_ne!(std::fs::read_to_string(&names[0]).unwrap(), old);
+}
+
 #[test]
 fn migration_locates_only_child_tasks_that_need_a_root_timer() {
     let dir = tempfile::tempdir().unwrap();
@@ -274,10 +298,22 @@ fn seeded_windows_inputs_reject_another_app_and_unsupported_resources() {
     let source = app.join("app.contract");
     std::fs::write(&source, "invalid").unwrap();
     assert!(input(&app).unwrap_err().contains("app.contract:"));
-    let clicks = "component Hello:\n  state n = 0\n  action add(e: MouseEvent):\n    n = e.detail\n  view:\n    button aria-label=\"Add\" press=add:\n      text `${n}`\n";
-    std::fs::write(&source, clicks).unwrap();
-    contract::compile(clicks).unwrap();
-    assert!(input(&app).unwrap_err().contains("mouse-detail-target"));
+    let alert = r#"component Hello:
+  state muted = false
+  view:
+    column:
+      button commandfor="ask" command="show-modal":
+        text "Ask"
+      dialog id="ask" role="alertdialog" aria-labelledby="title":
+        text "Delete the file?" id="title"
+        input type="checkbox" bind=muted aria-label="Do not ask again"
+        button commandfor="ask" command="close":
+          text "Cancel"
+"#;
+    std::fs::write(&source, alert).unwrap();
+    contract::compile(alert).unwrap();
+    let refused = input(&app).unwrap_err();
+    assert!(refused.contains("cannot show a checkbox"), "{refused}");
     let themed = r#"theme:
   brand="oklch(0 0 0)"
 component Hello:

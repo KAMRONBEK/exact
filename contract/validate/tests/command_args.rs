@@ -51,3 +51,27 @@ component Chapters:
         "{report:?}"
     );
 }
+
+#[test]
+fn a_keyed_send_cannot_validate_against_a_plan_that_drops_the_key() {
+    let source = r#"component App:
+  mutation archived as shape number parallel
+  action remove(id: string):
+    send archived = archive(id) key=id
+  view:
+    button "Archive" press=remove("a")
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    let expanded = contract_syntax::expand(&file).unwrap();
+    for program in [source.replace(" key=id", ""), source.to_owned()] {
+        let plan = contract::compile(&program).unwrap();
+        let report = validate_plan(&file, &expanded, &plan);
+        assert!(
+            matches!(
+                report.verdicts.as_slice(),
+                [BodyVerdict::Unknown { reason, .. }] if reason.contains("keyed send")
+            ),
+            "{report:?}"
+        );
+    }
+}

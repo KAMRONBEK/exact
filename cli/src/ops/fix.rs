@@ -10,6 +10,8 @@ mod file;
 mod model;
 mod replace;
 
+pub(super) use file::{io_detail, write_source};
+
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};

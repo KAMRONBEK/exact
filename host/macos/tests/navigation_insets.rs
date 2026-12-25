@@ -117,6 +117,7 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
         exact_scene::EXGL_SWIFT,
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
+        "struct MacGlyphMark { var range: Range<Int>? { nil } }",
         include_str!("RowDrawing.swift"),
         include_str!("RowCacheIdle.swift"),
     ]
@@ -142,6 +143,9 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
         include_str!("PaintFixture.swift"),
+        include_str!("../../../apple/selection/ParagraphStorage.swift"),
+        include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
+        include_str!("../swift/TextMark.swift"),
         include_str!("IdleLayerParity.swift"),
     ]);
 }
@@ -227,6 +231,22 @@ fn held_keys_keep_their_order_and_pass_a_silent_worker() {
         include_str!("../swift/WorkerShortcut.swift"),
         include_str!("KeyQueue.swift"),
     ]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn layout_transitions_follow_the_scroll_clip() {
+    let (header, _) =
+        exact_apple_tool::build::scene_headers(false, false, true, false, false, false);
+    let source = [
+        include_str!("../../../apple/transform/TransitionTiming.swift"),
+        include_str!("../swift/LayoutViewport.swift"),
+        include_str!("../swift/Transform.swift"),
+        include_str!("../swift/Transitions.swift"),
+        include_str!("ClippedTransitions.swift"),
+    ]
+    .join("\n");
+    run_swift(&source, Some(header));
 }
 
 #[cfg(target_os = "macos")]
@@ -718,6 +738,8 @@ fn wire_samples() -> [String; 5] {
     let shadow_layers = vec![
         exact_scene::shadow::ShadowLayer {
             inset: false,
+            drop: false,
+            glyph: false,
             offset_x: 2.5,
             offset_y: -4.0,
             blur: 12.0,
@@ -727,6 +749,8 @@ fn wire_samples() -> [String; 5] {
         },
         exact_scene::shadow::ShadowLayer {
             inset: true,
+            drop: false,
+            glyph: false,
             offset_x: 0.0,
             offset_y: 1.0,
             blur: 3.0,

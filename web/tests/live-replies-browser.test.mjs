@@ -320,7 +320,7 @@ test('publication checks callbacks and ships no unused reader',()=>{
   }finally{rmSync(app,{recursive:true,force:true});}
 },30000);
 
-test('a standalone state edit updates the selected preview without a stream',async()=>{
+for(const keyed of [false,true])test('a standalone state edit updates the selected preview without a stream, keyed='+keyed,async()=>{
   const app=mkdtempSync(join(tmpdir(),'exact-selected-preview-'));
   const out=join(app,'site');
   let browser;
@@ -332,7 +332,10 @@ test('a standalone state edit updates the selected preview without a stream',asy
     body = "*another*"
   view:
     column:
-      text body markup="markdown" testId="doc"
+${keyed?`      for page in [body.length, 42] key=page:
+        column:
+          if body!="":
+            text body markup="markdown" testId="doc"`:`      text body markup="markdown" testId="doc"`}
       button "Replace" press=changeText
 `);
     const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
@@ -343,11 +346,14 @@ test('a standalone state edit updates the selected preview without a stream',asy
     const page=await browser.newPage();
     await page.route('https://preview.example/',route=>route.fulfill({body:html,contentType:'text/html'}));
     await page.goto('https://preview.example/');
-    const doc=page.getByTestId('doc');
+    const docs=page.getByTestId('doc');
+    const doc=docs.first();
     await until(async()=>await doc.textContent()==='first','strong text');
+    expect(await docs.allTextContents()).toEqual(keyed ? ['first','first'] : ['first']);
     expect(Number(await doc.locator('span').evaluate(el=>getComputedStyle(el).fontWeight))).toBeGreaterThan(500);
     await page.getByRole('button',{name:'Replace'}).click();
     await until(async()=>await doc.textContent()==='another','new text');
+    expect(await docs.allTextContents()).toEqual(keyed ? ['another','another'] : ['another']);
     expect(await doc.locator('span').evaluate(el=>getComputedStyle(el).fontStyle)).toBe('italic');
   }finally{
     await browser?.close();

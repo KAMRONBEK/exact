@@ -22,8 +22,7 @@ deadline of a `mount` task. Switching cards starts a fresh timer, even on a
 return to the first card. This requires a child with local state and
 `after`, `every`, `every(frame)` or `change`, without scheduling options.
 
-Here, the button starts the charge, and a second press pauses it. Android does not draw
-the `progress` bar yet.
+Here, the button starts the charge, and a second press pauses it.
 
 ```contract
 component App:

@@ -98,7 +98,7 @@ component App
     let late = prelude.timer_route(&plan, 2);
     let early = prelude.timer_route(&plan, 1);
     let local = late.replace("coldParams[0]", "coldParams[2]");
-    let run = crate::tests::bun::run(&format!(
+    let run = crate::tests::run_js(&format!(
         r#"
         function early(location){{{early}return routeTop()[4]}}
         function late(location){{{late}return routeTop()[4]}}
@@ -107,12 +107,7 @@ component App
         console.log(JSON.stringify([late(visit),early({{pathname:'/early/east/mo',search:''}}),local(visit)]));
     "#
     ));
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    let values: Vec<Vec<String>> = serde_json::from_slice(&run.stdout).unwrap();
+    let values: Vec<Vec<String>> = serde_json::from_slice(&run).unwrap();
     assert_eq!(values[0], ["west", "tu", "noon"]);
     assert_eq!(values[1], ["east", "mo", ""]);
     assert_eq!(values[2], ["", "tu", "west"]);

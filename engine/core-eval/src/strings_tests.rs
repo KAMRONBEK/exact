@@ -194,3 +194,44 @@ fn only_an_unshadowed_array_from_string_length_counts_scalars() {
     assert!(contract::compile(shadowed).is_err());
     contract::compile(&shadowed.replace("Array.from(Array)", "Array")).unwrap();
 }
+
+/// A code unit or a scalar cut from the first eight texts would split a character.
+#[test]
+fn first_graphemes_keeps_characters_whole_and_their_spelling() {
+    let mut source = String::new();
+    for (text, count, want) in [
+        ("がく", 1.0, "が"),
+        ("か\u{3099}く", 1.0, "か\u{3099}"),
+        ("👩‍💻A", 1.0, "👩‍💻"),
+        ("🇯🇵🇫🇷", 1.0, "🇯🇵"),
+        ("👨‍👩‍👧‍👦!", 1.0, "👨‍👩‍👧‍👦"),
+        (
+            "\u{1112}\u{1161}\u{11ab}글",
+            1.0,
+            "\u{1112}\u{1161}\u{11ab}",
+        ),
+        ("\r\na", 1.0, "\r\n"),
+        ("क्षि!", 1.0, "क्षि"),
+        ("", 1.0, ""),
+        ("abc", 0.0, ""),
+        ("abc", -1.0, ""),
+        ("abc", 2.0, "ab"),
+        ("abc", 9.0, "abc"),
+    ] {
+        assert_eq!(exact_stdlib::text::first_graphemes(text, count), want);
+        let [text, want] = [text, want].map(|s| s.replace('\r', "\\u000d").replace('\n', "\\n"));
+        source.push_str(&format!(
+            "assert firstGraphemes(\"{text}\", {count}) === \"{want}\"\n"
+        ));
+    }
+    source.push_str("component App:\n  view:\n    text \"ok\"\n");
+    contract::compile(&source).unwrap();
+    for (count, want) in [
+        (1.9, "a"),
+        (-0.5, ""),
+        (f64::NAN, ""),
+        (f64::INFINITY, "abc"),
+    ] {
+        assert_eq!(exact_stdlib::text::first_graphemes("abc", count), want);
+    }
+}

@@ -273,6 +273,7 @@ fn eval_ast_stmts(
                     .collect::<Result<_, _>>()?;
                 eff.push((pc, EffectObs::Command(name.clone(), vs)));
             }
+            Stmt::Send { key: Some(_), .. } => return Err("keyed send outside Stage 2".into()),
             Stmt::Send {
                 target,
                 source,
@@ -428,6 +429,9 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
                     exact_plan::StdlibDefault::Number(n) => DagNode::Number(n.to_bits()),
                     exact_plan::StdlibDefault::Str(s) => DagNode::Str(s.into()),
                 }));
+            }
+            if f.platform() {
+                vs.push(arena.mk(DagNode::Str(exact_plan::page::HOST_PLATFORM.into())));
             }
             if f.localized() {
                 vs.push(arena.mk(match ctx.px.format {

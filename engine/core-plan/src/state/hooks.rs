@@ -552,6 +552,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .then(|| crate::baked::mount_operands(&plan, links, stateful));
         let styles = next_styles.as_ref().and_then(Option::as_deref);
         let next_paint = styles.and_then(|s| s.paint());
+        #[cfg(not(exact_core_product))]
+        if let (Some(next), Some(previous)) =
+            (next_paint, self.styles.as_ref().and_then(|s| s.paint()))
+        {
+            next.inherit_filters(&plan, previous);
+        }
         // Stateless boots do not keep a Sites table. Their static slot numbers
         // follow the same order as the declaration lookup used by paint.
         let paint_link = next_paint.and_then(|p| p.link_body.map(|link| (p, link)));
@@ -643,6 +649,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     || crate::presentation::rotates(&b)
                     || b.is_style(crate::vocab::StyleId::Filter)
                 {
+                    #[cfg(not(exact_core_product))]
+                    if b.is_style(crate::vocab::StyleId::Filter)
+                        && self
+                            .core
+                            .reader()
+                            .get(slot)
+                            .and_then(|row| row.properties.style_choice(b.id))
+                            .is_some_and(|i| {
+                                next_paint.is_some_and(|paint| {
+                                    paint.invalid_mounted_filter(p, node_id.0, i)
+                                })
+                            })
+                    {
+                        return Err("The mounted filter no longer resolves. Restore its colour or change the filter.".into());
+                    }
                     // Design edits preserve the mounted choices and their operands.
                     // Replaying a guard here would lose its caller or item scope.
                     continue;

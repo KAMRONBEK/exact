@@ -623,7 +623,7 @@ pub(super) fn call(
             });
         }
     }
-    let text = |i: usize| args[i].value.as_ref()?.as_str();
+    let text = |i: usize| args.get(i)?.value.as_ref()?.as_str();
     check_format(f, text)?;
     use Stdlib::{At, Concat, First, Flat, Range, Slice, SortBy, Split};
     let (disposition, helper) = call_form(f, |i| args[i].value.clone());
@@ -667,7 +667,15 @@ pub(super) fn call(
                 text_bound: scalar_text.then_some(32),
                 number_text: scalar_text && !bool_text,
                 bool_text,
-                ..entry(print(form, &args), !option && !list)
+                ..entry(
+                    match (f, text(0)) {
+                        (Stdlib::FormatShortcut, Some(chord)) => {
+                            crate::shortcuts::labels(chord, &args[1].js)
+                        }
+                        _ => print(form, &args),
+                    },
+                    !option && !list,
+                )
             })
         }
         Disposition::Elsewhere(_) if f == Stdlib::QuerySelectorAll => {

@@ -545,20 +545,21 @@ fn darwin_platform(
     }
 }
 
-/// Builds the `xcrun ld -r` arguments that prelink the generated world staticlib
-/// into a single relocatable Mach-O object exporting only `_exact_world_*`
-/// (LLP 1221.000 D3.3), hiding its internal `std`, allocator, and
-/// `panic_unwind`/`rust_eh_personality` symbols from root UI archives.
+/// Builds the `xcrun ld -r` arguments that prelink a generated staticlib into a
+/// single relocatable Mach-O object that takes and exports what `select` says, such
+/// as a world's `_exact_world_*` (LLP 1221.000 D3.3), hiding its internal `std`,
+/// allocator, and `panic_unwind`/`rust_eh_personality` symbols from root UI archives.
 #[cfg(any(target_os = "macos", test))]
 fn ld_r_args(
     archive: &Path,
     isolated: &Path,
+    select: &[&str],
     arch: &str,
     platform: &str,
     min_version: &str,
     sdk_version: &str,
 ) -> Vec<String> {
-    strings(&[
+    let mut args = strings(&[
         "ld",
         "-r",
         "-arch",
@@ -567,16 +568,17 @@ fn ld_r_args(
         platform,
         min_version,
         sdk_version,
-        "-exported_symbol",
-        "_exact_world_*",
-        "-force_load",
+    ]);
+    args.extend(strings(select));
+    args.extend(strings(&[
         &archive.display().to_string(),
         "-o",
         &isolated.display().to_string(),
-    ])
+    ]));
+    args
 }
 
-fn xcrun(args: &[impl AsRef<std::ffi::OsStr>], paths: &[&Path]) -> Result<String> {
+pub(super) fn xcrun(args: &[impl AsRef<std::ffi::OsStr>], paths: &[&Path]) -> Result<String> {
     let tool = args[0].as_ref();
     let output = crate::tool_command("xcrun")
         .args(args)
@@ -584,33 +586,42 @@ fn xcrun(args: &[impl AsRef<std::ffi::OsStr>], paths: &[&Path]) -> Result<String
         .output()
         .map_err(|e| Failure::environment(format!("cannot run xcrun {tool:?}: {e}")))?;
     reject_if!(!output.status.success() =>
-        "xcrun {tool:?} failed for the world build ({}) on {paths:?}: {}",
+        "xcrun {tool:?} failed ({}) on {paths:?}: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr).trim());
     String::from_utf8(output.stdout)
         .map_err(|e| format!("invalid xcrun {tool:?} output: {e}").into())
 }
 
+/// Write `isolated` and answer the names it exports. Without `minimum` it takes the oldest
+/// system that Exact supports.
 #[cfg(target_os = "macos")]
-fn prelink(archive: &Path, target: &str, out_dir: &Path) -> Result<(PathBuf, BTreeSet<String>)> {
+pub(super) fn prelink(
+    archive: &Path,
+    target: &str,
+    minimum: Option<&str>,
+    select: &[&str],
+    isolated: &Path,
+) -> Result<BTreeSet<String>> {
     let_or_return!(Some((arch, platform, min_version, sdk_name)) = darwin_platform(target) =>
         Err(format!("unsupported Darwin platform target: {target}").into()));
+    let min_version = minimum.unwrap_or(min_version);
     let sdk_version = xcrun(&["--sdk", sdk_name, "--show-sdk-version"], &[])
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| min_version.into());
-    let isolated = out_dir.join("world-table-isolated.o");
     let args = ld_r_args(
         archive,
-        &isolated,
+        isolated,
+        select,
         arch,
         platform,
         min_version,
         sdk_version.trim(),
     );
     xcrun(&args, &[])?;
-    let symbols = xcrun(&["nm", "-gU", "-j", "--no-llvm-bc"], &[&isolated])?;
-    Ok((isolated, symbols.lines().map(str::to_owned).collect()))
+    let symbols = xcrun(&["nm", "-gU", "-j", "--no-llvm-bc"], &[isolated])?;
+    Ok(symbols.lines().map(str::to_owned).collect())
 }
 
 /// Check the original names, then the actual isolated artifact (LLP 1225.002 D2–D3).
@@ -631,7 +642,12 @@ fn isolate_symbols(
     let symbols = symbols.or_else(|_| xcrun(&["nm", "-U", "--no-llvm-bc"], &[archive]));
     world_audit::audit_archive_symbols(&symbols?)?;
     #[cfg(target_os = "macos")]
-    let (isolated, exports) = prelink(archive, target, out_dir)?;
+    let isolated = out_dir.join("world-table-isolated.o");
+    #[cfg(target_os = "macos")]
+    let exports = {
+        let select = ["-exported_symbol", "_exact_world_*", "-force_load"];
+        prelink(archive, target, None, &select, &isolated)?
+    };
     #[cfg(not(target_os = "macos"))]
     let (isolated, exports) = isolate_by_renaming(archive, target, out_dir)?;
     let mut declared = header().to_owned();

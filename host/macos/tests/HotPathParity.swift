@@ -440,6 +440,7 @@ struct NativeGradient {
 
 struct MacTransitions {
   static func settleScale(_ view: NSView) {}
+  static func recentreTurn(_ view: NSView) {}
   static func reset(_ view: NSView) {}
   init(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}
   mutating func placing(_ h: SessionView, _ s: Snapshot, _ id: UInt32) {}

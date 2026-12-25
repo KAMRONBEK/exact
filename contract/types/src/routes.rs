@@ -13,7 +13,7 @@ pub use reserved::{
 mod guards;
 #[path = "routes_sheets.rs"]
 mod sheets;
-pub(super) use guards::check_route_guards;
+pub(super) use guards::{check_link_attrs, check_route_guards};
 pub use guards::{external_conflict, external_link, host_serves, under_prefix};
 #[path = "routes_params.rs"]
 mod params;
@@ -1301,7 +1301,9 @@ pub fn component_expressions<'a>(
         for stmt in body {
             match stmt {
                 Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => roots.push(expr),
-                Stmt::Command { args, .. } | Stmt::Send { args, .. } => roots.extend(args),
+                Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+                    roots.extend(args.iter().chain(stmt.send_key()))
+                }
                 Stmt::If {
                     cond,
                     then,

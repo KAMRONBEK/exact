@@ -747,16 +747,17 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     }
     backgroundTransition.painted(layer)
     let reader = MacParagraph.reader(self)
-    guard let label, reader == nil, !label.text.isEmpty else {
-      clearDisplay()
-      if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
-      return
+    if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
+    // The pills of a paragraph with a reader show behind its text.
+    if macosHasInlinePills { trimInk?.zPosition = reader == nil ? 0 : -1 }
+    guard let label, !label.text.isEmpty, reader == nil || label.runs.hasPills else {
+      return clearDisplay()
     }
     paintBitmap(drawing, target: trimInk) { scale, space in
       if allowDefer, deferMacScrollText(self) { return nil }
       let ink =
         hasAuthoredInk ? packedCGColor(dark ? darkInk : lightInk) : macLabelInk(drawing)
-      if trimInk != nil { return self.drawText(label, ink, scale, space) }
+      if trimInk != nil || reader != nil { return self.drawText(label, ink, scale, space) }
       return appRowImage(
         self, label, ink, scale, space, { self.drawText(label, ink, scale, space) },
         centered: boxPaint != nil)
@@ -883,8 +884,14 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         limit > 0 && !truncates && ascii && (0..<limit).allSatisfy({ origins[$0].x == 0 })
         ? lines.prefix(limit).reduce(CGFloat.zero) { max($0, CTLineGetImageBounds($1, nil).maxX) }
         : bounds.width
-      sizeTrimInk(lines, limit)
+      sizeTrimInk(lines, limit, pills: label.runs.hasPills)
       guard let ctx = bitmap(right) else { return nil }
+      if label.runs.hasPills {
+        drawPills(
+          label, attr, lines, origins, shortened: truncates, height: bitmapHeight, dark: isDark,
+          in: ctx)
+        if MacParagraph.reader(self) != nil { return ctx.makeImage() }
+      }
       ctx.textMatrix = .identity
       for i in 0..<limit {
         let (line, baseline) = (lines[i], bitmapHeight - origins[i].y)

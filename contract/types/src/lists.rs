@@ -7,7 +7,7 @@
 //! field of that name.
 
 use crate::{checks, err, infer, Ref, Scope, Shapes, Ty, TypeError};
-use contract_syntax::{Expr, Span, UnOp};
+use contract_syntax::{Expr, Span};
 use exact_plan::Stdlib;
 use std::collections::BTreeSet;
 
@@ -224,15 +224,8 @@ fn infer_range(args: &[Expr], span: Span, scope: &Scope, shapes: &Shapes) -> Res
             n.span(),
         );
     }
-    let literal = match n {
-        Expr::Number(v, _) => Some(*v),
-        Expr::Unary(UnOp::Neg, inner, _) => match &**inner {
-            Expr::Number(v, _) => Some(-v),
-            _ => None,
-        },
-        _ => None,
-    };
-    if let Some(v) = literal.filter(|v| !(v.fract() == 0.0 && *v >= 0.0)) {
+    if let Some(v) = crate::literals::number_literal(n).filter(|v| !(v.fract() == 0.0 && *v >= 0.0))
+    {
         return err(
             "type-argument",
             format!("`range(n)` counts from 0 to n - 1, so `n` is a whole number at least 0; given `{v}`"),

@@ -109,6 +109,7 @@ pub fn receipt(made: Result<crate::api::Receipt, Refusal>) -> OpenVerdict {
     let receipt = match made {
         Ok(receipt) => receipt,
         Err(Refusal::NoApp(why)) => return refused(explained(ids::SESSION_NO_APP, why)),
+        Err(Refusal::Syntax(finding)) => return refused(*finding),
         Err(Refusal::Unsupported(why)) => {
             let fix = Fix::command(
                 "Locate unsupported preview features",

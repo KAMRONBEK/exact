@@ -41,6 +41,9 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 - `a11y-merge=true` joins the text and `alt` into one label. With `role="group"` the first message appears in the browser's accessibility tree as a group named "Garden club, Picnic on Sunday, Unread". The button stays a separate stop.
 - Use a literal `true` or `false` for `a11y-merge`. Keep it inside the `for` and omit `aria-label` on the same element.
+- A child stays out of the label while its own `display` or `aria-hidden` attribute, or one on an element around it inside the group, hides it. With `text "Answer" display=(shown ? "flex" : "none")`, a screen reader reads the answer only while `shown` is true. `aria-hidden=(!shown)` does the same for the label but leaves the text on screen.
+- Write that `display` as an attribute (or in a `style` with parameters). Text hidden by `visibility`, `opacity`, `@media` or a `style` without parameters stays in the label.
+- A `label` around a field also leaves out a title that a `display` or `aria-hidden` attribute hides. If the whole title can be hidden, add an `aria-label` to the field. Without one, the field has no name while the title is hidden.
 - Each Archive button names its message. Six buttons called "Archive" are hard to tell apart.
 - The symbol inside the button is hidden, because the button already has a name.
 - The status text is always on the page and starts empty. [Announce a result](#announce-a-result) explains why.
@@ -51,6 +54,39 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - Use `h1` to `h6`, or `role="heading"` with `aria-level`. macOS reads a heading as plain text, so VoiceOver on a Mac cannot jump between them.
 - Name a control with `aria-label` in an app that ships on Linux, which refuses `aria-labelledby`. On iOS, macOS and Android, `aria-labelledby` works for the literal `id` of a `text` in the same part of the view. They ignore any other `id` without a message, and the control has no name.
 - `aria-description` adds a hint on the web and on iOS. `aria-describedby` works only on the web. Put help that everyone needs in visible text.
+
+## Read a title before the label above it
+
+A screen reader follows the order of the elements in the view, not where they are drawn. Write a row in the order it should be read, then use CSS `order` to move an element on screen:
+
+```contract
+type Article = { id: string, title: string, source: string }
+
+component App:
+  state articles: Article[8] = [
+    Article(id="a", title="Tide tables", source="Harbour News"),
+    Article(id="b", title="Seed swaps", source="Garden Weekly"),
+  ]
+  state saved = ""
+  action bookmark(id: string):
+    saved = id
+  view:
+    main:
+      list listStyle="none" gap=16 padding=16:
+        for a in articles key=a.id:
+          row role="listitem" gap=8 align-items="center":
+            column flex=1:
+              text a.title font="-exact-headline"
+              text a.source order=-1 font="-exact-caption1"
+            button (saved == a.id ? "Saved" : "Bookmark") press=bookmark(a.id)
+```
+
+The source is drawn above the title. VoiceOver reads the title, the source and the button as three stops, then moves to the next row.
+
+- `order` takes a whole number and works among the children of one `row`, `column`, flex or grid box. Lower numbers come first, and the default is 0. It cannot move an element out of its row.
+- On the web and macOS, Tab also follows the order in the view, so moving a button with `order` does not change when Tab reaches it.
+- On macOS, give a `popover` an `aria-label`. Without a name, AppKit reads its texts in the order they are drawn.
+- Keep the two orders the same unless the reading order makes better sense on its own. A sighted person who uses a screen reader or Tab sees the focus jump where they differ.
 
 ## States
 

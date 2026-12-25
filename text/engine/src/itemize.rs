@@ -556,6 +556,7 @@ async fn fallback_runs(
                 Some(run_boundaries(paragraph_bounds, run.bytes.start, text, scalars, work).await);
         }
         let mut consumed = 0;
+        let mut start = at;
         for (range, font) in fonts {
             charge!(work);
             assert!(
@@ -565,21 +566,22 @@ async fn fallback_runs(
                     && text.is_char_boundary(at + range.end),
                 "invalid fallback range"
             );
-            let start = at + range.start;
-            let end = at + range.end;
-            assert!(
-                end == text.len()
-                    || (end == target_end && end != next)
-                    || bounds
-                        .as_ref()
-                        .is_some_and(|(bounds, origin)| bounds.contains(origin + end)),
-                "fallback split a grapheme"
-            );
             consumed = range.end;
-            let end = if end == target_end { next } else { end };
+            // A mark takes its base's face only as far as the next style or
+            // bidi split, which can fall inside the paragraph's grapheme.
+            let end = match &bounds {
+                _ if at + range.end == target_end => next,
+                Some((bounds, origin)) => (bounds.ceil(origin + at + range.end) - origin).min(next),
+                None => at + range.end,
+            };
+            if end <= start {
+                continue;
+            }
             let abs_start = run.bytes.start + start;
             let abs_end = run.bytes.start + end;
-            let mut stitch_first = at != 0 && range.start == 0;
+            // A window's edge or an absorbed mark leaves two ranges of one face
+            // side by side.
+            let mut stitch_first = start != 0;
             let mut push_segment = |bytes: Range<usize>, script: Script| {
                 if core::mem::take(&mut stitch_first) {
                     if let Some(prev) = runs
@@ -626,6 +628,7 @@ async fn fallback_runs(
             if seg_start < abs_end {
                 push_segment(seg_start..abs_end, seg_script);
             }
+            start = end;
         }
         assert_eq!(
             at + consumed,

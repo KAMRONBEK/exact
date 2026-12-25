@@ -103,6 +103,11 @@ async function readDirectoryFile(dist, pathname, accept = '') {
   return { found, index };
 }
 
+function reportRecord(error, dist) {
+  const why = error.code === 'ENOENT' ? `${error.path} is missing` : error.message;
+  console.error(`serve: ${why}. --publication needs the record that each build prints with --json. Build again with: exact --static-web build APP --out ${dist} --json > ${dist}.json`);
+}
+
 export async function serveStatic(dist, req, res, _listener = null, compression = null, publication = null, answers = null) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { 'cache-control': 'no-store' }).end();
@@ -119,7 +124,7 @@ export async function serveStatic(dist, req, res, _listener = null, compression 
       ({ found, status } = document);
     }
   } catch (error) {
-    console.error(`serve: ${error.message}; rebuild the publication with --json > ${dist}.json`);
+    reportRecord(error, dist);
     res.writeHead(500, { 'cache-control': 'no-store' }).end();
     return;
   }
@@ -194,7 +199,7 @@ export async function servePublication(args = process.argv.slice(2)) {
   try {
     if (published) publication = staticPublication(dist);
   } catch (error) {
-    console.error(`serve: ${error.message}; rebuild the publication with --json > ${dist}.json`);
+    reportRecord(error, dist);
     return 2;
   }
   const portText = portFlag ?? process.env.PORT ?? null;

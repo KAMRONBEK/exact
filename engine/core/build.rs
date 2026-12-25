@@ -8,7 +8,8 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 mod product;
 
 fn main() {
-    let (inline_sides, _) = product::style_readers();
+    let [inline_sides, ..] = product::style_readers();
+    println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     // The rows of a bound iOS list make room for their selection marks at the inline start.

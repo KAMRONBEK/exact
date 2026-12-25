@@ -863,6 +863,27 @@ for (const engine of engines) {
   test(engine + ' retries a joined press that fails with 503', () => joinPress(engine, 'uncacheable', {fail: true}), 10000);
 }
 
+test('split routes carry the shared function on entry and after navigation', async () => {
+  const label = 'fn label(n: number) -> string = `Count ${n} on the current page with a shared label`';
+  const site = variant('shared-fn', label + '\n' + source.replace('count.toString()', '`${label(count)} / ${label(count + 1)}`'));
+  const {home, item} = site.regions.templates;
+  await drive('chromium', site, async ({page, open, arrived}) => {
+    const shown = n => `Count ${n} on the current page with a shared label`;
+    const check = async n => assert.equal(await page.getByTestId('count').textContent(), `${shown(n)} / ${shown(n + 1)}`);
+    await check(0);
+    await page.getByTestId('increment').click();
+    await check(1);
+    await open.click();
+    await arrived();
+    await check(1);
+    await page.getByTestId('increment').click();
+    await check(2);
+  });
+  for (const file of [home, item]) {
+    assert.equal(readFileSync(join(site.out, file), 'utf8').match(/with a shared label/g)?.length, 1, file);
+  }
+}, 10000);
+
 test('literal form joins the first press and restores the visited views', () => {
   assert.ok(literal.regions, 'the source is a cold deferred document');
   return joinPress('chromium', 'uncacheable', {site: literal});

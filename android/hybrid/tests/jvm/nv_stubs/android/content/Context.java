@@ -27,7 +27,8 @@ public class Context {
     public boolean edgeSettles;
 
     public Resources getResources() { return resources; }
-    public android.content.res.AssetManager getAssets() { throw new UnsupportedOperationException(); }
+    public android.content.res.AssetManager getAssets() { return new android.content.res.AssetManager(); }
+    public Context getApplicationContext() { return this; }
     public java.io.File getFilesDir() { return new java.io.File(storage, "files"); }
     public java.io.File getCacheDir() { return new java.io.File(storage, "caches"); }
     public String getPackageName() { return pkg; }

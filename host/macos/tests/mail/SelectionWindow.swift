@@ -199,10 +199,27 @@ extension ExactMacAppDelegate {
     guard MacParagraph.reader(mixed) === runs, hit("docs") is SceneLinkTextView,
       hit("later") is SceneLinkTextView, hit("today") === runs
     else { fatalError("the new run changed the reader") }
+    guard runs.selectedRange() == NSRange(location: 0, length: 19) else {
+      fatalError("append lost the selection")
+    }
     let caret = area.selectedRange()
+    var clears = 0
+    let center = NotificationCenter.default
+    let observer = center.addObserver(
+      forName: Notification.Name("exact.documentSelectionCleared"), object: window, queue: nil
+    ) { _ in
+      MainActor.assumeIsolated {
+        precondition(reader.selectedRange().length == 0 && runs.selectedRange().length == 0)
+        clears += 1
+      }
+    }
+    defer { center.removeObserver(observer) }
     press("clear")
     until("clear") { reader.selectedRange().length == 0 && text("reading") == "" }
     precondition(area.selectedRange() == caret)
+    guard clears == 1 else {
+      fatalError("expected one document selection notification, got \(clears)")
+    }
     press("toggle")
     until("removed") { find("draft") == nil }
     press("toggle")

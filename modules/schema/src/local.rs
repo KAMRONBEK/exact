@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
+#[path = "../../packages/device/src/identity.rs"]
+pub mod device;
 #[path = "../../packages/location/src/identity.rs"]
 pub mod location;
 #[path = "../../packages/media/src/identity.rs"]
@@ -23,6 +25,7 @@ mod linux;
 pub use linux::{linux_access, LinuxAccess};
 mod parse;
 mod release;
+pub mod rust;
 #[cfg(test)]
 use release::release_for;
 pub use release::{
@@ -289,6 +292,20 @@ fn source_files(
         if !paths.is_empty() && modules.join("Package.resolved").exists() {
             consulted.insert(child(modules, "Package.resolved")?);
         }
+        if target == Target::Ios {
+            let library = rust::inputs(root)?;
+            if let (Some(swift), false) = (paths.first(), library.is_empty()) {
+                return Err(format!(
+                    "{}: select one iOS provider, {swift} or {}",
+                    root.display(),
+                    rust::ENTRY
+                ));
+            }
+            if !library.is_empty() {
+                consulted.extend(library.into_iter().filter(|path| path.is_file()));
+                paths.push(rust::ENTRY.into());
+            }
+        }
     }
     paths.sort();
     Ok(paths)
@@ -371,7 +388,10 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        let files = if let Some(st) = schema.streams.iter().find(|st| !st.args.is_empty()) {
+        // Windows is the one host whose adapter reads them.
+        let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
+        let keyed = keyed.find(|_| target != Target::Windows);
+        let files = if let Some(st) = keyed {
             refusal = Some(format!(
                 "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
                 st.name, target.as_str()
@@ -400,15 +420,16 @@ fn add_sources(
             binding,
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
+                    let slug = &schema.package_id[6..];
                     let file = match target {
-                        Target::Linux | Target::Windows => "lib.rs",
-                        _ => "",
+                        Target::Linux | Target::Windows => "lib.rs".into(),
+                        Target::Ios => format!(" or modules/{slug}/{}", rust::ENTRY),
+                        _ => String::new(),
                     };
                     format!(
-                        "{} needs a {} implementation under modules/{}/{}/{file}",
+                        "{} needs a {} implementation under modules/{slug}/{}/{file}",
                         schema.package_id,
                         target.as_str(),
-                        &schema.package_id[6..],
                         target.as_str()
                     )
                 })
@@ -762,6 +783,7 @@ pub fn provider_interface(id: &str) -> &str {
             | MAPS
             | webview::PACKAGE_ID
             | browser::PACKAGE_ID
+            | device::PACKAGE_ID
             | location::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
@@ -780,9 +802,10 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let id = plan.str(m.package);
         let name = plan.str(m.declared);
         match provider_interface(id) {
-            browser::PACKAGE_ID | location::PACKAGE_ID | translation::PACKAGE_ID => {
-                Some((name, id))
-            }
+            browser::PACKAGE_ID
+            | device::PACKAGE_ID
+            | location::PACKAGE_ID
+            | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
         }
@@ -817,7 +840,8 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
             (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
-            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
+            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
+            | (device::PACKAGE_ID, device::CORE, _) => {
                 matches!(target, "ios" | "macos" | "android")
             }
             (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
@@ -847,6 +871,20 @@ pub fn browser_provider(
         schema,
         &[(browser::CORE, &[browser::OPEN])],
         include_bytes!("../../registry/declarations/in-app-browser.json"),
+    )
+}
+
+pub fn device_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(device::CORE, device::CALLS)],
+        include_bytes!("../../registry/declarations/device.json"),
     )
 }
 

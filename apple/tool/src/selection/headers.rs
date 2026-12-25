@@ -55,19 +55,27 @@ pub fn controls(plan: &Plan) -> Controls {
     use PropId::{Popover, SemanticTag};
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
-    let bars = bars(plan, &mounts);
+    let never = |node: &NodesRow| {
+        let mut styles = node_styles(plan, node)
+            .filter(|b| b.is_style(StyleId::Display))
+            .peekable();
+        styles.peek().is_some() && styles.all(|b| literal_string(plan, b.expr) == Some("none"))
+    };
+    let mut bars = bars(plan, &mounts);
+    bars.retain(|&id| !never(&plan.node(id)));
     if plan.router.is_none() || bars.is_empty() {
         return Controls::default();
     }
     let is = |node: &NodesRow, prop, word| {
         last_prop(plan, node, prop).is_some_and(|b| literal_string(plan, b.expr) == Some(word))
     };
-    // A popover, a dialog and a tablist keep their controls.
+    // A popover, a dialog, a tablist and a box that is never displayed keep their controls.
     let keeps = |id| {
         let node = plan.node(id);
         has_prop(plan, &node, Popover)
             || is(&node, SemanticTag, "dialog")
             || is(&node, PropId::AccessibilityRole, "tablist")
+            || never(&node)
     };
     // The bars that a node reaches without a keeper in between.
     let held = |node: &NodesRow| {
@@ -83,18 +91,19 @@ pub fn controls(plan: &Plan) -> Controls {
                 && literal_string(plan, b.expr).is_none_or(|value| value == "none")
         })
     };
+    let around = |node: &NodesRow| {
+        successors(node.parent, |&id| {
+            let node = plan.node(id);
+            node.parent.filter(|_| shown(&node) && !keeps(id))
+        })
+    };
     let titles: BTreeSet<_> = (plan.nodes.iter())
         .filter(|node| {
             node.node_type == NodeType::Text as u8
                 && is(node, PropId::AccessibilityRole, "heading")
                 && shown(node)
         })
-        .flat_map(|node| {
-            successors(node.parent, |&id| {
-                let node = plan.node(id);
-                node.parent.filter(|_| shown(&node) && !keeps(id))
-            })
-        })
+        .flat_map(|node| around(&node))
         .collect();
     let mut tapped = BTreeSet::new();
     let mut nodes = (0..).map(NodesId).zip(plan.nodes.iter());
@@ -105,11 +114,13 @@ pub fn controls(plan: &Plan) -> Controls {
             }
             let held = held(&node);
             if titles.contains(&id) && handles(plan, &node, EventKind::Press) {
-                return held.into_iter().any(|bar| !tapped.insert(bar));
+                // A loop or a component can put more than one title in a bar.
+                let own = around(&node).any(|id| held.contains(&id));
+                return !held.is_empty() && !own || held.into_iter().any(|bar| !tapped.insert(bar));
             }
             !held.is_empty() && bar_action(plan, &node, titles.contains(&id))
         }),
-        search: search_fields(plan).any(|node| !held(&node).is_empty()),
+        search: search_fields(plan).any(|node| !never(&node) && !held(&node).is_empty()),
     }
 }
 

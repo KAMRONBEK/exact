@@ -130,3 +130,46 @@ fn a_column_adds_only_the_captions_to_a_tables_height() {
         }
     }
 }
+
+/// A table is as large as its rows need, whatever its size and minimum (CSS Tables 3 §3.9), and
+/// its flex container places it so. The boxes are those of Chromium and Firefox.
+#[test]
+fn a_flex_container_places_a_table_by_what_its_rows_need() {
+    for (justify, share) in [
+        (JustifyContent::SpaceAround, 0.5),
+        (JustifyContent::FlexEnd, 1.),
+    ] {
+        for (a, room) in [(0, 27.), (1, 27.), (1, 0.)] {
+            for minimum in [LengthValue::Auto, px(0.), LengthValue::Percent(0.), px(10.)] {
+                let mut inner = style(Display::Block);
+                inner.size = [px(73.); 2];
+                let mut cell = style(Display::Block);
+                cell.part = Some(BoxPart::TableCell);
+                let mut table = style(Display::Table);
+                table.part = Some(BoxPart::NestedTable);
+                table.align_self = AlignSelf::FlexStart;
+                table.flex_shrink = 0.;
+                (table.size[a], table.min_size[a]) = (px(15.), minimum);
+                table.grid.columns = vec![GridTrackSize::Auto];
+                let table = node(table, vec![node(cell, vec![node(inner, vec![])])]);
+                let mut flex = style(Display::Flex);
+                flex.size = [px(100.); 2];
+                flex.justify_content = justify;
+                if a == 1 {
+                    flex.flex_direction = FlexDirection::Column;
+                }
+                if room == 0. {
+                    flex.size[1] = LengthValue::Auto;
+                }
+                let mut place = [0., 0., 73., 73.];
+                place[a] = room * share;
+                let all = [0., 0., 73., 73.];
+                let height = if room == 0. { 73. } else { 100. };
+                assert_boxes(
+                    node(flex, vec![table]),
+                    &[[0., 0., 100., height], place, all, all],
+                );
+            }
+        }
+    }
+}

@@ -21,6 +21,7 @@ BUNDLETOOL = "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 LIB = "lib/arm64-v8a/libexact_android.so"
 UPDATES = "lib/arm64-v8a/libexact_delivery.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
+SERVICES = "root/META-INF/services/"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
@@ -308,6 +309,8 @@ def android_input(root, world):
         required.add("assets/launch.exls")
     if "updates" in libraries:
         required.update({"assets/delivery.json", "assets/delivery-assets.json"})
+    if "assets/ExactKeep.json" in names or any(n.startswith(SERVICES) for n in names):
+        required.add("assets/ExactModules.json")
     missing = required - names
     check(not missing, f"base module lacks {', '.join(sorted(missing))}")
     for name in names - required:
@@ -315,7 +318,8 @@ def android_input(root, world):
             check(name != "assets/world.name" and not name.endswith((".shaders", ".assets")),
                   f"unexpected world file {name}")
         else:
-            check(name.startswith("res/") or re.fullmatch(r"dex/classes[0-9]+\.dex", name),
+            check(name.startswith("res/") or re.fullmatch(r"dex/classes[0-9]+\.dex", name)
+                  or re.fullmatch(SERVICES + r"[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*", name),
                   f"unexpected base module entry {name}")
     check("assets/exact-origin.txt" not in names, "origin override in bundle")
     with ZipFile(base) as z:
@@ -453,6 +457,17 @@ def android_signer():
     return store, alias, pin
 
 
+def android_payload(base, signed):
+    members(signed)
+    with ZipFile(base) as before, ZipFile(signed) as after:
+        check({"base/" + n for n in before.namelist() if n.startswith(SERVICES)} ==
+              {n for n in after.namelist() if n.startswith("base/" + SERVICES)},
+              "bundle service descriptors changed")
+        for name in before.namelist():
+            if name.startswith(("assets/", "lib/", "dex/", SERVICES)):
+                check(before.read(name) == after.read("base/" + name), "bundle payload changed")
+
+
 def sign_android(root, meta, work, out):
     debug = android_product(root, meta)
     tool = Path(require("EXACT_BUNDLETOOL"))
@@ -481,11 +496,8 @@ def sign_android(root, meta, work, out):
     check(certs and digest(base64.b64decode(certs[0])) == pin, "unexpected bundle signer")
     run(*bundletool, "validate", f"--bundle={signed}")
     android_manifest(run(*bundletool, "dump", "manifest", "--module=base", f"--bundle={signed}"), meta)
-    members(signed)
-    with ZipFile(root / "base.zip") as before, ZipFile(signed) as after:
-        for name in before.namelist():
-            if name.startswith(("assets/", "lib/", "dex/")):
-                check(before.read(name) == after.read("base/" + name), "bundle payload changed")
+    android_payload(root / "base.zip", signed)
+    with ZipFile(signed) as after:
         for name, path in debug.items():
             member = "BUNDLE-METADATA/" + name
             check(member in after.namelist() and digest(after.read(member)) == sha(root / path),

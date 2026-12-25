@@ -707,6 +707,20 @@ impl<'a> Layout<'a> {
             for mutation in &component.mutations {
                 self.ty(&mutation.shape);
             }
+            for send in component
+                .actions
+                .iter()
+                .flat_map(crate::Action::effects)
+                .filter(|e| e.send)
+            {
+                // Skip `send target =` so a mutation named `key` keeps the assignment spaces.
+                if let Some(source) = self
+                    .position(send.span)
+                    .and_then(|i| self.tokens.get(i + 3))
+                {
+                    self.keys(source.span);
+                }
+            }
             for span in component
                 .tasks
                 .iter()

@@ -116,12 +116,16 @@ function functional(name, body, calculated, written) {
   const opacity = opacityOf(alpha);
   if (opacity === null) return null;
   const a = Math.round(opacity * 255) / 255;
-  const own = (space, c) => ({ space, c, alpha: opacity, missing: missingOf(parts, alpha) });
+  const keep = written || (opacity < 1 && (alpha === "none" || parts.includes("none")));
+  const own = (space, c) => {
+    const w = { space, c, alpha: opacity, missing: missingOf(parts, alpha) };
+    return written ? w : painted(w);
+  };
   if (rgb) {
     const pct = c.filter((x) => x.pct !== undefined).length;
     if (legacy && pct !== 0 && pct !== 3) return null;
     const v = (x) => (x.pct !== undefined ? (x.pct * 255) / 100 : x.num);
-    if (written) return own("srgb", c.map((x) => Math.min(255, Math.max(0, v(x))) / 255));
+    if (keep) return own("srgb", c.map((x) => Math.min(255, Math.max(0, v(x))) / 255));
     return [channel(v(c[0])), channel(v(c[1])), channel(v(c[2])), a];
   }
   if (name === "hsl" || name === "hsla" || name === "hwb") {
@@ -136,7 +140,7 @@ function functional(name, body, calculated, written) {
     const s = frac(c[1]), l = frac(c[2]);
     if (s === null || l === null) return null;
     if (legacy && name === "hwb") return null;
-    if (written) return own(name.slice(0, 3), [turn(c[0].num), s * 100, l * 100]);
+    if (keep) return own(name.slice(0, 3), [turn(c[0].num), s * 100, l * 100]);
     const rgb = (name === "hwb" ? hwb : hsl)(c[0].num, s, l);
     return [channel(rgb[0] * 255), channel(rgb[1] * 255), channel(rgb[2] * 255), a];
   }

@@ -403,15 +403,18 @@ impl Tapped {
     }
 }
 
+pub(in super::super) fn click(button: &Button) -> Option<gtk4::GestureClick> {
+    button
+        .observe_controllers()
+        .iter::<glib::Object>()
+        .find_map(|controller| controller.ok()?.downcast().ok())
+}
+
 // Read the button's own gesture while it emits clicked. A keyboard or
 // accessibility activation has no current release, even after a cancelled drag.
 pub(super) fn button_release(button: &Button) -> Result<impl Fn() -> Option<MouseRelease>, String> {
     use gdk::{EventType, ModifierType as M};
-    let gesture = button
-        .observe_controllers()
-        .iter::<glib::Object>()
-        .find_map(|controller| controller.ok()?.downcast::<gtk4::GestureClick>().ok())
-        .ok_or("button has no click gesture")?;
+    let gesture = click(button).ok_or("button has no click gesture")?;
     let count = Rc::new(Cell::new(1));
     let presses = count.clone();
     let tapped = RefCell::<Tapped>::default();

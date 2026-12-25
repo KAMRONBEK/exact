@@ -152,6 +152,7 @@ internal class PressRipple(
             pressed.radiusBR * density,
             pressed.radiusBL * density,
         )
+        if (TOGGLES && pressed.isToggle) hits.rippleToggle(scene, pressed, density, corners)
         press(
             hits.pressableTouchX * density,
             hits.pressableTouchY * density,

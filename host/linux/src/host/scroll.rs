@@ -170,7 +170,7 @@ where
         } {
             let id = s.node;
             let owns = focus.is_none_or(|f| f == id || self.inside(f, id));
-            if !owns || s.port.is_empty() || self.snapshot.inert(id) {
+            if !owns || s.port.is_empty() || self.inert(id) {
                 continue;
             }
             if let Some((next, most)) = self.scroll_step(id, &by) {

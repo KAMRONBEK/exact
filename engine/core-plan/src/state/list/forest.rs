@@ -22,7 +22,7 @@ pub(in crate::state) struct Sites<'a> {
     wanted: BTreeSet<SlotId>,
     earlier: Option<VecDeque<(Vec<u32>, SlotId)>>,
     preserved: Option<BTreeMap<String, Pending>>,
-    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    #[cfg(exact_list_selection)]
     pub(super) selection_sites: Option<Vec<SoleSite>>,
 }
 
@@ -102,7 +102,7 @@ impl Sole for Sites<'_> {
     }
 
     fn begin(&mut self) {
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         if let Some(sites) = &mut self.selection_sites {
             sites.clear();
         }
@@ -191,7 +191,7 @@ impl Sole for Sites<'_> {
         writes: &LocalWrites<Value>,
         _: &mut Instances<Value>,
     ) -> Result<(Vec<Node<Value>>, usize), Trap> {
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         if let Some(sites) = &mut self.selection_sites {
             sites.push(site);
             return Ok((Vec::new(), 0));
@@ -540,7 +540,7 @@ impl<'a> Sites<'a> {
                                 &inside,
                                 &mut live,
                                 MAX_STRING,
-                                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                                #[cfg(exact_list_selection)]
                                 None,
                             )?
                             .node
@@ -658,19 +658,18 @@ impl<'a> Sites<'a> {
         let mut asked = BTreeMap::<SlotId, LocalWrites<Value>>::new();
         let mut enclosing = LocalWrites::new();
         loop {
-            let facts = pending
-                .iter()
-                .filter_map(|(&id, change)| change.panel_facts(self.windows.get(id)))
-                .collect();
+            let facts = exact_core::small_map(
+                pending
+                    .iter()
+                    .filter_map(|(&id, change)| change.panel_facts(self.windows.get(id))),
+            );
             let (openings, cells) = (select.0)(selection, scope, &facts)?;
             read.get_or_insert_with(BTreeSet::new).extend(cells);
-            let paths: BTreeMap<_, _> = pending
-                .iter()
-                .filter_map(|(&id, change)| match change {
+            let paths =
+                exact_core::small_map(pending.iter().filter_map(|(&id, change)| match change {
                     Pending::New(window, _) => Some((window.list.node_path(), id)),
                     _ => None,
-                })
-                .collect();
+                }));
             let mut affected = BTreeSet::new();
             for site in openings {
                 let fresh = site
@@ -735,22 +734,16 @@ impl<'a> Sites<'a> {
     }
 
     pub(in crate::state) fn preserve(&mut self, prepared: Ready) {
-        self.preserved = Some(
-            prepared
-                .pending
-                .into_iter()
-                .map(|(id, change)| {
-                    let path = match &change {
-                        Pending::New(window, _) => &window.list.site.node,
-                        Pending::Edit(prepared, _) => &prepared.next.site.node,
-                        Pending::Kept(..) => {
-                            &self.windows.get(id).expect("kept window").list.site.node
-                        }
-                    };
-                    (path.clone(), change)
-                })
-                .collect(),
-        );
+        self.preserved = Some(exact_core::small_map(prepared.pending.into_iter().map(
+            |(id, change)| {
+                let path = match &change {
+                    Pending::New(window, _) => &window.list.site.node,
+                    Pending::Edit(prepared, _) => &prepared.next.site.node,
+                    Pending::Kept(..) => &self.windows.get(id).expect("kept window").list.site.node,
+                };
+                (path.clone(), change)
+            },
+        )));
         self.begin();
     }
 
@@ -1124,12 +1117,12 @@ impl Windows {
             wanted: BTreeSet::new(),
             earlier: None,
             preserved: None,
-            #[cfg(any(not(exact_core_product), exact_list_selection))]
+            #[cfg(exact_list_selection)]
             selection_sites: None,
         }
     }
 
-    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    #[cfg(exact_list_selection)]
     pub(super) fn at_site(&self, site: &SoleSite) -> Option<&List> {
         Some(&self.get(self.registry.find(&site.node)?)?.list)
     }

@@ -82,8 +82,9 @@ fn part(node: &Node, styles: &[StyleDecl]) -> Part {
     if tag == "text" && role == Some("heading") {
         return Part::Heading;
     }
-    let disabled = |a: &Attr| a.name == "disabled" && !matches!(a.value, Expr::Bool(false, _));
-    // A command that opens what it names (`Invocation::opens`); a computed one is given the benefit.
+    let disabled =
+        |a: &Attr| a.name == "disabled" && matches!(a.value, Expr::Bool(true, _) | Expr::Str(..));
+    // A command that opens what it names (`Invocation::opens`).
     let opens = |c: &str| {
         ["show-modal", "show-popover", "toggle-popover"]
             .iter()
@@ -91,10 +92,16 @@ fn part(node: &Node, styles: &[StyleDecl]) -> Part {
     };
     let item = attrs.iter().any(disabled)
         || (has(attrs, "popovertarget") && literal(attrs, "popovertargetaction") != Some("hide"))
-        || (has(attrs, "commandfor")
-            && (computed(attrs, "command") || literal(attrs, "command").is_some_and(opens)));
+        || (has(attrs, "commandfor") && literal(attrs, "command").is_some_and(opens));
     if has(attrs, "press") || (tag == "button" && item) {
         return Part::Pressable;
+    }
+    let decided = |a: &Attr| {
+        !matches!(a.value, Expr::Bool(..) | Expr::Str(..))
+            && (a.name == "disabled" || a.name == "command" && has(attrs, "commandfor"))
+    };
+    if tag == "button" && attrs.iter().any(decided) {
+        return Part::Doubt;
     }
     if tag == "link"
         || (tag == "select" && literal(attrs, "toolbarPlacement") == Some("search"))
@@ -273,6 +280,20 @@ struct Bar<'a> {
     unplaced: Vec<(Span, String)>,
 }
 
+impl Bar<'_> {
+    /// No heading, and nothing the bar has no place for: the bar with no title.
+    fn untitled(&self) -> bool {
+        self.headings == 0 && self.placed && !self.avatar && self.unplaced.is_empty()
+    }
+}
+
+/// Whether `header`, which has no heading, is a bar with no title.
+pub(super) fn untitled(header: &Node, styles: &[StyleDecl]) -> bool {
+    let mut bar = Bar::default();
+    walk(header, &mut bar, styles);
+    bar.untitled() && !bar.doubt
+}
+
 /// A route's `header` that is not the bar, in `lower-header-no-bar`'s words (LLP 1115.000 D5.2).
 pub(super) const NOT_THE_BAR: &str = "the header is drawn in the page as written, and the bar has no title: a pushed route's holds the system Back button alone, above the header, and a stack's first route has no bar.";
 
@@ -315,9 +336,7 @@ pub(super) fn route_header<'a>(
     }
     let mut bar = Bar::default();
     walk(header, &mut bar, styles);
-    // No heading, and nothing the bar has no place for: the bar with no title.
-    let untitled = bar.headings == 0 && bar.placed && !bar.avatar && bar.unplaced.is_empty();
-    if bar.headings != 1 && !untitled {
+    if bar.headings != 1 && !bar.untitled() {
         if !bar.doubt {
             out.push(LowerError {
                 id: "lower-header-no-bar",

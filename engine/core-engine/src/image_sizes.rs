@@ -58,7 +58,11 @@ where
 
     // A bundled document belongs to a plan declaration. List instances can share the
     // bytes, but only a live instance can authorize a load or change its layout.
-    fn webview_target(&self, session: u64, target: Target) -> Option<(exact_core::SlotId, u32)> {
+    pub(super) fn webview_target(
+        &self,
+        session: u64,
+        target: Target,
+    ) -> Option<(exact_core::SlotId, u32)> {
         if self.view.scene.session() != session {
             return None;
         }

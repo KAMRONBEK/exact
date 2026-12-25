@@ -116,6 +116,19 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
             "xcrun.py anchor check failed for mode={mode:?} seed={seed:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        let reports = fs::read_to_string(scratch.join("row-recycle-probe/Reports.swift"))
+            .map_err(|e| e.to_string())?;
+        let (_, reset) = reports
+            .split_once("  func resetRecycledScroll(")
+            .expect("resetRecycledScroll");
+        let (reset, _) = reset
+            .split_once("\n  }")
+            .expect("end of resetRecycledScroll");
+        let hook = "rowRecycleChecks?.recordAfterScrollReset(scroll)";
+        assert!(
+            reset.trim_end().ends_with(hook) && reports.matches(hook).count() == 1,
+            "expected one probe at the end of resetRecycledScroll for mode={mode:?} seed={seed:?}"
+        );
     }
     let _ = fs::remove_dir_all(&scratch);
     Ok(())

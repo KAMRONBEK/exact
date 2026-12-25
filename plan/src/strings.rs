@@ -46,6 +46,13 @@ pub fn fill<'v>(
     Some(out)
 }
 
+pub(crate) fn is_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
 enum Piece<'a> {
     Text(&'a str),
     Name { name: &'a str, raw: &'a str },
@@ -53,21 +60,11 @@ enum Piece<'a> {
 
 fn pieces(text: &str) -> impl Iterator<Item = Result<Piece<'_>, String>> {
     let mut rest = text;
-    let mut first = true;
     core::iter::from_fn(move || {
         if rest.is_empty() {
             return None;
         }
         let result = (|| {
-            if first {
-                first = false;
-                if rest.trim_start().starts_with('.') {
-                    let keyword = rest.split_whitespace().next().unwrap();
-                    return Err(format!(
-                        "MF2 `{keyword}` declarations/matching are not implemented"
-                    ));
-                }
-            }
             let end = rest.find(['{', '}', '\\', '\0']).unwrap_or(rest.len());
             if end > 0 {
                 let text = &rest[..end];
@@ -104,11 +101,7 @@ fn pieces(text: &str) -> impl Iterator<Item = Result<Piece<'_>, String>> {
                 return Err("MF2 attributes are not implemented".into());
             }
             let name = expression.strip_prefix('$').unwrap_or(expression);
-            if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                || !name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-            {
+            if !is_name(name) {
                 return Err(
                     "MF2 literal or expression is not implemented; use {$name} or {name}".into(),
                 );

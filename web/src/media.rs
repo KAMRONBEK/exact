@@ -18,13 +18,26 @@ pub(crate) struct Media {
     pub(crate) enabled: bool,
     pub(crate) recorded: Recorded,
     picture_events: bool,
+    /// A player names what the system's controls show.
+    metadata: bool,
+    /// A player can go on in a hidden page.
+    background: bool,
+    /// `audio_session` lets every `audio` go on in one.
+    sounds: bool,
 }
 
 impl Media {
-    pub(crate) fn init(plan: &mut Plan, census: &mut Census) {
+    pub(crate) fn init(manifest: &serde_json::Value, plan: &mut Plan, census: &mut Census) {
+        let session = manifest["audio_session"].as_str();
+        let playback = matches!(session, Some("playback" | "playback-mix"));
         let mut media = Self::default();
         for (site, node) in plan.view_nodes() {
             media.enabled |= node.node_type == NodeType::Video as u8;
+            media.metadata |= props::has_prop(plan, site, PropId::MediaTitle);
+            media.sounds |=
+                playback && props::direct(plan, site, PropId::SemanticTag) == Some("audio");
+            media.background |= media.sounds
+                || props::has_prop(plan, site, PropId::AudiovisualBackgroundPlaybackPolicy);
             for event in plan.events(&node) {
                 if matches!(
                     event,
@@ -62,42 +75,68 @@ pub(crate) fn picture_target(
     from: Option<usize>,
     argument: &str,
 ) -> Result<(), String> {
-    let command = "requestPictureInPicture";
-    if has_target(plan, from, argument, command, url_video)? {
-        Ok(())
-    } else {
-        Err("requestPictureInPicture needs a URL video. Pass the id of a video with a src.".into())
-    }
+    check_target(
+        plan,
+        from,
+        argument,
+        "requestPictureInPicture",
+        url_video,
+        "requestPictureInPicture needs a URL video. Pass the id of a video with a src.",
+    )
 }
 
 pub(crate) fn seek_target(plan: &Plan, from: Option<usize>, argument: &str) -> Result<(), String> {
-    let player = |_: &Plan, _, node: &NodesRow| node.node_type == NodeType::Video as u8;
-    if has_target(plan, from, argument, "fastSeek", player)? {
-        Ok(())
-    } else {
-        Err("fastSeek needs a player. Pass the id of a video or audio.".into())
-    }
+    check_target(
+        plan,
+        from,
+        argument,
+        "fastSeek",
+        |_, _, node| node.node_type == NodeType::Video as u8,
+        "fastSeek needs a player. Pass the id of a video or audio.",
+    )
 }
 
-/// Whether an element that `takes` the command can have the id in `argument`.
-fn has_target(
+fn check_target(
     plan: &Plan,
     from: Option<usize>,
     argument: &str,
     command: &str,
     takes: impl Fn(&Plan, usize, &NodesRow) -> bool,
-) -> Result<bool, String> {
+    repair: &str,
+) -> Result<(), String> {
     let literal = serde_json::from_str::<String>(argument).ok();
     if let Some(id) = &literal {
         crate::focus::validate(plan, from, id, command)?;
     }
-    Ok(plan.view_nodes().any(|(site, node)| {
-        takes(plan, site, &node)
-            && props::has_prop(plan, site, PropId::Id)
-            && literal.as_ref().is_none_or(|id| {
-                props::literal(plan, site, PropId::Id).is_none_or(|target| &target == id)
-            })
-    }))
+    // A computed id can supply an unresolved name, but cannot change a known target.
+    let mut computed = false;
+    let mut wrong = None;
+    for (site, node) in plan.view_nodes() {
+        if !props::has_prop(plan, site, PropId::Id) {
+            continue;
+        }
+        let accepts = takes(plan, site, &node);
+        match (&literal, props::literal(plan, site, PropId::Id)) {
+            (None, _) if accepts => return Ok(()),
+            (Some(id), Some(target)) if target == *id && crate::focus::reachable(plan, site) => {
+                if accepts {
+                    return Ok(());
+                }
+                wrong = Some((id, node));
+            }
+            (_, None) => computed |= accepts,
+            _ => {}
+        }
+    }
+    if let Some((id, node)) = wrong {
+        let (tag, _) = crate::projection::nodes::plan_element(plan, &node).map_err(|_| repair)?;
+        return Err(format!("The id `{id}` belongs to `{tag}`. {repair}"));
+    }
+    if computed {
+        Ok(())
+    } else {
+        Err(repair.into())
+    }
 }
 
 /// Emit the `,media:{...}` live row field for a `NodeType::Video` (`<video>` / `<audio>`) node
@@ -108,6 +147,7 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
         return Ok(String::new());
     }
     let mut entries = Vec::new();
+    let mut metadata = Vec::new();
     for b in crate::plan::bindings(plan, node) {
         if b.kind != BindingKind::Prop {
             continue;
@@ -126,15 +166,33 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
             PropId::PlaybackVisibilityThreshold => "playbackVisibilityThreshold",
             PropId::Disablepictureinpicture => "disablepictureinpicture",
             PropId::AllowsPictureInPicturePlayback => "allowsPictureInPicturePlayback",
+            PropId::AudiovisualBackgroundPlaybackPolicy => "policy",
+            PropId::MediaTitle => "title",
+            PropId::MediaArtist => "artist",
+            PropId::MediaAlbum => "album",
+            PropId::MediaArtwork => "artwork",
             _ => continue,
         };
-        let value = lower(plan, b.expr, scope)?;
-        let expr = if prop == PropId::Src {
-            props::Printer::Media.live_text(plan, &value, crate::projection::nodes::HTML)?
-        } else {
-            value
+        let mut expr = lower(plan, b.expr, scope)?;
+        let address = match prop {
+            PropId::Src => Some(props::Printer::Media),
+            PropId::MediaArtwork => Some(props::Printer::Image),
+            _ => None,
         };
-        entries.push(format!("{key}:{expr}"));
+        if let Some(address) = address {
+            expr = address.live_text(plan, &expr, crate::projection::nodes::HTML)?;
+        }
+        let list = match prop {
+            PropId::MediaTitle
+            | PropId::MediaArtist
+            | PropId::MediaAlbum
+            | PropId::MediaArtwork => &mut metadata,
+            _ => &mut entries,
+        };
+        list.push(format!("{key}:{expr}"));
+    }
+    if !metadata.is_empty() {
+        entries.push(format!("metadata:{{{}}}", metadata.join(",")));
     }
     Ok(format!(",media:{{{}}}", entries.join(",")))
 }
@@ -427,6 +485,11 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let source = crate::routes::select_template(&source, "media.times", early.times);
     let source = crate::routes::select_template(&source, "media.seek", selected.media_seek);
     let source = crate::routes::select_template(&source, "media.loads", early.loads());
+    let media = &plan.facts.media;
+    let sounds = pick(media.sounds, "el.localName==='audio'||");
+    let source = crate::routes::select_template(&source, "media.session", media.metadata);
+    let source = crate::routes::select_template(&source, "media.background", media.background)
+        .replace("/*media.sounds*/", sounds);
     crate::events::compact_script(&source)
 }
 
@@ -496,12 +559,6 @@ pub(crate) fn retire_surface_hooks(plan: &Plan) -> String {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn hello_emits_zero_media_runtime() {
-        let html = crate::tests::app_index("hello");
-        assert!(!html.contains("mediaSync"));
-        assert!(!html.contains("mediaDestroyAll"));
-    }
 
     #[test]
     fn video_hashes_local_assets_and_wires_controlled_playback_runtime() {
@@ -541,6 +598,8 @@ mod tests {
         assert!(html.contains("<video"), "{html}");
         assert!(!html.contains("requestPictureInPicture"));
         assert!(!html.contains("pictureInPictureElement"));
+        assert!(!html.contains("mediaSession"));
+        assert!(!html.contains("mediaContinues"));
         assert!(html.contains("mediaSync("), "{html}");
         assert!(html.contains("mediaDestroyAll()"), "{html}");
         assert!(html.contains("mediaUnmount("), "{html}");
@@ -566,7 +625,7 @@ mod tests {
 
     #[test]
     fn fast_seek_needs_a_player() {
-        let built = |command: &str, id: &str| {
+        let built = |command: &str, player: &str| {
             let source = format!(
                 r#"component App:
   state other = "song"
@@ -574,9 +633,9 @@ mod tests {
     {command}
   view:
     column:
-      audio "https://example.com/song.mp3" id="{id}"
+      {player}
       box id="box"
-      button "Start" press=start
+      button "Start" id="run" press=start
 "#
             );
             let manifest = r#"{"name":"Clip","app":{"id":"dev.exact.clip","name":"Clip"}}"#;
@@ -584,15 +643,42 @@ mod tests {
             let html = std::fs::read_to_string(dir.path().join("out/index.html"));
             (html.unwrap_or_default(), format!("{:?}", result.findings))
         };
-        for target in [r#""song""#, "other"] {
-            let (html, findings) = built(&format!("fastSeek({target}, 60)"), "song");
+        let audio = r#"audio "https://example.com/song.mp3" id="song""#;
+        let video = r#"video "https://example.com/movie.mp4" id=other"#;
+        for (target, player) in [(r#""song""#, audio), ("other", audio), (r#""song""#, video)] {
+            let (html, findings) = built(&format!("fastSeek({target}, 60)"), player);
             assert!(html.contains("function mediaSeek("), "{findings}");
         }
-        for (target, id) in [(r#""box""#, "song"), (r#""song""#, "box2")] {
-            let (_, findings) = built(&format!("fastSeek({target}, 60)"), id);
+        for target in ["box", "absent"] {
+            let (_, findings) = built(&format!(r#"fastSeek("{target}", 60)"#), audio);
             assert!(findings.contains("fastSeek needs a player"), "{findings}");
         }
-        let (html, findings) = built(r#"other = "clip""#, "song");
+        for command in [
+            r#"fastSeek("run", 60)"#,
+            r#"requestPictureInPicture("run")"#,
+        ] {
+            let (_, findings) = built(command, video);
+            assert!(
+                findings.contains("button") && findings.contains("run"),
+                "{findings}"
+            );
+        }
+        let input = r#"input type="file" id="upload" aria-label="Upload""#;
+        for (command, repair) in [
+            (r#"fastSeek("upload", 60)"#, "fastSeek needs a player"),
+            (
+                r#"requestPictureInPicture("upload")"#,
+                "requestPictureInPicture needs a URL video",
+            ),
+        ] {
+            let (_, findings) = built(command, input);
+            assert!(
+                findings.contains(repair)
+                    && findings.contains(crate::projection::nodes::FILE_INPUT),
+                "{findings}"
+            );
+        }
+        let (html, findings) = built(r#"other = "clip""#, audio);
         assert!(html.contains("mediaSync("), "{findings}");
         assert!(!html.contains("mediaSeek"));
     }

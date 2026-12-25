@@ -11,6 +11,7 @@ pub(crate) struct Navigation {
     pub expand: Vec<(u32, i32)>,
     pub visit: u64,
     pub back: bool,
+    modal: bool,
     pub panels: Vec<(u32, u32)>,
 }
 
@@ -19,9 +20,16 @@ impl Navigation {
         let mut result = Self::default();
         let entries = scene.entries();
         let active = entries.iter().rfind(|(entry, _)| entry.stack().is_some());
-        result.visit = active
-            .or_else(|| entries.last())
-            .map_or(0, |(entry, _)| entry.visit);
+        if let Some((entry, _)) = active.or_else(|| entries.last()) {
+            result.visit = entry.visit;
+        }
+        let stack = entries.iter().map(|(entry, _)| entry);
+        let mut stack = stack.filter(|e| e.stack().is_some() == active.is_some());
+        // A modal route can wait for its node. It blocks once there is a page below it.
+        result.modal = stack
+            .clone()
+            .any(|e| e.modal_group != 0 && !e.presenter_live())
+            && stack.any(|e| e.node != 0);
         result.hidden.extend(scene.cover_roots());
 
         // An inactive panel can still cover the editor before any of its
@@ -128,6 +136,35 @@ impl Navigation {
             }
         }
         result
+    }
+
+    pub fn inert(&self, scene: &Snapshot, companion: &TerminalCompanion, node: u32) -> bool {
+        if scene.authored_inert(node) {
+            return true;
+        }
+        if !self.modal {
+            return false;
+        }
+        // A dialog or menu lifted above the sheet has its own input scope.
+        !std::iter::successors(Some(node), |&n| scene.parent(n)).any(|n| {
+            scene.modal_root(n)
+                || companion.node(n).is_some_and(|m| {
+                    m.semantic_tag.as_deref() == Some("dialog")
+                        || m.popover.is_some() && companion.menu_root(n)
+                })
+        })
+    }
+
+    /// Whether an open modal route sits inside `node`. A native container there stays
+    /// enabled, because a disabled one also disables what is inside it.
+    #[cfg(feature = "desktop")]
+    pub fn holds_modal(&self, scene: &Snapshot, node: u32) -> bool {
+        self.modal
+            && !scene.authored_inert(node)
+            && scene.rows::<exact_scene::Entry>().values().any(|(e, _)| {
+                scene.modal_root(e.node)
+                    && std::iter::successors(Some(e.node), |&n| scene.parent(n)).any(|n| n == node)
+            })
     }
 
     pub fn transparent(&self, node: u32) -> bool {

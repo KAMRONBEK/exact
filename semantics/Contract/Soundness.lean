@@ -119,6 +119,12 @@ theorem stdlib_unsupported {env : Env} {p : Program} {name : String} {vs : List 
     subst h
     rcases hn with rfl | rfl <;> simp only [stdlib] <;> exact formatting_good
   rw [ite_neg hn] at h
+  by_cases hn : name = "formatShortcut"
+  · subst hn; rw [ite_pos rfl] at h
+    split at h <;> simp at h
+    subst h
+    simp only [stdlib]; exact formatting_good
+  rw [ite_neg hn] at h
   by_cases hn : name = "formatDay"
   · subst hn; rw [ite_pos rfl] at h
     split at h <;> simp at h
@@ -136,6 +142,9 @@ theorem stdlib_unsupported {env : Env} {p : Program} {name : String} {vs : List 
   rw [ite_neg hn] at h
   by_cases hn : name = "toLowerCase" ∨ name = "toUpperCase"
   · rcases hn with rfl | rfl <;> simp [stdlib, routing, GoodR, Legit]
+  rw [ite_neg hn] at h
+  by_cases hn : name = "firstGraphemes"
+  · subst hn; simp [stdlib, routing, GoodR, Legit]
   rw [ite_neg hn] at h
   by_cases hn : name = "elementFromPoint"
   · subst hn; simp [stdlib, routing, GoodR, Legit]

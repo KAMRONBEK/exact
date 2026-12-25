@@ -262,7 +262,7 @@ fn declared_split_regression_publication() {
                 .replacen("column width=\"100%\" height=\"100%\" padding-top=40:\n      button `${count}` testId=\"press\" press=more", "input value=draft input=edit submit=more aria-label=\"Search\" id=name margin-top=40 testId=\"press\"", 1);
             let source = format!("{first}component Two:\n{second}");
             if name == "shared-field" {
-                source.replace("split One ", "split Two ")
+                source.replace("split One ", "split Two ").replace(" id=name", "")
             } else {
                 source
             }

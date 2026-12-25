@@ -232,7 +232,13 @@ impl ComputedStyle {
         .any(|&p| self.extension(p) != other.extension(p))
     }
 
-    pub(super) fn finish_typography(&mut self, parent: Option<&Self>) -> Result<(), CoreFault> {
+    pub(super) fn finish_typography(
+        &mut self,
+        parent: Option<&Self>,
+        kind: crate::layout_seam::LayoutKind,
+    ) -> Result<(), CoreFault> {
+        use crate::layout_seam::LayoutKind::{Field, TextArea};
+
         const _: () = assert!(
             P::WHITE_SPACE.0 >= P::LETTER_SPACING.0
                 && P::TEXT_DECORATION.0 >= P::LETTER_SPACING.0
@@ -255,6 +261,8 @@ impl ComputedStyle {
         for &(id, value) in &parent.tokens[start..] {
             let prop = P(id & 0x7fff);
             match (prop, value) {
+                // Browsers start each text control with `letter-spacing: normal`.
+                (P::LETTER_SPACING, _) if matches!(kind, Field | TextArea) => {}
                 (
                     P::LETTER_SPACING
                     | P::WHITE_SPACE

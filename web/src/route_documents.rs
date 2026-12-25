@@ -263,6 +263,7 @@ pub(crate) fn project(
         );
         let projecting = timed();
         let mut share_url_reader = false;
+        let mut undrawn = BTreeSet::new();
         let (mut page, route_proof, route_draws, own_selection, tx_doc) = runner
             .and_then(|mut runner| {
                 if !readers.is_empty() {
@@ -289,14 +290,13 @@ pub(crate) fn project(
                     && shared.routed
                     && options.fragment.is_none()
                     && census.embed.is_none()
-                    && (!options.development || all_tabs.script.is_some())
+                    && !options.development
                     && snapshot.is_none()
                     && !window_mode::enabled(plan)
                     && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
-                let native = proof.as_ref().is_some_and(native_route::Proof::is_static);
-                census.native = native && !options.development;
+                census.native = proof.as_ref().is_some_and(native_route::Proof::is_static);
                 census.mixed |= census.native;
                 let independent = census.native || !shared.routed && !options.development;
                 let drawless_plan = without_drawing.filter(|_| independent && !route_draws);
@@ -314,7 +314,7 @@ pub(crate) fn project(
                 let grouped = grouped::selected(document_plan);
                 let can_change_route = (all_tabs.script.is_some() || grouped)
                     && plan.router.is_some()
-                    && !native
+                    && !census.native
                     && publishes_runtime
                     && base_live
                     && (regions::guarded_page(plan, &runner)
@@ -355,7 +355,6 @@ pub(crate) fn project(
                 );
                 let live_page = shared.development_view || activates && base_live;
                 let split = shared.tx_split && activates && base_live;
-                let mut undrawn = std::collections::BTreeSet::new();
                 let arms = if split || local_actions {
                     Some(route_arms.clone())
                 } else {
@@ -378,7 +377,7 @@ pub(crate) fn project(
                 control::admission::hand(plan, &projection_plan);
                 if own_selection {
                     projection_plan.facts.route_arms = arms;
-                    projection_plan.facts.undrawn_routes = undrawn;
+                    projection_plan.facts.undrawn_routes.clone_from(&undrawn);
                     projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }
                 if local_actions {
@@ -619,7 +618,7 @@ pub(crate) fn project(
         };
 
         if !options.development && options.fragment.is_none() && snapshot.is_none() {
-            out.route_records.push(native_route::RouteRecord::new(
+            let mut record = native_route::RouteRecord::new(
                 url.clone(),
                 file.clone(),
                 route_proof,
@@ -627,7 +626,9 @@ pub(crate) fn project(
                 window_mode::enabled(plan),
                 &page,
                 !viewport.is_empty(),
-            ));
+            );
+            record.undrawn = undrawn;
+            out.route_records.push(record);
         }
         if page
             .control_hooks

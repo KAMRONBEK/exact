@@ -59,6 +59,8 @@ struct Table {
     #[serde(default)]
     failure_extension: bool,
     #[serde(default)]
+    send_key_extension: bool,
+    #[serde(default)]
     refusal_extension: bool,
     #[serde(default)]
     live_extension: bool,
@@ -103,6 +105,8 @@ struct StdlibEntry {
     /// string the compiler fills and no call writes (LLP 1054.000.003 D6).
     #[serde(default)]
     locale: bool,
+    #[serde(default)]
+    platform: bool,
     returns: String,
 }
 
@@ -127,7 +131,7 @@ fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
         .params
         .iter()
         .map(String::as_str)
-        .chain(f.locale.then_some("string"));
+        .chain((f.locale || f.platform).then_some("string"));
     for param in params.rev() {
         let pattern = match param {
             "bool" => "(Bool, _)",
@@ -346,6 +350,7 @@ fn validate(schema: &Schema) {
             usize::from(t.component_extension)
                 + usize::from(t.paginated_extension)
                 + usize::from(t.failure_extension)
+                + usize::from(t.send_key_extension)
                 + usize::from(t.refusal_extension)
                 + usize::from(t.live_extension)
                 + usize::from(t.timeout_extension)
@@ -536,6 +541,7 @@ fn main() {
         timeouts,
         scalars,
         dates,
+        send_keys,
         ..
     } = product::selected(".");
     if flat {
@@ -595,6 +601,9 @@ fn main() {
     }
     if !functions {
         schema.tables.retain(|t| !t.function_extension);
+    }
+    if !send_keys {
+        schema.tables.retain(|t| !t.send_key_extension);
     }
     schema.opcodes.retain(|op| {
         op.format_extension
@@ -722,29 +731,38 @@ fn main() {
             let _ = writeln!(w, "            _ => None,\n        }}\n    }}");
             let _ = writeln!(
                 w,
-                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale of a [`Stdlib::localized`] entry."
+                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale or platform when the compiler supplies one."
             );
             let _ = writeln!(
                 w,
-                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized()) }}"
+                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized() || self.platform()) }}"
             );
-            let _ = writeln!(
-                w,
-                "    /// Whether a call carries the format locale as its last argument, which\n    /// the compiler fills and no call writes (LLP 1054.000.003 D6)."
-            );
-            let _ = writeln!(w, "    pub fn localized(self) -> bool {{ {} }}", {
-                let names: Vec<String> = schema
+            for (method, argument, select) in [
+                (
+                    "localized",
+                    "format locale",
+                    (|f: &StdlibEntry| f.locale) as fn(&StdlibEntry) -> bool,
+                ),
+                ("platform", "platform", |f| f.platform),
+            ] {
+                let names: Vec<_> = schema
                     .stdlib
                     .iter()
-                    .filter(|f| f.locale)
-                    .map(|f| format!("Stdlib::{}", pascal(&f.name)))
+                    .filter(|f| select(f))
+                    .map(|f| format!("Self::{}", pascal(&f.name)))
                     .collect();
-                if names.is_empty() {
-                    "false".to_string()
-                } else {
-                    format!("matches!(self, {})", names.join(" | "))
-                }
-            });
+                writeln!(
+                    w,
+                    "    /// Whether the compiler supplies the {argument} last."
+                )
+                .unwrap();
+                writeln!(
+                    w,
+                    "    pub fn {method}(self) -> bool {{ matches!(self, {}) }}",
+                    names.join(" | ")
+                )
+                .unwrap();
+            }
             let _ = writeln!(
                 w,
                 "    /// Declared parameter types, as the table spells them."
@@ -883,17 +901,31 @@ fn main() {
             .join(", ")
     );
     let _ = writeln!(w, "    /// From the wire byte.");
-    if wire_count == schema.opcodes.len() {
-        let _ = writeln!(
-            w,
-            "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
-        );
+    w.push_str("    pub fn from_wire(v: u8) -> Option<Self> { Self::from_wire_for::<true>(v) }\n");
+    w.push_str("    fn from_wire_for<const KEYS: bool>(v: u8) -> Option<Self> { ");
+    if send_keys {
+        w.push_str("match v {\n");
+        for op in &schema.opcodes {
+            let guard = if op.format_extension.as_deref() == Some("send_keys") {
+                " if KEYS"
+            } else {
+                ""
+            };
+            let _ = writeln!(
+                w,
+                "        {}{guard} => Some(Self::{}),",
+                op.wire_id, op.name
+            );
+        }
+        w.push_str("        _ => None } }\n");
+    } else if wire_count == schema.opcodes.len() {
+        let _ = writeln!(w, "Self::ALL.get(v as usize).copied() }}");
     } else {
         let mut by_byte = vec!["None".to_owned(); wire_count];
         for op in &schema.opcodes {
             by_byte[op.wire_id] = format!("Some(Opcode::{})", op.name);
         }
-        let _ = writeln!(w, "    pub fn from_wire(v: u8) -> Option<Self> {{ const BY_BYTE: &[Option<Opcode>] = &[{}]; BY_BYTE.get(v as usize).copied().flatten() }}", by_byte.join(", "));
+        let _ = writeln!(w, "const BY_BYTE: &[Option<Opcode>] = &[{}]; BY_BYTE.get(v as usize).copied().flatten() }}", by_byte.join(", "));
     }
     let pages = schema
         .opcodes

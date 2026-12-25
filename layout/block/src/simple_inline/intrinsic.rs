@@ -6,10 +6,13 @@ use super::MAX_BLOCK_INLINE_DEPTH;
 use crate::no_std_prelude::*;
 use exact_layout::*;
 
+/// Like the other solvers' answers, one not over `enough` may hold more than the exact
+/// min-content width.
 #[inline(never)]
 pub(super) fn try_answer_cold_block_intrinsic(
     node: NodeKey,
     inp: &IntrinsicInput,
+    enough: LayoutUnit,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
@@ -108,6 +111,8 @@ pub(super) fn try_answer_cold_block_intrinsic(
             return None;
         }
         let m = sides(cs.margin, metrics.inner(0), calc).ok()?;
+        let margins = m.left + m.right;
+        let enough = enough - metrics.edges[0] - margins;
         let cm = Metrics::new(cs, &child_max_sp, calc).ok()?;
         let contribution = if cinfo.children.is_empty() {
             if cinfo.has_leaf {
@@ -122,28 +127,24 @@ pub(super) fn try_answer_cold_block_intrinsic(
                     MinMaxSizes::fixed(w)
                 } else {
                     let src = tree.leaf_source(ch).flatten()?;
-                    if inp.max_content_only && src.natural_block_is_final() {
-                        let (_, max_w, _, _) =
-                            measure_leaf_natural(tree, ch, src.as_ref(), sp.env, cold.leaf_memos)
-                                .ok()??;
-                        cm.inline_contribution(MinMaxSizes {
-                            min_content: Z,
-                            max_content: max_w,
-                        })
+                    let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);
+                    let (min_w, max_w) = if enough >= Z && src.natural_block_is_final() {
+                        let widest = cm.inline_contribution(MinMaxSizes::fixed(LayoutUnit::MAX));
+                        let enough = if widest.min_content <= enough {
+                            LayoutUnit::MAX
+                        } else {
+                            enough - cm.edges[0]
+                        };
+                        measure_leaf_over(tree, ch, src, sp.env, enough, memos)?
                     } else {
-                        let (min_w, max_w, _, _) = measure_leaf_cached(
-                            tree,
-                            ch,
-                            src.as_ref(),
-                            sp.env,
-                            [None, None],
-                            cold.leaf_memos,
-                        )?;
-                        cm.inline_contribution(MinMaxSizes {
-                            min_content: min_w,
-                            max_content: max_w,
-                        })
-                    }
+                        let measured =
+                            measure_leaf_cached(tree, ch, src, sp.env, [None, None], memos)?;
+                        (measured.0, measured.1)
+                    };
+                    cm.inline_contribution(MinMaxSizes {
+                        min_content: if inp.max_content_only { Z } else { min_w },
+                        max_content: max_w,
+                    })
                 }
             } else {
                 if !matches!(
@@ -170,20 +171,23 @@ pub(super) fn try_answer_cold_block_intrinsic(
                 ..child_ask_sp.intrinsic_input(cinfo.epoch)
             };
             let v = match cs.display {
-                Display::Block => {
-                    try_answer_cold_block_intrinsic(ch, &child_inp, ctx, cold, budget, depth + 1)?
-                }
-                Display::Flex | Display::Grid | Display::GridLanes => {
-                    let solver = cs.display.child_solver();
-                    if !cold.has_builtin(solver) {
-                        return None;
-                    }
-                    let qk = QuestionKind::Intrinsic(child_inp);
-                    match cold.try_answer(solver, &qk, &ctx.cold_child(ch), None, depth, budget)? {
-                        Ok(FrameAnswer::Intrinsic(v)) => v,
-                        _ => return None,
-                    }
-                }
+                Display::Block => try_answer_cold_block_intrinsic(
+                    ch,
+                    &child_inp,
+                    enough,
+                    ctx,
+                    cold,
+                    budget,
+                    depth + 1,
+                )?,
+                Display::Flex | Display::Grid | Display::GridLanes => cold.try_widths(
+                    cs.display,
+                    child_inp,
+                    enough,
+                    &ctx.cold_child(ch),
+                    depth,
+                    budget,
+                )?,
                 _ => return None,
             };
             cm.inline_contribution(MinMaxSizes {
@@ -191,7 +195,6 @@ pub(super) fn try_answer_cold_block_intrinsic(
                 max_content: v.max_content - cm.edges[0],
             })
         };
-        let margins = m.left + m.right;
         intrinsics.min_content = intrinsics
             .min_content
             .max(contribution.min_content + margins);

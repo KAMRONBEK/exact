@@ -170,6 +170,8 @@ fn a_missing_hidden_text_reader_is_refused_before_open() {
 
 #[path = "field_decorations.rs"]
 mod field_decorations;
+#[path = "inline_atoms.rs"]
+mod inline_atoms;
 
 const SHORT_SCROLL: &str = "scroll height=32";
 

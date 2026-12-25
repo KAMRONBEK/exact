@@ -404,6 +404,8 @@ fn current_color_follows_each_image_through_a_change_of_ink() {
       image "dot" width=8 height=4 color=(next ? "blue" : "red") -exact-tint-color="currentColor" testId="first"
       image "dot" width=8 height=4 color="light-dark(#222222, #eeeeee)" -exact-tint-color="currentColor" testId="second"
       image "photo" width=8 height=4 color="red" testId="photo"
+      image "dot" width=8 height=4 color="AccentColor" -exact-tint-color="currentColor" testId="role"
+      image "symbol:add" width=8 height=4 color="AccentColor" testId="symbol"
       button press=change aria-keyshortcuts="x" appearance="none"
         text "Change"
 "##,
@@ -413,10 +415,13 @@ fn current_color_follows_each_image_through_a_change_of_ink() {
     };
     drawn.borrow_mut().next = Some(picture([GREY; 8]));
     let pair = Some([0x2222_22ff, 0xeeee_eeff]);
-    assert_eq!(at(&mut host, 0, 0), 0x80_8080);
+    assert_eq!(at(&mut host, 0, 0), 0xff_0000);
     assert_eq!(ink(&host), [Some([0xff00_00ff; 2]), pair, None]);
+    let role = |id| host.companion().nodes[&host.find(id).unwrap()].tint_role;
+    assert!(role("role").is_some());
+    assert_eq!(role("symbol"), None, "the artwork row holds a symbol's ink");
     host.key(Key::Named("x")).unwrap();
-    assert_eq!(at(&mut host, 0, 0), 0x80_8080);
+    assert_eq!(at(&mut host, 0, 0), 0x00_00ff);
     assert_eq!(ink(&host), [Some([0x0000_ffff; 2]), pair, None]);
 }
 
@@ -445,6 +450,92 @@ fn clipped_picture_keeps_its_source_coordinates() {
         expected.fill(cell, SQUARE, clip, colour);
     }
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn native_picture_uses_each_images_ink_and_preserves_the_source() {
+    let (mut host, drawn) = boot(
+        r##"component App
+  view
+    column
+      image "dot" width=4 height=2 color="light-dark(#ff0000, #0000ff)" -exact-tint-color="currentColor"
+      image "dot" width=4 height=2 -exact-tint-color="#00ff0080" opacity=0.5
+      image "dot" width=4 height=2
+"##,
+    );
+    let mut pixels = [GREY; 8];
+    pixels[1] = 0x2211_0080;
+    pixels[2] = CLEAR;
+    drawn.borrow_mut().next = Some(picture(pixels));
+    host.settle().unwrap();
+    let draw = |dark| {
+        let surface = Surface {
+            dark,
+            backdrop: None,
+        };
+        paint_native(&host.view(), surface, &mut |_, _, _| false).frame
+    };
+    let light = draw(false);
+    assert_eq!(light.pixel(0, 0), Some(0xffff_0000));
+    assert_eq!(light.pixel(1, 0), Some(0xffff_7f7f));
+    assert_eq!(light.pixel(2, 0), Some(0xffff_ffff));
+    assert_eq!(light.pixel(1, 2), Some(0xffdf_ffdf));
+    assert_eq!(light.pixel(0, 4), Some(0xff80_8080));
+    assert_eq!(draw(true).pixel(0, 0), Some(0xff00_00ff));
+    assert_eq!(draw(false), light);
+}
+
+#[test]
+fn native_picture_resolves_roles_in_the_images_scope() {
+    let (mut host, drawn) = boot(
+        r##"component App
+  state accent = true
+  action change
+    accent = !accent
+  view
+    column accent-color="light-dark(#ff0000, #0000ff)"
+      image "dot" width=4 height=2 -exact-tint-color="AccentColor"
+      image "dot" width=4 height=2 color="AccentColor" -exact-tint-color="currentColor" color-scheme="dark"
+      image "dot" width=4 height=2 -exact-tint-color="currentColor"
+      image "dot" width=4 height=2 -exact-tint-color=(accent ? "AccentColor" : "CanvasText")
+      button press=change aria-keyshortcuts="x" appearance="none"
+        text "Change"
+"##,
+    );
+    drawn.borrow_mut().next = Some(picture([GREY; 8]));
+    host.frame().unwrap();
+    let pixels = |host: &Host| {
+        let frame = paint_native(&host.view(), Surface::default(), &mut |_, _, _| false).frame;
+        [0, 2, 4, 6].map(|y| frame.pixel(0, y).unwrap())
+    };
+    let (red, blue, black) = (0xffff0000, 0xff0000ff, 0xff000000);
+    assert_eq!(pixels(&host), [red, blue, black, red]);
+    host.key(Key::Named("x")).unwrap();
+    assert_eq!(pixels(&host), [red, blue, black, black]);
+}
+
+#[test]
+#[cfg(feature = "smooth-pictures")]
+fn a_resized_mask_keeps_one_ink_at_its_soft_edge() {
+    let (mut host, _) = boot(
+        r##"component App
+  view
+    column
+      image "dot" width=5 height=1 object-fit="fill" -exact-tint-color="#00ff0080"
+      image "dot" width=5 height=1 object-fit="fill"
+"##,
+    );
+    host.smooth_pictures_with(Box::new(|_| {
+        Some(Picture {
+            width: 2,
+            height: 1,
+            pixels: vec![0xff00_00ff, 0x0000_ff00],
+        })
+    }));
+    let frame = host.frame().unwrap();
+    let row = |y| [0, 2, 4].map(|x| frame.pixel(x, y).unwrap() & 0xff_ffff);
+    assert_eq!(row(0), [0x7f_ff7f, 0xbf_ffbf, 0xff_ffff]);
+    assert_eq!(row(1), [0xff_0000, 0xff_7f7f, 0xff_ffff]);
 }
 
 #[cfg(feature = "smooth-pictures")]

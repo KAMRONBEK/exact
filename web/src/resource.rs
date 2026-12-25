@@ -313,7 +313,11 @@ impl<'a> NodeContext<'a> {
         if let Some(name) = plan.facts.tab_keys.marker(id as u32) {
             attrs.push(format!("'{name}':''"));
         }
-        if scope.instances && plan.router.is_some() && crate::routes::entry_frame(plan, &node) {
+        if scope.instances
+            && plan.router.is_some()
+            && !crate::routes::pane_frames(plan)
+            && crate::routes::entry_frame(plan, &node)
+        {
             attrs.push("'data-route-frame':k".into());
         }
         let mut scroll_frame = String::new();
@@ -461,8 +465,8 @@ impl<'a> NodeContext<'a> {
                                 prop,
                                 PropId::NativeViewModuleName | PropId::NativeViewProps
                             ) && plan.facts.modules.admits_view(plan, &node)
-                            || prop == PropId::ListRows && node.node_type == NodeType::List as u8
-                            || prop == PropId::Type && matches!(tag, "progress" | "select")
+                            || prop == PropId::Type
+                                && (pressable || matches!(tag, "progress" | "select"))
                             || is_heading
                                 && matches!(
                                     prop,
@@ -1294,7 +1298,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         maximum_start,
         &crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::Resource),
     );
-    page.activation = crate::expr::script(plan, js, false, false, census)?;
+    page.activation = crate::expr::script(plan, js, false, false, census, &[])?;
     Ok(())
 }
 

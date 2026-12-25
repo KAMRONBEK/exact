@@ -1,7 +1,7 @@
 //! The paint that each declaration prepares, and how its bound values reach the core.
 use super::{
-    corner_index, degrees, may_read_body, preview_filter, translate_kind, BodyReads, Literal, Op,
-    PaintOp, PaintRows, PaintValue, Source, PAGE_SIZE,
+    corner_index, degrees, may_read_body, translate_kind, BodyReads, Literal, Op, PaintRows,
+    PaintValue, Source, PAGE_SIZE,
 };
 use crate::{paint_field::PaintField, Declaration};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
@@ -9,6 +9,54 @@ use exact_core::{CoreFault, CoreSession, SlotId, Turn};
 use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
 
 impl PaintRows {
+    #[cfg(not(exact_core_product))]
+    pub(crate) fn inherit_filters(&self, plan: &Plan, previous: &Self) {
+        use crate::BindingKey;
+        let Some(old) = previous.filters.get() else {
+            return;
+        };
+        let Some(binding) = plan
+            .bindings
+            .iter()
+            .find(|b| b.is_style(crate::vocab::StyleId::Filter))
+        else {
+            return;
+        };
+        // Mounted rows retain their choice indices. Resolve the original strings
+        // against this design without replaying a row's caller or item scope.
+        let old = old.choices.borrow();
+        let mut ordered: Vec<_> = old.iter().collect();
+        ordered.sort_unstable_by_key(|(_, index)| **index);
+        let next = self.filters.get_or_init(Default::default);
+        for (text, _) in ordered {
+            let op = (self.parse)(plan, &binding, &Value::str(text)).and_then(Op::from);
+            // Keep unused indices stable. A later write must still fail if the ink disappeared.
+            next.ops.push(op.unwrap_or(Op::InvalidFilter));
+        }
+        *next.choices.borrow_mut() = old.clone();
+    }
+
+    #[cfg(not(exact_core_product))]
+    pub(crate) fn invalid_mounted_filter(&self, plan: &Plan, declaration: u32, index: u32) -> bool {
+        // Closed choices have their own indices, independent of the preview strings.
+        if !self.invalid_filter(index) {
+            return false;
+        }
+        self.ensure(plan, declaration);
+        self.cache
+            .borrow()
+            .dynamic_bindings
+            .contains_key(&(declaration, crate::vocab::StyleId::Filter as u16))
+    }
+
+    #[cfg(not(exact_core_product))]
+    fn invalid_filter(&self, index: u32) -> bool {
+        matches!(
+            self.filters.get().and_then(|f| f.ops.get(index)),
+            Some(Op::InvalidFilter)
+        )
+    }
+
     pub(super) fn ensure(&self, plan: &Plan, declaration: u32) -> u64 {
         let cached = self.cache.borrow().tag(declaration);
         if cached != 0 {
@@ -145,6 +193,23 @@ impl PaintRows {
             let Value::Number(n) = value else { return None };
             return degrees(*n).map(f32::to_bits);
         }
+        #[cfg(not(exact_core_product))]
+        if id == crate::vocab::StyleId::Filter as u16 {
+            if matches!(value, Value::Option(None)) {
+                return Some(u32::MAX);
+            }
+            let text = value.as_str()?;
+            let filters = self.filters.get_or_init(Default::default);
+            let mut choices = filters.choices.borrow_mut();
+            if let Some(&index) = choices.get(text) {
+                return (!self.invalid_filter(index)).then_some(index);
+            }
+            let index = filters
+                .ops
+                .push(Op::from((self.parse)(plan, binding, value)?)?)?;
+            choices.insert(Box::from(text), index);
+            return Some(index);
+        }
         let parse = || {
             let decl = match value {
                 Value::Option(None) if id == crate::vocab::StyleId::Animation as u16 => {
@@ -156,17 +221,6 @@ impl PaintRows {
                 Value::Option(None) => Declaration::Clear,
                 _ => (self.parse)(plan, binding, value)?,
             };
-            if preview_filter(id) {
-                return match decl {
-                    Declaration::Paint(PaintOp {
-                        field: PaintField::ForegroundBlur,
-                        value: PaintValue::Points(bits),
-                        ..
-                    }) => Some(bits),
-                    Declaration::Clear => Some(u32::MAX),
-                    _ => None,
-                };
-            }
             self.dynamic_ops.push(Op::from(decl)?)
         };
         let mut cache = self.cache.borrow_mut();

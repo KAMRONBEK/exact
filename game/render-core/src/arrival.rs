@@ -327,7 +327,7 @@ impl Renderer {
         self.epoch += 1;
     }
 
-    /// Writes indices into their fixed capacity and invalidates cached bounds.
+    /// Writes indices into their fixed capacity and keeps the bounds of draws current.
     /// The first index above 65,535 widens a compact list and uploads it in full.
     pub fn write_indices(&mut self, id: GeometryId, first: u32, values: &[u32]) {
         let g = self.asset_geometry(id);

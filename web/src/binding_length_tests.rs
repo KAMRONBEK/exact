@@ -799,7 +799,8 @@ if (actual !== "{name} 1 Pick 0 Pick Second fill") throw Error(actual);
                 .count()
         };
         assert_eq!(count("script"), live);
-        assert_eq!(count("build"), 3 - live);
+        // The app data chooses the arm after lowering, so the first fill is still in the plan.
+        assert_eq!(count("build"), usize::from(baked));
     }
 }
 

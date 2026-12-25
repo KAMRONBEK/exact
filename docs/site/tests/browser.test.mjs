@@ -816,9 +816,9 @@ async function visitWithTools(page, path = '/docs/start', open = visit) {
   return (name, input) => page.evaluate(([name, input]) => window.offered.find(tool => tool.name === name).execute(input), [name, input]);
 }
 
-const searchHit = { objectID: '1', url: 'https://exact.expo.dev/docs/start-site#routes-with-parameters', hierarchy: { lvl0: 'Get started', lvl1: 'Build a website', lvl2: 'Routes with parameters' } };
+const searchHit = { objectID: '1', url: 'https://exact.expo.dev/docs/start-site#routes-with-parameters', hierarchy: { lvl0: 'Get started', lvl1: 'Build &amp; serve &lt;site&gt;', lvl2: 'Routes with parameters' } };
 const searchHeaders = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
-const searchAnswer = JSON.stringify([{ title: 'Get started > Build a website > Routes with parameters', path: '/docs/start-site#routes-with-parameters' }]);
+const searchAnswer = JSON.stringify([{ title: 'Get started > Build & serve <site> > Routes with parameters', path: '/docs/start-site#routes-with-parameters' }]);
 
 test('search groups hits by section, each page with its description or matching snippet', () => withPage({}, async page => {
   const hit = (objectID, path, hierarchy, more) => ({ objectID, url: `https://exact.expo.dev${path}`, hierarchy, ...more });
@@ -847,9 +847,10 @@ test('search suggests guides and agent resources until the first letter', () => 
   await page.getByTestId('search-hit-suggested-startHere').waitFor();
   const hits = page.getByTestId('search-hits');
   expect(await hits.textContent()).toContain('Get started');
+  expect(await hits.getByText('Modules & recipes', { exact: true }).isVisible()).toBe(true);
   const paths = await hits.getByRole('option').evaluateAll(links => links.map(a => a.pathname));
   const guide = paths.indexOf('/docs/learn/contract-for-humans');
-  expect(paths.slice(guide, guide + 3)).toEqual(['/docs/learn/contract-for-humans', '/docs/packages', '/docs/learn/testing']);
+  expect(paths.slice(guide - 3, guide + 2)).toEqual(['/docs/packages', '/docs/modules', '/docs/recipes', '/docs/learn/contract-for-humans', '/docs/learn/testing']);
   expect(await hits.getByText('For AI agents', { exact: true }).isVisible()).toBe(true);
   expect(paths.slice(-2)).toEqual(['/docs/agents', '/docs/agents/contract-card']);
   expect(await page.getByTestId('search-dialog').innerText()).toContain('Search by');
@@ -908,7 +909,7 @@ test("a page offers its tools to a browser's agent, and each tool answers a call
     headings: expect.arrayContaining([{ level: 2, text: 'Routes with parameters', section: 'routes-with-parameters' }]) });
   expect((await call('get_site_overview', {})).value).toBe(readFileSync(resolve(dist, 'llms.txt'), 'utf8'));
   expect(JSON.parse((await call('list_sections', { area: '', section: '' })).value)).toEqual([
-    { area: 'home', sections: ['Get started', 'For AI agents'] },
+    { area: 'home', sections: ['Get started', 'Modules', 'Recipes', 'Examples', 'For AI agents'] },
     { area: 'learn', sections: sections.filter(group => group.tab === 'learn').map(group => group.title) },
     { area: 'reference', sections: ['CLI & config', 'Language & UI', 'Web & games'] },
   ]);

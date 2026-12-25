@@ -628,6 +628,7 @@ struct TextAreaProbeMain {
 
     checkMixedTextarea(host, s, area)
     checkMixedField(host, s, single)
+    checkSpacing(host, s, single, area)
     check(area.becomeFirstResponder(), "textarea refused focus")
 
     s.hints[2]!.content_sizing = 1

@@ -19,7 +19,9 @@ public class Paint {
     public enum Cap { BUTT, ROUND, SQUARE }
 
     public void setStrokeCap(Cap cap) {}
-    public void setStrokeWidth(float width) {}
+    private float strokeWidth;
+    public void setStrokeWidth(float width) { strokeWidth = width; }
+    public float getStrokeWidth() { return strokeWidth; }
 
     public enum Style {
         FILL,

@@ -1392,7 +1392,7 @@ fn a_refused_name_is_hidden_in_its_own_file_and_component() {
 #[test]
 fn elements_report_their_tag_attribute_names_string_values_and_open_line_ends() {
     let f = Fixture::new("elements");
-    let source = "component App:\n  state liked = false\n  action like:\n    liked = !liked\n  view:\n    main:\n      button press=like aria-label=(liked ? \"Unlike\" : \"Like\") testId=\"like\":\n        text (liked ? \"on\" : \"off\")\n      h2 \"Title\"\n      button \"Save\" press=like\n      box padding=8\n        -exact-fit=\"shrink\" // why\n";
+    let source = "component App:\n  state liked = false\n  action like:\n    liked = !liked\n  view:\n    main:\n      button press=like aria-label=(liked ? \"Unlike\" : \"Like\") testId=\"like\":\n        text (liked ? \"on\" : \"off\")\n      h2 \"Title\"\n      button \"Save\" press=like\n      box padding=8\n        -exact-mode=\"dense\" // why\n";
     let graph = f.editor_query(source);
     let elements = graph["elements"].as_array().unwrap();
     let tags: Vec<_> = elements
@@ -1439,8 +1439,8 @@ fn elements_report_their_tag_attribute_names_string_values_and_open_line_ends() 
         "{graph}"
     );
     let box_ = &elements[5];
-    assert_eq!(box_["attrs"][1]["name"], "-exact-fit");
-    assert_eq!(spelling(&json_at(box_, &box_["attrs"][1])), "-exact-fit");
+    assert_eq!(box_["attrs"][1]["name"], "-exact-mode");
+    assert_eq!(spelling(&json_at(box_, &box_["attrs"][1])), "-exact-mode");
     // A name query has no elements.
     let named: Value = serde_json::from_str(
         &contract::editor_symbols_json(&f.0.join("app.contract"), Some("like")).unwrap(),

@@ -9,8 +9,9 @@ extension Snapshot {
     func tier(_ n: ExactSceneNode) -> SceneTier {
       if n.flags & SceneFlag.stickyTopHeader != 0 || n.tier == .view { return .view }
       let base = baseTier(n, liveTables)
-      if base != .view, n.kind == SceneKind.box.rawValue, let container = node(parent(n.node)),
-        container.flags & SceneFlag.scrolls != 0
+      if base != .view, n.kind == SceneKind.box.rawValue,
+        node(parent(n.node)).map({ $0.flags & SceneFlag.scrolls != 0 }) == true
+          || shadowNeedsView(self, n.node)
       {
         return .view
       }
@@ -36,3 +37,5 @@ extension Snapshot {
     return CGRect(x: r.x, y: r.y, width: r.width, height: r.height)
   }
 }
+
+private func shadowNeedsView<T>(_: T, _: UInt32) -> Bool { false }

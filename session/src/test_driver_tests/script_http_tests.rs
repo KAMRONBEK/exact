@@ -42,6 +42,9 @@ const APP: &str = r#"component App:
       button("Post", press=start("post"), testId="post")
       button("Caught", press=start("caught"), testId="caught")
       button("Two", press=start("two"), testId="two")
+      button("Later", press=start("later"), testId="later")
+      button("Rethrown", press=start("rethrown"), testId="rethrown")
+      button("Wrapped", press=start("wrapped"), testId="wrapped")
       button("Outside", press=start("outside"), testId="outside")
       button("Panel", press=toggle, testId="panel")
       if open:
@@ -65,6 +68,13 @@ async function load(kind) {
   if (kind === "text") return await fetch(url);
   if (kind === "caught") { try { return fetch(url); } catch { return "caught"; } }
   if (kind === "two") return fetch(url + "/1") + fetch(url + "/2");
+  if (kind === "later") {
+    try { fetch(url + "/1"); } catch {}
+    fetch(url + "/2");
+    throw new Error("a later bug");
+  }
+  if (kind === "rethrown") { try { fetch(url + "/1"); } catch (e) { fetch(url + "/2"); throw e; } }
+  if (kind === "wrapped") { try { fetch(url + "/1"); } catch { throw new Error("offline"); } }
   if (kind === "outside") return fetch("https://other.example.test/item");
   const body = JSON.stringify({ title: "Tea" });
   const reply = fetch(url, { method: "POST", headers: { "X-Trace": "abc" }, body });
@@ -136,6 +146,78 @@ test "a lost connection on the second request":
 "#);
     for (row, replies) in rows.iter().zip([1, 1, 1, 2]) {
         assert!(row.2.is_empty() && row.1 == replies, "{row:?}");
+    }
+}
+
+#[test]
+fn a_caught_request_does_not_excuse_a_later_failure() {
+    let rows = run(r#"test "later":
+  fail fetch "https://api.example.test/item/1" times 1
+  answer fetch "https://api.example.test/item/2" with 200 "ok"
+  tap "later"
+  expect no failures
+test "after an error status":
+  answer fetch "https://api.example.test/item/1" with 500 "no"
+  answer fetch "https://api.example.test/item/2" with 200 "ok"
+  tap "later"
+  expect no failures
+test "rethrown after another request":
+  fail fetch "https://api.example.test/item/1" times 1
+  answer fetch "https://api.example.test/item/2" with 200 "ok"
+  tap "rethrown"
+  expect tree has "failed"
+  expect no failures
+test "wrapped":
+  fail fetch "https://api.example.test/item/1" times 1
+  tap "wrapped"
+  expect tree has "failed"
+  expect no failures
+"#);
+    for row in &rows[..2] {
+        let [failure] = row.2.as_slice() else {
+            panic!("{row:?}");
+        };
+        assert!(
+            failure.contains("send reply failed") && failure.contains("a later bug"),
+            "{failure}"
+        );
+        assert_eq!(row.1, 2);
+    }
+    for row in &rows[2..] {
+        assert!(row.2.is_empty(), "{row:?}");
+    }
+}
+
+#[test]
+fn a_missing_request_names_only_a_failure_that_still_stands() {
+    let rows = run(r#"test "stands":
+  tap "outside"
+  expect fetch "https://api.example.test/" times == 1
+test "before a reload":
+  tap "outside"
+  reload
+  expect fetch "https://api.example.test/" times == 1
+test "made good":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  tap "outside"
+  tap "text"
+  expect fetch "https://api.example.test/" times == 2
+test "another send succeeds":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  tap "outside"
+  tap "panel"
+  tap "save"
+  expect fetch "https://api.example.test/" times == 2
+"#);
+    for (row, named) in rows.iter().zip([true, false, false, true]) {
+        let [failure] = row.2.as_slice() else {
+            panic!("{row:?}");
+        };
+        assert_eq!(
+            failure.contains("The last failed app call"),
+            named,
+            "{row:?}"
+        );
     }
 }
 

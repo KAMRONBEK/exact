@@ -9,6 +9,7 @@ final class MacControlServer {
   private let socketPath: String
   private let ioQueue = DispatchQueue(label: "exact.macos.control.io", qos: .userInitiated)
   private var acceptSource: DispatchSourceRead?
+  private(set) var trace: MacControlTrace?
 
   init(socketPath: String, host: SessionView) {
     self.socketPath = socketPath
@@ -16,7 +17,7 @@ final class MacControlServer {
   }
 
   deinit {
-    stop()
+    unlisten()
   }
 
   private func setOption<T>(_ fd: Int32, _ key: Int32, _ value: T) {
@@ -59,7 +60,13 @@ final class MacControlServer {
     src.resume()
   }
 
-  func stop() {
+  @MainActor func stop() {
+    _ = try? trace?.finish()
+    trace = nil
+    unlisten()
+  }
+
+  private func unlisten() {
     acceptSource?.cancel()
     acceptSource = nil
     unlink(socketPath)
@@ -136,6 +143,75 @@ final class MacControlServer {
     ["ok": false, "error": reason]
   }
 
+  /// The rectangle in the window or sheet that shows the element, from its top left corner. A
+  /// scroll view adds its position and extent.
+  @MainActor
+  private static func layout(
+    of id: UInt32, named name: String, in host: SessionView, _ scene: Snapshot
+  ) -> Message {
+    // The toolbar shows a header's search field in a view of its own.
+    let own = host.views[id] ?? appSearchField(host, id)
+    var (view, frame) = (own ?? host, own?.bounds ?? .zero)
+    if own == nil {
+      // A box that draws nothing has no view.
+      let place = host.placement(id, in: scene)
+      (view, frame) = (
+        place.parent, place.grid.snapRect(place.frame, origin: place.origin, in: place.parent)
+      )
+    }
+    let root = view.window === host.window ? host : view.window?.contentView ?? host
+    root.layoutSubtreeIfNeeded()
+    frame = view.convert(frame, to: root)
+    if !root.isFlipped { frame.origin.y = root.bounds.height - frame.maxY }
+    var node: Message = [
+      "testId": name, "x": frame.minX, "y": frame.minY, "width": frame.width,
+      "height": frame.height,
+      "hidden": view.isHiddenOrHasHiddenAncestor
+        || own == nil && (scene.displayNone(id) || macScaleCollapsed(scene, id)),
+    ]
+    guard let clip = (own as? NSScrollView)?.contentView else { return node }
+    node["offsetX"] = clip.bounds.minX + clip.contentInsets.left
+    node["offsetY"] = clip.bounds.minY + clip.contentInsets.top
+    node["contentWidth"] = clip.documentRect.width
+    node["contentHeight"] = clip.documentRect.height
+    node["viewportWidth"] = clip.bounds.width
+    node["viewportHeight"] = clip.bounds.height
+    return node
+  }
+
+  @MainActor
+  private func trace(
+    _ action: String?, _ directory: String?, _ width: Double?, _ host: SessionView
+  ) -> Message {
+    switch action {
+    case "start":
+      guard trace == nil else { return Self.failure("a trace is running") }
+      guard let directory, directory.hasPrefix("/")
+      else { return Self.failure("dir must be absolute") }
+      guard let width = width.flatMap(Int.init(exactly:)), (16...3_840).contains(width)
+      else { return Self.failure("width must be a whole number from 16 to 3840") }
+      do {
+        let trace = try MacControlTrace(
+          host, directory: URL(fileURLWithPath: directory), width: width)
+        self.trace = trace
+        return ["ok": true, "width": trace.width, "height": trace.height]
+      } catch {
+        return Self.failure("cannot write a trace to \(directory)")
+      }
+    case "stop":
+      guard let trace else { return Self.failure("no trace is running") }
+      self.trace = nil
+      do {
+        let (frames, dropped) = try trace.finish()
+        return ["ok": true, "frames": frames, "dropped": dropped]
+      } catch {
+        return Self.failure("cannot finish the trace")
+      }
+    default:
+      return Self.failure("action must be start or stop")
+    }
+  }
+
   @MainActor
   private func handleRequest(_ request: Message?) -> Message {
     guard let cmd = request else { return Self.failure("invalid request") }
@@ -167,6 +243,13 @@ final class MacControlServer {
       if ok { host.take() }
       return show(ok)
     }
+    /// JSONSerialization also bridges a Boolean to NSNumber.
+    func number(_ key: String) -> Double? {
+      guard let value = cmd[key] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+        value.doubleValue.isFinite
+      else { return nil }
+      return value.doubleValue
+    }
     let testId = cmd["testId"] as? String
     func target() -> UInt32? {
       guard let testId else { return nil }
@@ -191,11 +274,56 @@ final class MacControlServer {
       return show(host.postScriptText(id, value))
     case "scroll":
       guard let id = target() else { return Self.failure("unknown scroll testId") }
-      let offset =
-        (cmd["offset"] as? NSNumber)?.doubleValue ?? (cmd["y"] as? NSNumber)?.doubleValue ?? 0
-      let ok = scriptAppScroll(host, id, offset)
+      // `offset` and `y` name a position. `deltaY` is a distance from the current one, as in a
+      // wheel event.
+      let keys = ["deltaY", "offset", "y"].filter { cmd[$0] != nil }
+      guard keys.count < 2 else { return Self.failure("give only one of deltaY, offset and y") }
+      let key = keys.first ?? "offset"
+      guard let value = cmd[key] == nil ? 0 : number(key)
+      else { return Self.failure("\(key) must be a number") }
+      let commits = trace?.commits
+      let ok = scriptAppScroll(host, id, value, relative: key == "deltaY")
       if ok { _ = scriptAppScrollSettle(host, id) }
+      // A scroll that mounts no rows commits nothing, but the window shows another picture.
+      if ok, trace?.commits == commits { trace?.record(host) }
       return show(ok)
+    case "resize":
+      guard let width = number("width"), let height = number("height"),
+        (1...16_384).contains(width), (1...16_384).contains(height)
+      else { return Self.failure("width and height must be numbers from 1 to 16384") }
+      guard let window = host.window else { return Self.failure("host closed") }
+      let zoom = host.pageZoom.factor
+      window.setContentSize(NSSize(width: width * zoom, height: height * zoom))
+      host.layoutSubtreeIfNeeded()
+      return ["ok": true, "width": host.bounds.width, "height": host.bounds.height]
+    case "layout":
+      guard cmd["testId"] == nil || testId != nil
+      else { return Self.failure("testId must be a string") }
+      guard let scene = host.snapshot else { return Self.failure("session not ready") }
+      host.layoutSubtreeIfNeeded()
+      let nodes = scene.all.compactMap { id -> Message? in
+        guard let name = host.testIds[id], testId == nil || testId == name else { return nil }
+        return Self.layout(of: id, named: name, in: host, scene)
+      }
+      guard testId == nil || !nodes.isEmpty else { return Self.failure("unknown testId") }
+      return ["ok": true, "width": host.bounds.width, "height": host.bounds.height, "nodes": nodes]
+    case "metrics":
+      return host.probeMetrics().merging(["ok": true]) { $1 }
+    case "snapshot":
+      guard let path = cmd["path"] as? String, path.hasPrefix("/")
+      else { return Self.failure("path must be absolute") }
+      do {
+        _ = try host.captureSnapshotPNG(to: URL(fileURLWithPath: path), complete: true)
+      } catch is SessionView.MissingWorldFrame {
+        return Self.failure("a Metal world has not drawn a frame at this size yet")
+      } catch {
+        return Self.failure("cannot write a picture to \(path)")
+      }
+      return ["ok": true, "path": path, "images_pending": macImagesPending(host)]
+    case "trace":
+      return trace(
+        cmd["action"] as? String, cmd["dir"] as? String,
+        cmd["width"] == nil ? 720 : number("width"), host)
     case "url":
       if let url = cmd["url"] as? String, !url.isEmpty, host.session != nil { return open(url) }
       return ["ok": true, "url": currentURL()]

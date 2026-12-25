@@ -192,23 +192,7 @@ pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
 /// Families and scalar page observers pass their identity inputs to dispatch.
 /// A page request instead evaluates the expressions with the current cursor.
 pub(crate) fn request(plan: &Plan, row: &ResourcesRow, indexed: bool) -> Result<String, String> {
-    let args = row
-        .args
-        .iter()
-        .enumerate()
-        .map(|(i, id)| {
-            let value = if indexed {
-                format!("args[{i}]")
-            } else {
-                crate::expr::request_expr(plan, plan.arg(id).expr)?
-            };
-            Ok(if plan.resource_pages.is_empty() {
-                value
-            } else {
-                format!("pageArgument({value})")
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let args = crate::app_data::esm::request_arguments(plan, row, indexed)?;
     let call = plan
         .facts
         .modules

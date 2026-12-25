@@ -14,22 +14,49 @@ fn choosing_a_pickup_location() {
 }
 
 #[test]
+#[ignore = "changes the options of a native pop-up button offscreen"]
+fn choices_follow_a_list_that_changes() {
+    exercise_types("target/macos-types-window", false, "");
+}
+
+#[test]
+#[ignore = "changes the options of a native pop-up button with Core on a worker"]
+fn choices_follow_a_list_that_changes_on_a_worker() {
+    exercise_types("target/macos-worker-types", true, ROWS);
+}
+
+fn exercise_types(out: &str, worker: bool, rows: &str) {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({
+        "app": {"name": "Types", "id": "org.example.types"},
+        "host": {"macos": {"workerEngine": worker}},
+    });
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let source = [include_str!("types.contract"), rows].concat();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join(out),
+        "Types",
+        include_str!("TypesWindow.swift"),
+        false,
+    );
+}
+
+/// A virtualized list puts Core on a worker.
+const ROWS: &str = r#"      list virtualized=true height=100:
+        for i in range(8) key=`r${i}`:
+          row height=40:
+            text `Row ${i}`
+"#;
+
+#[test]
 #[ignore = "exercises the native pop-up with Core on a worker"]
 fn controlled_selection_on_a_worker() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(app.path().join("app.json"), include_str!("app.json")).unwrap();
-    std::fs::write(
-        app.path().join("app.contract"),
-        concat!(
-            include_str!("app.contract"),
-            r#"      list virtualized=true height=100:
-        for i in range(8) key=`r${i}`:
-          row height=40:
-            text `Row ${i}`
-"#
-        ),
-    )
-    .unwrap();
+    let source = [include_str!("app.contract"), ROWS].concat();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
     exercise_window(
         app.path(),
         &workspace_root().join("target/macos-worker-pickup"),

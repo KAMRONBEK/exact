@@ -241,3 +241,26 @@ fn field_defaults_leave_the_add_key_to_the_collection() {
         .unwrap();
     assert_eq!(error.id, "type-write-add-key");
 }
+
+/// The collection entry keeps every condition, which then owns the state in its arms.
+#[test]
+fn a_constant_condition_owns_its_childs_state() {
+    let edits = [
+        (
+            "      list virtualized=true",
+            "      if false:\n        Mark()\n      list virtualized=true",
+        ),
+        (
+            "            text n.title\n",
+            "            text n.title\ncomponent Mark:\n  state ink = \"red\"\n  view:\n    text \"Mark\" color=ink\n",
+        ),
+    ];
+    let app = App::new(
+        "condition",
+        &replaced(NOTES, &edits),
+        &[("app.json", MANIFEST)],
+    );
+    let compiled = contract::compile_path_collection_mapped(&app.path()).unwrap();
+    let slots = &compiled.plan.plan().slots;
+    assert_eq!(slots.iter().filter(|slot| slot.owner.is_some()).count(), 1);
+}

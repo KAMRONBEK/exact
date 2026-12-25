@@ -43,6 +43,17 @@ component App:
         text "The lake at dawn"
 ```
 
+The same happens downwards. In a `column` with a fixed height, a child with `flex=1` stays at least as tall as the photo in it, even if the photo has `height="100%"`. Set `min-height=0` on that child to keep the caption in view.
+
+```contract
+component App:
+  view:
+    column width=300 height=300:
+      column flex=1 min-height=0:
+        image "https://example.com/portrait.jpg" alt="The lake at dawn" width="100%" height="100%" object-fit="cover"
+      text "The lake at dawn"
+```
+
 `exact test` doesn't decode images, so `expect layout` can pass while the photo covers the row on a phone.
 
 ### A background hides the text in front of it
@@ -129,9 +140,9 @@ component App:
             text `Row ${r}`
 ```
 
-### A list passes on iOS and fails on the web
+### A list row's `delete` passes on iOS and fails on the web
 
-The web refuses a `list` with a `for` unless it is virtualized, and both the web and Linux refuse `delete` on a row. For an app that ships to those hosts, repeat the rows in a `column` or use `list virtualized=true`, and give each row a Delete button. [Long and grouped lists](interactions.md#long-and-grouped-lists) shows what each host draws.
+The web and Linux refuse `delete` on a row. For an app that ships to those hosts, give each row a Delete button. [Long and grouped lists](interactions.md#long-and-grouped-lists) shows what each host draws.
 
 ### Rows in a closed dialog still use memory
 
@@ -417,7 +428,7 @@ component About:
 
 ### `exact check` passes and a control is missing
 
-A host can accept a control that it doesn't draw yet, as Android does with a `select`. `exact check` without a host checks only the language. Run it for each host you ship, such as `exact check ios`, then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
+A host can accept a control that it doesn't draw yet, as Android does with `input type="time"`. `exact check` without a host checks only the language. Run it for each host you ship, such as `exact check ios`, then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
 
 ### A browser test reports `unknown`
 

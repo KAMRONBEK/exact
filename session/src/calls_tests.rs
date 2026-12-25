@@ -338,9 +338,12 @@ fn caltrain_call_no_carrier_answers_fails_naming_its_source_and_the_fix() {
 
 #[test]
 #[ignore = "blocks in its own row, apart from notes: cargo test -p exact-session --lib --test calls_cli -- --ignored caltrain_"]
-fn caltrain_seeded_a_failed_call_reported_as_a_commit_refusal_with_no_source_named() {
+fn caltrain_seeded_a_session_without_a_carrier_does_not_name_the_fix() {
     let refused = unanswered_names_its_source("plain", |_, _| false).unwrap_err();
-    assert!(refused.contains("CommitRefused"), "{refused}");
+    assert!(
+        refused.contains("no app carrier is configured"),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -540,6 +543,31 @@ fn a_cancelled_carrier_return_leaves_the_journal_and_can_settle_a_restored_relea
         other.ticket,
         carrier.answer(&other.source, &other.args)
     ));
+}
+
+/// A replay can issue a withheld call's ticket again.
+#[test]
+fn a_reopen_forgets_the_withheld_calls_it_drops() {
+    let mut state = caltrain(None);
+    state.handle(Op::Open("/".into())).unwrap();
+    answer(&mut state);
+    let change = node(&mut state, "change-station").unwrap();
+    input(&mut state, Event::Press { node: change }).unwrap();
+    answer(&mut state);
+    let checkpoint = state.checkpoint();
+    let search = |state: &mut State<CoreEngine>| {
+        let node = node(state, "station-search").unwrap();
+        let text = "m".into();
+        input(state, Event::Text { node, text }).unwrap();
+        let [call] = state.take_asked().try_into().ok().expect("one search");
+        call.ticket
+    };
+    let first = search(&mut state);
+    state.withhold(first);
+    assert!(!state.waiting_for_calls());
+    state.handle(Op::Reopen(checkpoint)).unwrap();
+    assert_eq!(search(&mut state), first);
+    assert!(state.waiting_for_calls());
 }
 
 #[test]

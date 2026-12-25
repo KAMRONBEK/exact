@@ -75,9 +75,12 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
         audio_reports: true,
         audio_ticks: false,
         video_seek: false,
+        video_reports: false,
+        video_ticks: false,
         video_policy: true,
         background: true,
         exclusive: true,
+        artwork: true,
     }
     .swift();
     let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");

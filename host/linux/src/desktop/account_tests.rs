@@ -421,7 +421,7 @@ fn seeded_collection_choices_and_pickers_stay_with_the_account() {
             r#"button "Add note" press=add"#,
             r#"select value=draft change=remember aria-label="Species":
             option "Tree" value="Ash"
-            option "Tree" value="Elm"
+            option "Tree" value="Elm" aria-label="Second tree"
           input type="date" value="2028-02-01" min="2028-02-01" change=remember aria-label="Due"
           button "Add note" press=add"#,
         );

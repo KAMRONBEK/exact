@@ -55,6 +55,7 @@ pub(crate) struct Census {
     pub(crate) tx_split: bool,
     /// A listed route admitted the transactional split below its weight.
     pub(crate) weight_waived: bool,
+    pub(crate) map_in_head: bool,
     pub(crate) sdui_document: bool,
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
@@ -133,6 +134,8 @@ pub(crate) struct Census {
     pub edit_only: bool,
     /// The build only checks the app, so the release decides which routes load separately.
     pub check_only: bool,
+    /// The page around an embedded module owns the fit, also while the excluded arms are checked.
+    pub outer_fit: bool,
     pub keep_omitted_style_reader: bool,
     pub edit_environment: String,
     pub shadow_edit: Option<ShadowEdit>,
@@ -453,7 +456,9 @@ impl Census {
         site: &str,
         action: Option<exact_plan::ActionsId>,
     ) -> String {
-        let (value, errors) = crate::expr::collect_with_sites(plan, code, scope);
+        let mut scope = scope.clone();
+        scope.shares_fns = true;
+        let (value, errors) = crate::expr::collect_with_sites(plan, code, &scope);
         #[cfg(test)]
         let errors = if self.first_expression_refusal {
             errors.into_iter().take(1).collect()
@@ -648,13 +653,18 @@ impl Census {
         }
     }
     pub fn finish(&mut self, plan: &Plan, live: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
-        if !live || self.mixed {
-            for (site, node) in plan.nodes.iter().enumerate() {
+        for (site, node) in plan.nodes.iter().enumerate() {
+            if sites(&node).all(|key| self.emitted.contains_key(&key)) {
+                continue;
+            }
+            // Nothing can show an arm that a constant condition excludes.
+            if !crate::focus::reachable(plan, site) || crate::focus::left_out(plan, site) {
+                self.unshown(&node);
+            } else if !live || self.mixed {
                 for id in node.bindings.iter() {
                     let key = format!("binding {}", id.0);
                     if !self.emitted.contains_key(&key)
-                        && (!active::depends(plan, plan.binding(id).expr)
-                            || !crate::focus::reachable(plan, site))
+                        && !active::depends(plan, plan.binding(id).expr)
                     {
                         self.record(key, "build");
                     }

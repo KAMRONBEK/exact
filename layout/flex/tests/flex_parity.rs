@@ -1387,6 +1387,45 @@ fn a_cross_axis_auto_margin_excludes_the_item_from_baseline_sharing() {
     assert_eq!(lines.last, Some(px(100.)));
 }
 
+/// The negative margin of the second item takes 80 from the width of 208 the row gets.
+#[test]
+fn a_row_narrower_than_its_fit_content_item_offers_that_width() {
+    let sized = |width, margin| BoxStyle {
+        size: [width, LengthValue::Px(37.)],
+        margin: [
+            LengthValue::Px(0.),
+            margin,
+            LengthValue::Px(0.),
+            LengthValue::Px(0.),
+        ],
+        ..container()
+    };
+    let zero = LengthValue::Px(0.);
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            size: [LengthValue::Auto; 2],
+            ..container()
+        },
+    );
+    let fit = LengthValue::Keyword(SizeKeyword::FitContent);
+    let row = BoxStyle {
+        size: [fit, LengthValue::Auto],
+        flex_shrink: 0.,
+        flex_wrap: FlexWrap::Wrap,
+        ..container()
+    };
+    let row = tree.insert(Some(root), row);
+    for width in [80., 128.] {
+        tree.insert(Some(row), sized(LengthValue::Px(width), zero));
+    }
+    tree.insert(Some(root), sized(zero, LengthValue::Px(-80.)));
+    let result = run(tree, root, ConstraintSpace::default(), flex_factory, 1).0;
+    let size = children(&result)[0].1;
+    assert_eq!([size.width, size.height], [px(128.), px(74.)]);
+}
+
 #[test]
 fn a_capped_row_offers_its_used_width_to_a_fit_content_item() {
     let mut tree = SimpleTree::default();

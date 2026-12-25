@@ -1,5 +1,5 @@
 //! Scroll bars, sideways travel, snapping and hover in the display library (LLP 1271.005).
-use exact_windows::{Display, Input, Input::*};
+use exact_windows::{Display, Held, Input, Input::*};
 
 fn open(source: &str) -> Display<()> {
     let plan = contract::compile(source).unwrap();
@@ -246,6 +246,65 @@ const SIDEWAYS: &str = r##"component App:
           button press=go width=180 flex-shrink=0 testId="far" id="far":
             text "Far"
 "##;
+
+#[test]
+fn seeded_a_modal_route_blocks_hover_and_scrolling_beside_it() {
+    let source = r##"routes nav:
+  home "/" Home:
+    edit "/edit" modal Edit
+component App:
+  state log = ""
+  action over(now: bool):
+    log = `${log}${now ? "in " : "out "}`
+  action edit:
+    nav = push(nav, "/edit")
+  view:
+    row width=200 height=200:
+      column width=100 hover=over:
+        scroll width=100 height=100 overflow="scroll":
+          button "Edit" press=edit width=400 height=400 flex-shrink=0 testId="edit"
+      column width=100:
+        outlet
+        text log testId="log"
+component Home:
+  view:
+    text "Home"
+component Edit:
+  view:
+    button "Close" testId="close"
+"##;
+    let mut display = open(source);
+    let log = |display: &Display<()>| display.host.text("log").unwrap();
+    send(&mut display, Move(20, 20));
+    assert_eq!(log(&display), "in ");
+    press(&mut display, "edit");
+    assert_eq!(display.host.url(), "/edit");
+    // The pointer leaves the sidebar when the sheet blocks it.
+    assert_eq!(log(&display), "in out ");
+    for input in [
+        Move(30, 20),
+        Wheel(20, 20, 30.),
+        Pan(20, 20, 30.),
+        // A press on the track of each bar.
+        Down(94, 80),
+        Up(94, 80),
+        Down(80, 94),
+        Up(80, 94),
+        Move(30, 20),
+        Stroke("PageDown", Held::default(), false),
+        Stroke("ArrowRight", Held::default(), false),
+    ] {
+        send(&mut display, input);
+        assert_eq!(offsets(&display), (0., 0.));
+    }
+    assert_eq!(log(&display), "in out ");
+
+    send(&mut display, Stroke("BrowserBack", Held::default(), false));
+    assert_eq!(log(&display), "in out in ");
+    send(&mut display, Wheel(20, 20, 30.));
+    send(&mut display, Pan(20, 20, 30.));
+    assert_eq!(offsets(&display), (30., 30.));
+}
 
 #[test]
 fn seeded_focus_brings_a_control_into_view_sideways() {

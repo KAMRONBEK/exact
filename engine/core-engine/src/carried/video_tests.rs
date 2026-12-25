@@ -123,7 +123,11 @@ fn story_metadata_keeps_the_source_and_empty_fields_distinct() {
     let mut core = exact_core::CoreSession::new(1);
     core.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
     let node = core.turn(|turn| turn.create_text("")).unwrap();
-    for (id, text) in [(MediaTitle, "One\0Two"), (MediaAlbum, "夜")] {
+    for (id, text) in [
+        (MediaTitle, "One\0Two"),
+        (MediaAlbum, "夜"),
+        (MediaArtwork, "assets/a.png"),
+    ] {
         core.turn(|turn| {
             turn.set_column(
                 exact_core_plan::COLUMNS.store,
@@ -139,5 +143,5 @@ fn story_metadata_keeps_the_source_and_empty_fields_distinct() {
     let set = properties.carried().unwrap();
     let mut src = String::from("a.mp4");
     assert_eq!(super::append_metadata(&mut src, set.as_ref()).unwrap(), 128);
-    assert_eq!(src, "a.mp4\0One�Two\0\0夜");
+    assert_eq!(src, "a.mp4\0One�Two\0\0夜\0assets/a.png");
 }

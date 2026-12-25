@@ -80,19 +80,10 @@ pub(super) fn place_simple_abs_children(
             }
             // An automatic width with an automatic inset shrinks to fit the content.
             if abs.shrinks {
-                let question = QuestionKind::Intrinsic(abs.space.intrinsic_input(cinfo.epoch));
+                // A minimum within the room does not show (CSS 2 §10.3.7).
+                let (input, room) = (abs.space.intrinsic_input(cinfo.epoch), abs.room[0]);
                 let child = ctx.cold_child(ch);
-                let answer = cold.try_answer(
-                    cs.display.child_solver(),
-                    &question,
-                    &child,
-                    None,
-                    depth,
-                    budget,
-                )?;
-                let Ok(FrameAnswer::Intrinsic(sizes)) = answer else {
-                    return None;
-                };
+                let sizes = cold.try_widths(cs.display, input, room, &child, depth, budget)?;
                 abs.space.available[0] = Available::Definite(sizes.fit(abs.space.available[0]));
             }
             let prev_slot = prev.map(|pf| (pf, slot));

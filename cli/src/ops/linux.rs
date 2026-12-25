@@ -60,6 +60,13 @@ pub(super) fn collection(
     dev: bool,
     release: bool,
 ) -> Result<(api::App, exact_plan::Plan), String> {
+    let declaration = plan.declaration();
+    if declaration.authority == exact_plan::collection::SERVED {
+        return Err(format!(
+            "Linux cannot load the served collection `{}`. Use a device-local `origin` collection or target macOS.",
+            declaration.name
+        ));
+    }
     let root = map.compiled_app_root();
     if updates::setting(root, plan.plan())?.is_some() {
         return Err("Linux updates do not support collections.".into());

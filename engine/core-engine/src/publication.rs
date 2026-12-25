@@ -7,6 +7,32 @@ use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 mod structure;
 mod update;
 
+/// An authored placeholder belongs to its enclosing visit. An outlet's
+/// generated `empty=` box is a sibling of the visits and already selected.
+fn pane_matches(
+    reader: &exact_core::scene_delta::ReaderProjection,
+    slot: SlotId,
+    pane: &Entry,
+    entries: &exact_scene::Rows<Entry>,
+) -> bool {
+    let mut parent = reader.get(slot).and_then(|row| row.layout?.parent);
+    while let Some(row) = parent.and_then(|id| reader.get(id)) {
+        if helpers::has_back_action(&row) {
+            break;
+        }
+        if let Some(key) = row.properties.string(StringProperty::NavigationKey) {
+            return key
+                .with_str(|s| s.parse().ok())
+                .and_then(|id| entries.get(&id))
+                .is_some_and(|(owner, _)| {
+                    owner.route == pane.route && owner.stack() == pane.stack()
+                });
+        }
+        parent = row.layout.and_then(|l| l.parent);
+    }
+    true
+}
+
 #[cfg(any(
     exact_native,
     exact_host_appkit,
@@ -27,6 +53,8 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
     repeated: Option<Box<RepeatedSites>>,
     columns: Option<&'static exact_core_plan::ColumnLink>,
+    #[cfg(exact_inline_atoms)]
+    pub(super) atoms: alloc::rc::Rc<crate::carried::atoms::Reader>,
     #[cfg(exact_native)]
     pub(super) native: Option<&'static exact_core_plan::native_tables::NativeTables>,
     #[cfg(exact_native)]
@@ -184,6 +212,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
             repeated: (snap || reorder).then(Box::default),
             columns: links.columns,
+            #[cfg(exact_inline_atoms)]
+            atoms: crate::carried::atoms::Reader::new(links.columns),
             #[cfg(exact_native)]
             native: links.native,
             #[cfg(exact_native)]
@@ -396,7 +426,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             if let Some((outlet, key)) = host.outlet.zip(row_key) {
                 if key == exact_route::PLACEHOLDER_VISIT_BIT {
                     for (&visit, (entry, _)) in tables.sides.entries.iter_mut() {
-                        if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 && entry.node == 0 {
+                        if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0
+                            && entry.node == 0
+                            && pane_matches(&reader, host.row.id, entry, &entries.rows)
+                        {
                             (entry.node, entry.outlet) = (host.node, outlet);
                         }
                     }
@@ -796,8 +829,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 );
             }
         }
-        // An authored direction sets the inline start of text and progress.
-        let rtl = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
+        // An authored direction sets the inline start of text and progress, and the side of a thumb.
+        let directed = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
+            || cfg!(exact_android_toggles) && kind == Kind::Switch;
+        let rtl = directed
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
             });
@@ -1156,8 +1191,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(all(exact_native, exact_host_appkit))]
         if self.pointer {
-            crate::carried::pointer_target(&self.plan, site, node, sides);
+            let cursor = paint.as_ref().map(|p| p.cursor).unwrap_or_default();
+            crate::carried::pointer_target(&self.plan, site, node, cursor, sides);
         }
+        #[cfg(exact_inline_atoms)]
+        let labelled = fields.label.is_some();
         if let Some(label) = fields.label {
             insert(sides, exact_scene::Label::new(node), label);
         }
@@ -1230,19 +1268,37 @@ impl<const SELECT: u32> Sites<SELECT> {
             let record = crate::submit::text_record(self, site, record);
             if kind == Kind::Text {
                 let transform = computed_style.as_deref().map_or(0, |s| s.text_transform());
-                if transform != 0 {
+                // The atoms' reader transforms what it reads.
+                if transform != 0 && !(cfg!(exact_inline_atoms) && is_markdown) {
                     text =
                         exact_core::style_ir::apply_text_transform(&text, transform).into_owned();
                 }
                 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
                 if is_markdown {
+                    #[cfg(not(exact_inline_atoms))]
                     let pieces = exact_markdown::pieces(&text);
+                    #[cfg(exact_inline_atoms)]
+                    let (pieces, pills) =
+                        self.atoms
+                            .read(&self.plan, &row.properties, &text, transform);
+                    #[cfg(exact_inline_atoms)]
+                    if let Some(name) = pills.spoken.clone().filter(|_| !labelled) {
+                        insert(sides, exact_scene::Label::new(node), name);
+                    }
                     #[cfg(exact_native)]
                     if record.selectable != 0 && transform == 0 {
                         carried::publish_markdown_links(sides, node, &row.properties, &pieces);
                     }
                     #[cfg(exact_markdown_labels)]
-                    let displayed = carried::markdown::publish(pieces, core, row.id, node, sides)?;
+                    let displayed = carried::markdown::publish(
+                        pieces,
+                        core,
+                        row.id,
+                        node,
+                        sides,
+                        #[cfg(exact_inline_atoms)]
+                        pills,
+                    )?;
                     #[cfg(not(exact_markdown_labels))]
                     let displayed = pieces.into_iter().map(|piece| piece.text).collect();
                     text = displayed;

@@ -77,10 +77,15 @@ gradle.projectsEvaluated {
         dependsOn product
         doLast {
             def routes = [:]
+            def edges = [:]
             def visit
             visit = { node, route ->
                 node.dependencies.each { dep ->
-                    if (dep instanceof ResolvedDependencyResult && !dep.constraint && !routes.containsKey(dep.selected.id)) {
+                    if (!(dep instanceof ResolvedDependencyResult) || dep.constraint) return
+                    if (node.id instanceof ModuleComponentIdentifier && dep.selected.id instanceof ModuleComponentIdentifier) {
+                        edges.computeIfAbsent(node.id.moduleIdentifier.toString()) { [] }.add(dep.selected.id.moduleIdentifier.toString())
+                    }
+                    if (!routes.containsKey(dep.selected.id)) {
                         def request = dep.requested.displayName
                         def selected = dep.selected.id.displayName
                         def next = route + [request == selected ? request : "$request (selected $selected)"]
@@ -103,7 +108,7 @@ gradle.projectsEvaluated {
             }
             if (files.size() != 1) throw new GradleException("Expected one SDK library product, got $files")
             new File(p.projectDir.parentFile, 'graph.json').text = JsonOutput.toJson(
-                [product: files.first().path, dependencies: dependencies])
+                [product: files.first().path, dependencies: dependencies, edges: edges])
         }
     }
 }

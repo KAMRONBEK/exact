@@ -109,7 +109,7 @@
     current = entry;
     timer = setTimeout(() => {
       if (!valid(entry)) return dismiss();
-      /*chord{*/if (anchor.getAttribute('aria-controls')?.split(/\s+/).includes(tip.id)) {
+      /*chord{*/if (/*interest{*/anchor.hasAttribute('data-exact-interestfor') || /*}else{*//*}interest*/anchor.getAttribute('aria-controls')?.split(/\s+/).includes(tip.id)) {
         const label = shortcutLabel(anchor);
         if (label) tip.setAttribute('data-tooltip-shortcut',label);
       }/*}else{*//*}chord*/

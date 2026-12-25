@@ -390,6 +390,10 @@ impl Lowerer<'_> {
                 let m = self.mutations[self.mutation_names[target.as_str()]];
                 let source = self.b.str(source);
                 let count = args.len() + usize::from(activity);
+                if let Some(key) = stmt.send_key() {
+                    expr::compile(self, asm, key, scope, locals)?;
+                    asm.op(Opcode::SendKey, &[exact_plan::asm::Arg::Idx(m.0)]);
+                }
                 self.record_host_call(action, asm, *span);
                 asm.send(m, source, arguments(count, *span)?);
             }
@@ -776,7 +780,9 @@ fn uses_write_id(stmts: &[Stmt], site: Span, shapes: &Shapes) -> bool {
     };
     stmts.iter().any(|stmt| match stmt {
         Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => expr_uses(expr),
-        Stmt::Command { args, .. } | Stmt::Send { args, .. } => args.iter().any(expr_uses),
+        Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+            args.iter().chain(stmt.send_key()).any(expr_uses)
+        }
         Stmt::Call { args, body, .. } => {
             args.iter().any(expr_uses) || uses_write_id(body, site, shapes)
         }

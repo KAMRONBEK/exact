@@ -157,6 +157,7 @@ fn the_target_sets_the_command_key_in_button_and_link_plans() {
   view:
     column -exact-menu-keys="close-window=Shift+Mod+W":
       button "Run" aria-keyshortcuts="Mod+K"
+      text formatShortcut("Mod+Shift+O") title=formatShortcut("Mod+Shift+O")
       link "Help" href="https://example.com" aria-keyshortcuts="Shift+Mod+Plus /"
 "#,
     )
@@ -183,6 +184,19 @@ fn the_target_sets_the_command_key_in_button_and_link_plans() {
             values,
             [format!("{key}+K"), format!("Shift+{key}+Plus /")],
             "{host}"
+        );
+        let title = plan
+            .bindings
+            .iter()
+            .find(|b| b.is_prop(PropId::Title))
+            .unwrap();
+        assert_eq!(
+            literal_string(&plan, title.expr).unwrap(),
+            if key == "Meta" {
+                "⇧⌘O"
+            } else {
+                "Ctrl+Shift+O"
+            }
         );
         let menu = plan
             .bindings

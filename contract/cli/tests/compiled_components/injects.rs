@@ -748,3 +748,68 @@ fn slot_bindings_are_typed_and_only_reach_injects_in_the_fill() {
         assert_eq!(err.id, id, "{err}");
     }
 }
+
+#[test]
+fn a_misspelled_slot_action_has_the_same_hint_at_binding_and_handler() {
+    let source = GROUPS
+        .replace("pick = select", "pick = selct")
+        .replace("select(value: string)", "select")
+        .replace("current = value", "current = \"here\"")
+        .replace("action(string)", "action()")
+        .replace("press=pick(label)", "press=pick");
+    let errors = contract::compile_path_source_all("app.contract".as_ref(), &source, false)
+        .err()
+        .unwrap();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for error in &errors {
+        assert!(error.message.ends_with("did you mean `select`?"), "{error}");
+    }
+    assert_eq!(errors[1].related[0].span, errors[0].span);
+}
+
+#[test]
+fn supplied_action_calls_only_suggest_actions_at_the_binding_and_handler() {
+    let slot = GROUPS
+        .replace("action(string)", "action()")
+        .replace("press=pick(label)", "press=pick")
+        .replace("pick = select", r#"pick = selct("a")"#);
+    let provide = r#"component App:
+  state current = "none"
+  action select(value: string):
+    current = value
+  provide:
+    pick = selct("a")
+  view:
+    Item()
+component Item:
+  inject:
+    pick: action()
+  view:
+    button "Go" press=pick()
+"#;
+    for (source, count, hint) in [
+        (slot, 1, true),
+        (provide.to_owned(), 2, true),
+        (provide.replace("selct", "roun"), 2, false),
+    ] {
+        let errors = contract::compile_path_source_all("app.contract".as_ref(), &source, false)
+            .err()
+            .unwrap();
+        assert_eq!(errors.len(), count, "{errors:?}");
+        for error in errors {
+            assert_eq!(error.id, "type-unknown-function", "{error}");
+            let suggestion = error.message.split_once("; did you mean ").map(|(_, s)| s);
+            assert_eq!(suggestion, hint.then_some("`select`?"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn braced_slot_and_provide_bindings_share_the_indentation_repair() {
+    for section in ["slot", "provide"] {
+        let src = format!("component App:\n  {section} {{ x = 1 }}\n  view:\n    text \"ok\"\n");
+        let err = contract::compile(&src).unwrap_err();
+        assert_eq!(err.id, "syntax-legacy-brace-block", "{err}");
+        assert!(err.message.contains("indented block"), "{err}");
+    }
+}

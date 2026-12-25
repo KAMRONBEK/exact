@@ -138,9 +138,14 @@ enum ParsedHalf {
 }
 
 impl ParsedHalf {
-    fn parse(text: &str) -> Option<Self> {
+    fn parse(text: &str, as_written: bool) -> Option<Self> {
         match exact_color::parse(text)? {
             exact_color::Parsed::Wide(w) => Some(Self::Wide(w)),
+            // CSS writes missing RGB components in color(srgb ...). Gradient
+            // stops keep the original syntax to select their interpolation.
+            exact_color::Parsed::Legacy(_, w) if !as_written && w.missing.contains(&true) => {
+                Some(Self::Wide(w))
+            }
             exact_color::Parsed::Legacy(rgba, wide) => {
                 let unrounded = wide != bytes(rgba);
                 Some(Self::Legacy {
@@ -154,7 +159,7 @@ impl ParsedHalf {
     }
 
     fn is_modern(&self) -> bool {
-        matches!(self, Self::Wide(_))
+        matches!(self, Self::Wide(w) if !matches!(w.space, Space::Hsl | Space::Hwb))
     }
 
     fn is_unrounded(&self) -> bool {
@@ -192,7 +197,7 @@ impl ParsedHalf {
     }
 }
 
-/// A legacy colour, or a `light-dark()` of two, whose bytes are not all a
+/// A legacy colour, alone or in `light-dark()`, whose bytes are not all a
 /// gradient's interpolation reads (CSS Color 4 §12): an `rgb()`, `hsl()` or
 /// `hwb()` with a `none`, a fraction of a byte, or hsl or hwb components (a
 /// gray's written hue), interned as written. `None` for any other, which its
@@ -201,7 +206,7 @@ pub fn parse_written(text: &str) -> Option<ColorValue> {
     intern(text, true)
 }
 
-/// A modern colour, or a `light-dark()` with a modern half, interned.
+/// A colour whose space or missing components must survive style readback.
 pub fn parse_wide(text: &str) -> Option<ColorValue> {
     intern(text, false)
 }
@@ -212,12 +217,12 @@ fn intern(text: &str, legacy: bool) -> Option<ColorValue> {
     let (light, dark, canonical, modern) = if let Some(inner) = super::light_dark_args(text) {
         let comma = super::top_level_comma(inner)?;
         let (a, b) = (inner[..comma].trim(), inner[comma + 1..].trim());
-        let pa = ParsedHalf::parse(a)?;
-        let pb = ParsedHalf::parse(b)?;
+        let pa = ParsedHalf::parse(a, legacy)?;
+        let pb = ParsedHalf::parse(b, legacy)?;
         let wanted = if legacy {
-            !pa.is_modern() && !pb.is_modern() && (pa.is_unrounded() || pb.is_unrounded())
+            pa.is_unrounded() || pb.is_unrounded()
         } else {
-            pa.is_modern() || pb.is_modern()
+            matches!(pa, ParsedHalf::Wide(_)) || matches!(pb, ParsedHalf::Wide(_))
         };
         if !wanted {
             return None;
@@ -235,9 +240,9 @@ fn intern(text: &str, legacy: bool) -> Option<ColorValue> {
             [pa.is_modern(), pb.is_modern()],
         )
     } else {
-        let parsed = ParsedHalf::parse(text)?;
+        let parsed = ParsedHalf::parse(text, legacy)?;
         match parsed {
-            ParsedHalf::Wide(w) if !legacy => (w, None, w.css(), [true; 2]),
+            ParsedHalf::Wide(w) if !legacy => (w, None, w.css(), [parsed.is_modern(); 2]),
             ParsedHalf::Legacy {
                 wide: w,
                 unrounded: true,

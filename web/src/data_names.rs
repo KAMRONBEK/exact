@@ -22,6 +22,7 @@ const DATA_MARKERS: &[&str] = &[
     "route-navigate",
     "route-pane",
     "route-sheet",
+    "route-split-detail",
     "route-split-empty",
     "route-split-fold-hide",
     "route-split-host",

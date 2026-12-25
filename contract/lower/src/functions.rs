@@ -1,7 +1,7 @@
 //! Sharing a body changes its storage. Every use still pays the inline work budget.
 use super::{
     compile_value, err, Asm, BinOp, Expr, FnBudget, LowerError, Lowerer, Ref, Scope, Span, Ty,
-    UnOp, MAX_FN_STEPS,
+    UnOp, MAX_FN_DEPTH, MAX_FN_EXPANSIONS, MAX_FN_STEPS,
 };
 use contract_syntax::{Component, File, FnDecl};
 use contract_types::Shapes;
@@ -77,16 +77,92 @@ impl FnBudget {
         budget
     }
 
-    pub(super) fn charge(&mut self, steps: u32, span: Span) -> Result<(), LowerError> {
-        if steps > MAX_FN_STEPS - self.steps {
+    /// Count one more call of `name`, inside the `fn`s that are being expanded.
+    pub(super) fn enter(&mut self, name: &str, span: Span) -> Result<(), LowerError> {
+        if self.chain.is_empty() {
+            self.expansions = 0;
+            self.steps = 0;
+            self.spent.clear();
+        }
+        let depth = self.chain.len();
+        self.chain.push(name.to_owned());
+        if depth > MAX_FN_DEPTH {
+            let (chain, largest) = self.spenders();
+            self.chain.pop();
             return err(
-                "lower-fn-size",
-                format!("`fn` expansion exceeded {MAX_FN_STEPS} steps: move shared work into a `derive`"),
+                "lower-fn-depth",
+                format!("{chain} calls go more than {MAX_FN_DEPTH} deep. The most steps so far: {largest}. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`"),
                 span,
             );
         }
-        self.steps += steps;
+        if self.expansions >= MAX_FN_EXPANSIONS {
+            let error = self.too_large(&format!("{MAX_FN_EXPANSIONS} calls"), span);
+            self.chain.pop();
+            return error;
+        }
+        self.expansions += 1;
+        self.spent.entry(name.to_owned()).or_default().1 += 1;
         Ok(())
+    }
+
+    pub(super) fn charge(&mut self, steps: u32, span: Span) -> Result<(), LowerError> {
+        if steps > MAX_FN_STEPS - self.steps {
+            return self.too_large(&format!("{MAX_FN_STEPS} steps"), span);
+        }
+        self.steps += steps;
+        let innermost = self.chain.last().and_then(|name| self.spent.get_mut(name));
+        innermost.expect("a charge is inside a `fn`").0 += steps;
+        Ok(())
+    }
+
+    fn too_large(&self, limit: &str, span: Span) -> Result<(), LowerError> {
+        let (chain, largest) = self.spenders();
+        err(
+            "lower-fn-size",
+            format!("{chain} expands past {limit}. The most steps so far: {largest}. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`"),
+            span,
+        )
+    }
+
+    /// The calls that led here, and the three `fn`s with the most steps of their own.
+    fn spenders(&self) -> (String, String) {
+        let mut spent: Vec<_> = self.spent.iter().collect();
+        spent.sort_by_key(|(_, (steps, _))| std::cmp::Reverse(*steps));
+        let largest: Vec<_> = spent
+            .iter()
+            .take(3)
+            .map(|(name, (steps, calls))| {
+                let s = if *calls == 1 { "" } else { "s" };
+                format!("`{name}` {steps} in {calls} call{s}")
+            })
+            .collect();
+        (
+            format!("`{}`", self.chain.join("` → `")),
+            largest.join(", "),
+        )
+    }
+}
+
+/// Where a body reads a parameter that holds `ty`.
+pub(super) fn read_at(at: &Ref, ty: &Ty) -> (exact_plan::Opcode, u16, exact_plan::TypeKind) {
+    let (op, id) = match at {
+        Ref::Param(id) => (exact_plan::Opcode::LoadParam, *id),
+        Ref::Local(id) => (exact_plan::Opcode::LoadLocal, *id),
+        _ => unreachable!("an argument is a local or an action's parameter"),
+    };
+    (op, id as u16, kind(ty))
+}
+
+pub(super) fn kind(ty: &Ty) -> exact_plan::TypeKind {
+    use contract_syntax::IdCarrier;
+    use exact_plan::TypeKind;
+    match ty {
+        Ty::Number | Ty::Id(_, IdCarrier::Number) => TypeKind::Number,
+        Ty::String | Ty::Enum(_) | Ty::Id(_, IdCarrier::String) => TypeKind::String,
+        Ty::Bool => TypeKind::Bool,
+        Ty::Option(_) => TypeKind::Option,
+        Ty::List(_) | Ty::BoundedList(..) => TypeKind::List,
+        _ => TypeKind::Record,
     }
 }
 

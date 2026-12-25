@@ -299,6 +299,60 @@ test('observes the browser separately for each used fact', async () => {
   for (const item of ['posture', 'posture-only', 'horizontal', 'vertical', 'width']) await selected(item);
 }, 45_000);
 
+async function segmentPage(check, {seed = html => html, inject = ''} = {}) {
+  for (const mode of ['release', 'dev']) {
+    publication = {html: seed(readFileSync(join(out, `segments-${mode}.html`), 'utf8'))};
+    const {targetId, sessionId} = await browser.page();
+    const send = (method, params = {}) => browser.cdp.send(method, params, sessionId);
+    const evaluate = async expression => (await send('Runtime.evaluate',
+      {expression, returnByValue: true, awaitPromise: true})).result.value;
+    const load = async () => {
+      await send('Page.navigate', {url: server.url.href});
+      await fixtureReady({evaluate}, 'segments ' + mode, 'document.readyState === "complete"');
+    };
+    const shows = async expected => {
+      await frames(evaluate);
+      expect(await marks(evaluate, ['count', 'frames'])).toEqual(expected);
+      expect(await evaluate('getComputedStyle(document.querySelector(\'[data-testid="count"]\')).visibility')).toBe('visible');
+    };
+    try {
+      await send('Page.enable');
+      if (inject) await send('Page.addScriptToEvaluateOnNewDocument', {source: inject});
+      await metrics(send);
+      await load();
+      await check({send, evaluate, shows, load});
+    } finally {
+      await browser.cdp.send('Target.closeTarget', {targetId});
+    }
+  }
+}
+
+test('segments list the frames of a divided window and nothing else', () =>
+  segmentPage(async ({send, shows, load}) => {
+    await shows(['0', '']);
+    await metrics(send, 'vertical');
+    await shows(['2', '180 at 0, 200 at 190']);
+    // The count stays at two while the second frame grows.
+    await metrics(send, 'vertical', 500);
+    await shows(['2', '180 at 0, 310 at 190']);
+    await metrics(send, 'horizontal', 500);
+    await shows(['2', '500 at 0, 500 at 0']);
+    await load();
+    await shows(['2', '500 at 0, 500 at 0']);
+    await metrics(send);
+    await shows(['0', '']);
+  }), 30_000);
+
+test('malformed segment frames return Shape without advancing the observation', () =>
+  segmentPage(async ({evaluate}) => {
+    const results = await evaluate(`[null, ['bad'], Array(1), [[1]], [Array(3)], [[1,2,3,4]], [[1,NaN,2]], [[-1,0,2]], [[1,0,-2]],
+      [[1,-2,3]]].map(frames => {
+        try { return deliverFrames(frames); } catch (error) { return error.name; }
+      })`);
+    expect(results).toEqual([...Array(9).fill('Shape'), 'Accepted']);
+  }, {seed: html => activationSeed(html, 'platformFirst();',
+    'platformFirst();window.deliverFrames=frames=>complete(platformCapability,{kind:"Platform",sequence:999,values:[[0,[frames]]]});')}), 20_000);
+
 test('topology turns touch only changed texts at 8 and 64 rows', () => cost(), 60_000);
 
 test('posture sampling refuses a native read on every notification', async () => {
@@ -400,7 +454,7 @@ test('a rectangle-only browser observes the first fold and return from null', ()
 // Chromium's emulation accepts one hinge. Exercise larger counts through
 // the same MediaQueryList interface as the real one- and two-segment cases.
 const threeSegmentMedia = `
-  Object.defineProperty(window,'viewport',{value:undefined});
+  Object.defineProperty(window,'viewport',{value:undefined,configurable:true});
   const counts = {horizontal:1, vertical:1};
   const queries = [];
   globalThis.matchMedia = query => {
@@ -420,6 +474,22 @@ const threeSegmentMedia = `
     });
   };
 `;
+test('segment frames follow changes above two and rearm after a cached page returns', () =>
+  segmentPage(async ({evaluate, shows}) => {
+    await evaluate('setSegments(2,1)');
+    await shows(['2', '100 at 0, 100 at 100']);
+    await evaluate('setSegments(3,1)');
+    await shows(['3', '100 at 0, 100 at 100, 100 at 200']);
+    await evaluate("counts.horizontal=2; dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))");
+    await shows(['2', '100 at 0, 100 at 100']);
+    await evaluate('setSegments(1,1)');
+    await shows(['0', '']);
+  }, {inject: 'const nativeMedia=matchMedia.bind(window);' + threeSegmentMedia + `
+    Object.defineProperty(window,'viewport',{value:{get segments(){
+      return Array.from({length:counts.horizontal}, (_,i) => new DOMRect(i*100,0,100,200));
+    }}});
+  `}), 20_000);
+
 async function mediaCountAcceptance(options = {}) {
   await page('fold-eight', async ({evaluate: e}) => {
     for (const axes of [[2,1], [3,1], [1,2], [1,3], [1,1]]) {

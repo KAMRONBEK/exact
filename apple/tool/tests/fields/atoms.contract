@@ -1,0 +1,31 @@
+atom rank link="rank:" padding-inline="0" background-color="transparent" -exact-icon-size="0.9em" gap="0"
+atom who link="who:" color="light-dark(#112233, #ddeeff)" background-color="#ffffff" border="1px solid #777777"
+atom huge link="huge:" -exact-icon-size="1e40px"
+atom note link="note:" color="#008000" background-color="#ffffff" border-radius="0px" text-decoration-line="underline"
+component App:
+  state rank = "1"
+  derive name = (rank == "1" ? "Rank one" : "Rank twelve")
+  derive faces = [AtomFace(source="[1](rank:key)", label=rank, icon="symbol:checkmark", title="", color="", backgroundColor="", direction="", ariaLabel=name), AtomFace(source="[Sam](who:1)", label="Sam Lee", icon="assets/card.png", title="", color="", backgroundColor="", direction="", ariaLabel=""), AtomFace(source="[Ada](who:3)", label="Ada", icon="assets/card.png", title="", color="", backgroundColor="", direction="rtl", ariaLabel=""), AtomFace(source="[Lou](who:4)", label="Lou", icon="", title="", color="", backgroundColor="#00aa00", direction="", ariaLabel=""), AtomFace(source="[Big](huge:1)", label="Big", icon="assets/card.png", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+  action promote:
+    rank = "12"
+  view:
+    column gap=12 padding=20 padding-top=80 align-items="flex-start":
+      text "Food [1](rank:key)" markup="markdown" atoms="rank" atomFaces=faces testId="food"
+      text "By [Sam](who:1), today" markup="markdown" atoms="who" atomFaces=faces testId="by"
+      text "By [Sam](who:1), today" markup="markdown" atoms="who" atomFaces=faces testId="narrow" width=80
+      text "By [Kim](who:2)" markup="markdown" atoms="who" atomFaces=[] testId="kim"
+      text "By [Ada](who:3)" markup="markdown" atoms="who" atomFaces=faces testId="rtl"
+      text "كتبه [Sam](who:1)" markup="markdown" atoms="who" atomFaces=faces testId="arabic"
+      text testId="mixed":
+        text "كتبه "
+        text "[Sam](who:1)" markup="markdown" atoms="who" atomFaces=faces
+      text "[1 1 1 1 1 1 1 1 1 1 1 1](note:1)" markup="markdown" atoms="note" atomFaces=[] testId="long" width=80
+      text "Plain **bold**" markup="markdown" user-select="text" testId="rich"
+      text "By [Lou](who:4)" markup="markdown" atoms="who" atomFaces=faces testId="filled"
+      text "[Big](huge:1)" markup="markdown" atoms="huge" atomFaces=faces testId="huge" width=80
+      text "By [Sam](who:1), today" markup="markdown" atoms="who" atomFaces=faces testId="copied" user-select="text"
+      text "[1](rank:key)[1](rank:key)" markup="markdown" atoms="rank" atomFaces=faces testId="twice" color="#aa0000" user-select="text"
+      column user-select="text" testId="group":
+        text "Food [1](rank:key)" markup="markdown" atoms="rank" atomFaces=faces
+        text "Tea"
+      button "Promote" press=promote testId="promote"

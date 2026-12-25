@@ -7,12 +7,7 @@ fn build_app(source: &str) -> (tempfile::TempDir, std::path::PathBuf, exact_op::
     .unwrap();
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
     let out = dir.path().join("out");
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &out));
     (dir, out, built)
 }
 
@@ -99,9 +94,10 @@ fn seeded_tx_single_session_splitting_derive_pruning_tab_keys_and_guards() {
     let (_dir, out, built) = build_app(&src);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
 
-    // 1. Static /about route still ships 0 B JS!
+    // 1. The static /about route ships only the listener for Back after a reload.
     let about_html = std::fs::read_to_string(out.join("about/index.html")).unwrap();
-    assert!(!about_html.contains("<script"), "/about must ship 0 B JS");
+    let about_html = about_html.replace(crate::native_route::RELOAD, "");
+    assert!(!about_html.contains("<script"), "/about has a script");
 
     // 2. Cold / ships single-session split: ZERO ORDER_ONLY_MARKER, ZERO 24-item catalog,
     // ZERO inline tab-keys, retains unread validation derive `1 / zero` (D_valid_all),
@@ -436,12 +432,7 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
         )
         .unwrap();
     std::fs::write(dir.path().join("app.contract"), &src).unwrap();
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     assert!(
         built.result.get("regions").is_some(),
@@ -494,12 +485,7 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
     )
     .unwrap();
     let marker = dir.path().join("marker");
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: marker.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &marker));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let marked = std::fs::read_to_string(marker.join("index.html")).unwrap();
     let paths = |html: &str| -> serde_json::Value {
@@ -511,12 +497,7 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
     // Seeded refusal 1: snapshot (`web.url_states`) plans remain excluded from `tx_split`.
     let compiled = contract::compile(&src).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
-    let opts = crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("out2"),
-        development: false,
-        fragment: None,
-    };
+    let opts = crate::tests::options(dir.path(), &dir.path().join("out2"));
     let census = crate::census::Census::default();
     assert!(
         !super::check_eligible(&plan, &opts, &census, true, false, false),

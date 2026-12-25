@@ -24,10 +24,14 @@ pub(super) enum Field {
     Posture,
     Horizontal,
     Vertical,
+    Segments,
 }
 
+/// The order of a segment's numbers in a sample.
+pub(super) const FRAME: [&str; 4] = ["x", "y", "width", "height"];
+
 impl Field {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::PixelRatio,
         Self::ColorScheme,
         Self::Contrast,
@@ -42,6 +46,7 @@ impl Field {
         Self::Posture,
         Self::Horizontal,
         Self::Vertical,
+        Self::Segments,
     ];
 
     pub(super) fn named(name: &str) -> Option<Self> {
@@ -68,6 +73,7 @@ impl Field {
                 "verticalViewportSegments",
                 "platformVerticalViewportSegments",
             ),
+            Self::Segments => ("segments", "platformSegmentFrames"),
             Self::SafeArea(name, _) => (name, "platformSafeArea"),
         }
     }
@@ -81,6 +87,7 @@ impl Field {
                 "({watcher}.find(([,q])=>q.matches)?.[0]??'{}')",
                 Contrast::default().keyword()
             ),
+            Self::Segments => format!("{watcher}()"),
             Self::SafeArea(_, edge) => format!("{watcher}.{edge}()"),
             _ => format!("{watcher}.read()"),
         }
@@ -107,7 +114,7 @@ impl Field {
         }
     }
 
-    pub(super) fn valid(self, input: &str) -> String {
+    pub(super) fn valid(self, input: &str, order: impl ExactSizeIterator<Item = usize>) -> String {
         match self {
             Self::PixelRatio => format!("(Number.isFinite({input})&&{input}>0)"),
             Self::ColorScheme => format!("({input}==='light'||{input}==='dark')"),
@@ -129,6 +136,17 @@ impl Field {
             Self::Posture => format!("({input}==='continuous'||{input}==='folded')"),
             Self::Horizontal | Self::Vertical => {
                 format!("Number.isInteger({input})&&{input}>=1&&{input}<=4294967295")
+            }
+            Self::Segments => {
+                let len = order.len();
+                let mut fields = String::new();
+                for (i, at) in order.enumerate() {
+                    fields.push_str(&format!("&&Number.isFinite(s[{i}])"));
+                    if matches!(FRAME[at], "width" | "height") {
+                        fields.push_str(&format!("&&s[{i}]>=0"));
+                    }
+                }
+                format!("Array.isArray({input})&&!{input}.includes(undefined)&&{input}.every(s=>Array.isArray(s)&&s.length==={len}{fields})")
             }
         }
     }
@@ -154,11 +172,15 @@ impl<'a> Watches<'a> {
         self.fields.is_empty()
     }
 
-    // All edges share a single observer and lifetime.
+    // Frame and count reads share each axis. All safe area edges share one observer.
     fn subscriptions(&self) -> impl Iterator<Item = Field> + '_ {
         let mut seen = std::collections::BTreeSet::new();
         self.fields
             .iter()
+            .flat_map(|field| match field {
+                Field::Segments => &[Field::Horizontal, Field::Vertical][..],
+                _ => std::slice::from_ref(field),
+            })
             .copied()
             .filter(move |field| seen.insert(field.names().1))
     }
@@ -178,8 +200,12 @@ impl<'a> Watches<'a> {
             include_str!("viewport-posture.js"),
         );
         script.push_if(
-            self.fields.iter().any(|f| f.axis().is_some()),
+            self.reads.reads("segments") || self.fields.iter().any(|f| f.axis().is_some()),
             include_str!("viewport-segments.js"),
+        );
+        script.push_if(
+            self.reads.reads("segments"),
+            include_str!("viewport-segment-frames.js"),
         );
         for field in self.subscriptions() {
             let watcher = field.names().1;
@@ -324,7 +350,7 @@ pub(crate) fn paint_guard(document: bool, reads: &Reads, autofocus: bool) -> Che
             differences.push(format!("{input}!=={size}"));
         }
     }
-    let resize = !inputs.is_empty();
+    let resize = !inputs.is_empty() || reads.reads("segments");
     if !resize && topology.is_empty() && pointer.is_none() {
         return Ok(String::new());
     }
@@ -339,9 +365,11 @@ pub(crate) fn paint_guard(document: bool, reads: &Reads, autofocus: bool) -> Che
         use std::fmt::Write;
         let input = format!("v[{}]", inputs.len());
         inputs.push(field.read());
-        write!(valid, "&&{}", field.valid(&input)).unwrap();
+        write!(valid, "&&{}", field.valid(&input, 0..FRAME.len())).unwrap();
         if matches!(field, Field::SafeArea(..)) {
             differences.push(format!("{input}!==0"));
+        } else if matches!(field, Field::Segments) {
+            differences.push(format!("{input}.length>0"));
         } else if let Some(comparisons) = reads.comparisons_for(field.names().0) {
             for comparison in comparisons {
                 differences.push(format!(

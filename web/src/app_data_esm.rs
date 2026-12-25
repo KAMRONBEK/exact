@@ -954,19 +954,31 @@ pub(crate) fn source_arguments(
         .join(","))
 }
 
-pub(crate) fn arguments(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
-    let args = row
-        .args
+pub(crate) fn request_arguments(
+    plan: &Plan,
+    row: &ResourcesRow,
+    indexed: bool,
+) -> Result<Vec<String>, String> {
+    row.args
         .iter()
-        .map(|id| {
-            let raw = crate::expr::request_expr(plan, plan.arg(id).expr)?;
-            if plan.resource_pages.is_empty() {
-                Ok(raw)
+        .enumerate()
+        .map(|(i, id)| {
+            let value = if indexed {
+                format!("args[{i}]")
             } else {
-                Ok(format!("pageArgument({raw})"))
-            }
+                crate::expr::request_expr(plan, plan.arg(id).expr)?
+            };
+            Ok(if plan.resource_pages.is_empty() {
+                value
+            } else {
+                format!("pageArgument({value})")
+            })
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect()
+}
+
+pub(crate) fn arguments(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
+    let args = request_arguments(plan, row, false)?;
     source_arguments(plan, plan.str(row.source), &args)
 }
 
@@ -1118,6 +1130,12 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let current = pick(account, "seq.gen===accountGen&&");
     // A confirmation can still fail to commit. Defer even a loaded export until release.
     let confirmed = pick(account, "!accountSeenNow&&");
+    // The guards of this turn have been asked already. An answer after the commit starts a turn that
+    // asks them again.
+    let guarded = pick(
+        !crate::resource::sources::guard_sources(plan).is_empty(),
+        "!row.fenced&&",
+    );
     // A local call can change native state. Release these jobs only after the
     // app turn commits, including when the browser has already loaded the ESM.
     let (ready, loader, retire, owner) = if local {
@@ -1190,7 +1208,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
              if(row.enabled&&!forced.has(i)&&row.lastKey===key)continue;\
              esmChanged=true;row.enabled=true;row.lastKey=key;\
              const seq=row.seq={id},fnName=row.appEsm;\
-             if({confirmed}{ready}){{\
+             if({confirmed}{guarded}{ready}){{\
                try{{\
                  const fn=$appMod[fnName];\
                  if(typeof fn!=='function')throw Error('missing export '+fnName);\

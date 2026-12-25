@@ -149,3 +149,15 @@ fn each_finger_and_each_drag_is_measured_on_its_own() {
     assert!(!host.step(1, 1, Move, [0., 9.], 0.002));
     assert!(host.step(1, 1, Up, [0., 9.], 0.002));
 }
+
+#[test]
+fn a_gesture_removed_during_its_drag_leaves_nothing_behind() {
+    let mut host = Host::new(&[DRAGS[0], DRAGS[0]]);
+    assert!(!host.step(1, 1, Down, [0., 0.], 0.));
+    assert!(!host.step(1, 1, Move, [0., 6.], 0.1));
+    assert!(!format!("{:?}", host.press).contains("caught: []"));
+    host.runtime.detach_node(1, &mut host.engine);
+    assert!(!host.step(1, 1, Cancel, [0., 6.], 0.2));
+    assert!(!host.step(2, 2, Down, [0., 0.], 0.3));
+    assert!(format!("{:?}", host.press).contains("caught: []"));
+}

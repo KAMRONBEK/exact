@@ -1657,10 +1657,11 @@ edit may still have been saved."""
 handler = "exact_session::cli::close"
 hosts = ["web", "ios"]
 engine = true
+target = { name = "device", required = false, help = "One device, such as ios#2." }
 side_effects = ["writes-files", "device"]
 progress = "none"
 cancellation = "instant"
-refusals = ["session.no-app", "session.not-running", "session.refused"]
+refusals = ["session.conflicting-arguments", "session.no-app", "session.not-running", "session.refused"]
 refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stood at, the hosts that closed when another did not, and the edits it did not save.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" }, "closed": { "type": "array", "items": { "type": "string" } }, "session": { "enum": ["closed", "running"] }, "unsaved": { "type": "integer", "minimum": 0 } } }'
 output = '''
 {
@@ -2092,7 +2093,7 @@ without_host = "runs hostless"
 side_effects = ["writes-files", "spawns"]
 progress = "none"
 cancellation = "instant"
-refusals = ["session.no-app", "session.refused", "verify.false", "verify.incomplete"]
+refusals = ["check.finding", "session.no-app", "session.refused", "verify.false", "verify.incomplete"]
 output = """
 {"type":"object","required":["tests"],"additionalProperties":false,"properties":{
   "tests":{"type":"array","items":{"type":"object","additionalProperties":false,
@@ -2129,7 +2130,7 @@ args = [
 side_effects = ["writes-files", "spawns"]
 progress = "events"
 cancellation = "instant"
-refusals = ["session.no-app", "session.not-running", "session.refused", "verify.false", "verify.incomplete"]
+refusals = ["check.finding", "session.no-app", "session.not-running", "session.refused", "verify.false", "verify.incomplete"]
 refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stands at.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" } } }'
 output_defs = "verification"
 output = '''
@@ -2382,7 +2383,7 @@ flags = [
 side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
-refusals = ["fmt.unformatted"]
+refusals = ["fmt.unformatted", "fix.io-failed"]
 output = '''
 {
   "type": "object",
@@ -2615,6 +2616,17 @@ output = '''
     "debian_package": { "type": ["string", "null"] },
     "product_path": { "type": ["string", "null"] },
     "build_record_path": { "type": ["string", "null"] },
+    "route_loading": { "type": "object" },
+    "largest_page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "raw", "compressed"],
+      "properties": {
+        "file": { "type": "string" },
+        "raw": { "type": "integer" },
+        "compressed": { "type": "integer" }
+      }
+    },
     "steps": { "type": "array" }
   }
 }
@@ -2841,8 +2853,9 @@ description = """
 `exact module new barcode` adds local/barcode to app.json and writes
 its schema and providers in modules/barcode.
 `exact module install NAME` adds Apple camera, contacts, reminders, scanner,
-speech or storage, web camera or maps, Android storage, audio or midi on
-standalone iOS, Android and web, or speech-synthesis on all four.
+speech or storage, web camera or maps, Android storage, Windows
+global-shortcuts, audio or midi on standalone iOS, Android and web, or
+speech-synthesis on those and macOS.
 `exact module inspect ios` lists members and grants.
 --receipt FILE exports a push candidate."""
 handler = "crate::ops::module::run"

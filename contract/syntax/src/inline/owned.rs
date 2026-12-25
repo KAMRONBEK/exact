@@ -256,14 +256,88 @@ fn parts_fill(
     })
 }
 
+/// The most copies an expansion makes of the content written at one place: six nested
+/// wrappers that each draw their `children` at four places.
+const MAX_COPIES: usize = 4_096;
+
+/// The copies of each fill, by its first node. Copied components write the same fill again,
+/// so all instances add to one count. The first draw in each instance is no copy: a component
+/// may have any number of uses.
+#[derive(Default)]
+pub(super) struct Copies {
+    drawn: std::collections::HashSet<(u32, crate::Span)>,
+    copies: HashMap<crate::Span, usize>,
+    over: bool,
+}
+
+/// The components whose calls hold the node at `span`, from the outside in.
+fn calls_around<'a>(nodes: &'a [Node], span: crate::Span, calls: &mut Vec<&'a str>) -> bool {
+    nodes.iter().any(|node| {
+        if node.span() == span {
+            return true;
+        }
+        let depth = calls.len();
+        if let Node::Use { name, .. } = node {
+            calls.push(name);
+        }
+        let found = node
+            .child_lists()
+            .any(|list| calls_around(list, span, calls));
+        if !found {
+            calls.truncate(depth);
+        }
+        found
+    })
+}
+
 impl Ctx<'_> {
+    /// Count a copy of a fill. Past [`MAX_COPIES`], refuse it and stop the expansion.
+    pub(super) fn overdrawn(&mut self, instance: u32, fill: &[Node]) -> bool {
+        let Some(span) = fill.first().map(Node::span) else {
+            return false;
+        };
+        if self.copies.drawn.insert((instance, span)) {
+            return false;
+        }
+        let copies = self.copies.copies.entry(span).or_default();
+        *copies += 1;
+        if *copies < MAX_COPIES {
+            return false;
+        }
+        self.copies.over = true;
+        let mut calls = Vec::new();
+        let file = self.file;
+        (file.components.iter()).any(|c| calls_around(&c.view, span, &mut calls));
+        let repeats = |name: &str| {
+            let c = file.components.iter().find(|c| c.name == name);
+            let view = c.map_or(&[][..], |c| &c.view);
+            let drawn = |n: &&Node| matches!(n, Node::Children { .. } | Node::Slot { .. });
+            Node::walk(view).filter(drawn).nth(1).is_some()
+        };
+        let mut names: Vec<String> = Vec::new();
+        // Name each call that repeats the content itself, or all when they only pass it on.
+        let any = calls.iter().any(|name| repeats(name));
+        for name in calls.into_iter().filter(|name| !any || repeats(name)) {
+            let name = format!("`{name}`");
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        self.refuse(
+            "syntax-inline-copies",
+            format!("The page holds more than {MAX_COPIES} copies of this, because the calls around it draw `children` at several places: {}. Draw `children` at one place in each and put the conditions on what surrounds it", names.join(", ")),
+            span,
+        );
+        true
+    }
+
     /// How many requests, mutations and tasks are lifted so far.
     pub(super) fn lifted_work(&self) -> usize {
-        self.owned.len() + self.extra_mutations.len() + self.extra_tasks.len()
+        self.owned.len() + self.visits.len() + self.extra_mutations.len() + self.extra_tasks.len()
     }
 
     pub(super) fn too_many_sites(&self) -> bool {
-        !self.unshared.is_empty() && self.sites > MAX_SITES
+        self.copies.over || !self.unshared.is_empty() && self.sites > MAX_SITES
     }
 
     pub(super) fn parts_fill(&self, name: &str) -> bool {
@@ -390,7 +464,7 @@ pub(super) fn lift(
         ctx.refuse(
             "syntax-child-request-place",
             format!(
-                "`{name}` is mounted per route visit and owns mutation `{}`; a screen is unmounted when its route leaves the stack, while a send may be out: declare the mutation in the root and pass `{name}` the action that sends it",
+                "`{name}` is mounted per route visit and owns mutation `{}`; a screen is unmounted when its route leaves the stack, while a send may be out: declare the mutation and an action that sends it in the root, `provide` the action and `inject` it in `{name}`",
                 m.name
             ),
             span,
@@ -528,7 +602,12 @@ pub(super) fn lift(
         let mut continuation = |(a, at): &(String, crate::Span), failed: bool| {
             let kind = if failed { "failedWrapper" } else { "then" };
             let wrapper = || lifted(&format!("@{kind}:{}", m.name), n);
-            (callback(a, *at, subst, wrapper, failed, &mut wrappers), *at)
+            let params = c
+                .actions
+                .iter()
+                .find(|action| failed && action.name == *a)
+                .map_or(&[][..], |action| action.params.as_slice());
+            (callback(a, *at, subst, wrapper, params, &mut wrappers), *at)
         };
         ctx.extra_mutations.push(MutationDecl {
             name: owned[&m.name].clone(),
@@ -584,7 +663,7 @@ fn callback(
     at: crate::Span,
     subst: &BTreeMap<String, Expr>,
     wrapper: impl FnOnce() -> String,
-    failed: bool,
+    params: &[Param],
     wrappers: &mut Vec<Action>,
 ) -> String {
     let Some(Expr::Call(f, held, _)) = subst.get(action) else {
@@ -595,15 +674,12 @@ fn callback(
     }
     let name = wrapper();
     let mut args = held.clone();
-    let mut params = Vec::new();
-    if failed {
-        params.push(Param {
-            name: "@error".into(),
-            ty: Some(crate::TypeExpr::Named("Failure".into(), at)),
-            span: at,
-        });
-        args.push(Expr::Ident("@error".into(), at));
+    let mut params = params.to_vec();
+    for (p, name) in params.iter_mut().zip(["@error", "@key"]) {
+        p.name = name.into();
+        args.push(Expr::Ident(p.name.clone(), at));
     }
+    let authored = params.len();
     wrappers.push(Action {
         name: name.clone(),
         params,
@@ -612,7 +688,7 @@ fn callback(
             action: format!("{}{f}", calls::MARK),
             args,
             body: Vec::new(),
-            authored: usize::from(failed),
+            authored,
             curried: 0,
             binding: None,
             span: at,
@@ -681,7 +757,7 @@ pub(super) fn lift_tasks(
             continue;
         }
         let wrapper = || lifted(&format!("@task:{}", t.name), n);
-        let action = callback(action, *at, child.map(), wrapper, false, &mut wrappers);
+        let action = callback(action, *at, child.map(), wrapper, &[], &mut wrappers);
         ctx.extra_tasks.push(crate::ast::Task {
             name: lifted(&t.name, n),
             kind: t.kind,

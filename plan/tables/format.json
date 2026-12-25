@@ -1256,7 +1256,7 @@
     },
     {
       "name": "mutation_failures", "format_extension": true, "failure_extension": true,
-      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure for each on failed(e) arm.",
+      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure and optionally the local send key.",
       "fields": [
         {"name": "mutation", "codec": "idx:mutations"},
         {"name": "action", "codec": "idx:actions"}
@@ -1380,6 +1380,14 @@
       "styles": ["month", "month-short", "weekday-short"],
       "fields": [
         {"name": "mask", "codec": "u8"}
+      ]
+    },
+    {
+      "name": "send_keys", "format_extension": true, "send_key_extension": true,
+      "_comment": "LLP 1172.013 E11. One scalar key type per keyed parallel mutation, in mutation order.",
+      "fields": [
+        {"name": "mutation", "codec": "idx:mutations"},
+        {"name": "ty", "codec": "idx:types"}
       ]
     }
   ],
@@ -1819,7 +1827,9 @@
     { "name": "FailureMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "CallActionProp", "operands": ["idx:actions", "u16"], "format_extension": "component_use_actions", "_comment": "Call the action prop placeholder with the given argument count in the current turn (LLP 1243.002 D1)." },
     { "name": "CallFn", "operands": ["idx:functions"], "format_extension": "functions" },
-    { "name": "CountScalars", "operands": [], "format_extension": "scalar_counts" }
+    { "name": "CountScalars", "operands": [], "format_extension": "scalar_counts" },
+    { "name": "SendKey", "operands": ["idx:mutations"], "format_extension": "send_keys", "_comment": "Consume one key immediately before the matching Send. Send counts only source arguments." },
+    { "name": "PendingKey", "operands": ["idx:mutations"], "format_extension": "send_keys", "_comment": "Replace the key on the stack with its pending flag." }
   ],
   "_stdlib": "The enumerated roster (LLP 1004 D2/D4): every callable an expression may name, with its parameter types and return type (`any` = one of number, string, bool, list). The compiler checks calls against this table; the runner's VM implements each entry once; entries are added by fixture, never by speculation. LLP 1038 D3: Router and Entry name reserved record shapes; list<Router>, list<Entry>, and list<string> are typed lists.",
   "stdlib": [
@@ -2284,6 +2294,19 @@
       "params": ["number", "number"],
       "returns": "number",
       "_comment": "Raise x to y. As in libm 0.2.16, pow(1, y) and pow(x, 0) always give one."
+    },
+    {
+      "name": "formatShortcut",
+      "params": ["string"],
+      "platform": true,
+      "returns": "string",
+      "_comment": "One ARIA chord in the reader’s keyboard notation. The compiler supplies the platform after the chord. An unknown platform, an invalid chord or a list gives the empty string."
+    },
+    {
+      "name": "firstGraphemes",
+      "params": ["string", "number"],
+      "returns": "string",
+      "_comment": "@ref LLP 1088 D2: the first n extended grapheme clusters of the text in its own spelling, the whole text when it has fewer. n truncates toward zero, and NaN or a negative n is 0. Exact's own function: JavaScript segments text with `Intl.Segmenter`, and `slice` counts UTF-16 code units. Linked by use: it reads the grapheme properties."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

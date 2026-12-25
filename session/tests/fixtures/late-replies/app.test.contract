@@ -1,0 +1,142 @@
+answer fetch "https://notes.example/notes/2" method GET with 200 {"title": "Ideas"}
+answer fetch "https://notes.example/notes/2" method PATCH with 200 {"title": "Ideas, sorted"}
+answer fetch "https://notes.example/notes/tag" with 200 {"title": "Work"}
+
+test "a late read keeps the saved title":
+  before data
+  defer fetch "https://notes.example/notes/2" method GET
+  tap "save"
+  clock data
+  expect text "title" == "Ideas, sorted"
+  expect text "overwritten" == "Ideas, sorted"
+  expect text "tag" == "Work"
+  clock +60000
+  expect text "overwritten" == "Ideas, sorted"
+  expect fetch "https://notes.example/notes/2" method GET times == 1
+  release fetch "https://notes.example/notes/2" method GET
+  expect text "title" == "Ideas, sorted"
+  expect text "overwritten" == "Ideas"
+  expect no failures
+
+test "fails at 28: a late read overwrites the saved title":
+  before data
+  defer fetch "https://notes.example/notes/2" method GET
+  tap "save"
+  clock data
+  expect text "overwritten" == "Ideas, sorted"
+  release fetch "https://notes.example/notes/2" method GET
+  expect text "overwritten" == "Ideas, sorted"
+
+test "a count releases the oldest reply and holds the rest":
+  before data
+  defer fetch "https://notes.example/" method GET
+  clock data
+  release fetch "https://notes.example/" method GET times 1
+  expect text "title" == "Ideas"
+  expect text "tag" == "Loading"
+  clock data
+  expect text "tag" == "Loading"
+  release fetch "https://notes.example/" method GET
+  expect text "tag" == "Work"
+
+test "a prefix without a method holds the save too":
+  before data
+  defer fetch "https://notes.example/notes/2"
+  tap "save"
+  clock data
+  expect text "status" == "saving"
+  expect text "title" == "Loading"
+  release fetch "https://notes.example/notes/2"
+  expect text "status" == "idle"
+  expect text "title" == "Ideas, sorted"
+
+test "the longest prefix, then the method, holds the reply":
+  before data
+  defer fetch "https://notes.example/"
+  defer fetch "https://notes.example/notes/2"
+  defer fetch "https://notes.example/notes/2" method PATCH
+  tap "save"
+  clock data
+  release fetch "https://notes.example/"
+  expect text "tag" == "Work"
+  expect text "title" == "Loading"
+  release fetch "https://notes.example/notes/2"
+  expect text "title" == "Ideas"
+  expect text "status" == "saving"
+  release fetch "https://notes.example/notes/2" method PATCH
+  expect text "title" == "Ideas, sorted"
+
+test "a request keeps the reply it matched, and a replaced save has none":
+  defer fetch "https://notes.example/" method PATCH
+  tap "save"
+  answer fetch "https://notes.example/notes/2" method PATCH with 200 {"title": "Second"}
+  tap "save"
+  answer fetch "https://notes.example/notes/2" method PATCH with 200 {"title": "Third"}
+  release fetch "https://notes.example/" method PATCH times 1
+  expect text "title" == "Second"
+
+test "a held failure arrives when released":
+  pass fetch "https://notes.example/notes/2"
+  fail fetch "https://notes.example/notes/2" as timeout times 1
+  defer fetch "https://notes.example/notes/2"
+  tap "save"
+  expect text "code" == ""
+  release fetch "https://notes.example/notes/2"
+  expect text "code" == "timeout"
+  expect no failures
+
+test "a save deferred both ways waits for both releases":
+  defer send saved
+  defer fetch "https://notes.example/" method PATCH
+  tap "save"
+  release fetch "https://notes.example/" method PATCH
+  expect text "status" == "saving"
+  release send saved
+  expect text "title" == "Ideas, sorted"
+
+test "a reload drops the deferral and its reply":
+  before data
+  defer fetch "https://notes.example/notes/2" method GET
+  clock data
+  expect text "title" == "Loading"
+  reload
+  clock data
+  expect text "title" == "Ideas"
+
+test "fails at 107: no deferral to release":
+  release fetch "https://notes.example/notes/2"
+
+test "fails at 112: the release names another selector":
+  defer fetch "https://notes.example/" method PATCH
+  tap "save"
+  release fetch "https://notes.example/"
+
+test "fails at 115: a deferral held nothing":
+  defer fetch "https://notes.example/notes/2" method GET
+  tap "save"
+  release fetch "https://notes.example/notes/2" method GET
+
+test "fails at 123: fewer replies are held than released":
+  before data
+  defer fetch "https://notes.example/notes/2"
+  clock data
+  release fetch "https://notes.example/notes/2" times 2
+
+test "fails at 128: a second deferral of one selector":
+  defer fetch "https://notes.example/" method PATCH
+  tap "save"
+  defer fetch "https://notes.example/" method PATCH
+
+test "fails at 131: a later deferral holds two replies, an earlier one none":
+  defer fetch "https://notes.example/" method PATCH
+  release fetch "https://notes.example/" method PATCH
+  defer fetch "https://notes.example/" method PATCH
+  tap "save"
+  tap "save"
+
+test "fails at 138: a deferral held nothing before a reload":
+  defer fetch "https://notes.example/" method PATCH
+  reload
+  defer fetch "https://notes.example/" method PATCH
+  tap "save"
+  tap "save"

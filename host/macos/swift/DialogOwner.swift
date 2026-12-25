@@ -8,7 +8,9 @@ import AppKit
   pane.dialog = true
   host.routeOwners.mount(pane, for: id)
   let observation = pane.observe(\.safeAreaInsets) { view, _ in view.needsLayout = true }
-  let presenter = opening.surface?.window.map { pane.observeHeight(of: $0) }
+  let presenter = opening.surface?.window?.observe(\.contentLayoutRect) { [weak pane] _, _ in
+    pane?.onLayout?()
+  }
   var queued = false
   pane.onLayout = { [weak host, weak pane, weak opening] in
     guard !queued else { return }
@@ -24,10 +26,10 @@ import AppKit
       if let opening, let window = pane.window,
         let snapshot = host.snapshot, opening.matches(snapshot), let node = snapshot.node(id.node)
       {
-        pane.room = nil
-        if case .automatic = opening.height { pane.room = host.bounds.height }
+        pane.room = host.bounds.size
+        if case .automatic = opening.height {} else { pane.room.height = 0 }
         (host.dialogHostStorage as? MacDialogHost)?.resizeSheet(
-          window, opening, content: CGFloat(node.height))
+          window, opening, content: node.frame.size)
       }
       // AppKit can stretch the root when resizing without a corresponding scene delta.
       if host.reportRoute(id, content: pane), let scene = host.snapshot,

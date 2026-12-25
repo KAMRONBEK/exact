@@ -119,6 +119,8 @@ impl LayoutRow {
                 .as_deref()
                 .map(|[v]| try_box(*v))
                 .transpose()?,
+            #[cfg(exact_inline_atoms)]
+            atoms: self.atoms.clone(),
             ..*self
         })
     }

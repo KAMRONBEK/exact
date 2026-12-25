@@ -6,6 +6,7 @@ use crate::*;
 use alloc::rc::Rc;
 
 mod memo;
+pub use memo::measure_leaf_over;
 mod metrics;
 use memo::*;
 pub use metrics::*;
@@ -384,20 +385,9 @@ pub fn measure_leaf_natural(
             memo_baseline(m.nat_baseline),
         )));
     }
-    if let Some([w, h, b]) = src.unwrapped_text()? {
-        if w < ZERO || b < ZERO || b > h {
-            return Err(LeafFailure::InvalidReply);
-        }
-        let memo = leaf_memos.current(node, epoch, env);
-        (
-            memo.max_w,
-            memo.nat_h,
-            memo.nat_baseline,
-            memo.nat_block_cap,
-        ) = (w.raw(), h.raw(), b.raw(), NO_LEAF_UNIT);
-        if let Some(floor) = invariant_from(src, tree, node, w).filter(|&f| f < w) {
-            memo.invariant_from = floor.raw();
-        }
+    if let Some(text) = unwrapped(src)? {
+        record_unwrapped(tree, node, src, epoch, env, text, leaf_memos);
+        let [w, h, b] = text;
         return Ok(Some((None, w, h, Some(b))));
     }
     let measured = measure_leaf_cached(tree, node, src, env, [None, None], leaf_memos);

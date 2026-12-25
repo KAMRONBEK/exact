@@ -123,6 +123,18 @@ fn a_plain_label_focuses_its_field() -> Result<()> {
 }
 
 #[test]
+#[ignore = "reads list rows whose source label is drawn above the title through XCTest"]
+fn a_row_reads_its_title_before_the_label_drawn_above_it() -> Result<()> {
+    observe_controls(
+        "title-first",
+        "apple/tool/tests/accessibility/title-first.contract",
+        false,
+        include_str!("accessibility/TitleFirst.swift"),
+        "TitleFirst",
+    )
+}
+
+#[test]
 #[ignore = "scrolls from the title of a grouped control through XCTest"]
 fn scrolling_a_label_cancels_its_press() -> Result<()> {
     observe_controls(

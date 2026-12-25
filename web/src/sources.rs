@@ -914,7 +914,12 @@ fn state<'a>(plan: &'a Plan, index: u32) -> Checked<&'a exact_plan::SlotsRow> {
                     || i.args[0] < index as u64
                     || plan.router.is_some_and(|r| r.0 as u64 == i.args[0])
             }
-            LoadResource => slot.owner.is_some() || slot.late,
+            LoadResource => {
+                slot.owner.is_some()
+                    || slot.late
+                    || plan.str(plan.resources[i.args[0] as usize].name)
+                        == exact_plan::page::KEYBOARD
+            }
             LoadItem | LoadBound | LoadIndex => slot.owner.is_some(),
             // A validated arithmetic body can read only the arguments checked here.
             CallFn => true,
@@ -957,7 +962,7 @@ pub(crate) fn initial(plan: &Plan, id: u32, census: &mut crate::census::Census) 
         Ok(slot) => crate::list_maximum::admit(
             plan,
             slot.ty,
-            census.expression(plan, slot.init, &crate::expr::Scope::default(), &site),
+            census.expression(plan, slot.init, &crate::expr::Scope::initializer(), &site),
             plan.str(slot.name),
         ),
     }
@@ -1284,13 +1289,5 @@ component App:
         ",
         helpers(&plan)
     );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }

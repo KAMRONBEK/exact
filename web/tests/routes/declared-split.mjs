@@ -240,7 +240,7 @@ export function declaredSplitTests({ test, afterAll }) {
       await resizeAndPaint(page, 900);
       assert.ok(await reading.evaluate(node => !!node.closest('[inert]')));
       assert.equal(await reading.textContent(), 'true', 'the covered primary keeps its last text');
-      await press(page, button === 'Two' ? 'One' : 'Back');
+      await (button === 'Open' ? page.goBack() : press(page, button === 'Two' ? 'One' : 'Back'));
       await frames(page);
       assert.equal(await reading.textContent(), 'false', 'the primary catches up when shown');
     }
@@ -663,7 +663,7 @@ export function declaredSplitTests({ test, afterAll }) {
   function paneReaders(profile, seed) {
     return withPage('chromium', 900, async (page, errors) => {
       const server = serve('readers-' + profile + (seed ?? ''), join(root, profile), seed === 'focus'
-        ? html => once(html, /node=(?:routeHeading\(r\)|routeHeading\(\)\|\|routeHeading\(r,true\));/,
+        ? html => once(html, /node=(?:Array\.from\([^;]*?\)\.find\(routeVisible\)|routeHeading\([^;]*?\)\|\|routeHeading\(''\));/,
           "node=r.querySelector('[data-route-list] [data-testid=list-heading]');if(!routeVisible(node))throw Error('seed requires the shown list heading');")
         : seed === 'head' ? html => once(html, "n.closest('[data-route-top=false],[inert]:not([data-route-top])')",
           "n.closest('[inert]')") : undefined);

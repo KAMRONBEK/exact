@@ -13,9 +13,7 @@ pub(super) struct ElementStep<'n> {
     pub(super) positioned: bool,
     pub(super) button_context: Option<&'static str>,
     pub(super) menu_parent: Option<menu_rows::Parent>,
-    pub(super) bounded: bool,
-    /// Whether this element stacks its children top to bottom.
-    pub(super) stacks: bool,
+    pub(super) parents: scroll_bounds::Parents,
     pub(super) horizontal_flex: Option<bool>,
     pub(super) nav_place: routes::NavPlace,
     /// How many element levels below this one a list's rows are (LLP 1121
@@ -78,7 +76,8 @@ impl Lowerer<'_> {
         } else {
             Vec::new()
         };
-        let grouped_row = self.sites.is_some() && attrs.iter().any(|a| a.name == grouped::ROW);
+        let placed_row = attrs.iter().any(|a| a.name == grouped::ROW);
+        let grouped_row = self.sites.is_some() && placed_row;
         let omitted = self.without_inherited(attrs);
         let attrs = omitted.as_ref().unwrap_or(attrs);
         // Two layout refusals the compiler can make without measuring
@@ -272,7 +271,14 @@ impl Lowerer<'_> {
         let inherited = fieldset::inherit(self.cx.native_scene, tag, expanded, scope, *span);
         let expanded = inherited.as_deref().unwrap_or(expanded);
         decorations::check_field(tag, expanded)?;
-        atoms::check_field(tag, expanded)?;
+        if let Some(atoms) = atoms::check_field(tag, expanded)? {
+            if let Some(sites) = &mut self.sites {
+                sites.atoms.get_or_insert(atoms);
+                if tag != "text" || expanded.iter().all(|a| a.name != "atomFaces") {
+                    sites.unfaced_atoms.get_or_insert(atoms);
+                }
+            }
+        }
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
@@ -291,6 +297,7 @@ impl Lowerer<'_> {
             grouped::shadow::check_animations(expanded, &self.keyframes)?;
         }
         let expanded = composed.as_deref().unwrap_or(expanded);
+        self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
         svg::check_authored_names(tag, in_svg, expanded)?;
         let lengths = svg::coerce_lengths(tag, in_svg, expanded);
@@ -485,12 +492,7 @@ impl Lowerer<'_> {
             );
         }
         if tag == "scroll" {
-            scroll_bounds::check(
-                expanded,
-                self.parent_stacks,
-                self.parent_bounded_column,
-                *span,
-            )?;
+            scroll_bounds::check(expanded, self.parents, *span)?;
         }
         controls::check_zero_size(tag, expanded, children, *span)?;
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
@@ -1365,8 +1367,7 @@ impl Lowerer<'_> {
                     .any(|(id, v)| *id == StyleId::PositionType && *v != "static"),
             button_context,
             menu_parent,
-            bounded: scroll_bounds::bounded_column(tag, expanded, self.parent_bounded_column),
-            stacks: scroll_bounds::stacks(tag, t.fixed_styles, expanded),
+            parents: self.parents.inside(tag, t.fixed_styles, expanded),
             horizontal_flex: (!attrs
                 .iter()
                 .any(|a| a.name == "class" && !matches!(a.value, Expr::Ident(..))))

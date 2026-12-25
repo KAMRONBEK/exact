@@ -1,3 +1,5 @@
+#[path = "publication_tests/constant_conditions_tests.rs"]
+mod constant_conditions;
 #[path = "publication_tests/early_media_tests.rs"]
 mod early_media;
 
@@ -11,6 +13,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         menu: false,
         fieldset: false,
         replace: false,
+        ends: false,
     };
     crate::tab_keys::emit(&mut html, None, script, None);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());
@@ -120,7 +123,7 @@ component App:
         serde_json::to_vec(&built).unwrap(),
     )
     .unwrap();
-    let run = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"import {{staticPublication}} from './serve/static-publication.mjs';
 const serve = staticPublication({});
 if ((await serve('/assets/red.png?v=1')).redirect !== '/?v=1')
@@ -135,11 +138,6 @@ if ((await serve(path)).found.route !== '/proxy/assets/red.png/index.html' ||
         serde_json::json!(request.out),
         file("green.")
     ));
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
     // A computed path may name the published file directly.
     let direct = routed.replace("r%65d", file("green.").strip_suffix(".png").unwrap());
     assert!(crate::check_source(&entry, &direct).is_empty());
@@ -310,12 +308,8 @@ fn hello_and_notes_build_without_a_runtime_on_path() {
         .unwrap();
     for app in ["hello", "notes"] {
         let temp = tempfile::tempdir().unwrap();
-        let result = crate::build(&crate::Build {
-            app: root.join("apps").join(app),
-            out: temp.path().join("site"),
-            development: false,
-            fragment: None,
-        });
+        let source = root.join("apps").join(app);
+        let result = crate::build(&crate::tests::options(&source, &temp.path().join("site")));
         assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
         let files = result.result["files"].as_array().unwrap();
         // Notes publishes three documents, its route table and four shared modules.
@@ -1125,7 +1119,7 @@ component App:
           column navigationKey=`${entry.id}`:
             button "Edit" press=edit
 "#;
-    let opening = crate::routes::requests::guard_opening(false, false);
+    let opening = crate::routes::requests::guard_opening(false, false, false);
     for (app, first, early) in [
         (COMPARED, "let s0=", true),
         (&later, "let s0=", false),
@@ -1157,7 +1151,7 @@ component App:
     let (_dir, request) = crate::regressions_tests::fixture(APP);
     let site = crate::prepare(&request).unwrap();
     let page = std::str::from_utf8(&site.files["private/index.html"]).unwrap();
-    assert!(page.contains(&crate::routes::requests::guard_opening(false, false)));
+    assert!(page.contains(&crate::routes::requests::guard_opening(false, false, false)));
 }
 
 #[test]

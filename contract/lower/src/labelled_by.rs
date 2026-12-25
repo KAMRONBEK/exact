@@ -219,8 +219,8 @@ fn collect_label<'a>(
                     span,
                 );
             }
-            if let Some(name) =
-                contract_syntax::input_control(tag, attrs).filter(|_| cx.android_target)
+            if let Some(name) = contract_syntax::input_control(tag, attrs)
+                .filter(|name| cx.android_target && *name != "checkbox")
             {
                 return crate::err("lower-attr-tag", format!("Android cannot present a labeled `{name}` control. Use named buttons for the choices."), span);
             }

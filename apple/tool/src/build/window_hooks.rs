@@ -1179,6 +1179,7 @@ pub(crate) fn attach_effect_hosts(
                 "selection",
                 &["ParagraphStorage", "SelectableParagraph", file],
             );
+            sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");
         }
         if reloadable || exact_core_plan::uses_selection_group(plan) {
             sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
@@ -1192,10 +1193,12 @@ pub(crate) fn attach_effect_hosts(
     }
     let accent = enabled(exact_core_link::plan_paints_accent);
     sources.swift(accent, "accent/AccentPaint");
-    hooks.box_shadow = enabled(exact_core_link::plan_uses_box_shadow);
+    hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);
+    hooks.box_shadow = hooks.alpha_shadow || enabled(exact_core_link::plan_uses_box_shadow);
     hooks.transform = !canvas && (reloadable || hooks.uses_transform);
     hooks.scroll_edge = enabled(exact_core_link::plan_uses_scroll_edge);
     sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
+    sources.swift(hooks.alpha_shadow, "shadow/AlphaShadows");
     sources.swift(hooks.transform, "transform/TransformHost");
     sources.swift(hooks.transform, "transform/TransitionTiming");
     sources.swift(hooks.scroll_edge, "scroll-edge/ScrollEdgeHost");

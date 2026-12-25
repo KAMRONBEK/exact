@@ -148,7 +148,7 @@ fn macos_field_submit_links_on_every_archive_piece() {
 }
 
 #[test]
-fn seeded_popup_measurement_is_linked_only_for_a_select() {
+fn seeded_popup_measurement_and_changing_options_are_linked_only_where_used() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let (plan, _) = compile_app_plan(&app).unwrap();
     admit_plan(&plan, &app, false).unwrap();
@@ -157,16 +157,19 @@ fn seeded_popup_measurement_is_linked_only_for_a_select() {
         "component App:\n  view:\n    input type=\"range\" aria-label=\"Level\"\n",
     )
     .unwrap();
+    let changing = contract::compile(include_str!("select/types.contract")).unwrap();
     let config = MacosAppConfig::load(&app).unwrap();
     for release in [false, true] {
-        for (plan, controls, popup) in [
-            (&plan, true, true),
-            (&plain, false, false),
-            (&slider, true, false),
+        for (plan, controls, popup, live) in [
+            (&plan, true, true, false),
+            (&changing, true, true, true),
+            (&plain, false, false, false),
+            (&slider, true, false, false),
         ] {
             let selected = select_for_plan(plan, &config, release);
             let (_, links) = emit_links(&selected);
-            assert_eq!(links.contains("SceneSelectView("), controls);
+            assert_eq!(links.contains("SceneSelectView("), controls && !live);
+            assert_eq!(links.contains("LiveSelectView("), live);
             for path in [None, Some("links.rs")] {
                 let args = exact_apple_tool::build::core_archive_recipe(
                     "target",
@@ -174,10 +177,9 @@ fn seeded_popup_measurement_is_linked_only_for_a_select() {
                     path,
                 )
                 .unwrap();
-                assert_eq!(
-                    args.iter().any(|a| a.contains("exact_select_control")),
-                    popup
-                );
+                let linked = |cfg: &str| args.iter().any(|a| a.contains(cfg));
+                assert_eq!(linked("exact_select_control"), popup);
+                assert_eq!(linked("exact_live_options"), live);
             }
         }
     }
@@ -556,7 +558,21 @@ fn mac_mounts_select_their_own_transition_gate() {
         let (_, links) = emit_links(&selection);
         assert_eq!(links.contains("scale_timing"), enabled);
     }
+    let rotating = source
+        .replace(
+            r#"scale=0.5 transform-origin="0 0""#,
+            r#"rotate=(still ? "none" : "90deg")"#,
+        )
+        .replace("scale 350ms ease", "rotate 240ms linear");
+    let turn = contract::compile(&rotating).unwrap();
+    exact_core_link::emit_appkit(&turn, false, false, true, true).unwrap();
+    let selection = select_for_plan(&turn, &config, true);
+    assert!(!selection.layout_transitions);
+    assert!(emit_links(&selection).1.contains("rotate_timing"));
     for bad in [
+        "rotate -exact-spring(438.6, 41.9, 1)",
+        "rotate 240ms linear, scale 240ms linear",
+        "rotate 240ms linear, translate 240ms linear",
         "height 200ms ease",
         "scale 1s, height 250ms",
         "scale 1s steps(3)",
@@ -777,8 +793,16 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
         ),
         (r#"text "**Updated**" markup="markdown""#, true),
         (r#"text "Today" markup="none""#, false),
+        ("text \"A\" background-color=\"red\"", false),
+        ("text background-color=\"red\":\n      text \"A\"", true),
+        (
+            "text:\n      text background-color=\"red\":\n        text \"A\"",
+            true,
+        ),
+        ("text:\n      Pill()", true),
     ] {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let source = format!("component App:\n  view:\n    {view}\ncomponent Pill:\n  view:\n    text \"A\" background-color=\"red\"\n");
+        let plan = contract::compile(&source).unwrap();
         for release in [false, true] {
             let features = select_for_plan(&plan, &config, release);
             assert_eq!(features.inline_paragraphs, expected);
@@ -804,6 +828,11 @@ fn mac_inline_runs_link_for_text_containers_and_markdown_readers() {
             assert_eq!(
                 links.contains(include_str!("../swift/InlineRuns.swift")),
                 expected
+            );
+            assert_eq!(
+                links.contains(include_str!("../swift/InlinePills.swift")),
+                view.contains(":\n      text background") || view.contains("Pill()"),
+                "{view}"
             );
         }
     }
@@ -1285,6 +1314,10 @@ component App:
 component Add(add: action()):
   view:
     button "Add" press=add
+component Title(tap: action()):
+  view:
+    button press=tap:
+      h1 "A"
 component Tab(add: action()):
   view:
     button "One" role="tab" press=add
@@ -1325,10 +1358,16 @@ component Tab(add: action()):
         // The engine skips a heading in a popover, and only the first title is not a button.
         "button press=go:\n  text \"b\"\n  column popover=\"auto\" id=\"menu\":\n    h1 \"A\"",
         "button press=go:\n  h1 \"A\"\nbutton press=go:\n  h1 \"B\"",
+        // One title in the source can stand in the header twice.
+        "for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"",
+        "Title(tap=go)\nTitle(tap=go)",
+        "h1 \"A\"\nbutton \"Add\" press=go display=(n > 0 ? \"flex\" : \"none\")",
     ] {
         check(&page(header), true);
     }
     let button = page("h1 \"A\"\nbutton \"Add\" press=go");
+    let titles = page("for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"");
+    let hidden = |page: &str| page.replace("  header:", "  header display=\"none\":");
     for header in [
         "h1 \"A\"\ntext \"b\"",
         "h1 \"A\"\ntext \"b\" role=\"status\"",
@@ -1337,6 +1376,8 @@ component Tab(add: action()):
         "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  button \"Add\" press=go",
         "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  Add(add=go)",
         "h1 \"A\"\nrow role=\"tablist\":\n  Tab(add=go)",
+        "h1 \"A\"\nbutton \"Add\" press=go display=\"none\"",
+        "h1 \"A\"\nrow display=\"none\":\n  button \"Add\" press=go",
     ] {
         check(&page(header), false);
     }
@@ -1345,6 +1386,8 @@ component Tab(add: action()):
         button.replace(" title=\"Tip\"", ""),
         button.replace(" navigationKey=\"1\"", ""),
         button.replace("  header:", "  text \"Above\"\n  header:"),
+        hidden(&button),
+        hidden(&titles),
     ] {
         check(&page, false);
     }
@@ -1352,6 +1395,10 @@ component Tab(add: action()):
     let search = page(&format!("h1 \"A\"\n{search}"));
     assert!(check(&search, true).header_search);
     check(&search.replace(" navigationKey=\"1\"", ""), false);
+    check(
+        &search.replace("value=q", "value=q display=\"none\""),
+        false,
+    );
 }
 
 #[test]

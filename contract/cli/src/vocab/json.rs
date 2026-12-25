@@ -3,8 +3,8 @@
 use super::{
     concepts, entry, event, family, frames, idiom, kind, means, only_on, prop_type, refusal,
     routed, rows_of, Concept, Entry, APPEARANCE, AUTOCAPITALIZE, COLOR_SCHEME, CONTEXTMENU, DETENT,
-    GRID_TRACKS, KEEP_MOUNTED, METADATA, NAVIGATE, OVERFLOW_WRAP, REACH_MARGIN, SEARCH_TYPE,
-    SHEET_RADIUS, TEXT_PX_WIDTH, TRANSCRIPT_END, TRANSFER,
+    GRID_TRACKS, KEEP_MOUNTED, METADATA, NAVIGATE, OVERFLOW_WRAP, REACH_MARGIN, REQUIRES,
+    SEARCH_TYPE, SHEET_RADIUS, TEXT_PX_WIDTH, TRANSCRIPT_END, TRANSFER,
 };
 use contract::functions::{self, Function};
 use contract_lower::tags::{self, AttrTarget, Tag};
@@ -222,6 +222,10 @@ pub(super) fn attr_json(name: &str, a: &AttrTarget) -> Value {
         AttrTarget::DataTransfer => {
             doc["type"] = TRANSFER.into();
             doc["props"] = json!(vocab::TRANSFER_FIELDS.map(|(_, p)| p.name()));
+        }
+        AttrTarget::RequiredLayout => {
+            doc["type"] = "\"value-row\" | \"navigation-bar\"".into();
+            doc["note"] = REQUIRES.into();
         }
         AttrTarget::MediaMetadata => {
             doc["type"] = METADATA.into();

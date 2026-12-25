@@ -8,7 +8,7 @@
 //! reader). No answer here comes from that read. [`parse`] refuses a value a column
 //! decides; [`metric`], and the parser of a session's links, first write it as a named
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
-use super::{Declaration, Direction, StyleValue};
+use super::{paint::PaintField, Declaration, Direction, StyleValue};
 use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, BindingKey};
 use exact_kernel_style::style::{calc, cells, metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
@@ -235,6 +235,15 @@ fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
     literal_pair(patch.text_color)
 }
 
+/// Each fixed colour of the theme, by its name.
+pub(super) fn theme_pairs(plan: &Plan) -> impl Iterator<Item = (&str, [u32; 2])> {
+    plan.theme
+        .iter()
+        .filter(|r| r.kind == 0 && r.slices.len == 0)
+        .map(|r| plan.str(r.name))
+        .filter_map(|name| Some((name, literal_role(plan, name)?)))
+}
+
 pub(super) fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
     fixed_or_pair(colour, |c| [c; 2], core::convert::identity)
 }
@@ -387,9 +396,13 @@ fn set(
         ColorValue::Platform(id) if !allow_roles => Some(roles::platform(id)?.fallback),
         c => Some(c),
     };
-    if matches!(id, K::BackgroundImage | K::BoxShadow) {
+    if matches!(
+        id,
+        K::BackgroundImage | K::BoxShadow | K::TextShadow | K::Filter
+    ) {
         use super::paint::{ShadowColour, ShadowLayer, ShadowList};
-        if matches!(value, Value::Option(None)) {
+        use exact_kernel_style::svg::filter::FilterFn;
+        if matches!(value, Value::Option(None)) || id == K::Filter && unsets(binding.id, value) {
             return Some(Declaration::Clear);
         }
         let mut patch = StyleProps::default();
@@ -400,6 +413,44 @@ fn set(
         if !patch.mask.has(id) {
             return None;
         }
+        let colour = |colour| match colour {
+            None => Some(ShadowColour::Current),
+            Some(ColorValue::Role(id)) if !allow_roles => {
+                Some(ShadowColour::Pair(resolve_role_pair(plan, id)?))
+            }
+            Some(c) => fixed_or_pair(
+                platform_fallback(c)?,
+                ShadowColour::Fixed,
+                ShadowColour::Pair,
+            ),
+        };
+        let alpha = |x, y, blur, ink| {
+            Some(ShadowLayer {
+                colour: colour(ink)?,
+                geometry: [x, y, blur, 0.].map(f32::to_bits),
+                inset: false,
+                drop: true,
+            })
+        };
+        if id == K::Filter {
+            if let Some(radius) = paint_values::foreground_blur_radius(&patch.filter) {
+                return Some(Declaration::Paint(super::paint::PaintOp::foreground_blur(
+                    radius.to_bits(),
+                )));
+            }
+            let [FilterFn::DropShadow(x, y, blur, ink)] = patch.filter.0.as_slice() else {
+                return None;
+            };
+            let layer = alpha(*x, *y, *blur, *ink)?;
+            return Some(Declaration::Shadows(ShadowList::new(Box::new([layer]))));
+        }
+        if id == K::TextShadow {
+            let Some(s) = patch.text_shadow.shadow() else {
+                return Some(Declaration::EmptyShadow);
+            };
+            let layer = alpha(s.offset.x, s.offset.y, s.blur * 0.5, s.color)?;
+            return Some(Declaration::Shadows(ShadowList::text(Box::new([layer]))));
+        }
         let layers = patch.box_shadow.shadows();
         if layers.is_empty() {
             return Some(Declaration::EmptyShadow);
@@ -408,18 +459,10 @@ fn set(
             .iter()
             .map(|s| {
                 Some(ShadowLayer {
-                    colour: match s.color {
-                        ColorValue::Role(id) if !allow_roles => {
-                            ShadowColour::Pair(resolve_role_pair(plan, id)?)
-                        }
-                        c => fixed_or_pair(
-                            platform_fallback(c)?,
-                            ShadowColour::Fixed,
-                            ShadowColour::Pair,
-                        )?,
-                    },
+                    colour: colour(Some(s.color))?,
                     geometry: [s.offset.x, s.offset.y, s.blur, s.spread].map(f32::to_bits),
                     inset: s.inset,
+                    drop: false,
                 })
             })
             .collect::<Option<Box<[_]>>>()?;
@@ -431,6 +474,9 @@ fn set(
     if let Some(field) = super::paint::field(id.name()) {
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
             return Some(Declaration::Clear);
+        }
+        if field == PaintField::ColorScheme {
+            return super::parse_scalar_open(plan, binding, value);
         }
         if field.is_timeline() {
             return paint_values::timeline(plan, binding, value).map(Declaration::Timeline);
@@ -1062,9 +1108,8 @@ pub(super) fn guards(
         }
         s => {
             let raw = s.as_str()?;
-            // Display consumes the keyword itself. A token's colour is never a display value.
-            let resolved =
-                exact_core_plan::theme_fixed_value(p, id, raw).filter(|_| id != StyleId::Display);
+            let resolved = exact_core_plan::theme_fixed_value(p, id, raw)
+                .filter(|_| !matches!(id, StyleId::Display | StyleId::ColorScheme));
             // Both layout and paint pass the base name to the column reader.
             // Share its arm with direct uses instead of emitting one per alias.
             let mut word = raw;

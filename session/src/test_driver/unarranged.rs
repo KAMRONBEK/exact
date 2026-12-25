@@ -68,13 +68,22 @@ impl Unarranged {
 }
 
 /// A successful response that the app could not decode still counts as an app failure.
-/// A TypeScript call can make several requests under its one ticket.
+/// A TypeScript call can make several requests under its one ticket. Its last reply explains
+/// the failure, or an earlier one whose error the function threw again.
 fn arranged(hits: &[Hit], failure: &TestFailure) -> bool {
-    hits.iter()
+    let mut replies = hits
+        .iter()
         .filter(|hit| hit.work.capability.ticket == failure.ticket)
-        .any(|hit| match &hit.reply {
+        .map(|hit| &hit.reply);
+    let last = replies
+        .clone()
+        .next_back()
+        .is_some_and(|reply| match reply {
             Reply::Failed { .. } | Reply::Called(Err(_)) => true,
             Reply::Response { status, .. } => !(200..300).contains(status),
             _ => false,
-        })
+        });
+    last || replies.any(
+        |reply| matches!(reply, Reply::Failed { message, .. } if failure.message.contains(message)),
+    )
 }

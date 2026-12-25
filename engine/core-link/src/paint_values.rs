@@ -12,7 +12,7 @@ const _: () = {
     assert!(exact_motion::MAX_KEYFRAMES == exact_scene::motion::MAX_STOPS);
 };
 
-fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
+pub(super) fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
     match filters.0.as_slice() {
         [] => Some(0.),
         [FilterFn::Blur(radius)] if (0. ..=64.).contains(radius) => Some(*radius),
@@ -107,17 +107,23 @@ pub(super) fn gradient(
     ))
 }
 
-pub fn plan_uses_foreground_blur(plan: &Plan) -> bool {
-    let clear = |value: Value| {
+fn uses_filter(plan: &Plan, draw: impl Fn(&FilterList) -> bool) -> bool {
+    let _theme = (!plan.theme.is_empty()).then(|| super::theme_batch::bind(plan));
+    let inactive = |value: Value| {
         if matches!(value, Value::Option(None)) || super::unsets(StyleId::Filter as u16, &value) {
             return Some(());
         }
-        let filters = FilterList::parse(value.as_str()?)?;
-        (foreground_blur_radius(&filters) == Some(0.)).then_some(())
+        (!draw(&FilterList::parse(value.as_str()?)?)).then_some(())
     };
     plan.bindings.iter().any(|b| {
         b.is_style(StyleId::Filter)
-            && binding_closed_values_with::<GUARD_CALLS>(plan, &b, true, clear).is_none()
+            && binding_closed_values_with::<GUARD_CALLS>(plan, &b, true, inactive).is_none()
+    })
+}
+
+pub fn plan_uses_foreground_blur(plan: &Plan) -> bool {
+    uses_filter(plan, |filters| {
+        foreground_blur_radius(filters).is_some_and(|r| r > 0.)
     })
 }
 
@@ -155,9 +161,19 @@ fn active_bindings<'a>(
     })
 }
 
-/// Whether a box shadow can draw a layer, including after a binding changes.
+/// Shared hosts can draw box shadows independently of UIKit filters.
 pub fn plan_uses_box_shadow(p: &Plan) -> bool {
     active_bindings(p, &[StyleId::BoxShadow]).next().is_some()
+}
+
+pub fn plan_uses_alpha_shadow(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::TextShadow]).next().is_some()
+        || uses_filter(p, |filters| {
+            filters
+                .0
+                .iter()
+                .any(|f| matches!(f, FilterFn::DropShadow(..)))
+        })
 }
 
 pub fn plan_uses_gradient(p: &Plan) -> bool {
@@ -345,6 +361,16 @@ pub(super) fn parse(
     v: &Value,
     allow_roles: bool,
 ) -> Option<PaintOp> {
+    // The vector catalogue bakes these literals, so the scene carries neither.
+    // Admission limits a percentage to a gradient, and a reference to a host that draws one.
+    let baked = b.direct_text(p).filter(|&t| v.as_str() == Some(t));
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    if let (PaintField::VectorMetric(i @ (0 | 3 | 4)), Some(text)) = (f, baked) {
+        let number = text.trim().strip_suffix('%').map(str::parse::<f32>);
+        if number.is_some_and(|n| n.is_ok_and(f32::is_finite)) {
+            return Some(PaintOp::vector_metric(i, 0));
+        }
+    }
     if matches!(f, PaintField::VectorMetric(_)) {
         return match super::super::parse_scalar_open(p, b, v)? {
             super::super::Declaration::Paint(op) => Some(op),
@@ -410,6 +436,7 @@ pub(super) fn parse(
                 SvgPaint::CurrentColor => VectorColor::Current,
                 SvgPaint::Color(ColorValue::Role(id)) if allow_roles => VectorColor::Role(*id + 1),
                 SvgPaint::Color(c) => VectorColor::Pair(pair(*c)?),
+                SvgPaint::Url(..) if baked.is_some() => VectorColor::None,
                 _ => return None,
             };
             if f == F::Fill {
@@ -418,7 +445,6 @@ pub(super) fn parse(
                 PaintOp::stroke(colour)
             }
         }
-        F::ColorScheme => PaintOp::color_scheme(patch.color_scheme as u32),
         F::AccentColor => PaintOp::accent_color(match patch.accent_color {
             None => ScopeColor::Auto,
             Some(ColorValue::Role(id)) if roles::is_tint_role(id) => ScopeColor::Inherit,
@@ -432,6 +458,7 @@ pub(super) fn parse(
         F::GlassTint => PaintOp::glass_tint(literal_pair(patch.rare.glass_tint.fallback())?),
         F::ScrollEdgeEffect => PaintOp::scroll_edge_effect(patch.scroll_edge_effect.into()),
         F::ScrollEdgeHidden => PaintOp::scroll_edge_hidden(patch.scroll_edge_effect_hidden.into()),
+        F::Cursor => PaintOp::cursor(patch.cursor as u32),
         F::Translate => PaintOp::translate(point(patch.translate.x, patch.translate.y)),
         F::TranslatePercent => {
             let t = patch.translate_percent;
@@ -473,10 +500,6 @@ fn parse_row(
     use exact_kernel_style::style::roles;
     use PaintField as F;
     match (f, patch.get(k)) {
-        (F::ForegroundBlur, RowValue::Filter(filters)) => {
-            let radius = foreground_blur_radius(filters)?;
-            Some(PaintOp::foreground_blur(radius.to_bits()))
-        }
         #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
         (F::PositionArea, RowValue::Enum(word)) => {
             let side = match word.split_ascii_whitespace().next()? {

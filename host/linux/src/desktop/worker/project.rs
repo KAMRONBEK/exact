@@ -571,7 +571,7 @@ pub(super) fn project<const MOTION: bool>(
             state: authored.state,
             value: authored.value,
             enabled: resolved
-                && !host.inert(node)
+                && (!host.inert(node) || group && host.nav.holds_modal(scene, node))
                 && flags & flag::DISABLED == 0
                 && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press),
             group,

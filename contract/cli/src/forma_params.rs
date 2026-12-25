@@ -48,14 +48,7 @@ pub(crate) fn edit_design_token_in(
         res
     };
     if let Some(before) = cx.design_text(&path) {
-        let op = exact_forma::Op::SetToken {
-            name: name.into(),
-            value: value.into(),
-            when: vec![],
-            at: None,
-            comment: None,
-        };
-        let edited = exact_forma::apply_all_with(&before, &[op], &vocab, &folds)
+        let edited = exact_forma::set_token_text(&before, name, value, &vocab, &folds)
             .map_err(|errors| format!("{errors:?}"))?;
         let (plan, map) = check_with(cx, &edited.text)?;
         publish(plan, map)?;

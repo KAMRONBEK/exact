@@ -869,9 +869,10 @@ pub(super) fn stmt_reads<'a>(body: &'a [Stmt], out: &mut BTreeSet<&'a str>) {
     for st in body {
         match st {
             Stmt::Assign { expr: e, .. } | Stmt::Let { expr: e, .. } => expr_reads(e, out),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                args.iter().for_each(|a| expr_reads(a, out))
-            }
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } => args
+                .iter()
+                .chain(st.send_key())
+                .for_each(|a| expr_reads(a, out)),
             Stmt::Call { args, body, .. } => {
                 args.iter().for_each(|a| expr_reads(a, out));
                 stmt_reads(body, out);

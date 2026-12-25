@@ -211,6 +211,8 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "layout_child_again",
             "solve_childless_absolute",
             "place_absolute",
+            "try_widths",
+            "take_enough",
         ],
     ),
     (

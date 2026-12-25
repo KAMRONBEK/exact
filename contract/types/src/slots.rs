@@ -196,6 +196,18 @@ fn check_misplaced(name: &str, span: Span, empty: bool, conditional: bool, sink:
     ));
 }
 
+/// The first node under a use that belongs to no named slot. A condition is not content. A
+/// section or placeholder in it is refused on its own, with a better place for it.
+fn unnamed(children: &[Node]) -> Option<&Node> {
+    children.iter().find_map(|n| match n {
+        Node::Section { .. } | Node::Slot { .. } | Node::Empty(_) | Node::Hole(_) => None,
+        Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. } | Node::Each { .. } => {
+            n.child_lists().find_map(|list| unnamed(list))
+        }
+        _ => Some(n),
+    })
+}
+
 /// The fills under one use, and the slots it must fill.
 fn check_use(
     callee: &Component,
@@ -246,6 +258,20 @@ fn check_use(
                 *span,
             ));
         }
+    }
+    if let Some(lost) = unnamed(children).filter(|_| !slots.is_empty() && !draws_children) {
+        let names = slots
+            .iter()
+            .map(|s| format!("`@{}:`", s.name))
+            .collect::<Vec<_>>();
+        sink.push(TypeError::new(
+            "syntax-no-slot",
+            format!(
+                "`{component}` does not draw `children`, so this is never shown. Indent it under {}",
+                names.join(" or ")
+            ),
+            lost.span(),
+        ));
     }
     // A bare placeholder joins the unnamed children, even under a condition.
     for child in children {

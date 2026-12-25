@@ -151,6 +151,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             None,
         )
     }
+
     pub(super) fn settle_with_reply(
         &mut self,
         context: &Context<Value>,
@@ -164,6 +165,37 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
         }
+        let mut writes = Some(writes);
+        let mut before_settlement = Some(before_settlement);
+        self.settle_turn(
+            context,
+            &mut |plan, state| {
+                let writes = writes.take().ok_or(ActionError::MissingRouter)?;
+                writes(plan, state)
+            },
+            &mut |turn, state| {
+                let before = before_settlement.take().ok_or(CoreFault::InvalidPlan)?;
+                before(turn, state)
+            },
+            reply,
+            landed,
+            overlays.into_iter().collect(),
+            #[cfg(feature = "app-modules")]
+            sample,
+        )
+    }
+
+    /// Generic parameters here would compile the whole settlement once for each caller.
+    fn settle_turn(
+        &mut self,
+        context: &Context<Value>,
+        writes: &mut dyn FnMut(&Plan, &State) -> Result<ActionIntents, ActionError>,
+        before_settlement: &mut dyn FnMut(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
+        reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
+        landed: bool,
+        overlays: Vec<(usize, Value)>,
+        #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
         #[cfg(exact_localized)]
         let mut previous_locale = None;
@@ -237,7 +269,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut retired = Vec::new();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
-                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                #[cfg(exact_list_selection)]
                 boot_questions,
                 mut writes,
                 mut journal,
@@ -350,9 +382,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state,
                 candidate: Candidate::default(),
                 affected: state.graph.clock_readers(clock_changed),
-                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                #[cfg(exact_list_selection)]
                 questions: boot_questions,
-                #[cfg(all(exact_core_product, not(exact_list_selection)))]
+                #[cfg(not(exact_list_selection))]
                 questions: BTreeMap::new(),
             };
             #[cfg(feature = "app-modules")]
@@ -492,7 +524,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
             // Settle independent derives before route guards (LLP 1212.001 D1).
             // The same evaluator then settles the rest against the admitted route.
-            #[cfg(any(not(exact_core_product), exact_list_selection))]
+            #[cfg(exact_list_selection)]
             let mut selection_passes = 0;
             let mut guarding = !self.plan.route_guards.is_empty();
             let router = self.plan.router.map(|s| s.0 as usize);
@@ -645,7 +677,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
                 if !guarding {
-                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    #[cfg(exact_list_selection)]
                     if SELECT & crate::WINDOWS != 0 {
                         // A collection can itself read the keys being ordered.
                         let reordered = staging

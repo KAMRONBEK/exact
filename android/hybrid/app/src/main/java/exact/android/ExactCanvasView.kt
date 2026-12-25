@@ -89,7 +89,7 @@ class ExactCanvasView(
     private val minFlingVel = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private val maxFlingVel = ViewConfiguration.get(context).scaledMaximumFlingVelocity
     private val reports = CanvasScrollReports(scene, onScrollReport)
-    private val gestures: GestureController = GestureController(
+    internal val gestures: GestureController = GestureController(
         this,
         scene,
         density,
@@ -109,7 +109,7 @@ class ExactCanvasView(
 
     private var activeScrollId: Int = 0
     private var activeScrollAxis: Int = SCROLL_AXIS_NONE
-    private var downHit: CanvasHitResult? = null
+    internal var downHit: CanvasHitResult? = null
     private var downTargetId: Int = 0
     private var downTargetGen: Int = 0
     private var downTargetRev: Long = 0L
@@ -124,7 +124,7 @@ class ExactCanvasView(
         get() = flinging || gestures.isAnimating() || scene.layoutMotion.running ||
             (ExactPredictiveBack.ENABLED && predictiveBack?.isActive == true)
     private var lastGesturesVersion: Int = -1
-    private inline val wheeling get() = CANVAS_SCROLL && wheelEnd != null
+    internal inline val wheeling get() = CANVAS_SCROLL && wheelEnd != null
     internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling()
 
     // Give the ripple its own display list so its frames can reuse the recorded scene.
@@ -258,24 +258,7 @@ class ExactCanvasView(
         edges.release()
     }
 
-    private fun ensurePredictiveBack(): PredictiveBackController =
-        predictiveBack ?: PredictiveBackController().also { predictiveBack = it }
-
-    private fun ensurePbRender(): ExactPredictiveBackRenderer =
-        pbRender ?: ExactPredictiveBackRenderer(density) {
-            val pb = predictiveBack
-            if (!isAttachedToWindow || pb == null) {
-                cancelPredictiveBackImmediate(clearGestureFence = true)
-                return@ExactPredictiveBackRenderer
-            }
-            val more = pb.stepAnimation(SystemClock.uptimeMillis())
-            if (!more) pbRender?.discardExitSnapshot()
-            notifyPredictiveBackTransform()
-            invalidate()
-            if (more) pbRender?.stepRunnable?.let { postOnAnimation(it) }
-        }.also { pbRender = it }
-
-    private fun currentPredictiveBackFrame(): ExactPredictiveBack.StackFrame? {
+    internal fun currentPredictiveBackFrame(): ExactPredictiveBack.StackFrame? {
         if (!ExactPredictiveBack.ENABLED) return null
         val pb = predictiveBack ?: return null
         if (!pb.isActive) return null
@@ -285,210 +268,15 @@ class ExactCanvasView(
         return pb.currentFrame(wPx, hPx, density)
     }
 
-    private fun notifyPredictiveBackTransform() {
-        if (!ExactPredictiveBack.ENABLED) return
-        val listener = onPredictiveBackTransformChanged ?: return
-        val pb = predictiveBack
-        val outId = if (renderRootOverride == 0 && pb != null && pb.isActive) pb.outgoingNodeId else 0
-        val frame = if (outId != 0) currentPredictiveBackFrame() else null
-        if (frame == null) return listener(null, 0, 0f, 0f)
-        val origin = ExactPredictiveBack.absOriginPx(scene, outId, density)
-        listener(frame, outId, ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
-    }
-
-    private fun outgoingHasRenderConflict(pb: PredictiveBackController): Boolean {
-        val outId = pb.outgoingNodeId
-        if (outId == 0 || scene.nodes[outId] == null) return false
-        if (nodeHasRenderOverlay(outId) ||
-            ((EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) && pb.anyIncomingMatches(this::nodeHasRenderOverlay))
-        ) {
-            return true
-        }
-        val gt = gestures.transformFor(outId)
-        return gt != null && (gt.hasNonIdentity() || !gt.heightOverride.isNaN())
-    }
-
-    private var commitSafetyRunnable: Runnable? = null
-    private var commitSafetyToken: Long = 0L
-
-    private fun clearCommitSafetyTimer() {
-        commitSafetyRunnable?.let { removeCallbacks(it) }
-        commitSafetyToken = 0L
-    }
-
-    private fun scheduleCommitSafetyTimer(token: Long) {
-        commitSafetyRunnable?.let { removeCallbacks(it) }
-        commitSafetyToken = token
-        val r = commitSafetyRunnable ?: Runnable {
-            val pb = predictiveBack
-            if (pb != null && pb.onCommitTimeout(commitSafetyToken)) {
-                commitSafetyToken = 0L
-                pbRender?.discardExitSnapshot()
-                swallowingTouchForPredictiveBack = false
-                notifyPredictiveBackTransform()
-                invalidate()
-            }
-        }.also { commitSafetyRunnable = it }
-        postDelayed(r, ExactPredictiveBack.COMMIT_SAFETY_TIMEOUT_MS)
-    }
-
-    fun onPredictiveBackStarted(swipeEdge: Int, touchYPx: Float, hasOpenDialog: Boolean) {
-        if (!ExactPredictiveBack.ENABLED) return
-        val pb = ensurePredictiveBack()
-        val wasActive = pb.isActive
-        pbRender?.stepRunnable?.let { removeCallbacks(it) }
-        if (pb.phase != ExactPredictiveBack.Phase.COMMITTING) {
-            pbRender?.discardExitSnapshot()
-        }
-        val started = pb.onStarted(scene, swipeEdge, touchYPx, ExactPredictiveBack.isReducedMotion(), hasOpenDialog)
-        if (wheeling && pb.inProgress) stopScroll()
-        if (started) {
-            if (outgoingHasRenderConflict(pb)) {
-                if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
-                pb.suppressVisualPreviewKeepSwipe()
-            } else {
-                ensurePbRender()
-                cancelActiveInteractionForPredictiveBack()
-            }
-        }
-        if (wasActive || pb.isActive) {
-            notifyPredictiveBackTransform()
-            invalidate()
-        }
-    }
-
-    fun onPredictiveBackProgressed(progress: Float, swipeEdge: Int, touchYPx: Float) {
-        if (!ExactPredictiveBack.ENABLED) return
-        val pb = predictiveBack ?: return
-        if (pb.onProgressed(progress, swipeEdge, touchYPx)) {
-            if (outgoingHasRenderConflict(pb)) {
-                pb.suppressVisualPreviewKeepSwipe()
-                pbRender?.discardExitSnapshot()
-            }
-            notifyPredictiveBackTransform()
-            invalidate()
-        }
-    }
-
-    fun onPredictiveBackCancelled() {
-        if (!ExactPredictiveBack.ENABLED) return
-        val pb = predictiveBack ?: return
-        val wasActive = pb.isActive || (STATUS_BAR_STYLE && pb.inProgress)
-        pbRender?.stepRunnable?.let { removeCallbacks(it) }
-        if (pb.onCancelled(SystemClock.uptimeMillis())) {
-            postOnAnimation(ensurePbRender().stepRunnable)
-        } else if (pb.phase != ExactPredictiveBack.Phase.COMMITTING) {
-            pbRender?.discardExitSnapshot()
-        }
-        if (wasActive || pb.isActive) {
-            notifyPredictiveBackTransform()
-            invalidate()
-        }
-    }
-
-    fun onPredictiveBackInvoked(): Long {
-        if (!ExactPredictiveBack.ENABLED) return -1L
-        pbRender?.stepRunnable?.let { removeCallbacks(it) }
-        val pb = ensurePredictiveBack()
-        val token = pb.onInvoked()
-        if (pb.phase == ExactPredictiveBack.Phase.COMMITTING) {
-            if (wheeling) stopScroll()
-            if (token > 0L) scheduleCommitSafetyTimer(token)
-            if (!pb.isActive) pbRender?.discardExitSnapshot()
-        } else if (!pb.isActive) {
-            clearCommitSafetyTimer()
-            pbRender?.discardExitSnapshot()
-        }
-        notifyPredictiveBackTransform()
-        invalidate()
-        return token
-    }
-
-    fun lastPredictiveBackExpectedVisit(): Long =
-        if (ExactPredictiveBack.ENABLED) {
-            predictiveBack?.lastInvokedExpectedVisit ?: ExactPredictiveBack.UNSET_VISIT
-        } else {
-            ExactPredictiveBack.UNSET_VISIT
-        }
-
-    fun onPredictiveBackSceneUpdated(hasOpenDialog: Boolean) {
-        if (!ExactPredictiveBack.ENABLED) return
-        val pb = predictiveBack ?: return
-        val transitioned = pb.onSceneUpdated(scene, hasOpenDialog, SystemClock.uptimeMillis(), previewConflictCheck())
-        if (pb.phase != ExactPredictiveBack.Phase.COMMITTING) {
-            clearCommitSafetyTimer()
-        }
-        if (pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
-            val r = ensurePbRender().stepRunnable
-            removeCallbacks(r)
-            postOnAnimation(r)
-        } else if (transitioned) {
-            pbRender?.stepRunnable?.let { removeCallbacks(it) }
-            pbRender?.discardExitSnapshot()
-        } else if (pb.isActive && outgoingHasRenderConflict(pb)) {
-            pbRender?.stepRunnable?.let { removeCallbacks(it) }
-            pbRender?.discardExitSnapshot()
-            pb.suppressVisualPreviewKeepSwipe()
-        }
-        notifyPredictiveBackTransform()
-    }
-
-    fun onPredictiveBackCommitSettled(token: Long, hasOpenDialog: Boolean) {
-        if (!ExactPredictiveBack.ENABLED) return
-        val pb = predictiveBack ?: return
-        val needsAnim = pb.onCommitSettled(token, scene, hasOpenDialog, SystemClock.uptimeMillis(), previewConflictCheck())
-        if (pb.phase != ExactPredictiveBack.Phase.COMMITTING) {
-            clearCommitSafetyTimer()
-        }
-        if (needsAnim) {
-            val r = ensurePbRender().stepRunnable
-            removeCallbacks(r)
-            postOnAnimation(r)
-        } else if (!pb.isActive) {
-            pbRender?.discardExitSnapshot()
-        }
-        notifyPredictiveBackTransform()
-        invalidate()
-    }
-
-    fun onPredictiveBackCallbackUnregistered() {
-        if (!ExactPredictiveBack.ENABLED) return
-        val pb = predictiveBack ?: return
-        val wasActive = pb.isActive || (STATUS_BAR_STYLE && pb.inProgress)
-        pb.onCallbackUnregistered()
-        if (!pb.isActive) {
-            clearCommitSafetyTimer()
-            pbRender?.stepRunnable?.let { removeCallbacks(it) }
-            pbRender?.discardExitSnapshot()
-            swallowingTouchForPredictiveBack = false
-            if (wasActive) {
-                notifyPredictiveBackTransform()
-                invalidate()
-            }
-        }
-    }
-
-    fun cancelPredictiveBackImmediate(clearGestureFence: Boolean = false) {
-        if (!ExactPredictiveBack.ENABLED) return
-        clearCommitSafetyTimer()
-        pbRender?.stepRunnable?.let { removeCallbacks(it) }
-        pbRender?.discardExitSnapshot()
-        swallowingTouchForPredictiveBack = false
-        val pb = predictiveBack ?: return
-        val wasActive = pb.isActive || (STATUS_BAR_STYLE && pb.inProgress)
-        pb.resetImmediate(clearGestureFence)
-        if (wasActive) {
-            notifyPredictiveBackTransform()
-            invalidate()
-        }
-    }
+    internal var commitSafetyRunnable: Runnable? = null
+    internal var commitSafetyToken: Long = 0L
 
     private fun stopForGesture() {
         if (SCROLL_SNAP && (!flinging || LIST_REVEALS && downHit?.landing != null)) scene.cancelSnapSettle()
         stopScroll()
     }
 
-    private fun stopScroll(report: Boolean = true) {
+    internal fun stopScroll(report: Boolean = true) {
         if (flinging) return stopFling(report)
         if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
         if (wheeling) {
@@ -649,11 +437,11 @@ class ExactCanvasView(
         }
     }
 
-    private var predictiveBack: PredictiveBackController? = null
-    private var pbRender: ExactPredictiveBackRenderer? = null
+    internal var predictiveBack: PredictiveBackController? = null
+    internal var pbRender: ExactPredictiveBackRenderer? = null
     internal var onPredictiveBackTransformChanged: ((ExactPredictiveBack.StackFrame?, Int, Float, Float) -> Unit)? = null
     private var drawPbFrame: ExactPredictiveBack.StackFrame? = null
-    private var swallowingTouchForPredictiveBack: Boolean = false
+    internal var swallowingTouchForPredictiveBack: Boolean = false
 
     var isDarkMode: Boolean = false
     var passThroughUnclaimedTouches: Boolean = false
@@ -680,6 +468,7 @@ class ExactCanvasView(
         if (PROGRESS && isShown && windowVisibility == VISIBLE &&
             scene.prepareRings(width / density, height / density, onlyRoot, android.animation.ValueAnimator.areAnimatorsEnabled())
         ) postInvalidateOnAnimation()
+        if (TOGGLES && scene.turnToggles(SystemClock.uptimeMillis(), android.animation.ValueAnimator.areAnimatorsEnabled())) postInvalidateOnAnimation()
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
         if (STATUS_BAR_STYLE && pb?.inProgress != true) scene.applyStatus(this, primitives)
         drawPbFrame = when {
@@ -982,6 +771,8 @@ class ExactCanvasView(
         if (PROGRESS && node.kind == KIND_PROGRESS && wPx > 0f && hPx > 0f) {
             val spin = !node.isAxValued && android.animation.ValueAnimator.areAnimatorsEnabled()
             canvas.drawProgress(node, wPx, hPx, density, primitives.fillPaint, if (spin) SystemClock.uptimeMillis() else 0L)
+        } else if (TOGGLES && node.isToggle && wPx > 0f && hPx > 0f) {
+            canvas.drawToggle(scene, node, wPx, hPx, primitives.fillPaint)
         } else if (node.kind == KIND_IMAGE && node.imageUrl.isNotEmpty() && wPx > 0f && hPx > 0f) {
             if (node.imageUrl.startsWith("exact-vec:")) {
                 primitives.drawSymbol(canvas, node, wPx, hPx, symbols, ink())
@@ -1336,9 +1127,7 @@ class ExactCanvasView(
                         video.tap()
                     } else {
                         ripple.release()
-                        if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) &&
-                            !(DATE_PICKERS && scene.isPicker(downTargetId))
-                        ) {
+                        if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && scene.recordsPress(downTargetId)) {
                             val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
                             val sample = gestures.pressSample(this, event, index, downTargetId, detail)
                             onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, sample)

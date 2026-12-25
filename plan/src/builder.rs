@@ -5,7 +5,7 @@
 //! this, so a plan is constructed in exactly one way and `Plan::validate`
 //! is the one gate before encoding.
 
-use crate::asm::Asm;
+use crate::asm::{Asm, Expansion};
 use crate::generated::*;
 use crate::value::Value;
 use crate::{Bytes, Code, Plan, PlanError, StrId};
@@ -58,6 +58,8 @@ pub struct PlanBuilder {
     /// Equal `args` and `params` runs share one span (see [`runs::Runs`]).
     args_by: runs::Runs,
     params_by: runs::Runs,
+    /// The functions expanded in each code body that has any.
+    pub expansions: std::collections::BTreeMap<Vec<u8>, Vec<Expansion>>,
 }
 
 /// A `types` row's structure: what makes two rows equal.
@@ -186,7 +188,8 @@ impl PlanBuilder {
 
     /// Append an assembled code body, or return the identical one already
     /// in the pool.
-    pub fn code(&mut self, asm: Asm) -> Code {
+    pub fn code(&mut self, mut asm: Asm) -> Code {
+        let expansions = std::mem::take(&mut asm.expansions);
         let bytes = asm.finish();
         if let Some(code) = self.bodies.get(&bytes) {
             return *code;
@@ -197,6 +200,9 @@ impl PlanBuilder {
             len: bytes.len() as u32,
         };
         pool.extend_from_slice(&bytes);
+        if !expansions.is_empty() {
+            self.expansions.insert(bytes.clone(), expansions);
+        }
         self.bodies.insert(bytes, code);
         code
     }
@@ -617,8 +623,7 @@ impl PlanBuilder {
         ResourcesId(self.plan.resources.len() as u32 - 1)
     }
 
-    /// A mutation (LLP 1016): the `option<T>` slot its reply fills, and `T`;
-    /// the source is named at each `send`.
+    /// Each send names its source and shares this `option<T>` reply slot (LLP 1016).
     pub fn mutation(&mut self, name: &str, slot: SlotsId, ty: TypesId) -> MutationsId {
         let name = self.str(name);
         self.plan.mutations.push(MutationsRow {
@@ -644,21 +649,26 @@ impl PlanBuilder {
             .push(MutationFailuresRow { mutation, action });
     }
 
+    /// The scalar type shared by sends and pending reads of this mutation.
+    #[cfg(exact_send_keys)]
+    pub fn send_key(&mut self, mutation: MutationsId, ty: TypesId) {
+        self.plan.send_keys.push(SendKeysRow { mutation, ty });
+    }
+
     /// `mutation … queue` (LLP 1092 D1), whose sends wait their turn, or
     /// `mutation … parallel` (LLP 1161.000 D1), whose sends run together.
     pub fn set_mutation_mode(&mut self, mutation: MutationsId, mode: MutationMode) {
         self.plan.mutations[mutation.0 as usize].mode = mode;
     }
 
-    /// The resources a send to `mutation` refreshes (LLP 1054.000.000 D1),
-    /// once its resources exist.
+    /// Bind refreshes after declaring the resources (LLP 1054.000.000 D1).
     pub fn mutation_refreshes(&mut self, mutation: MutationsId, resources: &[ResourcesId]) {
         let start = self.plan.mutation_refreshes.len() as u32;
-        for r in resources {
-            self.plan
-                .mutation_refreshes
-                .push(MutationRefreshesRow { resource: *r });
-        }
+        self.plan.mutation_refreshes.extend(
+            resources
+                .iter()
+                .map(|&resource| MutationRefreshesRow { resource }),
+        );
         self.plan.mutations[mutation.0 as usize].refreshes = MutationRefreshesRange {
             start,
             len: resources.len() as u32,

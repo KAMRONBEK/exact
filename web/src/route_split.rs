@@ -277,6 +277,12 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
+/// Whether a declared route opens as anything other than a pushed page.
+pub(crate) fn has_presentation(plan: &Plan) -> bool {
+    let push = exact_plan::RoutePresentation::Push;
+    plan.routes.iter().any(|route| route.presentation != push)
+}
+
 pub(crate) fn declared_sheets(plan: &Plan) -> bool {
     !plan.facts.route_options.sheets.is_empty()
 }
@@ -627,14 +633,24 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
 [data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}",
             cover(&format!("[data-route-top=false]:not([data-route-list]{sheet_ex})"))
         );
+        let resizable = has_resizable(plan);
         for min_w in by_min.keys() {
             let list = format!(
                 "[data-route-list][data-route-min=\"{min_w}\"][data-route-top=false]{sheet_not}"
             );
-            let rule = format!(
+            let mut rule = format!(
                 "@container exact-split (width<{min_w}px){{{list}{{{LIST_COVER}}}{}}}",
                 cover(&list)
             );
+            // Keep the detail's box through a patch only while its columns fit.
+            // Widening it mid-patch can clamp the scroll position of a child.
+            if resizable {
+                rule.push_str(&format!(
+                    "@container exact-split (min-width:{min_w}px){{[data-route-split-detail=\"{min_w}\"]{{\
+position:absolute!important;box-sizing:border-box!important;min-inline-size:0!important;max-inline-size:none!important;\
+inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!important;inline-size:auto!important}}}}"
+                ));
+            }
             if embed {
                 style.push_str(&rule);
             } else {
@@ -643,13 +659,16 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                 ));
             }
         }
-        style.push_if(!embed, "@media (horizontal-viewport-segments:2){[data-route-col=\"0\"][data-route-split-fold-hide]{clip-path:polygon(0 0)!important;interactivity:inert!important}}");
+        if !embed {
+            style.push_str(&format!(
+                "@media (horizontal-viewport-segments:2){{[data-route-col=\"0\"][data-route-split-fold-hide]{{{LIST_COVER}}}}}"
+            ));
+        }
         style.push_str(
             "}[data-route-top=false]{visibility:hidden;pointer-events:none}\
 [data-route-split-empty]{display:none}\
 [data-route-split-host],:has(>[data-exact-visit]){container:exact-split/inline-size;min-inline-size:0}",
         );
-        let resizable = has_resizable(plan);
         if resizable {
             style.push_str(
                 "[data-route-split-rail]{position:absolute;inset:0;pointer-events:none;z-index:2}\
@@ -1039,11 +1058,7 @@ pub(crate) fn runtime_for(
         }
         js.push(';');
     }
-    let has_modal = has_route_modal(plan)
-        || plan
-            .routes
-            .iter()
-            .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
+    let has_modal = has_route_modal(plan) || has_presentation(plan);
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
@@ -1062,6 +1077,10 @@ pub(crate) fn runtime_for(
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-reader", plan.reads_split()),
+        (
+            "split-watch",
+            plan.reads_split() || plan.facts.binding_graph.get(),
+        ),
         ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),
         ("split-decl", decl_split),

@@ -199,6 +199,7 @@ public class View {
     public boolean isShown() { return visibility == VISIBLE; }
     public int getWindowVisibility() { return windowVisibility; }
     public void sendAccessibilityEvent(int eventType) {}
+    public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {}
     public void announceForAccessibility(CharSequence text) {}
     public void draw(Canvas canvas) { onDraw(canvas); }
     protected void onDraw(Canvas canvas) {}

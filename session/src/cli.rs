@@ -136,6 +136,9 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
     let root = match &text {
         Ok(text) => match contract::standalone_root(text) {
             Ok(root) => root,
+            Err(error) if error.pass == "syntax" => {
+                return Outcome::refused(vec![test_driver::syntax_finding(&file, text, &error)])
+            }
             Err(error) => return refused(error.to_string()),
         },
         Err(why) if request.target.is_some() => return refused(why.clone()),
@@ -637,8 +640,8 @@ pub fn open(request: &Request) -> Outcome {
     if request.flag("handle") && request.host.is_none() {
         return conflicting("--handle needs a named host, such as web or ios");
     }
-    let deferred = request.host.is_some_and(crate::is_web).then_some("web");
-    let connected = app(request).and_then(|app| start(&app, deferred));
+    let connected =
+        app(request).and_then(|app| start(&app, crate::startup::own_engine(request.host)));
     acted(request, connected, |client| {
         let url = target(request).to_string();
         if let Some(host) = request.host {
@@ -1209,18 +1212,19 @@ pub fn style(request: &Request) -> Outcome {
     style_reader::read(request, false)
 }
 
-/// End the session, or with a host close that host alone. Each host's refusal to close is
-/// a finding naming it, beside the hosts that closed.
+/// End the session, or close one host alone: the given one, or the device the target names,
+/// such as `ios#2`. A host's refusal to close is a finding, beside the hosts that closed.
 pub fn close(request: &Request) -> Outcome {
+    if let (Some(host), Some(device)) = (request.host, &request.target) {
+        return conflicting(&format!("Name one of `{host}` and `{device}` to close."));
+    }
     run(request, |r, client| {
-        let op = match r.host {
-            Some(host) => Op::Host {
-                host: host.into(),
-                record: json!(Record::Close),
-            },
-            None => Op::Close,
-        };
-        let (ended, left) = asked(client, r.host, op, |a| match a {
+        let named = r.host.or(r.target.as_deref());
+        let op = named.map_or(Op::Close, |host| Op::Host {
+            host: host.into(),
+            record: json!(Record::Close),
+        });
+        let (ended, left) = asked(client, named, op, |a| match a {
             Answer::Closed(hosts) => Ok((hosts, api::Ended::default())),
             Answer::Unsaved { hosts, ended } => Ok((hosts, ended)),
             other => Err(other),
@@ -1233,8 +1237,8 @@ pub fn close(request: &Request) -> Outcome {
                 Err(d) => refused.push(d.host_fact(host, "it did not close")),
             }
         }
-        let session = ["closed", "running"][r.host.is_some() as usize];
-        if r.host.is_none() && !client.checkpoint().is_empty() {
+        let session = ["closed", "running"][named.is_some() as usize];
+        if named.is_none() && !client.checkpoint().is_empty() {
             closed.push(exact_session_host::ENGINE.into());
         }
         let text = format!("closed {:?}; the session is {session}\n", closed);

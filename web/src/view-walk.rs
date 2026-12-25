@@ -79,7 +79,7 @@ pub(crate) fn view(
     scope.guarded_resource = !scope.turns && crate::expr::dataset::guarded_dataset_resources(plan);
     scope.flat = plan.facts.flat_view.get();
     scope.instances = instances;
-    scope.qualified_keys = repeat_keys_qualified(plan, instances, census.session_selection);
+    scope.qualified_keys = repeat_keys_qualified(plan, instances, census);
     plan.note_nested_rows(scope.qualified_keys);
     let split = split::active(plan, census);
     scope.root_text =

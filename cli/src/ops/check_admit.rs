@@ -91,19 +91,95 @@ pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web 
 
 pub(super) const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in a web entry.";
 
+/// Only expand the link refusal the presenter actually returned. An earlier
+/// packaging error (for example an invalid app id) keeps its own diagnostic.
+pub(super) fn linux_findings(
+    ctx: &AdmissionContext<'_>,
+    message: &str,
+    findings: &mut Vec<Diagnostic>,
+) -> bool {
+    use exact_linux_api as linux;
+    let plan = ctx.plan;
+    let has_video = exact_core_link::plan_uses_video(plan);
+    let mut video = linux::VIDEO_REFUSAL.to_owned();
+    if message != video {
+        let links = [
+            linux::desktop_links(),
+            linux::providers::links(plan),
+            linux::account::links(plan),
+            linux::delivery::live_links(),
+        ];
+        let Some((mut missing, sites)) = links.into_iter().find_map(|links| {
+            let mut sites = Sites::new();
+            let missing = links
+                .admit_with_sites(plan, |id, key| {
+                    sites.entry(key.to_owned()).or_default().insert(id);
+                })
+                .ok()?
+                .missing;
+            (!missing.is_empty() && linux::unsupported(plan, &missing) == message)
+                .then_some((missing, sites))
+        }) else {
+            return false;
+        };
+        if has_video {
+            // The player and its picture-in-picture controls have one repair.
+            let controls = missing
+                .extract_if(.., |key, _| picture_in_picture(key))
+                .map(|(key, _)| key)
+                .collect::<Vec<_>>();
+            if !controls.is_empty() {
+                video.push_str(&format!(" Remove {} with the player.", controls.join(", ")));
+            }
+        }
+        push_admission_missing(
+            ctx,
+            &missing,
+            &sites,
+            |key, _, _| {
+                binding_repair(key)
+                    .is_none()
+                    .then(|| format!("Remove `{key}` from the Linux entry."))
+            },
+            findings,
+        );
+        if !has_video {
+            return true;
+        }
+    }
+    let key = "node.video";
+    findings.push(host_finding(
+        video,
+        Some(key.into()),
+        Some("Omit the player and its controls from the Linux entry.".into()),
+        refusal_ranges(ctx, Some(key), &BTreeSet::new()),
+    ));
+    true
+}
+
+fn picture_in_picture(key: &str) -> bool {
+    matches!(
+        key,
+        "command.requestPictureInPicture"
+            | "command.exitPictureInPicture"
+            | "handlers.event.enterpictureinpicture"
+            | "handlers.event.leavepictureinpicture"
+            | "handlers.event.pictureinpictureerror"
+    )
+}
+
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
         "select.options" => "For a changing list, put a button for each choice in a column.",
         "select.child" => "Return only option elements inside a select.",
-        "command.requestPictureInPicture" | "command.exitPictureInPicture"
-        | "handlers.event.enterpictureinpicture" | "handlers.event.leavepictureinpicture"
-        | "handlers.event.pictureinpictureerror" => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
+        _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
         "command.exitFullscreen" => "Remove this call from this entry. Only the web and macOS support it.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "command.format" => FORMAT_REPAIR,
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
+        "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
         "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",
         "layout.position.fixed" => FIXED_REPAIR,
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
@@ -113,7 +189,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",
         "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit its event handlers and `currentTime`.",
-        "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires a standalone iOS or Android app.",
+        "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",
         _ => return exact_core_plan::locale_repair(key).or_else(|| exact_core_plan::lists::repair_for(key)),
@@ -330,13 +406,42 @@ pub(super) fn push_admission_missing(
         {
             continue;
         }
+        if host == "preview" && key == "node.SvgFe" {
+            let mut filters = BTreeMap::<_, BTreeSet<_>>::new();
+            for (i, node) in ctx.plan.nodes.iter().enumerate() {
+                if node.node_type == exact_schema::NodeType::SvgFe as u8 {
+                    if let Some(tag) =
+                        exact_core_plan::literal_text(ctx.plan, &node, exact_schema::PropId::Fe)
+                    {
+                        filters
+                            .entry(tag)
+                            .or_default()
+                            .insert(AdmissionSite::Node(exact_plan::NodesId(i as u32)));
+                    }
+                }
+            }
+            if filters.values().map(BTreeSet::len).sum::<usize>() == count {
+                for (tag, ids) in filters {
+                    let hint = "Remove the inline filter and its references or target web.";
+                    findings.push(host_finding(
+                        format!("The preview cannot draw SVG `{tag}`. {hint}"),
+                        Some(format!("node.{tag}")),
+                        Some(hint.into()),
+                        mapped_ranges(ctx, &ids),
+                    ));
+                }
+                continue;
+            }
+        }
+        if key == "regions.container" {
+            push_regions(ctx, &sources, sites, findings);
+            continue;
+        }
         let ranges = match sites {
             Some(ids) => mapped_ranges(ctx, ids),
             None => ranges_for_key(ctx, &sources, key),
         };
-        // One rejected region template can contain several authored sites.
-        let region = key == "regions.container" && !ranges.is_empty();
-        let uses = occurrences(if region { ranges.len() } else { count });
+        let uses = occurrences(count);
         let (msg, hint) = if let Some(repair) =
             exact_core_plan::native_tables::video_repair(key, host)
         {
@@ -353,17 +458,7 @@ pub(super) fn push_admission_missing(
             let message = format!("iOS does not support `paste=` handlers ({uses}). {repair}");
             (message, Some(repair))
         } else {
-            let hint = if region {
-                if sites.is_some() {
-                    Some("Keep only text runs inside the paragraph. Move other elements to a surrounding `column`.".into())
-                } else if (exact_core_plan::REGIONS.interval)(ctx.plan).is_some() {
-                    Some("Move the conditional or loop to a container such as a `column`.".into())
-                } else {
-                    Some("Wrap the root `svg` in a `column`. The conditional selects whole drawings and needs a stable parent.".into())
-                }
-            } else {
-                guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from))
-            };
+            let hint = guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from));
             let mut msg = format!("{host} host does not admit `{key}` ({uses})");
             if let Some(h) = &hint {
                 msg.push_str("; fix: ");
@@ -447,6 +542,68 @@ pub(super) fn reported_host_style(
     })
 }
 
+fn push_regions(
+    ctx: &AdmissionContext<'_>,
+    sources: &BTreeMap<&Path, &str>,
+    sites: Option<&BTreeSet<AdmissionSite>>,
+    findings: &mut Vec<Diagnostic>,
+) {
+    let key = "regions.container";
+    let move_region = "Move the conditional or loop to a container such as a `column`.";
+    let mut report = |ranges: Vec<Range>, hint: &str| {
+        let uses = occurrences(ranges.len().max(1));
+        findings.push(host_finding(
+            format!("{} host does not admit `{key}` ({uses}). {hint}", ctx.host),
+            Some(key.into()),
+            Some(hint.into()),
+            ranges,
+        ));
+    };
+    let Some(ids) = sites else {
+        let ranges = ranges_for_key(ctx, sources, key);
+        let hint = if (exact_core_plan::REGIONS.interval)(ctx.plan).is_none() && !ranges.is_empty()
+        {
+            "Wrap the root `svg` in a `column`. The conditional selects whole drawings and needs a stable parent."
+        } else {
+            move_region
+        };
+        return report(ranges, hint);
+    };
+    // Admission marks a leaf that received a region, or the offending run inside a paragraph.
+    let parents: BTreeSet<_> = exact_core_plan::mount_parents(ctx.plan)
+        .map(AdmissionSite::Node)
+        .filter(|id| ids.contains(id))
+        .collect();
+    if !parents.is_empty() {
+        let mut ranges = region_ranges(ctx, sources, |id| {
+            parents.contains(&AdmissionSite::Node(id))
+        });
+        if ranges.is_empty() {
+            ranges = mapped_ranges(ctx, &parents);
+        }
+        report(ranges, move_region);
+    }
+    let runs = ids - &parents;
+    if !runs.is_empty() {
+        report(mapped_ranges(ctx, &runs), "Keep only text runs inside the paragraph. Move other elements to a surrounding `column`.");
+    }
+}
+
+fn region_ranges(
+    ctx: &AdmissionContext<'_>,
+    sources: &BTreeMap<&Path, &str>,
+    rejected: impl Fn(exact_plan::NodesId) -> bool,
+) -> Vec<Range> {
+    ctx.plan
+        .regions
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.parent.is_some_and(&rejected))
+        .filter_map(|(i, _)| ctx.map.region(i))
+        .filter_map(|(file, (start, _))| span_to_range(ctx.cwd, sources, file, start))
+        .collect()
+}
+
 fn ranges_for_key(
     ctx: &AdmissionContext<'_>,
     sources: &BTreeMap<&Path, &str>,
@@ -459,15 +616,14 @@ fn ranges_for_key(
     }
     if key == "regions.container" {
         if let Some(span) = (exact_core_plan::REGIONS.interval)(ctx.plan) {
-            return ctx
-                .plan
-                .regions
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.parent == Some(span.parent))
-                .filter_map(|(i, _)| ctx.map.region(i))
-                .filter_map(|(file, (start, _))| to_range((file, start)))
-                .collect();
+            let leaves = region_ranges(ctx, sources, |id| {
+                exact_schema::NodeType::from_wire(ctx.plan.node(id).node_type)
+                    .is_some_and(|kind| !kind.can_hold_children())
+            });
+            if !leaves.is_empty() {
+                return leaves;
+            }
+            return region_ranges(ctx, sources, |id| id == span.parent);
         }
     }
     if key == "table.tools" {

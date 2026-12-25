@@ -22,6 +22,9 @@ pub struct Artwork {
     pub pictures: BTreeMap<String, Vec<u8>>,
     symbols: BTreeMap<String, Record>,
     vectors: BTreeMap<u32, Record>,
+    /// Where the app's modules save, which `app:/data/` names.
+    #[cfg(feature = "own-pictures")]
+    pub folder: Option<std::path::PathBuf>,
 }
 
 impl Artwork {
@@ -42,6 +45,8 @@ impl Artwork {
             pictures,
             symbols: records(symbols)?,
             vectors: records(vectors)?,
+            #[cfg(feature = "own-pictures")]
+            folder: None,
         })
     }
 
@@ -49,6 +54,13 @@ impl Artwork {
     pub fn needed(plan: &Plan) -> bool {
         let shows = [NodeType::Image as u8, NodeType::Svg as u8];
         plan.nodes.iter().any(|n| shows.contains(&n.node_type))
+    }
+
+    fn owns(&self, _source: &str) -> bool {
+        #[cfg(feature = "own-pictures")]
+        return self.folder.is_some() && crate::own_pictures::owns(_source);
+        #[cfg(not(feature = "own-pictures"))]
+        false
     }
 
     /// Every literal source and drawing of `plan` is here.
@@ -60,6 +72,7 @@ impl Artwork {
                     source.is_empty()
                         || self.pictures.contains_key(&source)
                         || exact_linux_api::read_url(&source)
+                        || self.owns(&source)
                 }
             };
             if !held {
@@ -98,16 +111,24 @@ pub(crate) fn remote(plan: &Plan) -> bool {
 /// The package's own pictures, each decoded when an image first shows it.
 type Sizes = Arc<Mutex<HashMap<String, Option<(f32, f32)>>>>;
 
-/// Give each image its picture from the package or the network.
+/// Give each image its picture from the package, the app's folder or the network.
 pub(crate) fn pictures(
     artwork: Arc<Artwork>,
     mut web: Option<(Pictures, Web)>,
+    _wake: std::sync::Weak<impl Fn() + Send + Sync + 'static>,
 ) -> (Pictures, Box<dyn Artist>) {
     let sizes = Sizes::default();
+    #[cfg(feature = "own-pictures")]
+    let mut own = artwork
+        .folder
+        .clone()
+        .map(|folder| crate::own_pictures::Files::new(folder, _wake));
     let painter = Painter {
         artwork: artwork.clone(),
         local: sizes.clone(),
         web: web.as_ref().map(|(_, web)| web.clone()),
+        #[cfg(feature = "own-pictures")]
+        own: own.as_ref().map(|(_, own)| own.clone()),
         drawings: HashMap::new(),
         kept: 0,
     };
@@ -124,6 +145,10 @@ pub(crate) fn pictures(
             sizes.lock().unwrap().insert(source.to_owned(), size);
             return crate::picture::fit(raster?, 1024).ok();
         }
+        #[cfg(feature = "own-pictures")]
+        if crate::own_pictures::owns(source) {
+            return own.as_mut()?.0.ask(source);
+        }
         web.as_mut().and_then(|(ask, _)| ask(source))
     };
     (Box::new(provide), Box::new(painter))
@@ -139,6 +164,8 @@ struct Painter {
     artwork: Arc<Artwork>,
     local: Sizes,
     web: Option<Web>,
+    #[cfg(feature = "own-pictures")]
+    own: Option<crate::own_pictures::Own>,
     drawings: HashMap<(Name, Inks, (u32, u32)), Rc<Picture>>,
     kept: usize,
 }
@@ -197,6 +224,10 @@ impl Artist for Painter {
         if self.artwork.pictures.contains_key(source) {
             let size = *self.local.lock().unwrap().get(source)?;
             return Some(size.ok_or(()));
+        }
+        #[cfg(feature = "own-pictures")]
+        if crate::own_pictures::owns(source) {
+            return self.own.as_ref()?.outcome(source);
         }
         self.web.as_ref()?.outcome(source)
     }

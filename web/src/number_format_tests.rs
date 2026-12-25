@@ -78,9 +78,5 @@ if ($styled(NaN, "percent", "") !== "") throw Error("NaN");
 if (compared !== 244) throw Error("compared " + compared);
 if (created !== formats.size) throw Error(created + " formatters for " + formats.size + " formats");"#
     );
-    assert!(std::process::Command::new("bun")
-        .args(["-e", &probe])
-        .status()
-        .unwrap()
-        .success());
+    crate::tests::run_js(&probe);
 }

@@ -48,6 +48,7 @@ const PLACED_ATTRS: &[&str] = &[
     "listStyle",
     "navigate",
     "popover",
+    crate::grouped::REQUIRES,
     "role",
     "surface",
     "swipeLeading",
@@ -833,6 +834,7 @@ pub(crate) fn prepare(
         capture_callers,
         false,
         None,
+        &mut false,
         work,
     )
 }
@@ -865,6 +867,8 @@ fn needs_expanded_ids(file: &contract_syntax::File, expanded: &contract_syntax::
     })
 }
 
+/// With `apart`, the components that draw `children` at more than one place expand. Without it,
+/// admission sets `apart` when only that can give the page's types.
 pub(crate) fn prepare_with_expanded_tier(
     file: &contract_syntax::File,
     types: &contract_types::Types,
@@ -872,6 +876,7 @@ pub(crate) fn prepare_with_expanded_tier(
     capture_callers: bool,
     allow_frames: bool,
     mut census: Option<&mut crate::FramingCensus>,
+    apart: &mut bool,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
@@ -959,6 +964,8 @@ pub(crate) fn prepare_with_expanded_tier(
         })
     };
     let placed_vars = crate::var_tokens::placed(file);
+    let repeats = crate::components_frames::draw_children_twice(&file.components);
+    let expands = |name: &str| *apart && repeats.contains(name);
     let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
@@ -996,7 +1003,9 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if placed_vars.contains(c.name.as_str()) {
+        let candidate = if expands(&c.name) {
+            Err("repeated-children")
+        } else if placed_vars.contains(c.name.as_str()) {
             Err("scoped-property")
         } else if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
             Err("page-root")
@@ -1130,7 +1139,7 @@ pub(crate) fn prepare_with_expanded_tier(
         copied = plain.map(|(c, _)| c.name.as_str()).collect();
     }
     // A child copied into a shared wrapper also loses the caller's ancestors.
-    copied.retain(|name| !placed_vars.contains(name));
+    copied.retain(|name| !placed_vars.contains(name) && !expands(name));
     // A copy reads the router by name, so a body that gives the name to another value cannot
     // hold one. A router that the body declares under the name serves the copy.
     let bodies = || file.components.iter().zip(&types.components);
@@ -1408,10 +1417,12 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             return None;
         }
-        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex) else {
+        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex, false) else {
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("type-projection-fallback");
             }
+            // A kept call holds its `children` once, however many places draw them.
+            *apart = !*apart && !repeats.is_empty();
             return None;
         };
         return Some(Prepared {

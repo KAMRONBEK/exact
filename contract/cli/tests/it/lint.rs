@@ -1087,28 +1087,45 @@ fn style_declarations_are_suggested_as_attributes_that_compile() {
     }
 }
 
-/// The views of the app's own modules. As in the driver, their props and events
-/// can have any name. The lint reads nothing else of them.
-fn local_views(
+/// The views of the app's own modules and of the browser, by the names the app
+/// gives them. As in the driver, their props and events can have any name. The
+/// lint reads nothing else of them.
+fn declared_views(
     app: &std::path::Path,
+    file: &contract_syntax::File,
 ) -> std::collections::BTreeMap<String, contract_lower::DeclaredView> {
-    let mut views = std::collections::BTreeMap::new();
+    use exact_module_schema::local::{interface, webview};
+    let mut modules = Vec::new();
+    if file
+        .uses
+        .iter()
+        .any(|used| used.path == webview::PACKAGE_ID)
+    {
+        modules.push((webview::PACKAGE_ID.to_owned(), webview::schema()));
+    }
     for module in std::fs::read_dir(app.join("modules")).into_iter().flatten() {
         let module = module.unwrap().path();
-        if !module.join("module.contract").is_file() {
-            continue;
+        if module.join("module.contract").is_file() {
+            let id = format!("local/{}", module.file_name().unwrap().to_string_lossy());
+            let schema = interface(app, &id).unwrap();
+            modules.push((id, schema));
         }
-        let id = format!("local/{}", module.file_name().unwrap().to_string_lossy());
-        let schema = exact_module_schema::local::interface(app, &id).unwrap();
+    }
+    let mut views = std::collections::BTreeMap::new();
+    for (id, schema) in modules {
+        let used = file.uses.iter().filter(|used| used.path == id);
+        let names: Vec<_> = used.flat_map(|used| &used.names).collect();
         views.extend(schema.views.into_iter().map(|view| {
+            let renamed = names.iter().find(|name| name.name == view.name);
+            let tag = renamed.and_then(|name| name.alias.clone());
             let events = view.events.into_iter().map(|event| event.name);
-            let names = view.props.into_iter().map(|prop| prop.name).chain(events);
+            let props = view.props.into_iter().map(|prop| prop.name).chain(events);
             let declared = contract_lower::DeclaredView {
                 extension: id.clone(),
-                props: names.map(|name| (name, String::new())).collect(),
+                props: props.map(|name| (name, String::new())).collect(),
                 ..Default::default()
             };
-            (view.name, declared)
+            (tag.unwrap_or(view.name), declared)
         }));
     }
     views
@@ -1143,7 +1160,8 @@ fn the_element_lint_finds_nothing_in_any_app() {
                     package: None,
                     root: None,
                 });
-        let found = contract_lower::lint_with_views(&file, &local_views(path.parent().unwrap()));
+        let found =
+            contract_lower::lint_with_views(&file, &declared_views(path.parent().unwrap(), &file));
         assert!(found.is_empty(), "{}: {found:?}", path.display());
     }
     assert!(

@@ -1,7 +1,7 @@
 //! `web_routes.separate` and the report beside it (LLP 1177.022.000). The fixtures put a
 //! marker in each route's view, and the checks look for it in the published files.
-use crate::census::{Census, PublicationWork};
-use crate::{build_for, drawing, Build, ColdEntries, Envelope};
+use crate::census::PublicationWork;
+use crate::{ColdEntries, Envelope, Measure};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -55,21 +55,8 @@ fn publish(
 }
 
 fn build(app: &Path, out: &Path, work: PublicationWork) -> Envelope {
-    let mut census = Census::default();
-    census.publication_work = std::rc::Rc::new(work);
-    build_for(
-        &Build {
-            app: app.into(),
-            out: out.into(),
-            development: false,
-            fragment: None,
-        },
-        None,
-        ColdEntries::Automatic,
-        drawing::Transport::Worker,
-        crate::Measure::RawOnly,
-        &mut census,
-    )
+    let request = crate::tests::options(app, out);
+    crate::tests::build_with_work(&request, ColdEntries::Automatic, Measure::RawOnly, work)
 }
 
 fn read(temp: &tempfile::TempDir, file: &str) -> String {
@@ -98,6 +85,12 @@ fn first_load(temp: &tempfile::TempDir, file: &str) -> String {
         }
     }
     text
+}
+
+#[track_caller]
+fn assert_refusal(result: &Envelope, reason: &str) {
+    let message = refusal(result);
+    assert!(message.contains(reason), "expected {reason:?} in {message}");
 }
 
 fn refusal(result: &Envelope) -> &str {
@@ -182,7 +175,7 @@ fn a_blocked_route_names_what_blocks_it_and_publishes_nothing() {
         ),
     ] {
         let (result, temp) = publish(&source, Some(json!(["admin"])), Default::default());
-        assert!(refusal(&result).contains(why), "{}", refusal(&result));
+        assert_refusal(&result, why);
         assert_eq!(result.findings[0].id, "web.route-not-separate");
         assert!(!temp.path().join("site").exists());
     }
@@ -196,11 +189,7 @@ fn an_else_view_is_refused_and_shown_its_source() {
         Some(json!(["admin"])),
         Default::default(),
     );
-    assert!(
-        refusal(&result).contains("index.html"),
-        "{}",
-        refusal(&result)
-    );
+    assert_refusal(&result, "index.html");
     assert!(result.findings[0].range.is_some());
 }
 
@@ -252,18 +241,6 @@ fn a_check_leaves_separation_to_the_release() {
     assert!(findings.is_empty(), "{findings:?}");
 }
 
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        match entry.file_type().unwrap().is_dir() {
-            true => copy(&entry.path(), &target),
-            false => drop(std::fs::copy(entry.path(), target).unwrap()),
-        }
-    }
-}
-
 /// `read-routes` with the given routes listed, on the data split it already uses.
 fn listed_read_routes(names: Value, work: PublicationWork) -> Envelope {
     read_routes(names, "", work)
@@ -273,7 +250,7 @@ fn listed_read_routes(names: Value, work: PublicationWork) -> Envelope {
 fn read_routes(names: Value, extra: &str, work: PublicationWork) -> Envelope {
     let temp = tempfile::tempdir().unwrap();
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/route-loading/read-routes");
-    copy(&from, temp.path());
+    crate::tests::copy_fixture(&from, temp.path());
     let path = temp.path().join("app.json");
     let mut manifest: Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -320,11 +297,7 @@ fn seeded_views_left_in_the_runtime_are_refused() {
         },
     ] {
         let result = listed_read_routes(json!(["item"]), work);
-        assert!(
-            refusal(&result).contains("regions/"),
-            "{}",
-            refusal(&result)
-        );
+        assert_refusal(&result, "regions/");
     }
 }
 
@@ -343,11 +316,7 @@ fn an_unsettled_test_is_not_proof() {
     let late = "      if n > 0 && top(nav).name == \"admin\":\n        text \"ADMIN-VIEW late\"\n";
     let source = app(OWN, "", 14) + late;
     let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
-    assert!(
-        refusal(&result).contains("cannot tie"),
-        "{}",
-        refusal(&result)
-    );
+    assert_refusal(&result, "cannot tie");
     let (settled, temp) = publish(
         &(app(OWN, "", 14) + "        if n > 0:\n          text \"ADMIN-VIEW late\"\n"),
         Some(json!(["admin"])),
@@ -547,11 +516,7 @@ fn a_dormant_page_answers_for_the_module_that_wakes_it() {
         "{loading}"
     );
     let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
-    assert!(
-        refusal(&result).contains("cannot tie"),
-        "{}",
-        refusal(&result)
-    );
+    assert_refusal(&result, "cannot tie");
 }
 
 /// Every page draws the root of each tab, so no tab loads separately. A tab panel waits instead.
@@ -614,34 +579,22 @@ fn a_view_that_two_routes_share_is_neither_routes_own() {
         component App:\n  view:\n    column:\n      if top(nav).name == \"home\":\n        text \"HOME-VIEW\"\n\
         \x20     if [\"docs\", \"help\"].includes(top(nav).name):\n        text \"SUPPORT-VIEW\"\n";
     let (result, _temp) = publish(source, Some(json!(["docs"])), Default::default());
-    assert!(
-        refusal(&result).contains("cannot tie"),
-        "{}",
-        refusal(&result)
-    );
+    assert_refusal(&result, "cannot tie");
 }
 
-/// The transactional split opens a route without a parent as a tab, which the router does not.
+/// A top-level page beside the first one leaves it like any other route.
 #[test]
-fn a_parentless_route_gets_no_waiver() {
+fn a_required_route_can_be_a_top_level_page() {
     let nested = "  home \"/\" render=build:\n    admin";
-    let follow = |source: String| {
-        let handler = "  action follow(url: string):\n    nav = go(nav, url)\n  action go:";
-        source.replacen("  action go:", handler, 1).replacen(
-            "    column:\n",
-            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
-            1,
-        )
-    };
     for flat in [
         "  tab home \"/\" render=build\n  admin",
         "  home \"/\" render=build\n  admin",
     ] {
-        let depth = "      text `depth ${depth(nav)}`\n";
-        let source = follow(app(OWN, "", 14) + depth).replacen(nested, flat, 1);
-        let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
-        let why = refusal(&result);
-        assert!(why.contains("index.html carries its view"), "{flat}: {why}");
+        let source = app(OWN, "", 14).replacen(nested, flat, 1);
+        let (result, temp) = publish(&source, Some(json!(["admin"])), Default::default());
+        assert_eq!(result.exit_code, 0, "{flat}: {:?}", result.findings);
+        assert!(!first_load(&temp, "index.html").contains("ADMIN-VIEW"));
+        assert!(first_load(&temp, "admin/index.html").contains("ADMIN-VIEW"));
     }
 }
 
@@ -691,9 +644,5 @@ fn an_unsettled_view_with_a_computed_key_is_refused() {
     let extra = "      if count > 0 && entry.name == \"about\":\n".to_owned() + &views.concat();
     let result = read_routes(json!(["about"]), &extra, Default::default());
     assert_eq!(result.exit_code, 1, "{}", result.result);
-    assert!(
-        refusal(&result).contains("cannot tie"),
-        "{}",
-        refusal(&result)
-    );
+    assert_refusal(&result, "cannot tie");
 }

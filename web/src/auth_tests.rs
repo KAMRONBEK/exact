@@ -138,18 +138,7 @@ if(feed.count||feed.active||feed.enabled||feed.current||feed.hasMore||feed.curso
 "#;
     let pages = crate::resource::sources::page_helpers(false);
     let equal = crate::derive::equality();
-    let output = std::process::Command::new("bun")
-        .args([
-            "-e",
-            &format!("{equal}{pages}{release}{setup}{auth}{check}"),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&format!("{equal}{pages}{release}{setup}{auth}{check}"));
 }
 
 #[test]

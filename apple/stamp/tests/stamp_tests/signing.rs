@@ -338,6 +338,12 @@ fn seeded_shared_keychain_groups_keep_each_bundles_default_first() {
         let own = "org.example.store";
         let shared = "org.example.signin";
         let files = "org.example.files";
+        let source = contract::Manifest::read(app.path()).unwrap();
+        let grants = Entitlements::new(&source, own, sdk, true, false, false);
+        let mut reader = grants.share_extension(&source);
+        reader.read_keychain_of(&grants);
+        let id = format!("{prefix}{own}");
+        assert_eq!(reader.keychain_access_groups, [format!("{id}.share"), id]);
         for declared in [vec![shared, files], vec![own], vec![shared, own, files]] {
             let plan = development_plan(app.path(), sdk, manifest(json!(declared)));
             assert_eq!(plan.stampable, sdk == SdkTarget::Device);

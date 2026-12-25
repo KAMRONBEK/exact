@@ -149,6 +149,8 @@ slider = ["exact-core-engine/painted-range"]
 toggles = ["exact-core-engine/painted-range"]
 # The system's colours in place of the app's (LLP 1271.005 D4).
 contrast = []
+# What the page does not paint stays clear, for a window over the desktop (LLP 1271.005 D9).
+clear-ground = []
 reorder-steps = []
 signed-updates = ["desktop", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "dep:serde_json", "rustix/process", "dep:sha2"]
 signed-network = ["signed-updates", "http-tls"]

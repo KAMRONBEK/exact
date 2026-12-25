@@ -3,6 +3,7 @@
 mod account;
 use crate::Result;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
+use exact_pkg_device as device;
 use exact_pkg_in_app_browser as browser;
 use exact_pkg_location as location;
 use sha2::{Digest, Sha256};
@@ -11,6 +12,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+const RUNTIME: &str = include_str!("../../../modules/android-runtime/ExactModules.kt");
 const API: &str = "package exact.android.app\n\nimport exact.android.*\n\n";
 
 /// The Kotlin type, reader and writer for one wire value.
@@ -60,7 +62,12 @@ fn codec(t: &TypeRef, value: &str, depth: usize) -> Result<(String, String, Stri
     })
 }
 
-fn bindings(schema: &ModuleSchema, pkg: &str, provider: Option<&str>) -> Result<Option<String>> {
+/// `provider` is the package and class of a standard provider, which has its own types.
+fn bindings(
+    schema: &ModuleSchema,
+    pkg: &str,
+    provider: Option<(&str, &str)>,
+) -> Result<Option<String>> {
     // Generate the whole selected slice in wire name order, including unused operations.
     fn arg(f: &exact_module_schema::FieldDecl) -> (&str, &TypeRef) {
         (&f.name, &f.ty)
@@ -104,11 +111,21 @@ fn bindings(schema: &ModuleSchema, pkg: &str, provider: Option<&str>) -> Result<
         return Ok(None);
     }
     let mut src = format!("package {pkg}\n\nimport exact.android.ExactModuleContext\nimport exact.android.ExactCommand\nimport exact.android.app.Arguments\nimport exact.android.app.Answer\n\n");
-    if provider.is_some() {
-        src.push_str("import exact.modules.exact_media.*\n\n");
+    if let Some((package, _)) = provider {
+        src.push_str(&format!("import {package}.*\n\n"));
     }
-    for name in schema.enums.iter().map(|e| &e.name) {
-        src.push_str(&format!("private fun put_{name}(out: Answer, v: String) = out.text(v)\nprivate fun get_{name}(args: Arguments) = args.text()\ninternal typealias `{name}` = String\n"));
+    if provider.is_some() {
+        let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+        for e in exact_module_schema::codegen::reachable_types(schema, &slices).enums {
+            let name = &e.name;
+            src.push_str(&format!(
+                "private fun put_{name}(out: Answer, v: {name}) = out.text(v.wire)\n"
+            ));
+        }
+    } else {
+        for name in schema.enums.iter().map(|e| &e.name) {
+            src.push_str(&format!("private fun put_{name}(out: Answer, v: String) = out.text(v)\nprivate fun get_{name}(args: Arguments) = args.text()\ninternal typealias `{name}` = String\n"));
+        }
     }
     for shape in &schema.shapes {
         let name = &shape.name;
@@ -136,7 +153,7 @@ fn bindings(schema: &ModuleSchema, pkg: &str, provider: Option<&str>) -> Result<
             write.join("\n    ")
         ));
     }
-    let owner = provider.map(|name| format!("{name}.")).unwrap_or_default();
+    let owner = provider.map_or(String::new(), |(_, name)| format!("{name}."));
     src.push_str(&format!("internal suspend fun {owner}invokeExact(context: ExactModuleContext, operation: String, bytes: ByteArray, command: ExactCommand, emit: suspend (ByteArray, Boolean) -> Unit): ByteArray {{\n    val args = Arguments(bytes)\n    val out = Answer()\n    when (operation) {{\n"));
     for (name, (args, result, command)) in calls {
         let count = args.len();
@@ -233,6 +250,7 @@ fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
 /// its capability and explain the request.
 fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, String)> {
     let mut schema = match local::provider_interface(id) {
+        device::PACKAGE_ID => local::device_provider(plan, id, device::schema()),
         location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
         _ => local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android),
     }?;
@@ -256,12 +274,12 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
         "Explain {permission} in app.json permissions for {id}");
     // The app call codec represents optional fields as option values.
     for field in schema.shapes.iter_mut().flat_map(|shape| &mut shape.fields) {
-        if field.optional {
+        if field.optional && !matches!(field.ty, TypeRef::Option { .. }) {
             field.ty = TypeRef::Option {
                 inner: Box::new(field.ty.clone()),
             };
-            field.optional = false;
         }
+        field.optional = false;
     }
     Ok((schema, permission))
 }
@@ -278,7 +296,9 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         Default::default()
     };
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
-        if let local::media::PACKAGE_ID | location::PACKAGE_ID = local::provider_interface(id) {
+        if let local::media::PACKAGE_ID | device::PACKAGE_ID | location::PACKAGE_ID =
+            local::provider_interface(id)
+        {
             permitted(plan, id, &root)?;
             continue;
         }
@@ -350,7 +370,8 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let mut custom_tabs = false;
     let mut prompts = String::new();
     let mut permissions = BTreeSet::new();
-    let mut header = " {".to_string();
+    let mut held = String::new();
+    let mut closes = Vec::new();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
         libraries::Libraries::for_app(&root, &routes)?
     } else {
@@ -365,11 +386,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             let interface =
                 exact_module_schema::codegen::generate_kotlin(&schema, local::media::AUDIO)?;
             write(dir, "MediaSlice.kt", &interface.content)?;
-            write(
-                dir,
-                "MediaRuntime.kt",
-                include_str!("../../../modules/android-runtime/ExactModules.kt"),
-            )?;
+            write(dir, "ModuleRuntime.kt", RUNTIME)?;
             write(
                 dir,
                 "ExactMedia.kt",
@@ -391,8 +408,12 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             } else {
                 "RecordingProvider"
             };
-            header = format!(", AutoCloseable {{\n    private val recorder = exact.modules.exact_media.{class}()\n    override fun close() = recorder.close()\n");
-            let bindings = bindings(&schema, "exact.android.app", Some(class))?
+            held.push_str(&format!(
+                "    private val recorder = exact.modules.exact_media.{class}()\n"
+            ));
+            closes.push("recorder.close()");
+            let provider = Some(("exact.modules.exact_media", class));
+            let bindings = bindings(&schema, "exact.android.app", provider)?
                 .ok_or("Missing recording operations")?;
             write(dir, "MediaBindings.kt", &bindings)?;
             sources += 5 + usize::from(metered);
@@ -402,6 +423,26 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             ));
             permissions.insert(permission);
             calls.push_str(&format!("        \"{id}\" -> recorder.invokeExact(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
+            continue;
+        }
+        if local::provider_interface(id) == device::PACKAGE_ID {
+            let (schema, permission) = permitted(plan, id, &root)?;
+            // The permission is granted at install, so no call asks for it.
+            permissions.insert(permission);
+            let interface = exact_module_schema::codegen::generate_kotlin(&schema, device::CORE)?;
+            write(dir, "DeviceSlice.kt", &interface.content)?;
+            write(dir, "ModuleRuntime.kt", RUNTIME)?;
+            for (name, source) in device::ANDROID_SOURCES {
+                write(dir, name, source)?;
+            }
+            held.push_str("    private val device = exact.modules.exact_device.DeviceProvider()\n");
+            closes.push("device.close()");
+            let provider = Some(("exact.modules.exact_device", "DeviceProvider"));
+            let bindings = bindings(&schema, "exact.android.app", provider)?
+                .ok_or("Missing device operations")?;
+            write(dir, "DeviceBindings.kt", &bindings)?;
+            sources += 5;
+            calls.push_str(&format!("        \"{id}\" -> device.invokeExact(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
             continue;
         }
         let (schema, pkg, approved) = if local::provider_interface(id) == browser::PACKAGE_ID {
@@ -491,6 +532,12 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     }
     if !calls.is_empty() {
         write(dir, "LocalValues.kt", include_str!("LocalValues.kt"))?;
+        let header = if held.is_empty() {
+            " {".to_string()
+        } else {
+            let closes = closes.join("; ");
+            format!(", AutoCloseable {{\n{held}    override fun close() {{ {closes} }}\n")
+        };
         write(dir, "calls.kt", &format!("{API}class GeneratedLocalCalls : ExactOperationEntry{header}\n{account}{prompts}    override fun presentation(packageId: String, operation: String): Set<String>? = when (\"$packageId/$operation\") {{\n{presentations}        else -> null\n    }}\n    override suspend fun invoke(context: ExactModuleContext, packageId: String, operation: String, arguments: ByteArray, command: ExactCommand): ByteArray = when (packageId) {{\n{calls}        else -> error(\"Unknown local package\")\n    }}\n}}\n"))?;
     }
     if has_local && views.is_empty() && calls.is_empty() {
@@ -547,12 +594,22 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             write(dir, "ExactNotices.txt", &libraries.notices)?;
             Some(Sha256::digest(&libraries.notices).into())
         };
+        libraries.runtime.add_resources(dir, &libraries.resources)?;
+        let receipt = libraries.runtime.receipt(dir)?;
         let marker = release_class(
             &release,
             linked.inventory.as_deref(),
             notices,
             linked.components,
+            &libraries.runtime.services,
+            receipt.as_deref(),
         );
+        if let Some(digest) = linked.components {
+            write(dir, "component-digest", digest)?;
+        }
+        if receipt.is_some() {
+            write(dir, "consumer-marker", &marker)?;
+        }
         let class = format!("package exact.android.app\n\ninternal class {marker}\n");
         write(dir, "release.kt", &class)?;
         write(dir, "ExactModules.json", release)?;
@@ -564,12 +621,17 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
 // The APK must contain the carrier compiled for these native inputs, even when a
 // previous build used the same provider package and the same Kotlin entry names.
 const RELEASE_CLASS: &str = "ExactModuleRelease_";
+const CONSUMER_CLASS: &str = "ExactConsumerRelease_";
+pub(crate) const SERVICES: &str = "META-INF/services/";
+pub(crate) type Services = BTreeMap<String, Vec<String>>;
 
-fn release_class(
+pub(crate) fn release_class(
     release: &[u8],
     resources: Option<&[u8]>,
     notices: Option<[u8; 32]>,
     components: Option<[u8; 32]>,
+    services: &Services,
+    receipt: Option<&[u8]>,
 ) -> String {
     let mut hash = Sha256::new();
     hash.update(release);
@@ -583,6 +645,15 @@ fn release_class(
         hash.update(b"\0components\0");
         hash.update(digest);
     }
+    if !services.is_empty() {
+        hash.update(b"\0services\0");
+        hash.update(serde_json::to_vec(services).expect("string map"));
+    }
+    if let Some(bytes) = receipt {
+        hash.update(b"\0consumer\0");
+        hash.update(bytes);
+        return format!("{CONSUMER_CLASS}{:x}", hash.finalize());
+    }
     format!("{RELEASE_CLASS}{:x}", hash.finalize())
 }
 
@@ -592,18 +663,43 @@ pub(crate) fn check_release_class(
     resources: Option<&[u8]>,
     notices: Option<[u8; 32]>,
     components: Option<[u8; 32]>,
+    services: &Services,
+    receipt: Option<&[u8]>,
 ) -> Result<()> {
     if components.is_some() && release.is_none() {
         bail!("Unexpected Android component, protocol filter or exported activity. Rebuild with approved libraries.");
     }
-    let expected = release.map(|bytes| release_class(bytes, resources, notices, components));
+    if !services.is_empty() && release.is_none() {
+        bail!("Unexpected service descriptor without Android providers. Remove the service.");
+    }
+    for name in services.keys().chain(services.values().flatten()) {
+        if !classes.contains(name) {
+            bail!(
+                "Missing service class {name} in Android DEX. Rebuild the app with its providers."
+            );
+        }
+    }
+    if let Some(bytes) = receipt {
+        let (_, required, _): (String, Vec<String>, Vec<String>) = serde_json::from_slice(bytes)
+            .map_err(|_| "Invalid ExactKeep.json. Rebuild with the approved Android libraries.")?;
+        if let Some(name) = required.iter().find(|name| !classes.contains(*name)) {
+            bail!(
+                "Consumer rule requires {name} in Android DEX. Rebuild with the library's rules."
+            );
+        }
+        if release.is_none() {
+            bail!("Unexpected ExactKeep.json without Android providers. Rebuild the app.");
+        }
+    }
+    let expected = release
+        .map(|bytes| release_class(bytes, resources, notices, components, services, receipt));
     let mut markers = classes
         .iter()
         .filter_map(|name| name.strip_prefix("exact.android.app."))
-        .filter(|name| name.starts_with(RELEASE_CLASS));
+        .filter(|name| name.starts_with(RELEASE_CLASS) || name.starts_with(CONSUMER_CLASS));
     if markers.next() != expected.as_deref() || markers.next().is_some() {
         return Err(
-            "Android provider DEX disagrees with the module release, manifest components, resources or ExactNotices.txt. Rebuild the app.".into(),
+            "Android provider DEX disagrees with the module release, manifest components, services, resources or ExactNotices.txt. Rebuild the app.".into(),
         );
     }
     Ok(())

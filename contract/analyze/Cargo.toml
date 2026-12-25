@@ -14,5 +14,6 @@ crate-type = ["rlib"]
 bench = false
 
 [dependencies]
+exact-stdlib = { path = "../../engine/stdlib" }
 contract-syntax = { path = "../syntax" }
 contract-types = { path = "../types" }

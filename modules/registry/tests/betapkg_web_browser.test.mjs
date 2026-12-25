@@ -686,6 +686,44 @@ test("the published meter shows 28 bars from one microphone and resets on stop",
   }
 }, 30000);
 
+test("a published app asks its server again when the browser is back online", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = join(ROOT, "modules/packages/device/tests/reconnect");
+  const dir = mkdtempSync(join(tmpdir(), "exact-reconnect-"));
+  const site = join(dir, "release");
+  const browser = await suiteBrowser("chromium", ENGINES.chromium.launch);
+  try {
+    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
+    expect(build.exitCode, build.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", build.stdout);
+    await withStaticHandler(site, async origin => {
+      const page = await browser.newPage();
+      try {
+        let saved = false;
+        await page.route("https://notes.example/**", route => saved
+          ? route.fulfill({json: {saved}, headers: {"access-control-allow-origin": "*"}})
+          : route.abort());
+        await page.goto(origin);
+        const shows = (id, text) => page.waitForFunction(([id, text]) =>
+          document.querySelector(`[data-testid="${id}"]`)?.textContent === text, [id, text]);
+        await shows("revision", "1");
+        await shows("edit", "Not confirmed");
+        await page.context().setOffline(true);
+        await shows("connection", "none");
+        saved = true;
+        await page.context().setOffline(false);
+        await shows("revision", "3");
+        await shows("edit", "Saved");
+      } finally {
+        await page.close();
+      }
+    });
+  } finally {
+    await browser.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 30000);
+
 test("web push clicks open only destinations under the publication root", async () => {
   const root = "https://example.org/app/";
   const opened = [], events = [];

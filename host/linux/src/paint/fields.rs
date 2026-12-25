@@ -28,7 +28,7 @@ pub fn bullets(text: &str) -> String {
 #[derive(Clone, Debug)]
 pub struct Covers {
     field: Rect,
-    /// The colour behind the field's text, in 0xAARRGGBB order.
+    /// The colour behind the field's text, in 0xAARRGGBB order. A clear one is none.
     pub paper: Option<u32>,
     pub above: Vec<Rect>,
 }
@@ -113,6 +113,7 @@ pub(super) fn field<const HARDWARE: bool>(
         let grid = native.grid();
         let inside = grid.rect(rect).intersect(grid.clip(clip).rect);
         let paper = frame.pixel(inside.x + inside.w / 2, inside.y + inside.h / 2);
+        let paper = paper.filter(|argb| argb >> 24 == 0xff);
         out.covers = Some(Covers::of(bounds, paper));
     }
     let label = Label {

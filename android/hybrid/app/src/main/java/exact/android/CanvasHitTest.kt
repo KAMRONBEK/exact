@@ -8,7 +8,7 @@ internal typealias ListLanding = () -> Pair<Float, Float>?
 internal class CanvasHitResult(
     private val rootOverride: Int = 0,
     private val wheel: Boolean = false,
-) : CanvasHitState() {
+) : ToggleHit() {
     var pressableId = 0
     var pressableGen = 0
     var pressableX = 0f
@@ -57,6 +57,7 @@ internal class CanvasHitResult(
 
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode) {
+        if (TOGGLES) meet(node)
         val touch = if (CANVAS_SCROLL && wheel) 0 else node.motion?.touch ?: 0
         axes = axes and when (touch) {
             1 -> 0
@@ -162,6 +163,7 @@ internal fun hitTestScene(
                 fieldPath = fieldPath,
             )
         }
+        if (TOGGLES && !wheel) result.pressToggle(scene, renderRootOverride, xDp, yDp, transformFor)
         return result
     }
     for (i in scene.roots.size - 1 downTo 0) {
@@ -184,6 +186,7 @@ internal fun hitTestScene(
             break
         }
     }
+    if (TOGGLES && !wheel) result.pressToggle(scene, 0, xDp, yDp, transformFor)
     return result
 }
 
@@ -338,7 +341,7 @@ private fun hitTestNode(
     }
     if (!node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         node.bgColor == 0 && (!EXACT_GRADIENTS_ENABLED || !scene.gradients.isPainted(node.id)) &&
-        (!node.isPressable || node.isDisabled) && node.hitPolicy == 0) return false
+        (!node.isPressable || node.isDisabled) && node.hitPolicy == 0 && !(TOGGLES && node.isToggleLabel)) return false
     if ((WEB_FRAMES || (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled)) &&
         !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         (!node.isPressable || node.isDisabled) && node.hitPolicy == 0 &&

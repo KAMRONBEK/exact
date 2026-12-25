@@ -121,9 +121,13 @@ impl StylePropId {
     pub const INSET_INLINE_START: Self = Self(98);
     pub const INSET_INLINE_END: Self = Self(99);
     pub const GRID_ROWS: Self = Self(100);
+    /// The box's place among its flex or grid siblings, a signed integer's bits.
+    pub const ORDER: Self = Self(101);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
-    const LAST: Self = if cfg!(exact_grid_rows) {
+    const LAST: Self = if cfg!(exact_item_order) {
+        Self::ORDER
+    } else if cfg!(exact_grid_rows) {
         Self::GRID_ROWS
     } else if cfg!(exact_inline_sides) {
         Self::INSET_INLINE_END
@@ -291,7 +295,7 @@ impl StylePropId {
             Self::LETTER_SPACING => {
                 matches!(v, Factor(bits) | Rem(bits) if f32::from_bits(bits).is_finite())
             }
-            Self::LINE_CLAMP => matches!(v, Integer(_)),
+            Self::LINE_CLAMP | Self::ORDER => matches!(v, Integer(_)),
             Self::WHITE_SPACE => matches!(v, Keyword(0..=4)),
             Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=1)),
             Self::TEXT_DECORATION => matches!(v, Keyword(0..=3)),
@@ -910,6 +914,7 @@ impl ComputedStyle {
                     && self.grid_columns() == other.grid_columns()
                     && self.grid_rows() == other.grid_rows()
                     && self.justify_items() == other.justify_items()
+                    && self.order() == other.order()
                     && self.grid_column() == other.grid_column()
                     && self.grid_row() == other.grid_row()
                     && self.grid_rem().to_bits() == other.grid_rem().to_bits()
@@ -1185,6 +1190,8 @@ impl ComputedStyle {
             (p, v) if p.scroll_spacing() => self.set_extension(p, v)?,
             #[cfg(exact_grid_rows)]
             (P::GRID_ROWS, v) => self.set_extension(p, v)?,
+            #[cfg(exact_item_order)]
+            (P::ORDER, v) => self.set_extension(p, v)?,
             (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
             (P::LETTER_SPACING, StyleValue::Points(bits)) => {
                 self.set_extension(p, StyleValue::Factor(bits))?;

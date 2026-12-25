@@ -42,6 +42,7 @@ fn reader_requires_the_matching_swift_provider() {
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
+            exact_pkg_device::schema,
             exact_pkg_location::schema,
         );
         let select = || apple_provider(root, target, &plan, id, root, schemas);
@@ -248,7 +249,7 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
 }
 
 fn drive_pages(bins: &[&Path], form: Option<String>) -> exact_apple_tool::Result<()> {
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
     use std::net::TcpListener;
     let server = TcpListener::bind("127.0.0.1:0")?;
     let address = server.local_addr()?;
@@ -258,25 +259,33 @@ fn drive_pages(bins: &[&Path], form: Option<String>) -> exact_apple_tool::Result
         let mut followed_redirect = false;
         let mut fetched_download = false;
         let mut left = false;
-        for connection in server.incoming() {
+        'connections: for connection in server.incoming() {
             let mut stream = connection.unwrap();
-            stream
+            // Closing a loading tab can cancel the socket before the first read
+            // or partway through the request headers.
+            if stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let mut request = String::new();
-            let mut reader = BufReader::new(&stream);
-            if reader.read_line(&mut request).unwrap_or_default() == 0 {
+                .is_err()
+            {
                 continue;
             }
-            if request == "quit\n" {
+            let mut lines = BufReader::new(&stream).lines();
+            let Some(Ok(request)) = lines.next() else {
+                continue;
+            };
+            if request == "quit" {
                 break;
             }
-            for line in reader.lines() {
-                if line.unwrap().is_empty() {
-                    break;
+            loop {
+                match lines.next() {
+                    Some(Ok(line)) if line.is_empty() => break,
+                    Some(Ok(_)) => (),
+                    _ => continue 'connections,
                 }
             }
-            let path = request.split_whitespace().nth(1).unwrap();
+            let Some(path) = request.split_whitespace().nth(1) else {
+                continue;
+            };
             if path == "/disconnect" {
                 continue;
             }
@@ -288,6 +297,22 @@ fn drive_pages(bins: &[&Path], form: Option<String>) -> exact_apple_tool::Result
             }
             if path == "/pending" {
                 held.push(stream);
+                continue;
+            }
+            if path == "/partial" {
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+                     Content-Length: 131072\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+                stream.write_all(&[0; 65_536]).unwrap();
+                let end = stream.read(&mut [0]);
+                assert!(
+                    matches!(end, Ok(0))
+                        || matches!(&end, Err(e) if e.kind() == ErrorKind::ConnectionReset),
+                    "closing the tab left the download open: {end:?}"
+                );
                 continue;
             }
             followed_redirect |= path == "/redirect-target";
@@ -378,7 +403,17 @@ fn run_app_probe(
     let app = super::repo_root().join("apps").join(app);
     let temp = tempfile::tempdir()?;
     let out = temp.path();
-    build_pages(&app, out)?;
+    if app.ends_with("reading-room") {
+        let copy = out.join("app");
+        copy_reading_app(&app, &copy)?;
+        // Give the test access to accepted transfers without presenting a save sheet.
+        let files = copy.join("modules/reading-desk/macos/ArticleFiles.swift");
+        let extension = fs::read_to_string(app.join("tests/PendingTransfer.swift"))?;
+        fs::write(&files, fs::read_to_string(&files)? + "\n" + &extension)?;
+        build_pages(&copy, out)?;
+    } else {
+        build_pages(&app, out)?;
+    }
     let bin = out.join("probe");
     let mut args = strings(&[
         "--sdk",
@@ -434,4 +469,21 @@ fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<(Vec<PathBuf>
     let mut host = vec![];
     let links = packages.attach(&ctx, &mut host)?;
     Ok((host, links))
+}
+
+fn copy_reading_app(source: &Path, app: &Path) -> std::io::Result<()> {
+    let swift = "modules/reading-desk/macos";
+    fs::create_dir_all(app.join(swift))?;
+    for path in [
+        "app.contract",
+        "app.json",
+        "modules/reading-desk/module.contract",
+    ] {
+        fs::copy(source.join(path), app.join(path))?;
+    }
+    for entry in fs::read_dir(source.join(swift))? {
+        let file = entry?;
+        fs::copy(file.path(), app.join(swift).join(file.file_name()))?;
+    }
+    Ok(())
 }
