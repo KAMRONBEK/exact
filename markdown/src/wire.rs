@@ -314,7 +314,7 @@ fn open(replacements: &[(Range, String)]) -> String {
 
 /// Serialize the toolbar facts carried by the `select` event.
 pub fn selection(source: &str, range: Range) -> String {
-    selection_with(source, range, &crate::Atoms::default())
+    selection_with(source, range, crate::Atoms::empty())
 }
 
 /// The toolbar facts with `atoms` recognized (LLP 1045.000 D3): a selection

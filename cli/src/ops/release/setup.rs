@@ -100,6 +100,12 @@ pub fn setup(request: &Request) -> Outcome {
         ("android", ReleasePlatform::Android),
     ] {
         let android = platform == ReleasePlatform::Android && !cfg!(windows);
+        let service_gaps = match platform {
+            ReleasePlatform::Windows => super::service_probes::windows_service_gaps(),
+            ReleasePlatform::Linux => super::service_probes::linux_service_gaps(),
+            ReleasePlatform::Ios => super::service_probes::watchos_service_gaps(),
+            _ => Vec::new(),
+        };
         let readiness = plan_host(platform, None, android.then_some(&request.cwd))
             .map_err(|e| e.reason)
             .and_then(|mode| {
@@ -109,10 +115,14 @@ pub fn setup(request: &Request) -> Outcome {
                         crate::ops::linux::probe(kind, &[])?;
                     }
                 }
-                let mut note = None;
+                let mut notes = Vec::new();
                 if platform == ReleasePlatform::Windows {
-                    note = crate::ops::windows::setup()?;
+                    if let Some(w_note) = crate::ops::windows::setup()? {
+                        notes.push(w_note);
+                    }
                 }
+                notes.extend(service_gaps.iter().cloned());
+                let note = (!notes.is_empty()).then(|| notes.join("; "));
                 Ok((mode, note))
             });
         let row = match readiness {
@@ -129,7 +139,13 @@ pub fn setup(request: &Request) -> Outcome {
             }
             Err(reason) => {
                 lines.push(format!("  {name} unavailable — {reason}"));
-                json!({ "ready": false, "mode": null, "remedy": reason })
+                let mut row = json!({ "ready": false, "mode": null, "remedy": reason });
+                if !service_gaps.is_empty() {
+                    let note = service_gaps.join("; ");
+                    lines.push(format!("    {note}"));
+                    row["note"] = json!(note);
+                }
+                row
             }
         };
         targets.insert(name.to_owned(), row);

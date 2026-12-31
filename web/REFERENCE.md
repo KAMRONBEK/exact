@@ -211,8 +211,11 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   opens the page's own address and ignores this option.
 - `shadow` is `true` by default and mounts in an open ShadowRoot. With `false`,
   the app mounts in the page's own DOM, with styles under `@scope` and a prefix
-  on each ID. There, `keyframes` of one name in two apps, or in two versions of an
-  app, are one animation for both: that of the app that mounted last.
+  on each ID. Several apps, or versions of one app, can share a page this way: each
+  keeps its own IDs, styles, `keyframes` and `anchor-name`s. The prefix is another
+  one at each visit, so the page should find an element by its `data-testid` or
+  text. The name of an animation in the page, as in `event.animationName`, has a
+  digest after the name that the app wrote, such as `fade-56cbb83a`.
 - `storageKey` separates the saved column widths of a `split` from those of
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
@@ -262,6 +265,28 @@ the rules and the folder of `index.js` after it, such as
 with their own `Brand`, and so does a page that has a font of that name. The page
 itself cannot use the app's font as `Brand`. The name of an installed font, such as
 `Georgia`, stays as it is.
+
+`host` can also stand in a frame of the page that has the same origin, such as
+`frame.contentDocument.body`. The app then uses the styles, fonts, focus, window
+size and scroll offsets of that frame. With `hash` or `document` history it follows
+the address of the page, not of the frame. Mount it after the frame has loaded, and
+do not move it to another document.
+
+If the page has a `Content-Security-Policy`, it has to admit the app. For the
+`index.js` above, these directives admit its script, styles, fonts and pictures:
+
+```text
+script-src https://cdn.example;
+style-src 'unsafe-inline';
+font-src https://cdn.example;
+img-src https://cdn.example
+```
+
+`mount()` writes `<style>` elements and `style` attributes, which need
+`'unsafe-inline'`. Without `font-src` the text falls back to the next family. Add
+`media-src` for videos and sounds, `connect-src` for the addresses that the app
+reads, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
+such as one with a `gesture`.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to
@@ -333,6 +358,23 @@ If nothing changed since the last run, `exact dev` serves the site of that run
 at once and prints `from the last run`. It builds the app behind it and reloads
 the page only if the result differs. After an edit, or with another value for a
 setting in `app.json`, the first page waits for the build.
+
+### Edit a translation while the page runs
+
+To try a translation edit, run `exact dev web` in the [texts
+example](../apps/web-fixture/texts) with German (`de`) first in the browser.
+Press **Mehr** once. In `strings/de.json`, change `"add":"Mehr"` to
+`"add":"Weiter"` and save. The button changes to **Weiter** and the count
+stays at **2 Dinge**.
+
+A page showing English skips the download. The development server can reuse
+the page for a wording change that keeps the same placeholders and needs no
+change to shared strings or generated code. Pages that keep separate copies of
+list rows or individual text nodes reload on save. Changing the base table,
+adding or removing a language, or changing a plural rule runs the full build.
+The same applies if a route selects its language with `lang=`, a module
+imports a translation table or a message could affect the generated code,
+styles or assets. Use `exact check web` to check the whole app.
 
 ### Preview through a reverse proxy
 

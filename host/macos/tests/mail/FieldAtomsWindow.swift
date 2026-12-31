@@ -59,11 +59,11 @@ extension ExactMacAppDelegate {
     // A plain field draws its tokens, and every other character is text.
     let plain = (host.views[find("plain")!] as! SceneTextAreaScroll).textArea
     let (literal, ann) = (plain.string, NSRange(location: 6, length: 4))
-    check(labels(plain) == ["Ann Lee"], "plain pills \(labels(plain))")
+    check(labels(plain) == ["Ann Lee", "Ann Lee"], "plain pills \(labels(plain))")
     check(window.makeFirstResponder(plain), "no focus in the plain field")
     plain.setSelectedRange(caret(literal.utf16.count))
     plain.insertText(" ", replacementRange: plain.selectedRange())
-    check(labels(plain) == ["Ann Lee", "Ann Lee"], "a typed token \(labels(plain))")
+    check(labels(plain) == ["Ann Lee", "Ann Lee"], "after a space \(labels(plain))")
     until("the plain value") {
       (host.views[find("to")!] as? SceneTextView)?.label?.text == "\(literal) "
     }
@@ -229,7 +229,9 @@ extension ExactMacAppDelegate {
     // Two equal pills are two, and the app's own value has them at once.
     check(host.performAccessiblePress(find("reset")!), "no press")
     until("the app's value") { labels() == ["Samantha Lee", "Samantha Lee"] }
-    check(plain.string == "@ann and @ann, _all_" && labels(plain) == ["Ann Lee"], plain.string)
+    check(
+      plain.string == "@ann and @ann, _all_" && labels(plain) == ["Ann Lee", "Ann Lee"],
+      plain.string)
     area.setSelectedRange(caret(area.string.utf16.count))
     area.deleteBackward(nil)
     expect(NSRange(location: 17, length: 12), "the second of two pills")

@@ -1,0 +1,46 @@
+(import exact_app)
+
+(def exact-sources () -> str "uploadOp")
+
+(def- read-all-stream ((stream HttpStream) (sb strbuf)) -> Task
+  (task-do
+    (ch <- (http-next-chunk stream))
+    (let sb1 (if (HttpChunk-has-data ch) (strbuf-push-str! sb (HttpChunk-data ch)) sb))
+    (if (HttpChunk-done ch)
+      (task-ok (cat (number-to-string (HttpStream-status stream)) ":" (strbuf-to-str sb1)))
+      (read-all-stream stream sb1))))
+
+(def upload-op ((op str)) -> Task
+  (cond
+    ((equal op "stream")
+     (task-do
+       (ch <- (http-body-channel))
+       (res <- (task-join
+                 (task-do
+                   (http-upload-send ch "{\"part\":\"A-")
+                   (http-upload-send ch "B\"}")
+                   (http-upload-close ch))
+                 (task-do
+                   (stream <- (http-open (http-body-stream (http-post "https://api.example.test/stream-up") ch)))
+                   (read-all-stream stream (strbuf-new 64)))))
+       (task-ok (cdr res))))
+    ((equal op "file")
+     (task-do
+       (w <- (file-private-write "up.txt" "{\"v\":123456}"))
+       (if (not (SvcReply-ok w))
+         (task-fail (SvcReply-code w) (SvcReply-message w))
+         (task-do
+           (stream <- (http-open (http-body-file (http-put "https://api.example.test/file-up") "up.txt")))
+           (read-all-stream stream (strbuf-new 64))))))
+    ((equal op "range")
+     (task-do
+       (stream <- (http-open (http-body-file-range (http-put "https://api.example.test/range-up") "up.txt" 5 6)))
+       (read-all-stream stream (strbuf-new 64))))
+    ((equal op "download")
+     (task-do
+       (rep <- (http-save-file (http-get "https://api.example.test/download") "saved.txt"))
+       (rd <- (file-private-read "saved.txt"))
+       (if (not (SvcReply-ok rd))
+         (task-fail (SvcReply-code rd) (SvcReply-message rd))
+         (task-ok (cat (number-to-string (HttpFileReply-bytes-written rep)) ":" (SvcReply-data rd))))))
+    (t (task-fail "E_BAD_OP" op))))

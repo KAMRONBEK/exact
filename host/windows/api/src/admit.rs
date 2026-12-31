@@ -1192,6 +1192,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         true => {
             const VIDEO: exact_core_plan::native_tables::NativeTables = NATIVE
                 .with_video_parts()
+                .with_video_cuts()
                 .with_media_time(true)
                 .with_media_seek(true)
                 .with_media_rate(true)

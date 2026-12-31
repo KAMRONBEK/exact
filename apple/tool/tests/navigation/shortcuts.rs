@@ -92,6 +92,26 @@ fn a_hidden_button_leaves_its_shortcut_to_the_shown_one() -> Result<()> {
 }
 
 #[test]
+fn fullscreen_shortcuts_follow_the_front_page_without_a_menu() -> Result<()> {
+    let source = root().join("apple/tool/tests/navigation/shortcuts/fullscreen.contract");
+    let product = build::build_simulator_app("fullscreen-shortcuts", &source)?;
+    let test = include_str!("shortcuts/Fullscreen.swift").replace("BUNDLE_ID", &product.identifier);
+    let tablet = Device(simctl(&[
+        "create",
+        "f3-mac-fullscreen-shortcuts",
+        "iPad Pro 11-inch (M5)",
+    ])?);
+    simctl(&["bootstatus", &tablet.0, "-b"])?;
+    observer::install(&tablet.0, &product.bundle)?;
+    let out = build::product_directory("ui-tests").join("fullscreen-shortcuts");
+    let log = observer::observe(&tablet.0, &out, &test, "Test Case")?;
+    assert!(log
+        .lines()
+        .any(|line| line.contains("testFullscreenShortcut") && line.contains("passed")));
+    Ok(())
+}
+
+#[test]
 fn a_button_with_the_undo_chord_answers_the_shake_and_the_menu() -> Result<()> {
     let source = root().join("apple/tool/tests/navigation/shortcuts/undo.contract");
     let product = build::build_simulator_app("shortcut-undo", &source)?;

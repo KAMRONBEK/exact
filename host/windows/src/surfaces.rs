@@ -368,19 +368,26 @@ impl Canvases {
     }
 
     #[cfg(feature = "authored-tests")]
-    pub fn commit<C: Sources>(&self, host: &Host<C>, node: u32, text: String) -> bool {
-        if host.focus() != Some(node) {
-            return false;
-        }
-        let Some(live) = self
-            .live
-            .iter()
-            .find(|l| l.node == node && l.focused && l.shown && !l.ended && l.typing())
-        else {
-            return false;
+    pub fn commit<C: Sources>(
+        &self,
+        host: &Host<C>,
+        node: u32,
+        text: String,
+    ) -> Result<(), &'static str> {
+        let Some(live) = self.live.iter().find(|l| l.node == node) else {
+            return Err("No native editor or canvas was installed for the target.");
         };
+        if live.ended || !live.shown {
+            return Err("The canvas closed or left the screen.");
+        }
+        if host.focus() != Some(node) || !live.focused {
+            return Err("The canvas lost focus.");
+        }
+        if !live.typing() {
+            return Err("Set inputmode=\"text\" on the canvas to receive text.");
+        }
         live.inbox.push(Pass::Commit(text));
-        true
+        Ok(())
     }
 
     /// The canvases whose picture in the window can still change without another input.
@@ -450,11 +457,12 @@ impl Canvases {
                 return false;
             }
             Input::Leave | Input::Cancel | Input::BlurCanvas => {
-                if matches!(input, Input::BlurCanvas) && self.live.iter().any(|l| l.focused) {
-                    host.set_focus(None);
-                }
                 for live in &mut self.live {
                     if matches!(input, Input::BlurCanvas) {
+                        // A reply drained before this message can already have focused a field.
+                        if live.focused && host.focus() == Some(live.node) {
+                            host.set_focus(None);
+                        }
                         live.focus(false);
                     }
                     if live.captured != matches!(input, Input::Leave) {

@@ -51,7 +51,7 @@ pub(crate) fn surfaces(
     dex: &HashSet<String>,
     symbols: &str,
 ) -> Result<()> {
-    let models = crate::world_table::sends_models(plan);
+    let models = crate::world_table::sends_models(plan)?;
     // Only WorldModels has a JNI keep rule. R8 can remove the Java controller.
     reject_if!(!models && dex.contains("dev.exact.shell.ModelDownloads") =>
         "remove DEX class dev.exact.shell.ModelDownloads for this app's surfaces");

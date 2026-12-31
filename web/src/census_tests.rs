@@ -652,10 +652,14 @@ component App:
 
 #[test]
 fn a_refused_task_of_a_component_is_named_with_its_place() {
-    let read = r#"current(item) ? "a" : "b""#;
+    let read = r#"sharedFiles(top(nav), "a").pending == 0 ? "a" : "b""#;
     for (gate, value, actual) in [
         (r#"copy == """#, read, "task `seed` (def_timer:0)"),
-        ("!current(item)", "copy", "task `seed` (def_timer:0:gate)"),
+        (
+            r#"sharedFiles(top(nav), "a").pending == 0"#,
+            "copy",
+            "task `seed` (def_timer:0:gate)",
+        ),
     ] {
         let source = format!(
             r#"source load(id: string) -> string:

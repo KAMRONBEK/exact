@@ -1108,6 +1108,7 @@ impl Links {
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
+                        && (apple && !uniform || !matches!(key, "style.text_stroke_width" | "style.text_stroke_color"))
                         && (uniform || matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || !appkit && *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))

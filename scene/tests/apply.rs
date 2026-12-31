@@ -222,6 +222,21 @@ fn a_walk_the_snapshot_refuses_leaves_nothing_in_flight() {
 }
 
 #[test]
+fn sparse_arrays_keep_their_numbers_when_the_host_omits_optional_tables() {
+    let schema = generator::read_table("tables/scene.json");
+    let sparse = schema["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["sparse_extension"] == true)
+        .count();
+    // The host can read a revision from an engine with every optional table enabled.
+    assert_eq!(Array::Replaces as usize, Array::Utf8 as usize + 1 + sparse);
+    #[cfg(exact_native)]
+    assert_eq!(Array::Positions as usize, Array::Replaces as usize + 1);
+}
+
+#[test]
 fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
     let schema: serde_json::Value =
         serde_json::from_str(include_str!("../tables/scene.json")).expect("parse scene.json");

@@ -1056,6 +1056,7 @@ impl View {
             if let Some(ahead) = ahead.filter(|it| {
                 whole
                     && self.looks.all().is_empty()
+                    && !self.looks.contrast
                     && (it.look, it.palette) == (look, self.palette)
             }) {
                 (surface.tiles, surface.lowered) = (ahead.tiles, Some(look));

@@ -1,6 +1,7 @@
 //! Morph targets as the bake keeps them, judged against a mesh moved by hand.
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::morph::MorphModel;
+#[cfg(debug_assertions)]
 use exact_game_asset::Refused;
 use exact_game_asset_bake::gltf;
 use exact_game_core::math::Vec3;

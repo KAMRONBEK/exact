@@ -6,6 +6,7 @@
 //! an HLS playlist takes only seeks that flush.
 use super::stream::{self, Guide};
 use exact_core_engine::VideoFacts;
+use exact_linux_api::videos::ROUNDING;
 use exact_plan::EventKind;
 use gstreamer::{self as gst, prelude::*, Seqnum};
 use gstreamer_app::{AppSink, AppSinkCallbacks};
@@ -23,9 +24,6 @@ use std::{
 /// How long before the end of a part the next one is queued. A decoder starts at the key frame
 /// before the new part, and has this long to reach it.
 const LEAD: f64 = 0.25;
-/// Times in a file are rounded. Half a millisecond keeps the frame before a part, and the one at
-/// its end, out of it.
-const ROUNDING: f64 = 0.0005;
 /// The latest that a move goes before the end of a part. A decoder can leave out a frame of which
 /// less is left.
 const LAST: f64 = 0.01;
@@ -162,18 +160,8 @@ fn segment_bounds(start: f64, end: f64) -> (f64, f64) {
     (start + inset, end - inset)
 }
 
-/// The parts of `list`, which has the form `1:5,7:10`, if they are in order and in the file.
 fn cuts(list: &str, length: f64) -> Option<Vec<Span>> {
-    let mut last = 0.;
-    let cut = |pair: &str| {
-        let (start, end) = pair.split_once(':')?;
-        let (start, end): (f64, f64) = (start.parse().ok()?, end.parse().ok()?);
-        let ordered = start >= last && end.is_finite() && end > start;
-        let fits = ordered && start < length && end <= length + ROUNDING;
-        last = end;
-        fits.then(|| Span::of([start, end], length))
-    };
-    list.split(',').map(cut).collect()
+    exact_linux_api::videos::cuts(list, length, |start, end| Some(Span { start, end }))
 }
 
 /// Which pictures the window gets. The threads of the pipeline read it for each one.

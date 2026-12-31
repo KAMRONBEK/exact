@@ -53,18 +53,18 @@ pub extern "C" fn parse(
                 return std::ptr::null();
             };
             #[cfg(read)]
-            let atoms = exact_markdown::Atoms::parse(kinds, faces);
+            let atoms = &exact_markdown::Atoms::parse(kinds, faces);
+            #[cfg(not(read))]
+            let atoms = exact_markdown::Atoms::empty();
             // The links of a text leave out its atoms.
             #[cfg(read)]
-            let style = |text| exact_markdown::style_with(text, None, &atoms);
-            #[cfg(not(read))]
-            let atoms = exact_markdown::Atoms::default();
+            let style = |text| exact_markdown::style_with(text, None, atoms);
             #[cfg(not(read))]
             let style = |text| exact_markdown::style(text, None);
             #[cfg(editor)]
             let style = |text| {
                 if cell {
-                    exact_markdown::style_cell(text, &atoms)
+                    exact_markdown::style_cell(text, atoms)
                 } else {
                     style(text)
                 }
@@ -74,14 +74,14 @@ pub extern "C" fn parse(
             }
             #[cfg(editor)]
             let pieces = if cell {
-                exact_markdown::pieces_cell(text, &atoms)
+                exact_markdown::pieces_cell(text, atoms)
             } else {
-                exact_markdown::pieces_mapped(text, &atoms)
+                exact_markdown::pieces_mapped(text, atoms)
             };
             #[cfg(all(mapped, not(editor)))]
-            let pieces = exact_markdown::pieces_mapped(text, &atoms);
+            let pieces = exact_markdown::pieces_mapped(text, atoms);
             #[cfg(not(any(editor, mapped)))]
-            let pieces = exact_markdown::pieces_with(text, &atoms);
+            let pieces = exact_markdown::pieces_with(text, atoms);
             if pieces.iter().any(|p| {
                 if p.atom.is_some() {
                     return !cfg!(read);

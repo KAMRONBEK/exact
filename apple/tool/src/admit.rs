@@ -14,7 +14,7 @@ use exact_diag::Range;
 use exact_module_schema::local as modules;
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_scene::{Host, Kind, Role};
-use exact_schema::{ControlKind, NodeType, PropId};
+use exact_schema::{ControlKind, NodeType, PropId, StyleId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use AdmissionSite::{Binding, NodeBinding};
@@ -67,6 +67,12 @@ pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
+/// The uniform renderer paints a glyph atlas without a separate outline pass.
+pub fn uniform_stroke_refusal(plan: &Plan) -> Option<&'static str> {
+    plan.bindings.unique_iter().any(|b| b.is_style(StyleId::TextStrokeWidth) || b.is_style(StyleId::TextStrokeColor))
+        .then_some("The uniform renderer cannot draw `-webkit-text-stroke`. Remove `renderer` from app.json or remove the stroke.")
+}
+
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
@@ -95,6 +101,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.fit", TEXT_FIT_HINT),
         (FILTER_VALUE, link::UIKIT_FILTER_REPAIR),
         ("value.style.background_image", r#"Use one to four literal gradients on a view, as in background-image="linear-gradient(white, black)". Keep stops within 16777216px of the start. On Android, use only linear and radial gradients with percentage stops."#),
+        ("value.style.text_stroke", "Apply `-webkit-text-stroke` to a standalone horizontal text label. Remove selection, markup, ellipsis and rolling digits."),
+        ("style.text_stroke_", "Remove `-webkit-text-stroke` or use a standalone AppKit, UIKit or web label."),
         ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a `textarea`, or on an `input` with `-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),

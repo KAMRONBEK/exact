@@ -1317,3 +1317,85 @@ component Card(id: string, open: bool):
 
 #[path = "component_list_tests.rs"]
 mod lists;
+
+#[test]
+fn a_shared_button_draws_its_own_corners_and_paint() {
+    let source = r##"component App:
+  view:
+    column:
+      Pad(paint="#2563eb"):
+        text "Save"
+      Pad(paint="#475569"):
+        text "Send"
+component Pad(paint: string, id: string = ""):
+  slot
+  state down = false
+  action toggle:
+    down = !down
+  derive ink = paint
+  derive radius = down ? 8 : 20
+  view:
+    button id=id press=toggle appearance="none" position="relative" background-color=(down ? ink : "transparent"):
+      svg width=100 height=40:
+        rect x=0 y=0 width=100 height=40 rx=radius ry=radius fill=ink stroke=ink transition="rx 200ms ease, ry 200ms ease"
+      row:
+        children
+"##;
+    runs_alike(
+        "Pad",
+        source,
+        2,
+        "for (const i of [0,1,0]) { buttons(root)[i].onclick(ev()); show(); }",
+    );
+    let wrapped = source.replace("      Pad(", "      Wrapper(")
+        + "component Wrapper(paint: string):\n  slot\n  derive tint = paint\n  view:\n    Pad(paint=tint):\n      children\n";
+    let page = super::tests::component_page(CALLS, &wrapped);
+    assert!(page.contains("function _c"));
+    for color in ["#2563eb", "#475569"] {
+        for property in ["fill", "stroke", "background-color"] {
+            assert!(
+                page.contains(&format!("{property}:{color}")),
+                "{property} {color}"
+            );
+        }
+    }
+    let single = super::tests::component_page(CALLS, &source.replace("#475569", "#2563eb"));
+    assert!(single.contains("fill:#2563eb"));
+    assert!(!single.contains(r##"v==="#2563eb""##));
+    let duplicate = source.replace("      Pad(", "      Pad(id=\"dup\", ");
+    let result = crate::tests::build_app(CALLS, &duplicate, false).1;
+    assert!(
+        result.findings.iter().any(|f| f
+            .message
+            .contains(r#"id "dup" matches 2 elements; give each target a distinct id"#)),
+        "{:?}",
+        result.findings
+    );
+}
+
+#[test]
+fn indexed_background_colors_keep_the_lookup_and_hex_check() {
+    for n in [1, 20] {
+        let colors = (0..n)
+            .map(|i| format!(r##""#{i:06x}""##))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let src = format!(
+            r##"component App:
+  state idx = 30
+  action next:
+    idx = idx + 1
+  view:
+    column:
+      button "Next" press=next background-color=([{colors}].at(idx) ?? "#abcdef")
+"##
+        );
+        let page = component_page(CALLS, &src);
+        assert!(
+            page.contains("Expected #RRGGBB for background-color"),
+            "{n} colors"
+        );
+        assert!(!page.contains(r##"v==="#000000""##));
+        assert!(page.contains("#abcdef"));
+    }
+}

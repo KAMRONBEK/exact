@@ -263,6 +263,10 @@ pub(super) fn dimensions(player: &MediaPlayer) -> Result<(u32, u32)> {
     let session = player.PlaybackSession()?;
     let w = session.NaturalVideoWidth()?;
     let h = session.NaturalVideoHeight()?;
+    checked_size(w, h)
+}
+
+pub(super) fn checked_size(w: u32, h: u32) -> Result<(u32, u32)> {
     if w == 0 || h == 0 || w > SIDE || h > SIDE || w * h > PIXELS {
         return Err(Error::empty());
     }

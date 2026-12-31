@@ -250,6 +250,10 @@ pub struct ScaleOrigin {
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
     pub drop_shadows: &'a [ShadowLayer],
+    #[cfg(any(not(exact_core_product), exact_text_line_ink, exact_core_dynamic))]
+    pub text_stroke_width: f32,
+    #[cfg(any(not(exact_core_product), exact_text_line_ink, exact_core_dynamic))]
+    pub text_stroke_color: Option<[u32; 2]>,
     pub text_shadow: Option<&'a ShadowLayer>,
     #[cfg(any(not(exact_core_product), exact_platform_paint))]
     pub platform_background: Option<u16>,

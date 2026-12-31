@@ -150,6 +150,7 @@ pub fn operations() -> Vec<Operation> {
         text_languages: _,
         text_size_limits: _,
         text_line_inks: _,
+        text_strokes: _,
         scroll_clips: _,
         hover_feedback: _,
         scroll_zooms: _,

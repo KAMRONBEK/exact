@@ -264,8 +264,9 @@ fn a_failed_measurement_keeps_a_sibling_withdrawal_pending() {
             text i
       list virtualized=true listStyle="none" estimated-item-height=160 testId="sibling" width="100%" height=600
         for i in range(broken + 200) key=i - broken
-          row width="100%" height=(i == 35 && i < broken ? 30 / (50 - broken) : i < broken ? 30 : 160)
-            text i
+          row width="100%" height=(i < broken ? 30 : 160)
+            for j in [i] key=(i == 35 && i < broken ? j / (50 - broken) : j)
+              text j
 "#,
     );
     let press = |chat: &mut Chat, name| {

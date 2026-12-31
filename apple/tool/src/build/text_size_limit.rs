@@ -17,7 +17,12 @@ pub(super) fn emit(
         let ink = super::text_language::LINE_INK;
         if images {
             *header += &ink.replace("exact_", "exact_images_");
-            for name in ["revision_text_line_inks", "snapshot_text_line_ink"] {
+            for name in [
+                "revision_text_line_inks",
+                "snapshot_text_line_ink",
+                "revision_text_strokes",
+                "snapshot_text_stroke",
+            ] {
                 *swift += &format!("let exact_{name} = exact_images_{name}\n");
             }
         } else {

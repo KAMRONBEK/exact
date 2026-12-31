@@ -134,12 +134,11 @@ fn arrival_lookup_law(sizes: [u32; 2], old_per_new: u32) {
             let report = sim.present(&Settings::default());
             assert_eq!(report.added, 2 * u64::from(n));
             let steps = sim.present_work().lookups;
-            // Only the first band can contain older entities. Each band lookup
-            // also descends the directory once to prepare its arrival.
+            // A new key is matched against the published band from its first
+            // candidate, so the older entities add no lookup.
             let arrivals = 2 * u64::from(n);
-            let old = 2 * u64::from(n * old_per_new).min(255);
             let band_searches = 32 * (1 + u64::from(n).div_ceil(256));
-            let bound = arrivals + old + band_searches;
+            let bound = arrivals + band_searches;
             println!("n={n} repeat={repeat} lookups={steps} bound={bound}");
             assert_eq!(
                 steps > bound,

@@ -118,6 +118,20 @@ struct ExactSceneLinearGradient {
 }
 
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct ExactTextStroke {
+  let node: UInt32
+  let width: Float
+  let light, dark: UInt32
+}
+func exact_revision_text_strokes(
+  _: UnsafePointer<ExactTextLineInk>, _ count: inout Int
+) -> UnsafePointer<ExactTextStroke>? {
+  count = 0
+  return nil
+}
+func exact_snapshot_text_stroke(
+  _: UnsafePointer<ExactTextLineInk>?, _: UInt32
+) -> UnsafePointer<ExactTextStroke>? { nil }
 struct ExactTextLineInk {
   let node: UInt32 = 1
   let lines: UInt32 = 3

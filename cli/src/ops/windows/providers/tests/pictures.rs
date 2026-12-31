@@ -98,7 +98,11 @@ fn an_app_that_keeps_pictures_links_the_store_only_when_no_installed_program_has
                     false,
                     false,
                     package.app.script,
-                    package.app.app_code.as_ref().map(|c| c.http),
+                    package
+                        .app
+                        .app_code
+                        .as_ref()
+                        .map(|c| (c.http, c.services.as_slice())),
                 ),
                 &contract::root::checkout(),
                 runner,

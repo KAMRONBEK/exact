@@ -105,9 +105,8 @@ impl Provider {
         names: &'static [&'static str],
         queries: impl FnOnce() -> Result<Queries, String>,
     ) -> Result<Self, String> {
-        let worker = (request != crate::Request::Verify)
-            .then(queries)
-            .transpose()?;
+        let start_worker = matches!(request, crate::Request::Open | crate::Request::Dev);
+        let worker = start_worker.then(queries).transpose()?;
         Ok(Self { names, worker })
     }
 }

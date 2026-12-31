@@ -77,11 +77,13 @@ impl BoxStyle {
     }
 
     /// Whether the box gives the same width to the boxes around it whatever it holds: it is out
-    /// of the flow, or its automatic minimum is at most its width (CSS Flexbox 1 §4.5).
+    /// of the flow, or its automatic minimum is at most its width (CSS Flexbox 1 §4.5). A table
+    /// cell is as wide as its content where that is wider than its width (CSS 2.2 §17.5.2.2).
     pub(crate) fn hides_content_width(&self) -> bool {
         matches!(self.position, Position::Absolute | Position::Fixed)
             || self.size[0].is_nonneg_finite_px()
                 && matches!(self.display, Display::Block | Display::Flex)
+                && self.part != Some(BoxPart::TableCell)
                 && self.flex_basis.is_auto()
                 && !self.has_intrinsic_bounds(0)
                 && self.aspect_ratio.is_none()

@@ -61,7 +61,7 @@ delivery_assets() {
         # encodes the outlines of all plans.
         grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' -e '^bound_outlines=' \
             -e '^viewport_scheme=' -e '^shared_streams=' -e '^lossless_changes=' \
-            -e '^has_data_actor=' "$stage/providers.meta"
+            -e '^has_data_actor=' -e '^module_streams=' "$stage/providers.meta"
     } > "$stage/delivery.facts"
     host_tool exact-android-tool stage-delivery "$app_dir" "$stage" \
         "$stage/delivery.facts" "$nv_stage/src"

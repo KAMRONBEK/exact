@@ -61,6 +61,33 @@ fn a_release_core_keeps_open_reads_for_the_apps_that_have_them() {
     }
 }
 
+#[test]
+fn script_readers_need_both_bytecode_and_a_module_stream() {
+    let line = super::BUILD
+        .lines()
+        .find(|line| line.contains("--cfg exact_script_streams"))
+        .unwrap();
+    let probe = format!(
+        r#"set -eu
+provider_flag() {{ test "$1" = module_streams && echo "$streams"; }}
+rustflags=
+{line}
+echo "$rustflags""#
+    );
+    for (ibc, streams) in [("0", "1"), ("1", "0"), ("1", "1")] {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe])
+            .envs([("has_ibc", ibc), ("streams", streams)])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let flags = String::from_utf8(output.stdout).unwrap();
+        for flag in ["exact_script_streams", "exact_data_actor"] {
+            assert_eq!(flags.contains(flag), ibc == "1" && streams == "1");
+        }
+    }
+}
+
 /// Requests of `app.ts` use the queue of module calls, and the bridge only when a module does.
 /// Requests of `app.rs` need neither.
 #[test]

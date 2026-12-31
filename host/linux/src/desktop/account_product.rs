@@ -152,6 +152,7 @@ fn run_with(
             lib,
             code.digest_bytes()?,
             cfg!(feature = "app-code-http") && code.http,
+            crate::app_code::AppIdentity::new(&app.id, app.dev),
         ))
     } else {
         None

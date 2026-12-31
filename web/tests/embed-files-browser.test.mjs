@@ -1,4 +1,4 @@
-/** The files of an app that stands in another folder than the page, or on another origin. */
+/** The files and names of apps that stand in a page, or in a frame of it, that is not theirs. */
 import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -94,11 +94,109 @@ ${more}`,
 });
 const FITTED = `      text "iiii" font-size=20 font-family="Brand, sans-serif" width=40 text-fit="shrink 25%" testId="fitted"
 `;
+const PULLED = `      column timeline-scope="--pull":
+        box gesture="swipe(right)" width=80 height=20 -exact-drag-timeline="--pull x"
+        text "Pulled" animation="fade 1s linear both" animation-timeline="--pull" animation-range="0px 64px" testId="pulled"
+`;
+// Each app fades to an opacity of its own and has a menu under a button of its own.
+// With `pulls`, a drag moves an animation, and that gives each animation of the app another form.
+const named = (label, opacity, colour, pulls) => `type Device = { pointer: string }
+
+keyframes fade
+  from opacity=${opacity}
+  to opacity=${opacity}
+
+keyframes gone
+  from opacity=${opacity}
+  to opacity=${opacity}
+
+style Row:
+  :hover:
+    color="${colour}"
+
+decoration mention color="#ff00ff" background-color="#ff00ff"
+
+component App:
+  resource device = exactViewport() as shape Device
+  state fades = false
+  state said = "nothing"
+  action start:
+    fades = true
+  action open:
+    showModal("panel")
+  action finish:
+    close("panel")
+    said = "closed"
+  view:
+    column:
+      text "Fixed" class=Row animation="fade 100s linear both" testId="fixed"
+      text "Chosen" animation=(fades ? "fade 100s linear both" : "none") testId="chosen"
+      text "Pointed" animation=(device.pointer == "fine" ? "fade 100s linear both" : "none") testId="pointed"
+${pulls ? PULLED : ''}      text "MMMMMM" font-size=30 width=120 testId="marked" decorations=TextDecorations(value="MMMMMM", spans=[TextDecorationSpan(name="mention", start=0, end=6)])
+      text "${label}" id="name"
+      input id="field" value="" aria-labelledby="name" testId="field"
+      button "Start" press=start
+      button "Open" press=open
+      text said testId="said"
+      button "Menu" popovertarget="menu" anchor-name="--menu" testId="anchor"
+      column id="menu" popover="auto" position-anchor="--menu" position-area="bottom" testId="menu":
+        text "Menu of ${label}"
+      dialog id="panel" aria-label="Panel" testId="panel" -exact-exit-animation="gone 100s linear both":
+        button "Close" press=finish
+`;
+const fits = `component App:
+  view:
+    view width=100 -exact-view-that-fits="horizontal":
+      row width=200 height=20 testId="wide":
+        text "Wide"
+      row width=50 height=20 testId="narrow":
+        text "Narrow"
+`;
+// Without state an app has no route session, and listens to its address itself.
+const addressed = `routes nav:
+  home "/":
+    detail "/detail"
+
+component App:
+  view:
+    column:
+      text (top(nav).name == "detail" ? "Detail page" : "Home page")
+`;
+// The offsets of the window, the end of a spring that a script plays, and the window's own facts.
+const windowed = `routes nav:
+  home "/"
+
+type Device = { keyboardHeight: number }
+
+component App:
+  resource device = exactViewport() as shape Device
+  state place = 300
+  state open = 0
+  state log = "none"
+  action further:
+    place = 700
+  action settle(target: number, velocity: number):
+    open = target
+    motion("card", then=said)
+  action said:
+    log = "ended"
+  view:
+    column height="100%":
+      header height=120:
+        button "Further" press=further
+        text \`\${log} \${device.keyboardHeight}\` testId="said"
+        box id="card" testId="card" width=100 height=40 translate=\`0px \${open}px\` gesture="detents(translate, 0, 40)" detentrelease=settle
+      scroll document scrollTop=place flex=1 min-height=0:
+        for i in range(100) key=i:
+          text \`Row \${i}\` height=50
+`;
 const MONO = 'fonts/exchequer-mono/ExchequerMono-Regular.ttf';
 // The second folder has every character that HTML or CSS could read as its own.
 const FIRST = '/apps/files/v1/', SECOND = "/apps/it's (v2)&copy/";
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
-let root, browser, sites, brands;
+// Two versions of one app, and another app.
+const versions = [['one', 'First', 0.2, 'red'], ['two', 'Second', 0.9, 'blue'], ['other', 'Third', 0.5, 'lime', true]];
+let root, browser, sites, brands, names;
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'exact-embed-files-'));
   browser = await suiteBrowser(engine);
@@ -107,15 +205,20 @@ beforeAll(async () => {
     [FIRST]: publish('square', brand('red', 'layout/corpus/data/flow-square.ttf')),
     [SECOND]: publish('mono', brand('blue', MONO, FITTED)),
   };
+  const app = (name, id, contract, ...flags) => publish(name, {'app.json': JSON.stringify({app: {name, id: `org.example.${id}`}}), 'app.contract': contract}, flags);
+  names = {'/fits/': app('fits', 'fits', fits)};
+  for (const history of ['hash', 'document']) names[`/${history}/`] = app(history, history, addressed, '--history', history);
+  names['/windowed/'] = app('windowed', 'windowed', windowed, '--history', 'document');
+  for (const [name, ...parts] of versions) names[`/${name}/`] = app(name, name === 'other' ? 'other' : 'shop', named(...parts));
 }, 120_000);
 /** Builds the embedded app `name` from its files, and returns the folder of its output. */
-function publish(name, sources) {
+function publish(name, sources, flags = []) {
   const app = join(root, name), site = join(root, name + '-site');
   for (const [file, bytes] of Object.entries(sources)) {
     mkdirSync(dirname(join(app, file)), {recursive: true});
     writeFileSync(join(app, file), bytes);
   }
-  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed']);
+  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed', ...flags]);
   if (build.exitCode !== 0) throw new Error(build.stdout.toString() + build.stderr.toString());
   return site;
 }
@@ -138,27 +241,29 @@ function serve(folders, asked) {
   }});
 }
 
+/** The colour of `item` 20 pixels from its left and its top. */
+async function pixel(page, item) {
+  const shot = (await item.screenshot()).toString('base64');
+  return page.evaluate(async shot => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + shot;
+    await image.decode();
+    const canvas = new OffscreenCanvas(1, 1).getContext('2d');
+    canvas.drawImage(image, -20, -20);
+    return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
+  }, shot);
+}
+
 async function open(server) {
   const page = await browser.newPage(), errors = [];
   page.setDefaultTimeout(10_000);
   page.on('pageerror', error => errors.push(error.message));
   await page.route('https://photos.example/**', route => route.fulfill({contentType: 'image/svg+xml', body: square('lime')}));
   await page.goto(server.url.href + 'shop/item');
-  const colour = async item => {
-    const shot = (await item.screenshot()).toString('base64');
-    return page.evaluate(async shot => {
-      const image = new Image();
-      image.src = 'data:image/png;base64,' + shot;
-      await image.decode();
-      const canvas = new OffscreenCanvas(1, 1).getContext('2d');
-      canvas.drawImage(image, -20, -20);
-      return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
-    }, shot);
-  };
   /** Waits until the middle of `item` has the colour. */
   const shows = async (item, wanted) => {
     let seen;
-    await until(async () => (seen = await colour(item)) === wanted, 'colour').catch(() => {});
+    await until(async () => (seen = await pixel(page, item)) === wanted, 'colour').catch(() => {});
     expect(seen).toBe(wanted);
   };
   return {page, errors, shows};
@@ -380,3 +485,149 @@ test('an app from a script without an address keeps the root of the page', async
     server.stop(true);
   }
 }, 60_000);
+
+/** Runs `use` in a page beside the apps of `names`. */
+async function beside(use) {
+  const store = serve(names, []), opened = await open(store);
+  // No app needs a scroll: WebKit would place a popover by the page as it was before one.
+  await opened.page.setViewportSize({width: 1280, height: 1000});
+  try {
+    await use(opened.page);
+    expect(opened.errors).toEqual([]);
+  } finally {
+    await opened.page.context().close();
+    store.stop(true);
+  }
+}
+
+const style = (item, name) => item.evaluate((node, name) => node.ownerDocument.defaultView.getComputedStyle(node)[name], name);
+const box = item => item.evaluate(node => node.getBoundingClientRect().toJSON());
+
+/** Uses each part of an app that the page finds by a name. */
+async function works(place, [, label, opacity, colour, pulls]) {
+  const at = id => place.getByTestId(id), faded = async id => Number(await style(at(id), 'opacity'));
+  for (const id of ['fixed', 'pointed', ...(pulls ? ['pulled'] : [])]) expect([id, (await faded(id)).toFixed(2)]).toEqual([id, opacity.toFixed(2)]);
+  await place.getByRole('button', {name: 'Start'}).click();
+  await until(async () => await faded('chosen') < 1, 'the chosen animation');
+  expect(await faded('chosen')).toBeCloseTo(opacity);
+  // Firefox paints no highlight of an embedded app, in a frame or not.
+  if (engine !== 'firefox') expect(await pixel(place.page(), at('marked'))).toBe('255,0,255');
+  await at('fixed').hover();
+  const inks = {red: 'rgb(255, 0, 0)', blue: 'rgb(0, 0, 255)', lime: 'rgb(0, 255, 0)'};
+  expect(await style(at('fixed'), 'color')).toBe(inks[colour]);
+  expect(await at('field').evaluate(node => {
+    const tree = node.getRootNode(), found = tree.getElementById(node.getAttribute('aria-labelledby'));
+    return [found.textContent, tree.querySelectorAll(`[id="${node.id}"]`).length];
+  })).toEqual([label, 1]);
+  await at('anchor').click();
+  await at('menu').getByText(`Menu of ${label}`).waitFor();
+  const [anchor, menu] = [await box(at('anchor')), await box(at('menu'))];
+  expect(Math.abs(menu.top - anchor.bottom)).toBeLessThan(2);
+  await at('anchor').click();
+  await at('menu').waitFor({state: 'hidden'});
+  await place.getByRole('button', {name: 'Open'}).click();
+  await at('panel').getByRole('button', {name: 'Close'}).click();
+  await at('said').getByText('closed').waitFor();
+  // The dialog stays for its exit, which holds the opacity of this app.
+  await until(async () => await faded('panel') < 1, 'the exit');
+  expect(await faded('panel')).toBeCloseTo(opacity);
+  await at('panel').evaluate(node => node.getAnimations().forEach(animation => animation.finish()));
+  await at('panel').waitFor({state: 'hidden'});
+}
+
+test('two versions of an app and another app share a page without a shadow root', () => beside(async page => {
+  await page.evaluate(async names => {
+    for (const name of names) {
+      // The page can join its host to the document later.
+      const host = document.createElement('section');
+      (await import(`/${name}/index.js`)).mount(host, {shadow: false});
+      document.body.append(host);
+    }
+  }, versions.map(([name]) => name));
+  const ids = await page.locator('[id]').evaluateAll(all => all.map(node => node.id));
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids.length).toBe(4 * versions.length);
+  for (const [i, version] of versions.entries()) await works(page.locator('section').nth(i), version);
+}), 60_000);
+
+// `inside` puts the host into a shadow root that the frame's page made.
+const mounts = [true, false].flatMap(inside => [true, false].map(shadow => ({inside, shadow})));
+test.each(mounts)('an app stands in a frame: %o', ({inside, shadow}) => beside(async page => {
+  await page.evaluate(async ([name, inside, shadow]) => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    frame.width = frame.height = 400;
+    const doc = frame.contentDocument;
+    const start = async name => {
+      const place = doc.body.appendChild(doc.createElement('section')), host = doc.createElement('div');
+      (inside ? place.attachShadow({mode: 'open'}) : place).append(host);
+      (await import(`/${name}/index.js`)).mount(host, {shadow});
+      return host;
+    };
+    window.hosts = [await start(name), await start('fits')];
+  }, [versions[0][0], inside, shadow]);
+  const frame = page.frameLocator('iframe');
+  await works(frame.locator('section').first(), versions[0]);
+  const shown = id => frame.getByTestId(id).evaluate(node => node.getClientRects().length);
+  expect([await shown('wide'), await shown('narrow')]).toEqual([0, 1]);
+  // Without a shadow root of its own, the app's sheet stands in the tree that holds the host.
+  if (!shadow) expect(await page.evaluate(() => hosts.map(host => {
+    const tree = host.getRootNode();
+    return [...(tree.head ?? tree).children].filter(node => node.matches('style[data-exact-scope]')).length;
+  }))).toEqual(inside ? [1, 1] : [2, 2]);
+}), 60_000);
+
+// The address is that of the page, and so are its events.
+test.each(['hash', 'document'])('an app in a frame follows the %s of its page', history => beside(async page => {
+  if (history === 'document') await page.evaluate(() => window.history.replaceState(null, '', '/'));
+  await page.evaluate(async name => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    frame.width = frame.height = 400;
+    (await import(`/${name}/index.js`)).mount(frame.contentDocument.body).navigate('/detail');
+  }, history);
+  const frame = page.frameLocator('iframe');
+  await frame.getByText('Detail page').waitFor();
+  expect(page.url()).toEndWith(history === 'hash' ? '/shop/item#/detail' : '/detail');
+  await page.evaluate(() => window.history.back());
+  await frame.getByText('Home page').waitFor();
+}), 60_000);
+
+test('an app in a frame uses the window of the frame', () => beside(async page => {
+  await page.setViewportSize({width: 1280, height: 500});
+  await page.evaluate(async () => {
+    window.history.replaceState(null, '', '/');
+    document.body.style.margin = 0;
+    window.frame = document.body.appendChild(document.createElement('iframe'));
+    // The frame is taller than the page's window, which no keyboard makes smaller.
+    frame.style.cssText = 'width:400px;height:800px;border:0;display:block;margin-top:100px';
+    document.body.append(Object.assign(document.createElement('div'), {style: 'height:5000px'}));
+    scrollTo(0, 60);
+    const {body} = frame.contentDocument;
+    body.style.margin = 0;
+    body.innerHTML = '<h1 style="margin:0;height:500px">Around</h1><div></div>';
+    (await import('/windowed/index.js')).mount(body.lastChild);
+  });
+  const at = async wanted => {
+    let seen;
+    const look = () => page.evaluate(() => [frame.contentWindow.scrollY, scrollY]);
+    await until(async () => (seen = await look()).join() === wanted.join(), 'offsets').catch(() => {});
+    expect(seen).toEqual(wanted);
+  };
+  const app = page.frameLocator('iframe');
+  // The app begins 500 pixels down.
+  await at([800, 60]);
+  await app.getByRole('button', {name: 'Further'}).click();
+  await at([1200, 60]);
+  await app.getByText('none 0', {exact: true}).waitFor();
+
+  const card = app.getByTestId('card');
+  await card.evaluate(async node => { while (!node.$gestureDetach) await new Promise(requestAnimationFrame); });
+  const {x, y} = await card.boundingBox();
+  await page.mouse.move(x + 60, y + 5);
+  await page.mouse.down();
+  for (const dy of [12, 24, 36]) await page.mouse.move(x + 60, y + 5 + dy);
+  await page.mouse.up();
+  expect(await card.evaluate(node => node.getAnimations().length)).toBe(1);
+  // Reduce Motion lands the spring, and that is its end.
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await app.getByText('ended 0', {exact: true}).waitFor();
+}), 60_000);

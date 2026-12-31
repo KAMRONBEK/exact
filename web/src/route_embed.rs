@@ -82,7 +82,7 @@ const routeHashRead=()=>routeHashFull().split('#',1)[0];\
 const routeNavApi={{get currentEntry(){{return routeHashEntry(routeHashNav?.currentEntry??{{key:'h0',index:0,url:location.href}});}},\
 entries(){{return this.traverseTo?routeHashNav.entries().map(routeHashEntry):[this.currentEntry];}},\
 updateCurrentEntry(o){{routeHashStates.set(this.currentEntry.key,o?.state??null);}},\
-addEventListener(t,f){{if(t==='currententrychange')window.addEventListener('hashchange',()=>{{if(location.hash===routeLastStampedHash)return;routeLastStampedHash=null;f({{navigationType:'traverse'}});}},{{signal:routeEmbedAc.signal}});}},\
+addEventListener(t,f){{if(t==='currententrychange')globalThis.addEventListener('hashchange',()=>{{if(location.hash===routeLastStampedHash)return;routeLastStampedHash=null;f({{navigationType:'traverse'}});}},{{signal:routeEmbedAc.signal}});}},\
 removeEventListener(){{}},traverseTo:routeHashNav?.traverseTo?.bind(routeHashNav)}};\
 const routeEmbedAddress=routeHashRead;\
 function routeEmbedStamp(url,push){{const f=typeof routeTop==='function'?routeTop()?.[5]:'';const full=url+(f?'#'+f:'');const target='#'+full;if(location.hash!==target){{routeLastStampedHash=target;if(push)location.hash=target;else try{{location.replace(location.pathname+location.search+target);}}catch{{location.hash=target;}}}}}}\

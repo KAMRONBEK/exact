@@ -1,0 +1,18 @@
+(import exact_app)
+(import exact_types)
+
+(def exact-sources () -> str "normalize, summarize, tagNote")
+
+(def normalize ((draft str)) -> Task
+  (let ((clean (str-trim draft)))
+    (if (equal clean "bad")
+      (task-fail "E_REFUSED" "bad note")
+      (task-ok (cat "note:" clean)))))
+
+(def summarize ((chosen str)) -> Task
+  (if (= (len chosen) 0)
+    (task-ok "none")
+    (task-ok (cat "picked:" chosen))))
+
+(def tag-note ((note Note)) -> Task
+  (task-ok (make-Note (Note-id note) (cat (Note-title note) "-ok"))))

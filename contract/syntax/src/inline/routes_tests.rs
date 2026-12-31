@@ -249,10 +249,11 @@ component Home:
                 cond: Expr::Call(name, args, _),
                 ..
             } if matches!(name.as_str(), "pending" | "failed") => {
-                assert!(
-                    matches!(&args[..], [Expr::Ident(id, _)] if id == lifted),
-                    "{args:?}"
-                );
+                let [Expr::Ident(id, _), visit] = &args[..] else {
+                    panic!("{args:?}")
+                };
+                assert_eq!(id, lifted);
+                assert!(crate::ast::visit_id(visit).is_some(), "{visit:?}");
                 calls.push(name.as_str());
             }
             _ => {}

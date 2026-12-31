@@ -544,8 +544,10 @@ fn preview_draws_the_uploaded_texture_with_baked_shaders() {
     });
     assert!(loaded, "no upload reply within 32 frames");
     let red = shown
-        .chunks_exact(4)
-        .zip(empty.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(empty.as_chunks::<4>().0)
         .filter(|(pixel, before)| {
             pixel != before
                 && pixel[2] > pixel[1].saturating_add(40)

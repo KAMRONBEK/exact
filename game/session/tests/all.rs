@@ -1,4 +1,6 @@
 // Explicit paths let each suite resolve sibling modules and #[path] helpers identically to standalone targets.
+#![allow(clippy::duplicate_mod, clippy::module_inception)]
+
 #[path = "admit.rs"]
 mod admit;
 #[path = "arrives.rs"]

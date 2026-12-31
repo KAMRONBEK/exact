@@ -1,5 +1,9 @@
 //! Read the eight bits drawn into each frame of the silent 30 fps fixture.
 //! The painter sees the decoder's pictures without a window or screen capture.
+#[cfg(feature = "video-feed")]
+#[path = "preview.rs"]
+mod preview;
+
 use super::*;
 use crate::AudioFile;
 use display::VideoPart;
@@ -24,10 +28,16 @@ fn number(p: &display::Picture) -> u32 {
 }
 
 fn with_clip(run: impl FnOnce(&Playback, AudioTrack, mpsc::Receiver<()>)) {
+    play(
+        include_bytes!("../../../../web/tests/fixtures/video-part/assets/numbers.mp4"),
+        run,
+    )
+}
+
+fn play(bytes: &[u8], run: impl FnOnce(&Playback, AudioTrack, mpsc::Receiver<()>)) {
     let clip = AudioFile {
         mime: "video/mp4",
-        bytes: include_bytes!("../../../../web/tests/fixtures/video-part/assets/numbers.mp4")[..]
-            .into(),
+        bytes: bytes.into(),
     };
     let files = MediaFiles::Snapshots(Arc::new([("clip".into(), clip)].into()));
     let track = AudioTrack {
@@ -71,6 +81,7 @@ fn seeded_a_paused_part_shows_its_first_frame_and_clamps_seeks() {
                     Some(0.),
                     None,
                     Some(Video {
+                        cuts: None,
                         room: (128, 32),
                         target: Target::Painter,
                         part: Some(wanted),
@@ -122,6 +133,7 @@ fn seeded_touching_parts_play_through_and_a_repeat_stays_inside_its_bounds() {
                 Some(0.),
                 Some(1.),
                 Some(Video {
+                    cuts: None,
                     room: (128, 32),
                     target: Target::Painter,
                     part: Some(wanted),
@@ -219,6 +231,7 @@ fn seeded_bounds_after_open_repeat_then_stop_without_a_trailing_tick() {
                 Some(0.),
                 None,
                 Some(Video {
+                    cuts: None,
                     room: (128, 32),
                     target: Target::Painter,
                     part,

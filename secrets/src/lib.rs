@@ -15,7 +15,7 @@ mod file;
 #[cfg(all(target_os = "linux", feature = "linux-service"))]
 mod linux;
 #[cfg(all(target_os = "linux", feature = "linux-service"))]
-pub use linux::LinuxStore;
+pub use linux::{probe_linux_secret_service, LinuxAppSecretError, LinuxAppSecrets, LinuxStore};
 #[cfg(windows)]
 pub mod windows;
 

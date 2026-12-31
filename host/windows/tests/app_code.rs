@@ -200,7 +200,14 @@ impl WinRsApp {
     )
     .expect("windows-rs Cargo.toml app must compile and link cleanly on Windows");
 
-    let app_code = AppCode::open_file(&lib_path, None, &plan, false).unwrap();
+    let app_code = AppCode::open_file(
+        &lib_path,
+        None,
+        &plan,
+        false,
+        exact_windows::app_code::AppIdentity::new(&plan.app_id, false),
+    )
+    .unwrap();
     let (ui_tx, ui_rx) = mpsc::channel::<PendingMainClosure>();
     let ui_thread = thread::spawn(move || {
         while let Ok(job) = ui_rx.recv() {
@@ -245,4 +252,10 @@ impl WinRsApp {
 #[test]
 fn windows_app_rs_combines_with_rust_queries() {
     suite::run_queries_combine(exact_library_build::Host::Windows, "windows");
+}
+
+#[cfg(feature = "app-code-services")]
+#[test]
+fn windows_app_ts_and_package_compose_with_services() {
+    step5c::run_app_ts_and_package_with_services(exact_library_build::Host::Windows, "windows");
 }

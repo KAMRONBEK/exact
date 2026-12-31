@@ -42,6 +42,8 @@ pub(crate) enum MatchSubject {
         index: usize,
         ok_ty: Ty,
         gate: Option<Expr>,
+        /// The visit whose request this is, on a route's screen.
+        visit: Option<Expr>,
     },
     /// Unshadowed root/lifted mutation (`is_mutation = true`).
     Mutation { index: usize, ok_ty: Ty },
@@ -93,7 +95,8 @@ pub(crate) fn classify_subject(
             return Ok(MatchSubject::Resource {
                 index: i as usize,
                 ok_ty,
-                gate: o.gate.as_deref().cloned(),
+                gate: o.condition().cloned(),
+                visit: o.visit().cloned(),
             });
         }
     }
@@ -183,14 +186,16 @@ pub(crate) fn emit_pattern_cond(
                 asm.simple(Opcode::Eq);
                 Ok(())
             }
-            MatchSubject::Resource { index, gate, .. } => {
-                let res_id = l.resources[*index];
+            MatchSubject::Resource {
+                index, gate, visit, ..
+            } => {
+                let (index, visit) = (*index, visit.as_ref());
                 match variant.as_str() {
                     "Pending" => {
-                        asm.pending_resource(res_id);
+                        l.resource_read(asm, "pending", index, visit, scope, locals)?;
                     }
                     "Failed" => {
-                        asm.failed_resource(res_id);
+                        l.resource_read(asm, "failed", index, visit, scope, locals)?;
                     }
                     "Idle" => match gate {
                         Some(g) => {
@@ -202,10 +207,10 @@ pub(crate) fn emit_pattern_cond(
                         }
                     },
                     "Ok" => {
-                        asm.pending_resource(res_id);
+                        l.resource_read(asm, "pending", index, visit, scope, locals)?;
                         asm.simple(Opcode::Not);
                         emit_and_then(asm, |asm| {
-                            asm.failed_resource(res_id);
+                            l.resource_read(asm, "failed", index, visit, scope, locals)?;
                             asm.simple(Opcode::Not);
                             if let Some(g) = gate {
                                 emit_and_then(asm, |asm| {
@@ -326,7 +331,7 @@ pub(crate) enum ArmBindingSource {
     /// Guarded unwrap of a mutation slot (`Ok(v)` on mutation).
     MutationOk(usize),
     /// Guarded unwrap of `failure(resource)` (`Failed(err)` on resource).
-    ResourceFailure(usize),
+    ResourceFailure(usize, Option<Expr>),
     /// Guarded unwrap of `failure(mutation)` (`Failed(err)` on mutation).
     MutationFailure(usize),
     /// Field index on the flattened tagged-enum record.
@@ -348,7 +353,12 @@ pub(crate) fn resolve_arm_bindings(
     };
     let mut out = Vec::new();
     match kind {
-        MatchSubject::Resource { index, ok_ty, .. } => match variant.as_str() {
+        MatchSubject::Resource {
+            index,
+            ok_ty,
+            visit,
+            ..
+        } => match variant.as_str() {
             "Ok" => {
                 if let Some(b) = bindings.first().filter(|b| b.as_str() != "_") {
                     out.push((b.clone(), ok_ty.clone(), ArmBindingSource::Subject));
@@ -359,7 +369,7 @@ pub(crate) fn resolve_arm_bindings(
                     out.push((
                         b.clone(),
                         Ty::Record("Failure".into()),
-                        ArmBindingSource::ResourceFailure(*index),
+                        ArmBindingSource::ResourceFailure(*index, visit.clone()),
                     ));
                 }
             }
@@ -440,8 +450,8 @@ pub(crate) fn emit_arm_binding_value(
             asm.load_slot(l.mutation_slots[*idx]);
             emit_guarded_unwrap(l, asm, ty)?;
         }
-        ArmBindingSource::ResourceFailure(idx) => {
-            asm.failure_resource(l.resources[*idx]);
+        ArmBindingSource::ResourceFailure(idx, visit) => {
+            l.resource_read(asm, "failure", *idx, visit.as_ref(), scope, locals)?;
             emit_guarded_unwrap(l, asm, ty)?;
         }
         ArmBindingSource::MutationFailure(idx) => {

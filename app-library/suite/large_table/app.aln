@@ -1,0 +1,39 @@
+(import exact_app)
+(import exact_types)
+
+(def exact-sources () -> str "makeLarge, measureLarge")
+
+(def- fill-large ((b ChunkBuilder) (i i64) (n i64)) -> bool !ffi
+  (if (>= i n)
+    t
+    (let* ((ch (strbuf-to-str (strbuf-push-byte! (strbuf-new 1) (+ 65 (mod i 26)))))
+           (body (str-repeat ch 1048576)))
+      (if (Chunk-builder-push b (make-Chunk (f64 i) body))
+        (fill-large b (+ i 1) n)
+        nil))))
+
+(def make-large ((count f64)) -> Task !ffi
+  (let* ((n (if (f64> count 0.0) (f64->int count) 0))
+         (b (Chunk-builder-new)))
+    (if (fill-large b 0 n)
+      (let ((t (Chunk-builder-finish b)))
+        (if (null t) (task-fail "E_TABLE" "finish failed") (task-ok t)))
+      (task-fail "E_TABLE" "push failed"))))
+
+(def- measure-loop ((r ChunkRows) (i i64) (n i64) (id-sum i64) (bytes i64)) -> str !ffi
+  (if (>= i n)
+    (cat (number-to-string id-sum) ":" (number-to-string bytes) ":ok")
+    (let* ((body (Chunk-rows-body r i))
+           (blen (len body))
+           (want (+ 65 (mod i 26))))
+      (if (or (= blen 0)
+              (not (= (char-code-at body 0) want))
+              (not (= (char-code-at body (- blen 1)) want)))
+        "bad"
+        (measure-loop r (+ i 1) n
+                      (+ id-sum (f64->int (Chunk-rows-id r i)))
+                      (+ bytes blen))))))
+
+(def measure-large ((chunks ChunkTable)) -> Task !ffi
+  (let ((r (Chunk-table-open chunks)))
+    (task-ok (measure-loop r 0 (Chunk-rows-len r) 0 0))))

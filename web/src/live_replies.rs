@@ -527,8 +527,11 @@ pub(crate) fn reopen(plan: &Plan, mut runtime: String) -> Result<String, String>
 /// first event leaves the placeholder, which is not.
 pub(crate) fn reads_current(plan: &Plan) -> bool {
     let streams = &plan.facts.replies.streams;
-    let mut read = crate::resource::sources::failures(plan).current.iter();
-    read.any(|&id| streams.contains_key(&plan.resources[id].name))
+    let read = crate::resource::sources::failures(plan).current.iter();
+    let told = plan.visit_status();
+    let told = told.filter(|row| row.2 == exact_plan::VisitStatus::Current);
+    (read.copied().chain(told.map(|(_, id, _)| id.0 as usize)))
+        .any(|id| streams.contains_key(&plan.resources[id].name))
 }
 
 /// Choose the sections for `current` and for a stream that is the one member of a family. On a

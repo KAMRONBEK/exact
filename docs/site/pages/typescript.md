@@ -155,7 +155,7 @@ An answer that does not have the declared type fails the call too. The code is `
 
 An `async` function works on every host. An `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, an `app.ts` that does so cannot import `exact:http`.
 
-On iOS, macOS, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On iOS and macOS this needs a standalone app without collections or `dataActor`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs).
+On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On iOS and macOS this needs a standalone app without collections or `dataActor`. On Android use an app without `dataActor`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs).
 
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 

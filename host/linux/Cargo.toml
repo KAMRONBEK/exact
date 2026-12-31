@@ -27,6 +27,10 @@ required-features = ["frames"]
 name = "app_code"
 required-features = ["app-code-http", "app-code-direct"]
 
+[[test]]
+name = "desktop_services"
+required-features = ["app-code-services"]
+
 [dependencies]
 base64 = { version = "0.23", optional = true }
 contract = { path = "../../contract/cli", optional = true, default-features = false }
@@ -48,7 +52,9 @@ exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-library-session = { path = "../../app-library/session", optional = true }
 exact-service-http = { path = "../../services/http", optional = true }
 exact-service-sockets = { path = "../../services/sockets", optional = true }
+exact-service-timers = { path = "../../services/timers", optional = true }
 exact-service-secrets = { path = "../../services/secrets", optional = true }
+exact-service-files = { path = "../../services/files", optional = true }
 sha2 = { version = "0.10", optional = true }
 exact-js-value = { path = "../../js/value", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
@@ -106,6 +112,7 @@ tempfile = { version = "3", optional = true }
 scraper = { version = "0.29", default-features = false, optional = true }
 exact-markdown = { path = "../../markdown", optional = true }
 gtk4 = { version = "0.10", optional = true }
+gio = { version = "0.21", optional = true }
 memmap2 = { version = "0.9", optional = true }
 pango = { version = "0.21", features = ["v1_50"], optional = true }
 pangocairo = { version = "0.21", optional = true }
@@ -117,6 +124,27 @@ xcursor = "0.3.12"
 x11rb = { version = "0.14", default-features = false, features = ["randr"], optional = true }
 # `staging` and `unstable` hold the protocol that gives the pointer its image.
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-future = { version = "0.3.2", optional = true }
+windows = { version = "0.62.2", optional = true, features = [
+    "Security_Credentials_UI",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Power",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_System_TpmBaseServices",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [build-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake", optional = true, features = ["vulkan"] }
@@ -155,6 +183,10 @@ contract = { path = "../../contract/cli" }
 png = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"]}
 serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gio = "0.21"
+libsecret = "0.8"
 
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
@@ -332,6 +364,7 @@ script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
 app-code = [
     "dep:base64",
     "dep:exact-library-session",
+    "dep:exact-linux-api",
     "exact-library-session/packages",
     "exact-library-session/platform",
     "exact-library-session/streams",
@@ -339,7 +372,7 @@ app-code = [
     "exact-core-engine/app-modules",
     "exact-engine-origin?/app-modules",
     "dep:sha2",
-    "exact-linux-api?/app-code",
+    "exact-linux-api/app-code",
 ]
 # Outbound HTTP, background transfers, and WebSockets for compiled app code (zero JS engine).
 app-code-http = [
@@ -352,6 +385,19 @@ app-code-http = [
     "dep:rustls",
     "dep:rustls-platform-verifier",
     "dep:url",
+]
+# Step 5d per-service desktop backends for compiled app code (P9: pay for what you use).
+app-code-timers = ["app-code", "exact-library-session/timers", "dep:exact-service-timers"]
+app-code-life = ["app-code", "exact-library-session/life", "dep:gio", "dep:windows"]
+app-code-secrets = ["app-code", "exact-library-session/secrets", "dep:exact-service-secrets", "dep:exact-secrets", "exact-secrets/linux-service", "dep:base64", "dep:ring", "dep:sha2", "dep:windows", "dep:windows-future"]
+app-code-files = ["app-code", "exact-library-session/files", "dep:exact-service-files", "dep:gio", "dep:base64", "dep:serde_json", "dep:windows"]
+app-code-background = ["app-code", "exact-library-session/background"]
+app-code-services = [
+    "app-code-timers",
+    "app-code-life",
+    "app-code-secrets",
+    "app-code-files",
+    "app-code-background",
 ]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
 app-code-direct = ["app-code", "script-worker", "exact-js-ibex/direct", "exact-linux-api?/script-app-code"]

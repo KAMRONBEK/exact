@@ -1,0 +1,23 @@
+(import exact_app)
+
+(def exact-sources () -> str "lifeStatus, probeBgTask")
+
+(def life-status () -> Task
+  (task-do
+    (st <- (life-state))
+    (task-ok (if (= st (LIFE_BACKGROUND)) "background" "foreground"))))
+
+(def probe-bg-task () -> Task
+  (task-do
+    (res <- (life-begin-task "flush"))
+    (match res
+      ((Ok lt)
+       (if (= (LifeTask-id lt) 0)
+         (task-fail "E_BAD_TASK" "missing task id")
+         (task-do
+           (life-end-task (LifeTask-id lt))
+           (task-ok "life-ok"))))
+      ((Err e)
+       (if (equal (AppError-code e) "E_UNSUPPORTED")
+         (task-ok "life-ok")
+         (task-fail (AppError-code e) (AppError-message e)))))))

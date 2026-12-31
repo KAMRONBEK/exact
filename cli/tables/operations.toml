@@ -2443,9 +2443,9 @@ output = '{"type":"object","required":["capabilities"],"properties":{"capabiliti
 verb = "check"
 summary = "Check Contract and hosts."
 description = """
-Use --strict for preview and --stdin with --stdin-as for editor buffers."""
+Preview with --strict. Check buffers with --stdin --stdin-as."""
 handler = "crate::ops::check::run"
-hosts = ["web", "ios", "macos", "android", "linux", "windows"]
+hosts = ["web", "ios", "macos", "android", "linux", "windows", "tvos"]
 without_host = "checks Contract and configured hosts"
 target = { name = "path", required = false, help = "File or app folder (default app.contract)." }
 flags = [
@@ -2602,11 +2602,11 @@ output = '''
 verb = "build"
 summary = "Build an app."
 description = """
-Mobile stores need --release, --store-input, --expect and a fresh --out.
+Stores need --release, --store-input, --expect and a fresh --out.
 Linux builds a GTK 4 app, Windows a folder. Releases add an unsigned
-.deb (with --version) or zip. Share IPAs and APKs with --profile app-drop."""
+.deb (--version) or zip. Share IPA/APK with --profile app-drop."""
 handler = "crate::ops::release::build"
-hosts = ["web", "ios", "android", "macos", "windows", "linux"]
+hosts = ["web", "ios", "android", "macos", "windows", "linux", "tvos"]
 without_host = "builds for the web"
 flags = [
   { name = "release", help = "Release build." },
@@ -2623,7 +2623,7 @@ args = [
   { name = "store-input", type = "string", required = false, help = "Play module or App Store archive." },
   { name = "expect", type = "string", required = false, help = "Approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
-  { name = "sdk", type = "string", required = false, help = "iOS device or simulator (dataActor default)." },
+  { name = "sdk", type = "string", required = false, help = "iOS device or simulator (dataActor default). tvOS simulator." },
   { name = "out", type = "string", required = false, help = "Output directory." },
   { name = "host-pack", type = "string", required = false, help = "Trusted native host pack." },
   { name = "bundle-id", type = "string", required = false, help = "CFBundleIdentifier." },
@@ -2799,7 +2799,7 @@ side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["push.update-refused", "push.unavailable", "push.evolution-refused"]
-refused = '{ "type":"object","required":["ios_expressions","ios_styles"],"properties":{"ios_admission":{"type":"object","required":["status"],"properties":{"status":{"enum":["refused"]}}},"ios_kinds":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_styles":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]}}}} }'
+refused = '{ "type":"object","required":["ios_expressions","ios_styles"],"properties":{"ios_admission":{"type":"object","required":["status"],"properties":{"status":{"enum":["refused"]}}},"ios_kinds":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_styles":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."}}}} }'
 output = '''
 {
   "type": "object",
@@ -2823,7 +2823,7 @@ output = '''
     "saved_states": { "enum": ["checked", "not checked"] },
     "ios_expressions": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
     "ios_kinds": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
-    "ios_styles": { "type": "object", "required":["status"], "properties":{"status":{"enum":["partial","not checked"]}} },
+    "ios_styles": { "type": "object", "required":["status"], "properties":{"status":{"enum":["partial","not checked"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."}} },
     "recovery": { "type": "object" },
     "release": { "type": ["object", "null"] },
     "manifest_sha256": { "type": "string" },

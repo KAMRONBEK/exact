@@ -437,6 +437,7 @@ fn the_accent_pair_roles_and_artwork_are_not_named() {
         // Artwork: an `svg`'s paint, and a shadow, which darkens in both.
         "svg viewBox=\"0 0 10 10\" width=10 height=10\n  circle cx=5 cy=5 r=4 fill=\"#ff0000\" stroke=\"#000000\"",
         "text \"a\" box-shadow=\"0 1px 2px rgba(0, 0, 0, 0.2)\"",
+        r##"text "Outline" -webkit-text-stroke="2px #000000""##,
         // What the compiler cannot see: a state, an item, a field.
         "column\n  for c in [\"#ffffff\"] key=c\n    text c color=c",
     ] {

@@ -185,7 +185,10 @@ pub(super) fn check(
     let unnamed = described.as_ref().err().cloned();
     let mut app = described.unwrap_or_default();
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
-        app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
+        app.app_code = Some(
+            api::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names()),
+        );
         app.script = root.join("app.ts").is_file() && !code.script_sources.is_empty();
     }
     let streams = streams(root, plan, false).map(|rows| app.streams = rows);
@@ -379,7 +382,10 @@ pub(super) fn compile_with(
     let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan)?;
     let mut app = api::describe(root, dev)?;
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
-        app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
+        app.app_code = Some(
+            api::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names()),
+        );
         app.script = root.join("app.ts").is_file() && !code.script_sources.is_empty();
     }
     if testing && !root.join("app.json").exists() {

@@ -97,6 +97,7 @@ open class Context(root: File) {
     val filesDir: File = File(root, "files").apply { mkdirs() }
     val codeCacheDir: File = File(root, "code_cache").apply { mkdirs() }
     val classLoader: ClassLoader get() = javaClass.classLoader
+    val applicationContext: Context get() = this
 }
 "#,
     )

@@ -267,43 +267,40 @@ impl Drop for Turned<'_> {
     }
 }
 
-/// Whether windows are blurred on the device, which is as before at the end.
-struct Blurs<'a> {
+/// A setting of the device, which is as before at the end.
+struct Setting<'a> {
     serial: &'a str,
+    name: [&'a str; 2],
     before: String,
-    can: bool,
 }
 
-const NO_BLURS: &str = "disable_window_blurs";
+const NO_BLURS: [&str; 2] = ["global", "disable_window_blurs"];
+const CONTRAST: [&str; 2] = ["secure", "high_text_contrast_enabled"];
 
-impl<'a> Blurs<'a> {
-    fn new(serial: &'a str) -> Self {
-        let read = |command: &[&str]| adb(serial, command).1.trim().to_string();
-        let version = read(&["shell", "getprop", "ro.build.version.sdk_full"]);
-        let blur = "ro.surface_flinger.supports_background_blur";
+impl<'a> Setting<'a> {
+    fn new(serial: &'a str, name: [&'a str; 2]) -> Self {
+        let [table, key] = name;
+        let (_, before, _) = adb(serial, &["shell", "settings", "get", table, key]);
         Self {
             serial,
-            before: read(&["shell", "settings", "get", "global", NO_BLURS]),
-            can: version.parse().is_ok_and(|version: f32| version >= 37.2)
-                && read(&["shell", "getprop", blur]) == "1",
+            name,
+            before: before.trim().into(),
         }
     }
 
-    fn set(&self, off: &str) {
-        let done = adb(
-            self.serial,
-            &["shell", "settings", "put", "global", NO_BLURS, off],
-        );
-        assert!(done.0, "{NO_BLURS} {off}");
+    fn set(&self, to: &str) {
+        let [table, key] = self.name;
+        let done = adb(self.serial, &["shell", "settings", "put", table, key, to]);
+        assert!(done.0, "{key} {to}");
     }
 }
 
-impl Drop for Blurs<'_> {
+impl Drop for Setting<'_> {
     fn drop(&mut self) {
+        let [table, key] = self.name;
         match self.before.as_str() {
             "null" => {
-                let delete = ["shell", "settings", "delete", "global", NO_BLURS];
-                adb(self.serial, &delete);
+                adb(self.serial, &["shell", "settings", "delete", table, key]);
             }
             before => self.set(before),
         }
@@ -600,10 +597,20 @@ fn the_drawing_is_where_the_host_says() {
 
     // What is behind a tinted material is blurred while Android blurs, and shows through its colour otherwise.
     fs::write(app.join("app.contract"), GLASS).unwrap();
-    let blurs = Blurs::new(serial);
+    let property = |name| {
+        adb(serial, &["shell", "getprop", name])
+            .1
+            .trim()
+            .to_string()
+    };
+    let version = property("ro.build.version.sdk_full");
+    let version = version.parse::<f32>().unwrap_or_default();
+    let blurs = version >= 37.2 && property("ro.surface_flinger.supports_background_blur") == "1";
+    let [no_blurs, contrast] = [NO_BLURS, CONTRAST].map(|name| Setting::new(serial, name));
+    contrast.set("0");
     let _opened = open(serial, &app);
     for on in [true, false] {
-        blurs.set(if on { "0" } else { "1" });
+        no_blurs.set(if on { "0" } else { "1" });
         let end = Instant::now() + Duration::from_secs(10);
         loop {
             let id = format!("{PKG}:id/glass\"");
@@ -616,7 +623,7 @@ fn the_drawing_is_where_the_host_says() {
             );
             let screen = Screen::take(serial);
             let [black, white] = [edge - by, edge + by].map(|x| screen.at(x, y)[0]);
-            let is_right = match on && blurs.can {
+            let is_right = match on && blurs {
                 true => black > 40 && white < 150 && black < white,
                 false => black == 0 && (190..=192).contains(&white),
             };
@@ -629,6 +636,25 @@ fn the_drawing_is_where_the_host_says() {
             assert!(
                 Instant::now() < end,
                 "with blurs {on}: {black} and {white} beside the edge, and ink {has_ink}"
+            );
+        }
+    }
+
+    // Blue words are black or white while Android has text of high contrast, and it says so.
+    for on in [true, false] {
+        contrast.set(if on { "1" } else { "0" });
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let [[left, top, right, bottom]] = find(serial, ["text=\"Clear\""]);
+            let screen = Screen::take(serial);
+            let mut inside = (top..bottom).flat_map(|y| (left..right).map(move |x| [x, y]));
+            let is_blue = inside.any(|[x, y]| screen.at(x, y)[2] > 200 && screen.at(x, y)[1] < 100);
+            if is_blue != (on && version >= 36.) {
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "with high contrast {on}: blue is {is_blue}"
             );
         }
     }

@@ -1,0 +1,166 @@
+;; Native 64-bit platform adapter for Exact Alien SDK (LLP 1279 D1, D4, D6).
+;; Staged as `exact_plat.aln` on macOS, iOS, Android, Linux, and Windows builds.
+(module exact_plat
+  (export plat-is-wasm plat-ptr-size plat-view-size
+          plat-direct-arg-size plat-direct-str-len-off
+          plat-read-usize plat-write-usize plat-read-ptr plat-write-ptr
+          plat-buf-alloc plat-buf-realloc plat-buf-free
+          plat-slab-alloc plat-slab-ptr plat-slab-len plat-slab-retain
+          plat-slab-release
+          plat-memcpy-big plat-read-view-into plat-read-view-str
+          plat-main-ctx-new plat-main-closure-bytes plat-main-ctx-kind
+          plat-main-ctx-rc plat-main-ctx-res-str plat-main-ctx-release
+          plat-main-ctx-cancel plat-main-write-res)
+
+  (extern-c c-slab-alloc "exact_alien_slab_alloc" ((n u64)) -> u64)
+  (extern-c c-slab-ptr "exact_alien_slab_ptr" ((h u64)) -> c-ptr)
+  (extern-c c-slab-len "exact_alien_slab_len" ((h u64)) -> u64)
+  (extern-c c-slab-retain "exact_alien_slab_retain" ((h u64)) -> u64)
+  (extern-c c-slab-release "exact_alien_slab_release" ((h u64)) -> void)
+  (extern-c c-raw-alloc "exact_alien_raw_alloc" ((n u64)) -> c-ptr)
+  (extern-c c-raw-realloc "exact_alien_raw_realloc" ((p c-ptr) (n u64)) -> c-ptr)
+  (extern-c c-raw-free "exact_alien_raw_free" ((p c-ptr)) -> void)
+  (extern-c c-main-ctx-new "exact_alien_main_ctx_new" ((idx i32) (arg c-ptr) (len u64)) -> c-ptr)
+  (extern-c c-main-closure-size "exact_alien_main_closure_size" () -> u64)
+  (extern-c c-main-closure-fill "exact_alien_main_closure_fill" ((dst c-ptr) (ctx c-ptr)) -> void)
+  (extern-c c-main-ctx-kind "exact_alien_main_ctx_kind" ((ctx c-ptr)) -> u32)
+  (extern-c c-main-ctx-rc "exact_alien_main_ctx_rc" ((ctx c-ptr)) -> i32)
+  (extern-c c-main-ctx-res-ptr "exact_alien_main_ctx_res_ptr" ((ctx c-ptr)) -> c-ptr)
+  (extern-c c-main-ctx-res-len "exact_alien_main_ctx_res_len" ((ctx c-ptr)) -> u64)
+  (extern-c c-main-ctx-release "exact_alien_main_ctx_release" ((ctx c-ptr)) -> void)
+  (extern-c c-main-ctx-cancel "exact_alien_main_ctx_cancel" ((ctx c-ptr)) -> void)
+  (extern-c c-main-write-res "exact_alien_main_write_res" ((ctx c-ptr) (ptr c-ptr) (len u64)) -> i32)
+
+  (def plat-is-wasm () -> bool nil)
+  (def plat-ptr-size () -> i64 8)
+  (def plat-view-size () -> i64 24)
+  (def plat-direct-arg-size () -> i64 24)
+  (def plat-direct-str-len-off () -> i64 8)
+
+  (def plat-read-usize ((p int) (off i64)) -> int !ffi
+    (ffi-read-u64 p off))
+
+  (def plat-write-usize ((p int) (off i64) (v int)) -> i64 !ffi
+    (ffi-write-u64 p off v)
+    0)
+
+  (def plat-read-ptr ((p int) (off i64)) -> int !ffi
+    (ffi-read-ptr p off))
+
+  (def plat-write-ptr ((p int) (off i64) (v int)) -> i64 !ffi
+    (ffi-write-ptr p off v)
+    0)
+
+  (def plat-buf-alloc ((n int)) -> int !ffi
+    (c-raw-alloc n))
+
+  (def plat-buf-realloc ((p int) (old-cap int) (new-cap int)) -> int !ffi
+    (let ((_ old-cap))
+      (c-raw-realloc p new-cap)))
+
+  (def plat-buf-free ((p int) (cap int)) -> i64 !ffi
+    (let ((_ cap))
+      (if (not (= p 0)) (c-raw-free p) nil)
+      0))
+
+  (def plat-slab-alloc ((n int)) -> int !ffi
+    (c-slab-alloc n))
+
+  (def plat-slab-ptr ((h int)) -> int !ffi
+    (c-slab-ptr h))
+
+  (def plat-slab-len ((h int)) -> int !ffi
+    (c-slab-len h))
+
+  (def plat-slab-retain ((h int)) -> int !ffi
+    (c-slab-retain h))
+
+  (def plat-slab-release ((h int)) -> i64 !ffi
+    (if (not (= h 0)) (c-slab-release h) nil)
+    0)
+
+  (def- copy-chunks ((dst int) (src int) (rem int)) -> i64 !ffi
+    (if (<= rem 0)
+      0
+      (let ((step (if (> rem 67108864) 67108864 rem)))
+        (ffi-memcpy dst src step)
+        (if (= step rem)
+          0
+          (copy-chunks (ffi-ptr-add dst step) (ffi-ptr-add src step) (- rem step))))))
+
+  (def plat-memcpy-big ((dst int) (src int) (n int)) -> i64 !ffi
+    (if (<= n 0) 0 (copy-chunks dst src n)))
+
+  (def plat-read-view-into ((handle int) (ptr int) (len int) (dst int)) -> bool !ffi
+    (let ((_ handle))
+      (if (<= len 0)
+        t
+        (if (= ptr 0)
+          nil
+          (progn
+            (plat-memcpy-big dst ptr len)
+            t)))))
+
+  (def plat-read-view-str ((handle int) (ptr int) (len int)) -> str !ffi
+    (let ((_ handle))
+      (if (or (<= len 0) (= ptr 0))
+        ""
+        (ffi-read-str ptr len))))
+
+  (def plat-main-ctx-new ((handler-idx i64) (arg str)) -> int !ffi
+    (let ((n (len arg)))
+      (if (= n 0)
+        (c-main-ctx-new handler-idx 0 0)
+        (let ((tmp (c-raw-alloc n)))
+          (if (= tmp 0)
+            0
+            (progn
+              (ffi-write-bytes tmp n arg)
+              (let ((ctx (c-main-ctx-new handler-idx tmp n)))
+                (c-raw-free tmp)
+                ctx)))))))
+
+  (def plat-main-closure-bytes ((ctx int)) -> str !ffi
+    (let* ((sz (c-main-closure-size))
+           (tmp (c-raw-alloc sz)))
+      (if (= tmp 0)
+        ""
+        (progn
+          (c-main-closure-fill tmp ctx)
+          (let ((s (ffi-read-str tmp sz)))
+            (c-raw-free tmp)
+            s)))))
+
+  (def plat-main-ctx-kind ((ctx int)) -> i64 !ffi
+    (c-main-ctx-kind ctx))
+
+  (def plat-main-ctx-rc ((ctx int)) -> i64 !ffi
+    (c-main-ctx-rc ctx))
+
+  (def plat-main-ctx-res-str ((ctx int)) -> str !ffi
+    (let ((p (c-main-ctx-res-ptr ctx))
+          (n (c-main-ctx-res-len ctx)))
+      (if (or (= p 0) (<= n 0))
+        ""
+        (ffi-read-str p n))))
+
+  (def plat-main-ctx-release ((ctx int)) -> i64 !ffi
+    (if (not (= ctx 0)) (c-main-ctx-release ctx) nil)
+    0)
+
+  (def plat-main-ctx-cancel ((ctx int)) -> i64 !ffi
+    (if (not (= ctx 0)) (c-main-ctx-cancel ctx) nil)
+    0)
+
+  (def plat-main-write-res ((ctx int) (s str)) -> i64 !ffi
+    (let ((n (len s)))
+      (if (= n 0)
+        (c-main-write-res ctx 0 0)
+        (let ((tmp (c-raw-alloc n)))
+          (if (= tmp 0)
+            -1
+            (progn
+              (ffi-write-bytes tmp n s)
+              (let ((rc (c-main-write-res ctx tmp n)))
+                (c-raw-free tmp)
+                rc))))))))

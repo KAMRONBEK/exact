@@ -17,7 +17,8 @@ pub(super) fn collection_inputs(
     script: bool,
     release: bool,
 ) -> Result<(api::app_code::AppCode, Option<Vec<u8>>), String> {
-    let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+    let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+        .with_services(code.service_names());
     let module = if script {
         let direct = crate::ops::stage::direct_surface(root, code.uses_direct)?;
         Some(super::compile_script_with_direct(
@@ -72,6 +73,18 @@ pub(super) fn app_code_host(
             } else {
                 "event-streams"
             });
+        }
+        if let Some(code) = &bound.app_code {
+            for svc in &code.services {
+                match svc.as_str() {
+                    "timers" => f.push("app-code-timers"),
+                    "life" => f.push("app-code-life"),
+                    "secrets" => f.push("app-code-secrets"),
+                    "files" => f.push("app-code-files"),
+                    "background" => f.push("app-code-background"),
+                    _ => {}
+                }
+            }
         }
     };
     let (mut features, entry_call) = if signed {
@@ -284,6 +297,32 @@ pub(super) fn link_app_code_host(
     Ok(read)
 }
 
+/// Cleans per-user background timers when removing (not upgrading) a `.deb` package that
+/// registered compiled app-code background schedules (LLP 1279 step 5d).
+///
+/// Never touches user home folders as root: units carry `ConditionFileIsExecutable=<exe>` so they
+/// become inert once the package is gone, and `prerm remove` invokes `<exe> --clean-background` as
+/// each user who has a running `systemd --user` manager.
+pub(super) fn systemd_timer_cleanup_scripts(root: &Path, app_id: &str) -> std::io::Result<()> {
+    let exe = format!("/usr/lib/{app_id}/app");
+    let script = format!(
+        "#!/bin/sh\n\
+         set -e\n\
+         if [ \"$1\" = remove ] && [ -x \"{exe}\" ]; then\n\
+           for bus in /run/user/*/bus; do\n\
+             [ -S \"$bus\" ] || continue\n\
+             uid=$(basename \"$(dirname \"$bus\")\")\n\
+             user=$(getent passwd \"$uid\" | cut -d: -f1 || true)\n\
+             if [ -n \"$user\" ]; then\n\
+               su -s /bin/sh \"$user\" -c \"XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus {exe} --clean-background\" 2>/dev/null || true\n\
+             fi\n\
+           done\n\
+         fi\n"
+    );
+    let control = root.join("DEBIAN");
+    fs::write(control.join("prerm"), &script)
+}
+
 #[cfg(test)]
 mod tests {
     use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -317,6 +356,34 @@ mod tests {
             key_id(&root_k),
             hex(sig.as_ref())
         )
+    }
+
+    #[test]
+    fn b5_deb_prerm_runs_clean_background_per_active_user_without_touching_home_as_root() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("DEBIAN")).unwrap();
+        super::systemd_timer_cleanup_scripts(dir.path(), "org.example.demo").unwrap();
+        let prerm = std::fs::read_to_string(dir.path().join("DEBIAN/prerm")).unwrap();
+        assert!(
+            !dir.path().join("DEBIAN/postrm").exists(),
+            "deb must not ship a postrm deleting user home files"
+        );
+        assert!(
+            !prerm.contains("/home") && !prerm.contains("rm -f"),
+            "prerm must not touch /home or delete user files as root:\n{prerm}"
+        );
+        assert!(
+            prerm.contains(r#"[ "$1" = remove ]"#) && !prerm.contains("purge"),
+            "prerm must run only on remove (not upgrade):\n{prerm}"
+        );
+        assert!(
+            prerm.contains("/usr/lib/org.example.demo/app --clean-background"),
+            "prerm must invoke the installed app with --clean-background:\n{prerm}"
+        );
+        assert!(
+            prerm.contains("/run/user/"),
+            "prerm must run only for users with a running systemd user manager:\n{prerm}"
+        );
     }
 
     #[test]
@@ -568,4 +635,70 @@ component App:
             }
         }
     }
+
+    #[test]
+    fn b12_linux_deb_includes_libsecret_for_app_code_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"org.example.secrs","name":"SecRs"},"grants":["secret.keep token"]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("app.contract"),
+            r#"component App:
+  resource g = readTok() as shape string
+  view:
+    text g
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("app.rs"),
+            r#"use exact_app::{secrets, Error};
+#[derive(Default)]
+struct App;
+exact_app::export!(App: readTok);
+impl App {
+    async fn read_tok(&self) -> Result<String, Error> {
+        let _ = secrets::read("token").await?;
+        Ok("ok".into())
+    }
+}
+"#,
+        )
+        .unwrap();
+        let (app, plan, _) = super::super::compile(root, false, None).unwrap();
+        assert!(app
+            .app_code
+            .as_ref()
+            .unwrap()
+            .services
+            .iter()
+            .any(|s| s == "secrets"));
+        let deps = super::super::debian_dependencies(&app, &plan, false);
+        assert!(
+            deps.contains("libsecret-1-0"),
+            "app using compiled app-code secrets must declare libsecret-1-0 in deb Depends; got: {deps}"
+        );
+    }
+}
+
+/// Whether the build links a program for the compiled code, because no installed presenter has what
+/// the window needs.
+pub(super) fn links(app: &api::App, plan: &exact_plan::Plan, signed: bool) -> bool {
+    use api::Provider::*;
+    let provider = app.provider(plan);
+    app.app_code.as_ref().is_some_and(|code| {
+        !matches!(provider, DrawingActivities | Providers)
+            && (signed
+                || !code.services.is_empty()
+                || provider == ScriptActor
+                || matches!(
+                    provider.base(),
+                    Activities | Documents | Origin | Account | Queries | TimedQueries
+                )
+                || !super::parts(app, plan).is_empty())
+    })
 }

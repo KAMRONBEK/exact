@@ -286,33 +286,78 @@ impl Editor {
     }
 
     #[cfg(feature = "authored-tests")]
+    pub(super) fn test_field(
+        &self,
+        node: u32,
+        focus: super::HWND,
+        facts: &mut crate::authored::Native,
+    ) -> Option<crate::authored::Edit> {
+        let open = self.current()?;
+        let control = &open.control;
+        let private = control.is_private();
+        if control.hwnd.0 == focus {
+            if private {
+                facts.keyboard = "private";
+            } else {
+                facts.focused_editor = Some(control.id.node);
+            }
+        }
+        let store = control.store();
+        facts.composing = !private && store.is_composing();
+        if control.id.node != node {
+            return None;
+        }
+        if !private {
+            facts.limit = open.active.borrow().face.max_length;
+        }
+        Some(crate::authored::Edit {
+            private,
+            focused: facts.focused_editor == Some(node),
+            read_only: store.is_read_only(),
+            composing: facts.composing,
+            pending: store.has_pending_edits(),
+            writable: control.writable(),
+        })
+    }
+
+    #[cfg(feature = "authored-tests")]
     pub unsafe fn type_text(
         &self,
         port: &Port,
         node: u32,
+        field: crate::authored::Edit,
         text: String,
         append: bool,
-    ) -> Result<bool> {
-        let Some(open) = self.current() else {
-            return Ok(false);
-        };
+    ) -> std::result::Result<(), &'static str> {
+        field.check()?;
+        let open = self
+            .current()
+            .filter(|open| open.control.id.node == node)
+            .ok_or("No native editor was installed for the target.")?;
         let control = &open.control;
-        if control.id.node != node
-            || !control.writable()
-            || control.is_private()
-            || GetFocus() != control.hwnd
-        {
-            return Ok(false);
-        }
-        let end = control.store().value()?.encode_utf16().count() as u32;
+        let store = control.store();
+        let end = store
+            .value()
+            .map_err(|_| "The native editor could not read the draft.")?
+            .encode_utf16()
+            .count() as u32;
         let edit = display::TextReplacement {
             text,
             range: Some([if append { end } else { 0 }, end]),
             selection: display::ReplacementSelection::End,
         };
-        let replaced = control.replace_range(&Window { port, editor: self }, None, &edit)?;
-        self.finish_edit(port, &open)?;
-        Ok(replaced)
+        let replaced = control
+            .replace_range(&Window { port, editor: self }, None, &edit)
+            .map_err(|_| "The native editor could not apply the replacement.")?;
+        self.finish_edit(port, &open)
+            .map_err(|_| "The native editor could not finish the edit.")?;
+        if !replaced {
+            let limit = open.active.borrow().face.max_length.unwrap_or(MOST as u32);
+            return Err(crate::authored::Edit::replacement_failure(
+                end, append, &edit.text, limit,
+            ));
+        }
+        Ok(())
     }
 
     pub unsafe fn key(&self, port: &Port, msg: &super::MSG) -> Result<bool> {

@@ -692,13 +692,6 @@ pub(crate) fn prepare_with_expanded_tier(
     let signatures = std::cell::LazyCell::new(|| {
         crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
     });
-    // A browser draws the elements of an `svg`. On the web an `id` in a shared body, or in the
-    // `children` of its call, is not kept apart by row, so a drawing alone shares neither.
-    let draws = |c: &Component| {
-        options.web_target
-            && !around.ids.contains(c.name.as_str())
-            && !crate::components_frames::has_children_slot(c)
-    };
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut dimension_props: crate::components_svg_tint::StyleProps = BTreeMap::new();
@@ -776,12 +769,11 @@ pub(crate) fn prepare_with_expanded_tier(
                 (
                     keyed.contains(c.name.as_str()),
                     strict,
-                    draws(c),
                     one_scroller(c, &file.components, &style_map),
                     options.web_target || one_place(c, &file.components, &style_map),
                     around.scrolled.has_popover(&c.name),
                 ),
-                &around.tied,
+                (&around.tied, &around.ids),
                 options,
             )
         } else if !typed {
@@ -806,7 +798,7 @@ pub(crate) fn prepare_with_expanded_tier(
             )
             .filter(|inputs| !inputs.number_within)
             .ok_or("literal-input")?;
-            // Web factories enumerate direct SVG tints. Other string styles
+            // Web factories enumerate proved paint and height values. Other string styles
             // need the caller's expression to enumerate their CSS values.
             if options.web_target
                 && (inputs.computed_template

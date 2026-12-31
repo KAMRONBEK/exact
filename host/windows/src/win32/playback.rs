@@ -3,6 +3,9 @@
 #[path = "../audio.rs"]
 mod audio;
 #[cfg(feature = "video-feed")]
+#[path = "cuts.rs"]
+mod cuts;
+#[cfg(feature = "video-feed")]
 #[path = "network.rs"]
 mod network;
 #[cfg(feature = "video-feed")]
@@ -64,6 +67,8 @@ impl Playback {
             let mut current = None;
             #[cfg(feature = "video-feed")]
             let mut pending: Option<opening::Opening<Result<network::Opened>>> = None;
+            #[cfg(feature = "video-feed")]
+            let mut editing: Option<opening::Opening<Result<cuts::Opened>>> = None;
             loop {
                 // SeekCompleted carries no token. A lost acknowledgment
                 // retires this decoder before another seek can start.
@@ -100,6 +105,8 @@ impl Playback {
                     &mut pending,
                     track.as_ref().is_some_and(|t| t.paused && part.is_none()),
                 );
+                #[cfg(feature = "video-feed")]
+                opening::Opening::retire(&mut editing, false);
                 let Some(track) = track else {
                     publish(None);
                     continue;
@@ -138,8 +145,41 @@ impl Playback {
                         #[cfg(feature = "video-feed")]
                         let mut stream = None;
                         #[cfg(feature = "video-feed")]
-                        let source = match &files {
-                            files if video && files.remote(&track.source) => {
+                        let mut preview = None;
+                        #[cfg(feature = "video-feed")]
+                        let list = {
+                            let state = shared.lock().unwrap();
+                            if state.load != load {
+                                return Ok(());
+                            }
+                            state.cuts.as_ref().map(|p| p.list.clone())
+                        };
+                        #[cfg(feature = "video-feed")]
+                        let mut part = part;
+                        #[cfg(feature = "video-feed")]
+                        let source = match list {
+                            Some(list) => {
+                                let Some(movie) = opening::Opening::poll(
+                                    &mut editing,
+                                    || shared.lock().unwrap().reader(load),
+                                    &opened,
+                                    || cuts::open(files.clone(), track.source.clone(), list),
+                                )
+                                .transpose()?
+                                else {
+                                    return Ok(());
+                                };
+                                let mut state = shared.lock().unwrap();
+                                if state.load != load {
+                                    drop(state);
+                                    let _ = movie.source.Close();
+                                    return Ok(());
+                                }
+                                part = Some(state.install_cuts(movie.clock));
+                                preview = Some(movie.preview);
+                                movie.source
+                            }
+                            None if video && files.remote(&track.source) => {
                                 let start = {
                                     let state = shared.lock().unwrap();
                                     network::Start {
@@ -168,6 +208,8 @@ impl Playback {
                             }
                             _ => local()?,
                         };
+                        #[cfg(feature = "video-feed")]
+                        let timed = timed && preview.is_none();
                         let mut reader = None;
                         let mut parts = None;
                         let (mailbox, signal) = (shared.clone(), opened.clone());
@@ -222,6 +264,7 @@ impl Playback {
                         #[cfg(feature = "video-feed")]
                         {
                             active.stream = stream;
+                            active.preview = preview;
                         }
                         active.reader = reader;
                         active.parts = parts;
@@ -243,6 +286,8 @@ impl Playback {
             }
             #[cfg(feature = "video-feed")]
             drop(pending);
+            #[cfg(feature = "video-feed")]
+            drop(editing);
             drop(current);
             if runtime.is_ok() {
                 unsafe { RoUninitialize() };
@@ -368,6 +413,8 @@ struct Player {
     parts: Option<parts::Parts>,
     #[cfg(feature = "video-feed")]
     stream: Option<network::Stream>,
+    #[cfg(feature = "video-feed")]
+    preview: Option<Box<cuts::Preview>>,
 }
 
 impl Player {
@@ -485,6 +532,8 @@ impl Player {
             parts: None,
             #[cfg(feature = "video-feed")]
             stream: None,
+            #[cfg(feature = "video-feed")]
+            preview: None,
         };
         let player = &active.player;
         player.SetAutoPlay(false)?;

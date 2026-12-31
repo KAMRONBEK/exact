@@ -4,10 +4,7 @@ use super::api;
 /// What reads for the windows of `app`, with the pictures that it keeps.
 #[cfg(feature = "reads")]
 pub fn reads(app: &api::App) -> Result<crate::reads::Reads, String> {
-    reads_in(app, || {
-        let space = if app.dev { "dev" } else { "apps" };
-        Ok(cache_root()?.join(space).join(&app.id))
-    })
+    reads_in(app, || Ok(api::app_dir(&cache_root()?, &app.id, app.dev)))
 }
 
 /// As [`reads`], for a window whose account data has the name `namespace`. The pictures lie below
@@ -49,8 +46,7 @@ pub(super) fn query_files(
     app: &api::App,
     other: crate::live::Needs,
 ) -> Result<crate::live::Needs, String> {
-    let space = if app.dev { "dev" } else { "apps" };
-    let cache = cache_root()?.join(space).join(&app.id);
+    let cache = api::app_dir(&cache_root()?, &app.id, app.dev);
     let (grants, data) = (api::live::grants(app).to_owned(), data_dir(app)?);
     let open = move || {
         Ok(exact_engine_carrier::Folders {
@@ -65,20 +61,9 @@ pub(super) fn query_files(
 
 #[cfg(any(feature = "reads", feature = "query-files"))]
 pub(super) fn cache_root() -> Result<std::path::PathBuf, String> {
-    base("XDG_CACHE_HOME", ".cache")
+    api::xdg_root("XDG_CACHE_HOME", ".cache")
 }
 
 pub(super) fn data_root() -> Result<std::path::PathBuf, String> {
-    base("XDG_DATA_HOME", ".local/share")
-}
-
-/// Exact's folder below the one that `name` gives, or below `home` in the home folder.
-fn base(name: &str, home: &str) -> Result<std::path::PathBuf, String> {
-    let absolute = |name| {
-        let path = std::env::var_os(name).map(std::path::PathBuf::from);
-        path.filter(|path| path.is_absolute())
-    };
-    let base = absolute(name).or_else(|| Some(absolute("HOME")?.join(home)));
-    let base = base.ok_or_else(|| format!("set HOME or {name} to an absolute path"))?;
-    Ok(base.join("exact"))
+    api::xdg_root("XDG_DATA_HOME", ".local/share")
 }

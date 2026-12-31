@@ -22,6 +22,13 @@ macro_rules! net_rules {
             net_rules::$rule(net_rules::Host::start($library()));
         })*
     };
+    (optional $library:path: $($rule:ident)*) => {
+        $(#[test]
+        fn $rule() {
+            let Some(library) = $library() else { return; };
+            net_rules::$rule(net_rules::Host::start(library));
+        })*
+    };
 }
 pub(crate) use net_rules;
 
@@ -236,7 +243,16 @@ pub fn time_limit_loses_no_bytes(host: Host) {
 pub fn reply_that_ends_first_ends_the_upload(host: Host) {
     let asked = host.ask("rules refused upload");
     let token = host.request();
-    // A sender already waits, and this host never asks for the body.
+    // A sender already waits. It sends what the host asks for, and its rest is never asked for.
+    for (max_bytes, part) in [(6, "nobody"), (5, " read")] {
+        host.replies
+            .push_http(token, HttpStreamEvent::BodyWant { max_bytes });
+        let ServiceOp::HttpBodyChunk { bytes, eof, .. } = host.next() else {
+            panic!("expected a part of the body")
+        };
+        assert_eq!(bytes.unwrap().bytes(), part.as_bytes());
+        assert!(!eof);
+    }
     host.head(token, 413);
     host.chunk(token, "", true);
     assert_eq!(asked.answer(), "413 E_CLOSED E_CLOSED");

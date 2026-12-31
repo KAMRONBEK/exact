@@ -770,6 +770,40 @@ fn a_box_that_a_resize_measured_can_be_removed() {
     }
 }
 
+/// 0 block > 1 grid > 2 block > { 3 box, 4 lanes, 5 block > { 6 block > 7 text, 8 text } }
+/// The text at index 7 was last asked by the root, before 6 was hidden and 5 contained it. The
+/// second resize forgets what 2 had asked of 5, and an edit of that text passes the boxes between.
+#[test]
+fn an_edit_in_a_hidden_box_leaves_the_layouts_from_before_a_resize() {
+    let with = |display, position| BoxStyle {
+        position,
+        ..style(display)
+    };
+    let shown = || style(Display::Block);
+    let inside = node(shown(), vec![text(shown(), 3)]);
+    let tree = block(vec![node(
+        grid(Display::Grid, 2),
+        vec![block(vec![
+            node(sized(px(127.), LengthValue::Auto), vec![]),
+            node(grid(Display::GridLanes, 3), vec![]),
+            block(vec![inside, text(shown(), 4)]),
+        ])],
+    )]);
+    let edits = [
+        Edit::Style(7, with(Display::Block, Position::Absolute)),
+        Edit::Style(6, with(Display::None, Position::Static)),
+        Edit::Style(5, with(Display::Block, Position::Sticky)),
+        Edit::Window(300),
+        Edit::Text(8, 5),
+        Edit::Window(250),
+        Edit::Text(7, 2),
+        Edit::Window(300),
+        Edit::Style(6, shown()),
+        Edit::Text(8, 2),
+    ];
+    assert_fresh(tree, &edits);
+}
+
 /// A grid keeps the widths that resizes gave it on record. An edit in one of its cards goes on to
 /// the box around the grid, which asks for one width, and lays no grid out at each of them.
 #[test]

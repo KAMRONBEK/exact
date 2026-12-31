@@ -106,4 +106,136 @@ component App:
     let out = check(serde_json::json!(["host.ios.v1.screen_turn"]));
     assert_ne!(out.verdict, Verdict::Pass, "{out:?}");
     assert!(out.findings[0].message.contains("host.ios.v1.frame_counts"));
+    assert_eq!(out.result["ios_styles"]["status"], "partial");
+    assert_eq!(out.result["ios_expressions"]["status"], "checked");
+    assert_eq!(out.result["ios_kinds"]["status"], "checked");
+}
+
+#[test]
+fn ios_against_and_the_store_agree_on_capabilities() {
+    use exact_apple_tool::build::delivery::ios_needs;
+    let sheet = r#"component App:
+  view:
+    column navigationKey="details" navigationPresentation="modal" navigationDetent="medium large":
+      text "Details"
+"#;
+    let plain = sheet.replace(r#" navigationDetent="medium large""#, "");
+    let changed = sheet.replace("medium large", "large");
+    let (_, bootstrap) = ios_fixture();
+    let mut boot: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bootstrap).unwrap();
+    // An older build can link the detent reader without recording a table.
+    let linked = ios_needs(&contract::compile(sheet).unwrap());
+    let with = |extra: &str| {
+        let mut names = linked.clone();
+        names.insert(extra.to_owned());
+        names
+    };
+    let worlds = with("host.ios.v1.worlds:world#abc");
+    let code = with("host.ios.v1.app-code#abc");
+    for (installed, after, reason) in [
+        (linked.clone(), sheet, ""),
+        (linked.clone(), &plain, "route settings"),
+        (linked.clone(), &changed, "route settings"),
+        (Default::default(), sheet, "route settings"),
+        (with("host.ios.v1.frame_counts"), sheet, ""),
+        (worlds, sheet, "canvas worlds"),
+        (code, sheet, "compiled app code"),
+        (
+            with("host.ios.v1.widget:weather#abc"),
+            sheet,
+            "widget weather",
+        ),
+        (
+            with("host.ios.v1.activity:ride#abc"),
+            sheet,
+            "live activity ride",
+        ),
+    ] {
+        let mut f = Fixture::new();
+        f.envelope.target = boot.target.clone();
+        f.envelope.linked_capabilities = installed.clone();
+        boot.linked_capabilities = installed;
+        let plan = contract::compile(after).unwrap();
+        let mut update = f.manifest(&[("hello.plan", &plan.encode())]);
+        update.linked_capabilities = ios_needs(&plan);
+        let signed = f.signed(1, &update);
+        let staged = f.open().stage_update(signed.input(), SCHEMA);
+        let out = source_check(sheet, after, &serde_json::to_vec(&boot).unwrap());
+        assert_eq!(staged.is_ok(), reason.is_empty(), "{after}: {staged:?}");
+        assert_eq!(
+            out.verdict == Verdict::Pass,
+            staged.is_ok(),
+            "{staged:?} vs {out:?}"
+        );
+        if !reason.is_empty() {
+            assert!(staged.unwrap_err().to_string().contains(reason));
+            assert!(out.findings[0].message.contains(reason), "{out:?}");
+        }
+    }
+}
+
+#[test]
+fn ios_against_reports_an_oversized_bootstrap_before_comparing_digests() {
+    use exact_delivery::BOOTSTRAP_LIMIT;
+    let (_, mut bootstrap) = ios_fixture();
+    let source = std::str::from_utf8(PLAN).unwrap();
+    bootstrap.resize(BOOTSTRAP_LIMIT, b' ');
+    assert_eq!(
+        source_check(source, source, &bootstrap).verdict,
+        Verdict::Pass
+    );
+    bootstrap.extend(b"  ");
+    let out = source_check(source, source, &bootstrap);
+    let why = &out.findings[0].message;
+    assert!(
+        why.contains("delivery.json") && why.contains(&BOOTSTRAP_LIMIT.to_string()),
+        "{why}"
+    );
+    assert_eq!(out.result["ios_expressions"]["status"], "not checked");
+}
+
+#[test]
+fn ios_style_count_describes_its_unit_in_the_reference() {
+    let push = exact_cli::table::OPERATIONS
+        .iter()
+        .find(|op| op.verb == "push")
+        .unwrap();
+    let schema: serde_json::Value = serde_json::from_str(push.output).unwrap();
+    let field = &schema["properties"]["ios_styles"]["properties"]["missing_bindings"];
+    assert_eq!(field["type"], "integer");
+    let unit = field["description"].as_str().unwrap();
+    assert!(
+        unit.contains("element") && unit.contains("property"),
+        "{unit}"
+    );
+}
+
+#[test]
+fn ios_against_reports_one_site_when_uikit_refuses_the_guide_example() {
+    let guide = include_str!("../../../toolchain/guides/app.md");
+    let examples = super::super::examples::parse(guide, std::path::Path::new("app.md"));
+    let source = examples
+        .iter()
+        .find(|block| block.is_app() && block.body.matches("margin-top=24").count() == 2)
+        .expect("the iOS guide needs its two-margin example")
+        .body
+        .as_str();
+    let (_, bootstrap) = ios_fixture();
+    let changed = source.replace("margin-top=24", r#"margin-top="-21474836.48%""#);
+    let out = source_check(source, &changed, &bootstrap);
+    assert_eq!(out.result["ios_admission"]["status"], "refused", "{out:?}");
+    let why = &out.findings[0].message;
+    assert!(
+        why.contains("element 0, margin-top") && !why.contains("element 1,"),
+        "{why}"
+    );
+    for check in ["ios_styles", "ios_expressions", "ios_kinds"] {
+        assert_eq!(out.result[check]["status"], "not checked");
+    }
+    let fixed = changed.replacen(r#"margin-top="-21474836.48%""#, "margin-top=24", 1);
+    let next = source_check(source, &fixed, &bootstrap);
+    assert!(
+        next.findings[0].message.contains("element 1, margin-top"),
+        "{next:?}"
+    );
 }

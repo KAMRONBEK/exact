@@ -1,0 +1,69 @@
+// The guide in `assets/` is the folder that these tests read. `changes` waits for a change on disk,
+// so a test that moves the clock with a folder open answers it.
+
+test "opens a folder at its front page":
+  clock +10
+  expect tree has "open-file"
+  tap "open-guide"
+  clock data
+  expect state doc.title == "Welcome to Markdown Reader"
+  expect tree has "README.md"
+  expect tree has "syntax.md"
+  expect disabled "back"
+
+test "a link opens the document and Back returns":
+  clock +10
+  tap "open-guide"
+  clock data
+  tap "link syntax.md#code"
+  clock data
+  expect state doc.title == "What a page can hold"
+  tap "back"
+  clock data
+  expect state doc.title == "Welcome to Markdown Reader"
+  expect disabled "back"
+  tap "forward"
+  clock data
+  expect state doc.title == "What a page can hold"
+
+test "the sidebar filters and opens files":
+  clock +10
+  tap "open-guide"
+  clock data
+  type "filter" "SYN"
+  clock data
+  expect tree missing "README.md"
+  tap "syntax.md"
+  clock data
+  expect state doc.title == "What a page can hold"
+
+test "text size stops at its limits and survives a restart":
+  clock +10
+  tap "open-guide"
+  clock data
+  tap "larger"
+  expect state size == 17
+  type "font" "georgia"
+  answer call "changes" with true
+  reload
+  clock +10
+  clock data
+  expect state size == 17
+  expect state family == "georgia"
+  expect state doc.title == "Welcome to Markdown Reader"
+
+test "Contents lists the headings of the page":
+  clock +10
+  tap "open-guide"
+  clock data
+  expect tree has "contents Fonts"
+
+test "a web link leaves the page as it is":
+  clock +10
+  tap "open-guide"
+  clock data
+  tap "link https://commonmark.org"
+  clock data
+  expect state doc.title == "Welcome to Markdown Reader"
+  expect state note == ""
+  expect state past.length == 0

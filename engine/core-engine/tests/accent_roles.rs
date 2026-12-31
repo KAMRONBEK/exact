@@ -30,7 +30,7 @@ const APP: &str = r##"component App:
       text "Outside" testId="outside" color="AccentColor"
       view testId="outside-fill" height=20 background-color="AccentColor"
       column accent-color=tint:
-        text title testId="text" color="AccentColor"
+        text title testId="text" color="AccentColor" -webkit-text-stroke="2px"
         text "Linked" testId="link" color="LinkText"
         text "On" testId="ink" color="AccentColorText"
         view testId="fill" height=20 background-color="AccentColor"
@@ -137,6 +137,11 @@ fn check(engine: &mut CoreEngine, scene: &Snapshot, accent: [u32; 2], ink: [u32;
     for id in ["text", "current", "inherited"] {
         assert_eq!(text(engine, scene, id), accent, "{id}");
     }
+    let stroke = scene
+        .row::<exact_scene::TextStroke>(node(engine, "text"))
+        .unwrap()
+        .0;
+    assert_eq!([stroke.light, stroke.dark], accent);
     let tint = if APPKIT { SYSTEM } else { accent };
     assert_eq!(text(engine, scene, "link"), tint);
     assert_eq!(text(engine, scene, "ink"), ink);

@@ -1,0 +1,3 @@
+[dependencies]
+imagesize = "0.15"
+markdown-reader-core = { path = "reader" }

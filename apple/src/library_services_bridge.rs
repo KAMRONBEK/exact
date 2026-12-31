@@ -622,7 +622,7 @@ pub unsafe fn config_from_swift(
     let req_host = shared_host.clone();
     let unreg_host = shared_host.clone();
     let background = AppleBackgroundHooks {
-        is_ios: cfg!(target_os = "ios"),
+        is_ios: cfg!(any(target_os = "ios", target_os = "watchos")),
         register: Some(Arc::new(
             move |task_id, kind, source, earliest, net, power| {
                 bg_call(&reg_host, 1, task_id, kind, source, earliest, net, power)

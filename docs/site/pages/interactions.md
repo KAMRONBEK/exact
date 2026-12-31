@@ -198,6 +198,8 @@ On the web, macOS, Linux, Windows and Android, a chord that types a character wi
 
 On iPhone and iPad, an arrow, Space or Return presses its button before the page scrolls. While a person edits a text field, these keys go to the field.
 
+On iPad, a `fullscreen` route takes over the window’s shortcuts even when the app declares no menu. Try Command-Shift-S in this [full-screen editor](../../@main/apple/tool/tests/navigation/shortcuts/fullscreen.contract). On Home it runs **Save all**. Tap **Edit** and it runs **Save draft**. Tap **Hide tools** and it runs **Save quietly**, a shortcut-only button. Open the app menu to see which action has the shortcut. Close the editor to give the keys back to **Save all**.
+
 On iPhone and iPad, a button with `aria-keyshortcuts="Mod+Z"` is also the page's action for Shake to Undo. A shake shows the system's Undo alert with the button's label as its title, and Undo in the alert presses the button. A button with `Mod+Shift+Z` adds Redo to that alert. No alert appears while both buttons are disabled, or when the person has turned off Shake to Undo in Settings. While a person edits a text field, a shake offers to undo the typing instead. In the menu bar of an iPad, Edit > Undo and Edit > Redo show these labels and press these buttons.
 
 On macOS, such a chord also does not press its button in these cases:

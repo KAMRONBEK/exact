@@ -24,6 +24,19 @@ use crate::{
 /// Stands for the folder of `index.js` in the address of a published file, until [`beside_module`].
 const BESIDE: &str = "/{beside}/";
 
+/// What a script finds by its bare name in its own window. A host in a frame has another window.
+const WINDOW: &[&str] = &[
+    "Animation",
+    "devicePixelRatio",
+    "getSelection",
+    "innerHeight",
+    "innerWidth",
+    "scrollTo",
+    "scrollX",
+    "scrollY",
+    "visualViewport",
+];
+
 /// What the address of a published file starts with.
 pub(crate) fn root(plan: &Plan) -> &'static str {
     if plan.facts.route_options.embedded {
@@ -60,7 +73,7 @@ pub(crate) fn own_faces(
     Ok(())
 }
 
-fn digest(parts: &[&str]) -> String {
+pub(crate) fn digest(parts: &[&str]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     parts.iter().for_each(|part| hasher.update(part));
@@ -182,6 +195,9 @@ fn sanitize_embed_body(
         ("new ResizeObserver(", "new __RO("),
         ("new MutationObserver(", "new __MO("),
         ("new IntersectionObserver(", "__io("),
+        // The motion runtime lands a spring at the change of the page's own query. That of a frame
+        // can still have the old answer then.
+        ("lessMotion=matchMedia(", "lessMotion=globalThis.matchMedia("),
         ("matchMedia(", "__media("),
         ("new BroadcastChannel(", "new __BC("),
     ];
@@ -310,6 +326,49 @@ fn rewrite_code(raw_js: &str, rules: &[(&str, &str)]) -> Result<String, String> 
     }
     js.push_str(&raw_js[copied..]);
     Ok(js)
+}
+
+/// Read what belongs to one window from that of the host. A name that the code declares is its own.
+fn of_host_window(js: &str) -> Result<String, String> {
+    use oxc_ast::AstKind;
+    use oxc_span::GetSpan;
+
+    let arena = oxc_allocator::Allocator::default();
+    let parsed = parse(&arena, js)?;
+    let semantic = oxc_semantic::SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(&parsed.program)
+        .semantic;
+    let (scopes, nodes) = (semantic.scoping(), semantic.nodes());
+    let mut edits = Vec::new();
+    for (name, uses) in scopes.root_unresolved_references() {
+        let name = name.as_str();
+        for id in uses {
+            let node = scopes.get_reference(*id).node_id();
+            let (read, text) = match nodes.parent_kind(node) {
+                AstKind::StaticMemberExpression(member) if name == "globalThis" => {
+                    (member.property.name.as_str(), "window".into())
+                }
+                AstKind::ObjectProperty(property) if property.shorthand => {
+                    (name, format!("{name}:window.{name}"))
+                }
+                _ => (name, format!("window.{name}")),
+            };
+            if WINDOW.contains(&read) {
+                edits.push((nodes.kind(node).span(), text));
+            }
+        }
+    }
+    edits.sort_by_key(|(span, _)| span.start);
+    let mut out = String::with_capacity(js.len());
+    let mut copied = 0;
+    for (span, text) in edits {
+        out.push_str(&js[copied..span.start as usize]);
+        out.push_str(&text);
+        copied = span.end as usize;
+    }
+    out.push_str(&js[copied..]);
+    Ok(out)
 }
 
 fn parse<'a>(
@@ -461,8 +520,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     let faces = plan.facts.embedded_faces.as_ref().map(|faces| {
         // A mount that throws returns nothing to destroy, so it ends itself.
         adapter.push_str(
-            "const __fonts=host.ownerDocument.fonts;\
-try{__faces(host.ownerDocument,routeEmbedAc.signal);",
+            "try{__faces(document,routeEmbedAc.signal);",
         );
         let rules = crate::resource::quote(&faces.rules);
         // A page can mount the app in the document of a frame too, which has fonts of its own.
@@ -577,18 +635,61 @@ function __faces(doc,signal){{\n\
     // A media query outlives the mount, so its listeners end with it.
     let queries = crate::control_emission::pick(
         sanitized_body.contains("__media("),
-        "const __media=q=>{const m=globalThis.matchMedia(q),add=m.addEventListener.bind(m);m.addEventListener=(t,f,o)=>add(t,f,{...Object(o),signal:__sig(o?.signal)});return m;};\n  ",
+        "const __media=q=>{const m=window.matchMedia(q),add=m.addEventListener.bind(m);m.addEventListener=(t,f,o)=>add(t,f,{...Object(o),signal:__sig(o?.signal)});return m;};\n  ",
     );
     // The root of this mount has the window's mode, as `body` has in a page of its own.
     let mode = crate::control_emission::optional(!page.root_mode.is_empty(), || {
         let words = crate::resource::quote(&page.root_mode);
         format!("r.dataset.exactMode={words};")
     });
+    // A frame has classes of its own, and its elements belong to those.
+    let mut classes = String::new();
+    for name in [
+        "CSSAnimation",
+        "CSSStyleSheet",
+        "CSSTransition",
+        "Element",
+        "Event",
+        "HTMLAnchorElement",
+        "HTMLDialogElement",
+        "HTMLFormElement",
+        "Highlight",
+        "Node",
+        "SVGElement",
+    ] {
+        let uses = [format!("instanceof {name}"), format!("new {name}(")];
+        if [&sanitized_body, &adapter]
+            .iter()
+            .any(|code| uses.iter().any(|form| code.contains(form)))
+        {
+            classes.push_str(&format!(",{name}=window.{name}"));
+        }
+    }
+    if sanitized_body.contains("CSS.highlights") {
+        classes.push_str(",CSS=window.CSS");
+    }
+    // The address is that of the page that imports the module, and so are its events.
+    let target = crate::control_emission::choose(
+        embed.history != HistoryMode::Memory
+            && ["'popstate'", "'hashchange'"]
+                .iter()
+                .any(|event| sanitized_body.contains(event)),
+        "/^(pop|hash)/.test(t)?globalThis:window",
+        "window",
+    );
+    // The names of anchors are those of the whole tree, so the mount is a scope as a row is one.
+    let anchors = crate::control_emission::pick(
+        crate::css_sheet::named_positions(plan),
+        "container.dataset.exactAnchorRow='';container.style.anchorScope='all';",
+    );
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
+    // The host can stand in a frame, so `document` and `window` are its own in the whole mount.
+    // Another module on the page counts its mounts too, so each starts at a place of its own. The
+    // ids keep the form that `idref` reserves, `ex` and digits.
     let mut out = format!(
         "// Exact3 embedded Web module (LLP 1212.002 D4)\n\
-let __exactInstSeq=0;\n\
+let __exactInstSeq=Math.trunc(Math.random()*1e15);\n\
 const __SHADOW_CSS={shadow_css_json};\n\
 const __LIGHT_CSS={light_css_json};\n\
 const __INITIAL_HTML={initial_html_json};\n\
@@ -598,6 +699,7 @@ const __IDREF_ATTRS=new Set(['aria-actions','aria-details','aria-controls','aria
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
   if(signal?.aborted)return {{url:{unopened},navigate(){{}},destroy(){{}}}};\n\
+  const document=host.ownerDocument,window=document.defaultView??globalThis{classes};\n\
   const routeEmbedInitUrl=String(initialUrl||'/');\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
@@ -615,7 +717,7 @@ export function mount(host,opts={{}}){{\n\
     sr.appendChild(container);\n\
   }}else{{\n\
     const rootNode=host.getRootNode();\n\
-    const styleHost=rootNode instanceof ShadowRoot?rootNode:(rootNode.querySelector?.('head')||host);\n\
+    const styleHost=rootNode.host?rootNode:(rootNode.querySelector?.('head')||host);\n\
     if(styleHost&&!styleHost.querySelector?.('style[data-exact-scope=\"'+__APP_HASH+'\"]')){{\n\
       const st=document.createElement('style');\n\
       st.setAttribute('data-exact-scope',__APP_HASH);\n\
@@ -625,7 +727,7 @@ export function mount(host,opts={{}}){{\n\
     container=document.createElement('div');\n\
     container.dataset.exactApp=__APP_HASH;\n\
     container.dataset.exactInst=instId;\n\
-    host.appendChild(container);\n\
+    host.appendChild(container);{anchors}\n\
   }}\n\
   const r=container;{mode}\n\
   r.innerHTML=__INITIAL_HTML;\n\
@@ -660,7 +762,7 @@ export function mount(host,opts={{}}){{\n\
   const __sig=s=>{{if(!s)return routeEmbedAc.signal;if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.any==='function')return AbortSignal.any([routeEmbedAc.signal,s]);const ac=new AbortController(),end=e=>ac.abort(e?.target?.reason);if(routeEmbedAc.signal.aborted||s.aborted)ac.abort(routeEmbedAc.signal.aborted?routeEmbedAc.signal.reason:s.reason);else{{routeEmbedAc.signal.addEventListener('abort',end,{{once:true,signal:ac.signal}});s.addEventListener('abort',end,{{once:true,signal:ac.signal}});}}return ac.signal;}};\n\
   const __on=(t,ev,fn,opt)=>t?.addEventListener?.(ev,fn,typeof opt==='object'&&opt?{{...opt,signal:__sig(opt.signal)}}:{{capture:!!opt,signal:routeEmbedAc.signal}});\n\
   // What the app ends when its page closes, it ends when its mount does.\n\
-  const addEventListener=(t,fn,opt)=>{{if(t==='pagehide')__ends.push(fn);__on(window,t,fn,opt);}};\n\
+  const addEventListener=(t,fn,opt)=>{{if(t==='pagehide')__ends.push(fn);__on({target},t,fn,opt);}};\n\
   const setTimeout=(fn,ms,...a)=>{{const id=globalThis.setTimeout(()=>{{__timers.delete(id);fn(...a);}},ms);__timers.add(id);return id;}};\n\
   const setInterval=(fn,ms,...a)=>{{const id=globalThis.setInterval(fn,ms,...a);__timers.add(id);return id;}};\n\
   const clearTimeout=id=>{{__timers.delete(id);globalThis.clearTimeout(id);}};\n\
@@ -704,11 +806,7 @@ export function mount(host,opts={{}}){{\n\
         ));
     }
 
-    if plan.facts.embedded_faces.is_some() {
-        // What measures text waits for the fonts of the document that has the rules.
-        out = rewrite_code(&out, &[("document.fonts", "__fonts")])?;
-    }
-    beside_module(out)
+    beside_module(of_host_window(&out)?)
 }
 
 #[cfg(test)]

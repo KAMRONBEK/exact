@@ -431,7 +431,8 @@ fn described(
     let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
     if let Some(drawing) = drawing {
         if let Some(code) = used_code {
-            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
             let app = drawing.prepare_app_code(root, plan, meta, release)?;
             return Ok((app, None));
         }
@@ -443,7 +444,8 @@ fn described(
     }
     if api::services::sends(plan) {
         if let Some(code) = used_code {
-            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
             let app = api::activity::product_with_app_code(root, plan, dev, meta, release)?;
             return Ok((app, None));
         }
@@ -485,7 +487,8 @@ fn described(
         return Ok((app, None));
     }
     if let Some(code) = used_code {
-        let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+        let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+            .with_services(code.service_names());
         if let Some(package) = package.as_deref().filter(|_| root.join("logic").exists()) {
             live::selection(root, package)?;
             return Ok((
@@ -718,22 +721,6 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || exact_core_plan::uses_motion_results(plan)
 }
 
-/// Whether the build links a program for the compiled code, because no installed presenter has what
-/// the window needs.
-fn links_app_code(app: &api::App, plan: &exact_plan::Plan, signed: bool) -> bool {
-    use api::Provider::*;
-    let provider = app.provider(plan);
-    app.app_code.is_some()
-        && !matches!(provider, DrawingActivities | Providers)
-        && (signed
-            || provider == ScriptActor
-            || matches!(
-                provider.base(),
-                Activities | Documents | Origin | Account | Queries | TimedQueries
-            )
-            || !parts(app, plan).is_empty())
-}
-
 /// Whether the running copy holds what the next one opens.
 fn keeps(app: &api::App, plan: &exact_plan::Plan) -> bool {
     // The store of its submissions.
@@ -765,7 +752,7 @@ fn stamp(
     let provider = app.provider(plan);
     let drawing = provider == api::Provider::DrawingActivities;
     let signed = updates.is_some();
-    let app_code_linked = links_app_code(app, plan, signed);
+    let app_code_linked = app_code::links(app, plan, signed);
     let updated = signed && !drawing && !app_code_linked;
     let (runner, protocol, needs) = presenter(app, plan, updated);
     let own = drawing || provider == api::Provider::Providers || app_code_linked;
@@ -1010,8 +997,16 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     if matches!(app.payload, Some(api::Payload::Account(_))) {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
     }
-    if api::live::keeps_secrets(app) || !app.data_actor.is_empty() {
-        packages.push("libsecret-1-0");
+    if api::live::keeps_secrets(app)
+        || !app.data_actor.is_empty()
+        || app
+            .app_code
+            .as_ref()
+            .is_some_and(|code| code.services.iter().any(|s| s == "secrets"))
+    {
+        if !packages.contains(&"libsecret-1-0") {
+            packages.push("libsecret-1-0");
+        }
     }
     if api::live::drawing(app).is_some() {
         packages.extend(["libvulkan1", "libgl1"]);
@@ -1127,6 +1122,13 @@ fn debian(
     if api::iframe(plan) {
         app_armor(root, id)?;
     }
+    let has_bg_timers = app
+        .app_code
+        .as_ref()
+        .is_some_and(|c| c.services.iter().any(|s| s == "background"));
+    if has_bg_timers {
+        app_code::systemd_timer_cleanup_scripts(root, &app.id)?;
+    }
     #[cfg(unix)]
     share(
         root,
@@ -1134,6 +1136,7 @@ fn debian(
             lib.join("app"),
             lib.join(api::live::FILE),
             control.join("postinst"),
+            control.join("prerm"),
         ],
     )?;
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));

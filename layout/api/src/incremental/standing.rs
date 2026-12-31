@@ -91,11 +91,18 @@ impl<T: LayoutTree> Asking<'_, T> {
             };
             self.tree.contains(at) && core::iter::successors(Some(at), around).any(|at| at == box_)
         };
+        // No layout reads a box inside a hidden one, and an edit there goes up from the box that asked
+        // it before. To hide or show a box is an edit of that box.
+        let hidden = |at: NodeKey, below: NodeKey| {
+            core::iter::successors(self.tree.parent(at), |&up| self.tree.parent(up))
+                .take_while(|&up| up != below)
+                .any(|up| self.tree.style(up).display == Display::None)
+        };
         for &(child, first, edits) in &self.state.forgotten {
             if layout < first && child != node && within(child, node) {
                 let mut since = self.state.edited[edits..].iter();
                 assert!(
-                    !since.any(|&at| within(at, child)),
+                    !since.any(|&at| within(at, child) && !hidden(at, child)),
                     "{node:?} still answers {layout:?}, but {child:?} forgot why"
                 );
             }

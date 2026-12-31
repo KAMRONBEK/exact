@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 #[path = "settle/added_columns.rs"]
 mod added_columns;
+#[path = "settle/cells.rs"]
+mod cells;
 #[path = "settle/declined.rs"]
 mod declined;
 #[path = "settle/framed.rs"]

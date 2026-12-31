@@ -214,7 +214,7 @@ pub(in crate::desktop) enum Action {
     Drawn(Box<surface::Event>),
     #[cfg(feature = "videos")]
     Played(Box<video::Event>),
-    #[cfg(feature = "commands")]
+    #[cfg(any(feature = "commands", feature = "app-code-life"))]
     Active(bool),
     #[cfg(feature = "commands")]
     Open(u64, String),
@@ -516,4 +516,29 @@ pub(super) fn intercept_press(
     }
     open_web(url.to_owned());
     true
+}
+
+/// The elements that a fixed box is written in and that hear of the pointer over it. GTK tells only
+/// those whose widgets hold the box.
+pub(in crate::desktop) struct Around {
+    #[cfg(feature = "commands")]
+    pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
+    #[cfg(feature = "context-menus")]
+    pub context: Option<Target>,
+    /// From the innermost outward, each with whether its `hover` action takes a `PointerEvent`.
+    pub hovers: Vec<(Target, bool)>,
+}
+
+impl Around {
+    pub(super) fn hears(&self) -> bool {
+        #[cfg(feature = "commands")]
+        if self.pointer.is_some() {
+            return true;
+        }
+        #[cfg(feature = "context-menus")]
+        if self.context.is_some() {
+            return true;
+        }
+        !self.hovers.is_empty()
+    }
 }

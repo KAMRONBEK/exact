@@ -156,6 +156,7 @@ impl Bench {
 
     fn turn(&mut self, room: (u32, u32)) -> (Option<AudioEvent>, bool) {
         let video = Video {
+            cuts: None,
             room,
             target: Target::Painter,
             part: None,

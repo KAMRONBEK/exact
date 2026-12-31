@@ -751,11 +751,38 @@ fn seeded_windows_drives_and_compares_the_rust_meter() {
     let view = read("app.contract")
         .replace(r#"width="100%""#, "width=320")
         .replace("canvas surface=", r#"canvas inputmode="text" surface="#)
-        .replace("state taps = 0", "state taps = 0\n  state last = \"\"")
+        .replace(
+            "action set(next: number):",
+            r#"action choose:
+    tool = true
+  action start(e: PointerEvent):
+    writing = tool
+  action finish(e: PointerEvent):
+    if writing:
+      focus("words")
+  action set(next: number):"#,
+        )
+        .replace(
+            "state taps = 0",
+            r#"state taps = 0
+  state last = ""
+  state tool = false
+  state writing = false
+  state words = """#,
+        )
+        .replace(
+            r#"testId="meter""#,
+            r#"testId="meter" pointerdown=start pointerup=finish"#,
+        )
         .replace("taps = taps + 1", "taps = taps + 1\n    last = message")
         .replace(
             "text failure",
             r#"text last testId="last"
+      button "Text" testId="Text" press=choose
+      box height=32:
+        if writing:
+          input id="words" testId="words" bind=words aria-label="Words" height=32
+      text words testId="typed"
       text failure"#,
         )
         .replace("row gap=12:", r#"row gap=12 testId="buttons":"#);
@@ -777,6 +804,13 @@ test "edit and move":
   expect text "last" == "undo"
   tap "meter" drag 24 -8 from 12 16 mouse
   expect text "last" == "move"
+test "focus on release":
+  tap "meter" drag 24 -8 from 12 16 mouse
+  tap "Text"
+  tap "meter" drag 0 0 from 12 16 mouse
+  expect focused "words"
+  type "words" "Ink"
+  expect text "typed" == "Ink"
 test "missed surface":
   tap "high"
   expect text "level" == "Level 0.75"
@@ -811,7 +845,7 @@ test "one pixel":
     );
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert!(
-        text.contains("6 tests, 3 failed")
+        text.contains("7 tests, 3 failed")
             && text.contains("missed surface")
             && text.contains("Taps 0")
             && !text.contains("same picture")
@@ -898,7 +932,7 @@ fn seeded_windows_screenshot_has_the_native_field_until_it_closes() {
     column background-color="#ffffff":
       box width=200 height=40 testId="stage":
         if open:
-          input value=words input=edit submit=close width=200 height=40 aria-label="Words" testId="field"
+          input value=words input=edit submit=close maxlength=3 width=200 height=40 aria-label="Words" testId="field"
       box width=200 height=40 testId="blank"
       button "Close" press=close disabled=(!open) testId="close"
       text (words == "" ? "Empty" : words) testId="echo"
@@ -933,6 +967,10 @@ test "release after submit":
   type "field" key "Enter" down
   expect text "status" == "Closed"
   type "field" key "Enter" up
+test "editing limit":
+  tap "field"
+  expect focused "field"
+  type "field" "Long"
 test "still open":
   tap "field"
   remember screenshot "blank" at 0 0 size 200 32 as blank
@@ -954,7 +992,11 @@ test "outside":
     );
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert!(
-        text.contains("6 tests, 2 failed")
+        text.contains("7 tests, 3 failed")
+            && text.contains("editing limit")
+            && text.contains("exceeds the native editing limit")
+            && text.contains("maxlength=3")
+            && text.contains(r#"Keyboard focus is "field""#)
             && text.contains("still open")
             && text.contains("Keep the whole screenshot region")
             && !text.contains("unknown"),

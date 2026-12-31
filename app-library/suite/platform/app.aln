@@ -1,0 +1,20 @@
+(import exact_app)
+
+(def exact-sources () -> str "probePlatform")
+(def exact-main () -> str "probeHandles")
+
+(def probe-handles ((p PlatformHandles) (arg str)) -> str
+  (let ((_ arg)
+        (_w1 (PlatformHandles-ios-window p))
+        (_w2 (PlatformHandles-android-activity p))
+        (_w3 (PlatformHandles-macos-window p))
+        (_w4 (PlatformHandles-windows-hwnd p))
+        (_w5 (PlatformHandles-linux-gtk-window p)))
+    (cat "platform:" (platform-kind-name (PlatformHandles-kind p)) ":42")))
+
+(def probe-platform () -> Task
+  (task-do
+    (res <- (platform-main "probeHandles" ""))
+    (match res
+      ((Ok s) (task-ok s))
+      ((Err e) (task-fail (AppError-code e) (AppError-message e))))))

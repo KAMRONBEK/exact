@@ -13,7 +13,9 @@ use contract_syntax::inline::{is_popover, resolved_derives, subst_values};
 use contract_syntax::{Attr, BinOp, Component, Expr, Node, Owner, Span, TemplatePart, VisitSpans};
 use contract_types::Scope;
 use exact_plan::SlotsId;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// A state of the page, read in a shared body.
 const ROOT: &str = "@root:";
@@ -33,6 +35,37 @@ pub(crate) struct Styled<'a> {
     around: Vec<Rows>,
     /// The rows that each component writes around its `children`, by the names it reads.
     drawn: BTreeMap<&'a str, Rows>,
+    /// The derives of each component that a call read. The key is the component's address, because
+    /// the expanded page can have the name of a component.
+    derives: BTreeMap<*const Component, Rc<Derives>>,
+}
+
+/// The derives of a component by name, each with the derives that it reads written in.
+struct Derives {
+    all: BTreeMap<String, Expr>,
+    /// Those of `all` that are strings which the source gives.
+    fixed: OnceCell<BTreeMap<String, Expr>>,
+}
+
+impl Derives {
+    fn of(c: &Component) -> Self {
+        #[cfg(test)]
+        DERIVE_RESOLVES.with(|count| count.set(count.get() + 1));
+        // The checks refuse a derive that does not resolve.
+        let derives = resolved_derives(c).unwrap_or_default().into_iter();
+        Self {
+            all: derives.map(|(d, value)| (d.name.clone(), value)).collect(),
+            fixed: OnceCell::new(),
+        }
+    }
+
+    fn fixed(&self) -> &BTreeMap<String, Expr> {
+        self.fixed.get_or_init(|| {
+            let mut fixed = self.all.clone();
+            fixed.retain(|_, value| constant_string(value).is_some());
+            fixed
+        })
+    }
 }
 
 /// The names that `value` reads from outside it.
@@ -130,13 +163,17 @@ pub(crate) fn named(args: &[Attr]) -> BTreeMap<String, Expr> {
     args.map(|a| (a.name.clone(), a.value.clone())).collect()
 }
 
-fn derives(c: &Component) -> BTreeMap<String, Expr> {
-    // The checks refuse a derive that does not resolve.
-    let derives = resolved_derives(c).unwrap_or_default().into_iter();
-    derives.map(|(d, value)| (d.name.clone(), value)).collect()
+#[cfg(test)]
+std::thread_local! {
+    static DERIVE_RESOLVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl<'a> Lowerer<'a> {
+    fn derives_of(&mut self, c: &'a Component) -> Rc<Derives> {
+        let known = self.components.styled.derives.entry(c);
+        Rc::clone(known.or_insert_with(|| Rc::new(Derives::of(c))))
+    }
+
     /// `value` with each derive that is a literal written in. Expansion does this for every
     /// derive; a shared body still reads its own by name.
     pub(crate) fn literal_derives(&self, value: &Expr, scope: &Scope) -> Expr {
@@ -210,7 +247,7 @@ impl<'a> Lowerer<'a> {
     fn styled_calls(
         &mut self,
         nodes: &'a [Node],
-        writer: Option<&Component>,
+        writer: Option<&'a Component>,
         popover: bool,
         frames: &mut Vec<Rows>,
         calls: &mut Vec<(&'a str, ContextKey)>,
@@ -251,7 +288,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The style context of a call under `frames`, in the body of `writer` or in the page.
-    fn style_around(&mut self, writer: Option<&Component>, frames: &[Rows]) -> u32 {
+    fn style_around(&mut self, writer: Option<&'a Component>, frames: &[Rows]) -> u32 {
         let mut rows = flatten(frames);
         if rows.is_empty() || self.components.styled.called.is_empty() {
             return 0;
@@ -264,10 +301,10 @@ impl<'a> Lowerer<'a> {
                 states.map(|name| (name.clone(), read(name))).collect()
             }
         };
-        let derives = derives(writer.unwrap_or(self.root));
+        let derives = self.derives_of(writer.unwrap_or(self.root));
         for row in &mut rows {
             let value = self.file.bind_data(row.value.clone(), writer);
-            row.value = carried(&subst_values(&value, &derives), &known);
+            row.value = carried(&subst_values(&value, &derives.all), &known);
         }
         let around = &mut self.components.styled.around;
         let at = around.iter().position(|other| {
@@ -329,10 +366,10 @@ impl<'a> Lowerer<'a> {
         let mut places = Vec::new();
         self.around_children(c, &c.view, &mut Vec::new(), &mut places)?;
         // Two places can write one value in two ways.
-        let derives = derives(c);
+        let derives = self.derives_of(c);
         for row in places.iter_mut().flatten() {
             let value = self.file.bind_data(row.value.clone(), Some(c));
-            row.value = subst_values(&value, &derives);
+            row.value = subst_values(&value, &derives.all);
         }
         let Some(mut rows) = places.pop() else {
             return Ok(Rows::new());
@@ -433,7 +470,7 @@ impl<'a> Lowerer<'a> {
     /// Check each string, and each choice by the system's scheme, that a call supplies to a style
     /// of `name`, as an expanded call is checked. The refusal points at the argument.
     pub(crate) fn check_style_inputs(
-        &self,
+        &mut self,
         name: &str,
         args: BTreeMap<String, Expr>,
         scope: &Scope,
@@ -444,10 +481,9 @@ impl<'a> Lowerer<'a> {
         let mut args = args;
         let derived = |name: &String| self.root.derives.iter().any(|d| d.name == *name);
         if args.values().any(|v| free_names(v).iter().any(derived)) {
-            let mut fixed = derives(self.root);
-            fixed.retain(|_, value| constant_string(value).is_some());
+            let derives = self.derives_of(self.root);
             for value in args.values_mut() {
-                *value = subst_values(value, &fixed);
+                *value = subst_values(value, derives.fixed());
             }
         }
         let mut pending = vec![(name.to_owned(), args)];
@@ -495,25 +531,26 @@ impl<'a> Lowerer<'a> {
     /// Check the styles in the body of `name`. Return the calls there that pass on a string, a
     /// `fn`'s result or a choice by the system's scheme.
     fn check_strings(
-        &self,
+        &mut self,
         name: &str,
         args: &BTreeMap<String, Expr>,
         scope: &Scope,
     ) -> Result<Vec<(String, BTreeMap<String, Expr>)>, LowerError> {
         let mut calls = Vec::new();
-        let Some(c) = self.components.styled.called.get(name) else {
+        let Some(&c) = self.components.styled.called.get(name) else {
             return Ok(calls);
         };
-        let derives = derives(c);
-        let given = |value: &Expr| subst_values(&subst_values(value, &derives), args);
+        let derives = self.derives_of(c);
+        let derives = &derives.all;
+        let given = |value: &Expr| subst_values(&subst_values(value, derives), args);
         let starts = c.states.iter();
         let starts = starts
-            .map(|s| (s.name.clone(), subst_values(&s.expr, &derives)))
+            .map(|s| (s.name.clone(), subst_values(&s.expr, derives)))
             .collect();
         // The start of a state can be a string that the call supplies. A scheme read there is a
         // sample, which chooses no color later.
         let first = |value: &Expr| {
-            let next = given(&subst_values(&subst_values(value, &derives), &starts));
+            let next = given(&subst_values(&subst_values(value, derives), &starts));
             let lasting = given(value);
             if reads_scheme(&next) && !reads_scheme(&lasting) {
                 lasting
@@ -596,4 +633,216 @@ fn new_strings(written: &Expr, next: &Expr, of: fn(&Expr, &mut Vec<Expr>)) -> Ve
     of(next, &mut after);
     after.retain(|value| !before.contains(value));
     after
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DERIVE_RESOLVES;
+
+    fn lower_keyed(source: &str) -> Result<exact_plan::Plan, Vec<crate::LowerError>> {
+        let mut file = contract_syntax::parse(source).unwrap();
+        file.names.vnext_mut().keep_keyed_calls = true;
+        let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        let (plan, _) = crate::lower_all_with_options(
+            &checked,
+            &analysis,
+            None,
+            false,
+            crate::Profile::default(),
+            None,
+            crate::ComponentTier::Frames,
+            crate::LowerOptions::default(),
+            None,
+        )?;
+        Ok(plan)
+    }
+
+    fn count_resolves<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        DERIVE_RESOLVES.with(|c| c.set(0));
+        let out = f();
+        let n = DERIVE_RESOLVES.with(|c| c.get());
+        (out, n)
+    }
+
+    #[test]
+    fn repeated_styled_calls_resolve_each_owner_once() {
+        let build = |calls: usize| {
+            let mut src = String::from(
+                r##"component App
+  state sel = "a"
+  derive base = "#112233"
+  derive primary = base
+  derive secondary = "#445566"
+  view
+    column
+      with style(color=primary)
+        Keyed(label="K", shade=primary) key=sel
+"##,
+            );
+            for i in 0..calls {
+                src += &format!("        Card(label=\"A{i}\", shade=primary)\n");
+            }
+            src += "      with style(color=secondary)\n";
+            for i in 0..calls {
+                src += &format!("        Card(label=\"B{i}\", shade=secondary)\n");
+            }
+            src += r#"
+component Keyed(label: string, shade: string)
+  state local = 0
+  derive ink = shade
+  view
+    text `${label} ${local}` color=ink
+
+component Card(label: string, shade: string)
+  derive ink = shade
+  view
+    column
+      text label color=ink
+      Chip(tag=label, tint=ink)
+
+component Chip(tag: string, tint: string)
+  derive painted = tint
+  view
+    text tag color=painted
+"#;
+            src
+        };
+
+        let (plan_small, resolves_small) = count_resolves(|| lower_keyed(&build(2)).unwrap());
+        let (plan_large, resolves_large) = count_resolves(|| lower_keyed(&build(20)).unwrap());
+        // The owners are App, Keyed, Card and Chip.
+        assert_eq!((resolves_small, resolves_large), (4, 4));
+        assert!(plan_small.component_defs.len() >= 3);
+        assert_eq!(
+            plan_small.component_defs.len(),
+            plan_large.component_defs.len()
+        );
+    }
+
+    /// `App` and `Boxed` each have a derive `ink`, and write it around a call of `Leaf`.
+    #[test]
+    fn distinct_components_and_shadowed_derives_do_not_collide() {
+        let source = r##"component App
+  state sel = "a"
+  derive ink = "#112233"
+  view
+    column
+      with style(color=ink)
+        Leaf() key=sel
+      Boxed()
+      Boxed()
+
+component Boxed
+  derive ink = "#445566"
+  view
+    column
+      with style(color=ink)
+        Leaf()
+
+component Leaf
+  state n = 0
+  view
+    text `${n}`
+"##;
+        let leaves = |source: &str| {
+            let plan = lower_keyed(source).unwrap();
+            let names = plan.component_defs.iter().map(|d| d.name.0 as usize);
+            names
+                .filter(|&name| plan.strings[name].starts_with("Leaf"))
+                .count()
+        };
+        // `Leaf` lowers once for each color around it.
+        assert_eq!(leaves(source), 2);
+        assert_eq!(leaves(&source.replace("#445566", "#112233")), 1);
+    }
+
+    #[test]
+    fn equivalent_style_dimensions_via_derive_aliases_share_one_def() {
+        let source = r##"component App
+  state sel = "a"
+  derive a = "#112233"
+  derive b = a
+  view
+    column
+      with style(color=a)
+        Keyed(label="K") key=sel
+        Badge(label="one")
+      with style(color=b)
+        Badge(label="two")
+
+component Keyed(label: string)
+  state local = 0
+  view
+    text `${label} ${local}`
+
+component Badge(label: string)
+  view
+    text label
+"##;
+        let plan = lower_keyed(source).unwrap();
+        let badge_defs = plan
+            .component_defs
+            .iter()
+            .filter(|d| plan.strings[d.name.0 as usize].starts_with("Badge"))
+            .count();
+        assert_eq!(
+            badge_defs, 1,
+            "derive alias resolving to same style value must share one def"
+        );
+    }
+
+    #[test]
+    fn cached_derives_preserve_style_input_and_carried_validations() {
+        // 1. Invalid style string passed through a root derive alias on a later call is still refused.
+        let invalid_later = r##"component App
+  state sel = "a"
+  derive good = "#112233"
+  derive bad = "not-a-color"
+  view
+    column
+      Keyed(shade=good) key=sel
+      Badge(shade=good)
+      Badge(shade=bad)
+
+component Keyed(shade: string)
+  state local = 0
+  derive ink = shade
+  view
+    text `${local}` color=ink
+
+component Badge(shade: string)
+  derive ink = shade
+  view
+    text "Badge" color=ink
+"##;
+        let errs = lower_keyed(invalid_later).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.id == "lower-attr-value"),
+            "got {errs:?}"
+        );
+
+        // 2. Carried style reading a component-local state across a keyed frame is still refused.
+        let lost_style = r##"component App
+  state sel = "a"
+  view
+    column
+      Wrapper() key=sel
+        text "child"
+
+component Wrapper
+  slot
+  state localColor = "#112233"
+  derive ink = localColor
+  view
+    column
+      with style(color=ink)
+        children
+"##;
+        let errs = lower_keyed(lost_style).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.id == "lower-component-style"),
+            "got {errs:?}"
+        );
+    }
 }

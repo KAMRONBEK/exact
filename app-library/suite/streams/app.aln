@@ -1,0 +1,75 @@
+(import exact_app)
+(import exact_types)
+
+(def exact-sources () -> str "prices, ticks, tableStream, bytesStream, countTo, silent")
+
+(def prices () -> Task
+  (task-do
+    (stream-open-latest)
+    (stream-send (make-Price 10.0 "USD"))
+    (sleep 5)
+    (stream-send (make-Price 20.0 "USD"))
+    (stream-send (make-Price 30.0 "USD"))
+    ;; The feed stays open, as a live one does.
+    (stream-keep-open)
+    (task-ok nil)))
+
+(def- send-range ((cur i64) (end i64)) -> Task
+  (if (> cur end)
+    (task-ok nil)
+    (task-do
+      (stream-send (f64 cur))
+      (send-range (+ cur 1) end))))
+
+(def ticks () -> Task
+  (task-do
+    (stream-open-every 16)
+    (send-range 1 5)
+    (stream-end)
+    (task-ok nil)))
+
+(def count-to ((id str)) -> Task
+  (task-do
+    (stream-open-every 16)
+    (send-range 1 (+ (len id) 2))
+    (stream-end)
+    (task-ok nil)))
+
+(def silent () -> Task
+  (task-do
+    (stream-open-latest)
+    (stream-end)
+    (task-ok nil)))
+
+(def- build-rows ((include-beta bool)) -> (? RowTable) !ffi
+  (let ((b (Row-builder-new)))
+    (if (not (Row-builder-push b (make-Row 1.0 "alpha")))
+      nil
+      (if (and include-beta (not (Row-builder-push b (make-Row 2.0 "beta"))))
+        nil
+        (Row-builder-finish b)))))
+
+(def table-stream () -> Task (!ffi !dyn)
+  (let ((t1 (build-rows nil)))
+    (if (null t1)
+      (task-fail "E_TABLE" "build failed")
+      (task-do
+        (stream-open-latest)
+        (Row-stream-send t1)
+        (sleep 5)
+        (let ((t2 (build-rows t)))
+          (if (null t2)
+            (task-fail "E_TABLE" "build failed")
+            (task-do
+              (Row-stream-send t2)
+              (stream-end)
+              (task-ok nil))))))))
+
+(def bytes-stream () -> Task
+  (task-do
+    (stream-open-latest)
+    (stream-send-bytes "first")
+    (sleep 5)
+    (stream-send-bytes "stream-bytes-ok")
+    (stream-end)
+    (task-ok nil)))

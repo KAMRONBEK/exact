@@ -2,6 +2,7 @@ use crate::common::encode;
 use crate::models;
 #[path = "models/packing.rs"]
 mod packing;
+#[cfg(debug_assertions)]
 use crate::skin;
 
 use exact_game_asset::model::ModelRecord;

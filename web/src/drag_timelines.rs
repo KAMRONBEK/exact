@@ -7,7 +7,7 @@ use exact_kernel_style::style::RowValue;
 use exact_kernel_style::{StyleId, StyleProps};
 use exact_motion::Animations;
 use exact_plan::NodesId;
-use std::{collections::BTreeSet, fmt::Write};
+use std::fmt::Write;
 
 /// Only the distance inherits.
 pub(super) const RESET: &str = ":where(*){--exact-drag:initial;--exact-scope:initial;--exact-run:initial;--exact-progress:initial}";
@@ -22,12 +22,13 @@ impl super::Motion {
 }
 
 /// Completes the declaration of row `id` on a page with drag timelines.
-pub(crate) fn declare(drags: &BTreeSet<String>, style: &StyleProps, id: StyleId, css: &mut String) {
+pub(crate) fn declare(plan: &Plan, style: &StyleProps, id: StyleId, css: &mut String) {
+    let drags = &plan.facts.motion.drags;
     if drags.is_empty() || !style.mask.has(id) {
         return;
     }
     match style.get(id) {
-        RowValue::Animations(list) if !list.0.is_empty() => *css = animation(list),
+        RowValue::Animations(list) if !list.0.is_empty() => *css = animation(plan, list),
         RowValue::AnimationTimeline(t) => {
             if let Some(name) = t.name().filter(|name| drags.contains(*name)) {
                 // With no drag in scope, `none` makes the whole animation invalid: no effect.
@@ -65,7 +66,7 @@ pub(crate) fn declare(drags: &BTreeSet<String>, style: &StyleProps, id: StyleId,
 }
 
 /// The shorthand for an animation that can follow a drag. Without one it plays as authored.
-fn animation(list: &Animations) -> String {
+fn animation(plan: &Plan, list: &Animations) -> String {
     let entries = list.0.iter().map(|a| {
         let (delay, end) = (a.delay, a.end_time());
         // An endless animation has no end to span, so it holds its start.
@@ -73,7 +74,7 @@ fn animation(list: &Animations) -> String {
         let state = if a.paused { "paused" } else { "running" };
         let mut a = a.clone();
         (a.delay, a.paused) = (0., false);
-        let css = Animations(vec![a]).css();
+        let css = crate::keyframes::shorthand(plan, &Animations(vec![a]));
         let [delay, end] = [delay, end].map(fmt_css_num);
         css.replacen(
             " 0s ",

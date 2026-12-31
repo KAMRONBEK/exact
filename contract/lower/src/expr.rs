@@ -789,6 +789,15 @@ fn compile_call(
     if let Some(ty) = l.origin_status(asm, name, args, scope) {
         return Ok(ty);
     }
+    if let (Some(Expr::Ident(target, _)), "pending" | "failed" | "failure" | "current") =
+        (args.first(), name)
+    {
+        if let Some((Ref::Resource(i), _)) = scope.lookup(target) {
+            // Typed already: one name, and the visit on a route's screen.
+            let visit = args.get(1).and_then(contract_syntax::ast::visit_id);
+            return l.resource_read(asm, name, i as usize, visit, scope, locals);
+        }
+    }
     if name == "failed" || name == "failure" {
         let [Expr::Ident(target, _)] = args else {
             return err(
@@ -798,14 +807,6 @@ fn compile_call(
             );
         };
         match scope.lookup(target) {
-            Some((Ref::Resource(i), _)) => {
-                let r = l.resources[i as usize];
-                if name == "failed" {
-                    asm.failed_resource(r);
-                } else {
-                    asm.failure_resource(r);
-                }
-            }
             Some((Ref::Mutation(i), _)) => {
                 let m = l.mutations[i as usize];
                 if name == "failed" {
@@ -842,19 +843,7 @@ fn compile_call(
         });
     }
     if name == "current" {
-        // Typed already: one name, a resource (LLP 1161.001 D2).
-        let [Expr::Ident(target, _)] = args else {
-            return err("lower-current", "`current(x)` names one resource", span);
-        };
-        let Some((Ref::Resource(i), _)) = scope.lookup(target) else {
-            return err(
-                "lower-current",
-                format!("`{target}` is not a resource"),
-                span,
-            );
-        };
-        asm.current_resource(l.resources[i as usize]);
-        return Ok(Ty::Bool);
+        return err("lower-current", "`current(x)` names one resource", span);
     }
     if name == "pending" {
         let Some(Expr::Ident(target, _)) = args.first() else {
@@ -865,7 +854,6 @@ fn compile_call(
             );
         };
         match scope.lookup(target) {
-            Some((Ref::Resource(i), _)) => asm.pending_resource(l.resources[i as usize]),
             Some((Ref::Mutation(i), _)) => {
                 let mutation = l.mutations[i as usize];
                 if let Some(key) = args.get(1) {

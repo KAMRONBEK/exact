@@ -224,6 +224,9 @@ extension SessionView {
   -> ((NSAttributedString) -> NSAttributedString)?
 { nil }
 
+@inline(__always) private func strokeLabel<T>(_: T, _: UILabel) -> UILabel? { nil }
+@inline(__always) private func hasTextStroke<T>(_: T, _: UInt32) -> Bool { false }
+
 class PlainTypographyLabel: UILabel {
   fileprivate var applied: ((ObjectIdentifier, TypographyAttrKey, UInt32), String)?
   var textContentBounds: CGRect { bounds }
@@ -243,6 +246,9 @@ class PlainTypographyLabel: UILabel {
     alignTail(shown, &rect)
     if let lines = normalLines(self, shown, rect.width) {
       drawInlinePills(self, 0)
+      if let stroke = strokeLabel(shown, self) {
+        normalLines(self, stroke, rect.width)?.draw(rect.origin)
+      }
       return lines.draw(rect.origin)
     }
     let offset = fitParagraph(shown, &rect)
@@ -253,6 +259,7 @@ class PlainTypographyLabel: UILabel {
       context.translateBy(x: 0, y: offset)
     }
     defer { context?.restoreGState() }
+    strokeLabel(shown, self)?.drawText(in: rect)
     if let projected {
       projected.drawText(in: rect)
     } else {
@@ -463,6 +470,7 @@ extension SessionView {
     let line = height ?? (section ? nil : normalLineHeight(label.font, text))
     let platform =
       highlight == nil && line == nil && (section || normalLineHeight(label.font) == nil)
+      && !hasTextStroke(self, id)
     if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural
       && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains("\t")
       && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)

@@ -87,6 +87,8 @@ mod sidebars;
 mod spans;
 #[path = "cold_and_general/sticky.rs"]
 mod sticky;
+#[path = "cold_and_general/stretched_spans.rs"]
+mod stretched_spans;
 #[path = "cold_and_general/tables.rs"]
 mod tables;
 #[path = "cold_and_general/tracks.rs"]

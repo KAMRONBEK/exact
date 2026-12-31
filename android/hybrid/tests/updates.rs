@@ -129,7 +129,7 @@ fn staged_for(bootstrap: &str, set: &str) -> (String, String) {
     let build = r#"set -eu
 app_dir=$1; stage=$1; nv_stage=$1; installed=0; use_core=1
 allow_cleartext=0; has_app_code=0; has_open_url=0; has_live_updates=0; drawn=; back_to_first_tab=0; has_fonts=0; has_tier2=0
-printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\nviewport_scheme=1\nshared_streams=1\nlossless_changes=1\nhas_data_actor=0\nbound_shapes=1\nbound_dashes=1\nbound_outlines=1\nvector_loops=1\n' > "$stage/providers.meta"
+printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\nviewport_scheme=1\nshared_streams=1\nlossless_changes=1\nhas_data_actor=0\nmodule_streams=1\nbound_shapes=1\nbound_dashes=1\nbound_outlines=1\nvector_loops=1\n' > "$stage/providers.meta"
 host_tool() { if [ "$1" = exact-core-link ]; then echo "1 1 1 1 1 0 14,16 0"; else sort "$5"; fi; }
 "#;
     let asked = r#". "$2"

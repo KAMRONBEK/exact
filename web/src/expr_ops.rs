@@ -1228,7 +1228,7 @@ pub(super) fn lower_ops(
                     if plan.pagination(row).is_none()
                         && !(op == Opcode::CurrentResource && plan.resource(row).each.is_empty())
                     {
-                        return Err("current(x) on the web cannot read a resource with `for`, or one that a route component declares. Compare a field of the answer with what was asked for".into());
+                        return Err("current(x) on the web cannot read a resource with `for`. Compare a field of the answer with what was asked for".into());
                     }
                     Some(if op == Opcode::FailureMoreResource {
                         printer::resource_failure(js)
@@ -1279,9 +1279,7 @@ pub(super) fn lower_ops(
                 },
             };
             if let Some(mut value) = next {
-                if scope.numeric_style.is_some() || scope.svg_length.is_some() {
-                    value.style_input(plan, scope, i);
-                }
+                value.style_input(plan, scope, i);
                 // A direct return already evaluates the read once, in order.
                 if ordered
                     && i.op == Opcode::LoadDerive

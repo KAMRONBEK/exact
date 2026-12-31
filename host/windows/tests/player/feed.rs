@@ -8,6 +8,9 @@ mod opening;
 #[allow(dead_code)]
 mod players;
 
+#[path = "cuts.rs"]
+mod cuts;
+
 use super::*;
 use audio::State;
 use opening::{gather, Opening};
@@ -476,4 +479,27 @@ fn a_pager_plays_the_page_in_view() {
     }
     // The first page starts again, and the third never had a player.
     assert_eq!(films.doubles.borrow().len(), 3);
+}
+
+#[test]
+fn changing_only_the_cuts_retires_the_old_load() {
+    let mut films = Films::open(
+        r#"component App:
+  state cuts = "1:2,3:3.5"
+  action trim:
+    cuts = "1:1.5"
+  view:
+    column:
+      video "assets/numbers.mp4" -exact-video-cuts=cuts autoplay=true width=128 height=32
+      button "Trim" press=trim testId="trim"
+"#,
+    );
+    let load = films.doubles.borrow()[0].load();
+    films.turn();
+    assert_eq!(films.doubles.borrow()[0].load(), load);
+    films.click("trim");
+    let players = films.doubles.borrow();
+    assert_eq!(players.len(), 1);
+    assert_ne!(players[0].load(), load);
+    assert!(!players[0].complete(load, AudioEvent::Error));
 }

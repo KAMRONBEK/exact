@@ -8,7 +8,6 @@
 
 use exact_service_http::{AsyncHttpClient, BackgroundTransferBackend};
 use exact_service_sockets::AsyncWebSocketClient;
-use sha2::{Digest, Sha256};
 use std::{path::PathBuf, sync::Arc};
 
 #[cfg(test)]
@@ -19,6 +18,14 @@ mod repair_tests;
 pub mod soup;
 #[cfg(target_os = "linux")]
 mod soup_ffi;
+#[cfg(all(test, target_os = "linux"))]
+mod soup_h2_bench;
+#[cfg(target_os = "linux")]
+mod soup_io;
+#[cfg(target_os = "linux")]
+mod soup_read;
+#[cfg(all(test, target_os = "linux"))]
+mod soup_review_tests;
 #[cfg(target_os = "linux")]
 mod soup_upload;
 pub mod staging;
@@ -73,51 +80,9 @@ pub fn open_transfers_with_grants(
         .map(|b| b as Arc<dyn BackgroundTransferBackend>)
 }
 
-/// Per-app private state directory on desktop hosts so apps never share transfer journals or
-/// local file roots across installations.
-pub fn app_state_dir(app_identity: &str) -> PathBuf {
-    let digest = Sha256::digest(app_identity.as_bytes());
-    let mut slug = String::with_capacity(16);
-    for &b in &digest[..8] {
-        slug.push_str(&format!("{b:02x}"));
-    }
-    default_transfer_dir().join(slug)
-}
-
-/// Default per-user state root for desktop compiled-app-code data and transfer journals.
-pub fn default_transfer_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    if let Ok(dir) = std::env::var("LOCALAPPDATA") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir).join("Exact").join("apps");
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(dir) = std::env::var("XDG_STATE_HOME") {
-            if !dir.is_empty() {
-                return PathBuf::from(dir).join("exact").join("apps");
-            }
-        }
-        if let Ok(home) = std::env::var("HOME") {
-            if !home.is_empty() {
-                return PathBuf::from(home)
-                    .join(".local")
-                    .join("state")
-                    .join("exact")
-                    .join("apps");
-            }
-        }
-    }
-    #[cfg(target_os = "macos")]
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.is_empty() {
-            return PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("Exact")
-                .join("apps");
-        }
-    }
-    std::env::temp_dir().join(format!("exact-apps-{}", std::process::id()))
+/// Per-app private state directory on desktop hosts, keyed by `(app.id, dev)` through the
+/// shared `exact_linux_api::app_dir` folder rule so HTTP private files and transfer journals match
+/// the rest of the app and do not move with the executable path.
+pub fn app_state_dir(identity: &crate::app_code::AppIdentity) -> PathBuf {
+    crate::app_code_services::app_data_dir(identity)
 }

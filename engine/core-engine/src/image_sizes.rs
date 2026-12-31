@@ -207,7 +207,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(())
     }
 
-    /// Report what a web page in the current `iframe` did, as `frames::navigation` takes it.
+    /// Report what a web page in the current `iframe` did, as `frames::navigation` takes it. Returns
+    /// whether the page may go on: the action called no `preventDefault()`, and neither moved the page
+    /// nor replaced it.
     #[cfg(feature = "document-reader")]
     pub fn webview_told(
         &mut self,
@@ -215,7 +217,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         event: exact_plan::EventKind,
         state: [bool; 3],
         mut texts: [&str; 5],
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         if self.webview_current(session, target, resource, source) {
             let mut kind = "";
             // A web page that follows its links by itself names no type.
@@ -226,13 +228,42 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let record = crate::input::frames::navigation(0, kind, state, texts);
             let done = self.companion_event(target.node, event, Some(record));
-            // The host has already decided where the page goes, so no later event hears this.
-            if let Some(session) = self.session.as_mut() {
-                session.drain_named_commands("preventDefault");
-            }
+            // No later event hears this answer.
+            let refused = self
+                .session
+                .as_mut()
+                .is_none_or(|session| !session.drain_named_commands("preventDefault").is_empty());
             done?;
+            return Ok(!refused
+                && self.webview_current(session, target, resource, source)
+                && !self.moves_page(session, target));
         }
-        Ok(())
+        Ok(false)
+    }
+
+    /// Whether an action has asked for another page in this `iframe`, which the host has not done yet.
+    #[cfg(feature = "document-reader")]
+    fn moves_page(&self, session: u64, target: Target) -> bool {
+        use exact_core::scene_delta::StringProperty;
+        let (Some((slot, _)), Some(session)) =
+            (self.webview_target(session, target), self.session.as_ref())
+        else {
+            return false;
+        };
+        let reader = session.reader();
+        let id = reader
+            .get(slot)
+            .and_then(|row| row.properties.string(StringProperty::Id));
+        let moves = |(name, args): &(String, Vec<exact_plan::Value>)| {
+            matches!(
+                name.as_str(),
+                "navigate" | "traverseHistory" | "reload" | "stopLoading"
+            ) && args
+                .first()
+                .and_then(exact_plan::Value::as_str)
+                .is_some_and(|to| id.as_ref().is_some_and(|id| *id == to))
+        };
+        session.commands().iter().any(moves)
     }
 
     /// Report that the current document has ended its messages.

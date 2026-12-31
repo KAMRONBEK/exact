@@ -268,9 +268,6 @@ pub fn documents(
             }
         }
         if let Some(web) = page {
-            if frame_veto(plan, node).is_none() {
-                return Err(refuse(DECIDES));
-            }
             if exact_core_plan::presentation::fits_document(plan, &node) {
                 return Err(refuse(FITS));
             }

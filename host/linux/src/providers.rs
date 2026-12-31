@@ -1163,6 +1163,13 @@ impl Calls for Services {
         self.app_code.as_ref().and_then(|c| c.dev_nav_dir())
     }
 
+    #[cfg(all(target_os = "linux", feature = "app-code-life"))]
+    fn window_active(&mut self, active: bool) {
+        if let Some(app_code) = &mut self.app_code {
+            app_code.window_active(active);
+        }
+    }
+
     #[cfg(all(target_os = "linux", feature = "app-code"))]
     fn attach_platform_main(&self, hook: crate::app_code::DesktopPlatformMainHook) {
         if let Some(app_code) = &self.app_code {

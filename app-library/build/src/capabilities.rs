@@ -281,6 +281,51 @@ pub fn render_kotlin_abi() -> String {
     out
 }
 
+/// Renders `app-library/alien/exact_abi.aln`.
+pub fn render_alien_abi() -> String {
+    let mut exports = vec!["ABI_VERSION".to_owned(), "ABI_SESSION".to_owned()];
+    let mut defs = String::new();
+    writeln!(defs, "  (def ABI_VERSION () -> i64 {ABI_VERSION})").unwrap();
+    writeln!(defs, "  (def ABI_SESSION () -> i64 {ABI_SESSION})").unwrap();
+    for lim in ABI_WASM_LIMITS {
+        let name = format!("WASM_LIMIT_{}", lim.name);
+        exports.push(name.clone());
+        writeln!(defs, "  (def {name} () -> i64 {})", lim.value).unwrap();
+    }
+    for (prefix, rows) in [
+        ("EXPORT", ABI_EXPORTS),
+        ("EVENT", ABI_EVENTS),
+        ("WORK", ABI_WORK),
+        ("TAG", ABI_VALUE_TAGS),
+    ]
+    .into_iter()
+    .chain(ABI_SUB_ENUMS.iter().map(|g| (g.js_prefix, g.items)))
+    {
+        defs.push('\n');
+        for c in rows {
+            let name = format!("{prefix}_{}", c.name);
+            exports.push(name.clone());
+            writeln!(defs, "  (def {name} () -> i64 {})", c.value).unwrap();
+        }
+    }
+    let mut out = String::from(
+        ";; Generated from app-library/tables/capabilities.toml (P15). Edit the table, never this file.\n\
+         (module exact_abi\n  (export",
+    );
+    for (i, name) in exports.iter().enumerate() {
+        if i % 5 == 0 {
+            out.push_str("\n    ");
+        } else {
+            out.push(' ');
+        }
+        out.push_str(name);
+    }
+    out.push_str(")\n\n");
+    out.push_str(&defs);
+    out.push_str(")\n");
+    out
+}
+
 /// Renders `app-library/CAPABILITIES.md`, the matrix page included by the guides.
 pub fn render_matrix_markdown() -> String {
     let mut out = String::from(

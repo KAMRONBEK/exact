@@ -35,7 +35,7 @@ pub(crate) fn classify(
     shapes: &Shapes,
 ) -> Result<MatchKind, TypeError> {
     if let Some(o) = outcome {
-        if let Some(g) = &o.gate {
+        if let Some(g) = o.condition() {
             let gt = infer(g, scope, shapes)?;
             if gt != Ty::Bool && gt != Ty::Unknown {
                 return crate::err_for_type(
@@ -58,7 +58,7 @@ pub(crate) fn classify(
         return Ok(MatchKind::Outcome {
             name: o.name.clone(),
             is_mutation: o.is_mutation,
-            has_gate: o.gate.is_some(),
+            has_gate: o.condition().is_some(),
             ok_ty,
         });
     }

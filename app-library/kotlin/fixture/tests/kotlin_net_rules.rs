@@ -1,5 +1,6 @@
 //! `app.kt` follows the rules of `app-library/fixtures/net_rules.rs`.
 #![cfg(exact_kotlin_jvm)]
+#![cfg(exact_kotlin_jvm)]
 
 use exact_library_abi as abi;
 use exact_library_carrier::Library;

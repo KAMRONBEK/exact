@@ -355,7 +355,9 @@ impl<'a> Walk<'a> {
                 self.reads(inner, guard, written, bound, site, &path, Some(name))
             }
             // The status is settled, but its key can read a slot written by this action.
-            Expr::Call(name, args, _) if name == "pending" => {
+            Expr::Call(name, args, _)
+                if matches!(name.as_str(), "pending" | "failed" | "failure" | "current") =>
+            {
                 if let Some(key) = args.get(1) {
                     self.reads(key, guard, written, bound, site, &path, None);
                 }

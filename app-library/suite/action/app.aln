@@ -1,0 +1,8 @@
+(import exact_app)
+
+(def exact-sources () -> str "saveItem")
+
+(def save-item ((item str)) -> Task
+  (if (equal item "bad")
+    (task-fail "E_REFUSED" "bad item")
+    (task-ok (cat "saved:" item))))

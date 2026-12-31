@@ -805,7 +805,7 @@ fn compile_ts_module(
     let mut declarations = map
         .publication_declarations_excluding(plan, true, false, exclude_sources)?
         .ok_or("missing TypeScript declarations for app.ts")?;
-    if matches!(map.tested(), None | Some("linux" | "windows")) {
+    if matches!(map.tested(), None | Some("android" | "linux" | "windows")) {
         map.declare_stream_reads(plan, &mut declarations.text);
     }
     let mut sources =

@@ -255,7 +255,7 @@ component App:
 
 A build for iOS reads `hint.ios.contract` if it exists beside `hint.contract`. A build for a platform without its own file reads `hint.contract`.
 
-- The name before `.contract` can end in `.ios`, `.macos`, `.android`, `.web`, `.linux` or `.windows`. The compiler also reads `.tvos` with `contract build --target tvos`, but no `exact` command builds for tvOS.
+- The name before `.contract` can end in `.ios`, `.macos`, `.android`, `.web`, `.linux`, `.windows` or `.tvos`. Use `exact check tvos` for an [Apple TV game](platforms/index.md).
 - `hint.contract` must exist. `exact check` without a host reads it, so run `exact check ios app.contract` to check the iOS file.
 - Declare the component with the same props, callbacks and slots in both files (`contract-use-interface`). A prop with a default in `hint.contract` needs a default in the platform's file too, and a `where` in the platform's file must accept every value that `hint.contract` accepts. The platform's file can add a prop that has a default.
 - A `by platform` line loads only the chosen file and that file's own imports, so an iOS file can use a `local/` module that has no web version.
@@ -1474,6 +1474,8 @@ To count late screen updates in a shipped app, declare [`resource frames = exact
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
+
+On a screen that a route opens, all of these read the request of that visit. Another open visit of the same screen that waits or has failed does not change them. `refresh items` there asks again for every open visit of the screen. Another resource of the screen cannot read them in its `when` or arguments. Pass the value as a prop to a component that declares that resource.
 
 A `Failure` keeps at most one string of the server's error body: `reason`, or the field that [`refusal`](#declare-http-sources) names. The app cannot read the other fields from it. To show them, let the server answer an expected refusal with HTTP 200, and declare its fields, each with a default:
 

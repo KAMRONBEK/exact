@@ -91,6 +91,7 @@ fn store(rows: usize) -> Store {
 }
 
 /// The two sizes of the laws that count work by the row, in pages of 64 rows.
+#[cfg(debug_assertions)]
 const COUNTED: [u32; 2] = [64, if cfg!(miri) { 128 } else { 512 }];
 
 #[test]

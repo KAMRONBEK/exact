@@ -3,163 +3,188 @@
     "total": 172942,
     "grow": [
       {"bytes": 114, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 464, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 464, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1362, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 10240, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 11264, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "stable": {
     "total": 188964,
     "grow": [
-      {"bytes": 626, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 626, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1982, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 26624, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 28672, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "lantern-field": {
     "total": 254614,
     "grow": [
-      {"bytes": 583, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 583, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 728, "for": "Replay only the new look keys of a sorted batch (LLP 1183.008.004)."},
+      {"bytes": 757, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 30720, "for": "every capability crate the tier admits, linked with Lantern Field's own rules and content, reads over the tier's budget for those crates, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 31744, "for": "every capability crate the tier admits, linked with Lantern Field's own rules and content, reads over the tier's budget for those crates, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "lantern-field-stable": {
     "total": 275152,
     "grow": [
-      {"bytes": 615, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 615, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 908, "for": "Replay only the new look keys of a sorted batch (LLP 1183.008.004)."},
+      {"bytes": 1071, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 51200, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, over Lantern Field's own excess on nightly, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 53248, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, over Lantern Field's own excess on nightly, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "sounding-nightly": {
     "total": 219161,
     "grow": [
       {"bytes": 353, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 438, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 438, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1497, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 7168, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
+    "tierAllowance": {"bytes": 9216, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "sounding-stable": {
     "total": 245155,
     "grow": [
-      {"bytes": 336, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 336, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1943, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 32768, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
+    "tierAllowance": {"bytes": 34816, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "belfry-nightly": {
     "total": 298585,
     "grow": [
       {"bytes": 492, "for": "Validate texture formats, layers and upload regions in the WebGPU command reader before issuing writes."},
       {"bytes": 888, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 833, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 833, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1305, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ]
   },
   "belfry-stable": {
     "total": 329030,
     "grow": [
-      {"bytes": 560, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 560, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1879, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 22528, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
+    "tierAllowance": {"bytes": 24576, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "easel-nightly": {
     "total": 199320,
     "grow": [
-      {"bytes": 601, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 601, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 920, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ]
   },
   "easel-stable": {
     "total": 216609,
     "grow": [
-      {"bytes": 344, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 344, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1094, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ]
   },
   "drift-kept-nightly": {
     "total": 176337,
     "grow": [
       {"bytes": 193, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 475, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 475, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1405, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 11264, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
+    "tierAllowance": {"bytes": 15360, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "drift-kept-stable": {
     "total": 192755,
     "grow": [
-      {"bytes": 382, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 382, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 2000, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 27648, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
+    "tierAllowance": {"bytes": 31744, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "sounding-kept-nightly": {
     "total": 222651,
     "grow": [
       {"bytes": 317, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 448, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 448, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1515, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 9216, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 12288, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "sounding-kept-stable": {
     "total": 248519,
     "grow": [
-      {"bytes": 424, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 424, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1932, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 34816, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 37888, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "host-count-nightly": {
     "total": 178882,
     "grow": [
-      {"bytes": 714, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 714, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1586, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 13312, "for": "the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 14336, "for": "the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "host-count-stable": {
     "total": 194412,
     "grow": [
-      {"bytes": 430, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 430, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1864, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 28672, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 30720, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "plant-life-nightly": {
     "total": 379054,
     "grow": [
-      {"bytes": 757, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 757, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 2580, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 70656, "for": "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a model's material draws five pictures from one text (LLP 1183.007 L6), and a sound heard through a filter or by a distance model, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and clustered local lamps, 3D particles, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates"}
+    "tierAllowance": {"bytes": 73728, "for": "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a model's material draws five pictures from one text (LLP 1183.007 L6), and a sound heard through a filter or by a distance model, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and clustered local lamps, 3D particles, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "plant-life-stable": {
     "total": 410972,
     "grow": [
-      {"bytes": 687, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 687, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 2781, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 103424, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the bloom and the garden's glow this game registers, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a sound heard through a filter or by a distance model, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and clustered local lamps, 3D particles, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 105472, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the bloom and the garden's glow this game registers, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and a sound heard through a filter or by a distance model, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and clustered local lamps, 3D particles, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "look-rows-nightly": {
     "total": 157523,
     "grow": [
       {"bytes": 212, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 629, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 629, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 628, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ]
   },
   "look-rows-plain-nightly": {
     "total": 156738,
     "grow": [
       {"bytes": 182, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 561, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 561, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 790, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ]
   },
   "look-rows-plain-stable": {
     "total": 172107,
     "grow": [
-      {"bytes": 841, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 841, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 827, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 9216, "for": "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
+    "tierAllowance": {"bytes": 10240, "for": "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "look-rows-stable": {
     "total": 172883,
     "grow": [
-      {"bytes": 735, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 735, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 889, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 10240, "for": "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 11264, "for": "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "wharf-nightly": {
     "total": 280107,
     "grow": [
-      {"bytes": 585, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 585, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1350, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ]
   },
   "cairn-nightly": {
@@ -167,48 +192,57 @@
     "grow": [
       {"bytes": 2323, "for": "Support sliding capsules across concave mesh creases in the spatial rigid-body solver (LLP 1188)."},
       {"bytes": 179, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 636, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 636, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1512, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 12288, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 13312, "for": "multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "wharf-stable": {
     "total": 299798,
     "grow": [
-      {"bytes": 858, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 858, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1726, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ]
   },
   "cairn-stable": {
     "total": 335979,
     "grow": [
-      {"bytes": 590, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 590, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1742, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 29696, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and the rigid-body solver's whole-pack contact paths, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."}
+    "tierAllowance": {"bytes": 31744, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, the spatial physics' free tumble and its sweep, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4), and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and packed pose runs and exact near-unit quaternion normalization, and the rigid-body solver's whole-pack contact paths, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "lantern-isle-nightly": {
     "total": 326544,
     "grow": [
-      {"bytes": 395, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 395, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 671, "for": "Replay only the new look keys of a sorted batch (LLP 1183.008.004)."},
+      {"bytes": 954, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 20480, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Contacts across the facets of a split hull face (LLP 1188), moving draw ranges and a GPU frame with fewer allocations take one more kibibyte. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 21504, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Contacts across the facets of a split hull face (LLP 1188), moving draw ranges and a GPU frame with fewer allocations take one more kibibyte. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "lantern-isle-stable": {
     "total": 343621,
     "grow": [
-      {"bytes": 540, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 540, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 859, "for": "Replay only the new look keys of a sorted batch (LLP 1183.008.004)."},
+      {"bytes": 1071, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 37888, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Contacts across the facets of a split hull face (LLP 1188), moving draw ranges and a GPU frame with fewer allocations take one more kibibyte. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 38912, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Contacts across the facets of a split hull face (LLP 1188), moving draw ranges and a GPU frame with fewer allocations take one more kibibyte. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "starter-2d-stable": {
     "total": 174371,
     "grow": [
-      {"bytes": 803, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 803, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1682, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 12288, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 13312, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "starter-2d-nightly": {
     "total": 159382,
     "grow": [
-      {"bytes": 469, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 469, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1590, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ]
   },
   "greybox-nightly": {
@@ -216,110 +250,129 @@
     "grow": [
       {"bytes": 2827, "for": "Grey Box polls standard gamepads and reconciles held controls with saved actions (LLP 1226.002 D3). In one checkout the page grew from 312,092 to 315,300 Brotli bytes, 2,827 above the 312,473 record. The opt-in adds 2,282 Wasm, 572 host, 326 worker and 28 HTML bytes."},
       {"bytes": 137, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 651, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 651, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 2132, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ]
   },
   "greybox-stable": {
     "total": 345764,
     "grow": [
-      {"bytes": 1045, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 1045, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 2297, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 19456, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and captured pointer motion through the device rules, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and 3D lighting presets, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 21504, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and captured pointer motion through the device rules, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014), and 3D lighting presets, sky clouds, procedural PBR patterns, ShadowQuality::High, bilateral GTAO, multi-view session and storage evolution, and LLP 1232 updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "plant-life-contract-web-nightly": {
     "total": 381434,
     "grow": [
-      {"bytes": 462, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 462, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 2483, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 69632, "for": "Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"}
+    "tierAllowance": {"bytes": 72704, "for": "Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "plant-life-contract-web-stable": {
     "total": 412922,
     "grow": [
-      {"bytes": 650, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 650, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 2965, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 101376, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"}
+    "tierAllowance": {"bytes": 104448, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "starter-3d-nightly": {
     "total": 224926,
     "grow": [
       {"bytes": 142, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 665, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 665, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1830, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 1024, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 3072, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "starter-3d-stable": {
     "total": 243289,
     "grow": [
-      {"bytes": 488, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 488, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 2458, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 19456, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and procedural PBR surface patterns, animated water, sky clouds, backlit foliage translucency, beveled/architectural Shape builders, ShadowQuality::High, horizon-based GTAO, and ContactShadows in starter-3d, and LLP 1232 multi-pass bilateral GTAO, denoised ContactShadows, capability admission, and compressed-texture pipeline updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 21504, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and procedural PBR surface patterns, animated water, sky clouds, backlit foliage translucency, beveled/architectural Shape builders, ShadowQuality::High, horizon-based GTAO, and ContactShadows in starter-3d, and LLP 1232 multi-pass bilateral GTAO, denoised ContactShadows, capability admission, and compressed-texture pipeline updates. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "vector-swarm-contract-web-nightly": {
     "total": 214656,
     "grow": [
       {"bytes": 678, "for": "Validate texture formats, layers and upload regions in the WebGPU command reader before issuing writes."},
       {"bytes": 684, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 601, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 601, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 775, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
     "tierAllowance": {"bytes": 53248, "for": "Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"}
   },
   "vector-swarm-contract-web-stable": {
     "total": 234751,
     "grow": [
-      {"bytes": 658, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 658, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 776, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 68608, "for": "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"}
+    "tierAllowance": {"bytes": 69632, "for": "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "starter-3d-low-stable": {
     "total": 234408,
     "grow": [
-      {"bytes": 555, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 555, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 2460, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 10240, "for": "The stable toolchain ships panic locations and formatting from the prebuilt standard library alongside the courtyard's lit materials and two sun maps. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 12288, "for": "The stable toolchain ships panic locations and formatting from the prebuilt standard library alongside the courtyard's lit materials and two sun maps. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "starter-3d-low-nightly": {
     "total": 216492,
     "grow": [
       {"bytes": 44, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 465, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 465, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 2190, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ]
   },
   "dice-nightly": {
     "total": 162813,
     "grow": [
       {"bytes": 96, "for": "Stage at most 2 MiB of immutable texture data per upload when a device starts or recovers (LLP 1183.007)."},
-      {"bytes": 789, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
-    ]
+      {"bytes": 789, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1434, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
+    ],
+    "tierAllowance": {"bytes": 2048, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "dice-stable": {
     "total": 177211,
     "grow": [
-      {"bytes": 707, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 707, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1850, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 14336, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"}
+    "tierAllowance": {"bytes": 16384, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "stage-stable": {
     "total": 255635,
     "grow": [
-      {"bytes": 500, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 500, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 2288, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 31744, "for": "the lit renderer, its patterns, lamps, particles and lights are what the stage is for. Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+    "tierAllowance": {"bytes": 33792, "for": "the lit renderer, its patterns, lamps, particles and lights are what the stage is for. Bound vertex and index staging at startup and after device loss (LLP 1183.007). Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "stage-nightly": {
     "total": 236568,
     "grow": [
-      {"bytes": 666, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."}
+      {"bytes": 666, "for": "Bound vertex and index staging at startup and after device loss (LLP 1183.007)."},
+      {"bytes": 1867, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
-    "tierAllowance": {"bytes": 12288, "for": "the lit renderer, its patterns, lamps, particles and lights are what the stage is for"}
+    "tierAllowance": {"bytes": 14336, "for": "the lit renderer, its patterns, lamps, particles and lights are what the stage is for. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   },
   "model-preview-nightly": {
     "total": 217414,
-    "grow": []
+    "grow": [
+      {"bytes": 1962, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
+    ]
   },
   "model-preview-stable": {
     "total": 237752,
-    "grow": [],
-    "tierAllowance": {"bytes": 10240, "for": "the lit renderer and the catalogue reader are what a previewer is for"}
+    "grow": [
+      {"bytes": 2560, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
+    ],
+    "tierAllowance": {"bytes": 12288, "for": "the lit renderer and the catalogue reader are what a previewer is for. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
   }
 }

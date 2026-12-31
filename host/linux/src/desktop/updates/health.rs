@@ -224,6 +224,7 @@ impl Installation {
                     Some(digest),
                     &content.plan,
                     code_http,
+                    crate::app_code::AppIdentity::new(&content.app.id, content.app.dev),
                 )?;
                 let options = Options {
                     entry,

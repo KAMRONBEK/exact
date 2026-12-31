@@ -46,7 +46,9 @@ pub(crate) fn check(
         }
     };
     // Check choices on a separate plan so probing them selects no page helpers.
-    let plan = &Plan::new(raw);
+    let mut plan = Plan::new(raw);
+    plan.facts.route_options.embedded = census.embed.is_some();
+    let plan = &plan;
     let frames = exact_plan_kernel_helpers::bridge::keyframes(plan);
 
     for (site, node) in plan.nodes.iter().enumerate() {
@@ -78,7 +80,7 @@ pub(crate) fn check(
                     let exit = &style.rare.exit_animation;
                     choices.insert(value.text().to_owned(), crate::keyframes::effect(exit));
                     if let Some(closing) = &mut closing {
-                        closing.add(value.text(), exit);
+                        closing.add(plan, value.text(), exit);
                     }
                 }
                 if style_id == StyleId::LayoutTransition {
@@ -670,7 +672,7 @@ impl Closing {
         })
     }
 
-    fn add(&mut self, text: &str, exit: &Animations) {
+    fn add(&mut self, plan: &Plan, text: &str, exit: &Animations) {
         let css = exit.css();
         let at = self.exits.iter().position(|e| e.css == css);
         let at = at.unwrap_or_else(|| {
@@ -686,7 +688,7 @@ impl Closing {
             }
             self.exits.push(ClosingExit {
                 css,
-                held: held.css(),
+                held: crate::keyframes::shorthand(plan, &held),
                 seconds,
             });
             self.exits.len() - 1

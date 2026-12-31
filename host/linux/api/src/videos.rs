@@ -7,6 +7,32 @@ use std::{collections::BTreeSet, path::Path};
 
 pub mod rendition;
 
+/// Times in a file are rounded. Half a millisecond keeps the frame before a part, and the one at
+/// its end, out of it.
+pub const ROUNDING: f64 = 0.0005;
+
+/// The parts of `list`, which has the form `1:5,7:10`, if they are in order and in the file.
+pub fn cuts<T>(
+    list: &str,
+    length: f64,
+    mut range: impl FnMut(f64, f64) -> Option<T>,
+) -> Option<Vec<T>> {
+    let mut last = 0.;
+    let cut = |pair: &str| {
+        let (start, end) = pair.split_once(':')?;
+        let (start, end): (f64, f64) = (start.parse().ok()?, end.parse().ok()?);
+        let ordered = start >= last && end.is_finite() && end > start;
+        let fits = ordered && start < length && end <= length + ROUNDING;
+        last = end;
+        if fits {
+            range(start, end.min(length))
+        } else {
+            None
+        }
+    };
+    list.split(',').map(cut).collect()
+}
+
 /// Ends the protocol of a presenter that links the video player.
 pub const PART: &str = "+video";
 pub const REPAIR: &str =

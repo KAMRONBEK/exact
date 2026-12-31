@@ -62,6 +62,12 @@ pub(crate) const fn display_tables<C: Sources>() -> NativeTables {
 pub(crate) const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
+    #[cfg(feature = "video-feed")]
+    let tables = if C::DATA {
+        tables.with_video_cuts()
+    } else {
+        tables
+    };
     let tables = window_tables::<C>(tables)
         .with_pointer_events()
         .with_media_time(C::MEDIA_TIME)

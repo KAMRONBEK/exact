@@ -36,7 +36,7 @@ impl Game for Roll {
 
 enum Joined {
     Records(Box<History>),
-    Supplies(Supply),
+    Supplies(Box<Supply>),
 }
 impl Tape for Joined {
     fn input(&mut self, sim: &mut Sim, event: InputEvent) -> Result<(), Fragment> {
@@ -186,7 +186,7 @@ fn a_recorded_shake_replays_with_no_device_at_the_same_tick() {
     played
         .tape(|sim| {
             let supply = Supply::new(capsule.clone(), sim).map_err(Error::into_fragment)?;
-            Ok(Box::new(Joined::Supplies(supply)))
+            Ok(Box::new(Joined::Supplies(Box::new(supply))))
         })
         .unwrap();
     while played.next_tick() < Some(capsule.end_tick()) {

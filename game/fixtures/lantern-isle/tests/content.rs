@@ -13,10 +13,11 @@ fn the_level_and_crate_are_the_current_scene_and_model_bakes() {
     let [vertices, indices, parts, materials, nodes, textures] = record.counts();
     let packed = include_bytes!(concat!(env!("OUT_DIR"), "/crate.vertices"));
     assert_eq!(packed.len(), vertices as usize * 16);
-    for (vertex, source) in packed.chunks_exact(16).zip(
+    for (vertex, source) in packed.as_chunks::<16>().0.iter().zip(
         record
             .vertices()
-            .chunks_exact(exact_game_asset::model::VERTEX),
+            .as_chunks::<{ exact_game_asset::model::VERTEX }>()
+            .0,
     ) {
         assert_eq!(&vertex[..12], &source[..12]);
         assert_eq!(&vertex[12..], &source[24..28]);

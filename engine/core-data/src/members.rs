@@ -3,6 +3,7 @@ use super::*;
 use alloc::rc::Rc;
 use core::cell::{OnceCell, RefCell};
 use exact_core::SmallSort;
+use exact_plan::VisitStatus;
 #[cfg(exact_shared_answers)]
 pub(super) mod shared;
 mod sweeps;
@@ -151,6 +152,64 @@ impl ResourceRows<'_> {
                 .asked
                 .is_current_asked(row.context)
                 .then_some(VisitLookup::Ready)
+        }
+    }
+
+    /// What `question` leaves `status` for each visit of a route resource, in list order.
+    pub fn visit_status(
+        &self,
+        resource: usize,
+        question: &Question,
+        status: VisitStatus,
+    ) -> Option<Value> {
+        let row = self.rows.get(resource)?;
+        let Question::Family(change) = question else {
+            return None;
+        };
+        let (edit, land) = (change.get::<Edit>(), change.get::<Land>());
+        let live = edit.map_or(&row.family()?.live, |edit| &edit.live);
+        let mut visits: Vec<_> = (live.keys.iter())
+            .filter_map(|(key, &id)| match key {
+                MemberKey::Number(bits) => {
+                    let visit = Value::Number(f64::from_bits(*bits));
+                    Some((live.positions[id].first(), id, visit))
+                }
+                _ => None,
+            })
+            .collect();
+        visits.small_sort_by_key(|&(position, ..)| position);
+        let listed = visits.into_iter().filter_map(|(_, id, visit)| {
+            let member = live.by_id[id].as_deref()?;
+            let update = land.and_then(|land| land.updates.get(&id));
+            let failure = update.map_or(member.failure.as_ref(), |u| u.failure.as_ref());
+            let holds = match status {
+                VisitStatus::Pending => match update {
+                    Some(_) => member.waits() && member.asked.owes_read(),
+                    None => {
+                        member.waits()
+                            || edit.is_some_and(|e| e.issue.iter().any(|(asked, _)| *asked == id))
+                    }
+                },
+                VisitStatus::Current => match update {
+                    Some(update) => update.leaves_current(member, row.context),
+                    None => member.asked.is_current_asked(row.context),
+                },
+                VisitStatus::Failed => failure.is_some(),
+                VisitStatus::Failures => return failure?.report().cloned(),
+            };
+            holds.then_some(visit)
+        });
+        Some(Value::List(listed.collect()))
+    }
+}
+
+impl Update {
+    /// Whether the member's answer is for its last question once this reply lands.
+    fn leaves_current(&self, member: &Member, context: usize) -> bool {
+        if self.answered {
+            !member.asked.closed && member.asked.asked.is_some()
+        } else {
+            member.asked.is_current_asked(context) && member.stream().is_none()
         }
     }
 }

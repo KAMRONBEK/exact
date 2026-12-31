@@ -68,6 +68,12 @@ fn generated_abi_files_and_matrix_are_current() {
     );
 
     check_or_bless(
+        &root.join("app-library/alien/exact_abi.aln"),
+        &capabilities::render_alien_abi(),
+        "app-library/alien/exact_abi.aln",
+    );
+
+    check_or_bless(
         &root.join("app-library/CAPABILITIES.md"),
         &capabilities::render_matrix_markdown(),
         "app-library/CAPABILITIES.md",
@@ -145,6 +151,7 @@ fn every_named_host_test_exists_and_works_cells_are_covered() {
                             | "blood"
                             | "swift"
                             | "kotlin"
+                            | "alien"
                     );
                 if !covered_by_suite && cell.tests.is_empty() {
                     missing.push(format!(
@@ -205,6 +212,20 @@ fn table_drives_host_and_direct_refusals() {
         .check_host(Host::Android)
         .unwrap_err()
         .contains("Blood 0.0.28 does not support Android"));
+    assert!(Language::Alien.check_host(Host::Hostless).is_ok());
+    assert!(Language::Alien.check_host(Host::Macos).is_ok());
+    assert!(Language::Alien.check_host(Host::Ios).is_ok());
+    assert!(Language::Alien.check_host(Host::Android).is_ok());
+    assert!(Language::Alien.check_host(Host::Web).is_ok());
+    assert!(Language::Alien.check_host(Host::Linux).is_ok());
+    assert!(Language::Alien
+        .check_host(Host::Watchos)
+        .unwrap_err()
+        .contains("watchOS"));
+    assert!(Language::Alien
+        .check_host(Host::Windows)
+        .unwrap_err()
+        .contains("Windows"));
     assert!(Language::Swift.check_host(Host::Hostless).is_ok());
     assert!(Language::Rust.check_host(Host::Linux).is_ok());
     assert!(Language::Rust.check_host(Host::Windows).is_ok());

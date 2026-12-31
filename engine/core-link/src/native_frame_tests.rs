@@ -236,7 +236,7 @@ fn android_frames_admit_only_served_pages_and_commands() {
 }
 
 #[test]
-fn a_web_page_lets_the_app_decide_only_before_any_branch() {
+fn a_web_page_lets_the_app_decide_before_and_in_a_branch() {
     let source = r#"component App
   state last = ""
   action went(e: FrameNavigation)
@@ -260,12 +260,9 @@ fn a_web_page_lets_the_app_decide_only_before_any_branch() {
             let plan = contract::compile(source).unwrap();
             crate::reader::documents(&plan, app, false, host, &[], Some(web))
         };
-        assert!(read(source).unwrap().is_empty());
-        let error = read(&late).unwrap_err();
-        assert!(
-            error.contains(host) && error.contains("Move `preventDefault()` before any branch"),
-            "{error}"
-        );
+        for source in [source, &late] {
+            assert!(read(source).unwrap().is_empty(), "{host}");
+        }
     }
 }
 

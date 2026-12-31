@@ -932,8 +932,35 @@ fn a_latest_value_stream_is_shared_only_if_the_app_reads_it() {
         let changes = format!("lossless_changes={}", u8::from(task && call == "steps"));
         let flag = format!("shared_streams={}", u8::from(shares));
         let flags = String::from_utf8(result.stdout).unwrap();
+        assert!(!flags.contains("module_streams=1"), "{call}: {flags}");
         assert!(flags.lines().any(|line| line == changes), "{call}: {flags}");
         assert!(flags.lines().any(|line| line == flag), "{call}: {flags}");
+    }
+}
+
+#[test]
+fn only_the_script_stream_adapter_selects_readers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("app.ibc");
+    for (operation, expected) in [("local/meter#count", 0), ("@stream local/meter#steps", 1)] {
+        let source = format!(
+            r#"export function read() {{ return __exact_turn_host("{operation}", "{{}}") }}"#
+        );
+        let ibc = exact_js_ibex_compile::compile_module("app.ts", &source).unwrap();
+        fs::write(&file, ibc.bytes).unwrap();
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
+            .arg("ibex-features")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let flags = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            flags
+                .lines()
+                .any(|line| line == format!("module_streams={expected}")),
+            "{flags}"
+        );
     }
 }
 

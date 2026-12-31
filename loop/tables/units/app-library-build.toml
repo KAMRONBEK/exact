@@ -3,5 +3,5 @@ builds = "Tests compile app.rs, app.c, app.swift and app.kt into host archives a
 exclusive = ["build-directory"]
 gate = false
 package = "exact-library-build"
-paths = ["app-library/abi", "app-library/c", "app-library/kotlin", "app-library/sdk", "app-library/swift", "app-library/tables", "app-library/CAPABILITIES.md"]
+paths = ["app-library/abi", "app-library/alien", "app-library/c", "app-library/fixtures/net_rules.rs", "app-library/kotlin", "app-library/sdk", "app-library/swift", "app-library/tables", "app-library/CAPABILITIES.md"]
 reason = "The shared builder detects one compiled app file, enforces host support, parses export lines, reuses cached Swift and Kotlin SDK artifacts on edits, and reports compiler errors directly (LLP 1279 D2, D5, D6)."

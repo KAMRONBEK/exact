@@ -8,7 +8,7 @@
 //! parent passes in can never be captured by a child's `match` or `let`.
 
 use crate::ast::{
-    EnumMatchArm, Expr, MatchPattern, OutcomeSubject, Stmt, StmtMatchArm, TemplatePart,
+    EnumMatchArm, Expr, MatchPattern, OutcomeSubject, Stmt, StmtMatchArm, TemplatePart, VISIT,
 };
 use crate::class::eval_const_bool;
 use crate::normalize_vnext::sizing;
@@ -47,11 +47,13 @@ impl SubstitutionValue for Expr {
     }
 }
 
-/// A named operation addresses the whole lifted resource. For a row use
-/// remember the first such reference, including through a slot fill.
+/// A `refresh` addresses the whole lifted resource, and a status read the member of its visit.
+/// For a row use remember the first such reference, including through a slot fill.
 #[derive(Clone, Default)]
 pub(super) struct Resources {
     pub names: BTreeMap<String, String>,
+    /// The visit that owns the request, for each resource of a route's screen.
+    pub visits: BTreeMap<String, Expr>,
     pub row_operation: Option<std::rc::Rc<OnceCell<String>>>,
 }
 
@@ -116,6 +118,14 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
             first.get_or_init(|| name.to_owned());
         }
         Some(root)
+    }
+
+    /// The visit whose request a status read of the resource `name` is about.
+    fn visit(&self, name: &str, condition: Option<Expr>) -> Option<Expr> {
+        let id = self.resources?.visits.get(name)?.clone();
+        let span = id.span();
+        let args = std::iter::once(id).chain(condition).collect();
+        Some(Expr::Call(VISIT.into(), args, span))
     }
 
     /// The same substitution, and `map` into the bodies of the calls it
@@ -299,6 +309,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                     if let Some(lifted) = s.resource_name(target) {
                         let mut values = vec![Expr::Ident(lifted.to_owned(), *target_span)];
                         values.extend(rest.iter().map(|arg| subst_expr(arg, s)));
+                        values.extend(s.visit(target, None));
                         return Expr::Call(n.clone(), values, *span);
                     }
                 }
@@ -531,11 +542,15 @@ pub(super) fn subst_outcome_subject<T: SubstitutionValue>(
             _ => o.name.clone(),
         },
     };
-    let gate = o.gate.as_deref().map(|g| Box::new(subst_expr(g, s)));
+    let gate = o.gate.as_deref().map(|g| subst_expr(g, s));
+    let visit = match s.resource_name(&o.name) {
+        Some(_) => s.visit(&o.name, gate.clone()),
+        None => None,
+    };
     Box::new(OutcomeSubject {
         name,
         is_mutation: o.is_mutation,
-        gate,
+        gate: visit.or(gate).map(Box::new),
     })
 }
 

@@ -1,0 +1,22 @@
+(import exact_app)
+
+(def exact-sources () -> str "loadProfile, saveItem")
+
+(def load-profile () -> Task
+  (task-do
+    (rep <- (http-send (http-get "https://api.example.test/profile")))
+    (task-ok (HttpReply-body rep))))
+
+(def save-item ((kind str)) -> Task
+  (if (equal kind "denied")
+    (task-do
+      (rep <- (http-send (http-get "https://denied.example.test/nope")))
+      (task-ok (HttpReply-body rep)))
+    (task-do
+      (rep <- (http-send
+                (http-json-str
+                  (http-header (http-post "https://api.example.test/items") "X-Client" "suite")
+                  "\"tea\"")))
+      (let tag-opt (http-reply-header rep "x-tag"))
+      (let tag (if (null tag-opt) "" tag-opt))
+      (task-ok (cat (number-to-string (HttpReply-status rep)) ":" tag ":" (HttpReply-body rep))))))

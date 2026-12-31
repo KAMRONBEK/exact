@@ -85,6 +85,45 @@ mod reader {
     };
 
     #[test]
+    fn prefix_atoms_keep_their_source_and_leave_sentence_punctuation_in_the_line() {
+        use std::fmt::Write;
+        let cases: Vec<(String, String)> =
+            serde_json::from_str(include_str!("../fixtures/prefix-atoms.json")).unwrap();
+        let mut app = String::from(
+            r#"atom mention prefix="@"
+component App:
+  state faces = [AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+  view:
+    column:
+"#,
+        );
+        for (i, (source, _)) in cases.iter().enumerate() {
+            writeln!(app, r#"      text {source:?} markup="markdown" atoms="mention" atomFaces=faces testId="line{i}""#).unwrap();
+        }
+        let mut links = exact_core_link::dynamic(StyleColumn::Ios);
+        links.native = Some(&NativeTables::UIKIT_TEST);
+        links.columns = Some(&LINK);
+        let mut inputs = host(VIEWPORT);
+        inputs.column = StyleColumn::Ios;
+        let plan = contract::compile(&app).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::selected(plan, 1, inputs, links).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        crate::contract::present(&mut engine, &mut scene);
+        for (i, (source, shown)) in cases.iter().enumerate() {
+            let node = crate::contract::find(&mut engine, &format!("line{i}")).unwrap();
+            assert_eq!(&scene.row::<Text>(node).unwrap().1, shown, "{source:?}");
+            let wire = &scene.row::<MarkdownRuns>(node).unwrap().1;
+            let (_, rows) = wire.split_once('\n').unwrap();
+            let [pill]: [serde_json::Value; 1] = serde_json::from_str(rows).unwrap();
+            let start = source.split_once("@ada").unwrap().0.encode_utf16().count();
+            assert_eq!(pill[0], start);
+            assert_eq!(pill[1], 3);
+            assert_eq!(pill[5], "@ada");
+        }
+    }
+
+    #[test]
     fn a_face_measures_paints_and_names_one_item_of_its_line() {
         use exact_engine_api::Event;
         let mut links = exact_core_link::dynamic(StyleColumn::Ios);

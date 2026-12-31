@@ -5,15 +5,20 @@ use crate::Session;
 use exact_core_engine::ibex_carrier::LocalCall;
 use exact_core_engine::Capability;
 use exact_engine_api::{CallFailure, CallFailureKind, Engine, Reply, Verdict};
-use std::collections::BTreeMap;
 #[cfg(exact_event_streams)]
 use std::collections::VecDeque;
+use std::collections::{btree_map::Entry, BTreeMap};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Module,
     AccountRead,
     AccountChange,
+    #[cfg(feature = "ibex-carrier")]
+    Reader(u64),
+    #[cfg(feature = "ibex-carrier")]
+    Pull(u64),
+    Retired,
 }
 
 #[derive(Default)]
@@ -151,6 +156,34 @@ fn subject_first(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
     Some((String::from_utf8(subject.to_vec()).ok()?, answer.to_vec()))
 }
 
+#[cfg(feature = "ibex-carrier")]
+const READERS: bool = cfg!(all(
+    feature = "app-modules",
+    any(not(exact_core_product), exact_script_streams)
+));
+
+#[cfg(feature = "ibex-carrier")]
+pub(crate) fn configure(carrier: exact_js_ibex::IbexAppCarrier) -> exact_js_ibex::IbexAppCarrier {
+    let carrier = carrier.with_local_arrays();
+    if READERS
+        && (cfg!(exact_script_streams)
+            || (carrier.plan().modules.iter().any(|m| m.live)
+                && exact_js_ibex::IbexAppCarrier::reads_local_streams(carrier.bytecode())))
+    {
+        carrier.with_local_streams()
+    } else {
+        carrier
+    }
+}
+
+#[cfg(feature = "ibex-carrier")]
+enum ScriptStep {
+    Waiting,
+    #[cfg(feature = "app-modules")]
+    Yielded,
+    Reply(Reply),
+}
+
 impl LocalCalls {
     pub(super) fn activate(&mut self, turn: Option<u64>) {
         self.activation = Activation {
@@ -194,31 +227,97 @@ impl LocalCalls {
         id
     }
 
+    /// A reader keeps one Kotlin lease across requests. Its opening number is local to
+    /// the invocation, so two scripts may both be reading stream one.
+    #[cfg(feature = "ibex-carrier")]
+    pub(crate) fn request(
+        &mut self,
+        plan: &exact_plan::Plan,
+        cap: &Capability,
+        request: &exact_js_ibex::LocalRequest,
+        activation: u64,
+    ) -> Option<u64> {
+        use exact_js_ibex::carrier::{arrays, CLOSE, NEXT};
+        use exact_plan::Value;
+
+        if READERS && matches!(request.operation.as_str(), NEXT | CLOSE) {
+            let (_, args) = arrays::split(&request.args).ok()?;
+            let Value::Number(open) = Value::from_bytes(args).ok()? else {
+                return None;
+            };
+            let (&ticket, (_, kind)) = self.active.iter_mut().find(|(_, (owner, kind))| {
+                *kind == Kind::Reader(open as u64) && owner.ticket() == cap.ticket()
+            })?;
+            if request.operation == CLOSE {
+                *kind = Kind::Retired;
+                return None;
+            }
+            let mut frame = (-(ticket as i64)).to_le_bytes().to_vec();
+            frame.extend_from_slice(&2u64.to_le_bytes());
+            self.pending.push((ticket, frame));
+            return Some(ticket);
+        }
+        let stream = READERS
+            && plan.modules.iter().any(|row| {
+                row.live
+                    && plan.str(row.package) == request.package
+                    && plan.str(row.declared) == request.operation
+            });
+        let ticket = self.issue(
+            cap.clone(),
+            &request.package,
+            &request.operation,
+            &request.args,
+            if stream { u64::MAX } else { activation },
+        );
+        if stream {
+            self.active.get_mut(&ticket).unwrap().1 = Kind::Reader(request.id);
+            self.sequences.insert(ticket, 0);
+        }
+        Some(ticket)
+    }
+
     // Each Promise can issue several requests. A continuation belongs to that invocation,
     // even when another invocation is waiting on the same function and arguments.
     #[cfg(feature = "ibex-carrier")]
     fn advance(
         &mut self,
+        engine: &mut crate::core_engine::CoreEngine,
         id: u64,
         cap: &Capability,
         mut call: LocalCall,
         activation: u64,
-    ) -> Option<Reply> {
-        if let Some(reply) = call.take_reply() {
-            return Some(reply);
-        }
+    ) -> ScriptStep {
+        // Returning from a loop can close its iterator in the same turn as the reply.
         for request in call.take_requests() {
-            let ticket = self.issue(
-                cap.clone(),
-                &request.package,
-                &request.operation,
-                &request.args,
-                activation,
-            );
-            self.continuations.insert(ticket, (id, request.id));
+            if let Some(ticket) = self.request(engine.plan(), cap, &request, activation) {
+                self.continuations.insert(ticket, (id, request.id));
+            }
+        }
+        if let Some(reply) = call.take_reply() {
+            return ScriptStep::Reply(reply);
+        }
+        #[cfg(feature = "app-modules")]
+        if let Some((sequence, bytes)) = READERS.then(|| call.take_value()).flatten() {
+            let Ok(value) = exact_plan::Value::from_bytes(&bytes) else {
+                return ScriptStep::Reply(unavailable());
+            };
+            if sequence == 1 && engine.open_actor_read(cap) != Verdict::Accepted {
+                return ScriptStep::Reply(unavailable());
+            }
+            if engine.publish_module_value(cap, sequence, value) != Verdict::Accepted {
+                return ScriptStep::Reply(unavailable());
+            }
+            // Even a yield that changes no pixels needs another turn. Give each pull
+            // a fresh ticket so a repeated acknowledgement cannot skip a value.
+            let ticket = self.next();
+            self.active.insert(ticket, (cap.clone(), Kind::Pull(id)));
+            self.pending.push((ticket, ticket.to_le_bytes().to_vec()));
+            self.scripts.insert(id, (cap.clone(), call));
+            return ScriptStep::Yielded;
         }
         self.scripts.insert(id, (cap.clone(), call));
-        None
+        ScriptStep::Waiting
     }
 }
 
@@ -341,7 +440,7 @@ impl Session {
         }
     }
 
-    /// Whether a synchronous answer or reset needs another pump round.
+    /// A reply, a yield or a reset can release more work in this turn.
     pub(crate) fn answer_by_script(
         &mut self,
         call: exact_engine_api::Call<Capability>,
@@ -366,13 +465,18 @@ impl Session {
             } else {
                 let script = carrier.start_local_answer(&call, call.capability.info().kind());
                 let id = self.local_calls.next();
-                let Some(reply) = self
-                    .local_calls
-                    .advance(id, &call.capability, script, activated)
-                else {
-                    return false;
-                };
-                reply
+                match self.local_calls.advance(
+                    &mut self.engine,
+                    id,
+                    &call.capability,
+                    script,
+                    activated,
+                ) {
+                    ScriptStep::Reply(reply) => reply,
+                    ScriptStep::Waiting => return false,
+                    #[cfg(feature = "app-modules")]
+                    ScriptStep::Yielded => return true,
+                }
             }
         } else {
             unavailable()
@@ -542,9 +646,13 @@ impl Session {
             });
         }
         let _ = plan;
-        calls.active.retain(|&id, (cap, _)| {
-            if self.engine.check_reply_admitted(cap).is_ok() {
+        calls.active.retain(|&id, (cap, kind)| {
+            if *kind != Kind::Retired && self.engine.check_reply_admitted(cap).is_ok() {
                 return true;
+            }
+            #[cfg(feature = "ibex-carrier")]
+            if matches!(kind, Kind::Pull(_)) {
+                return false;
             }
             // Negative tickets revoke an already dispatched Kotlin context.
             bytes.extend_from_slice(&8u32.to_le_bytes());
@@ -603,10 +711,25 @@ impl Session {
             on_event(Ok((payload, views)));
             return Some(Verdict::Accepted);
         }
-        let (cap, _) = self.local_calls.active.get(&id)?;
+        let (cap, kind) = self.local_calls.active.get(&id)?;
+        if *kind == Kind::Retired {
+            return None;
+        }
         let previous = self.local_calls.sequences.get_mut(&id)?;
         if previous.checked_add(1)? != sequence {
             return None;
+        }
+        #[cfg(feature = "ibex-carrier")]
+        if let Kind::Reader(_) = kind {
+            use exact_js_ibex::carrier::arrays;
+            use exact_plan::Value;
+            let (_, payload) = arrays::split(bytes).ok()?;
+            let mut reply = bytes[..bytes.len() - payload.len()].to_vec();
+            reply.extend(Value::list(vec![Value::from_bytes(payload).ok()?]).to_bytes());
+            *previous = sequence;
+            return self
+                .resume_local_call(id, cap.clone(), *kind, Ok(reply), now_ms)
+                .then_some(Verdict::Accepted);
         }
         let value = exact_plan::Value::from_bytes(bytes).ok()?;
         let before = self.engine.next_turn_index();
@@ -664,13 +787,40 @@ impl Session {
             }
             return true;
         }
-        let Some((cap, kind)) = self.local_calls.active.remove(&id) else {
+        let Entry::Occupied(entry) = self.local_calls.active.entry(id) else {
             return false;
         };
+        if entry.get().1 == Kind::Retired {
+            return false;
+        }
+        let (cap, kind) = entry.remove();
         self.local_calls.sequences.remove(&id);
         self.engine.sync_auth_fence();
         if self.engine.check_reply_admitted(&cap).is_err() {
             return false;
+        }
+        #[cfg(feature = "ibex-carrier")]
+        if let Kind::Pull(script) = kind {
+            let Some((_, mut call)) = self.local_calls.scripts.remove(&script) else {
+                return false;
+            };
+            call.pull();
+            if let ScriptStep::Reply(reply) =
+                self.local_calls
+                    .advance(&mut self.engine, script, &cap, call, 0)
+            {
+                let _ = self.engine.deliver(&cap, reply);
+            }
+            self.pump_loader(now_ms);
+            return true;
+        }
+        #[cfg(feature = "ibex-carrier")]
+        if let Kind::Reader(_) = kind {
+            // The Kotlin stream answers with its last sample. The script already read it.
+            let result = bytes
+                .map(|_| exact_plan::Value::list(vec![]).to_bytes())
+                .map_err(failed);
+            return self.resume_local_call(id, cap, kind, result, now_ms);
         }
         #[cfg(feature = "app-modules")]
         if bytes.as_ref().is_ok_and(Vec::is_empty) {
@@ -680,7 +830,19 @@ impl Session {
         }
         #[cfg(any(exact_restoration_state, not(exact_core_product)))]
         let bytes = self.name_window_account(kind, bytes);
-        let result = bytes.map_err(failed);
+        self.resume_local_call(id, cap, kind, bytes.map_err(failed), now_ms)
+    }
+
+    fn resume_local_call(
+        &mut self,
+        id: u64,
+        cap: Capability,
+        kind: Kind,
+        result: Result<Vec<u8>, CallFailure>,
+        now_ms: u64,
+    ) -> bool {
+        #[cfg(not(feature = "ibex-carrier"))]
+        let _ = id;
         #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
         if self.complete_app_http(id, &result) {
             return true;
@@ -692,9 +854,14 @@ impl Session {
             };
             if call.complete_reply(request, result).is_err() {
                 unavailable()
-            } else if let Some(reply) = self.local_calls.advance(script, &cap, call, 0) {
+            } else if let ScriptStep::Reply(reply) =
+                self.local_calls
+                    .advance(&mut self.engine, script, &cap, call, 0)
+            {
                 reply
             } else {
+                // A yield can release dependent work before the page asks for another value.
+                self.pump_loader(now_ms);
                 return true;
             }
         } else {
@@ -811,3 +978,6 @@ fn android_compiled_package_call_sets_monotonic_activation_serial() {
         "compiled native Android package calls must emit strictly increasing positive activation serials (got {activations:?})"
     );
 }
+
+#[cfg(all(test, exact_native, feature = "app-modules", feature = "ibex-carrier"))]
+mod tests;

@@ -74,6 +74,7 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
         r#""https://example.com" sandbox="" navigate=went currententrychange=went navigatesuccess=went navigateerror=went"#,
         r#"src=(first ? "https://example.com/a" : "https://example.com/b") sandbox="""#,
         r#""https://example.com" sandbox="allow-scripts" navigate=stays"#,
+        r#""https://example.com" sandbox="" navigate=late"#,
         r#""data:text/html,A" sandbox="" navigate=went"#,
         r#""data:text/html,A" sandbox="" navigate=stays"#,
     ] {
@@ -100,10 +101,6 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
         (
             r#""https://example.com" sandbox="allow-scripts allow-same-origin""#,
             "with a web page needs sandbox",
-        ),
-        (
-            r#""https://example.com" sandbox="" navigate=late"#,
-            "Move `preventDefault()` before any branch",
         ),
         (
             r#""data:text/html,A" sandbox="" navigateerror=went"#,

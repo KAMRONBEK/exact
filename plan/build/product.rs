@@ -224,6 +224,7 @@ fn readers(plan: &str) -> Selection {
             theme_modes: true,
             confirm_leave: general,
             visit_visible: general,
+            visit_status: general,
             swipe_groups: general,
             action_calls: general,
             bottom_bar: general,

@@ -1,0 +1,8 @@
+[
+  ["Hi @ada", "Hi Ada"],
+  ["@ada", "Ada"],
+  ["Hi @ada.", "Hi Ada."],
+  ["Hi @ada\n", "Hi Ada"],
+  ["Hi @ada there", "Hi Ada there"],
+  ["🐈 @ada, please", "🐈 Ada, please"]
+]

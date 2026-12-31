@@ -1,5 +1,13 @@
 import UIKit
 
+let gameSurface = "world"
+
+@MainActor
+func makeWorld(_ frame: CGRect) -> WorldView {
+  ProcessInfo.processInfo.arguments.contains("-frames")
+    ? Probe(frame: frame) : WorldView(frame: frame)
+}
+
 @MainActor
 final class Probe: WorldView {
   private var paused: UInt64?

@@ -1,0 +1,28 @@
+(import exact_app)
+(import exact_packages)
+
+(def exact-sources () -> str "probePackages, probeRefusal")
+
+(def probe-packages () -> Task
+  (task-do
+    (pair <- (task-join (pkg-device-get-info) (pkg-device-get-network)))
+    (r-info <- (task-ok (car pair)))
+    (r-net <- (task-ok (cdr pair)))
+    (match r-info
+      ((Err e) (task-fail (AppError-code e) (AppError-message e)))
+      ((Ok info)
+       (match r-net
+         ((Err e) (task-fail (AppError-code e) (AppError-message e)))
+         ((Ok net)
+          (task-ok
+            (cat (Device-DeviceInfo-os info) ":"
+                 (number-to-string (f64->int (Device-DeviceInfo-logical-cpus info))) ":"
+                 (Device-NetworkState-connection net) ":"
+                 (number-to-string (f64->int (Device-NetworkState-revision net)))))))))))
+
+(def probe-refusal () -> Task
+  (task-do
+    (res <- (pkg-device-get-network))
+    (match res
+      ((Ok _) (task-ok "unexpected-ok"))
+      ((Err e) (task-ok (cat "refused:" (AppError-code e)))))))

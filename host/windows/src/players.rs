@@ -13,7 +13,8 @@ use std::{
 };
 
 #[derive(Clone, Copy, Default)]
-pub struct Video {
+pub struct Video<'a> {
+    pub cuts: Option<&'a str>,
     /// The video's box in pixels.
     pub room: (u32, u32),
     pub target: Target,
@@ -51,7 +52,7 @@ impl Playback {
         next: Option<&AudioTrack>,
         volume: Option<f64>,
         rate: Option<f64>,
-        video: Option<Video>,
+        video: Option<Video<'_>>,
         minimized: bool,
         admission: Option<&mut Turn<'_>>,
         idle: impl FnOnce() -> bool,
@@ -71,18 +72,28 @@ impl Playback {
         #[cfg(not(feature = "video-feed"))]
         let resized = false;
         let Video {
-            room, target, part, ..
+            room,
+            target,
+            part,
+            cuts,
+            ..
         } = video.unwrap_or_default();
+        #[cfg(feature = "video-feed")]
+        let replaced = state.select_cuts(cuts);
+        #[cfg(not(feature = "video-feed"))]
+        let replaced = false;
         state.room = room;
         let moved = state.place(target);
         let restored = state.minimized && !minimized;
         state.minimized = minimized;
         let changed = state.request_rate(rate) | state.update_playback(next, volume);
         // A plan can drop both bounds from a running timeline.
-        let part = part.or_else(|| state.part.map(|_| display::VideoPart::default()));
+        let part = part
+            .or_else(|| (cuts.is_some() || state.part.is_some()).then(display::VideoPart::default));
         let selected = state.part != part;
         state.part = part;
-        if moved
+        if replaced
+            || moved
             || selected
             || resized
             || restored
@@ -215,6 +226,10 @@ impl Players {
                     Target::for_video(shown.filter(|v| v.node == node), display.grid())
                 };
                 Video {
+                    #[cfg(feature = "video-feed")]
+                    cuts: companion.videos.get(&node).and_then(|v| v.cuts.as_deref()),
+                    #[cfg(not(feature = "video-feed"))]
+                    cuts: None,
                     room,
                     target,
                     part: settings.and_then(|s| s.part),

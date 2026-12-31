@@ -365,3 +365,87 @@ export { save, __exactLocalPump };"#;
         );
     }
 }
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn worker_reads_the_same_stream_until_an_empty_end() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = app.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"packages":["local/probe"]}"#,
+    );
+    write(
+        "modules/probe/module.contract",
+        "module:\n  stream samples: string lossless(2)\n",
+    );
+    write(
+        "app.ts",
+        r#"import { samples } from "local/probe";
+export async function save(url: string) {
+    let text = "";
+    for await (const value of samples()) text += value;
+    return text;
+}"#,
+    );
+    let plan = contract::compile_path(&write("app.contract", CONTRACT)).unwrap();
+    let source = r#"import { fetch } from "exact:http";
+let finish;
+async function save(url) {
+    if (url.endsWith("preview")) return "preview";
+    const stream = __exact_turn_host("@stream local/probe#samples", "{}");
+    let text = "";
+    for (;;) {
+        const values = await new Promise(resolve => { finish = resolve });
+        if (!values.length) return text || "empty";
+        text += values[0];
+        __exact_turn_host("@next", stream);
+    }
+}
+function __exactLocalPump() {
+    const reply = __exact_turn_host("poll", "");
+    if (!reply) return false;
+    finish(JSON.parse(reply.slice(3)));
+    return true;
+}
+export { save, __exactLocalPump };"#;
+    let mut app = boot(
+        &plan,
+        source,
+        &["save", "__exactLocalPump"],
+        &[],
+        Box::new(|_, _| None),
+    );
+    for value in [None, Some("seen")] {
+        app.press("save");
+        app.wake();
+        let (id, activation) = wire::local_call(
+            &app.session.take_local_calls(),
+            "local/probe",
+            "samples",
+            Value::list(vec![]),
+        );
+        assert_eq!(activation, u64::MAX);
+        if let Some(text) = value {
+            let sample = Value::from(text).to_bytes();
+            assert_eq!(
+                app.session.publish_local_sample(id, 1, &sample, 3),
+                Some(exact_engine_api::Verdict::Accepted)
+            );
+            app.wake();
+            let next = app.session.take_local_calls();
+            assert_eq!(&next[4..12], &(-(id as i64)).to_le_bytes());
+            assert_eq!(&next[12..], &2u64.to_le_bytes());
+        }
+        assert!(app.session.complete_local_call(id, Some(vec![]), 4));
+        assert_eq!(
+            app.answered()[1],
+            format!("Saved {}", value.unwrap_or("empty"))
+        );
+    }
+}

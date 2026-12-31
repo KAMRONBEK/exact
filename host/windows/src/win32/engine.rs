@@ -244,7 +244,7 @@ pub(super) fn engine<C: crate::Sources>(
             done.recv().map_err(|_| "presenter stopped")?
         };
         #[cfg(feature = "authored-tests")]
-        let (mut delivered, mut hold, mut dragging) = (Some(0), None, false);
+        let (mut delivered, mut hold, mut dragging) = (Ok(0), None, false);
         #[cfg(feature = "authored-tests")]
         let (mut client, mut changes) = ([size.0, size.1, dpi], Vec::new());
         let mut input = targets.capture(Input::Tick);
@@ -278,9 +278,7 @@ pub(super) fn engine<C: crate::Sources>(
                 match request {
                     observations::Request::Hold(n) => hold = Some(n),
                     request => {
-                        delivered = delivered
-                            .filter(|_| request.accepted(&mut display))
-                            .map(|n| n + 1);
+                        delivered = delivered.and_then(|n| request.deliver(&display, n));
                     }
                 }
             }
@@ -368,7 +366,11 @@ pub(super) fn engine<C: crate::Sources>(
             }
             #[cfg(feature = "authored-tests")]
             {
-                delivered = crate::authored::observe(&display, &input, delivered, &mut dragging);
+                delivered = delivered.and_then(|n| {
+                    crate::authored::observe(&display, &input, n, &mut dragging).map_err(|why| {
+                        crate::authored::refusal(&display, None, observations::native(handle), why)
+                    })
+                });
             }
             #[cfg(feature = "surfaces")]
             if let Some(event) = input.composition.take() {
@@ -526,7 +528,7 @@ pub(super) fn engine<C: crate::Sources>(
             }
             // The window has its messages about fields and documents by now.
             #[cfg(feature = "authored-tests")]
-            if observations::publish(&display, handle, delivered, !elsewhere, hold, &changes)? {
+            if observations::publish(&display, handle, &delivered, !elsewhere, hold, &changes)? {
                 observations::keep_still(hold.take())?;
             }
             let clock = start.elapsed();

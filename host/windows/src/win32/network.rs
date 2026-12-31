@@ -26,7 +26,9 @@ impl Drop for Cancel {
     }
 }
 
-async fn request<T>(operation: impl Interface + IntoFuture<Output = Result<T>>) -> Result<T> {
+pub(super) async fn request<T>(
+    operation: impl Interface + IntoFuture<Output = Result<T>>,
+) -> Result<T> {
     let mut cancel = Cancel(Some(operation.cast()?));
     let result = operation.await;
     cancel.0 = None;

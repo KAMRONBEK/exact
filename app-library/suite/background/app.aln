@@ -1,0 +1,48 @@
+(import exact_app)
+(import exact_pv)
+
+(def exact-sources () -> str "scheduleWork, readWork, cancelWork, bgTick")
+
+(def- meta-first-str ((v PvVal)) -> str
+  (match v
+    ((PvList items)
+     (if (null items) "" (match (car items) ((PvText s) s) (_ ""))))
+    (_ "")))
+
+(def- meta-bool-true? ((v PvVal)) -> bool
+  (match v
+    ((PvBool b) b)
+    (_ nil)))
+
+(def schedule-work () -> Task
+  (task-do
+    (av <- (bg-availability))
+    (if (not (SvcReply-ok av))
+      (task-fail (SvcReply-code av) (SvcReply-message av))
+      (task-do
+        (let lt (meta-first-str (SvcReply-meta av)))
+        (reg <- (bg-register "sync" "refresh" "bgTick" 5000 t nil))
+        (if (SvcReply-ok reg)
+          (task-ok (cat "scheduled:" lt))
+          (task-fail (SvcReply-code reg) (SvcReply-message reg)))))))
+
+(def read-work () -> Task
+  (task-do
+    (r <- (file-private-read "bg-status.txt"))
+    (if (and (SvcReply-ok r) (meta-bool-true? (SvcReply-meta r)) (SvcReply-has-data r))
+      (task-ok (SvcReply-data r))
+      (task-ok "pending"))))
+
+(def cancel-work () -> Task
+  (task-do
+    (r <- (bg-unregister "sync"))
+    (if (SvcReply-ok r)
+      (task-ok "cancelled")
+      (task-fail (SvcReply-code r) (SvcReply-message r)))))
+
+(def bg-tick () -> Task
+  (task-do
+    (r <- (file-private-write "bg-status.txt" "bg-done"))
+    (if (SvcReply-ok r)
+      (task-ok "done")
+      (task-fail (SvcReply-code r) (SvcReply-message r)))))

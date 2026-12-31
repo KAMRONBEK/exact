@@ -1,0 +1,98 @@
+// One document as a virtualized list. Each row is a block that `app.rs` cut from the Markdown.
+use Block, Span, Doc from "./document.contract"
+
+fn toneColor(tone: string) -> string:
+  tone == "keyword" ? "light-dark(#9b2393, #ff7ab2)" : tone == "string" ? "light-dark(#c41a16, #ff8170)" : tone == "number" ? "light-dark(#1c00cf, #d9c97c)" : tone == "comment" ? "light-dark(#5d6c79, #8a99a6)" : "-exact-label"
+
+fn calloutColor(kind: string) -> string:
+  kind == "note" ? "light-dark(#0969da, #4493f8)" : kind == "tip" ? "light-dark(#1a7f37, #3fb950)" : kind == "important" ? "light-dark(#8250df, #ab7df8)" : kind == "warning" ? "light-dark(#9a6700, #d29922)" : kind == "caution" ? "light-dark(#d1242f, #f85149)" : "-exact-separator"
+
+fn headingScale(level: number) -> number:
+  level == 1 ? 1.9 : level == 2 ? 1.5 : level == 3 ? 1.25 : level == 4 ? 1.1 : 1
+
+component Page(doc: Doc, family: string, size: number, room: number, follow: action(string), remember: action(), settle: action(number, number)):
+  view:
+    column flex=1 min-height=0 width="100%":
+      list id="page" testId="page" virtualized=true user-select="text" listStyle="none" flex=1 min-height=0 estimated-item-height=48 scrollend=remember resize=settle:
+        for b, i in doc.blocks key=b.id:
+          column id=b.id padding-left=36 padding-right=36 align-items="center":
+            column width="100%" max-width=(size * 46):
+              box height=(i == 0 ? 28 : size * b.gap)
+              with style(font-family=(family == "serif" ? "ui-serif, serif" : family == "georgia" ? "Georgia, serif" : family == "charter" ? "Charter, serif" : family == "avenir" ? "Avenir Next, sans-serif" : family == "rounded" ? "ui-rounded, sans-serif" : family == "mono" ? "ui-monospace, monospace" : "system-ui")):
+                BlockRow(b=b, size=size, room=room, follow=follow)
+              if i == doc.blocks.length - 1:
+                if doc.partial:
+                  text "The rest of this document is too long to show." color="-exact-secondary-label" padding-top=24
+                box height=72
+
+component BlockRow(b: Block, size: number, room: number, follow: action(string)):
+  view:
+    row width="100%" align-items="stretch":
+      for level in range(min(b.quote, 8)) key=level:
+        box width=3 flex-shrink=0 margin-right=14 background-color=calloutColor(level == b.quote - 1 ? b.callout : "")
+      column flex=1 min-width=0:
+        box height=(size * b.inner)
+        row width="100%":
+          if b.indent > 0:
+            row width=(b.indent * size * 1.7) flex-shrink=0 justify-content="flex-end" padding-right=(size * 0.5):
+              if b.task != "":
+                box height=(size * 1.6) justify-content="center" display="flex" flex-direction="column":
+                  image (b.task == "done" ? "symbol:sf/checkmark.square.fill" : "symbol:sf/square") alt=(b.task == "done" ? "Done" : "To do") width=(size * 0.95) height=(size * 0.95) color=(b.task == "done" ? "AccentColor" : "-exact-secondary-label")
+              else:
+                text b.marker user-select="none" font-size=size line-height=1.6 color="-exact-secondary-label" white-space="nowrap"
+          column flex=1 min-width=0:
+            if b.kind == "row":
+              TableRow(b=b, size=size, follow=follow)
+            elif b.kind == "rule":
+              box height=1 width="100%" background-color="-exact-separator"
+            elif b.kind == "image":
+              Picture(b=b, size=size, follow=follow)
+            elif b.kind == "code":
+              CodeBlock(spans=b.spans, language=b.language, size=size, wide=(b.longest * size * 0.53 + 28 > room - b.indent * size * 1.7 - b.quote * 17))
+            elif b.kind == "heading":
+              Words(spans=b.spans, size=(size * headingScale(b.level)), leading=1.25, level=b.level, heavy=true, align="left", follow=follow)
+            else:
+              Words(spans=b.spans, size=size, leading=1.6, level=0, heavy=false, align="left", follow=follow)
+
+component Words(spans: Span[], size: number, leading: number, level: number, heavy: bool, align: string, follow: action(string)):
+  view:
+    text font-size=size line-height=leading font-weight=(heavy ? 700 : 400) text-align=align white-space="pre-line" overflow-wrap="break-word" role=(level > 0 ? "heading" : ""):
+      for s, i in spans key=i:
+        if s.href != "":
+          text s.text role="link" color="LinkText" text-decoration="underline" font-weight=(s.bold || heavy ? 700 : 400) font-style=(s.italic ? "italic" : "normal") press=follow(s.href) testId=`link ${s.href}`
+        elif s.code:
+          text s.text font-family="ui-monospace, monospace" font-size=(size * 0.88) background-color="-exact-fill" padding-left=3 padding-right=3
+        else:
+          text s.text font-weight=(s.bold || heavy ? 700 : 400) font-style=(s.italic ? "italic" : "normal") text-decoration=(s.strike ? "line-through" : "none")
+
+// Only code that is wider than the page gets a scroller, which costs far more than a box.
+component CodeBlock(spans: Span[], language: string, size: number, wide: bool):
+  view:
+    if wide:
+      scroll width="100%" overflow-x="auto" overflow-y="hidden" border-radius=8 background-color="light-dark(#f5f6f8, #2a2d33)" aria-label=(language == "" ? "Code" : `Code, ${language}`):
+        Code(spans=spans, size=size)
+    else:
+      box width="100%" border-radius=8 background-color="light-dark(#f5f6f8, #2a2d33)":
+        Code(spans=spans, size=size)
+
+component Code(spans: Span[], size: number):
+  view:
+    text font-family="ui-monospace, monospace" font-size=(size * 0.85) line-height=1.6 white-space="pre" padding=14:
+      for s, i in spans key=i:
+        text s.text font-family="ui-monospace, monospace" font-size=(size * 0.85) color=toneColor(s.tone)
+
+component TableRow(b: Block, size: number, follow: action(string)):
+  view:
+    row width="100%" border-bottom="1px solid -exact-separator" background-color=(b.level == 1 ? "-exact-fill" : "transparent"):
+      for c, i in b.cells key=i:
+        column flex-grow=c.weight flex-shrink=1 flex-basis=(16 + (c.word + 0.6) * size * 0.64) min-width=0 padding="7px 8px":
+          Words(spans=c.spans, size=(size * 0.94), leading=1.45, level=0, heavy=(b.level == 1), align=c.align, follow=follow)
+
+component Picture(b: Block, size: number, follow: action(string)):
+  view:
+    if b.source == "":
+      text (b.alt == "" ? "Picture" : b.alt) role="link" font-size=(size * 0.9) color="LinkText" press=follow(b.href)
+    elif b.ratio > 0:
+      image b.source alt=b.alt width=b.width max-width="100%" aspect-ratio=b.ratio border-radius=4
+    else:
+      image b.source alt=b.alt max-width="100%" border-radius=4

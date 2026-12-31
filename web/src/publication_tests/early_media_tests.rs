@@ -134,9 +134,11 @@ component Still(start: string, loaded: action()):
     load(&format!(r#"image {choice} alt="" load=hear"#), true);
     load(&row(r#"["https://example.com/a.svg"]"#), false);
     load(&row(&format!("[{choice}]")), true);
+    load(&beside(still, still), false);
+    // The body that both calls share begins again in the arm, with another source.
     load(
         &format!("if heard > 0:\n        {still}\n      {still}"),
-        false,
+        true,
     );
     let later = format!("if heard > 0:\n        {moves}");
     load(&beside(image, &later), false);

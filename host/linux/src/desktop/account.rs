@@ -107,7 +107,13 @@ struct Answers {
     script: Option<(exact_plan::Plan, Vec<u8>)>,
     /// Compiled app code (`app.rs` / `app.c`), re-opened fresh on each login generation.
     #[cfg(feature = "app-code")]
-    app_code: Option<(exact_plan::Plan, std::path::PathBuf, [u8; 32], bool)>,
+    app_code: Option<(
+        exact_plan::Plan,
+        std::path::PathBuf,
+        [u8; 32],
+        bool,
+        crate::app_code::AppIdentity,
+    )>,
     /// The packages that the program links. They also run app.ts and compiled app code.
     #[cfg(feature = "providers")]
     services: Option<crate::providers::Services>,
@@ -119,6 +125,7 @@ struct AccountAppCode {
     path: std::path::PathBuf,
     digest: [u8; 32],
     http: bool,
+    identity: crate::app_code::AppIdentity,
     #[cfg(feature = "app-code-direct")]
     module: Option<Vec<u8>>,
     active: Option<(u64, script::CollectionCalls<DoorCapability>)>,
@@ -148,6 +155,7 @@ impl AccountAppCode {
                 Some(self.digest),
                 &self.plan,
                 self.http,
+                self.identity.clone(),
             )?;
             #[cfg(feature = "app-code-direct")]
             let carrier: Box<dyn crate::Calls + Send> = if let Some(module) = &self.module {
@@ -194,9 +202,14 @@ impl Answers {
         #[cfg_attr(not(any(feature = "script", feature = "app-code")), allow(unused_mut))]
         if let Some(mut services) = self.services {
             #[cfg(feature = "app-code")]
-            if let Some((plan, path, digest, http)) = self.app_code {
-                let app_code =
-                    crate::app_code::AppCode::open_file(&path, Some(digest), &plan, http)?;
+            if let Some((plan, path, digest, http, identity)) = self.app_code {
+                let app_code = crate::app_code::AppCode::open_file(
+                    &path,
+                    Some(digest),
+                    &plan,
+                    http,
+                    identity,
+                )?;
                 #[cfg(feature = "script")]
                 if let Some((_, module)) = self.script {
                     #[cfg(feature = "app-code-direct")]
@@ -216,7 +229,7 @@ impl Answers {
             return Ok(Calls::Linked(Box::new(calls)));
         }
         #[cfg(feature = "app-code")]
-        if let Some((plan, path, digest, http)) = self.app_code {
+        if let Some((plan, path, digest, http, identity)) = self.app_code {
             #[cfg(feature = "app-code-direct")]
             let module = self.script.map(|(_, module)| module);
             return Ok(Calls::AppCode(Box::new(AccountAppCode {
@@ -224,6 +237,7 @@ impl Answers {
                 path,
                 digest,
                 http,
+                identity,
                 #[cfg(feature = "app-code-direct")]
                 module,
                 active: None,

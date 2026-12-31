@@ -248,7 +248,7 @@ impl<D: Device> Game<D> {
             self.contact = None;
         }
         match contact {
-            None => return,
+            None => {}
             Some(Contact::Button) if phase == Up => {
                 if let Some(paused) = self.hud.up(at) {
                     self.pause(paused, now);
@@ -427,11 +427,17 @@ fn picture_on_callers_queue() {
     game.poll();
     let bytes = pixels.slice(..).get_mapped_range().unwrap();
     let world = &bytes[320 * 56 * 4..];
-    assert!(world.chunks_exact(4).any(|pixel| pixel[..3] != world[..3]));
+    assert!(world
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|pixel| pixel[..3] != world[..3]));
     if let Some(panel) = game.hud.pixels() {
         let stride = panel.width as usize * 4;
         for (row, expected) in bytes
-            .chunks_exact(320 * 4)
+            .as_chunks::<{ 320 * 4 }>()
+            .0
+            .iter()
             .zip(panel.pixels.chunks_exact(stride))
         {
             assert_eq!(&row[..stride], expected);

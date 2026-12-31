@@ -9,6 +9,24 @@ impl PaintOp {
         }
     }
 
+    #[cfg(any(not(exact_core_product), exact_text_line_ink, exact_core_dynamic))]
+    scalar!(text_stroke_width, TextStrokeWidth, Points, f32::from_bits);
+    #[cfg(any(not(exact_core_product), exact_text_line_ink, exact_core_dynamic))]
+    pub fn text_stroke_color(pair: Option<[u32; 2]>) -> Self {
+        match pair {
+            Some(pair) => Self::new(
+                PaintField::TextStrokeColor,
+                PaintValue::Pair(pair),
+                |p, pair, _, _| p.text_stroke_color = Some(pair),
+            ),
+            None => Self::new(
+                PaintField::TextStrokeColor,
+                PaintValue::Current,
+                |p, _, _, _| p.text_stroke_color = None,
+            ),
+        }
+    }
+
     scalar!(opacity, Opacity, Opacity, optional_float);
     scalar!(translate_z, TranslateZ, Points, optional_float);
     scalar!(foreground_blur, ForegroundBlur, Points, optional_float);

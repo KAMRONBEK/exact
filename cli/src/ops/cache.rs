@@ -10,7 +10,23 @@ pub fn run(request: &Request) -> Outcome {
         return refuse(ids::CLI_UNEXPECTED_ARGUMENT, usage.into());
     }
     match Cache::report(mode) {
-        Ok((result, text)) => Outcome::new(result, text),
+        Ok((mut result, mut text)) => {
+            if mode == "prune" {
+                if let Ok(Some((app_id, removed))) =
+                    crate::ops::release::service_probes::clean_dev_background_schedules(
+                        &request.cwd,
+                    )
+                {
+                    result["background_schedules_removed"] = serde_json::json!(removed);
+                    if removed > 0 {
+                        text.push_str(&format!(
+                            "\nremoved {removed} development background schedule(s) for {app_id}"
+                        ));
+                    }
+                }
+            }
+            Outcome::new(result, text)
+        }
         Err(e) => refuse(ids::CLI_INTERNAL, format!("Cache {mode} failed. {e}")),
     }
 }

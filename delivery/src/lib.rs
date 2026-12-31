@@ -448,8 +448,7 @@ pub fn verify_head(
 }
 
 fn feature_host(envelope: &BinaryEnvelope) -> Option<&'static FeatureHost> {
-    let mut hosts = FEATURE_HOSTS.iter();
-    hosts.find(|host| envelope.linked_capabilities.contains(host.name))
+    FeatureHost::installed(&envelope.linked_capabilities)
 }
 
 /// Checks a manifest with its assets, which the receipt of an installed release leaves out.
@@ -471,7 +470,6 @@ fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Resul
 }
 
 fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
-    let host = feature_host(envelope);
     if manifest.target != envelope.target {
         return Err(Error::Envelope(format!(
             "manifest target {:?}",
@@ -493,34 +491,12 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
     if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
         return Err(Error::Envelope(format!("grant {grant}")));
     }
-    // Unlike a feature, a widget or a table that the update no longer has is a difference too.
-    let (listed, installed) = (&manifest.linked_capabilities, &envelope.linked_capabilities);
-    let changed = listed.symmetric_difference(installed);
-    let named = |(what, prefix)| {
-        changed
-            .clone()
-            .find_map(|name| Some((what, name.strip_prefix(prefix)?)))
-    };
-    if let Some((what, _)) = FIXED_TABLES.into_iter().find_map(named) {
-        return Err(Error::Envelope(format!(
-            "{what}, which only a new binary can change"
-        )));
-    }
-    let kinds = [("widget", IOS_WIDGET), ("live activity", IOS_ACTIVITY)];
-    if let Some((what, name)) = kinds.into_iter().find_map(named) {
-        let kind = name.split('#').next().unwrap_or(name);
-        return Err(Error::Envelope(format!(
-            "{what} {kind}, which only a new binary can change"
-        )));
-    }
-    let unlisted = host.filter(|host| !manifest.linked_capabilities.contains(host.name));
-    if let Some(cap) = manifest
-        .linked_capabilities
-        .difference(&envelope.linked_capabilities)
-        .map(String::as_str)
-        .find(|cap| !host.is_some_and(|host| cap.starts_with(host.plan)))
-        .or(unlisted.map(|host| host.name))
-    {
+    let mut missing =
+        missing_capabilities(&manifest.linked_capabilities, &envelope.linked_capabilities)
+            .map_err(|what| {
+                Error::Envelope(format!("{what}, which only a new binary can change"))
+            })?;
+    if let Some(cap) = missing.next() {
         return Err(Error::Envelope(format!("capability {cap}")));
     }
     if !manifest.schema.reads(manifest.schema.writes)
@@ -542,6 +518,35 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
         (None, _) => {}
     }
     Ok(())
+}
+
+/// List the update's requirements missing from the binary. If a fixed table or
+/// extension was added, changed or removed, return its name as the error.
+pub fn missing_capabilities<'a>(
+    listed: &'a BTreeSet<String>,
+    installed: &'a BTreeSet<String>,
+) -> std::result::Result<impl Iterator<Item = &'a str>, String> {
+    let changed = listed.symmetric_difference(installed);
+    let named = |(what, prefix)| {
+        changed
+            .clone()
+            .find_map(|name| Some((what, name.strip_prefix(prefix)?)))
+    };
+    if let Some((what, _)) = FIXED_TABLES.into_iter().find_map(named) {
+        return Err(what.to_owned());
+    }
+    let kinds = [("widget", IOS_WIDGET), ("live activity", IOS_ACTIVITY)];
+    if let Some((what, name)) = kinds.into_iter().find_map(named) {
+        let kind = name.split('#').next().unwrap_or(name);
+        return Err(format!("{what} {kind}"));
+    }
+    let host = FeatureHost::installed(installed);
+    let unlisted = host.filter(|host| !listed.contains(host.name));
+    Ok(listed
+        .difference(installed)
+        .map(String::as_str)
+        .filter(move |cap| !host.is_some_and(|host| cap.starts_with(host.plan)))
+        .chain(unlisted.map(|host| host.name)))
 }
 
 pub(crate) fn blob_index<'a>(
@@ -642,6 +647,12 @@ pub struct FeatureHost {
 }
 
 impl FeatureHost {
+    fn installed(capabilities: &BTreeSet<String>) -> Option<&'static Self> {
+        FEATURE_HOSTS
+            .iter()
+            .find(|host| capabilities.contains(host.name))
+    }
+
     /// The capabilities that bind a build's list to the files it made from its plan: the digest
     /// of the plan, and the name and digest of each other file. They are never a need.
     pub fn plan_files(&self, assets: &BTreeMap<String, Blob>) -> BTreeSet<String> {

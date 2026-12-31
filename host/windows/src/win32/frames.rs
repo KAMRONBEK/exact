@@ -4,7 +4,7 @@
 //! it can deliver other messages, so nothing here stays borrowed across one.
 use super::{forms::cut, keys, modifiers, Display, Message, Port, Sender, Targets};
 use crate::{
-    frames::{Content, Heard, Measured, Shown, Start, Web},
+    frames::{holds, Content, Heard, Measured, Shown, Start, Web},
     Input,
 };
 use display::{
@@ -32,6 +32,7 @@ use windows::{
 };
 
 mod told;
+mod waits;
 
 /// The engine has placed the frames anew.
 const PLACED: u32 = WM_APP + 51;
@@ -205,6 +206,9 @@ struct Open {
     lost: Cell<bool>,
     /// The web view has the script that hears a form.
     forms: Cell<bool>,
+    /// The requests of this web view can wait for the app, and those that do.
+    waits: Cell<bool>,
+    holds: RefCell<holds::Holds>,
     /// The document whose process ended, or whose first page the app stopped. It stays so until
     /// the app loads it again.
     stopped: Cell<Option<u64>>,
@@ -331,6 +335,13 @@ impl Engine {
             let Some(open) = open.iter().find(shows) else {
                 continue;
             };
+            if let Ask::Answer(step, goes) = ask {
+                open.check(open.answers(step, goes));
+                continue;
+            }
+            if !matches!(ask, Ask::Post(_)) {
+                open.drops();
+            }
             open.commands.set(open.commands.get() + 1);
             match (&ask, open.talk.get()) {
                 (Ask::Reload { whole }, _) => open.check(open.reload(*whole)),
@@ -493,6 +504,8 @@ impl Open {
             web: Cell::default(),
             lost: Cell::default(),
             forms: Cell::default(),
+            waits: Cell::default(),
+            holds: RefCell::default(),
             stopped: Cell::default(),
             sent: Cell::default(),
             navigation: Cell::default(),
@@ -618,7 +631,10 @@ impl Open {
         }
         // A page of the web and a document of the app share no history and no limits.
         let web = matches!(shown.content, Content::Web(_));
-        let other = web != self.web.get() || !web && shown.listens != self.forms.get();
+        let other = web != self.web.get()
+            || !web && shown.listens != self.forms.get()
+            || web && shown.waits != self.waits.get();
+        self.drops();
         if self.lost.take() || !nothing && other {
             if let Some((controller, _)) = self.view.take() {
                 self.sent.set(None);
@@ -900,11 +916,15 @@ impl Open {
         };
         self.view.replace(Some((controller, view.clone())));
         self.fit()?;
-        if web {
+        self.waits.set(web && self.shown.borrow().waits);
+        if web && !self.waits.get() {
             return self.load();
         }
-        // No document loads before the script is in place.
+        // No document loads before the script is in place, and no page before its requests can wait.
         self.sent.set(Some(0));
+        if web {
+            return self.hold_requests(&view, &holds::START);
+        }
         let open = Rc::downgrade(self);
         let ready = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
             move |result, _| {
@@ -1002,7 +1022,15 @@ impl Open {
                     Some(open) if open.asks() => {
                         // An error below leaves the page where it is.
                         args.SetCancel(true)?;
-                        if let Some(kind) = open.turns(&args, &uri)? {
+                        let kind = open.turns(&args, &uri)?;
+                        if open.waits.get() && uri != "about:blank" {
+                            if open.pauses(&args, kind, &uri, number)? {
+                                args.SetCancel(false)?;
+                            }
+                            if kind.is_some() {
+                                return Ok(());
+                            }
+                        } else if let Some(kind) = kind {
                             open.decides(kind, &uri);
                             return Ok(());
                         }
@@ -1064,6 +1092,7 @@ impl Open {
             args.IsUserInitiated(&mut pressed)?;
             if let Some(open) = open.upgrade().filter(|_| pressed.as_bool()) {
                 match web && open.asks() {
+                    true if open.waits.get() => open.refuses("push", uri),
                     true => open.decides("push", &uri),
                     false => open.attempted(uri, forms, true),
                 }

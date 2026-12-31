@@ -19,6 +19,22 @@ const PAGE: &str = r##"<body style="margin:0"><style>a,form,button{display:block
 /// A frame that a message moves.
 const FRAME: &str = "<script>onmessage = ({ data }) => data === 'back' ? history.back() : data ? location = data : location.reload()</script>";
 
+/// The same for a page whose app can let it go on. The hidden frame posts to the address of a form.
+const WAYS: &str = r##"<body style="margin:0"><style>a,form,button,input,label{display:block;width:200px;height:25px;margin:0}</style>
+<form action="/post" method="post"><button name="reply" value="yes &amp; no">Post</button></form>
+<a href="/link">Link</a>
+<form action="/turn" method="post"><button name="reply" value="yes">Turn</button></form>
+<button onclick="setTimeout(() => location = '/script', 1500)">Script</button>
+<a href="/window" target="_blank">Window</a>
+<button onclick="inner.submit()">Frame</button>
+<button onclick="new FormData(document.forms[0]); inside.location = '/post?frame'">Query</button>
+<button onclick="new FormData(document.forms[0]); setTimeout(() => inner.submit(), 1500)">Data</button>
+<a href="#place">Place</a>
+<form action="/first" method="post"><button style="display:none">First</button><input type="image" alt="Image" formaction="/image"></form>
+<form action="/label" method="post"><label for="by">Label</label><button id="by" name="reply" value="label" style="display:none"></button></form>
+<form id="inner" action="/post" method="post" target="inside"><input type="hidden" name="reply" value="inside"></form>
+<iframe hidden name="inside" src="/moved"></iframe><p id="place">"##;
+
 /// Serve `PAGE` at every path but `/turn`, which leads to `/end` through `/twice`, and note the
 /// method and path of each request.
 fn server() -> (String, Arc<Mutex<Vec<String>>>) {
@@ -41,10 +57,22 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                     head.push(byte[0]);
                 }
                 let head = String::from_utf8_lossy(&head);
-                let line = head.lines().next().unwrap().replace(" HTTP/1.1", "");
+                let mut line = head.lines().next().unwrap().replace(" HTTP/1.1", "");
+                let header = |name: &str| {
+                    let found = head.lines().find_map(|line| line.strip_prefix(name));
+                    found.unwrap_or_default().trim().to_owned()
+                };
+                let mut sent = vec![0; header("Content-Length:").parse().unwrap_or(0)];
+                stream.read_exact(&mut sent).unwrap();
                 let nest;
                 let (status, body) = match line.as_str() {
                     "GET /turn" => ("302 Found\r\nLocation: /twice", ""),
+                    // A server can send a form on with what it posts.
+                    "POST /turn" => ("307 Temporary Redirect\r\nLocation: /end", ""),
+                    "GET /ways" => (
+                        "200 OK\r\nSet-Cookie: strict=1; SameSite=Strict\r\nSet-Cookie: any=1",
+                        WAYS,
+                    ),
                     "GET /twice" => ("302 Found\r\nLocation: /end", ""),
                     "GET /inner" => ("200 OK", r#"<script>location = "/moved"</script>"#),
                     "GET /frame" | "GET /other" => ("200 OK", FRAME),
@@ -63,6 +91,19 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                     ),
                     _ => ("200 OK", &*page),
                 };
+                if !sent.is_empty() {
+                    line += &format!(" {}", String::from_utf8_lossy(&sent));
+                }
+                let cookie = header("Cookie:");
+                if !cookie.is_empty() {
+                    line += &format!(" {cookie}");
+                    // The page that asks for it is known.
+                    line += if header("Referer:").is_empty() {
+                        ""
+                    } else {
+                        " linked"
+                    };
+                }
                 seen.lock().unwrap().push(line);
                 let length = body.len();
                 let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
@@ -73,10 +114,15 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
 }
 
 fn asks() -> Page {
+    page("allow-scripts allow-forms allow-popups", false)
+}
+
+fn page(sandbox: &str, waits: bool) -> Page {
     Page::Web {
-        sandbox: "allow-scripts allow-forms allow-popups".into(),
+        sandbox: sandbox.into(),
         listens: true,
         asks: true,
+        waits,
     }
 }
 
@@ -260,6 +306,256 @@ fn seeded_an_app_decides_about_each_step_of_a_web_page() {
         arrives!("/end", "", &["GET /end"]);
         tab.window.destroy();
         assert_eq!(opened.get(), 0, "the browser opened something");
+    });
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn seeded_a_page_goes_on_with_its_own_request_when_the_app_lets_it() {
+    goes_on("allow-scripts allow-forms allow-popups");
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn seeded_a_page_with_cookies_goes_on_with_its_own_request() {
+    goes_on("allow-scripts allow-forms allow-popups allow-same-origin");
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn seeded_a_page_without_scripts_goes_on_with_its_own_form() {
+    goes_on("allow-forms allow-popups");
+}
+
+/// The app answers the steps of a page, which take the request of the page along.
+fn goes_on(sandbox: &str) {
+    let (home, asked) = server();
+    let away = home.replace("127.0.0.1", "localhost");
+    glib::MainContext::default().block_on(async {
+        let scripts = sandbox.contains("scripts");
+        let one = |line: &str| vec![line.to_owned()];
+        // A page without an origin of its own is another site to every server, and WebKit posts
+        // no cookie to another site.
+        let own = sandbox.contains("same-origin");
+        let cookies = if own { "strict=1; any=1" } else { "any=1" };
+        let linked = |line: &str| match own || line.starts_with("GET") {
+            true => vec![format!("{line} {cookies} linked")],
+            false => one(line),
+        };
+        // The app goes there from the page.
+        let loaded = |line: &str| vec![format!("{line} {cookies}")];
+        let folder = tempfile::tempdir().unwrap();
+        let mut tab = Tab::open(
+            Rc::new(App::new(Some(folder.path().into()))),
+            &format!("{home}/ways"),
+            page(sandbox, true),
+        );
+        let mut trail = Vec::new();
+        // Wait for the last event, and give the events and requests since the last call.
+        let mut hears = async |tab: &Tab, last: &str| {
+            until(last, || {
+                told(tab, &mut trail);
+                trail.last().is_some_and(|line| line.starts_with(last))
+            })
+            .await;
+            glib::timeout_future(Duration::from_millis(300)).await;
+            told(tab, &mut trail);
+            let trail = std::mem::take(&mut trail).into_iter();
+            let steps =
+                trail.filter(|line| line.starts_with("navigate ") || line.contains("error"));
+            let steps: Vec<_> = steps
+                .map(|line| {
+                    line.replace(&home, "")
+                        .replace('\n', " ")
+                        .replace(" < ", "  ")
+                })
+                .collect();
+            let mut seen = std::mem::take(&mut *asked.lock().unwrap());
+            seen.retain(|line| !line.contains("/moved") && !line.contains("/inner"));
+            (steps, seen)
+        };
+        let press = async |tab: &Tab, row: f32| {
+            let place = Some((&tab.view(), 20., row * 25. + 12.));
+            input(&tab.window, place, &["click", "1"]).await;
+        };
+        let answer = |tab: &Tab, goes: bool| {
+            let waits = std::mem::take(&mut *tab.answers.borrow_mut());
+            let [waits] = <[_; 1]>::try_from(waits).unwrap();
+            let _ = waits.send(goes);
+        };
+        let none = || Vec::<String>::new();
+        const LOADED: &str = "navigatesuccess";
+        const ASKS: &str = "navigate ";
+        assert_eq!(hears(&tab, LOADED).await, (none(), one("GET /ways")));
+
+        // Nothing leaves while a step waits, and a refusal leaves the page as it is.
+        tab.run("document.body.dataset.kept = 1").await;
+        for (row, step) in [
+            (0., "form /post"),
+            (1., "push /link"),
+            (2., "form /turn"),
+            (3., "automatic /script"),
+            (4., "push /window"),
+        ] {
+            if row == 3. && !scripts {
+                continue;
+            }
+            press(&tab, row).await;
+            let step = format!("navigate /ways  {step}");
+            assert_eq!(hears(&tab, ASKS).await, (vec![step], none()));
+            answer(&tab, false);
+            glib::timeout_future(Duration::from_millis(200)).await;
+        }
+        // A command of the app takes the place of the step.
+        press(&tab, 0.).await;
+        assert_eq!(
+            hears(&tab, ASKS).await,
+            (one("navigate /ways  form /post"), none())
+        );
+        assert_eq!(
+            tab.run("Number(document.body.dataset.kept)").await,
+            Some(1.)
+        );
+        tab.mount.ask(Ask::Reload { whole: false });
+        assert_eq!(
+            hears(&tab, LOADED).await,
+            (none(), one("GET /ways strict=1; any=1"))
+        );
+        answer(&tab, true);
+
+        // A frame of the page goes to the address of a form that the page has only read, or posts
+        // there, and asks for nothing.
+        for (row, request) in [
+            (5., "POST /post reply=inside"),
+            (6., "GET /post?frame"),
+            (7., "POST /post reply=inside"),
+        ] {
+            if !scripts {
+                break;
+            }
+            press(&tab, row).await;
+            let sent = || {
+                told(&tab, &mut Vec::new());
+                let seen = asked.lock().unwrap();
+                !tab.answers.borrow().is_empty()
+                    || seen.iter().any(|line| line.starts_with(request))
+            };
+            until(request, sent).await;
+            glib::timeout_future(Duration::from_millis(300)).await;
+            told(&tab, &mut Vec::new());
+            assert!(tab.answers.borrow().is_empty(), "{request}");
+            let mut seen = asked.lock().unwrap().split_off(0);
+            seen.retain(|line| line.contains("/post"));
+            assert_eq!(seen, [format!("{request} strict=1; any=1 linked")]);
+        }
+        // A place in the page takes no request.
+        press(&tab, 8.).await;
+        until("the place", || tab.address().ends_with("/ways#place")).await;
+        glib::timeout_future(Duration::from_millis(300)).await;
+        told(&tab, &mut Vec::new());
+        assert!(tab.answers.borrow().is_empty() && asked.lock().unwrap().is_empty());
+        tab.mount.ask(Ask::Navigate(format!("{home}/ways")));
+        assert_eq!(hears(&tab, LOADED).await, (none(), loaded("GET /ways")));
+
+        // An image sends a form to an address of its own, and a label presses the button of one.
+        for (row, to, fields) in [(9., "/image", "x=20&y="), (10., "/label", "reply=label")] {
+            press(&tab, row).await;
+            let asks = format!("navigate /ways  form {to}");
+            assert_eq!(hears(&tab, ASKS).await, (vec![asks], none()));
+            answer(&tab, true);
+            let (_, sent) = hears(&tab, LOADED).await;
+            let posts = format!("POST {to} {fields}");
+            assert!(sent.len() == 1 && sent[0].starts_with(&posts), "{sent:?}");
+            tab.mount.ask(Ask::Navigate(format!("{home}/ways")));
+            assert_eq!(hears(&tab, LOADED).await, (none(), loaded("GET /ways")));
+        }
+
+        // The form that the app allows arrives once, with what it posts.
+        press(&tab, 0.).await;
+        assert_eq!(
+            hears(&tab, ASKS).await,
+            (one("navigate /ways  form /post"), none())
+        );
+        answer(&tab, true);
+        let posted = linked("POST /post reply=yes+%26+no");
+        assert_eq!(hears(&tab, LOADED).await, (none(), posted));
+        assert_eq!(tab.address(), format!("{home}/post"));
+
+        // The page there asks again, and goes back without asking.
+        press(&tab, 0.).await;
+        assert_eq!(
+            hears(&tab, ASKS).await,
+            (one("navigate /post  push /link"), none())
+        );
+        answer(&tab, true);
+        // WebKit does not tell which link of a page without scripts is the page's own.
+        let sent = match scripts {
+            true => linked("GET /link"),
+            false => loaded("GET /link"),
+        };
+        assert_eq!(hears(&tab, LOADED).await, (none(), sent));
+        tab.mount.ask(Ask::Navigate(format!("{home}/ways")));
+        assert_eq!(hears(&tab, LOADED).await, (none(), loaded("GET /ways")));
+
+        // WebKit tells which step of a script is the page's only with `allow-same-origin`.
+        if scripts {
+            press(&tab, 3.).await;
+            assert_eq!(
+                hears(&tab, ASKS).await,
+                (one("navigate /ways  automatic /script"), none())
+            );
+            answer(&tab, true);
+            let sent = match own {
+                true => linked("GET /script"),
+                false => loaded("GET /script"),
+            };
+            assert_eq!(hears(&tab, LOADED).await, (none(), sent));
+            tab.mount.ask(Ask::Navigate(format!("{home}/ways")));
+            assert_eq!(hears(&tab, LOADED).await, (none(), loaded("GET /ways")));
+        }
+
+        // A server sends the form on, which asks again. A refusal leaves the page before it.
+        for goes in [false, true] {
+            press(&tab, 2.).await;
+            assert_eq!(hears(&tab, ASKS).await.0, one("navigate /ways  form /turn"));
+            answer(&tab, true);
+            let sent = linked("POST /turn reply=yes");
+            assert_eq!(
+                hears(&tab, ASKS).await,
+                (one("navigate /ways  redirect /end"), sent)
+            );
+            answer(&tab, goes);
+            if goes {
+                let sent = linked("POST /end reply=yes");
+                assert_eq!(hears(&tab, LOADED).await, (none(), sent));
+            } else {
+                glib::timeout_future(Duration::from_millis(300)).await;
+                assert_eq!(tab.address(), format!("{home}/ways"));
+            }
+        }
+
+        // The server learns that another site sends the form.
+        tab.mount.ask(Ask::Navigate(format!("{away}/first")));
+        hears(&tab, LOADED).await;
+        if scripts {
+            let to = format!("document.forms[1].action = '{home}/post', 1");
+            tab.run(String::leak(to)).await;
+            press(&tab, 4.).await;
+            assert_eq!(hears(&tab, ASKS).await.1, none());
+            answer(&tab, true);
+            assert_eq!(hears(&tab, LOADED).await.1, one("POST /post reply=yes"));
+        }
+
+        // A step that waits comes to nothing when the page is gone.
+        tab.mount.ask(Ask::Navigate(format!("{home}/ways")));
+        hears(&tab, LOADED).await;
+        press(&tab, 0.).await;
+        assert_eq!(hears(&tab, ASKS).await.1, none());
+        tab.mount.present(None);
+        answer(&tab, true);
+        glib::timeout_future(Duration::from_millis(300)).await;
+        assert_eq!(asked.lock().unwrap().split_off(0), [""; 0]);
+        tab.window.destroy();
     });
 }
 

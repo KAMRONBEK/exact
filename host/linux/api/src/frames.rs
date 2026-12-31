@@ -15,11 +15,11 @@ pub fn iframe(plan: &Plan) -> bool {
     reader::selected(plan)
 }
 
-/// Whether the app decides where a web page goes. A presenter can predate that, and its page would
-/// then go anywhere at its site.
-pub(super) fn decides(plan: &Plan) -> bool {
+/// Whether the action of a web page answers its steps in this way: `Some(true)` refuses each of them,
+/// and `None` can refuse one once it has run.
+pub(super) fn answers(plan: &Plan, veto: Option<bool>) -> bool {
     let mut nodes = plan.nodes.iter();
-    nodes.any(|node| reader::web_page(plan, &node) && frame_veto(plan, node) == Some(true))
+    nodes.any(|node| reader::web_page(plan, &node) && frame_veto(plan, node) == veto)
 }
 
 /// Whether a page keeps cookies and storage, which the folder of the app holds.

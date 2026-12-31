@@ -1,0 +1,486 @@
+;; IBSL v1 zero-copy table reader and builder for Exact Alien SDK (LLP 1279 D1, D4, D6).
+;; Reads native and Wasm linear-memory tables in place via `ffi-read-*` without copying, and
+;; builds tables in raw buffers via `exact_plat` so large native tables never pressure Alien's GC.
+(module exact_slab
+  (export Table make-Table Table-kind Table-slab-h Table-exact-h Table-ptr Table-len
+          Table-schema-id Table-stride Table-has-null Table-row-count
+          Table-rows-off Table-pool-off Table-pool-len Table-rows-ptr Table-pool-ptr
+          Rows make-Rows Rows-ptr Rows-len Rows-stride Rows-has-null
+          Rows-row-count Rows-rows-off Rows-pool-off Rows-pool-len
+          Rows-rows-ptr Rows-pool-ptr
+          SlabBuilder
+          slab-utf8-valid? slab-ptr-utf8-valid?
+          slab-open-ptr slab-table-from-view slab-table-from-direct slab-table-from-preowned
+          slab-table-open slab-table-retain slab-table-release slab-table-len
+          slab-rows-len slab-rows-is-null slab-rows-f64 slab-rows-bool slab-rows-str
+          slab-builder-new slab-builder-push-row-start slab-builder-set-null
+          slab-builder-put-f64 slab-builder-put-bool slab-builder-put-str
+          slab-builder-finish slab-builder-free)
+
+  (import exact_plat :only (plat-is-wasm plat-buf-alloc plat-buf-realloc plat-buf-free
+                            plat-slab-alloc plat-slab-ptr plat-slab-len plat-slab-retain
+                            plat-slab-release plat-memcpy-big plat-read-view-into))
+  (import exact_pv :only (pv-f64-finite?))
+
+  ;; Table kind:
+  ;;   1 = owned refcounted slab built/retained by app (slab-h != 0, ptr = plat-slab-ptr(slab-h))
+  ;;   2 = borrowed native view for current turn / direct call (exact-h may be nonzero)
+  ;;   3 = kept Exact view (kept across turns via EXACT_KEEP; exact-h != 0; slab-h != 0 on Wasm32)
+  ;;   4 = Wasm32 borrowed copy of an incoming Exact view (slab-h != 0, exact-h != 0)
+  (struct Table
+    (kind i64)
+    (slab-h int)
+    (exact-h int)
+    (ptr int)
+    (len int)
+    (schema-id int)
+    (stride i64)
+    (has-null bool)
+    (row-count i64)
+    (rows-off int)
+    (pool-off int)
+    (pool-len i64)
+    (rows-ptr int)
+    (pool-ptr int))
+
+  (struct Rows
+    (ptr int)
+    (len int)
+    (stride i64)
+    (has-null bool)
+    (row-count i64)
+    (rows-off int)
+    (pool-off int)
+    (pool-len i64)
+    (rows-ptr int)
+    (pool-ptr int))
+
+  ;; Mutable raw-buffer IBSL v1 table builder stored in a tiny 48-byte raw header so functional
+  ;; updates don't allocate per row:
+  ;;   +0:  u64 schema-id
+  ;;   +8:  u32 stride
+  ;;   +12: u32 flags (bit0 = has-null, bit1 = ascii-only)
+  ;;   +16: u64 row-count
+  ;;   +24: ptr rows-buf (u64)
+  ;;   +32: u64 rows-cap
+  ;;   +40: ptr pool-buf (u64)
+  ;;   +48: u64 pool-len
+  ;;   +56: u64 pool-cap
+  (struct SlabBuilder
+    (hdr int))
+
+  (def- align8 ((n int)) -> int
+    (let ((rem (mod n 8)))
+      (if (= rem 0) n (+ n (- 8 rem)))))
+
+  ;; --- Strict UTF-8 validation (RFC 3629) with SIMD ASCII fast-skip ---
+  (def- utf8-loop ((s str) (i i64) (n i64)) -> bool
+    (let ((j (bytes-find-non-ascii s i)))
+      (if (>= j n)
+        t
+        (let ((b0 (char-code-at s j)))
+          (cond
+            ((and (>= b0 194) (<= b0 223))
+             (if (>= (+ j 1) n)
+               nil
+               (let ((b1 (char-code-at s (+ j 1))))
+                 (if (and (>= b1 128) (<= b1 191))
+                   (utf8-loop s (+ j 2) n)
+                   nil))))
+            ((and (>= b0 224) (<= b0 239))
+             (if (>= (+ j 2) n)
+               nil
+               (let ((b1 (char-code-at s (+ j 1)))
+                     (b2 (char-code-at s (+ j 2))))
+                 (if (and (>= b1 128) (<= b1 191) (>= b2 128) (<= b2 191)
+                          (not (and (= b0 224) (< b1 160)))
+                          (not (and (= b0 237) (>= b1 160))))
+                   (utf8-loop s (+ j 3) n)
+                   nil))))
+            ((and (>= b0 240) (<= b0 244))
+             (if (>= (+ j 3) n)
+               nil
+               (let ((b1 (char-code-at s (+ j 1)))
+                     (b2 (char-code-at s (+ j 2)))
+                     (b3 (char-code-at s (+ j 3))))
+                 (if (and (>= b1 128) (<= b1 191) (>= b2 128) (<= b2 191)
+                          (>= b3 128) (<= b3 191)
+                          (not (and (= b0 240) (< b1 144)))
+                          (not (and (= b0 244) (>= b1 144))))
+                   (utf8-loop s (+ j 4) n)
+                   nil))))
+            (t nil))))))
+
+  (def slab-utf8-valid? ((s str)) -> bool
+    (utf8-loop s 0 (len s)))
+
+  (def- ptr-utf8-loop ((p int) (i int) (n int)) -> bool !ffi
+    (if (>= i n)
+      t
+      (let ((b0 (ffi-read-u8 p i)))
+        (cond
+          ((< b0 128) (ptr-utf8-loop p (+ i 1) n))
+          ((and (>= b0 194) (<= b0 223))
+           (if (>= (+ i 1) n)
+             nil
+             (let ((b1 (ffi-read-u8 p (+ i 1))))
+               (if (and (>= b1 128) (<= b1 191))
+                 (ptr-utf8-loop p (+ i 2) n)
+                 nil))))
+          ((and (>= b0 224) (<= b0 239))
+           (if (>= (+ i 2) n)
+             nil
+             (let ((b1 (ffi-read-u8 p (+ i 1)))
+                   (b2 (ffi-read-u8 p (+ i 2))))
+               (if (and (>= b1 128) (<= b1 191) (>= b2 128) (<= b2 191)
+                        (not (and (= b0 224) (< b1 160)))
+                        (not (and (= b0 237) (>= b1 160))))
+                 (ptr-utf8-loop p (+ i 3) n)
+                 nil))))
+          ((and (>= b0 240) (<= b0 244))
+           (if (>= (+ i 3) n)
+             nil
+             (let ((b1 (ffi-read-u8 p (+ i 1)))
+                   (b2 (ffi-read-u8 p (+ i 2)))
+                   (b3 (ffi-read-u8 p (+ i 3))))
+               (if (and (>= b1 128) (<= b1 191) (>= b2 128) (<= b2 191)
+                        (>= b3 128) (<= b3 191)
+                        (not (and (= b0 240) (< b1 144)))
+                        (not (and (= b0 244) (>= b1 144))))
+                 (ptr-utf8-loop p (+ i 4) n)
+                 nil))))
+          (t nil)))))
+
+  (def slab-ptr-utf8-valid? ((p int) (n int)) -> bool !ffi
+    (if (<= n 0)
+      t
+      (if (= p 0) nil (ptr-utf8-loop p 0 n))))
+
+  ;; --- Header validation in O(1) ---
+  ;; Returns `Rows` on success or `nil` on invalid header.
+  (def slab-open-ptr ((ptr int) (byte-len int) (schema-id int) (stride i64) (has-null bool)) -> (? Rows) !ffi
+    (if (or (= ptr 0) (< byte-len 64))
+      nil
+      (let* ((magic (ffi-read-u32 ptr 0))
+             (ver (ffi-read-u32 ptr 4))
+             (got-schema (ffi-read-u64 ptr 8))
+             (row-count (ffi-read-u32 ptr 24))
+             (row-stride (ffi-read-u32 ptr 28))
+             (flags (ffi-read-u32 ptr 32))
+             (dir-off (ffi-read-u32 ptr 36))
+             (rows-off (ffi-read-u32 ptr 40))
+             (pool-off (ffi-read-u32 ptr 44))
+             (pool-len (ffi-read-u32 ptr 48))
+             (total (ffi-read-u64 ptr 56))
+             (exp-rows (+ 64 (* row-count 24)))
+             (exp-pool (+ rows-off (* row-count row-stride)))
+             (flag-null (not (= (fxand flags 4) 0))))
+        (if (and (= magic 1280524873)
+                 (= ver 1)
+                 (= got-schema schema-id)
+                 (= row-stride stride)
+                 (= (fxand flags 4294967288) 0)
+                 (= (fxand flags 2) 0)
+                 (eq flag-null has-null)
+                 (= dir-off 64)
+                 (= rows-off exp-rows)
+                 (= pool-off exp-pool)
+                 (= total byte-len)
+                 (<= (+ pool-off pool-len) byte-len))
+          (make-Rows ptr byte-len stride has-null row-count rows-off pool-off pool-len
+                     (ffi-ptr-add ptr rows-off) (ffi-ptr-add ptr pool-off))
+          nil))))
+
+  ;; Constructs a `Table` from an incoming turn view (copies into owned slab on Wasm32 when ptr==0).
+  (def slab-table-from-view ((exact-h int) (ptr int) (byte-len int) (schema-id int) (stride i64) (has-null bool)) -> (? Table) !ffi
+    (if (and (plat-is-wasm) (= ptr 0))
+      (if (< byte-len 64)
+        nil
+        (let ((sh (plat-slab-alloc byte-len)))
+          (if (= sh 0)
+            nil
+            (let ((dst (plat-slab-ptr sh)))
+              (if (not (plat-read-view-into exact-h 0 byte-len dst))
+                (progn (plat-slab-release sh) nil)
+                (let ((r (slab-open-ptr dst byte-len schema-id stride has-null)))
+                  (if (null r)
+                    (progn (plat-slab-release sh) nil)
+                    (make-Table 4 sh exact-h dst byte-len schema-id stride has-null
+                                (Rows-row-count r) (Rows-rows-off r)
+                                (Rows-pool-off r) (Rows-pool-len r)
+                                (Rows-rows-ptr r) (Rows-pool-ptr r)))))))))
+      (let ((r (slab-open-ptr ptr byte-len schema-id stride has-null)))
+        (if (null r)
+          nil
+          (make-Table 2 0 exact-h ptr byte-len schema-id stride has-null
+                      (Rows-row-count r) (Rows-rows-off r)
+                      (Rows-pool-off r) (Rows-pool-len r)
+                      (Rows-rows-ptr r) (Rows-pool-ptr r))))))
+
+  ;; Constructs an owned `Table` from a direct-call `exact_view`: O(1) retain when already owned by Alien.
+  (def slab-table-from-direct ((handle int) (ptr int) (byte-len int) (schema-id int) (stride i64) (has-null bool)) -> (? Table) !ffi
+    (let ((r (slab-open-ptr ptr byte-len schema-id stride has-null)))
+      (if (null r)
+        nil
+        (if (and (not (= handle 0))
+                 (= (plat-slab-ptr handle) ptr)
+                 (= (plat-slab-len handle) byte-len))
+          (progn
+            (plat-slab-retain handle)
+            (make-Table 1 handle 0 ptr byte-len schema-id stride has-null
+                        (Rows-row-count r) (Rows-rows-off r)
+                        (Rows-pool-off r) (Rows-pool-len r)
+                        (Rows-rows-ptr r) (Rows-pool-ptr r)))
+          (let ((sh (plat-slab-alloc byte-len)))
+            (if (= sh 0)
+              nil
+              (let ((dst (plat-slab-ptr sh)))
+                (plat-memcpy-big dst ptr byte-len)
+                (make-Table 1 sh 0 dst byte-len schema-id stride has-null
+                            (Rows-row-count r) (Rows-rows-off r)
+                            (Rows-pool-off r) (Rows-pool-len r)
+                            (ffi-ptr-add dst (Rows-rows-off r))
+                            (ffi-ptr-add dst (Rows-pool-off r))))))))))
+
+  ;; Wraps an owned Alien slab already prepared and retained by the native C direct-call wrapper.
+  (def slab-table-from-preowned ((handle int) (ptr int) (byte-len int) (schema-id int) (stride i64) (has-null bool)) -> (? Table) !ffi
+    (if (= handle 0)
+      nil
+      (let ((r (slab-open-ptr ptr byte-len schema-id stride has-null)))
+        (if (null r)
+          nil
+          (make-Table 1 handle 0 ptr byte-len schema-id stride has-null
+                      (Rows-row-count r) (Rows-rows-off r)
+                      (Rows-pool-off r) (Rows-pool-len r)
+                      (Rows-rows-ptr r) (Rows-pool-ptr r))))))
+
+  (def slab-table-open ((tbl Table)) -> Rows
+    (make-Rows (Table-ptr tbl) (Table-len tbl) (Table-stride tbl) (Table-has-null tbl)
+               (Table-row-count tbl) (Table-rows-off tbl)
+               (Table-pool-off tbl) (Table-pool-len tbl)
+               (Table-rows-ptr tbl) (Table-pool-ptr tbl)))
+
+  (def slab-table-len ((tbl Table)) -> i64
+    (Table-row-count tbl))
+
+  ;; Retains an owned table in O(1); promotes a borrowed view into an owned copy if detached.
+  (def slab-table-retain ((tbl Table)) -> Table !ffi
+    (let ((k (Table-kind tbl)))
+      (if (= k 1)
+        (progn
+          (plat-slab-retain (Table-slab-h tbl))
+          tbl)
+        (let* ((n (Table-len tbl))
+               (sh (plat-slab-alloc n)))
+          (if (= sh 0)
+            (error "E_OOM: failed to retain table")
+            (let ((dst (plat-slab-ptr sh)))
+              (plat-memcpy-big dst (Table-ptr tbl) n)
+              (make-Table 1 sh (Table-exact-h tbl) dst n
+                          (Table-schema-id tbl) (Table-stride tbl) (Table-has-null tbl)
+                          (Table-row-count tbl) (Table-rows-off tbl)
+                          (Table-pool-off tbl) (Table-pool-len tbl)
+                          (ffi-ptr-add dst (Table-rows-off tbl))
+                          (ffi-ptr-add dst (Table-pool-off tbl)))))))))
+
+  (def slab-table-release ((tbl Table)) -> i64 !ffi
+    (if (= (Table-kind tbl) 1)
+      (plat-slab-release (Table-slab-h tbl))
+      0))
+
+  ;; --- Zero-copy row readers ---
+  (def slab-rows-len ((r Rows)) -> i64
+    (Rows-row-count r))
+
+  (def slab-rows-is-null ((r Rows) (row i64) (col-idx i64)) -> bool !ffi
+    (if (not (Rows-has-null r))
+      nil
+      (let ((base (fx* row (Rows-stride r))))
+        (if (fx< col-idx 32)
+          (not (fx= (fxand (ffi-read-u32 (Rows-rows-ptr r) base) (fxshl 1 col-idx)) 0))
+          (not (fx= (fxand (ffi-read-u32 (Rows-rows-ptr r) (fx+ base 4)) (fxshl 1 (fx- col-idx 32))) 0))))))
+
+  (def slab-rows-f64 ((r Rows) (row i64) (col-off i64)) -> f64 !ffi
+    (ffi-read-f64 (Rows-rows-ptr r) (fx+ (fx* row (Rows-stride r)) col-off)))
+
+  (def slab-rows-bool ((r Rows) (row i64) (col-off i64)) -> bool !ffi
+    (fx> (ffi-read-u32 (Rows-rows-ptr r) (fx+ (fx* row (Rows-stride r)) col-off)) 0))
+
+  (def slab-rows-str ((r Rows) (row i64) (col-off i64)) -> str !ffi
+    (let* ((rp (Rows-rows-ptr r))
+           (field-off (fx+ (fx* row (Rows-stride r)) col-off))
+           (s-off (ffi-read-u32 rp field-off))
+           (s-len (ffi-read-u32 rp (fx+ field-off 4))))
+      (if (fx= s-len 0)
+        ""
+        (if (fx> (fx+ s-off s-len) (Rows-pool-len r))
+          (error "E_TABLE: string range out of bounds")
+          (ffi-read-str (ffi-ptr-add (Rows-pool-ptr r) s-off) s-len)))))
+
+  ;; --- Raw-buffer IBSL v1 table builder ---
+  (def slab-builder-new ((schema-id int) (stride i64) (has-null bool)) -> SlabBuilder !ffi
+    (let ((h (plat-buf-alloc 64)))
+      (if (= h 0) (error "E_OOM: table builder") nil)
+      (ffi-write-u64 h 0 schema-id)
+      (ffi-write-i32 h 8 stride)
+      (ffi-write-i32 h 12 (+ (if has-null 1 0) 2))
+      (ffi-write-i32 h 16 0)
+      (ffi-write-i32 h 20 0)
+      (ffi-write-u64 h 24 0)
+      (ffi-write-u64 h 32 0)
+      (ffi-write-u64 h 40 0)
+      (ffi-write-u64 h 48 0)
+      (ffi-write-u64 h 56 0)
+      (make-SlabBuilder h)))
+
+  (def- ensure-rows-cap ((h int) (need int)) -> int !ffi
+    (let ((buf (ffi-read-u64 h 24))
+          (cap (ffi-read-u64 h 32)))
+      (if (<= need cap)
+        buf
+        (let* ((next0 (if (= cap 0) 256 (* cap 2)))
+               (next (if (< next0 need) need next0))
+               (nb (if (= buf 0) (plat-buf-alloc next) (plat-buf-realloc buf cap next))))
+          (if (= nb 0) (error "E_OOM: table rows") nil)
+          (ffi-write-u64 h 24 nb)
+          (ffi-write-u64 h 32 next)
+          nb))))
+
+  (def- ensure-pool-cap ((h int) (need int)) -> int !ffi
+    (let ((buf (ffi-read-u64 h 40))
+          (cap (ffi-read-u64 h 56)))
+      (if (<= need cap)
+        buf
+        (let* ((next0 (if (= cap 0) 256 (* cap 2)))
+               (next (if (< next0 need) need next0))
+               (nb (if (= buf 0) (plat-buf-alloc next) (plat-buf-realloc buf cap next))))
+          (if (= nb 0) (error "E_OOM: table string pool") nil)
+          (ffi-write-u64 h 40 nb)
+          (ffi-write-u64 h 56 next)
+          nb))))
+
+  ;; Allocates space for one new row, zeroes it, increments row-count, and returns the row's base byte offset.
+  (def slab-builder-push-row-start ((b SlabBuilder)) -> int !ffi
+    (let* ((h (SlabBuilder-hdr b))
+           (stride (ffi-read-u32 h 8))
+           (rc (ffi-read-u32 h 16))
+           (off (* rc stride))
+           (need (+ off stride))
+           (buf (ensure-rows-cap h need)))
+      (if (> stride 0)
+        (ffi-memset (ffi-ptr-add buf off) 0 stride)
+        nil)
+      (ffi-write-i32 h 16 (+ rc 1))
+      off))
+
+  (def slab-builder-set-null ((b SlabBuilder) (row-off int) (col-idx i64)) -> i64 !ffi
+    (let ((buf (ffi-read-u64 (SlabBuilder-hdr b) 24)))
+      (if (< col-idx 32)
+        (let ((cur (ffi-read-u32 buf row-off)))
+          (ffi-write-i32 buf row-off (fxor cur (fxshl 1 col-idx))))
+        (let ((cur (ffi-read-u32 buf (+ row-off 4))))
+          (ffi-write-i32 buf (+ row-off 4) (fxor cur (fxshl 1 (- col-idx 32))))))
+      0))
+
+  (def slab-builder-put-f64 ((b SlabBuilder) (row-off int) (col-off i64) (v f64)) -> bool !ffi
+    (if (not (pv-f64-finite? v))
+      nil
+      (let ((buf (ffi-read-u64 (SlabBuilder-hdr b) 24)))
+        (ffi-write-f64 buf (+ row-off col-off) v)
+        t)))
+
+  (def slab-builder-put-bool ((b SlabBuilder) (row-off int) (col-off i64) (v bool)) -> i64 !ffi
+    (let ((buf (ffi-read-u64 (SlabBuilder-hdr b) 24)))
+      (ffi-write-i32 buf (+ row-off col-off) (if v 1 0))
+      0))
+
+  (def slab-builder-put-str ((b SlabBuilder) (row-off int) (col-off i64) (s str)) -> bool !ffi
+    (let* ((slen (len s))
+           (first-non (bytes-find-non-ascii s 0))
+           (is-ascii (= first-non slen)))
+      (if (and (not is-ascii) (not (utf8-loop s first-non slen)))
+        nil
+        (let* ((h (SlabBuilder-hdr b))
+               (plen (ffi-read-u64 h 48))
+               (rows-buf (ffi-read-u64 h 24)))
+          (if (not is-ascii)
+            (let ((fl (ffi-read-u32 h 12)))
+              (ffi-write-i32 h 12 (fxand fl 1)))
+            nil)
+          (if (> slen 0)
+            (let ((pbuf (ensure-pool-cap h (+ plen slen))))
+              (ffi-write-bytes (ffi-ptr-add pbuf plen) slen s)
+              (ffi-write-u64 h 48 (+ plen slen)))
+            nil)
+          (ffi-write-i32 rows-buf (+ row-off col-off) plen)
+          (ffi-write-i32 rows-buf (+ row-off col-off 4) slen)
+          t))))
+
+  (def slab-builder-free ((b SlabBuilder)) -> i64 !ffi
+    (let ((h (SlabBuilder-hdr b)))
+      (if (= h 0)
+        0
+        (let ((rbuf (ffi-read-u64 h 24))
+              (rcap (ffi-read-u64 h 32))
+              (pbuf (ffi-read-u64 h 40))
+              (pcap (ffi-read-u64 h 56)))
+          (if (not (= rbuf 0)) (plat-buf-free rbuf rcap) nil)
+          (if (not (= pbuf 0)) (plat-buf-free pbuf pcap) nil)
+          (plat-buf-free h 64)
+          0))))
+
+  (def- write-dir-revs ((dst int) (r i64) (n i64)) -> i64 !ffi
+    (if (>= r n)
+      0
+      (progn
+        (ffi-write-u64 dst (+ 64 (* r 24) 8) 1)
+        (write-dir-revs dst (+ r 1) n))))
+
+  ;; Seals builder into a contiguous refcounted IBSL v1 `Table` and frees the builder buffers.
+  ;; Returns `Table` on success or `nil` if the table exceeds the host's byte limit.
+  (def slab-builder-finish ((b SlabBuilder)) -> (? Table) !ffi
+    (let* ((h (SlabBuilder-hdr b))
+           (schema-id (ffi-read-u64 h 0))
+           (stride (ffi-read-u32 h 8))
+           (bflags (ffi-read-u32 h 12))
+           (has-null (not (= (fxand bflags 1) 0)))
+           (ascii-only (not (= (fxand bflags 2) 0)))
+           (rc (ffi-read-u32 h 16))
+           (rbuf (ffi-read-u64 h 24))
+           (pbuf (ffi-read-u64 h 40))
+           (plen (ffi-read-u64 h 48))
+           (rows-bytes (* rc stride))
+           (rows-off (+ 64 (* rc 24)))
+           (pool-off (+ rows-off rows-bytes))
+           (total (align8 (+ pool-off plen)))
+           (max-bytes (if (plat-is-wasm) 16777216 4294967288)))
+      (if (or (> total max-bytes) (> pool-off 4294967295) (> plen 4294967295))
+        (progn (slab-builder-free b) nil)
+        (let ((sh (plat-slab-alloc total)))
+          (if (= sh 0)
+            (progn (slab-builder-free b) nil)
+            (let* ((dst (plat-slab-ptr sh))
+                   (flags (+ (if ascii-only 1 0) (if has-null 4 0))))
+              (ffi-write-i32 dst 0 1280524873)
+              (ffi-write-i32 dst 4 1)
+              (ffi-write-u64 dst 8 schema-id)
+              (ffi-write-u64 dst 16 1)
+              (ffi-write-i32 dst 24 rc)
+              (ffi-write-i32 dst 28 stride)
+              (ffi-write-i32 dst 32 flags)
+              (ffi-write-i32 dst 36 64)
+              (ffi-write-i32 dst 40 rows-off)
+              (ffi-write-i32 dst 44 pool-off)
+              (ffi-write-i32 dst 48 plen)
+              (ffi-write-u64 dst 56 total)
+              (write-dir-revs dst 0 rc)
+              (if (> rows-bytes 0)
+                (plat-memcpy-big (ffi-ptr-add dst rows-off) rbuf rows-bytes)
+                nil)
+              (if (> plen 0)
+                (plat-memcpy-big (ffi-ptr-add dst pool-off) pbuf plen)
+                nil)
+              (slab-builder-free b)
+              (make-Table 1 sh 0 dst total schema-id stride has-null
+                          rc rows-off pool-off (ffi-read-u32 dst 48)
+                          (ffi-ptr-add dst rows-off) (ffi-ptr-add dst pool-off)))))))))

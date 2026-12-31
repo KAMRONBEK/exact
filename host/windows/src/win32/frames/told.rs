@@ -104,6 +104,17 @@ impl Open {
     }
 
     unsafe fn tell(&self, event: EventKind, destination: String, why: (&'static str, String)) {
+        self.tell_of(event, destination, why, None);
+    }
+
+    /// The same for a step that waits under a number.
+    pub(super) unsafe fn tell_of(
+        &self,
+        event: EventKind,
+        destination: String,
+        why: (&'static str, String),
+        step: Option<u64>,
+    ) {
         let (document, listens) = {
             let shown = self.shown.borrow();
             (shown.document, shown.listens)
@@ -141,7 +152,7 @@ impl Open {
         let press = (told.pressed()).then(|| engine.targets.copies.lock().unwrap().interval());
         #[cfg(not(feature = "copy-text"))]
         let press = None;
-        if let Some(message) = engine.targets.told(document, press, told) {
+        if let Some(message) = engine.targets.asked(document, press, told, step) {
             let _ = engine.tx.try_send(message);
         }
     }
@@ -252,6 +263,7 @@ impl Open {
         self.tale.busy.set(true);
         self.tale.step.set(false);
         self.tale.loading.set(true);
+        self.holds.borrow_mut().arrives();
         self.tell(Currententrychange, String::new(), Default::default());
         Ok(())
     }

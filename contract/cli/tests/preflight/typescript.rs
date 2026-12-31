@@ -50,7 +50,7 @@ fn a_package_read_or_stream_belongs_in_a_resource() {
 }
 
 #[test]
-fn typescript_reads_a_stream_of_the_apps_module_on_apple_linux_windows_and_web() {
+fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -74,16 +74,13 @@ fn typescript_reads_a_stream_of_the_apps_module_on_apple_linux_windows_and_web()
         "import * as lens from 'local/lens';\nexport const go = async () => { for await (const _ of lens.frames()) return 1; };\n",
     ] {
         app.write("app.ts", source);
-        for host in ["ios", "macos", "linux", "windows", "web"] {
+        for host in ["ios", "macos", "android", "linux", "windows", "web"] {
             assert_eq!(refusal(&app, host), None, "{host}");
         }
-        let error = refusal(&app, "android").expect("android");
-        assert!(error.contains("contract-module-kind"), "{error}");
-        assert!(error.contains("`frames`") && error.contains("only on iOS, macOS, Linux, Windows and the web"), "{error}");
     }
     app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
         "packages": ["local/lens"], "dataActor": {"scope": "session-reset", "sources": ["go"]}}));
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android"] {
         let error = refusal(&app, host).expect(host);
         assert!(
             error.contains("`frames`") && error.contains("without dataActor"),

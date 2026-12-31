@@ -49,6 +49,9 @@ pub trait Calls {
         None
     }
 
+    #[cfg(feature = "app-code-life")]
+    fn window_active(&mut self, _active: bool) {}
+
     #[cfg(feature = "app-code")]
     fn attach_platform_main(&self, _hook: crate::app_code::DesktopPlatformMainHook) {}
 

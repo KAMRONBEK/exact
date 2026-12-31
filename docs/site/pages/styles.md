@@ -438,7 +438,7 @@ The web and iOS draw both shadows. Android draws one `text-shadow` on a standalo
 
 If the Android label uses a colour role such as `AccentColor`, an omitted shadow colour gives black in the light scheme and white in the dark scheme. Set the shadow colour explicitly to choose another colour.
 
-On macOS, put a `box-shadow` on a box instead. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In their other apps and in a terminal, set the text on a contrasting `background-color`.
+macOS draws one `text-shadow` on a standalone label with visible overflow. Remove `-exact-content-transition` to keep the shadow when the digits change. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In their other apps and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 
@@ -446,6 +446,16 @@ iOS draws one of these shadows for each element:
 - To stack two shadows, put a `drop-shadow()` on an element around the one that has the first shadow.
 - To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
 - An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
+
+For a caption over video, give the letters a contrasting outline. On the web and on standalone iOS and macOS labels, `-webkit-text-stroke` draws the outlines before filling the letters. This keeps the fill visible even where letters touch. Half of the stroke extends outside the letters, so leave room around them. A width of `0` removes it.
+
+```contract
+component App:
+  view:
+    text "On the air" font-size=36 color="light-dark(#ffffff, #101010)" -webkit-text-stroke="6px light-dark(#101010, #ffffff)" text-shadow="0 1px 3px #00000066"
+```
+
+Use a width in pixels and a colour or a `light-dark()` pair. The two colours above swap roles in dark mode. On iOS and macOS, use a single horizontal `text` with the platform renderer. Keep it outside buttons and other text, without selection, markup, an ellipsis or rolling digits. For Android, Linux and Windows, omit the stroke. The web also accepts an explicit `paint-order`.
 
 ### Blur a picture
 

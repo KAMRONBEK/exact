@@ -1,8 +1,8 @@
 //! Delivery preflight for one archived iOS executable (LLP 1172.014 E2, E7).
 use super::*;
 use exact_apple_tool::build::delivery::{BuildRecord, EXPRESSION_RECORD};
-use exact_delivery::encode_hex;
 use exact_delivery::prepare::{open_input, PlanCheck};
+use exact_delivery::{encode_hex, BOOTSTRAP_LIMIT};
 use exact_trust::sha256_bytes;
 use sha2::{Digest, Sha256};
 use std::{cell::Cell, io::Read};
@@ -11,10 +11,19 @@ pub(super) struct Build {
     record: BuildRecord,
     bundle: PathBuf,
     digest: [u8; 32],
-    admission_refused: Cell<bool>,
-    missing: Cell<usize>,
-    missing_styles: Cell<usize>,
-    missing_kinds: Cell<usize>,
+    coverage: Cell<Coverage>,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Coverage {
+    #[default]
+    Unchecked,
+    AdmissionRefused,
+    Compared {
+        bodies: usize,
+        styles: usize,
+        kinds: usize,
+    },
 }
 
 impl Build {
@@ -55,10 +64,7 @@ impl Build {
             record,
             bundle: bundle.to_owned(),
             digest,
-            admission_refused: Cell::new(false),
-            missing: Cell::new(0),
-            missing_styles: Cell::new(0),
-            missing_kinds: Cell::new(0),
+            coverage: Cell::default(),
         })
     }
 
@@ -67,9 +73,12 @@ impl Build {
         let file = open_input(&path)
             .map_err(|e| format!("Restore {} from the release build ({e}).", path.display()))?;
         let mut bytes = Vec::new();
-        file.take(exact_delivery::BOOTSTRAP_LIMIT as u64 + 1)
+        file.take(BOOTSTRAP_LIMIT as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
+        if bytes.len() > BOOTSTRAP_LIMIT {
+            return Err(format!("delivery.json exceeds {BOOTSTRAP_LIMIT} bytes. Restore the file from the selected build."));
+        }
         let bootstrap = encode_hex(sha256_bytes(&bytes));
         let path = cwd.join("app.contract");
         let compiled = contract::compile_path_ported_for_target(&path, "ios")
@@ -81,11 +90,11 @@ impl Build {
         self.verify(&bootstrap, &[], &plan.encode())?;
         let installed: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Restore delivery.json from the selected build ({e})."))?;
-        let needs = exact_apple_tool::build::delivery::ios_needs(&plan);
-        let missing: Vec<_> = needs
-            .difference(&installed.linked_capabilities)
-            .cloned()
-            .collect();
+        let needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
+        let missing: Vec<_> =
+            exact_delivery::missing_capabilities(&needs, &installed.linked_capabilities)
+                .map_err(|what| format!("The update changes {what}. Restore the installed definitions or ship a new binary."))?
+                .collect();
         if !missing.is_empty() {
             return Err(format!("The selected build does not list {} in delivery.json. Ship a build with these capabilities or check a prepared update with its recovery plan.", missing.join(", ")));
         }
@@ -97,19 +106,22 @@ impl Build {
     }
 
     pub fn receipt(&self, mut out: Outcome) -> Outcome {
-        if self.admission_refused.get() {
-            // UIKit rejected the plan before any build-specific comparisons ran.
-            let mut out = unchecked(out);
-            out.result["ios_admission"] = json!({"status":"refused"});
-            return out;
-        }
-        let bodies = self.missing.get();
-        let styles = self.missing_styles.get();
-        let kinds = self.missing_kinds.get();
-        if out.result.is_null() {
-            if bodies == 0 && styles == 0 && kinds == 0 {
-                return unchecked(out);
+        let (bodies, styles, kinds) = match self.coverage.get() {
+            // An identical publication retry reuses the approval bound to this record.
+            Coverage::Unchecked if out.result["state"] == "unchanged" => (0, 0, 0),
+            Coverage::Unchecked => return unchecked(out),
+            Coverage::AdmissionRefused => {
+                let mut out = unchecked(out);
+                out.result["ios_admission"] = json!({"status":"refused"});
+                return out;
             }
+            Coverage::Compared {
+                bodies,
+                styles,
+                kinds,
+            } => (bodies, styles, kinds),
+        };
+        if out.result.is_null() {
             out.result = json!({"plan_decoding":"pending"});
         }
         let exe = &self.record.executable_sha256;
@@ -164,6 +176,7 @@ impl PlanCheck for Build {
     }
 
     fn verify(&self, bootstrap_sha256: &str, prior: &[u8], bytes: &[u8]) -> Result<(), String> {
+        self.coverage.set(Coverage::Unchecked);
         if self.record.bootstrap_sha256.as_deref() != Some(bootstrap_sha256) {
             return Err(
                 "iOS expressions and styles not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
@@ -174,7 +187,7 @@ impl PlanCheck for Build {
         let (links, host) = contract::target_links("ios", &plan);
         links
             .admit_update::<true, { u32::MAX }>(host, &plan)
-            .inspect_err(|_| self.admission_refused.set(true))?;
+            .inspect_err(|_| self.coverage.set(Coverage::AdmissionRefused))?;
         let recovery = (!self.record.links.native_controls)
             .then(|| exact_plan::Plan::decode(prior).ok())
             .flatten();
@@ -212,15 +225,18 @@ impl PlanCheck for Build {
                 }
             })
             .map_err(|e| format!("iOS expressions and styles not checked. {e}"))?;
+        self.coverage.set(Coverage::Compared {
+            bodies: missing,
+            styles: names.len(),
+            kinds: kinds.len(),
+        });
         let mut gaps = Vec::new();
         if missing != 0 {
-            self.missing.set(missing);
             let noun = if missing == 1 { "use" } else { "uses" };
             gaps.push(format!("evaluator.body-unlinked: {missing} {noun} in hello.plan at code offsets {offsets:?}"));
         }
         let count = names.len();
         if count != 0 {
-            self.missing_styles.set(count);
             let names = names.join(", ");
             let noun = if count == 1 { "binding" } else { "bindings" };
             gaps.push(format!(
@@ -228,7 +244,6 @@ impl PlanCheck for Build {
             ));
         }
         if !kinds.is_empty() {
-            self.missing_kinds.set(kinds.len());
             let names = kinds[..kinds.len().min(4)].join(", ");
             let noun = if kinds.len() == 1 { "kind" } else { "kinds" };
             gaps.push(format!(
@@ -275,10 +290,7 @@ fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() 
         record,
         bundle: PathBuf::new(),
         digest: [0; 32],
-        admission_refused: Cell::default(),
-        missing: Cell::default(),
-        missing_styles: Cell::default(),
-        missing_kinds: Cell::default(),
+        coverage: Cell::default(),
     };
     let check = |p: &exact_plan::Plan| build.verify(&bootstrap, &[], &p.encode());
     check(&plan(r#""-21474836.47%""#)).unwrap();

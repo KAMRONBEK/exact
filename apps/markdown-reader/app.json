@@ -1,0 +1,13 @@
+{
+  "name": "Markdown Reader",
+  "short_name": "Reader",
+  "icons": [{ "src": "assets/icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }],
+  "app": { "id": "com.exact.markdown-reader", "name": "Markdown Reader" },
+  "grants": ["fs.read app:/cache/"],
+  "assets": ["assets/guide"],
+  "host": {
+    "macos": {
+      "window": { "width": 1040, "height": 760, "minWidth": 480, "minHeight": 360 }
+    }
+  }
+}

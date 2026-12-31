@@ -221,6 +221,24 @@ impl<const SELECT: u32> Sites<SELECT> {
         let (selection_ink, paired_text) = helpers::appkit_text_colours(row, kind);
         #[cfg(exact_host_appkit)]
         let row = paired_text.as_ref().unwrap_or(row);
+        #[cfg(any(
+            exact_text_line_ink,
+            all(
+                not(exact_core_product),
+                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+            )
+        ))]
+        if let Some(p) = paint.as_ref().filter(|p| p.text_stroke_width > 0.) {
+            let [light, dark] = p.text_stroke_color.unwrap_or_else(|| {
+                row.layout
+                    .filter(|l| l.text.colour() && !l.text.role_ink())
+                    .map_or([0x000000ff, 0xffffffff], |l| l.text.ink(l.color, l.dark))
+            });
+            side(
+                sides,
+                exact_scene::TextStroke::new(node, p.text_stroke_width, light, dark),
+            );
+        }
         #[cfg(exact_host_appkit)]
         let run = kind == Kind::Text
             && (selection_ink != 0 || paint.as_ref().is_some_and(|p| p.roles[0] != 0))

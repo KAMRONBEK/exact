@@ -20,6 +20,7 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import exact.android.images.ImageStore
 import java.io.File
 import java.nio.ByteBuffer
@@ -238,6 +239,9 @@ internal class UniformPage {
     private var slid = 0
     /** What the renderer has of what a pointer changes in the page, for 0, and in each dialog or sheet. */
     private val looks = HashMap<Int, IntArray>()
+
+    /** Whether words are black or white. */
+    private var contrasts = false
     private val controls = ControlPictures()
     /** The boxes that the renderer has between two layouts. */
     private var placed = emptySet<Int>()
@@ -318,6 +322,16 @@ internal class UniformPage {
 
     /** Draws what the host shows over `ground`, or says that it cannot. */
     fun draw(host: ExactCanvasView, canvas: Canvas, ground: Int): Boolean {
+        // Earlier versions do not say. Android draws each window again when the setting changes.
+        if (Build.VERSION.SDK_INT >= 36 && view != 0L) {
+            val now = host.context.getSystemService(AccessibilityManager::class.java)?.isHighContrastTextEnabled == true
+            if (now != contrasts) {
+                contrasts = now
+                giveLooks()
+                screen?.fields?.forget(view)
+                redraws(host)
+            }
+        }
         val screen = screen?.takeIf { host === page }
         if (screen?.covers(canvas) == true) return true
         if (view == 0L) {
@@ -798,7 +812,10 @@ internal class UniformPage {
         giveLooks()
     }
 
-    private fun giveLooks() = UniformNative.looks(view, looks.values.flatMap { it.asList() }.toIntArray())
+    private fun giveLooks() {
+        val contrast = if (contrasts) listOf(0, 64, 0, 0, 0, 0, 0, 0) else listOf()
+        UniformNative.looks(view, (looks.values.flatMap { it.asList() } + contrast).toIntArray())
+    }
 
     /** Tells the renderer, whose scene has only the layout, where the keyboard has boxes now. */
     private fun place(scene: SceneState) {

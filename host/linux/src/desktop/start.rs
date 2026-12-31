@@ -209,6 +209,9 @@ pub fn run_providers(
     packages: Vec<crate::providers::Package>,
     factories: &[views::Bindings],
 ) -> Result<(), String> {
+    if super::try_headless_background()? {
+        return Ok(());
+    }
     let linked = Linked {
         release,
         packages,
@@ -494,6 +497,7 @@ pub(super) fn show_providers(
             Some(digest),
             &plan,
             cfg!(feature = "app-code-http") && code_http,
+            crate::app_code::AppIdentity::new(&app.id, app.dev),
         )?
         .with_dev_nav(dev_nav);
         #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]

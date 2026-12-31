@@ -187,6 +187,6 @@ fn the_first_draw_samples_a_large_atlas_without_a_shelf() -> Result<(), String> 
     let Shown::Done(Some(pixels)) = shown else {
         return Err("no first picture".into());
     };
-    assert!(pixels.chunks_exact(4).any(|p| p == [19, 71, 223, 255]));
+    assert!(pixels.as_chunks::<4>().0.contains(&[19, 71, 223, 255]));
     Ok(())
 }

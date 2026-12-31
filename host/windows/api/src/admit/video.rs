@@ -107,6 +107,15 @@ impl Videos {
             }
             let best = bindings().any(|b| b.is_prop(PropId::VideoStart));
             let names = names(plan, &node).map_err(refusal)?;
+            if bindings().any(|b| b.is_prop(PropId::VideoCuts))
+                && !names
+                    .as_ref()
+                    .is_some_and(|all| all.iter().all(|name| name.starts_with("assets/")))
+            {
+                return Err(refusal(
+                    "Use an MP4 under assets/ with `-exact-video-cuts`. Write its path directly or choose between paths in the app.",
+                ));
+            }
             if best
                 && names
                     .as_ref()

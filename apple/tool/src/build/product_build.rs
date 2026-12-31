@@ -552,7 +552,9 @@ pub(super) fn link(
             (&mut delivery_header, &mut sources),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
-        own.config.update_refusals = exact_core_plan::host_facts::reads_delivery_refusal(&plan);
+        // The dynamic archive always takes the full status record across the C boundary.
+        own.config.update_refusals =
+            dynamic_core || exact_core_plan::host_facts::reads_delivery_refusal(&plan);
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
             archive.code_shapes |= delivery_json.is_some();
@@ -1237,7 +1239,7 @@ pub(super) fn link(
             registry += &format!("let animationClockOrigin = {prefix}clock_origin\n");
         }
         if own.config.uikit.delivery_check {
-            hooks.link_update_check(&plan, !own.is_core(), &mut header, &mut registry)?;
+            hooks.link_update_check(&plan, &own, &mut header, &mut registry)?;
             own.config.link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);

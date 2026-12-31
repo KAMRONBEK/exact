@@ -70,7 +70,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 }
                 return Ok(());
             }
-            let models = crate::world_table::sends_models(&plan);
+            let models = crate::world_table::sends_models(&plan)?;
             match crate::world_table::generate(&workspace, app_dir, out_dir, models)? {
                 Some(gen) => {
                     let mode = match gen.baker {
@@ -213,6 +213,8 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("app_secrets={}", u8::from(!kept.is_empty()));
             let has_direct = exact_js_ibex::has_direct_trailer(&ibc).map_err(|e| e.to_string())?;
             println!("app_direct={}", u8::from(has_direct));
+            let streams = exact_js_ibex::IbexAppCarrier::reads_local_streams(&ibc);
+            println!("module_streams={}", u8::from(streams));
         }
         [command, plan_file, app] if command == "event-streams" => {
             let plan = read_plan(Path::new(plan_file))?;

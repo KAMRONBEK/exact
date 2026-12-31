@@ -1,5 +1,6 @@
 //! A world with one reserved place, for a model that a person uploads
 //! (LLP 1183.007 L6).
+#![forbid(unsafe_code)]
 
 use exact_game_3d::{LateModels, ModelAssets, ModelLook, Solids, Sun};
 use exact_game_asset::{catalogue, Model, Shelf};

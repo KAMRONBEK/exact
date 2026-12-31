@@ -37,11 +37,13 @@ enum Page {
         all: bool,
     },
     /// An address on the web with its `sandbox`. It keeps cookies with `allow-same-origin`. The
-    /// app can listen to where the page goes. With `asks`, it decides that.
+    /// app can listen to where the page goes. With `asks`, it decides that, and with `waits` a step
+    /// waits for its action.
     Web {
         sandbox: Arc<str>,
         listens: bool,
         asks: bool,
+        waits: bool,
     },
     #[cfg(feature = "guest-trial")]
     Bundle(Arc<bundle::Bundle>),
@@ -88,11 +90,12 @@ impl Documents {
             if exact_core_link::reader::web_page(plan, &site) {
                 let listens = FRAME_EVENTS[1..].iter().any(|&e| handles(plan, &site, e));
                 let sandbox = sandbox(plan, resource).into();
-                let asks = frame_veto(plan, site) == Some(true);
+                let veto = frame_veto(plan, site);
                 return Some(Page::Web {
                     sandbox,
                     listens,
-                    asks,
+                    asks: veto != Some(false),
+                    waits: veto.is_none(),
                 });
             }
             Some(document(plan, resource, inline(&source)?))
@@ -251,8 +254,11 @@ enum Said {
     /// A text of a document, or none once the document has ended its messages.
     Text(Option<String>),
     /// What a page of the web did. A later report can take the place of one that waits.
-    Moved(Arc<Mutex<Option<Told>>>),
+    Moved(Arc<Mutex<Option<Report>>>),
 }
+
+/// The second gets whether a step that waits for the action may go on. Without an answer it may not.
+type Report = (Told, Option<oneshot::Sender<bool>>);
 
 pub(super) struct Message {
     grant: Grant,
@@ -269,7 +275,10 @@ impl Message {
     /// Whether the person pressed a link of the page.
     pub(super) fn pressed(&self) -> bool {
         match &self.said {
-            Said::Moved(told) => told.lock().unwrap().as_ref().is_some_and(Told::pressed),
+            Said::Moved(report) => {
+                let report = report.lock().unwrap();
+                report.as_ref().is_some_and(|(told, _)| told.pressed())
+            }
             Said::Text(_) => false,
         }
     }
@@ -285,10 +294,16 @@ impl Message {
                 engine.webview_message(session, target, resource, source, &text)
             }
             Said::Text(None) => engine.webview_closed(session, target, resource, source),
-            Said::Moved(told) => match told.lock().unwrap().take() {
-                Some(told) => told.report(engine, (session, target, resource, source)),
-                None => Ok(()),
-            },
+            Said::Moved(report) => {
+                let Some((told, answer)) = report.lock().unwrap().take() else {
+                    return Ok(());
+                };
+                let goes = told.report(engine, (session, target, resource, source))?;
+                if let Some(answer) = answer {
+                    let _ = answer.send(goes);
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -490,6 +505,9 @@ impl Mount {
         let Some(load) = self.load.clone() else {
             return;
         };
+        if !matches!(ask, Ask::Post(_)) {
+            load.drops();
+        }
         match (ask, &load.page) {
             (Ask::Post(text), Some(Page::Document { scripts: true, .. })) => load.post(text),
             (Ask::Reload { whole }, Some(Page::Web { .. })) if !load.failed.get() => {
@@ -541,6 +559,16 @@ impl Load {
     /// Whether the app decides about each step of the page.
     fn asks(&self) -> bool {
         matches!(self.page, Some(Page::Web { asks: true, .. }))
+    }
+
+    /// Whether a page of the web runs its scripts.
+    fn scripts(&self) -> bool {
+        matches!(&self.page, Some(Page::Web { sandbox, .. }) if has(sandbox, "allow-scripts"))
+    }
+
+    /// Whether a step waits for the action of the app.
+    fn waits(&self) -> bool {
+        matches!(self.page, Some(Page::Web { waits: true, .. }))
     }
 
     fn resize(self: &Rc<Self>, size: Size) {
@@ -604,6 +632,7 @@ impl Load {
         if self.failed.replace(true) {
             return;
         }
+        self.drops();
         // Cancel pending body measurements. A refusal label only reports size.
         self.delivered.replace(Arc::new(AtomicBool::new(true)));
         self.root.clear();
@@ -674,9 +703,16 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
                 ),
             );
         }
-        Page::Web { sandbox, .. } => {
+        Page::Web { sandbox, waits, .. } => {
             let network = app.network(&webkit, has(&sandbox, "allow-same-origin"))?;
             let content = webkit.content();
+            if waits {
+                let page = owner.clone();
+                webkit.hear(&content, "steps", WORLD, move |address| {
+                    page.upgrade().inspect(|load| load.moves.names(&address));
+                })?;
+                webkit.add_script(&content, moves::STEPS, WORLD);
+            }
             // The page gets the flags that the attribute gives a frame.
             let policy = format!("sandbox {sandbox}");
             let guest = Guest {
@@ -885,7 +921,7 @@ fn navigation(
     let (opens, window) = (webkit.clone(), owner.clone());
     view.connect_local("create", false, move |values| {
         if let Some(load) = window.upgrade().filter(|load| !load.failed.get()) {
-            open(&load, &opens.action(&values[1]));
+            open(&opens, &load, &opens.action(&values[1]));
         }
         Some(None::<Widget>.to_value())
     });
@@ -932,7 +968,7 @@ fn navigation(
             return Some(true.to_value());
         }
         if kind == webkit::NEW_WINDOW && load.web() {
-            open(&load, &step);
+            open(&webkit, &load, &step);
             return allow(false);
         }
         let web = origin(&step.address).is_some();
@@ -973,6 +1009,11 @@ fn navigation(
         if load.site.opens() {
             let ours = load.site.asks_for(&step);
             if ours && asks && step.redirect {
+                if load.waits() {
+                    load.holds(&webkit, "redirect", step.address, Some(decision));
+                    return Some(true.to_value());
+                }
+                load.presses(format!("redirect\n{}", step.address));
                 load.turns(&webkit, step.address);
                 return allow(false);
             }
@@ -982,6 +1023,15 @@ fn navigation(
             // A frame in the page is empty without this step too.
             if step.address.starts_with("about:blank") {
                 return allow(false);
+            }
+            let kind = step.kind();
+            if load.waits() && kind != webkit::BACK && load.moves.named(&step.address) {
+                load.holds(&webkit, kind, step.address, Some(decision));
+                return Some(true.to_value());
+            }
+            if load.waits() && kind == "form" && !load.scripts() {
+                load.finds(&webkit, step, decision);
+                return Some(true.to_value());
             }
             load.moves.starts(step);
         } else {
@@ -998,10 +1048,10 @@ fn navigation(
 /// Show the new window of a page with `allow-popups` in the browser of the person, once they have
 /// pressed something. A form that posts what they wrote opens nothing, since an address leaves it out.
 /// An app that decides gets each of them instead.
-fn open(load: &Load, step: &webkit::Step) {
+fn open(webkit: &Rc<WebKit>, load: &Rc<Load>, step: &webkit::Step) {
     if load.asks() {
         if step.gesture && origin(&step.address).is_some() {
-            load.presses(format!("{}\n{}", step.kind(), step.address));
+            load.decides(webkit, step.kind(), step.address.clone());
         }
         return;
     }

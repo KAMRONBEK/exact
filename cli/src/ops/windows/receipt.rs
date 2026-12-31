@@ -104,7 +104,9 @@ enum Cover {
 pub(super) struct Frame {
     pub window: usize,
     /// Number of input transitions presented, or None if the window discarded one.
-    pub delivered: Option<usize>,
+    delivered: Option<usize>,
+    pub state: Option<State>,
+    refusal: Option<Refusal>,
     /// The message that asks for a still window, and the request that the window now answers.
     pub hold: u32,
     pub keyboard: u32,
@@ -140,7 +142,51 @@ struct Page {
     changes: Vec<[u32; 3]>,
 }
 
+#[derive(Clone, Deserialize)]
+pub(super) struct State {
+    focus: String,
+    revision: u64,
+    active: Option<bool>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Refusal {
+    reason: String,
+    state: State,
+}
+
 impl Frame {
+    pub fn delivery(&self, seen: Option<&State>) -> Result<usize, Problem> {
+        if let Some(count) = self.delivered {
+            return Ok(count);
+        }
+        let Some(Refusal { reason, state }) = &self.refusal else {
+            return Err(Problem::Failed(
+                "Windows refused the input without a reason. Rebuild with matching Windows host source.".into(),
+            ));
+        };
+        let activation = |active| match active {
+            Some(true) => "active",
+            Some(false) => "inactive",
+            None => "unknown",
+        };
+        let mut why = format!("Windows refused the input. {reason}");
+        if let Some(last) = seen {
+            why.push_str(&format!(
+                " From the last frame read to input arrival, page focus {} → {}, page revision {} → {}, window {} → {}.",
+                last.focus, state.focus, last.revision, state.revision, activation(last.active), activation(state.active)
+            ));
+        } else {
+            why.push_str(&format!(
+                " Page focus {}, page revision {}, window {}.",
+                state.focus,
+                state.revision,
+                activation(state.active)
+            ));
+        }
+        Err(Problem::Failed(why))
+    }
+
     pub fn change_count(&self) -> usize {
         self.page.as_ref().map_or(0, |page| page.changes.len())
     }
@@ -564,6 +610,55 @@ mod tests {
         });
         change(&mut frame);
         serde_json::from_value(frame).unwrap()
+    }
+
+    #[test]
+    fn refused_after_focus_check() {
+        let seen = frame(|f| {
+            f["state"] = serde_json::json!({"focus":"words", "revision":7, "active":true});
+        });
+        let refused = frame(|f| {
+            f["delivered"] = serde_json::Value::Null;
+            f["refusal"] = serde_json::json!({
+                "reason":"The native editor lost keyboard focus.",
+                "state":{"focus":"stage", "revision":8, "active":false}
+            });
+        });
+        let Err(Problem::Failed(why)) = refused.delivery(seen.state.as_ref()) else {
+            panic!("a refusal must fail the step");
+        };
+        for fact in [
+            "lost keyboard focus",
+            "words",
+            "stage",
+            "7 → 8",
+            "active → inactive",
+        ] {
+            assert!(why.contains(fact), "{why}");
+        }
+    }
+
+    #[test]
+    fn refusal_keeps_the_state_at_arrival_across_repaints() {
+        let refused = frame(|f| {
+            f["delivered"] = serde_json::Value::Null;
+            f["state"] = serde_json::json!({"focus":"later", "revision":9, "active":true});
+            f["refusal"] = serde_json::json!({
+                "reason":"The edit exceeds the limit of 2 UTF-16 units.",
+                "state":{"focus":"words", "revision":8, "active":null}
+            });
+        });
+        let Err(Problem::Failed(why)) = refused.delivery(None) else {
+            panic!("a refusal must fail the step");
+        };
+        assert!(
+            why.contains("2 UTF-16 units")
+                && why.contains("words")
+                && why.contains("revision 8")
+                && !why.contains("later"),
+            "{why}"
+        );
+        assert!(matches!(frame(|_| {}).delivery(None), Ok(0)));
     }
 
     #[test]

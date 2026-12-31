@@ -38,6 +38,32 @@ impl Calls for DrawingCalls {
             c.poll();
         }
     }
+
+    fn poll_frame(&mut self) {
+        if let Self::AppCode(c) = self {
+            c.poll_frame();
+        }
+    }
+
+    fn has_pending_latest_streams(&self) -> bool {
+        match self {
+            Self::Queries(_) => false,
+            Self::AppCode(c) => c.has_pending_latest_streams(),
+        }
+    }
+
+    #[cfg(feature = "app-code-life")]
+    fn window_active(&mut self, active: bool) {
+        if let Self::AppCode(c) = self {
+            c.window_active(active);
+        }
+    }
+
+    fn attach_platform_main(&self, hook: crate::app_code::DesktopPlatformMainHook) {
+        if let Self::AppCode(c) = self {
+            c.attach_platform_main(hook);
+        }
+    }
 }
 
 pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
@@ -125,8 +151,9 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         ..Default::default()
     };
     #[cfg(feature = "app-code")]
-    let (queries, supervisor) = if let Some((lib_path, digest, http)) = app_code {
-        let code = crate::app_code::AppCode::open_file(&lib_path, Some(digest), &plan, http)?;
+    let (queries, supervisor) = if let Some((lib_path, digest, http, identity)) = app_code {
+        let code =
+            crate::app_code::AppCode::open_file(&lib_path, Some(digest), &plan, http, identity)?;
         (DrawingCalls::AppCode(code), None)
     } else {
         #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]

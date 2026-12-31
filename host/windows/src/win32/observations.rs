@@ -1,4 +1,5 @@
 //! Only the test program publishes the window and its painted targets.
+use crate::authored::{refusal, Native};
 use display::{frame::Grid, Rect};
 use exact_scene::Kind;
 use std::{fs, path::PathBuf};
@@ -7,22 +8,66 @@ use std::{fs, path::PathBuf};
 pub(super) const HOLD: u32 = super::WM_APP + 0x700;
 pub(super) const KEYBOARD: u32 = HOLD + 1;
 
+pub(super) type Delivery = Result<usize, serde_json::Value>;
+
 pub(crate) enum Request {
     Hold(usize),
     Delivered,
-    Refused,
+    Refused(u32, Native, &'static str),
     #[cfg(feature = "surfaces")]
-    Commit(u32, String),
+    Commit(u32, Native, String),
 }
 
 impl Request {
-    pub(super) fn accepted(self, _display: &mut crate::Display<impl crate::Sources>) -> bool {
-        match self {
-            Self::Delivered => true,
+    pub(super) fn deliver(
+        self,
+        display: &crate::Display<impl crate::Sources>,
+        count: usize,
+    ) -> Delivery {
+        let (node, native, reason) = match self {
+            Self::Delivered => return Ok(count + 1),
+            Self::Hold(_) => unreachable!("picture requests carry no input"),
+            Self::Refused(node, native, reason) => (node, native, reason),
             #[cfg(feature = "surfaces")]
-            Self::Commit(node, text) => _display.view.surfaces.commit(&_display.host, node, text),
-            _ => false,
-        }
+            Self::Commit(node, native, text) => {
+                match display.view.surfaces.commit(&display.host, node, text) {
+                    Ok(()) => return Ok(count + 1),
+                    Err(why) => (node, native, why),
+                }
+            }
+        };
+        Err(refusal(display, Some(node), native, reason))
+    }
+}
+
+pub(super) fn native(handle: usize) -> Native {
+    use super::{GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO, GUI_INMENUMODE, HWND};
+    use std::{mem::size_of, ptr::null_mut};
+    let hwnd = handle as HWND;
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Query the test window's own thread, never the foreground desktop.
+    let thread = unsafe { GetWindowThreadProcessId(hwnd, null_mut()) };
+    if thread == 0 || unsafe { GetGUIThreadInfo(thread, &mut info) } == 0 {
+        return Native {
+            keyboard: "unknown",
+            ..Default::default()
+        };
+    }
+    Native {
+        active: Some(info.hwndActive == hwnd),
+        keyboard: if info.hwndFocus == hwnd {
+            "the app window"
+        } else if info.hwndFocus.is_null() {
+            "none"
+        } else {
+            "another window"
+        },
+        menu: info.flags & GUI_INMENUMODE != 0,
+        captured: !info.hwndCapture.is_null(),
+        ..Default::default()
     }
 }
 
@@ -30,54 +75,54 @@ impl Request {
 /// presses it and a negative one releases it. Zero delivers the case's text.
 pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Request {
     use super::*;
+    let hwnd = GetFocus();
+    let mut facts = native(port.hwnd as usize);
+    facts.active = Some(GetActiveWindow() == port.hwnd);
+    facts.captured = !GetCapture().is_null();
+    #[cfg(feature = "forms")]
+    let editor = port.children.forms.as_ref();
+    #[cfg(feature = "forms")]
+    let field = editor.and_then(|e| e.test_field(node, hwnd, &mut facts));
+    let refused = |reason| Request::Refused(node, facts, reason);
     if code == 0 {
-        let Some(bytes) = directory()
-            .ok()
-            .and_then(|dir| fs::read(dir.join("edit")).ok())
-        else {
-            return Request::Refused;
-        };
-        let Ok((text, append)) = serde_json::from_slice::<(String, bool)>(&bytes) else {
-            return Request::Refused;
-        };
-        #[cfg(feature = "forms")]
-        if let Some(editor) = &port.children.forms {
-            if port.children.editor().is_some_and(|e| e.node == node) {
-                return match editor.type_text(port, node, text, append) {
-                    Ok(true) => Request::Delivered,
-                    _ => Request::Refused,
+        #[cfg(any(feature = "forms", feature = "surfaces"))]
+        {
+            let Some(bytes) = directory()
+                .ok()
+                .and_then(|dir| fs::read(dir.join("edit")).ok())
+            else {
+                return refused("The window could not read the edit file.");
+            };
+            let Ok((text, append)) = serde_json::from_slice::<(String, bool)>(&bytes) else {
+                return refused("The edit file has an invalid format.");
+            };
+            #[cfg(feature = "forms")]
+            if let Some((editor, field)) = editor.zip(field) {
+                return match editor.type_text(port, node, field, text, append) {
+                    Ok(()) => Request::Delivered,
+                    Err(why) => refused(why),
                 };
             }
+            #[cfg(feature = "surfaces")]
+            if !append {
+                return Request::Commit(node, facts, text);
+            }
         }
-        #[cfg(feature = "surfaces")]
-        if !append {
-            return Request::Commit(node, text);
-        }
-        return Request::Refused;
+        return refused("No native editor was installed for the target.");
     }
     let down = code > 0;
     let vk = code.unsigned_abs();
     let mut state = [0u8; 256];
     if vk >= state.len() || GetKeyboardState(state.as_mut_ptr()) == 0 {
-        return Request::Refused;
+        return refused("Windows could not read the state of this key.");
     }
-    let hwnd = GetFocus();
-    if hwnd != port.hwnd {
-        #[cfg(feature = "forms")]
-        if !port
-            .children
-            .editor()
-            .is_some_and(|e| e.window.0 == hwnd && (!down || e.node == node))
-        {
-            return Request::Refused;
-        }
-        #[cfg(not(feature = "forms"))]
-        return Request::Refused;
+    if hwnd != port.hwnd && !facts.focused_editor.is_some_and(|n| !down || n == node) {
+        return refused("The requested key has no matching window with keyboard focus.");
     }
     let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC_EX);
     let (message, flags) = crate::authored::key_message(&mut state, vk as u16, down, scan);
     if SetKeyboardState(state.as_ptr()) == 0 {
-        return Request::Refused;
+        return refused("Windows could not update the state of this key.");
     }
     let msg = MSG {
         hwnd,
@@ -90,7 +135,7 @@ pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Req
     match port.field_key(&msg) {
         Ok(true) => return Request::Delivered,
         Ok(false) => (),
-        Err(_) => return Request::Refused,
+        Err(_) => return refused("The native editor could not handle the key."),
     }
     TranslateMessage(&msg);
     DispatchMessageW(&msg);
@@ -104,7 +149,7 @@ pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Req
     while PeekMessageW(&mut typed, hwnd, first, last, PM_REMOVE) != 0 {
         if typed.message == WM_QUIT {
             PostQuitMessage(typed.wParam as i32);
-            return Request::Refused;
+            return refused("The window closed while processing the key.");
         }
         DispatchMessageW(&typed);
     }
@@ -115,7 +160,7 @@ pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Req
 pub(super) fn publish<C: crate::Sources>(
     display: &crate::Display<C>,
     window: usize,
-    delivered: Option<usize>,
+    delivered: &Delivery,
     bitmap: bool,
     held: Option<usize>,
     changes: &[[u32; 3]],
@@ -224,7 +269,9 @@ pub(super) fn publish<C: crate::Sources>(
     let shown = serde_json::json!({
         "page": crate::authored::page(host, display.view.shown, &covers, visible, minimized, changes),
         "window": window,
-        "delivered": delivered,
+        "delivered": delivered.as_ref().ok(),
+        "refusal": delivered.as_ref().err(),
+        "state": crate::authored::state(host, native(window).active),
         "hold": HOLD,
         "keyboard": KEYBOARD,
         "held": held,

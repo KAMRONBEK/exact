@@ -74,7 +74,8 @@ fn run(
         println!("{}{debug}", exact_windows_api::protocol(runner));
         return Ok(());
     }
-    let (app, plan, _page) = load(
+    #[cfg_attr(not(feature = "app-code-background"), allow(unused_mut))]
+    let (app, plan, mut _page) = load(
         runner,
         request,
         embedded,
@@ -103,6 +104,19 @@ fn run(
     let dev = request == Request::Dev;
     match (request, runner) {
         (Request::Verify, _) => Ok(()),
+        #[cfg(feature = "app-code-background")]
+        (Request::CleanBackground, _) => {
+            let _ = exact_windows::app_code_services::clean_background_schedules(&app.id, app.dev)?;
+            Ok(())
+        }
+        #[cfg(feature = "app-code-background")]
+        (Request::Background(source), _) => {
+            let Some(app_code) = _page.app_code.as_mut() else {
+                return Err("This app has no compiled app code for --background".into());
+            };
+            app_code.run_headless(source)?;
+            Ok(())
+        }
         (_, Runner::Plain) => open(plan, app, (), dev),
         #[cfg(feature = "standard")]
         _ => {

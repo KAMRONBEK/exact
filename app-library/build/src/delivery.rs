@@ -139,9 +139,26 @@ pub fn delivery_digest(
                     feed(bytes);
                 }
             }
-            Language::Laser | Language::Blood => {
+            Language::Laser | Language::Blood | Language::Alien => {
                 let mut files = BTreeMap::new();
                 files.insert(display_rel(&app_canon, main_file), text.into_bytes());
+                if *lang == Language::Alien {
+                    if let Ok(entries) = fs::read_dir(&app_canon) {
+                        let mut siblings: Vec<PathBuf> = entries
+                            .flatten()
+                            .map(|e| e.path())
+                            .filter(|p| {
+                                p.is_file()
+                                    && p.extension().and_then(|s| s.to_str()) == Some("aln")
+                                    && p.file_name().and_then(|s| s.to_str()) != Some("app.aln")
+                            })
+                            .collect();
+                        siblings.sort();
+                        for sib in siblings {
+                            insert_file(&app_canon, &sib, &mut files)?;
+                        }
+                    }
+                }
                 let cfg_json =
                     collect_code_config(app, &app_canon, manifest, lang.id(), false, &mut files)?;
                 feed(cfg_json.as_bytes());

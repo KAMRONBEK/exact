@@ -606,7 +606,7 @@ enum Paints {
 impl Paints {
     /// The rows whose colour is the page's own: text, surfaces, lines and
     /// the accent. `fill`, `stroke` and a symbol's palette are artwork's,
-    /// and a shadow darkens in either scheme, as UIKit's does.
+    /// and caption outlines and shadows can contrast with video in either scheme.
     fn of(name: &str) -> Option<Paints> {
         let rows = match crate::style_names::lookup(name)? {
             AttrTarget::Styles(rows) => rows,
@@ -614,9 +614,7 @@ impl Paints {
             _ => return None,
         };
         rows.iter().find_map(|row| match row {
-            StyleId::TextColor | StyleId::CaretColor | StyleId::TextStrokeColor => {
-                Some(Paints::Text)
-            }
+            StyleId::TextColor | StyleId::CaretColor => Some(Paints::Text),
             StyleId::BackgroundColor => Some(Paints::Surface),
             StyleId::BorderColorTop
             | StyleId::BorderColorRight

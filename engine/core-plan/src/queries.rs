@@ -168,7 +168,8 @@ pub const FRAME_EVENTS: [EventKind; 5] = [
     EventKind::Navigateerror,
 ];
 
-/// A posted action can stop a link only when the host knows its answer in advance.
+/// Whether the action of `navigate=` stops every step of a page. `None` leaves it to a branch, which
+/// only a host that waits for the action can follow.
 pub fn frame_veto(plan: &Plan, node: exact_plan::NodesRow) -> Option<bool> {
     node.handlers
         .iter()

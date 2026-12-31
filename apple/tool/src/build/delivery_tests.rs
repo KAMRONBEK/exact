@@ -1215,7 +1215,7 @@ fn an_ios_update_keeps_the_canvas_worlds_of_the_installed_app() {
         }
         let data = bootstrap(&signed_root()).to_string().into_bytes();
         let path = bundle.path();
-        let bytes = record_ios_needs(path, Some(data), plan, path, &manifest, false, None);
+        let bytes = record_ios_needs(path, Some(data), plan, path, &manifest, false, false);
         let recorded: exact_delivery::DeliveryBootstrap =
             serde_json::from_slice(&bytes.unwrap().unwrap()).unwrap();
         let mut names = recorded.linked_capabilities;
@@ -1340,10 +1340,14 @@ component Status
         app.path(),
         &manifest,
         false,
-        None,
+        false,
     )
     .unwrap();
     let list: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes.unwrap()).unwrap();
+    let source = ios_source_needs(app.path(), &plan).unwrap();
+    let mut missing =
+        exact_delivery::missing_capabilities(&source, &list.linked_capabilities).unwrap();
+    assert_eq!(missing.next(), None);
     let names = list.linked_capabilities.iter().filter_map(|name| {
         let (name, _digest) = name.split_once('#')?;
         let kinds = [exact_delivery::IOS_WIDGET, exact_delivery::IOS_ACTIVITY];
@@ -1466,4 +1470,12 @@ fn dynamic_core_links_delivery() {
         )
         .unwrap();
     assert!(product.bundle.join("delivery.json").is_file());
+    let work = product.bundle.parent().unwrap();
+    let links = fs::read_to_string(work.join("Links.swift")).unwrap();
+    assert!(
+        links.contains(r#"private let deliveryKinds = """#),
+        "the placeholder plan must not restrict the dynamic core"
+    );
+    let header = fs::read_to_string(work.join("Links.h")).unwrap();
+    assert!(header.contains("delivery_checked(void *, ExactDeliveryStatus,"));
 }

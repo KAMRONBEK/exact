@@ -147,6 +147,7 @@ fn seeded_a_window_with_activities_opens_the_pane() {
     let name = "sidebar::tests::seeded_a_window_with_activities_opens_the_pane";
     in_app(name, plan(), use_the_pane(), |app, plan| {
         let local = api::activity::Local {
+            id: app.id,
             dev: false,
             images: app.images,
             name: app.name,
@@ -156,6 +157,8 @@ fn seeded_a_window_with_activities_opens_the_pane() {
             installed: None,
             #[cfg(feature = "page-activities")]
             page: None,
+            #[cfg(feature = "app-code")]
+            app_code: None,
         };
         activity::show(local, LaunchUrl::default(), false, ())
     });

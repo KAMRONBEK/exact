@@ -1,0 +1,30 @@
+routes nav:
+  home "/"
+    editor "/editor" fullscreen
+
+component App:
+  state log = ""
+  state hidden = false
+  action record(source: string):
+    log = log + source
+  action openEditor:
+    nav = push(nav, "/editor")
+  action hideTools:
+    hidden = true
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for entry in stack(nav) key=entry.id:
+        if entry.name == "editor":
+          column navigationKey=`${entry.id}` navigationPresentation="fullscreen" navigationBar="none" position="absolute" inset=0 background-color="Canvas" padding=60:
+            text `Editor ${log}`
+            button "Save draft" aria-keyshortcuts="Meta+Shift+S" display=(hidden ? "none" : "flex") press=record("D")
+            button "Save quietly" -exact-menu="shortcut only" aria-keyshortcuts="Meta+Shift+S" disabled=(!hidden) press=record("Q")
+            button "Hide tools" press=hideTools
+            button "Close" press=leave
+        else:
+          column navigationKey=`${entry.id}` navigationBar="none" position="absolute" inset=0 padding=60:
+            text `Home ${log}`
+            button "Save all" aria-keyshortcuts="Meta+Shift+S Meta+Shift+K" press=record("H")
+            button "Edit" press=openEditor

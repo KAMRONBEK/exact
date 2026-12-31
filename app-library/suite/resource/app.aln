@@ -1,0 +1,8 @@
+(import exact_app)
+
+(def exact-sources () -> str "greet")
+
+(def greet ((key str)) -> Task
+  (if (equal key "bad")
+    (task-fail "E_REFUSED" "bad key")
+    (task-ok (cat "hello:" key))))

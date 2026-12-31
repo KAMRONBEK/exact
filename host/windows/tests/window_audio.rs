@@ -1,83 +1,13 @@
 //! Exercise process loopback without opening a picker or reading the screen.
 #![cfg(windows)]
-use std::sync::Mutex;
-use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
-
-struct Apartment;
-
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        unsafe { RoUninitialize() }
-    }
-}
-
-fn apartment() -> windows::core::Result<Apartment> {
-    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }?;
-    Ok(Apartment)
-}
-
-mod picker {
-    pub struct Selection {
-        pub hwnd: windows::Win32::Foundation::HWND,
-        pub process: u32,
-        pub thread: u32,
-    }
-}
-
-#[derive(Default)]
-struct Inbox(Mutex<Option<&'static str>>);
-
-impl Inbox {
-    fn stopped(&self) -> bool {
-        self.0.lock().unwrap().is_some()
-    }
-
-    fn stop(&self, reason: &'static str) {
-        self.0.lock().unwrap().get_or_insert(reason);
-    }
-}
+#[path = "player/capture.rs"]
+mod capture;
+use capture::{apartment, picker, Inbox};
 
 mod audio {
     include!("../../../modules/schema/src/local/install/window-capture/audio.rs");
+    use super::capture::Window;
     use std::{sync::mpsc, time::Duration};
-    use windows::{core::w, Win32::UI::WindowsAndMessaging::*};
-
-    struct Window(Selection);
-
-    impl Window {
-        fn create() -> Result<Self> {
-            unsafe {
-                let hwnd = CreateWindowExW(
-                    Default::default(),
-                    w!("STATIC"),
-                    w!(""),
-                    Default::default(),
-                    0,
-                    0,
-                    0,
-                    0,
-                    Some(HWND_MESSAGE),
-                    None,
-                    None,
-                    None,
-                )?;
-                let mut process = 0;
-                let thread = GetWindowThreadProcessId(hwnd, Some(&mut process));
-                assert_eq!(process, std::process::id());
-                Ok(Self(Selection {
-                    hwnd,
-                    thread,
-                    process,
-                }))
-            }
-        }
-    }
-
-    impl Drop for Window {
-        fn drop(&mut self) {
-            unsafe { DestroyWindow(self.0.hwnd) }.unwrap();
-        }
-    }
 
     #[test]
     #[ignore = "requires Windows process loopback"]

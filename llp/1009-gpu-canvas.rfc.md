@@ -417,7 +417,9 @@ the three app roots. The writer wakes the window for each result in order. Only 
 `FrameCapture`, including on failure. A failed draw cancels reads even when the window
 has no room for another message.
 
-A press focuses the canvas. Windows accepts `inputmode="text"` and `inputmode="none"` on a
+A press focuses the canvas. When the window loses keyboard focus, clear page focus
+only if the canvas still owns it. A drawer reply may already have focused a field.
+Windows accepts `inputmode="text"` and `inputmode="none"` on a
 surface. Neither hint opens a software keyboard. The drawer hears physical keys, including Tab.
 Ctrl+Tab and Ctrl+Shift+Tab leave the canvas in either direction. A failed canvas takes no input or focus.
 The page's pointer and `keydown` handlers still run. A wheel step goes only to the drawer unless

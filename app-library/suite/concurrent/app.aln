@@ -1,0 +1,65 @@
+(import exact_app)
+
+(def exact-sources () -> str "fastCall, slowCall, fanOut, startBg, bgState")
+
+(def app-init () -> str "")
+
+(def fast-call ((n f64)) -> Task
+  (task-ok (cat "fast:" (f64-int-str n))))
+
+(def slow-call ((kind str)) -> Task
+  (if (equal kind "bad")
+    (task-fail "E_REFUSED" "bad call")
+    (task-do
+      (rep <- (http-send (http-get "https://api.example.test/slow")))
+      (task-ok (HttpReply-body rep)))))
+
+(def- build-fan-tasks ((i i64) (total i64) (acc (list Task))) -> (list Task)
+  (if (>= i total)
+    (reverse acc)
+    (let* ((group (if (< i 17) 0 (if (< i 34) 1 2)))
+           (url (cat "https://api.example.test/fan/" (number-to-string group) "/" (number-to-string i)))
+           (t (task-do
+                (rep <- (http-send (http-get url)))
+                (task-ok (HttpReply-body rep)))))
+      (build-fan-tasks (+ i 1) total (cons t acc)))))
+
+(def- nth-str ((xs (list str)) (i i64)) -> str
+  (if (null xs) "" (if (= i 0) (car xs) (nth-str (cdr xs) (- i 1)))))
+
+(def- check-groups ((xs (list str)) (i i64) (a str) (b str) (c str)) -> bool
+  (if (null xs)
+    t
+    (let ((want (if (< i 17) a (if (< i 34) b c))))
+      (if (equal (car xs) want)
+        (check-groups (cdr xs) (+ i 1) a b c)
+        nil))))
+
+(def fan-out ((count f64)) -> Task
+  (let ((total (f64->int count)))
+    (task-do
+      (bodies <- (task-join-all (build-fan-tasks 0 total nil)))
+      (let n (list-length bodies))
+      (if (< n 35)
+        (task-ok (number-to-string n))
+        (let ((a (nth-str bodies 0))
+              (b (nth-str bodies 17))
+              (c (nth-str bodies 34)))
+          (if (check-groups bodies 0 a b c)
+            (task-ok (cat (number-to-string total) ":" a ":" b ":" c))
+            (task-ok "mismatch")))))))
+
+(def start-bg () -> Task
+  (task-do
+    (task-spawn
+      (task-catch
+        (task-do
+          (rep <- (http-send (http-json-str (http-post "https://api.example.test/bg") "\"audit\"")))
+          (state-set (HttpReply-body rep)))
+        (lambda (_) (task-ok nil))))
+    (task-ok "started")))
+
+(def bg-state ((_n f64)) -> Task
+  (task-do
+    (v <- (state-get))
+    (task-ok (if (or (null v) (= (len v) 0)) "idle" v))))

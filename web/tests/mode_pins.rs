@@ -1299,3 +1299,54 @@ mod repairs;
 mod ink;
 #[path = "mode-pins/window.rs"]
 mod window;
+
+#[test]
+fn caption_strokes_paint_first_unless_the_author_sets_the_order() {
+    for (order, expected) in [
+        ("", "stroke fill"),
+        (r#" paint-order="fill stroke""#, "normal"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("app");
+        fixture(&app, &format!(
+            "component App:\n  view:\n    text \"Outline\" -webkit-text-stroke=\"8px light-dark(red, blue)\"{order}\n"
+        ));
+        let html = build(&app, &temp.path().join("out"), false);
+        assert!(html.contains("-webkit-text-stroke-width:8px"), "{html}");
+        assert_eq!(html.matches("paint-order:").count(), 1, "{html}");
+        assert!(html.contains(&format!("paint-order:{expected};")), "{html}");
+    }
+}
+
+#[test]
+fn caption_strokes_follow_the_width_in_live_views() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    fixture(
+        &app,
+        r#"component App:
+  state lit = false
+  action flip:
+    lit = !lit
+  view:
+    column:
+      button "Flip" press=flip
+      text "Zero" -webkit-text-stroke="0"
+      text "Numeric" -webkit-text-stroke-width=0
+      text "Dynamic" -webkit-text-stroke=(lit ? "6px black" : "0")
+      if lit:
+        text "Mounted" -webkit-text-stroke="8px red"
+        text "Custom" -webkit-text-stroke="7px red" paint-order="fill stroke"
+"#,
+    );
+    let html = build(&app, &temp.path().join("out"), false);
+    let (initial, live) = html.rsplit_once("<script>").unwrap();
+    assert_eq!(initial.matches("-webkit-text-stroke-width:0px").count(), 3);
+    assert_eq!(
+        live.matches("paint-order:stroke fill;").count(),
+        2,
+        "{live}"
+    );
+    assert_eq!(live.matches("paint-order:normal;").count(), 1);
+    assert!(!initial.contains("paint-order:"), "{initial}");
+}

@@ -540,7 +540,10 @@ final class SessionView: UIView {
         enableListPlacement(raw)
         try prepareButtonMetrics(self, raw, openAtCreation)
         #if DEVELOPMENT
-          try Self.installDevelopmentSites(raw, table: liveDevSites(for: screen))
+          // Bundled and live source locations belong to their own plans.
+          if !runsDeliveredPlan(self) {
+            try Self.installDevelopmentSites(raw, table: liveDevSites(for: screen))
+          }
         #endif
         #if NOTES && !RESIDENT
           if !CommandLine.arguments.contains("--notes-suite") {
@@ -1109,6 +1112,7 @@ private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }
 private func prepareDeliveryHost(_: some UIView) {}
 
 private func loadDeliveryPlan(_: some UIView) -> Data? { nil }
+private func runsDeliveredPlan(_: some UIView) -> Bool { false }
 @MainActor private func liveDevPlan<T: UIViewController>(for _: T?) -> Data? { nil }
 @MainActor private func liveDevSites<T: UIViewController>(for _: T?) -> Data? { nil }
 

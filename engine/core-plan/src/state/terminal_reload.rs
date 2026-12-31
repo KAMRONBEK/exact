@@ -57,6 +57,7 @@ pub fn is_carryable_root_slot(plan: &Plan, id: SlotsId) -> bool {
         return false;
     }
     !plan.mutations.iter().any(|m| m.slot == id)
+        && !plan.visit_status().any(|(slot, ..)| slot == id)
 }
 
 /// Structural + field-name compatibility check between `old_ty` in `old_plan` and `new_ty`

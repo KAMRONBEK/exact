@@ -241,6 +241,8 @@ pub mod strings;
 pub mod surface_arguments;
 mod surface_colors;
 pub mod value;
+mod visit_status;
+pub use visit_status::VisitStatus;
 
 /// Generated from `tables/format.json`.
 #[allow(missing_docs, clippy::all)]

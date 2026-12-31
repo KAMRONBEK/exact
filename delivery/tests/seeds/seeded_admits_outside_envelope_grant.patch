@@ -1,12 +1,12 @@
 --- a/delivery/src/lib.rs
 +++ b/delivery/src/lib.rs
-@@ -490,9 +490,6 @@
+@@ -488,9 +488,6 @@
              manifest.plan_format
          )));
      }
 -    if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
 -        return Err(Error::Envelope(format!("grant {grant}")));
 -    }
-     // Unlike a feature, a widget or a table that the update no longer has is a difference too.
-     let (listed, installed) = (&manifest.linked_capabilities, &envelope.linked_capabilities);
-     let changed = listed.symmetric_difference(installed);
+     let mut missing =
+         missing_capabilities(&manifest.linked_capabilities, &envelope.linked_capabilities)
+             .map_err(|what| {

@@ -1,0 +1,38 @@
+// What `app.rs` makes of a Markdown file. A block is one row of the page. A table row has `cells`,
+// and any other block has `spans`.
+type Heading = { id: string, level: number, title: string }
+
+type Span = { text: string, href: string, tone: string, bold: bool, italic: bool, code: bool, strike: bool }
+
+type Cell = { spans: Span[], align: string, word: number, weight: number }
+
+type Block = {
+  id: string,
+  kind: string,
+  level: number,
+  indent: number,
+  quote: number,
+  callout: string,
+  marker: string,
+  task: string,
+  spans: Span[],
+  cells: Cell[],
+  source: string,
+  alt: string,
+  href: string,
+  width: number,
+  ratio: number,
+  language: string,
+  longest: number,
+  anchor: string,
+  gap: number,
+  inner: number,
+}
+
+type Doc = {
+  file: string,
+  title: string,
+  partial: bool,
+  headings: Heading[400],
+  blocks: Block[40000],
+}

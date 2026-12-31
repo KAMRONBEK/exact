@@ -1,0 +1,32 @@
+(import exact_app)
+
+(def exact-sources () -> str "waitFor, raceTimeout, checkClock")
+
+(def wait-for ((ms f64)) -> Task
+  (let ((want (if (f64> ms 0.0) (f64->int ms) 0)))
+    (task-do
+      (c0 <- (clock-now))
+      (sleep want)
+      (c1 <- (clock-now))
+      (let elapsed (f64- (clock-mono-ms c1) (clock-mono-ms c0)))
+      (if (f64< elapsed (f64 want))
+        (task-fail "E_EARLY" "timer fired before its deadline")
+        (task-ok (cat "slept:" (number-to-string want)))))))
+
+(def race-timeout () -> Task
+  (task-race
+    (task-do (sleep 50) (task-ok "timed-out"))
+    (task-do (sleep 5000) (task-ok "finished"))))
+
+(def check-clock () -> Task
+  (task-do
+    (c0 <- (clock-now))
+    (sleep 10)
+    (c1 <- (clock-now))
+    (let wall0 (clock-wall-ms c0))
+    (let elapsed (f64- (clock-mono-ms c1) (clock-mono-ms c0)))
+    (if (and (f64> wall0 1600000000000.0)
+             (f64>= elapsed 10.0)
+             (not (equal (Clock-entropy c0) (Clock-entropy c1))))
+      (task-ok "clock-ok")
+      (task-ok "clock-bad"))))

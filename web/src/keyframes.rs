@@ -19,6 +19,37 @@ fn names(value: &lowering::Expr, used: &mut BTreeSet<String>) -> Option<()> {
     }
 }
 
+/// The name of a rule in CSS. The page around an embedded app can have another rule of that name,
+/// so there it has a digest of the rule.
+fn rule_name(plan: &Plan, name: &str) -> String {
+    let rule = plan
+        .facts
+        .route_options
+        .embedded
+        .then(|| {
+            plan.keyframes
+                .iter()
+                .find(|rule| plan.str(rule.name) == name)
+        })
+        .flatten();
+    match rule {
+        Some(rule) => {
+            let digest = crate::embed_build::digest(&[plan.str(rule.css)]);
+            format!("{name}-{}", &digest[..8])
+        }
+        None => name.into(),
+    }
+}
+
+/// The `animation` shorthand of `list`, with the names that `stylesheet` gives the rules.
+pub(crate) fn shorthand(plan: &Plan, list: &Animations) -> String {
+    let mut list = list.clone();
+    for animation in &mut list.0 {
+        animation.name = rule_name(plan, &animation.name);
+    }
+    list.css()
+}
+
 /// Writes the rules that the document's animations name, and those in `used`.
 pub(crate) fn stylesheet(plan: &Plan, mut used: BTreeSet<String>) -> String {
     if plan.keyframes.is_empty() {
@@ -45,7 +76,8 @@ pub(crate) fn stylesheet(plan: &Plan, mut used: BTreeSet<String>) -> String {
         let name = plan.str(rule.name);
         if dynamic || used.contains(name) {
             css.push_str("@keyframes ");
-            cssparser::serialize_identifier(name, &mut css).expect("write to string");
+            cssparser::serialize_identifier(&rule_name(plan, name), &mut css)
+                .expect("write to string");
             css.push('{');
             css.push_str(plan.str(rule.css));
             css.push('}');

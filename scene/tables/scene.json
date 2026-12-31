@@ -5812,6 +5812,19 @@
       ]
     },
     {
+      "name": "TextStroke",
+      "rows": "text_strokes",
+      "feature": "text_line_ink",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["width", "f32", "finite_nonneg"],
+        ["light", "u32"],
+        ["dark", "u32"]
+      ]
+    },
+    {
       "name": "ComboReference",
       "rows": "combo_references",
       "feature": "mac_combobox",
@@ -5884,6 +5897,8 @@
       "max_text_size",
       "text_decoration_line",
       "text_decoration_color",
+      "text_stroke_width",
+      "text_stroke_color",
       "text_transform",
       "box_shadow",
       "clip_path",
@@ -5921,6 +5936,8 @@
       "allows_tightening",
       "text_decoration_line",
       "text_decoration_color",
+      "text_stroke_width",
+      "text_stroke_color",
       "text_transform",
       "direction"
     ],
@@ -5954,6 +5971,8 @@
       "allows_tightening",
       "text_decoration_line",
       "text_decoration_color",
+      "text_stroke_width",
+      "text_stroke_color",
       "text_transform",
       "direction"
     ]

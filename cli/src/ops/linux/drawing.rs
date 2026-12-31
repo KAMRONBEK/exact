@@ -727,7 +727,19 @@ fn link_app_code(
         "vulkan-canvas"
     };
     let app_code_feature = if http { "app-code-http" } else { "app-code" };
-    let features = format!(r#"{base_feature}", "{app_code_feature}"#);
+    let mut features = format!(r#"{base_feature}", "{app_code_feature}"#);
+    if let Some(code) = &bound.app_code {
+        for svc in &code.services {
+            match svc.as_str() {
+                "timers" => features.push_str(r#"", "app-code-timers"#),
+                "life" => features.push_str(r#"", "app-code-life"#),
+                "secrets" => features.push_str(r#"", "app-code-secrets"#),
+                "files" => features.push_str(r#"", "app-code-files"#),
+                "background" => features.push_str(r#"", "app-code-background"#),
+                _ => {}
+            }
+        }
+    }
     for (name, template) in [
         ("Cargo.toml", HOST),
         ("data/Cargo.toml", DATA),

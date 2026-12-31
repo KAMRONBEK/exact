@@ -293,6 +293,27 @@ impl Drop for Invocation {
 }
 
 impl IbexAppCarrier {
+    /// The generated iterator passes the stream prefix and operation separately or
+    /// as one constant. A Contract subscription leaves neither in the script.
+    pub fn reads_local_streams(bytes: &[u8]) -> bool {
+        let Ok(module) = crate::verified_module(bytes) else {
+            return false;
+        };
+        let Ok(view) = ibex_bc::verify_module_header(module.ibc) else {
+            return false;
+        };
+        let mut host = false;
+        let mut stream = false;
+        for i in 0..view.header.num_strings {
+            match view.string_entry(i).map(|entry| entry.raw) {
+                Some(name) if name == crate::TURN_HOST_GLOBAL.as_bytes() => host = true,
+                Some(op) if op.starts_with(STREAM.as_bytes()) => stream = true,
+                _ => {}
+            }
+        }
+        host && stream
+    }
+
     pub fn start_local_call(&self, source: &str, args: &[u8]) -> LocalCall {
         self.start_issued(None, source, args, None, |_| {})
     }

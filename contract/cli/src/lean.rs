@@ -1050,6 +1050,12 @@ impl Emitter<'_> {
             Expr::Call(name, args, span) if name == "pending" && args.len() == 2 => {
                 return Err(refuse("keyed pending reads are outside the model", *span))
             }
+            Expr::Call(name, _, span) if name == contract_syntax::ast::VISIT => {
+                return Err(refuse(
+                    "the status of one visit is outside the model",
+                    *span,
+                ))
+            }
             // `pending(x)`/`failed(x)` name a resource or a mutation: a
             // prop's ascription around the name is not an expression here.
             Expr::Call(name, args, _)

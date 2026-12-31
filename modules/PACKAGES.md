@@ -427,7 +427,9 @@ component AppleAge:
           text "Ready"
 ```
 
-| Android operation | Arguments | Result | Grant |
+Android has one operation.
+
+| Operation | Arguments | Result | Grant |
 |---|---|---|---|
 | `requestPlayAgeSignals` | `mandatoryOnly: bool` | `PlayAgeSignals` | `device.age-range` |
 
@@ -458,7 +460,9 @@ On iOS, build a standalone app with Xcode 27 or later. Enable
 [Declared Age Range](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.declared-age-range)
 for the App ID and regenerate the provisioning profile.
 
-| iOS operation | Arguments | Result | Grant |
+iOS has three operations.
+
+| Operation | Arguments | Result | Grant |
 |---|---|---|---|
 | `isEligibleForAgeFeatures` | none | `AgeEligibility` | `device.age-range` |
 | `requiredRegulatoryFeatures` | none | `AgeRequirements` | `device.age-range` |

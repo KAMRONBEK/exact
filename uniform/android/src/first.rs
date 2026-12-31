@@ -1,5 +1,5 @@
 //! What a thread makes of a session's first scene while the host takes it.
-use crate::{colours, controls::is_control, looks::Looks};
+use crate::{colours, contrast, controls::is_control, looks::Looks};
 use exact_painted::{APART, Clipper, Drawing, Part, Read};
 use exact_scene::{Revision, Snapshot, exgl};
 use exact_uniform::{
@@ -33,13 +33,21 @@ impl Look {
     ) -> (Page, Vec<String>) {
         let platform = |node, role| colours::of(scene, palette, node, role);
         let (of, all) = in_scene(scene, platform);
+        let words = (looks.contrast).then(|| contrast::words(scene, self.scheme, &of));
+        let of: &dyn Fn(_, _, _, _) -> _ = match &words {
+            Some(words) => words,
+            None => &of,
+        };
         let manner = Manner {
             scheme: self.scheme,
             scale: self.scale,
             by: self.by,
             looks: looks.all(),
             lines: &[],
-            colours: Colours { of: &of, all },
+            colours: Colours {
+                of,
+                all: all || looks.contrast,
+            },
         };
         let (page, refused) = lower_rest(display, clippers, pictures, vectors, manner);
         (looks.show(page), refused)

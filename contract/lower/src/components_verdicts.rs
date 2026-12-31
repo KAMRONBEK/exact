@@ -261,6 +261,134 @@ fn a_window_that_a_call_leaves_without_an_end_stays_with_its_call() {
 }
 
 #[test]
+fn web_buttons_share_a_drawing_beside_the_label_slot() {
+    let lower = |source: &str| {
+        let options = crate::LowerOptions {
+            web_target: true,
+            capture_framing_census: true,
+            ..Default::default()
+        };
+        let (plan, census) =
+            lower_with_options(source, None, crate::ComponentTier::Frames, options);
+        for row in census.unwrap().components {
+            assert_eq!(row.rejection_reason, None, "{}", row.name);
+            assert_eq!(row.remaining_inline_uses, 0);
+            assert_eq!(row.final_defs.len(), 1);
+        }
+        (plan.nodes.len(), plan.encode().len())
+    };
+    for (ty, fill, colors) in [
+        (
+            "Tone",
+            r##"tone == "primary" ? "#2563eb" : "#475569""##,
+            ["primary", "secondary"],
+        ),
+        ("string", "tone", ["#2563eb", "#475569"]),
+    ] {
+        for count in [4, 60] {
+            let calls = (0..count)
+                .map(|i| {
+                    format!(
+                        "      WrapperButton(label=\"Action {i}\", tone=\"{}\", press=inc)\n",
+                        colors[i % 2]
+                    )
+                })
+                .collect::<String>();
+            let source = format!(
+                r#"enum Tone = "primary" | "secondary"
+component App:
+  state count = 0
+  action inc:
+    count = count + 1
+  view:
+    column gap=8 padding=16:
+{calls}      text `${{count}}`
+component WrapperButton(label: string, tone: {ty}, press: action()):
+  view:
+    ActionButton(tone=tone, press=press):
+      text label
+component ActionButton(tone: {ty}, press: action(), id: string = ""):
+  slot
+  state down = false
+  action onDown:
+    down = true
+  action onUp:
+    down = false
+  derive activeR = down ? 8 : 20
+  derive fill = {fill}
+  view:
+    button id=id press=press pointerdown=onDown pointerup=onUp appearance="none"
+      position="relative"
+      background-color=(down ? fill : "transparent")
+      DRAW
+      row position="relative" pointer-events="none":
+        children
+"#
+            );
+            let drawing = r#"svg position="absolute" width="100%" height="100%" aria-hidden=true:
+        rect x=0 y=0 width="100%" height="100%" rx=activeR ry=activeR fill=fill transition="rx 200ms ease, ry 200ms ease""#;
+            let inline = source.replace("DRAW", drawing);
+            let split = source.replace("DRAW", "ShapeBackdrop(activeR=activeR, tone=tone)")
+                + &format!("component ShapeBackdrop(activeR: number, tone: {ty}):\n  derive fill = {fill}\n  view:\n    {}\n", drawing.replace("\n        ", "\n      "));
+            let (nodes, bytes) = lower(&inline);
+            let (control, size) = lower(&split);
+            assert_eq!((nodes, control), (7, 7));
+            assert!(bytes <= size + 128, "{ty} {count}: {bytes} vs {size}");
+        }
+    }
+}
+
+#[test]
+fn slots_and_named_shapes_inside_a_web_drawing_need_the_call() {
+    let slot = r#"component App:
+  view:
+    column:
+      Drawing():
+        circle r=4
+      Drawing():
+        circle r=8
+component Drawing():
+  slot
+  view:
+    row:
+      svg width=20 height=20:
+        g:
+          children
+"#;
+    let named = r#"component App:
+  view:
+    column:
+      Drawing(size=4)
+      Drawing(size=8)
+component Drawing(size: number):
+  view:
+    row:
+      svg width=20 height=20:
+        circle r=size
+        Dot()
+component Dot():
+  view:
+    circle id="dot" r=2
+"#;
+    for (source, reason) in [(slot, "svg-children"), (named, "computed-svg")] {
+        let options = crate::LowerOptions {
+            web_target: true,
+            capture_framing_census: true,
+            ..Default::default()
+        };
+        let (_, census) = lower_with_options(source, None, crate::ComponentTier::Frames, options);
+        let census = census.unwrap();
+        let drawing = census
+            .components
+            .iter()
+            .find(|c| c.name == "Drawing")
+            .unwrap();
+        assert_eq!(drawing.rejection_reason.as_deref(), Some(reason));
+        assert_eq!(drawing.remaining_inline_uses, 2);
+    }
+}
+
+#[test]
 fn local_commands_share_one_action_for_all_calls() {
     let calls: String = (0..12)
         .map(|i| format!("      Item(id=\"a{i}\")\n"))

@@ -53,7 +53,7 @@ final class Remote {
 
   #if GAME
     func record(_ json: String) throws {
-      let accepted = Array("world".utf8).withUnsafeBufferPointer { name in
+      let accepted = Array(gameSurface.utf8).withUnsafeBufferPointer { name in
         Array(json.utf8).withUnsafeBufferPointer { bytes in
           exact_session_set_surface_record(
             session, name.baseAddress, name.count, bytes.baseAddress, bytes.count)
@@ -72,7 +72,7 @@ final class Remote {
         // The next read invalidates both slices.
         let name = String(
           decoding: UnsafeBufferPointer(start: target, count: targetSize), as: UTF8.self)
-        guard name == "world" else { throw Refusal(description: "Unknown surface \(name)") }
+        guard name == gameSurface else { throw Refusal(description: "Unknown surface \(name)") }
         result.append(
           String(decoding: UnsafeBufferPointer(start: text, count: textSize), as: UTF8.self))
       }

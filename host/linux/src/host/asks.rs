@@ -20,6 +20,8 @@ pub enum Ask {
     Stop,
     /// Go to an address that no web page has.
     Refused,
+    /// Take the step that waits under this number, or leave it.
+    Answer(u64, bool),
 }
 
 /// What a page of the web did, for the action of the `event`.
@@ -158,7 +160,8 @@ impl Told {
             && (self.event == EventKind::Currententrychange || alone(self) && alone(last))
     }
 
-    /// Give it to the action of the `iframe`, if that still shows this source.
+    /// Give it to the action of the `iframe`, if that still shows this source. Returns whether a step
+    /// that waits for the action may go on.
     pub(crate) fn report<
         const DATA: bool,
         const EDITS: bool,
@@ -168,7 +171,7 @@ impl Told {
         &self,
         engine: &mut CoreEngine<DATA, EDITS, ROUTES, SELECT>,
         page: (u64, Target, u32, &str),
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let state = [self.back, self.forward, self.loading];
         let texts = [
             &self.url,

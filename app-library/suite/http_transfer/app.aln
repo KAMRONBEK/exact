@@ -1,0 +1,94 @@
+(import exact_app)
+(import exact_pv)
+
+(def exact-sources () -> str "transferOp")
+
+(def- nth-pv ((xs (list PvVal)) (i i64)) -> PvVal
+  (if (null xs) (PvUnit) (if (= i 0) (car xs) (nth-pv (cdr xs) (- i 1)))))
+
+(def- pv-str ((v PvVal)) -> str
+  (match v ((PvText s) s) (_ "")))
+
+(def- pv-i64 ((v PvVal)) -> i64
+  (match v ((PvNum x) (f64->int x)) (_ 0)))
+
+(def- pv-opt-i64 ((v PvVal) (fallback i64)) -> i64
+  (match v
+    ((PvSome inner) (pv-i64 inner))
+    (_ fallback)))
+
+(def- list-has-tid? ((xs (list PvVal)) (tid str)) -> bool
+  (if (null xs)
+    nil
+    (let ((id0 (match (car xs) ((PvList fs) (pv-str (nth-pv fs 0))) (_ ""))))
+      (if (equal id0 tid) t (list-has-tid? (cdr xs) tid)))))
+
+(def- wait-complete ((tid str)) -> Task
+  (task-do
+    (ev <- (transfer-wait tid))
+    (let k (TransferEv-kind ev))
+    (cond
+      ((= k (TRANSFER_EVENT_COMPLETED))
+       (let ((st (if (TransferEv-has-status ev) (TransferEv-status ev) 200)))
+         (task-ok (cat tid ":" (number-to-string st) ":" (number-to-string (TransferEv-bytes-done ev))))))
+      ((= k (TRANSFER_EVENT_FAILED))
+       (task-fail "E_TRANSFER" (TransferEv-error ev)))
+      (t (wait-complete tid)))))
+
+(def transfer-op ((op str)) -> Task
+  (cond
+    ((equal op "start")
+     (task-do
+       (r <- (transfer-download "bg-1" "https://api.example.test/archive.bin" "archive.bin" nil))
+       (if (not (SvcReply-ok r))
+         (task-fail (SvcReply-code r) (SvcReply-message r))
+         (match (SvcReply-meta r)
+           ((PvList fs)
+            (if (equal (pv-str (nth-pv fs 4)) "completed")
+              (task-ok (cat "bg-1:"
+                            (number-to-string (pv-opt-i64 (nth-pv fs 7) 200))
+                            ":"
+                            (number-to-string (pv-i64 (nth-pv fs 5)))))
+              (wait-complete "bg-1")))
+           (_ (wait-complete "bg-1"))))))
+    ((equal op "find")
+     (task-do
+       (st <- (transfer-status "bg-1"))
+       (if (not (SvcReply-ok st))
+         (task-fail (SvcReply-code st) (SvcReply-message st))
+         (match (SvcReply-meta st)
+           ((PvSome (PvList fs))
+            (task-do
+              (let state-name (pv-str (nth-pv fs 4)))
+              (ls <- (transfer-list))
+              (if (not (SvcReply-ok ls))
+                (task-fail (SvcReply-code ls) (SvcReply-message ls))
+                (let ((ok-in-list (match (SvcReply-meta ls)
+                                    ((PvList items) (list-has-tid? items "bg-1"))
+                                    (_ nil))))
+                  (if (not ok-in-list)
+                    (task-fail "E_MISSING" "bg-1 missing from list")
+                    (task-do
+                      (rd <- (file-private-read "archive.bin"))
+                      (if (not (SvcReply-ok rd))
+                        (task-fail (SvcReply-code rd) (SvcReply-message rd))
+                        (task-ok (cat "found:" state-name ":" (SvcReply-data rd))))))))))
+           (_ (task-fail "E_MISSING" "bg-1 missing after reload"))))))
+    ((equal op "cancel")
+     (task-do
+       (st <- (transfer-download "bg-2" "https://api.example.test/slow.bin" "slow.bin" nil))
+       (if (not (SvcReply-ok st))
+         (task-fail (SvcReply-code st) (SvcReply-message st))
+         (task-do
+           (c <- (transfer-cancel "bg-2"))
+           (if (not (SvcReply-ok c))
+             (task-fail (SvcReply-code c) (SvcReply-message c))
+             (task-do
+               (q <- (transfer-status "bg-2"))
+               (match (SvcReply-meta q)
+                 ((PvSome (PvList fs))
+                  (if (equal (pv-str (nth-pv fs 4)) "cancelled")
+                    (task-ok "cancelled")
+                    (task-fail "E_CANCEL" "transfer not marked cancelled")))
+                 (_ (task-fail "E_CANCEL" "transfer missing after cancel")))))))))
+    (t (task-fail "E_BAD_OP" op))))

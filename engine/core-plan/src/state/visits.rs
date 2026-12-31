@@ -25,6 +25,30 @@ pub(crate) type Reader = for<'a> fn(
     crate::RunLink,
 ) -> Box<dyn Scope + 'a>;
 
+#[cfg(exact_visit_status)]
+pub(super) type StatusSlot = (SlotsId, exact_plan::ResourcesId, exact_plan::VisitStatus);
+
+#[cfg(exact_visit_status)]
+impl State {
+    /// The slots that tell the status of each visit's request, as `question` leaves them.
+    pub(super) fn visit_status(
+        &self,
+        resource: usize,
+        question: &exact_core_data::Question,
+    ) -> Vec<(SlotsId, Value)> {
+        let Some(data) = &self.data else {
+            return Vec::new();
+        };
+        let rows = data.resources();
+        (self.visit_status.iter())
+            .filter(|(_, of, _)| of.0 as usize == resource)
+            .filter_map(|&(slot, _, status)| {
+                Some((slot, rows.visit_status(resource, question, status)?))
+            })
+            .collect()
+    }
+}
+
 pub(crate) fn frame<'a>(
     plan: &'a Plan,
     inputs: &'a [VisitInputsRow],

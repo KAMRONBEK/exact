@@ -20,7 +20,7 @@ pub enum AtomForm {
     /// between whitespace, when a face names it.
     Relative,
     /// One of these characters at the start of a word, then a bare run or a
-    /// quoted string, followed by whitespace, when a face names it.
+    /// quoted string that a face names.
     Prefix(Vec<char>),
 }
 
@@ -99,6 +99,15 @@ pub struct Atom {
 }
 
 impl Atoms {
+    /// A shared empty table so a reader without atoms can omit the recognizer.
+    pub fn empty() -> &'static Self {
+        static EMPTY: Atoms = Atoms {
+            kinds: Vec::new(),
+            faces: BTreeMap::new(),
+        };
+        &EMPTY
+    }
+
     /// The kinds the compiler wrote (`atoms`, `[{"name", "link" | "prefix",
     /// "role"}, …]`) and the faces the app bound (`atomFaces`, `[{"source",
     /// "label", "icon", "title", "color", "backgroundColor", "direction",
@@ -240,8 +249,6 @@ fn space_before(source: &str, at: usize, line_start: bool) -> bool {
             .is_some_and(char::is_whitespace)
 }
 
-/// Followed by whitespace: a token at the very end of the source is not one
-/// (the reference's `composerInlineTokens.ts`, LLP 1045.000 D1).
 fn space_after(source: &str, at: usize) -> bool {
     source[at..].chars().next().is_some_and(char::is_whitespace)
 }
@@ -365,18 +372,12 @@ pub(crate) fn recognize(source: &str, content: &[B], out: &Out, atoms: &Atoms) -
                     if !space_before(source, at, i == 0) {
                         continue;
                     }
-                    let body = at + c.len_utf8();
-                    let Some((end, default)) = token(source, body, range.end, chars) else {
-                        continue;
-                    };
-                    let r = at..end;
-                    if !space_after(source, end)
-                        || overlaps(&r)
-                        || !atoms.faces.contains_key(&source[r.clone()])
-                    {
-                        continue;
+                    let prefix = at..at + c.len_utf8();
+                    if let Some((r, label)) = faced_token(source, prefix, range.end, chars, atoms) {
+                        if !overlaps(&r) {
+                            candidates.push((2, r, kind, String::new(), label.into_owned()));
+                        }
                     }
-                    candidates.push((2, r, kind, String::new(), default.into_owned()));
                 }
             }
         }
@@ -405,6 +406,36 @@ pub(crate) fn recognize(source: &str, content: &[B], out: &Out, atoms: &Atoms) -
     }
     found.sort_unstable_by_key(|f| f.range.start);
     found
+}
+
+fn faced_token<'a>(
+    source: &'a str,
+    prefix: B,
+    line_end: usize,
+    chars: &[char],
+    atoms: &Atoms,
+) -> Option<(B, Cow<'a, str>)> {
+    let (end, label) = token(source, prefix.end, line_end, chars)?;
+    const PUNCTUATION: &[char] = &[
+        '.', ',', ';', ':', '!', '?', ')', ']', '}', '’', '”', '»', '…', '،', '؛', '؟', '。', '，',
+        '、', '；', '：', '！', '？', '）', '】', '」', '』',
+    ];
+    if source[end..]
+        .chars()
+        .next()
+        .is_some_and(|c| !c.is_whitespace() && !PUNCTUATION.contains(&c))
+    {
+        return None;
+    }
+    let whole = &source[prefix.start..end];
+    if atoms.faces.contains_key(whole) {
+        return Some((prefix.start..end, label));
+    }
+    // A file name can contain punctuation. Only retry a bare token whose suffix changed.
+    let bare = whole.trim_end_matches(PUNCTUATION);
+    let end = prefix.start + bare.len();
+    (bare.len() < whole.len() && end > prefix.end && atoms.faces.contains_key(bare))
+        .then(|| (prefix.start..end, Cow::Borrowed(&source[prefix.end..end])))
 }
 
 /// A token's end and default label from just after its prefix character:
@@ -704,7 +735,7 @@ impl Atoms {
 
     /// What a plain field draws the token of a face with, and nothing if no kind claims it.
     pub fn token(&self, source: &str) -> crate::AtomPiece {
-        let found = self.in_plain_text(&format!("{source} "));
+        let found = self.in_plain_text(source);
         match found.first() {
             Some(atom) if atom.source == source => self.piece(atom.kind, source, ""),
             _ => crate::AtomPiece::default(),
@@ -757,10 +788,14 @@ fn plain_tokens_keep_utf16_offsets_inside_literal_markdown() {
     let source = "🐈 ` @雪 ` @unknown @雪";
     assert_eq!(atoms.kinds[0].role, AtomRole::None);
     let tokens: Vec<_> = atoms.plain_tokens(source).collect();
-    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens.len(), 2);
     assert_eq!(
         tokens[0],
         (crate::Range { start: 5, end: 7 }, 0, "雪".into())
     );
-    assert!(crate::style_with(source, None, &atoms).atoms.is_empty());
+    let last = crate::Range::new(19, 21);
+    assert_eq!(tokens[1], (last, 0, "雪".into()));
+    let styled = crate::style_with(source, None, &atoms);
+    assert_eq!(styled.atoms.len(), 1);
+    assert_eq!(styled.atoms[0].range, last);
 }

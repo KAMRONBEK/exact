@@ -88,7 +88,7 @@ fn greeted(contract: &str) -> String {
 
 /// The features and the entry of the program that a build links for `app`.
 fn program(app: &api::App, plan: &exact_plan::Plan) -> (Vec<&'static str>, String) {
-    assert!(super::super::links_app_code(app, plan, false));
+    assert!(super::super::app_code::links(app, plan, false));
     super::super::app_code::app_code_host(app, plan, false).unwrap()
 }
 

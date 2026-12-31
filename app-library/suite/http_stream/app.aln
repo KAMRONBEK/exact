@@ -1,0 +1,43 @@
+(import exact_app)
+
+(def exact-sources () -> str "streamOp")
+
+(def- drain-rest ((stream HttpStream) (sb strbuf)) -> Task
+  (task-do
+    (ch <- (http-next-chunk stream))
+    (let sb1 (if (HttpChunk-has-data ch) (strbuf-push-str! sb (HttpChunk-data ch)) sb))
+    (if (HttpChunk-done ch)
+      (task-ok (cat (strbuf-to-str sb1) ":eof"))
+      (drain-rest stream sb1))))
+
+(def stream-op ((op str)) -> Task
+  (cond
+    ((equal op "open")
+     (task-do
+       (stream <- (http-open (http-get "https://api.example.test/stream")))
+       (let mode-opt (http-stream-header stream "x-mode"))
+       (let mode (if (null mode-opt) "" mode-opt))
+       (first <- (http-next-chunk stream))
+       (state-set stream)
+       (task-ok (cat (number-to-string (HttpStream-status stream)) ":" mode ":" (HttpChunk-data first)))))
+    ((equal op "next")
+     (task-do
+       (stream <- (state-get))
+       (if (null stream)
+         (task-fail "E_STATE" "no open stream")
+         (task-do
+           (part <- (http-next-chunk stream))
+           (task-ok (HttpChunk-data part))))))
+    ((equal op "rest")
+     (task-do
+       (stream <- (state-get))
+       (if (null stream)
+         (task-fail "E_STATE" "no open stream")
+         (task-do
+           (state-set nil)
+           (drain-rest stream (strbuf-new 64))))))
+    ((equal op "whole")
+     (task-do
+       (rep <- (http-send (http-get "https://api.example.test/stream")))
+       (task-ok (cat (number-to-string (HttpReply-status rep)) ":" (HttpReply-body rep)))))
+    (t (task-fail "E_BAD_OP" op))))

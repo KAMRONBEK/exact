@@ -21,6 +21,7 @@ paths = [
     "contract/reference/docs/patterns/dashboard/parts.contract",
     "contract/tests/fixtures/editor-steps.contract",
     "contract/tests/fixtures/tap-positions.contract",
+    "engine/core-engine/tests/fixtures/prefix-atoms.json",
     "engine/core-engine/tests/fixtures/sounds.json",
     "game/web/shake.mjs",
     "game/web/tests/shake-samples.txt",

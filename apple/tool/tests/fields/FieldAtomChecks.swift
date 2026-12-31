@@ -143,11 +143,11 @@ private final class PillDrag: NSObject, UITextDragRequest {
   private func typePlain() {
     let plain = plain
     let literal = plain.text ?? ""
-    check(labels(plain) == ["Ann Lee"], "plain pills \(labels(plain))")
+    check(labels(plain) == ["Ann Lee", "Ann Lee"], "plain pills \(labels(plain))")
     check(plain.becomeFirstResponder(), "no focus in the plain field")
     plain.selectedRange = caret(literal.utf16.count)
     plain.insertText(" ")
-    check(labels(plain) == ["Ann Lee", "Ann Lee"], "a typed token \(labels(plain))")
+    check(labels(plain) == ["Ann Lee", "Ann Lee"], "after a space \(labels(plain))")
     // UIKit undoes the edits of one event together.
     wait({ true }) { self.pasteInsidePill(plain, literal) }
   }
@@ -312,7 +312,7 @@ private final class PillDrag: NSObject, UITextDragRequest {
       self.check(self.labels() == ["Samantha Lee", "Samantha Lee"], "reset \(self.labels())")
       let plain = self.plain
       self.check(
-        plain.text == "@ann and @ann, _all_" && self.labels(plain) == ["Ann Lee"],
+        plain.text == "@ann and @ann, _all_" && self.labels(plain) == ["Ann Lee", "Ann Lee"],
         "plain reset \(plain.text!)")
       self.area.selectedRange = self.caret(self.area.text.utf16.count)
       self.area.deleteBackward()

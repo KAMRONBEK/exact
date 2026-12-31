@@ -334,6 +334,10 @@ private fun bytesCrossBesideTheValue() {
 }
 
 private fun binaryFramesFollowTheReadersEncoding() {
+    val empty = Session("empty")
+    val result = runCatching { empty.open("frames", Page(), "at once", count = 0).bytes() }
+    check(result.exceptionOrNull()?.cause is ExactOperationEntry.EmptyStream)
+    empty.close()
     for (beside in listOf(false, true)) {
         val session = Session("frames-$beside")
         val page = Page()

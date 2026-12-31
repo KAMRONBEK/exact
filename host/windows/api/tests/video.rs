@@ -332,3 +332,30 @@ component App:
         assert!(admit(&plan, &App::default()).is_err(), "{method}");
     }
 }
+
+#[test]
+fn cuts_need_a_bundled_movie_even_with_a_network_grant() {
+    let app = App {
+        grants: vec!["net.fetch https://example.com".into()],
+        ..App::default()
+    };
+    let preview = |src: &str| {
+        page(&format!(
+            r#"video {src} -exact-video-cuts="1:5,7:10" autoplay=true timeupdate=sample ended=next"#
+        ))
+    };
+    let local = preview(r#"(a == 1 ? "assets/a.mp4" : "assets/b.mp4")"#);
+    assert_eq!(admit(&local, &app).unwrap().name(), "video");
+    for src in [
+        r#"(a == 1 ? "assets/a.mp4" : "https://example.com/a.mp4")"#,
+        r#"`assets/${a}.mp4`"#,
+    ] {
+        let errors = admit(&preview(src), &app).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("-exact-video-cuts") && e.message.contains("assets/")),
+            "{errors:?}"
+        );
+    }
+}

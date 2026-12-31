@@ -1,0 +1,137 @@
+;; WebAssembly 32-bit platform adapter for Exact Alien SDK (LLP 1279 D1, D2, D4, D6).
+;; Staged as `exact_plat.aln` on `wasm32-unknown-unknown` builds.
+;; Declares only the two imports permitted by Exact's plain WebAssembly contract (`read`, `wake`).
+(module exact_plat
+  (export plat-is-wasm plat-ptr-size plat-view-size
+          plat-direct-arg-size plat-direct-str-len-off
+          plat-read-usize plat-write-usize plat-read-ptr plat-write-ptr
+          plat-buf-alloc plat-buf-realloc plat-buf-free
+          plat-slab-alloc plat-slab-ptr plat-slab-len plat-slab-retain
+          plat-slab-release
+          plat-memcpy-big plat-read-view-into plat-read-view-str
+          plat-main-ctx-new plat-main-closure-bytes plat-main-ctx-kind
+          plat-main-ctx-rc plat-main-ctx-res-str plat-main-ctx-release
+          plat-main-ctx-cancel plat-main-write-res)
+
+  (extern-c wasm-read "read" ((handle u64) (from u32) (len u32) (into c-ptr)) -> i32)
+
+  (def plat-is-wasm () -> bool t)
+  (def plat-ptr-size () -> i64 4)
+  (def plat-view-size () -> i64 16)
+  (def plat-direct-arg-size () -> i64 16)
+  (def plat-direct-str-len-off () -> i64 4)
+
+  (def plat-read-usize ((p int) (off i64)) -> int !ffi
+    (ffi-read-u32 p off))
+
+  (def plat-write-usize ((p int) (off i64) (v int)) -> i64 !ffi
+    (ffi-write-i32 p off v)
+    0)
+
+  (def plat-read-ptr ((p int) (off i64)) -> int !ffi
+    (ffi-read-u32 p off))
+
+  (def plat-write-ptr ((p int) (off i64) (v int)) -> i64 !ffi
+    (ffi-write-i32 p off v)
+    0)
+
+  ;; Growable linear-memory raw buffers backed by `ffi-alloc-buf`/`ffi-free-buf`.
+  (def plat-buf-alloc ((n int)) -> int !ffi
+    (ffi-alloc-buf (if (<= n 0) 8 n)))
+
+  (def plat-buf-realloc ((p int) (old-cap int) (new-cap int)) -> int !ffi
+    (let* ((cap (if (<= new-cap 0) 8 new-cap))
+           (np (ffi-alloc-buf cap)))
+      (if (and (not (= p 0)) (> old-cap 0))
+        (let ((copy-n (if (< old-cap cap) old-cap cap)))
+          (ffi-memcpy np p copy-n)
+          (ffi-free-buf p old-cap))
+        nil)
+      np))
+
+  (def plat-buf-free ((p int) (cap int)) -> i64 !ffi
+    (if (not (= p 0))
+      (ffi-free-buf p (if (<= cap 0) 8 cap))
+      nil)
+    0)
+
+  ;; Refcounted slab buffers in Wasm32 linear memory:
+  ;; [0..4): refcount (u32), [4..8): pad, [8..16): byte_len (u64), [16..16+byte_len): payload.
+  ;; Handle is the 32-bit base address as `u64`.
+  (def plat-slab-alloc ((n int)) -> int !ffi
+    (let* ((total (+ 16 n))
+           (p (ffi-alloc-buf total)))
+      (if (= p 0)
+        0
+        (progn
+          (ffi-write-i32 p 0 1)
+          (ffi-write-i32 p 4 0)
+          (ffi-write-u64 p 8 n)
+          p))))
+
+  (def plat-slab-ptr ((h int)) -> int !ffi
+    (if (= h 0) 0 (ffi-ptr-add h 16)))
+
+  (def plat-slab-len ((h int)) -> int !ffi
+    (if (= h 0) 0 (ffi-read-u64 h 8)))
+
+  (def plat-slab-retain ((h int)) -> int !ffi
+    (if (= h 0)
+      0
+      (let ((rc (ffi-read-u32 h 0)))
+        (ffi-write-i32 h 0 (+ rc 1))
+        h)))
+
+  (def plat-slab-release ((h int)) -> i64 !ffi
+    (if (= h 0)
+      0
+      (let ((rc (ffi-read-u32 h 0)))
+        (if (<= rc 1)
+          (let ((n (ffi-read-u64 h 8)))
+            (ffi-free-buf h (+ 16 n)))
+          (ffi-write-i32 h 0 (- rc 1)))
+        0)))
+
+  (def plat-memcpy-big ((dst int) (src int) (n int)) -> i64 !ffi
+    (if (<= n 0) 0 (progn (ffi-memcpy dst src n) 0)))
+
+  (def plat-read-view-into ((handle int) (ptr int) (len int) (dst int)) -> bool !ffi
+    (if (<= len 0)
+      t
+      (if (not (= ptr 0))
+        (progn (ffi-memcpy dst ptr len) t)
+        (if (fixnump len)
+          (= (wasm-read handle 0 len dst) 0)
+          nil))))
+
+  (def plat-read-view-str ((handle int) (ptr int) (len int)) -> str !ffi
+    (if (<= len 0)
+      ""
+      (if (not (= ptr 0))
+        (ffi-read-str ptr len)
+        (if (fixnump len)
+          (let ((tmp (ffi-alloc-buf len)))
+            (if (= tmp 0)
+              ""
+              (let ((rc (wasm-read handle 0 len tmp)))
+                (let ((s (if (= rc 0) (ffi-read-str tmp len) "")))
+                  (ffi-free-buf tmp len)
+                  s))))
+          ""))))
+
+  (def plat-main-ctx-new ((handler-idx i64) (arg str)) -> int !ffi
+    (let ((_ handler-idx) (__ arg)) 0))
+  (def plat-main-closure-bytes ((ctx int)) -> str !ffi
+    (let ((_ ctx)) ""))
+  (def plat-main-ctx-kind ((ctx int)) -> i64 !ffi
+    (let ((_ ctx)) 6))
+  (def plat-main-ctx-rc ((ctx int)) -> i64 !ffi
+    (let ((_ ctx)) -1))
+  (def plat-main-ctx-res-str ((ctx int)) -> str !ffi
+    (let ((_ ctx)) ""))
+  (def plat-main-ctx-release ((ctx int)) -> i64 !ffi
+    (let ((_ ctx)) 0))
+  (def plat-main-ctx-cancel ((ctx int)) -> i64 !ffi
+    (let ((_ ctx)) 0))
+  (def plat-main-write-res ((ctx int) (s str)) -> i64 !ffi
+    (let ((_ ctx) (__ s)) -1)))

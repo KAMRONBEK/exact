@@ -1183,7 +1183,7 @@ def approve(app, root, approval, platform, version, build):
             for abi in declared_abis:
                 fields.add(abi_key(abi, "widgets"))
         has_app_code_file = any((app / f).is_file()
-                                for f in ("app.rs", "app.c", "app.cpp", "app.zig", "app.lsr", "app.kt"))
+                                for f in ("app.rs", "app.c", "app.cpp", "app.zig", "app.lsr", "app.kt", "app.aln"))
         if has_app_code_file and any(abi_key(abi, "app_code") in meta for abi in declared_abis):
             for abi in declared_abis:
                 fields.add(abi_key(abi, "app_code"))

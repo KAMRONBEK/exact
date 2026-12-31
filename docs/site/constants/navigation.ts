@@ -298,6 +298,12 @@ export const sections: NavSection[] = [
         description: 'Write app logic in Kotlin on Android and the web: suspend sources, Android SDK, kotlinx.coroutines, Maven packages, zero-copy tables and direct functions.',
       },
       {
+        route: 'alien',
+        path: '/docs/learn/alien',
+        source: 'site/pages/alien.md',
+        description: 'Write app logic in Alien 0.1.1: immutable data, cooperative Task continuations, zero-copy tables, strict JSON, host services and direct functions.',
+      },
+      {
         route: 'forma',
         path: '/docs/learn/forma',
         source: 'site/pages/forma.md',

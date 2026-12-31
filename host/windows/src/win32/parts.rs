@@ -51,6 +51,7 @@ pub(super) struct Parts {
     current: Option<i64>,
     paused: bool,
     resting: bool,
+    at_eof: bool,
 }
 
 impl Parts {
@@ -84,6 +85,7 @@ impl Parts {
             next: None,
             paused: true,
             resting: false,
+            at_eof: false,
         })
     }
 
@@ -92,7 +94,7 @@ impl Parts {
     }
 
     pub(super) fn holding_last_frame(&self) -> bool {
-        self.resting && self.span.end == self.length
+        self.at_eof
     }
 
     pub(super) fn rate(&self, speed: f64) -> bool {
@@ -145,7 +147,7 @@ impl Parts {
         wake: &dyn Fn(),
     ) -> Result<()> {
         let first = self.length == 0;
-        let (part, seek, explicit) = {
+        let (part, seek, explicit, cut_seek) = {
             let mut state = shared.lock().unwrap();
             if state.load != load {
                 return Ok(());
@@ -157,9 +159,17 @@ impl Parts {
             let changed = current.filter(|_| current != self.current);
             let (seek, explicit) = state.part_seek(first, changed);
             self.current = current;
-            (part, seek, explicit)
+            #[cfg(feature = "video-feed")]
+            if let Some(clock) = state.timeline() {
+                self.length = clock.length();
+                (part, None, explicit, seek.map(|source| clock.seek(source)))
+            } else {
+                (part, seek, explicit, None)
+            }
+            #[cfg(not(feature = "video-feed"))]
+            (part, seek, explicit, None)
         };
-        if first {
+        if self.length == 0 {
             self.length = player.PlaybackSession()?.NaturalDuration()?.Duration;
             if self.length <= 0 {
                 return Err(Error::empty());
@@ -176,6 +186,10 @@ impl Parts {
         }
         let mut jump = self.select(first, paused, part, seek);
         let mut stop = false;
+        if let Some((at, rest)) = cut_seek {
+            jump = Some(at);
+            stop = rest;
+        }
         if !first && !self.resting && position >= self.limit && jump.is_none() {
             if let Some(next) = self.next.take() {
                 self.span = next;
@@ -189,6 +203,7 @@ impl Parts {
                     // The decoder can clear its surface at EOF. Keep the last
                     // presented frame until a new selection or seek arrives.
                     self.resting = true;
+                    self.at_eof = true;
                 } else {
                     // A clock tick late can show the next part on a resize.
                     jump = Some(self.span.last());
@@ -200,6 +215,7 @@ impl Parts {
         let end = joined.unwrap_or(self.span).end;
         if let Some(at) = jump {
             self.resting = stop;
+            self.at_eof = false;
             if !first || position != at || explicit {
                 // A clock that reached its duration restarts at zero. Position
                 // its replacement before the player can deliver another frame.
@@ -236,10 +252,24 @@ impl Parts {
         if state.load == load {
             state.joined = joined.is_some();
             state.resting = self.resting;
+            let changed = ends > 0;
+            #[cfg(feature = "video-feed")]
+            let changed = if state.cuts.is_some() {
+                state.joined = !self.resting;
+                let at = if self.resting {
+                    self.length
+                } else {
+                    jump.unwrap_or(position)
+                };
+                ends = 0;
+                state.cut_tick(at, jump.is_some())
+            } else {
+                changed
+            };
             state.boundaries += ends;
             let stopped = (paused || self.resting) && state.running(load, false);
             if state.ready()
-                || !state.minimized && (resumed || stopped || ends > 0 || jump.is_some())
+                || !state.minimized && (resumed || stopped || changed || jump.is_some())
             {
                 drop(state);
                 wake();

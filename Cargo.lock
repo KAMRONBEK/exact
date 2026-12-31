@@ -3348,8 +3348,11 @@ dependencies = [
  "contract-syntax",
  "exact-grants",
  "exact-js-api",
+ "exact-library-abi",
+ "exact-library-carrier",
  "exact-plan",
  "exact-slab",
+ "libc",
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
@@ -3506,9 +3509,11 @@ dependencies = [
  "exact-sdui-wire",
  "exact-secrets",
  "exact-service-authority",
+ "exact-service-files",
  "exact-service-http",
  "exact-service-secrets",
  "exact-service-sockets",
+ "exact-service-timers",
  "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
@@ -3522,12 +3527,14 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "getrandom 0.4.4",
+ "gio",
  "gstreamer",
  "gstreamer-app",
  "gstreamer-video",
  "gtk4",
  "image",
  "libloading",
+ "libsecret",
  "memmap2",
  "pango",
  "pangocairo",
@@ -3546,6 +3553,8 @@ dependencies = [
  "url",
  "wayland-client",
  "wayland-protocols",
+ "windows",
+ "windows-future",
  "x11rb",
  "xcursor",
 ]
@@ -4332,6 +4341,7 @@ dependencies = [
 name = "exact-service-files"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "notify",
  "tempfile",
 ]
@@ -7491,6 +7501,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "markdown-reader-core"
+version = "0.1.0"
+dependencies = [
+ "pulldown-cmark",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8509,6 +8526,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags",
+ "memchr",
+ "unicase",
 ]
 
 [[package]]
@@ -9920,6 +9948,12 @@ dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-id-start"

@@ -98,7 +98,7 @@ impl RenderedWorld {
         let wake = sides.wake.clone();
         hosted.set_shake(move |wanted| {
             let previous = status.shake_generation.fetch_add(1, Ordering::SeqCst);
-            debug_assert_eq!(wanted, previous % 2 == 0);
+            debug_assert_eq!(wanted, previous.is_multiple_of(2));
             if status.ready.load(Ordering::SeqCst) {
                 wake();
             }

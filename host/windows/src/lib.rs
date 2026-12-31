@@ -43,6 +43,8 @@ pub type Script<S = ()> = display::worker::Worker<false, S>;
 pub use display::app_code::ScriptWithAppCode;
 #[cfg(feature = "app-code")]
 pub use display::app_code::{self, AppCode};
+#[cfg(feature = "app-code")]
+pub use display::app_code_services;
 #[cfg(feature = "script-http")]
 pub use display::{app_files::AppFiles, worker::Requests};
 use exact_core_plan::{

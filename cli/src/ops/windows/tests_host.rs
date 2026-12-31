@@ -42,6 +42,7 @@ struct Window {
     process: PROCESS_INFORMATION,
     data: tempfile::TempDir,
     delivered: usize,
+    seen: Option<receipt::State>,
     /// The preceding step's frame before it sent input, so a resize during a drag survives.
     since: usize,
     /// A key can outlive the element that took its press.
@@ -112,6 +113,7 @@ impl Window {
                 process: Default::default(),
                 data,
                 delivered: 0,
+                seen: None,
                 since: 0,
                 pressed: Default::default(),
                 holds: 0,
@@ -142,7 +144,10 @@ impl Window {
 
     /// Count input transitions even when they change no pixels. `read` gives a reason
     /// for what the frame lacks, or none when it has only to wait.
-    fn wait<T>(&self, read: impl Fn(&Frame) -> Result<T, Option<String>>) -> Result<T, Problem> {
+    fn wait<T>(
+        &mut self,
+        read: impl Fn(&Frame) -> Result<T, Option<String>>,
+    ) -> Result<T, Problem> {
         let deadline = Instant::now() + LIMIT;
         let path = self.data.path().join("shown");
         let mut mismatch = None;
@@ -158,14 +163,13 @@ impl Window {
                     let mut frame: Frame =
                         serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
                     frame.since = self.since;
-                    let Some(delivered) = frame.delivered else {
-                        return Err(Problem::Failed(
-                            "Windows refused the input. Check the target, its focus and its editing limits.".into(),
-                        ));
-                    };
+                    let delivered = frame.delivery(self.seen.as_ref())?;
                     if delivered == self.delivered {
                         match read(&frame) {
-                            Ok(value) => return Ok(value),
+                            Ok(value) => {
+                                self.seen = frame.state;
+                                return Ok(value);
+                            }
                             Err(None) => (),
                             Err(Some(reason)) => {
                                 if receipt::unchanged(&mut mismatch, reason, Instant::now()) {
@@ -247,7 +251,7 @@ impl Window {
     }
 
     /// Read the crop while the window presents nothing. None if the page changed meanwhile.
-    fn still(&self, seen: &Frame, id: &str, rect: [u32; 4]) -> Result<Option<Shot>, Problem> {
+    fn still(&mut self, seen: &Frame, id: &str, rect: [u32; 4]) -> Result<Option<Shot>, Problem> {
         let request = self.holds;
         self.post(seen.window, seen.hold, request, 0)
             .map_err(Problem::Incomplete)?;

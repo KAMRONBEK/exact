@@ -1,5 +1,5 @@
-//! The caption of the browser's own button (LLP 1069.011.001 D4). A flex box puts it at the start
-//! and hides `text-align` from it. HTML centers it.
+//! Outlined text and native button captions (LLP 1069.011.001 D4).
+//! HTML centres the caption. A flex box puts it at the start and hides `text-align` from it.
 use crate::{mode, plan::Plan};
 use exact_kernel_style::{NodeType, StyleId};
 use exact_plan::{NodesId, NodesRow};
@@ -14,10 +14,36 @@ enum Caption {
     Turning,
 }
 
-/// Finishes one of the button's own styles. Other styles and boxes keep their text.
+pub(crate) fn stroke_order(
+    plan: &Plan,
+    node: &NodesRow,
+    id: StyleId,
+    css: &str,
+) -> Option<&'static str> {
+    (id == StyleId::TextStrokeWidth
+        && node.node_type == NodeType::Text as u8
+        && mode::style(plan, node, StyleId::PaintOrder).is_none())
+    .then(|| {
+        if css.ends_with(":0px;") || css.ends_with(":unset;") {
+            "inherit"
+        } else {
+            "stroke fill"
+        }
+    })
+}
+
+/// Finish the same declaration for the initial page and the live view.
 pub(crate) fn place(plan: &Plan, site: usize, id: StyleId, css: String) -> String {
     use StyleId::{Appearance, BoxSizing, Display, FlexDirection, TextAlign};
     let node = plan.node(NodesId(site as u32));
+    // Keep the default order with the width so clearing it removes both.
+    if let Some(order) = stroke_order(plan, &node, id, &css) {
+        return if order == "inherit" {
+            css
+        } else {
+            format!("{css}paint-order:{order};")
+        };
+    }
     if !matches!(
         id,
         Display | TextAlign | BoxSizing | Appearance | FlexDirection

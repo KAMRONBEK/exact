@@ -1,5 +1,5 @@
 //! Service usage detection and pre-build grant/setting checks for compiled app code
-//! (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, `app.kt`)
+//! (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, `app.kt`, `app.aln`)
 //! (`LLP 1279 step 5`, `P9`).
 
 use crate::{
@@ -278,6 +278,59 @@ pub(crate) fn collect_c_sources(dir: &Path, root: &Path, out: &mut String) {
     }
 }
 
+pub(crate) fn strip_alien_comments_and_strings(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b';' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'"' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            out.push(' ');
+            continue;
+        }
+        let ch = source[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+pub(crate) fn collect_alien_sources(app: &Path, out: &mut String) {
+    let Ok(entries) = fs::read_dir(app) else {
+        return;
+    };
+    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if !path.is_file() || path.extension().and_then(|s| s.to_str()) != Some("aln") {
+            continue;
+        }
+        if path.file_name().and_then(|s| s.to_str()) == Some("app.aln") {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(&path) {
+            out.push('\n');
+            out.push_str(&strip_alien_comments_and_strings(&text));
+        }
+    }
+}
+
 pub(crate) fn collect_sibling_sources(app: &Path, ext: &str, skip_name: &str, out: &mut String) {
     let Ok(entries) = fs::read_dir(app) else {
         return;
@@ -335,17 +388,23 @@ fn compiled_code_text(app: &Path) -> Option<String> {
     let mut code = String::new();
     let mut has_rust = false;
     let mut has_c = false;
+    let mut has_alien = false;
     let mut has_swift = false;
     let mut has_kotlin = false;
     for (lang, entry) in entries {
         let nested_block = !matches!(lang, Language::C | Language::Cpp);
         if let Ok(raw) = fs::read_to_string(&entry) {
             code.push('\n');
-            code.push_str(&strip_comments_and_strings_for(&raw, nested_block));
+            if lang == Language::Alien {
+                code.push_str(&strip_alien_comments_and_strings(&raw));
+            } else {
+                code.push_str(&strip_comments_and_strings_for(&raw, nested_block));
+            }
         }
         match lang {
             Language::Rust => has_rust = true,
             Language::C | Language::Cpp => has_c = true,
+            Language::Alien => has_alien = true,
             Language::Swift => has_swift = true,
             Language::Kotlin => has_kotlin = true,
             _ => {}
@@ -356,6 +415,9 @@ fn compiled_code_text(app: &Path) -> Option<String> {
     }
     if has_c {
         collect_c_sources(app, app, &mut code);
+    }
+    if has_alien {
+        collect_alien_sources(app, &mut code);
     }
     if has_swift {
         collect_sibling_sources(app, "swift", "app.swift", &mut code);
@@ -441,6 +503,16 @@ fn uses_http_code(code: &str) -> bool {
             "WORK_HTTP_OPEN",
             "WORK_TRANSFER",
             "Abi.SEND",
+            "(http-get",
+            "(http-post",
+            "(http-put",
+            "(http-patch",
+            "(http-delete",
+            "(http-request",
+            "(http-send",
+            "(http-open",
+            "(http-save-file",
+            "(transfer-",
         ],
     )
 }
@@ -460,6 +532,10 @@ fn uses_sockets_code(code: &str) -> bool {
             "WORK_WS_CONNECT",
             "WORK_WS_SEND",
             "WS_CONNECT",
+            "(ws-connect",
+            "(ws-send",
+            "(ws-recv",
+            "(ws-close",
         ],
     )
 }
@@ -502,6 +578,17 @@ fn uses_background_transfer_code(code: &str) -> bool {
             "EXACT_TRANSFER_START_UPLOAD",
             "EXACT_TRANSFER_FORGET",
             "WORK_TRANSFER",
+            "(transfer-download",
+            "(transfer-upload",
+            "(transfer-list",
+            "(transfer-cancel",
+            "(transfer-status",
+            "(transfer-forget",
+            "(transfer-wait",
+            "(transfer-subscribe",
+            "(transfer-sub-next",
+            "(transfer-unsubscribe",
+            "(transfer-call",
         ],
     )
 }
@@ -580,6 +667,8 @@ fn uses_timers_code(code: &str) -> bool {
             "exact_clock(",
             "TIMER_SET",
             "TIMER_CLEAR",
+            "(sleep ",
+            "(clock-now",
         ],
     )
 }
@@ -601,6 +690,13 @@ fn uses_life_code(code: &str) -> bool {
             "exact_life_",
             "LIFE_BEGIN_TASK",
             "LIFE_END_TASK",
+            "(life-state",
+            "(life-next",
+            "(life-subscribe",
+            "(life-sub-next",
+            "(life-unsubscribe",
+            "(life-begin-task",
+            "(life-end-task",
         ],
     )
 }
@@ -619,6 +715,10 @@ fn uses_secrets_code(code: &str) -> bool {
             "SECRET_WRITE",
             "SECRET_DELETE",
             "SECRET_KEY_",
+            "(secret-read",
+            "(secret-write",
+            "(secret-delete",
+            "(secret-call",
         ],
     )
 }
@@ -640,6 +740,11 @@ fn uses_files_code(code: &str) -> bool {
             "FILE_PRIVATE",
             "FILE_PICK",
             "FILE_WATCH",
+            "(file-dirs",
+            "(file-asset",
+            "(file-private-",
+            "(file-watch-",
+            "(file-call",
         ],
     )
 }
@@ -658,6 +763,11 @@ fn uses_background_api(code: &str) -> bool {
             "BG_REQUEST",
             "BG_UNREGISTER",
             "BG_AVAILABILITY",
+            "(bg-availability",
+            "(bg-register",
+            "(bg-request",
+            "(bg-unregister",
+            "(bg-call",
         ],
     )
 }
@@ -682,6 +792,8 @@ fn uses_packages_code(code: &str) -> bool {
             "exact.packages.",
             "WORK_PACKAGE_CALL",
             "WORK_PACKAGE_SUBSCRIBE",
+            "(import exact_packages",
+            "(pkg-",
         ],
     )
 }
@@ -696,6 +808,8 @@ fn uses_platform_code(code: &str) -> bool {
             "EXACT_PLATFORM_MAIN",
             "Platform.mainThread",
             "WORK_PLATFORM_MAIN",
+            "(platform-main",
+            "(def exact-main",
         ],
     )
 }
@@ -711,6 +825,11 @@ fn uses_streams_code(code: &str) -> bool {
             "exact_stream_emit",
             "EXACT_STREAM_OPEN",
             "EXACT_STREAM_EMIT",
+            "(stream-open-",
+            "(stream-send",
+            "(stream-end",
+            "(stream-keep-open",
+            "-stream-send",
         ],
     )
 }
@@ -736,6 +855,9 @@ fn uses_refresh_code(code: &str) -> bool {
             "exact_refresh_many(",
             "EXACT_REFRESH",
             "WORK_REFRESH",
+            "(refresh ",
+            "(refresh-many",
+            "(refresh-all",
         ],
     )
 }
@@ -753,6 +875,8 @@ fn schedules_background_tasks(code: &str) -> bool {
             "exact_bg_send(",
             "BG_REGISTER",
             "BG_REQUEST",
+            "(bg-register",
+            "(bg-request",
         ],
     )
 }

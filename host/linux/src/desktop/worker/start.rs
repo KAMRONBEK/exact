@@ -87,6 +87,8 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     }
     #[cfg(feature = "commands")]
     let mut focused = (channels.commands && api::reads_page(&plan)).then_some(false);
+    #[cfg(all(not(feature = "commands"), feature = "app-code-life"))]
+    let mut focused: Option<bool> = None;
     #[cfg(feature = "commands")]
     let mut early = Vec::new();
     // Resolve fonts and fixed image reductions while GTK opens the window.
@@ -104,7 +106,7 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
             Ok(action @ (Action::Appearance(_) | Action::Screen(_))) => {
                 channels.seen.hear(&action);
             }
-            #[cfg(feature = "commands")]
+            #[cfg(any(feature = "commands", feature = "app-code-life"))]
             Ok(Action::Active(value)) => focused = Some(value),
             #[cfg(feature = "commands")]
             Ok(Action::Open(epoch, url)) => early.push((epoch, url)),
@@ -191,6 +193,20 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     else {
         return Ok(());
     };
+    #[cfg(feature = "app-code-life")]
+    let mut calls = calls;
+    #[cfg(feature = "app-code-life")]
+    {
+        #[cfg(feature = "tray")]
+        let starts_hidden = channels.entry.at_login() && api::status_item(&plan);
+        #[cfg(not(feature = "tray"))]
+        let starts_hidden = false;
+        if starts_hidden {
+            calls.window_active(false);
+        } else if let Some(active) = focused {
+            calls.window_active(active);
+        }
+    }
     let mut host: Host<_, H> = Host::start_measured(
         plan,
         start,

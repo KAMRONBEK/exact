@@ -49,6 +49,12 @@ internal class FieldPictures {
         }
     }
 
+    /** Has all of them drawn anew, as their words look different. */
+    fun forget(view: Long) {
+        told = IntArray(0)
+        UniformNative.fields(view, told)
+    }
+
     fun rest() {
         paper = null
     }

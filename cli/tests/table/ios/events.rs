@@ -317,7 +317,7 @@ fn a_pan_with_a_condition_on_web_and_apple() {
         run(&format!("exact check {host}"), &files).0.findings
     };
     let choice = "(drawing ? none : drag)";
-    for host in ["web", "ios", "macos"] {
+    for host in ["web", "ios", "macos", "windows"] {
         let findings = check(host, choice);
         assert!(findings.is_empty(), "{host} {findings:?}");
     }
@@ -331,14 +331,12 @@ fn a_pan_with_a_condition_on_web_and_apple() {
         ),
         "{message}"
     );
-    for host in ["linux", "windows"] {
-        let findings = check(host, choice);
-        assert!(!findings.is_empty(), "{host}");
-        assert!(
-            findings.iter().all(|f| !f.message.contains("condition")),
-            "{host} {findings:?}"
-        );
-    }
+    let findings = check("linux", choice);
+    assert!(!findings.is_empty());
+    assert!(
+        findings.iter().all(|f| !f.message.contains("condition")),
+        "{findings:?}"
+    );
 }
 
 #[test]

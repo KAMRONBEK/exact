@@ -1,0 +1,7 @@
+check = "cargo test --locked -p markdown-reader-core"
+
+gate = false
+package = "markdown-reader-core"
+paths = ["apps/markdown-reader"]
+
+reason = "The parser, the links, the highlighting and the folder scan are checked without the app."

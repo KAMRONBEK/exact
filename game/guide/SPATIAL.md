@@ -949,7 +949,9 @@ class Preview {
 }
 ```
 
-Pass `null` to clear the place. The call waits for the frame that encodes the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait for its next visible frame. Contract buttons on Android still need a host adapter.
+Pass `null` to clear the place. The call waits for the frame that encodes the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait until it becomes visible again. Even after the reply, the display may still show the previous frame.
+
+Android Contract buttons cannot call `loadModel` or `unloadModel` yet. In a shared app, guard web calls with `if page.platform == "web"` where `page` comes from `exactPage()`. The Android build looks for the game under `worlds.world` in `app.json`. A drawing surface named `world` under `surfaces` cannot receive a model.
 
 For downloads, compile [ModelDownloads.java](../../android/shell/models/dev/exact/shell/ModelDownloads.java) alongside the bridge and give the app the Android `INTERNET` permission. Create one controller after `onReady`. A button can replace a preview with a converted bundle at a direct HTTPS URL.
 

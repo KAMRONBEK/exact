@@ -750,6 +750,13 @@ fn seeded_ios_expression_coverage_follows_the_release_linker() {
                 let (out, dir) = run(&cmd, &files);
                 assert_eq!(out.result["ios_expressions"]["status"], "checked");
                 assert!(dir.0.join("origin/current/ios.json").is_file());
+                let args: Vec<_> = cmd.split_whitespace().skip(1).map(String::from).collect();
+                let retry = exact_cli::run(&args, &dir.0);
+                assert_eq!(retry.result["state"], "unchanged", "{retry:?}");
+                assert_eq!(
+                    retry.result["ios_expressions"],
+                    out.result["ios_expressions"]
+                );
             }
         }
 

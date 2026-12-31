@@ -245,9 +245,10 @@ enum Job {
 }
 
 #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
-enum Event {
-    Reply(u64, Reply),
-    Modules(u64, Vec<LocalRequest>),
+struct Event {
+    ticket: u64,
+    requests: Vec<LocalRequest>,
+    reply: Option<Reply>,
 }
 
 /// The owner's end. Dropping it cancels each request and ends the worker.
@@ -332,7 +333,7 @@ impl AppHttp {
                         carrier.with_direct_libraries(direct)
                     }
                 });
-                let carrier = carrier.map(IbexAppCarrier::with_local_arrays);
+                let carrier = carrier.map(crate::local_calls::configure);
                 let Ok(carrier) = carrier else {
                     drop(events);
                     return wake();
@@ -369,7 +370,11 @@ fn work(
                 };
                 Calls::enter(calls, ticket);
                 if call.complete_reply(request, result).is_err() {
-                    post(Event::Reply(ticket, failed()));
+                    post(Event {
+                        ticket,
+                        requests: Vec::new(),
+                        reply: Some(failed()),
+                    });
                     continue;
                 }
                 (ticket, call)
@@ -380,14 +385,15 @@ fn work(
             }
         };
         let mut call = call;
-        let event = match call.take_reply() {
-            Some(reply) => Event::Reply(ticket, reply),
-            None => {
-                let requests = call.take_requests();
-                waiting.insert(ticket, call);
-                Event::Modules(ticket, requests)
-            }
+        // Send a final iterator close with its reply so the owner needs just one wake.
+        let event = Event {
+            ticket,
+            requests: call.take_requests(),
+            reply: call.take_reply(),
         };
+        if event.reply.is_none() {
+            waiting.insert(ticket, call);
+        }
         if !post(event) {
             return;
         }
@@ -469,23 +475,27 @@ impl Session {
         loop {
             let http = &mut self.app_http;
             let (ticket, reply) = match http.events.try_recv() {
-                Ok(Event::Reply(ticket, reply)) => (ticket, reply),
-                Ok(Event::Modules(ticket, requests)) => {
+                Ok(Event {
+                    ticket,
+                    requests,
+                    reply,
+                }) => {
                     if let Some((cap, activation)) = http.issued.get_mut(&ticket) {
                         let activation = std::mem::take(activation);
                         for request in requests {
-                            let module = self.local_calls.issue(
-                                cap.clone(),
-                                &request.package,
-                                &request.operation,
-                                &request.args,
+                            if let Some(module) = self.local_calls.request(
+                                self.engine.plan(),
+                                cap,
+                                &request,
                                 activation,
-                            );
-                            http.modules.insert(module, (ticket, request.id));
+                            ) {
+                                http.modules.insert(module, (ticket, request.id));
+                            }
                         }
                         progressed = true;
                     }
-                    continue;
+                    let Some(reply) = reply else { continue };
+                    (ticket, reply)
                 }
                 Err(mpsc::TryRecvError::Empty) => return progressed,
                 Err(mpsc::TryRecvError::Disconnected) => match http.issued.keys().next() {

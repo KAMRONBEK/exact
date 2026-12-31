@@ -557,7 +557,14 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
             false,
             &app_code_sources,
         ) {
-            Ok(types) => types,
+            Ok(mut types) => {
+                if target == Some("android") {
+                    if let Some(types) = &mut types {
+                        source_map.declare_stream_reads(&plan, &mut types.text);
+                    }
+                }
+                types
+            }
             Err(message) => return report(&error("contract-types", message, Some(input)), json, 1),
         }
     } else {

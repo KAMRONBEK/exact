@@ -1,0 +1,417 @@
+;; Constant-stack iterative cooperative Task stepper for Exact Alien (LLP 1279 D1, D4, D6).
+;;
+;; All ready continuations, 1,000,000-step `task-do` chains, 5,000-way `task-join-all` fan-outs,
+;; `task-race` cancellations, and `task-on-drop` cleanups execute in `drain-runq` using O(1) C stack.
+(module exact_step
+  (export drain-runq finish-call-ok finish-call-fail)
+
+  (import exact_abi)
+  (import exact_pv :only (pv-w-num pv-w-str pv-w-list pv-list-rev))
+  (import exact_slab :only (Table-kind Table-slab-h Table-exact-h Table-ptr Table-len))
+  (import exact_app :only (AppError AppError-code AppError-message
+                           Task TaskOk TaskFail TaskBind TaskCatch TaskJoinAll TaskRace
+                           TaskSpawn TaskOnDrop TaskGetState TaskSetState TaskAfterFailure
+                           TaskReopen TaskKeepTable TaskReleaseTable
+                           TaskHttpOpen TaskHttpReadChunk TaskHttpCancel TaskHttpSaveFile
+                           TaskHttpBodyChannel TaskHttpUploadSend TaskHttpUploadClose
+                           TaskTransfer TaskTransferWait TaskTransferSubscribe
+                           TaskTransferSubNext TaskTransferUnsubscribe
+                           TaskWsConnect TaskWsSend TaskWsRecv TaskWsClose
+                           TaskSleep TaskClock TaskLifeState TaskLifeNext
+                           TaskLifeSubscribe TaskLifeSubNext TaskLifeUnsubscribe
+                           TaskLifeBegin TaskLifeEnd
+                           TaskSecret TaskFile TaskFileWatchNext TaskFileWatchStop TaskBg
+                           TaskPkgCall TaskPkgSubscribe TaskPkgSubNext TaskPkgUnsubscribe
+                           TaskPlatformMain TaskPlatformMainInfo
+                           TaskStreamOpen TaskStreamSend TaskStreamSendBytes TaskStreamEnd TaskStreamKeepOpen
+                           TaskRefresh))
+  (import exact_rt :only (Rt WorkRec make-WorkRec
+                          Cont KCall KBind KCatch KScopeFinish KJoinBranch KRaceBranch KSeq KDone
+                          RunItem RunTask RunOk RunErr RunJoinLaunch RunRaceSecond RunSeq
+                          CallInfo-source CallInfo-encode-fn CallInfo-is-table CallInfo-temp-slabs
+                          CallInfo-with-temp-slabs
+                          ScreenStreamSt-keep-open ScreenStreamSt-ended
+                          JoinState make-JoinState JoinState-parent-scope JoinState-join-scope
+                          JoinState-ks JoinState-rem JoinState-total JoinState-results
+                          RaceState make-RaceState RaceState-parent-scope RaceState-race-scope RaceState-ks
+                          Rt-after-failure Rt-user-app Rt-clock Rt-life-state
+                          Rt-calls Rt-joins Rt-races Rt-screen-streams Rt-runq
+                          Rt-with-user-app Rt-with-calls Rt-with-joins Rt-with-races
+                          Rt-with-screen-streams Rt-with-runq
+                          alloc-id push-work push-simple-work enqueue-item
+                          scope-alive? rt-scope-call-id scope-new scope-finish scope-cancel
+                          free-slab-list))
+  (import exact_net :only (start-http-open start-http-read-chunk
+                           start-http-cancel start-http-save-file
+                           start-http-body-channel start-http-upload-send start-http-upload-close
+                           start-transfer-op start-transfer-wait start-transfer-subscribe
+                           start-transfer-sub-next start-transfer-unsubscribe
+                           start-ws-connect start-ws-send start-ws-recv start-ws-close))
+  (import exact_svc :only (keep-table-step release-table-step start-sleep
+                           start-life-next start-life-subscribe start-life-sub-next
+                           start-life-unsubscribe start-life-begin start-life-end
+                           start-svc-view-op start-bg-op
+                           start-file-watch-next start-file-watch-stop
+                           start-pkg-call start-pkg-subscribe start-pkg-sub-next start-pkg-unsubscribe
+                           start-platform-main start-platform-main-info
+                           start-stream-open start-stream-send start-stream-send-bytes
+                           start-stream-end start-stream-keep-open
+                           start-refresh))
+
+  ;; --- Top-level call completion ---
+  (def finish-call-ok ((rt Rt) (call-id i64) (scope-id i64) (val any)) -> Rt (!ffi !dyn)
+    (if (= call-id 0)
+      rt
+      (let ((ci (map-get (Rt-calls rt) call-id)))
+        (if (null ci)
+          rt
+          (let ((ss (map-get (Rt-screen-streams rt) call-id)))
+            (if (not (null ss))
+              ;; Stream call: never emit WORK_ANSWER; auto-end unless ended or kept open.
+              (let ((_ (free-slab-list (CallInfo-temp-slabs ci))))
+                (if (and (ScreenStreamSt-keep-open ss) (not (ScreenStreamSt-ended ss)))
+                  (let* ((rt0 (Rt-with-calls rt (map-put (Rt-calls rt) call-id (CallInfo-with-temp-slabs ci nil)))))
+                    (scope-finish rt0 scope-id 0))
+                  (let* ((rt0 (Rt-with-screen-streams
+                                (Rt-with-calls rt (map-del (Rt-calls rt) call-id))
+                                (map-del (Rt-screen-streams rt) call-id)))
+                         (rt1 (scope-finish rt0 scope-id 0)))
+                    (if (ScreenStreamSt-ended ss)
+                      rt1
+                      (let ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_STREAM_END))) (f64 call-id))))
+                        (push-simple-work rt1 (strbuf-to-str sb)))))))
+              (let* ((_ (free-slab-list (CallInfo-temp-slabs ci)))
+                     (rt0 (Rt-with-calls rt (map-del (Rt-calls rt) call-id)))
+                     (rt1 (scope-finish rt0 scope-id 0)))
+                (if (CallInfo-is-table ci)
+                  (let* ((tbl val)
+                         (k (Table-kind tbl)))
+                    (if (= k 1)
+                      (let* ((sh (Table-slab-h tbl))
+                             (p (Table-ptr tbl))
+                             (n (Table-len tbl))
+                             (sb0 (strbuf-new 32))
+                             (sb1 (pv-w-list sb0 3))
+                             (sb2 (pv-w-num sb1 (f64 (WORK_ANSWER_VIEW))))
+                             (sb3 (pv-w-num sb2 (f64 call-id))))
+                        (push-work rt1 (make-WorkRec (strbuf-to-str sb3) "" 2 "" sh p n call-id (CallInfo-source ci) nil)))
+                      (let* ((eh (Table-exact-h tbl))
+                             (sb0 (strbuf-new 32))
+                             (sb1 (pv-w-list sb0 3))
+                             (sb2 (pv-w-num sb1 (f64 (WORK_ANSWER_HANDLE))))
+                             (sb3 (pv-w-num sb2 (f64 call-id)))
+                             (sb-4 (pv-w-num sb3 (f64 eh))))
+                        (push-simple-work rt1 (strbuf-to-str sb-4)))))
+                  (let* ((enc-fn (CallInfo-encode-fn ci))
+                         (sb0 (strbuf-new 64))
+                         (sb1 (pv-w-list sb0 3))
+                         (sb2 (pv-w-num sb1 (f64 (WORK_ANSWER))))
+                         (sb3 (pv-w-num sb2 (f64 call-id)))
+                         (sb-4 (enc-fn sb3 val)))
+                    (push-simple-work rt1 (strbuf-to-str sb-4)))))))))))
+
+  (def finish-call-fail ((rt Rt) (call-id i64) (scope-id i64) (code str) (msg str)) -> Rt !ffi
+    (if (= call-id 0)
+      rt
+      (let ((ci (map-get (Rt-calls rt) call-id)))
+        (if (null ci)
+          rt
+          (let* ((_ (free-slab-list (CallInfo-temp-slabs ci)))
+                 (rt0 (Rt-with-screen-streams
+                        (Rt-with-calls rt (map-del (Rt-calls rt) call-id))
+                        (map-del (Rt-screen-streams rt) call-id)))
+                 (rt1 (scope-finish rt0 scope-id 0))
+                 (sb0 (strbuf-new 64))
+                 (sb1 (pv-w-list sb0 4))
+                 (sb2 (pv-w-num sb1 (f64 (WORK_FAIL))))
+                 (sb3 (pv-w-num sb2 (f64 call-id)))
+                 (sb-4 (pv-w-str sb3 code))
+                 (sb5 (pv-w-str sb-4 msg)))
+            (push-simple-work rt1 (strbuf-to-str sb5)))))))
+
+  (def- join-collect ((m (map i64 any)) (i i64) (n i64) (acc (list any))) -> (list any)
+    (if (>= i n)
+      (pv-list-rev acc)
+      (join-collect m (+ i 1) n (cons (map-get m i) acc))))
+
+  ;; --- One step on `RunOk` ---
+  (def- step-ok ((rt Rt) (scope-id i64) (val any) (ks (list Cont))) -> Rt (!ffi !dyn)
+    (if (or (null ks) (not (scope-alive? rt scope-id)))
+      rt
+      (let ((k (car ks))
+            (rest (cdr ks)))
+        (match k
+          ((KDone) rt)
+          ((KCall call-id call-scope)
+           (finish-call-ok rt call-id call-scope val))
+          ((KBind f)
+           (enqueue-item rt (RunTask scope-id (f val) rest)))
+          ((KCatch _)
+           (enqueue-item rt (RunOk scope-id val rest)))
+          ((KScopeFinish child-sc parent-sc)
+           (let ((rt1 (scope-finish rt child-sc parent-sc)))
+             (enqueue-item rt1 (RunOk parent-sc val rest))))
+          ((KJoinBranch jid idx branch-sc join-sc)
+           (let ((js (map-get (Rt-joins rt) jid)))
+             (if (or (null js) (not (scope-alive? rt join-sc)))
+               rt
+               (let* ((rt1 (scope-finish rt branch-sc join-sc))
+                      (m2 (map-put (JoinState-results js) idx val))
+                      (rem2 (- (JoinState-rem js) 1)))
+                 (if (= rem2 0)
+                   (let* ((p-sc (JoinState-parent-scope js))
+                          (rt2 (Rt-with-joins rt1 (map-del (Rt-joins rt1) jid)))
+                          (rt3 (scope-finish rt2 join-sc p-sc))
+                          (vals (join-collect m2 0 (JoinState-total js) nil)))
+                     (enqueue-item rt3 (RunOk p-sc vals (JoinState-ks js))))
+                   (Rt-with-joins rt1
+                     (map-put (Rt-joins rt1) jid
+                       (make-JoinState (JoinState-parent-scope js) join-sc (JoinState-ks js)
+                                       rem2 (JoinState-total js) m2))))))))
+          ((KRaceBranch rid branch-sc race-sc)
+           (let ((rs (map-get (Rt-races rt) rid)))
+             (if (or (null rs) (not (scope-alive? rt race-sc)))
+               rt
+               (let* ((p-sc (RaceState-parent-scope rs))
+                      (rt1 (Rt-with-races rt (map-del (Rt-races rt) rid)))
+                      (rt2 (scope-finish rt1 branch-sc p-sc))
+                      (rt3 (enqueue-item rt2 (RunOk p-sc val (RaceState-ks rs)))))
+                 (scope-cancel rt3 race-sc)))))
+          ((KSeq tasks)
+           (if (null tasks)
+             rt
+             (enqueue-item rt (RunSeq tasks))))))))
+
+  ;; --- One step on `RunErr` ---
+  (def- step-err ((rt Rt) (scope-id i64) (err AppError) (ks (list Cont))) -> Rt (!ffi !dyn)
+    (if (or (null ks) (not (scope-alive? rt scope-id)))
+      rt
+      (let ((k (car ks))
+            (rest (cdr ks)))
+        (match k
+          ((KDone) rt)
+          ((KCall call-id call-scope)
+           (finish-call-fail rt call-id call-scope (AppError-code err) (AppError-message err)))
+          ((KBind _)
+           (enqueue-item rt (RunErr scope-id err rest)))
+          ((KCatch f)
+           (enqueue-item rt (RunTask scope-id (f err) rest)))
+          ((KScopeFinish child-sc parent-sc)
+           (let ((rt1 (scope-finish rt child-sc parent-sc)))
+             (enqueue-item rt1 (RunErr parent-sc err rest))))
+          ((KJoinBranch jid _ branch-sc join-sc)
+           (let ((js (map-get (Rt-joins rt) jid)))
+             (if (or (null js) (not (scope-alive? rt join-sc)))
+               rt
+               (let* ((p-sc (JoinState-parent-scope js))
+                      (rt1 (Rt-with-joins rt (map-del (Rt-joins rt) jid)))
+                      (rt2 (scope-finish rt1 branch-sc join-sc))
+                      (rt3 (enqueue-item rt2 (RunErr p-sc err (JoinState-ks js)))))
+                 (scope-cancel rt3 join-sc)))))
+          ((KRaceBranch rid branch-sc race-sc)
+           (let ((rs (map-get (Rt-races rt) rid)))
+             (if (or (null rs) (not (scope-alive? rt race-sc)))
+               rt
+               (let* ((p-sc (RaceState-parent-scope rs))
+                      (rt1 (Rt-with-races rt (map-del (Rt-races rt) rid)))
+                      (rt2 (scope-finish rt1 branch-sc p-sc))
+                      (rt3 (enqueue-item rt2 (RunErr p-sc err (RaceState-ks rs)))))
+                 (scope-cancel rt3 race-sc)))))
+          ((KSeq tasks)
+           (if (null tasks)
+             rt
+             (enqueue-item rt (RunSeq tasks))))))))
+
+  ;; --- One step on `RunTask` ---
+  (def- step-task-one ((rt Rt) (scope-id i64) (task Task) (ks (list Cont))) -> Rt (!ffi !dyn)
+    (if (not (scope-alive? rt scope-id))
+      rt
+      (match task
+        ((TaskOk v)
+         (enqueue-item rt (RunOk scope-id v ks)))
+        ((TaskFail err)
+         (enqueue-item rt (RunErr scope-id err ks)))
+        ((TaskBind inner k)
+         (enqueue-item rt (RunTask scope-id inner (cons (KBind k) ks))))
+        ((TaskCatch inner k)
+         (enqueue-item rt (RunTask scope-id inner (cons (KCatch k) ks))))
+        ((TaskJoinAll tasks)
+         (if (null tasks)
+           (enqueue-item rt (RunOk scope-id nil ks))
+           (let* ((total (len tasks))
+                  (call-id (rt-scope-call-id rt scope-id))
+                  (pr-sc (scope-new rt scope-id call-id nil))
+                  (join-sc (car pr-sc))
+                  (rt1 (cdr pr-sc))
+                  (pr-j (alloc-id rt1))
+                  (jid (car pr-j))
+                  (rt2 (cdr pr-j))
+                  (js (make-JoinState scope-id join-sc ks total total (make-map)))
+                  (rt3 (Rt-with-joins rt2 (map-put (Rt-joins rt2) jid js))))
+             (enqueue-item rt3 (RunJoinLaunch join-sc jid 0 tasks)))))
+        ((TaskRace a b)
+         (let* ((call-id (rt-scope-call-id rt scope-id))
+                (pr-sc (scope-new rt scope-id call-id nil))
+                (race-sc (car pr-sc))
+                (rt1 (cdr pr-sc))
+                (pr-r (alloc-id rt1))
+                (rid (car pr-r))
+                (rt2 (cdr pr-r))
+                (rt3 (Rt-with-races rt2 (map-put (Rt-races rt2) rid (make-RaceState scope-id race-sc ks))))
+                (pr-a (scope-new rt3 race-sc call-id nil))
+                (sc-a (car pr-a))
+                (rt4 (cdr pr-a))
+                (rt5 (enqueue-item rt4 (RunRaceSecond race-sc rid b))))
+           (enqueue-item rt5 (RunTask sc-a a (list (KRaceBranch rid sc-a race-sc))))))
+        ((TaskSpawn bg)
+         (let ((rt1 (enqueue-item rt (RunOk scope-id nil ks))))
+           (enqueue-item rt1 (RunTask 0 bg (list (KDone))))))
+        ((TaskOnDrop cleanup inner)
+         (let* ((call-id (rt-scope-call-id rt scope-id))
+                (pr-sc (scope-new rt scope-id call-id cleanup))
+                (child-sc (car pr-sc))
+                (rt1 (cdr pr-sc)))
+           (enqueue-item rt1 (RunTask child-sc inner (cons (KScopeFinish child-sc scope-id) ks)))))
+        ((TaskGetState)
+         (enqueue-item rt (RunOk scope-id (Rt-user-app rt) ks)))
+        ((TaskSetState v)
+         (enqueue-item (Rt-with-user-app rt v) (RunOk scope-id nil ks)))
+        ((TaskAfterFailure)
+         (enqueue-item rt (RunOk scope-id (Rt-after-failure rt) ks)))
+        ((TaskReopen)
+         (let* ((sb (pv-w-num (pv-w-list (strbuf-new 16) 1) (f64 (WORK_REOPEN))))
+                (rt1 (push-simple-work rt (strbuf-to-str sb))))
+           (enqueue-item rt1 (RunOk scope-id nil ks))))
+        ((TaskKeepTable tbl)
+         (keep-table-step rt scope-id tbl ks))
+        ((TaskReleaseTable tbl)
+         (release-table-step rt scope-id tbl ks))
+        ((TaskHttpOpen req)
+         (start-http-open rt scope-id req ks))
+        ((TaskHttpReadChunk req-id)
+         (start-http-read-chunk rt scope-id req-id ks))
+        ((TaskHttpCancel req-id)
+         (start-http-cancel rt scope-id req-id ks))
+        ((TaskHttpSaveFile req dest)
+         (start-http-save-file rt scope-id req dest ks))
+        ((TaskHttpBodyChannel has-len length)
+         (start-http-body-channel rt scope-id has-len length ks))
+        ((TaskHttpUploadSend uid data)
+         (start-http-upload-send rt scope-id uid data ks))
+        ((TaskHttpUploadClose uid)
+         (start-http-upload-close rt scope-id uid ks))
+        ((TaskTransfer action tid extra)
+         (start-transfer-op rt scope-id action tid extra ks))
+        ((TaskTransferWait tid)
+         (start-transfer-wait rt scope-id tid ks))
+        ((TaskTransferSubscribe)
+         (start-transfer-subscribe rt scope-id ks))
+        ((TaskTransferSubNext sub-id)
+         (start-transfer-sub-next rt scope-id sub-id ks))
+        ((TaskTransferUnsubscribe sub-id)
+         (start-transfer-unsubscribe rt scope-id sub-id ks))
+        ((TaskWsConnect url headers protocols)
+         (start-ws-connect rt scope-id url headers protocols ks))
+        ((TaskWsSend sid kind payload)
+         (start-ws-send rt scope-id sid kind payload ks))
+        ((TaskWsRecv sid)
+         (start-ws-recv rt scope-id sid ks))
+        ((TaskWsClose sid code reason)
+         (start-ws-close rt scope-id sid code reason ks))
+        ((TaskSleep ms)
+         (start-sleep rt scope-id ms ks))
+        ((TaskClock)
+         (enqueue-item rt (RunOk scope-id (Rt-clock rt) ks)))
+        ((TaskLifeState)
+         (enqueue-item rt (RunOk scope-id (Rt-life-state rt) ks)))
+        ((TaskLifeNext)
+         (start-life-next rt scope-id ks))
+        ((TaskLifeSubscribe)
+         (start-life-subscribe rt scope-id ks))
+        ((TaskLifeSubNext sub-id)
+         (start-life-sub-next rt scope-id sub-id ks))
+        ((TaskLifeUnsubscribe sub-id)
+         (start-life-unsubscribe rt scope-id sub-id ks))
+        ((TaskLifeBegin name)
+         (start-life-begin rt scope-id name ks))
+        ((TaskLifeEnd tid)
+         (start-life-end rt scope-id tid ks))
+        ((TaskSecret action key data has-data opts)
+         (start-svc-view-op rt scope-id (WORK_SECRET) action key data has-data opts ks))
+        ((TaskFile action arg data has-data extra)
+         (start-svc-view-op rt scope-id (WORK_FILE) action arg data has-data extra ks))
+        ((TaskFileWatchNext watch-id)
+         (start-file-watch-next rt scope-id watch-id ks))
+        ((TaskFileWatchStop watch-id)
+         (start-file-watch-stop rt scope-id watch-id ks))
+        ((TaskBg action tid extra)
+         (start-bg-op rt scope-id action tid extra ks))
+        ((TaskPkgCall pkg op args views)
+         (start-pkg-call rt scope-id pkg op args views ks))
+        ((TaskPkgSubscribe pkg ev args views)
+         (start-pkg-subscribe rt scope-id pkg ev args views ks))
+        ((TaskPkgSubNext sub-id)
+         (start-pkg-sub-next rt scope-id sub-id ks))
+        ((TaskPkgUnsubscribe sub-id)
+         (start-pkg-unsubscribe rt scope-id sub-id ks))
+        ((TaskPlatformMain handler arg)
+         (start-platform-main rt scope-id handler arg ks))
+        ((TaskPlatformMainInfo)
+         (start-platform-main-info rt scope-id ks))
+        ((TaskStreamOpen kind cap)
+         (start-stream-open rt scope-id kind cap ks))
+        ((TaskStreamSend val)
+         (start-stream-send rt scope-id val ks))
+        ((TaskStreamSendBytes data)
+         (start-stream-send-bytes rt scope-id data ks))
+        ((TaskStreamEnd)
+         (start-stream-end rt scope-id ks))
+        ((TaskStreamKeepOpen)
+         (start-stream-keep-open rt scope-id ks))
+        ((TaskRefresh names)
+         (start-refresh rt scope-id names ks)))))
+
+  ;; --- Non-recursive single dispatch step ---
+  (def- step-one ((rt Rt) (item RunItem)) -> Rt (!ffi !dyn)
+    (match item
+      ((RunTask scope-id task ks)
+       (step-task-one rt scope-id task ks))
+      ((RunOk scope-id val ks)
+       (step-ok rt scope-id val ks))
+      ((RunErr scope-id err ks)
+       (step-err rt scope-id err ks))
+      ((RunJoinLaunch join-sc jid idx tasks)
+       (if (or (null tasks) (not (scope-alive? rt join-sc)) (null (map-get (Rt-joins rt) jid)))
+         rt
+         (let* ((call-id (rt-scope-call-id rt join-sc))
+                (pr (scope-new rt join-sc call-id nil))
+                (br-sc (car pr))
+                (rt1 (cdr pr))
+                (rt2 (if (null (cdr tasks))
+                       rt1
+                       (enqueue-item rt1 (RunJoinLaunch join-sc jid (+ idx 1) (cdr tasks))))))
+           (enqueue-item rt2 (RunTask br-sc (car tasks) (list (KJoinBranch jid idx br-sc join-sc)))))))
+      ((RunRaceSecond race-sc rid task-b)
+       (if (or (not (scope-alive? rt race-sc)) (null (map-get (Rt-races rt) rid)))
+         rt
+         (let* ((call-id (rt-scope-call-id rt race-sc))
+                (pr (scope-new rt race-sc call-id nil))
+                (sc-b (car pr))
+                (rt1 (cdr pr)))
+           (enqueue-item rt1 (RunTask sc-b task-b (list (KRaceBranch rid sc-b race-sc)))))))
+      ((RunSeq tasks)
+       (if (null tasks)
+         rt
+         (let ((t (car tasks))
+               (rest (cdr tasks)))
+           (enqueue-item rt (RunTask 0 t (list (if (null rest) (KDone) (KSeq rest))))))))))
+
+  ;; --- Single self-tail-recursive ready-queue loop (O(1) C stack) ---
+  (def drain-runq ((rt Rt)) -> Rt (!ffi !dyn)
+    (let ((q (Rt-runq rt)))
+      (if (null q)
+        rt
+        (let* ((item (car q))
+               (rt1 (Rt-with-runq rt (cdr q)))
+               (rt2 (step-one rt1 item)))
+          (drain-runq rt2))))))

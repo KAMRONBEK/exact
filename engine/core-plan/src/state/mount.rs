@@ -325,6 +325,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .data
             .and_then(|d| d.visit_inputs)
             .filter(|_| !p.visit_inputs.is_empty()),
+        #[cfg(exact_visit_status)]
+        visit_status: p.visit_status().collect(),
         schedule: DATA && SELECT & crate::SCHEDULED != 0 && links.data.is_some_and(|d| d.schedule),
         geometry,
         data,

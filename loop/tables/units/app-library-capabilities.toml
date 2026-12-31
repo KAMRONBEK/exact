@@ -5,6 +5,7 @@ readings_ms = [335, 356, 417, 410, 396]
 gate = true
 package = "exact-library-build"
 paths = [
+    "app-library/fixtures/net_rules.rs",
     "app-library/tables",
     "app-library/CAPABILITIES.md",
     "app-library/abi/src/constants.rs",

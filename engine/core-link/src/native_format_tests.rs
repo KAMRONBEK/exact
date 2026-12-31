@@ -77,13 +77,16 @@ fn only_an_app_that_chooses_its_language_links_the_choice() {
 }
 
 #[test]
-fn an_app_that_takes_updates_can_start_to_ask_for_visible_pages() {
-    use exact_plan::code_links::VISIT_VISIBLE;
+fn an_app_that_takes_updates_can_start_to_read_its_visits() {
+    use exact_plan::code_links::{VISIT_STATUS, VISIT_VISIBLE};
     let plan = contract::compile("component App:\n  view:\n    text \"Plain\"\n").unwrap();
-    let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
-    assert!(!links.contains(VISIT_VISIBLE));
-    enable_plan_updates(&mut links);
-    assert_eq!(links.matches(VISIT_VISIBLE).count(), 1);
+    let plain = emit_uikit(&plan, false, false, true, false).unwrap();
+    let mut updated = plain.clone();
+    enable_plan_updates(&mut updated);
+    for marker in [VISIT_VISIBLE, VISIT_STATUS] {
+        assert!(!plain.contains(marker));
+        assert_eq!(updated.matches(marker).count(), 1);
+    }
 }
 
 #[test]

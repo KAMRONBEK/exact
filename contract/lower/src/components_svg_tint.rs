@@ -22,6 +22,15 @@ pub(crate) fn is_self_contained_svg_component(c: &Component) -> bool {
     c.states.is_empty() && c.actions.is_empty() && tag == "svg" && is_fixed_drawing(attrs, children)
 }
 
+/// A browser draws each shape at the call, but cannot separate a drawing's IDs by row.
+pub(crate) fn has_id(attrs: &[Attr], children: &[Node], ids: &BTreeSet<&str>) -> bool {
+    attrs.iter().any(|a| a.name == "id")
+        || Node::walk(children).any(|n| {
+            crate::components_admit_sites::attrs_of(n).any(|a| a.name == "id")
+                || matches!(n, Node::Use { name, .. } if ids.contains(name.as_str()))
+        })
+}
+
 /// Whether an `<svg>` reads names only for its size and its colors.
 pub(crate) fn is_fixed_drawing(attrs: &[Attr], children: &[Node]) -> bool {
     let fixed = |a: &Attr| {

@@ -10,10 +10,10 @@ targets:
     platform: tvOS
     type: application
     sources:
-      - ../../trials/tvos/Remote.swift
+      - ../../apple/tvos/Remote.swift
       - ../../trials/tvos/tests/Probe.swift
-      - ../../trials/tvos/Television.swift
-      - ../../trials/tvos/GameWorld.swift
+      - ../../apple/tvos/Television.swift
+      - ../../apple/tvos/GameWorld.swift
       - ../../apple/swift/Snapshot.swift
       - ../../apple/scene/SceneReads.swift
       - ../../apple/world/swift/WorldView.swift
@@ -23,10 +23,10 @@ targets:
       - path: ../../target/tvos/score.plan
         buildPhase: resources
     settings:
-      INFOPLIST_FILE: ../../trials/tvos/Info.plist
+      INFOPLIST_FILE: ../../apple/tvos/Info.plist
       PRODUCT_BUNDLE_IDENTIFIER: org.exact.trial.score
       HEADER_SEARCH_PATHS: "$(SRCROOT)"
-      SWIFT_OBJC_BRIDGING_HEADER: ../../trials/tvos/Bridge.h
+      SWIFT_OBJC_BRIDGING_HEADER: ../../apple/tvos/Bridge.h
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: GAME
       OTHER_LDFLAGS: "$(SRCROOT)/game.o $(SRCROOT)/../aarch64-apple-tvos-sim/debug/libexact_apple_session.a -framework Security -framework MetalPerformanceShaders"
     scheme:

@@ -365,6 +365,9 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::AccentColor, V::Pair(p)) => {
                             format!("accent_color(exact_core_plan::paint::ScopeColor::Pair({p:?}))")
                         }
+                        (F::TextStrokeWidth, V::Points(n)) => format!("text_stroke_width({n})"),
+                        (F::TextStrokeColor, V::Current) => "text_stroke_color(None)".into(),
+                        (F::TextStrokeColor, V::Pair(p)) => format!("text_stroke_color(Some({p:?}))"),
                         (F::CaretColor, V::Role(role)) => format!("caret_role({role})"),
                         (F::CaretColor, V::None) => "caret_color(None)".into(),
                         (F::CaretColor, V::Pair(p)) => format!("caret_color(Some({p:?}))"),

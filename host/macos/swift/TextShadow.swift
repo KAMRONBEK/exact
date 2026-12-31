@@ -35,7 +35,7 @@ private final class MacShadowInk: MacInkLayer {
     // of shadowOffset.height, so move the clip in the flipped label instead.
     let pad = ceil(caster.shadowRadius * 4) + 1
     let bounds = face.bounds
-    frame = bounds.insetBy(dx: -pad, dy: -pad).offsetBy(dx: offset.x, dy: offset.y)
+    frame = face.frame.insetBy(dx: -pad, dy: -pad).offsetBy(dx: offset.x, dy: offset.y)
     caster.frame = bounds.offsetBy(dx: -bounds.width, dy: pad)
     caster.shadowOffset = CGSize(width: bounds.width + pad, height: 0)
   }
@@ -62,10 +62,8 @@ private final class MacShadowInk: MacInkLayer {
 @MainActor func drawMacTextShadow(_ text: SceneBitmapView, _ image: CGImage?, _ scale: CGFloat) {
   guard let ink = shadowInk(text) else { return }
   ink.caster.contents = image
-  guard let image else { return }
+  guard image != nil else { return }
   ink.caster.contentsScale = scale
-  ink.face.frame = CGRect(
-    x: 0, y: 0, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
   ink.place()
 }
 

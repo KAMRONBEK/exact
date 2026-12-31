@@ -1,0 +1,48 @@
+(import exact_app)
+
+(def exact-sources () -> str "wsOp")
+
+(def ws-op ((op str)) -> Task
+  (cond
+    ((equal op "open")
+     (task-do
+       (sock <- (ws-connect "wss://chat.example.test/live" nil (list "chat.v1")))
+       (mres <- (ws-recv sock))
+       (match mres
+         ((Ok msg)
+          (if (= (WsMsg-kind msg) (WS_TEXT))
+            (task-do
+              (state-set sock)
+              (task-ok (cat (WsSocket-protocol sock) ":" (WsMsg-data msg))))
+            (task-fail "E_MSG" "expected text message")))
+         ((Err _) (task-fail "E_MSG" "socket closed early")))))
+    ((equal op "exchange")
+     (task-do
+       (sock <- (state-get))
+       (if (null sock)
+         (task-fail "E_STATE" "no open socket")
+         (task-do
+           (ws-send-text sock "ping-from-app")
+           (mres <- (ws-recv sock))
+           (match mres
+             ((Ok msg)
+              (if (= (WsMsg-kind msg) (WS_TEXT))
+                (task-ok (WsMsg-data msg))
+                (task-fail "E_MSG" "expected text message")))
+             ((Err _) (task-fail "E_MSG" "socket closed")))))))
+    ((equal op "close")
+     (task-do
+       (sock <- (state-get))
+       (if (null sock)
+         (task-fail "E_STATE" "no open socket")
+         (task-do
+           (state-set nil)
+           (cl <- (ws-close sock 4001 "done"))
+           (task-ok (cat "closed:" (number-to-string (WsClose-code cl)) ":" (WsClose-reason cl)))))))
+    ((equal op "denied")
+     (task-catch
+       (task-do
+         (_ <- (ws-connect "wss://evil.example.test/nope" nil nil))
+         (task-fail "E_UNEXPECTED" "denied socket succeeded"))
+       (lambda (_) (task-ok "denied"))))
+    (t (task-fail "E_BAD_OP" op))))

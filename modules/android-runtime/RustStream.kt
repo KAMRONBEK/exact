@@ -78,7 +78,7 @@ internal abstract class RustStream(private val capacity: Int, private val lossle
                 last = value
             }
             refusal?.let { throw it }
-            return checkNotNull(last) { "The stream ended without a value" }
+            return last ?: throw exact.android.ExactOperationEntry.EmptyStream()
         } finally {
             stop()
         }

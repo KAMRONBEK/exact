@@ -323,7 +323,7 @@ pub(crate) fn check_world(app_dir: &Path, plan: &exact_plan::Plan) -> Result<()>
     let spec = parse_app_worlds(app_dir)?.filter(|_| source);
     spec.map_or(Ok(()), |spec| {
         let world = resolve_world(&workspace, Some(app_dir), spec)?;
-        check_models(&world, sends_models(plan))
+        check_models(&world, sends_models(plan)?)
     })
 }
 
@@ -333,10 +333,16 @@ fn valid_workspace(workspace: &Path) -> Result<PathBuf> {
         .map_err(|e| format!("canonicalize workspace {}: {e}", workspace.display()))
 }
 
-pub(crate) fn sends_models(plan: &exact_plan::Plan) -> bool {
+pub(crate) fn sends_models(plan: &exact_plan::Plan) -> Result<bool> {
+    Ok(model_call(plan)?.is_some())
+}
+
+/// Check every reachable target and return the first call for manifest diagnostics.
+fn model_call(plan: &exact_plan::Plan) -> Result<Option<&str>> {
     use exact_plan::{
         bytecode::instructions_of, Opcode, StrId, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND,
     };
+    use exact_plan_analysis::arguments::{forward, stack_effect};
     use exact_plan_analysis::page::skips_command;
     let model = |name| matches!(name, LOAD_MODEL_SEND | UNLOAD_MODEL_SEND);
     if !plan
@@ -344,18 +350,63 @@ pub(crate) fn sends_models(plan: &exact_plan::Plan) -> bool {
         .iter()
         .any(|source| model(plan.str(source.name)))
     {
-        return false;
+        return Ok(None);
     }
-    plan.actions.iter().any(|action| {
+    let mut call = None;
+    for action in plan.actions.iter() {
         let ops: Vec<_> = instructions_of(plan.code_at(action.body))
             .flatten()
             .collect();
-        ops.iter().enumerate().any(|(at, op)| {
-            op.op == Opcode::Send
-                && model(plan.str(StrId(op.args[1] as u32)))
-                && !skips_command(plan, &ops, at, "android")
-        })
-    })
+        let mut calls = ops
+            .iter()
+            .enumerate()
+            .filter(|(at, op)| {
+                op.op == Opcode::Send
+                    && model(plan.str(StrId(op.args[1] as u32)))
+                    && !skips_command(plan, &ops, *at, "android")
+            })
+            .peekable();
+        if calls.peek().is_none() {
+            continue;
+        }
+        // Place and URL expressions can branch. Preserve a literal only when
+        // both arms leave the same string at that stack position.
+        type Stack = Vec<Option<StrId>>;
+        let join = |stack: &mut Stack, other: Stack| {
+            (stack.len() == other.len()).then_some(())?;
+            for (value, incoming) in stack.iter_mut().zip(other) {
+                if *value != incoming {
+                    *value = None;
+                }
+            }
+            Some(())
+        };
+        let mut refusal = None;
+        let checked = forward(ops.iter().copied().map(Some), join, |stack, op| {
+            let (taken, left) = stack_effect(plan, op)?;
+            let first = stack.len().checked_sub(taken)?;
+            if calls.next_if(|(_, send)| send.pc == op.pc).is_some() {
+                let name = &plan.str(StrId(op.args[1] as u32))[1..];
+                call.get_or_insert(name);
+                let target = plan.str((*stack.get(first)?)?);
+                if target != "world" {
+                    refusal = Some(format!(
+                        r#"Android cannot send {name} to {target:?}. Use "world" and declare its game under worlds.world in app.json."#
+                    ));
+                    return None;
+                }
+            }
+            stack.truncate(first);
+            stack.extend(left.then(|| (op.op == Opcode::Str).then(|| StrId(op.args[0] as u32))));
+            Some(())
+        });
+        if let Some(why) = refusal {
+            return Err(why);
+        }
+        reject_if!(checked != Some(true) || calls.next().is_some() =>
+            "Use the literal canvas name \"world\" for Android loadModel and unloadModel calls.");
+    }
+    Ok(call)
 }
 
 fn check_models(world: &WorldPackage, requested: bool) -> Result<()> {

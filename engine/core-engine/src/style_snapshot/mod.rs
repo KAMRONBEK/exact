@@ -286,6 +286,24 @@ impl EvalState {
         }
     }
 
+    /// Lists the open visits whose request is out, for the screens that read it (LLP 1212 D2).
+    fn list_pending_visits(&mut self) {
+        let plan = &self.index.plan;
+        for (slot, resource, status) in plan.visit_status() {
+            let waits = self.pending_resources[resource.0 as usize];
+            if status != exact_plan::VisitStatus::Pending || !waits {
+                continue;
+            }
+            let each = plan.resource_each(plan.resource(resource));
+            let visits = each.map(|(list, _)| self.eval_in(plan, list, &[]));
+            if let Some(Ok(Value::List(visits))) = visits {
+                let ids = visits.iter().filter_map(exact_core_eval::routes::visit_id);
+                let ids = ids.map(|id| Value::Number(id as f64)).collect();
+                self.slots[slot.0 as usize] = Value::List(ids);
+            }
+        }
+    }
+
     fn resource(&self, i: usize) -> Option<&Value> {
         let plan = &self.index.plan;
         self.resources
@@ -1293,6 +1311,7 @@ pub fn project_document(
             row.late && !slot_overrides.iter().any(|(name, _)| overrides(row, name))
         });
     }
+    eval.list_pending_visits();
     build_snapshot(
         Arc::clone(plan),
         index,

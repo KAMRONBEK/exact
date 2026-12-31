@@ -53,7 +53,7 @@ impl crate::Links {
         match kind {
             "style" => match name {
                 // Tests read these from a style snapshot, where no host draws them.
-                "text_shadow" | "filter" => {
+                "text_stroke_width" | "text_stroke_color" | "text_shadow" | "filter" => {
                     cfg!(not(exact_core_product)) && self.native.is_some_and(|n| n.style_snapshot)
                 }
                 "value-unlinked" | "outline_style" | "rotate" | "rotate_axis" | "user_select"
@@ -76,6 +76,7 @@ impl crate::Links {
                 "style.scroll_behavior"
                 | "style.visibility"
                 | "style.filter"
+                | "style.text_stroke"
                 | "style.text_shadow"
                 | "style.shadow_clip"
                 | "style.shadow_pair"

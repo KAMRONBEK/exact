@@ -181,7 +181,9 @@ export function registerDialogRegressions({modes, page, publish, publisher, pres
 `;
     const {output} = await publish('release', source, undefined, {mountedRefs:true, embed:true});
     const html = `<!doctype html><div id="light"></div><script type="module">
-import {mount} from './index.js';
+// The ids of the first mount then start with "ex1-".
+Math.random = () => 0;
+const {mount} = await import('./index.js');
 mount(light, {shadow:false});
 globalThis.late = document.createElement('div');
 mount(late);

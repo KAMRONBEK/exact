@@ -82,7 +82,7 @@ fn read(e: &Expr, name: &str, found: &mut impl FnMut(Option<&str>)) {
         Expr::Member(of, field, _) if is(of) => found(Some(field)),
         Expr::Call(call, args, _)
             if matches!(&**call, "current" | "pending" | "failed" | "failure")
-                && args.iter().all(is) => {}
+                && args.first().is_some_and(is) => {}
         e if is(e) => found(None),
         _ => e.operands().for_each(|e| read(e, name, found)),
     }

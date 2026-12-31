@@ -4591,7 +4591,7 @@
       "codec": "f32",
       "default": 0,
       "inherited": true,
-      "_comment": "@ref LLP 1077 D7: the Compat Standard's `-webkit-text-stroke-width`, a width in px centred on the glyphs' outlines and painted over their fill; 0 is none. Inherited, as in Compat."
+      "_comment": "@ref LLP 1077 D7: the Compat Standard's `-webkit-text-stroke-width`, a width in px centred on the glyphs' outlines. Standalone labels paint the stroke before the fill (LLP 1258.003 D2); 0 is none. Inherited, as in Compat."
     },
     {
       "bit": 155,

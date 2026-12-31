@@ -691,7 +691,7 @@ macro_rules! native_readers {
 
 native_readers! {
     features {
-        "desktop-audio" => [desktop_audio, desktop_video, video_parts, media_time, media_seek, media_volume, media_rate],
+        "desktop-audio" => [desktop_audio, desktop_video, video_parts, video_cuts, media_time, media_seek, media_volume, media_rate],
         "text-export" => [text_export],
         "range-text" => [range_text],
         "scroll-spacing" => [scroll_spacing],
@@ -814,6 +814,13 @@ impl NativeTables {
         self.desktop_audio = true;
         self.desktop_video = true;
         self.video_parts = true;
+        self
+    }
+
+    /// The presenter joins cuts of a local video on one clock.
+    #[cfg(feature = "desktop-audio")]
+    pub const fn with_video_cuts(mut self) -> Self {
+        self.video_cuts = self.video_parts;
         self
     }
 

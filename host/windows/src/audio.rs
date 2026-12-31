@@ -1,4 +1,8 @@
 //! Only the latest track and the first completion of its current load matter.
+#[cfg(feature = "video-feed")]
+#[path = "cuts.rs"]
+pub mod cuts;
+
 use display::{frame::Grid, paint::VideoBox, AudioEvent, AudioTrack};
 use std::{
     collections::VecDeque,
@@ -207,6 +211,8 @@ pub struct State {
     seeks: Seeks,
     pub video: bool,
     pub part: Option<display::VideoPart>,
+    #[cfg(feature = "video-feed")]
+    pub cuts: Option<Box<cuts::Preview>>,
     pub joined: bool,
     pub resting: bool,
     pub boundaries: usize,
@@ -419,7 +425,11 @@ impl State {
         }
         self.running = running;
         self.awaiting_frame = running;
-        if self.minimized {
+        // A cut's source time and its end must survive a pause while minimized.
+        let coalesce = self.minimized;
+        #[cfg(feature = "video-feed")]
+        let coalesce = coalesce && self.cuts.is_none();
+        if coalesce {
             self.transitions
                 .retain(|event| matches!(event, AudioEvent::Seeked));
         }
@@ -486,6 +496,8 @@ impl State {
             self.first_frame = Some(ticks);
             return false;
         }
+        #[cfg(feature = "video-feed")]
+        let ticks = self.timeline().map_or(ticks, |clock| clock.source(ticks));
         self.transitions
             .push_back(AudioEvent::Playing(ticks.max(0) as f64 / SECOND as f64));
         !self.minimized
@@ -604,9 +616,13 @@ impl State {
         self.frames = 0;
         self.picture = None;
         self.still = None;
+        self.resting = stop;
+        #[cfg(feature = "video-feed")]
+        if self.cuts.is_some() {
+            return;
+        }
         self.latest.position = ticks / SECOND;
         self.seeks.landed = !stop;
-        self.resting = stop;
     }
 
     pub fn ready(&self) -> bool {

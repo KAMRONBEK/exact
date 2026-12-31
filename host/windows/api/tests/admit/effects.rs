@@ -35,6 +35,13 @@ fn the_uniform_renderer_brings_what_a_box_shows_beside_its_colours() {
     let label = r##"text "a" text-shadow="0 1px 2px #000000""##;
     assert_eq!(says(label), "");
     assert_ne!(refused(&view(label)), "");
+    let caption = r#"text "a" -webkit-text-stroke="6px light-dark(red, blue)""#;
+    for message in [says(caption), refused(&view(caption))] {
+        assert!(
+            message.contains("Remove `-webkit-text-stroke`"),
+            "{message}"
+        );
+    }
     // As on every host, a blur is of what has nothing in it.
     assert_eq!(says(r#"text "a" filter="blur(2px)""#), "");
     let filled = "column filter=\"blur(2px)\":\n        text \"a\"";

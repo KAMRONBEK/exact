@@ -481,6 +481,8 @@ fn a_socket_follows_a_turned_joint_between_ticks() {
         run.draw(phase);
         #[cfg(debug_assertions)]
         assert_eq!(run.state.work().socket_written, rows, "phase {phase}");
+        #[cfg(not(debug_assertions))]
+        let _ = rows;
         let report = run.renderer.report(&run.sim, &run.view, phase);
         let hand = Owner::Entity(Entity {
             index: 1,

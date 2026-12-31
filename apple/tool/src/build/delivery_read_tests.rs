@@ -32,7 +32,7 @@ fn an_ios_picture_update_needs_no_installed_drag_grants() {
                 bundle.path(),
                 &contract::Manifest::default(),
                 false,
-                None,
+                false,
             )
             .unwrap();
         }
@@ -109,7 +109,7 @@ fn check_read_update(mac: bool, share: bool) {
                 root,
                 &contract::Manifest::default(),
                 false,
-                None,
+                false,
             )
             .unwrap()
             .unwrap()
@@ -263,7 +263,7 @@ impl App {
     let config = serde_json::to_vec(&bootstrap(&signed_root())).unwrap();
     let bundle = tempfile::tempdir().unwrap();
     let manifest = contract::Manifest::read(app).unwrap();
-    let record = |plan: &exact_plan::Plan, digest: &str| {
+    let record = |plan: &exact_plan::Plan| {
         let bytes = record_ios_needs(
             bundle.path(),
             Some(config.clone()),
@@ -271,11 +271,15 @@ impl App {
             app,
             &manifest,
             false,
-            Some(digest),
+            true,
         )
         .unwrap()
         .unwrap();
         let cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            cfg.linked_capabilities,
+            ios_source_needs(app, plan).unwrap()
+        );
         cfg.linked_capabilities
     };
     let stage = |installed: &std::collections::BTreeSet<String>,
@@ -293,7 +297,7 @@ impl App {
     let digest1 = exact_library_build::delivery_digest(app, &plan1, &manifest.json)
         .unwrap()
         .unwrap();
-    let installed = record(&plan1, &digest1);
+    let installed = record(&plan1);
     assert!(installed.contains(&format!("{}{digest1}", exact_delivery::IOS_APP_CODE)));
 
     // Editing Contract UI and app.ts keeps the identical compiled app-code digest -> accepted.
@@ -306,7 +310,7 @@ impl App {
         .unwrap()
         .unwrap();
     assert_eq!(digest1, digest2);
-    assert_eq!(stage(&installed, record(&plan2, &digest2)), "staged");
+    assert_eq!(stage(&installed, record(&plan2)), "staged");
 
     // Editing app.rs changes the digest -> refused by exact-delivery (LLP 1172.014 E7).
     let rs_v2 = rs_v1.replace("\"v1\"", "\"v2\"");
@@ -319,7 +323,7 @@ impl App {
         .unwrap()
         .unwrap();
     assert_ne!(digest1, digest3);
-    let err = stage(&installed, record(&plan3, &digest3));
+    let err = stage(&installed, record(&plan3));
     assert!(
         err.contains("compiled app code, which only a new binary can change"),
         "{err}"

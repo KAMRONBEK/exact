@@ -343,6 +343,8 @@ struct Tab {
     mount: Mount,
     actions: mpsc::Receiver<Action>,
     loads: Cell<u32>,
+    /// The answers that steps of the page wait for.
+    answers: RefCell<Vec<oneshot::Sender<bool>>>,
 }
 
 impl Tab {
@@ -354,6 +356,7 @@ impl Tab {
                 sandbox: sandbox.into(),
                 listens: true,
                 asks: false,
+                waits: false,
             },
         )
     }
@@ -387,6 +390,7 @@ impl Tab {
             mount,
             actions,
             loads,
+            answers: RefCell::default(),
         }
     }
 
@@ -652,7 +656,8 @@ fn told(tab: &Tab, trail: &mut Vec<String>) {
                 let Said::Moved(told) = message.said else {
                     continue;
                 };
-                let told = told.lock().unwrap().take().unwrap();
+                let (told, answer) = told.lock().unwrap().take().unwrap();
+                tab.answers.borrow_mut().extend(answer);
                 let ways = [(told.back, "<"), (told.forward, ">"), (told.loading, "~")];
                 let ways = ways.map(|(on, sign)| if on { sign } else { "" }).concat();
                 let more = [&told.destination, told.error].concat();

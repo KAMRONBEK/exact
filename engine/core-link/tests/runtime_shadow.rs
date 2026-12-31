@@ -271,3 +271,31 @@ component App
         assert_eq!(open(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn an_outline_belongs_to_a_standalone_label() {
+    let compile =
+        |body: &str| contract::compile(&format!("component App:\n  view:\n    {body}\n")).unwrap();
+    let emit = |p: &exact_plan::Plan| exact_core_link::emit_uikit(p, false, false, true, false);
+    for attr in [
+        r##"-webkit-text-stroke="2px #000000""##,
+        r#"-webkit-text-stroke="8px light-dark(red, blue)" text-shadow="0 1px 3px black""#,
+        r#"-webkit-text-stroke-width="2px" -webkit-text-stroke-color="red""#,
+    ] {
+        let plan = compile(&format!(r#"text "Outline" {attr}"#));
+        emit(&plan).unwrap();
+        exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap();
+        assert!(exact_core_link::emit_android(&plan).is_err());
+        for element in [
+            "column",
+            "text:\n      text \"run\"",
+            "button:\n      text \"title\"",
+            r#"text "reader" user-select="text""#,
+            r#"text "paragraph" text-wrap="balance""#,
+        ] {
+            let invalid = compile(&format!("{element} {attr}"));
+            assert!(emit(&invalid).is_err(), "{element}");
+            assert!(exact_core_link::emit_appkit(&invalid, false, false, true, false).is_err());
+        }
+    }
+}

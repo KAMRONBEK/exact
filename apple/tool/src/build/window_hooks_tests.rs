@@ -33,13 +33,23 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
     };
     let plain = app("");
     let keys = app(r#"aria-keyshortcuts="Meta+Shift+S""#);
+    let only = app(r#"-exact-menu="shortcut only" aria-keyshortcuts="Meta+Shift+S""#);
     let study = app(r#"-exact-menu="menu(Study)""#);
     let links = |plan: &exact_plan::Plan, navigation, reloadable| {
         let mut hooks = super::super::SwiftHooks::default();
+        hooks.field = true;
         hooks.configure_window_hosts(plan, navigation, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
         let commands = source.contains("override var keyCommands");
+        assert_eq!(
+            source.contains("soleSession?.modals.presentedWindow"),
+            navigation && commands
+        );
+        assert_eq!(
+            source.contains("host.window ?? host.modals.presentedWindow"),
+            navigation && commands
+        );
         assert_eq!(
             source.contains("UIMenuSystem.main.setNeedsRebuild()"),
             commands
@@ -68,6 +78,7 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
     for navigation in [false, true] {
         assert_eq!(links(&plain, navigation, false), (false, false));
         assert_eq!(links(&keys, navigation, false), (true, false));
+        assert_eq!(links(&only, navigation, false), (true, false));
         assert_eq!(links(&study, navigation, false), (true, true));
         assert_eq!(links(&plain, navigation, true), (true, true));
     }
@@ -100,10 +111,6 @@ fn find_and_undo_buttons_link_only_their_own_menu_actions() {
             source.matches("override func canPerformAction(").count(),
             usize::from(find || undo),
             "{keys}"
-        );
-        assert_eq!(
-            source.contains("soleSession?.modals.presentedWindow"),
-            find || undo
         );
         (find, undo)
     };

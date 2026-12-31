@@ -1151,12 +1151,17 @@ A tap waits for the window to present after pointer down and again after release
 
 Use `type` to replace a writable field’s text. Add `append` to write at the end. For a Rust canvas with `inputmode="text"`, omit `append`. The canvas receives one `Edit::Commit` at its cursor and decides how to insert the text. Exact taps the target first if it needs focus. It refuses read-only fields before tapping. Password fields stay out of the test.
 
+If `expect focused "field"` passes and Windows refuses the next edit, compare the page focus with the keyboard focus in the failure message. The first tells you which element the page selected. The second tells you where Windows would send a key. The message compares the last frame Exact read with the moment the input arrived, including the page revision and whether the window was active.
+
+Check whether the field was still mounted, shown and enabled, and whether the edit fit its limit in UTF-16 units. After a drag, look for `Pointer captured=true`. The message also reports open menus, dialogs and unfinished IME drafts. It omits the contents of the field and the edit.
+
 Keys go to the focused field or the app window. They cannot reach a page inside an `iframe`. For example, suppose an input updates an echo as you type. Its `submit` action removes the field and disables the Close button. Check both sides of Enter in the same window.
 
 ```contract-test
 test "Enter closes the editor":
   expect enabled "close"
   tap "field"
+  expect focused "field"
   type "field" "Ink"
   expect focused "field"
   expect text "echo" == "Ink"

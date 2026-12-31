@@ -259,8 +259,8 @@ struct Pass<'a> {
     origins: origin::Origins,
     /// The derives that answer the same each time a body reads them, until a write.
     steady: Vec<bool>,
-    /// The slot that lists the covered visits.
-    covered: Option<SlotsId>,
+    /// The slots in which the engine lists open visits.
+    visits: std::collections::BTreeSet<SlotsId>,
     #[cfg(test)]
     seed: tests::Seed,
 }
@@ -290,7 +290,9 @@ impl<'a> Pass<'a> {
             analysis_limit: None,
             origins: origin::Origins::new(),
             steady: origin::steady(plan),
-            covered: plan.covered_slot(),
+            visits: (plan.covered_slot().into_iter())
+                .chain(plan.visit_status().map(|(slot, ..)| slot))
+                .collect(),
             #[cfg(test)]
             seed: tests::Seed::None,
         };
@@ -299,7 +301,7 @@ impl<'a> Pass<'a> {
             let id = SlotsId(i as u32);
             let external = pass.external_slot(id, row, &panels);
             let input = external.unwrap_or(Input::Slot(id));
-            let value = if pass.covered == Some(id) {
+            let value = if pass.visits.contains(&id) {
                 let most = pass.graph.number(OPEN_VISITS);
                 Value::measured(most, Form::Typed(row.ty), input)
             } else {
@@ -396,7 +398,7 @@ impl<'a> Pass<'a> {
                 },
             );
             let entry = &self.slots[i];
-            if plan.list_maximum(row.ty).is_none() && self.covered != Some(slot) {
+            if plan.list_maximum(row.ty).is_none() && !self.visits.contains(&slot) {
                 let initial = match entry.external {
                     Some(input) => self.graph.input(input),
                     None => output.value.size,
@@ -428,7 +430,7 @@ impl<'a> Pass<'a> {
         let plan = self.plan;
         if plan.router == Some(id) {
             Some(Input::Route)
-        } else if self.covered == Some(id) {
+        } else if self.visits.contains(&id) {
             Some(Input::RouteStack)
         } else if plan.locale == Some(id) || plan.format == Some(id) {
             Some(Input::Locale(id))

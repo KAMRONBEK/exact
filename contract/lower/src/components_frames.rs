@@ -10,6 +10,7 @@
 
 use crate::components::component_inputs;
 use crate::components_empty::EmptyProps;
+use crate::components_svg_tint as svg;
 use contract_syntax::{Attr, Component, Expanded, Expr, Node, Span, Stmt};
 use contract_types::{ComponentTypes, Ty, Types};
 use std::collections::{BTreeMap, BTreeSet};
@@ -186,7 +187,7 @@ pub(crate) fn copyable(
 }
 
 /// Return whether the body needs a frame, and what each retained use must bind its bare
-/// `action` props to. `draws` tells that the host can draw an `svg` that reads the call, and
+/// `action` props to. `ids` names components that declare an id directly or through a call,
 /// `scrolled` that a scroller of the body can hold its `children`, and `placed` that the host can
 /// read them at one place. `popover` keeps a part of a native popover in the body of its page.
 pub(crate) fn framed_candidate<'a>(
@@ -195,8 +196,8 @@ pub(crate) fn framed_candidate<'a>(
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict, draws, scrolled, placed, popover): (bool, bool, bool, bool, bool, bool),
-    tied: &BTreeSet<&str>,
+    (keyed, strict, scrolled, placed, popover): (bool, bool, bool, bool, bool),
+    (tied, ids): (&BTreeSet<&str>, &BTreeSet<&str>),
     options: &crate::LowerOptions,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
     let views = &options.declared_views;
@@ -314,11 +315,11 @@ pub(crate) fn framed_candidate<'a>(
                     framed_element(tag, attrs, (in_svg, classes, keyed || declared))?;
                 }
                 if tag == "svg" && !in_svg {
-                    if crate::components_svg_tint::is_fixed_drawing(attrs, children) {
+                    if svg::is_fixed_drawing(attrs, children) {
                         continue;
                     }
-                    // A native host bakes a drawing before a call supplies its arguments.
-                    if !draws {
+                    // Native hosts bake the drawing before a call supplies its arguments.
+                    if !options.web_target || svg::has_id(attrs, children, ids) {
                         return Err("computed-svg");
                     }
                     in_svg = true;
@@ -738,9 +739,7 @@ pub(crate) fn prune_nested_dag(
                         && (has_children_slot(c)
                             || !inlineable_pure_child(target)
                             || by_name.get(target.as_str()).is_some_and(|child| {
-                                crate::components_svg_tint::has_inline_unproved_svg_tint(
-                                    file, child, args,
-                                )
+                                svg::has_inline_unproved_svg_tint(file, child, args)
                             }))
                 }
                 _ => false,

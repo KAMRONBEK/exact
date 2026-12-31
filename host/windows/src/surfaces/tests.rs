@@ -117,7 +117,18 @@ fn canvas_composition() {
             draft: Some("中".into()),
             ..Default::default()
         });
+        #[cfg(feature = "authored-tests")]
+        {
+            let report = crate::authored::refusal(&page, None, Default::default(), "Cannot type.")
+                .to_string();
+            assert!(
+                report.contains("IME draft=true") && !report.contains('中'),
+                "{report}"
+            );
+        }
         send(&mut page, Input::BlurCanvas);
+        #[cfg(feature = "authored-tests")]
+        assert!(!page.view.surfaces.composing());
         assert!(
             matches!(&inbox.inputs()[..], [Pass::Draft(_),Pass::Commit(a),Pass::Draft(_),Pass::Commit(b),Pass::Key(_),Pass::Focus(false)] if a.is_empty() && b.is_empty())
         );
@@ -471,7 +482,10 @@ theme
 }
 
 fn mount_plan(plan: exact_plan::Plan) -> (Display, Vec<Out>) {
-    let mut page = Display::boot(plan, (100, 100), 96).unwrap();
+    mount_in(Display::boot(plan, (100, 100), 96).unwrap())
+}
+
+fn mount_in<C: Sources>(mut page: Display<C>) -> (Display<C>, Vec<Out>) {
     let mut outputs = Vec::new();
     for (node, generation, name, args) in page.host.shown_surfaces().into_iter().take(4) {
         let pans = page
@@ -487,7 +501,7 @@ fn mount_plan(plan: exact_plan::Plan) -> (Display, Vec<Out>) {
     (page, outputs)
 }
 
-fn send(page: &mut Display, input: Input) {
+fn send(page: &mut Display<impl Sources>, input: Input) {
     page.dispatch(input, |frame, _| Ok(frame)).unwrap();
 }
 
@@ -751,6 +765,104 @@ fn a_failed_canvas_releases_the_press_and_cannot_take_focus_again() {
     assert_eq!(page.host.focus(), Some(page.host.find("next").unwrap()));
 }
 
+#[cfg(feature = "forms")]
+fn editor(source: &str) -> (Display<impl Sources>, Vec<Out>) {
+    struct Page;
+    impl crate::Calls for Page {
+        fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: crate::Answer) {
+            ().call(source, args, answer);
+        }
+    }
+    impl Sources for Page {
+        const NAMES: &'static [&'static str] = &[];
+        const FORMS: bool = true;
+    }
+    let plan = contract::compile(source).unwrap();
+    mount_in(Display::with_calls(plan, Page, (300, 200), 96, || {}).unwrap())
+}
+
+#[cfg(feature = "forms")]
+#[test]
+fn a_canvas_reply_can_move_focus_before_the_window_blurs_the_canvas() {
+    let (mut page, out) = editor(
+        r#"component App:
+  state words = ""
+  action write(message: string):
+    focus("words")
+  view:
+    column:
+      canvas surface=ink() inputmode="text" message=write width=100 height=40
+      input id="words" testId="words" bind=words aria-label="Words" width=100 height=40
+"#,
+    );
+    send(&mut page, Input::Down(5, 5));
+    send(&mut page, Input::Up(5, 5));
+    let live = &page.view.surfaces.live[0];
+    assert_eq!(page.host.focus(), Some(live.node));
+    out[0].say(Said::Message(live.inbox.message("write".into())));
+    send(&mut page, Input::BlurCanvas);
+    assert_eq!(page.host.focus(), Some(page.host.find("words").unwrap()));
+}
+
+#[cfg(all(feature = "authored-tests", feature = "forms"))]
+#[test]
+fn drag_then_focus_the_field_over_the_canvas() {
+    let (mut page, _out) = editor(
+        r#"component App:
+  state writing = false
+  state tool = false
+  state words = ""
+  action choose:
+    tool = true
+  action start(e: PointerEvent):
+    writing = tool
+  action end(e: PointerEvent):
+    if writing:
+      focus("words")
+  view:
+    column:
+      box position="relative" width=200 height=100:
+        canvas surface=ink() width=200 height=100
+        box position="absolute" inset=0 tabindex=-1 testId="stage" pointerdown=start pointerup=end
+        if writing:
+          input id="words" testId="words" bind=words aria-label="Words" position="absolute" left=10 top=10 width=150 height=40
+      button "Text" testId="Text" press=choose width=100 height=32
+      text words testId="echo"
+"#,
+    );
+    let keys = Held::default();
+    let mut send = |input| {
+        let message = page.targets().capture(input);
+        page.deliver(message, |frame, _| Ok(frame)).unwrap();
+    };
+    for (x, y, drag) in [(5, 5, Some(80)), (20, 116, None), (10, 20, Some(0))] {
+        send(Input::MouseDown(x, y, keys));
+        if let Some(dx) = drag {
+            let button = if dx == 0 {
+                crate::Button::Down
+            } else {
+                crate::Button::Dragged
+            };
+            send(Input::MouseMove(x + dx, y, keys, button));
+        }
+        send(Input::MouseUp(x + drag.unwrap_or(0), y, keys));
+        send(Input::Cancel);
+    }
+    let words = page.host.find("words").unwrap();
+    assert_eq!(page.host.focus(), Some(words));
+    // Moving the keyboard to the native child sends WM_KILLFOCUS to its parent.
+    for input in [Input::BlurCanvas, Input::Cancel] {
+        page.dispatch(input, |frame, _| Ok(frame)).unwrap();
+    }
+    let active = page.forms().active.unwrap();
+    assert_eq!(active.face.field.node, words);
+    assert!(!page.view.surfaces.live[0].captured);
+    let mut draft = exact_windows_editor::draft::Draft::new(active.face.field, &active.published);
+    let edit = page.targets().draft(draft.edit(0..0, "Ink"));
+    page.deliver(edit, |frame, _| Ok(frame)).unwrap();
+    assert_eq!(page.host.text("echo").unwrap(), "Ink");
+}
+
 #[cfg(feature = "authored-tests")]
 #[test]
 fn only_the_focused_text_canvas_receives_a_commit() {
@@ -763,11 +875,19 @@ fn only_the_focused_text_canvas_receives_a_commit() {
         ));
         let canvases = &page.view.surfaces;
         let node = canvases.live[0].node;
-        assert!(!canvases.commit(&page.host, node, "early".into()));
+        let why = canvases
+            .commit(&page.host, node, "early".into())
+            .unwrap_err();
+        assert!(why.contains("focus"), "{why}");
         send(&mut page, Input::MouseDown(5, 5, Held::default()));
         send(&mut page, Input::MouseUp(5, 5, Held::default()));
         let canvases = &page.view.surfaces;
-        assert_eq!(canvases.commit(&page.host, node, "手".into()), accepts);
+        let result = canvases.commit(&page.host, node, "手".into());
+        if accepts {
+            result.unwrap();
+        } else {
+            assert!(result.unwrap_err().contains("inputmode"));
+        }
         let inputs = canvases.live[0].inbox.inputs();
         let edits: Vec<_> = inputs
             .iter()

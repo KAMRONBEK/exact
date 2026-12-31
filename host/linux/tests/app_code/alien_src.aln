@@ -1,0 +1,90 @@
+(import exact_app)
+(import exact_types)
+
+(def exact-sources () -> str "makeItems, echoItems, sumItems, keepItems, readKept, makeLarge, measureLarge")
+(def exact-direct () -> str "scaleItems")
+
+(def- fill-items ((b ItemBuilder) (i i64) (n i64) (tag str)) -> bool !ffi
+  (if (>= i n)
+    t
+    (if (Item-builder-push b (make-Item (f64 i) (= (mod i 2) 0) (cat tag "-" (number-to-string i))))
+      (fill-items b (+ i 1) n tag)
+      nil)))
+
+(def make-items ((count f64) (tag str)) -> Task !ffi
+  (let* ((n (if (f64> count 0.0) (f64->int count) 0))
+         (b (Item-builder-new)))
+    (if (fill-items b 0 n tag)
+      (let ((t (Item-builder-finish b)))
+        (if (null t) (task-fail "E_TABLE" "finish") (task-ok t)))
+      (task-fail "E_TABLE" "push"))))
+
+(def echo-items ((items ItemTable)) -> Task
+  (task-ok items))
+
+(def- sum-item-ids ((r ItemRows) (i i64) (n i64) (acc i64)) -> i64 !ffi
+  (if (>= i n)
+    acc
+    (sum-item-ids r (+ i 1) n (+ acc (f64->int (Item-rows-id r i))))))
+
+(def sum-items ((items ItemTable)) -> Task !ffi
+  (let* ((r (Item-table-open items))
+         (n (Item-rows-len r))
+         (s (sum-item-ids r 0 n 0))
+         (first (if (> n 0) (Item-rows-label r 0) "")))
+    (task-ok (cat "alien:" (number-to-string n) ":" (number-to-string s) ":" first))))
+
+(def keep-items ((items ItemTable)) -> Task
+  (task-do
+    (prev <- (state-get))
+    (if (not (null prev)) (Item-table-release-task prev) (task-ok nil))
+    (kept <- (Item-table-keep items))
+    (state-set kept)
+    (task-ok "kept")))
+
+(def read-kept () -> Task (!ffi !dyn)
+  (task-do
+    (held <- (state-get))
+    (if (null held)
+      (task-fail "E_TABLE" "none kept")
+      (let* ((r (Item-table-open held))
+             (n (Item-rows-len r))
+             (s (sum-item-ids r 0 n 0)))
+        (task-ok (cat (number-to-string n) ":" (number-to-string s)))))))
+
+(def- fill-large ((b ChunkBuilder) (i i64) (n i64)) -> bool !ffi
+  (if (>= i n)
+    t
+    (let* ((ch (strbuf-to-str (strbuf-push-byte! (strbuf-new 1) (+ 65 (mod i 26)))))
+           (body (str-repeat ch 1048576)))
+      (if (Chunk-builder-push b (make-Chunk (f64 i) body))
+        (fill-large b (+ i 1) n)
+        nil))))
+
+(def make-large ((count f64)) -> Task !ffi
+  (let* ((n (if (f64> count 0.0) (f64->int count) 0))
+         (b (Chunk-builder-new)))
+    (if (fill-large b 0 n)
+      (let ((t (Chunk-builder-finish b)))
+        (if (null t) (task-fail "E_TABLE" "finish") (task-ok t)))
+      (task-fail "E_TABLE" "push"))))
+
+(def- measure-loop ((r ChunkRows) (i i64) (n i64) (id-sum i64) (bytes i64)) -> str !ffi
+  (if (>= i n)
+    (cat (number-to-string id-sum) ":" (number-to-string bytes) ":ok")
+    (measure-loop r (+ i 1) n
+                  (+ id-sum (f64->int (Chunk-rows-id r i)))
+                  (+ bytes (len (Chunk-rows-body r i))))))
+
+(def measure-large ((chunks ChunkTable)) -> Task !ffi
+  (let ((r (Chunk-table-open chunks)))
+    (task-ok (measure-loop r 0 (Chunk-rows-len r) 0 0))))
+
+(def- scale-loop ((r ItemRows) (i i64) (n i64) (acc f64)) -> f64 !ffi
+  (if (>= i n)
+    acc
+    (let ((next (if (Item-rows-active r i) (f64+ acc (Item-rows-id r i)) acc)))
+      (scale-loop r (+ i 1) n next))))
+
+(def scale-items ((rows ItemRows) (factor f64)) -> f64 !ffi
+  (f64* (scale-loop rows 0 (Item-rows-len rows) 0.0) factor))

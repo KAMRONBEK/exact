@@ -89,11 +89,9 @@ private final class Board: UIViewController {
     guard play == nil else { return }
     view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .black : .white }
     #if GAME
-      let world =
-        ProcessInfo.processInfo.arguments.contains("-frames")
-        ? Probe(frame: view.bounds) : WorldView(frame: view.bounds)
+      let world = makeWorld(view.bounds)
       world.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      world.surfaceName = "world"
+      world.surfaceName = gameSurface
       world.onRecord = { [inputs] json in inputs.continuation.yield(.record(json)) }
       world.onRefusal = { [weak self] reason in self?.refuse(Refusal(description: reason)) }
       view.insertSubview(world, at: 0)
@@ -158,7 +156,18 @@ private final class Board: UIViewController {
           button = UIButton(type: .system)
           button.addTarget(self, action: #selector(selectPoint(_:)), for: .primaryActionTriggered)
         }
-        button.setTitle(item.title, for: .normal)
+        let title = button.configuration?.attributedTitle.map { String($0.characters) }
+        if title != item.title || button.bounds.size != item.frame.size {
+          var style = UIButton.Configuration.filled()
+          style.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
+          let font = UIFont.preferredFont(forTextStyle: .body)
+          let width = (item.title as NSString).size(withAttributes: [.font: font]).width
+          let scale = min(1, max(1, item.frame.width - 16) / max(1, width))
+          var title = AttributedString(item.title)
+          title.font = font.withSize(font.pointSize * scale)
+          style.attributedTitle = title
+          button.configuration = style
+        }
         button.isEnabled = item.target != nil
         button.isUserInteractionEnabled = button.isEnabled
         targets[ObjectIdentifier(button)] = item.target

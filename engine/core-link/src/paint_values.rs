@@ -707,6 +707,13 @@ pub(super) fn parse(
             Some(ColorValue::Role(id)) if roles::is_tint_role(id) => ScopeColor::Inherit,
             Some(c) => ScopeColor::Pair(literal_pair(c.fallback())?),
         }),
+        #[cfg(any(not(exact_core_product), exact_text_line_ink, exact_core_dynamic))]
+        F::TextStrokeWidth => PaintOp::text_stroke_width(patch.text_stroke_width.to_bits()),
+        #[cfg(any(not(exact_core_product), exact_text_line_ink, exact_core_dynamic))]
+        F::TextStrokeColor => PaintOp::text_stroke_color(match patch.text_stroke_color {
+            Some(c) => Some(pair(c)?),
+            None => None,
+        }),
         F::CaretColor => PaintOp::caret_color(match patch.caret_color {
             None => None,
             Some(ColorValue::Role(id)) => Some(resolve_role_pair(p, id)?),

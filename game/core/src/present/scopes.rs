@@ -347,8 +347,9 @@ impl Run {
             self.index_builds += 1;
         }
         // Aligned declarations can extend the prefix between lookups.
-        for i in index.rows.len()..self.used {
-            index.rows.insert(self.rows[i].0.clone(), i);
+        let indexed = index.rows.len();
+        for (i, row) in self.rows[..self.used].iter().enumerate().skip(indexed) {
+            index.rows.insert(row.0.clone(), i);
         }
         let at = index.rows.get(key).copied().filter(|&i| i < self.used);
         index.repeated |= at.is_some();

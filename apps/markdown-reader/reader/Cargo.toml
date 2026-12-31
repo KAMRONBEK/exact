@@ -1,0 +1,15 @@
+# The part of Markdown Reader that needs no window: parsing, links and the folder scan.
+[package]
+name = "markdown-reader-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+# The nearest `Cargo.toml` above belongs to `app.rs` and is no workspace.
+workspace = "../../.."
+
+[lib]
+name = "markdown_reader_core"
+crate-type = ["rlib"]
+
+[dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }

@@ -1,0 +1,281 @@
+;; Plan Value binary encoder & decoder + stack-safe list utilities for Exact Alien SDK
+;; (LLP 1279 D1, D3). Matches `exact-plan` Value encoding v1 (`EXACT_NUMBER`..`EXACT_RECORD`, LE).
+(module exact_pv
+  (export PvVal PvNum PvBool PvText PvUnit PvNone PvSome PvList PvRec
+          pv-w-num pv-w-bool pv-w-str pv-w-unit pv-w-none pv-w-some pv-w-list pv-w-rec pv-w-val
+          pv-r-num pv-r-bool pv-r-str pv-r-unit pv-r-opt pv-r-list pv-r-rec pv-r-skip pv-r-val
+          pv-f64-finite?
+          pv-list-rev-append pv-list-rev pv-list-append
+          FifoQ make-FifoQ FifoQ-front FifoQ-back FifoQ-count
+          q-empty q-empty? q-len q-push q-pop q-to-list)
+
+  ;; Generic dynamic Plan Value AST for host service metadata & extra payloads.
+  (data PvVal
+    (PvNum (val f64))
+    (PvBool (val bool))
+    (PvText (val str))
+    (PvUnit)
+    (PvNone)
+    (PvSome (val PvVal))
+    (PvList (items (list PvVal)))
+    (PvRec (fields (list PvVal))))
+
+  ;; --- Constant-stack self-tail-recursive list primitives ---
+  (def (pv-list-rev-append a) ((rev (list a)) (tail (list a))) -> (list a)
+    (if (null rev)
+      tail
+      (pv-list-rev-append (cdr rev) (cons (car rev) tail))))
+
+  (def (pv-list-rev a) ((xs (list a))) -> (list a)
+    (pv-list-rev-append xs nil))
+
+  (def (pv-list-append a) ((xs (list a)) (ys (list a))) -> (list a)
+    (if (null xs)
+      ys
+      (if (null ys)
+        xs
+        (pv-list-rev-append (pv-list-rev xs) ys))))
+
+  ;; --- Amortized O(1) two-list FIFO queue (O(1) C stack) ---
+  (struct FifoQ
+    (front (list any))
+    (back (list any))
+    (count i64))
+
+  (def q-empty () -> FifoQ
+    (make-FifoQ nil nil 0))
+
+  (def q-empty? ((q FifoQ)) -> bool
+    (= (FifoQ-count q) 0))
+
+  (def q-len ((q FifoQ)) -> i64
+    (FifoQ-count q))
+
+  (def q-push ((q FifoQ) (item any)) -> FifoQ
+    (make-FifoQ (FifoQ-front q) (cons item (FifoQ-back q)) (+ (FifoQ-count q) 1)))
+
+  ;; Returns `(cons item next-q)` or `nil` when empty.
+  (def q-pop ((q FifoQ)) -> any
+    (let ((f (FifoQ-front q)))
+      (if (not (null f))
+        (cons (car f) (make-FifoQ (cdr f) (FifoQ-back q) (- (FifoQ-count q) 1)))
+        (let ((b (FifoQ-back q)))
+          (if (null b)
+            nil
+            (let ((rev (pv-list-rev b)))
+              (cons (car rev) (make-FifoQ (cdr rev) nil (- (FifoQ-count q) 1)))))))))
+
+  ;; Returns all queued items in FIFO order (O(n) time, O(1) C stack).
+  (def q-to-list ((q FifoQ)) -> (list any)
+    (let ((f (FifoQ-front q))
+          (b (FifoQ-back q)))
+      (if (null b)
+        f
+        (if (null f)
+          (pv-list-rev b)
+          (pv-list-append f (pv-list-rev b))))))
+
+  (def pv-f64-finite? ((x f64)) -> bool
+    (let ((bits (f64->bits x)))
+      (not (= (u64-and bits 9218868437227405312) 9218868437227405312))))
+
+  ;; --- Writer helpers (pure affine strbuf) ---
+  (def pv-w-num ((sb strbuf) (x f64)) -> strbuf
+    (let ((sb1 (strbuf-push-byte! sb 0)))
+      (strbuf-push-f64! sb1 x)))
+
+  (def pv-w-bool ((sb strbuf) (b bool)) -> strbuf
+    (let ((sb1 (strbuf-push-byte! sb 1)))
+      (strbuf-push-byte! sb1 (if b 1 0))))
+
+  (def pv-w-str ((sb strbuf) (s str)) -> strbuf
+    (let* ((sb1 (strbuf-push-byte! sb 2))
+           (sb2 (strbuf-push-u32! sb1 (len s))))
+      (strbuf-push-str! sb2 s)))
+
+  (def pv-w-unit ((sb strbuf)) -> strbuf
+    (strbuf-push-byte! sb 3))
+
+  (def pv-w-none ((sb strbuf)) -> strbuf
+    (strbuf-push-byte! sb 4))
+
+  (def pv-w-some ((sb strbuf)) -> strbuf
+    (strbuf-push-byte! sb 5))
+
+  (def pv-w-list ((sb strbuf) (n i64)) -> strbuf
+    (let ((sb1 (strbuf-push-byte! sb 6)))
+      (strbuf-push-u32! sb1 n)))
+
+  (def pv-w-rec ((sb strbuf) (n i64)) -> strbuf
+    (let ((sb1 (strbuf-push-byte! sb 7)))
+      (strbuf-push-u32! sb1 n)))
+
+  (def- pv-w-stack ((sb strbuf) (stack (list PvVal))) -> strbuf
+    (if (null stack)
+      sb
+      (let ((v (car stack))
+            (rest (cdr stack)))
+        (match v
+          ((PvNum x) (pv-w-stack (pv-w-num sb x) rest))
+          ((PvBool b) (pv-w-stack (pv-w-bool sb b) rest))
+          ((PvText s) (pv-w-stack (pv-w-str sb s) rest))
+          ((PvUnit) (pv-w-stack (pv-w-unit sb) rest))
+          ((PvNone) (pv-w-stack (pv-w-none sb) rest))
+          ((PvSome inner) (pv-w-stack (pv-w-some sb) (cons inner rest)))
+          ((PvList items) (pv-w-stack (pv-w-list sb (len items)) (pv-list-append items rest)))
+          ((PvRec fields) (pv-w-stack (pv-w-rec sb (len fields)) (pv-list-append fields rest)))))))
+
+  (def pv-w-val ((sb strbuf) (v PvVal)) -> strbuf
+    (pv-w-stack sb (list v)))
+
+  ;; --- Reader helpers over immutable byte string `buf` at offset `pos` ---
+  ;; Return `(cons val next-pos)` on success or `(cons 'err msg)` on error.
+  (def pv-r-num ((buf str) (pos i64)) -> any
+    (let ((n (len buf)))
+      (if (or (> (+ pos 9) n) (not (= (char-code-at buf pos) 0)))
+        (cons 'err "expected number")
+        (cons (bytes-f64-at buf (+ pos 1)) (+ pos 9)))))
+
+  (def pv-r-bool ((buf str) (pos i64)) -> any
+    (let ((n (len buf)))
+      (if (or (> (+ pos 2) n) (not (= (char-code-at buf pos) 1)))
+        (cons 'err "expected bool")
+        (cons (not (= (char-code-at buf (+ pos 1)) 0)) (+ pos 2)))))
+
+  (def pv-r-str ((buf str) (pos i64)) -> any
+    (let ((n (len buf)))
+      (if (or (> (+ pos 5) n) (not (= (char-code-at buf pos) 2)))
+        (cons 'err "expected text")
+        (let ((slen (bytes-u32-at buf (+ pos 1))))
+          (if (> (+ pos 5 slen) n)
+            (cons 'err "truncated text")
+            (cons (sub buf (+ pos 5) (+ pos 5 slen)) (+ pos 5 slen)))))))
+
+  (def pv-r-unit ((buf str) (pos i64)) -> any
+    (let ((n (len buf)))
+      (if (or (> (+ pos 1) n) (not (= (char-code-at buf pos) 3)))
+        (cons 'err "expected unit")
+        (cons nil (+ pos 1)))))
+
+  ;; Returns `(cons bool-is-some next-pos)` or `(cons 'err msg)`.
+  (def pv-r-opt ((buf str) (pos i64)) -> any
+    (let ((n (len buf)))
+      (if (>= pos n)
+        (cons 'err "expected option")
+        (let ((tag (char-code-at buf pos)))
+          (if (= tag 4)
+            (cons nil (+ pos 1))
+            (if (= tag 5)
+              (cons t (+ pos 1))
+              (cons 'err "expected option tag")))))))
+
+  (def pv-r-list ((buf str) (pos i64)) -> any
+    (let ((n (len buf)))
+      (if (or (> (+ pos 5) n) (not (= (char-code-at buf pos) 6)))
+        (cons 'err "expected list")
+        (cons (bytes-u32-at buf (+ pos 1)) (+ pos 5)))))
+
+  (def pv-r-rec ((buf str) (pos i64)) -> any
+    (let ((n (len buf)))
+      (if (or (> (+ pos 5) n) (not (= (char-code-at buf pos) 7)))
+        (cons 'err "expected record")
+        (cons (bytes-u32-at buf (+ pos 1)) (+ pos 5)))))
+
+  ;; Iterative O(1)-stack Plan Value skipper (depth limit 64).
+  (def- pv-r-skip-loop ((buf str) (pos i64) (n i64) (rem i64) (stack (list i64)) (depth i64)) -> any
+    (if (<= rem 0)
+      (if (null stack)
+        (cons nil pos)
+        (pv-r-skip-loop buf pos n (car stack) (cdr stack) (- depth 1)))
+      (if (or (> depth 64) (>= pos n))
+        (cons 'err "invalid plan value")
+        (let ((tag (char-code-at buf pos)))
+          (cond
+            ((= tag 0)
+             (if (> (+ pos 9) n) (cons 'err "truncated num")
+               (pv-r-skip-loop buf (+ pos 9) n (- rem 1) stack depth)))
+            ((= tag 1)
+             (if (> (+ pos 2) n) (cons 'err "truncated bool")
+               (pv-r-skip-loop buf (+ pos 2) n (- rem 1) stack depth)))
+            ((= tag 2)
+             (if (> (+ pos 5) n)
+               (cons 'err "truncated text")
+               (let ((slen (bytes-u32-at buf (+ pos 1))))
+                 (if (> (+ pos 5 slen) n)
+                   (cons 'err "truncated text")
+                   (pv-r-skip-loop buf (+ pos 5 slen) n (- rem 1) stack depth)))))
+            ((or (= tag 3) (= tag 4))
+             (pv-r-skip-loop buf (+ pos 1) n (- rem 1) stack depth))
+            ((= tag 5)
+             (if (>= depth 64)
+               (cons 'err "invalid plan value")
+               (pv-r-skip-loop buf (+ pos 1) n 1 (cons (- rem 1) stack) (+ depth 1))))
+            ((or (= tag 6) (= tag 7))
+             (if (or (>= depth 64) (> (+ pos 5) n))
+               (cons 'err "truncated seq")
+               (let ((cnt (bytes-u32-at buf (+ pos 1))))
+                 (if (= cnt 0)
+                   (pv-r-skip-loop buf (+ pos 5) n (- rem 1) stack depth)
+                   (pv-r-skip-loop buf (+ pos 5) n cnt (cons (- rem 1) stack) (+ depth 1))))))
+            (t (cons 'err "unknown plan value tag")))))))
+
+  (def pv-r-skip ((buf str) (pos i64) (depth i64)) -> any
+    (pv-r-skip-loop buf pos (len buf) 1 nil depth))
+
+  ;; Single-function iterative O(1)-stack Plan Value decoder (depth limit 64).
+  ;; mode=0: read value at `pos`; mode=1: deliver `cur` to top frame.
+  (data PvRFrame
+    (PvFSome)
+    (PvFSeq (is-rec bool) (rem i64) (acc (list PvVal))))
+
+  (def- pv-r-machine ((buf str) (pos i64) (n i64) (mode i64) (cur any) (frames (list PvRFrame)) (depth i64)) -> any
+    (if (= mode 1)
+      (if (null frames)
+        (cons cur pos)
+        (let ((f (car frames))
+              (rest (cdr frames)))
+          (match f
+            ((PvFSome)
+             (pv-r-machine buf pos n 1 (PvSome cur) rest (- depth 1)))
+            ((PvFSeq is-rec rem acc)
+             (let ((acc2 (cons cur acc))
+                   (rem2 (- rem 1)))
+               (if (<= rem2 0)
+                 (let ((items (pv-list-rev acc2)))
+                   (pv-r-machine buf pos n 1 (if is-rec (PvRec items) (PvList items)) rest (- depth 1)))
+                 (pv-r-machine buf pos n 0 nil (cons (PvFSeq is-rec rem2 acc2) rest) depth)))))))
+      (if (or (> depth 64) (>= pos n))
+        (cons 'err "invalid plan value")
+        (let ((tag (char-code-at buf pos)))
+          (cond
+            ((= tag 0)
+             (if (> (+ pos 9) n) (cons 'err "truncated num")
+               (pv-r-machine buf (+ pos 9) n 1 (PvNum (bytes-f64-at buf (+ pos 1))) frames depth)))
+            ((= tag 1)
+             (if (> (+ pos 2) n) (cons 'err "truncated bool")
+               (pv-r-machine buf (+ pos 2) n 1 (PvBool (not (= (char-code-at buf (+ pos 1)) 0))) frames depth)))
+            ((= tag 2)
+             (if (> (+ pos 5) n)
+               (cons 'err "truncated text")
+               (let ((slen (bytes-u32-at buf (+ pos 1))))
+                 (if (> (+ pos 5 slen) n)
+                   (cons 'err "truncated text")
+                   (pv-r-machine buf (+ pos 5 slen) n 1 (PvText (sub buf (+ pos 5) (+ pos 5 slen))) frames depth)))))
+            ((= tag 3) (pv-r-machine buf (+ pos 1) n 1 (PvUnit) frames depth))
+            ((= tag 4) (pv-r-machine buf (+ pos 1) n 1 (PvNone) frames depth))
+            ((= tag 5)
+             (if (>= depth 64)
+               (cons 'err "invalid plan value")
+               (pv-r-machine buf (+ pos 1) n 0 nil (cons (PvFSome) frames) (+ depth 1))))
+            ((or (= tag 6) (= tag 7))
+             (if (or (>= depth 64) (> (+ pos 5) n))
+               (cons 'err "truncated seq")
+               (let ((cnt (bytes-u32-at buf (+ pos 1)))
+                     (is-rec (= tag 7)))
+                 (if (= cnt 0)
+                   (pv-r-machine buf (+ pos 5) n 1 (if is-rec (PvRec nil) (PvList nil)) frames depth)
+                   (pv-r-machine buf (+ pos 5) n 0 nil (cons (PvFSeq is-rec cnt nil) frames) (+ depth 1))))))
+            (t (cons 'err "unknown plan value tag")))))))
+
+  (def pv-r-val ((buf str) (pos i64) (depth i64)) -> any
+    (pv-r-machine buf pos (len buf) 0 nil nil depth)))

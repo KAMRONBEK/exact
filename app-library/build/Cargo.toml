@@ -30,5 +30,10 @@ serde = { version = "1", features = ["derive"] }
 toml = "1"
 
 [dev-dependencies]
+exact-library-abi = { path = "../abi" }
+exact-library-carrier = { path = "../carrier" }
 exact-slab = { path = "../slab", features = ["plan", "test-golden"] }
 tempfile = "3"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

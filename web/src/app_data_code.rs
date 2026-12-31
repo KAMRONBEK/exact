@@ -473,6 +473,7 @@ fn compile_types_digest(
         Language::Laser => exact_library_build::laser_types_source(app, plans).ok()?,
         Language::Blood => exact_library_build::blood_types_source(app, plans).ok()?,
         Language::Kotlin => exact_library_build::kotlin_types_source(app, plans).ok()?,
+        Language::Alien => exact_library_build::alien_types_source(app, plans).ok()?,
         _ => return None,
     };
     Some(Sha256::digest(src.as_bytes()).into())
@@ -499,9 +500,12 @@ pub(crate) fn compile_code_lang(
         .and_then(|p| compile_types_digest(app, lang, p));
     let current_manifest = match lang {
         Language::Rust => digest(&app.join("Cargo.toml")),
-        Language::C | Language::Cpp | Language::Zig | Language::Laser | Language::Blood => {
-            digest(&app.join("app.json"))
-        }
+        Language::C
+        | Language::Cpp
+        | Language::Zig
+        | Language::Laser
+        | Language::Blood
+        | Language::Alien => digest(&app.join("app.json")),
         _ => None,
     };
     let current_lock = (lang == Language::Rust)

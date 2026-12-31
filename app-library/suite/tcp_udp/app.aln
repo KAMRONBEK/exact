@@ -1,0 +1,142 @@
+(import exact_app)
+(import exact_plat)
+
+(def exact-sources () -> str "netOp")
+
+(extern-c c-socket "socket" ((domain i32) (ty i32) (proto i32)) -> i32)
+(extern-c c-bind "bind" ((fd i32) (addr c-ptr) (alen u32)) -> i32)
+(extern-c c-listen "listen" ((fd i32) (backlog i32)) -> i32)
+(extern-c c-getsockname "getsockname" ((fd i32) (addr c-ptr) (alen c-ptr)) -> i32)
+(extern-c c-connect "connect" ((fd i32) (addr c-ptr) (alen u32)) -> i32)
+(extern-c c-accept "accept" ((fd i32) (addr c-ptr) (alen c-ptr)) -> i32)
+(extern-c c-send "send" ((fd i32) (buf c-ptr) (len u64) (flags i32)) -> i64)
+(extern-c c-recv "recv" ((fd i32) (buf c-ptr) (len u64) (flags i32)) -> i64)
+(extern-c c-sendto "sendto" ((fd i32) (buf c-ptr) (len u64) (flags i32) (addr c-ptr) (alen u32)) -> i64)
+(extern-c c-recvfrom "recvfrom" ((fd i32) (buf c-ptr) (len u64) (flags i32) (addr c-ptr) (alen c-ptr)) -> i64)
+(extern-c c-close "close" ((fd i32)) -> i32)
+
+;; Fills an IPv4 loopback `sockaddr_in` (16 bytes). `darwin-layout` uses BSD `sin_len=16, sin_family=2`;
+;; otherwise Linux/Android `sin_family=2` (little-endian u16).
+(def- fill-loopback ((addr int) (darwin-layout bool)) -> i64 !ffi
+  (ffi-memset addr 0 16)
+  (if darwin-layout
+    (progn (ffi-write-u8 addr 0 16) (ffi-write-u8 addr 1 2))
+    (progn (ffi-write-u8 addr 0 2) (ffi-write-u8 addr 1 0)))
+  (ffi-write-u8 addr 4 127)
+  (ffi-write-u8 addr 5 0)
+  (ffi-write-u8 addr 6 0)
+  (ffi-write-u8 addr 7 1)
+  0)
+
+(def- bind-loopback ((fd i64) (addr int)) -> bool !ffi
+  (fill-loopback addr t)
+  (if (= (c-bind fd addr 16) 0)
+    t
+    (progn
+      (fill-loopback addr nil)
+      (= (c-bind fd addr 16) 0))))
+
+(def- run-tcp-echo () -> (? str) !ffi
+  (let ((srv (c-socket 2 1 0)))
+    (if (< srv 0)
+      nil
+      (let* ((addr (plat-buf-alloc 16))
+             (alen (plat-buf-alloc 8))
+             (buf (plat-buf-alloc 64))
+             (out (plat-buf-alloc 64)))
+        (ffi-write-i32 alen 0 16)
+        (let ((res
+               (if (and (bind-loopback srv addr)
+                        (= (c-listen srv 1) 0)
+                        (= (c-getsockname srv addr alen) 0))
+                 (let ((cli (c-socket 2 1 0)))
+                   (if (or (< cli 0) (not (= (c-connect cli addr 16) 0)))
+                     (progn (if (>= cli 0) (c-close cli) 0) nil)
+                     (let ((peer (c-accept srv 0 0)))
+                       (if (< peer 0)
+                         (progn (c-close cli) nil)
+                         (progn
+                           (ffi-write-bytes buf 9 "hello-tcp")
+                           (let ((sn (c-send cli buf 9 0))
+                                 (rn (c-recv peer buf 64 0)))
+                             (if (or (not (= sn 9)) (<= rn 0))
+                               (progn (c-close peer) (c-close cli) nil)
+                               (let ((reply (cat "echo:" (ffi-read-str buf rn))))
+                                 (ffi-write-bytes out (len reply) reply)
+                                 (let ((sn2 (c-send peer out (len reply) 0))
+                                       (rn2 (c-recv cli buf 64 0)))
+                                   (c-close peer)
+                                   (c-close cli)
+                                   (if (and (= sn2 (len reply)) (> rn2 0))
+                                     (ffi-read-str buf rn2)
+                                     nil))))))))))
+                 nil)))
+          (c-close srv)
+          (plat-buf-free addr 16)
+          (plat-buf-free alen 8)
+          (plat-buf-free buf 64)
+          (plat-buf-free out 64)
+          res)))))
+
+(def- run-udp-echo () -> (? str) !ffi
+  (let ((srv (c-socket 2 2 0))
+        (cli (c-socket 2 2 0)))
+    (if (or (< srv 0) (< cli 0))
+      (progn
+        (if (>= srv 0) (c-close srv) 0)
+        (if (>= cli 0) (c-close cli) 0)
+        nil)
+      (let* ((saddr (plat-buf-alloc 16))
+             (caddr (plat-buf-alloc 16))
+             (from (plat-buf-alloc 16))
+             (alen (plat-buf-alloc 8))
+             (flen (plat-buf-alloc 8))
+             (buf (plat-buf-alloc 64))
+             (out (plat-buf-alloc 64)))
+        (ffi-write-i32 alen 0 16)
+        (ffi-write-i32 flen 0 16)
+        (let ((res
+               (if (and (bind-loopback srv saddr)
+                        (= (c-getsockname srv saddr alen) 0)
+                        (bind-loopback cli caddr))
+                 (progn
+                   (ffi-write-bytes buf 9 "hello-udp")
+                   (let ((sn (c-sendto cli buf 9 0 saddr 16)))
+                     (if (not (= sn 9))
+                       nil
+                       (let ((rn (c-recvfrom srv buf 64 0 from flen)))
+                         (if (<= rn 0)
+                           nil
+                           (let ((reply (cat "udp:" (ffi-read-str buf rn))))
+                             (ffi-write-bytes out (len reply) reply)
+                             (let* ((got-flen (ffi-read-u32 flen 0))
+                                    (sn2 (c-sendto srv out (len reply) 0 from got-flen))
+                                    (rn2 (c-recvfrom cli buf 64 0 0 0)))
+                               (if (and (= sn2 (len reply)) (> rn2 0))
+                                 (ffi-read-str buf rn2)
+                                 nil))))))))
+                 nil)))
+          (c-close srv)
+          (c-close cli)
+          (plat-buf-free saddr 16)
+          (plat-buf-free caddr 16)
+          (plat-buf-free from 16)
+          (plat-buf-free alen 8)
+          (plat-buf-free flen 8)
+          (plat-buf-free buf 64)
+          (plat-buf-free out 64)
+          res)))))
+
+(def net-op ((op str)) -> Task !ffi
+  (cond
+    ((equal op "life")
+     (task-do
+       (st <- (life-state))
+       (task-ok (if (= st (LIFE_BACKGROUND)) "background" "foreground"))))
+    ((equal op "tcp")
+     (let ((r (run-tcp-echo)))
+       (if (null r) (task-fail "E_NET" "tcp socket failed") (task-ok r))))
+    ((equal op "udp")
+     (let ((r (run-udp-echo)))
+       (if (null r) (task-fail "E_NET" "udp socket failed") (task-ok r))))
+    (t (task-fail "E_BAD_OP" op))))

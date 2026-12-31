@@ -1,0 +1,311 @@
+;; Strict RFC 8259 JSON parser & encoder with RFC 6901 JSON Pointer error paths (`E_JSON`)
+;; for Exact Alien SDK (LLP 1279 D1, D4, D6; LLP 1279.000 D2).
+;;
+;; Uses an iterative explicit-frame state machine (O(1) C stack) with container nesting depth
+;; limit 127 matching Rust, C, Zig, Swift, and Kotlin.
+(module exact_json
+  (export JVal JNull JBool JNum JStr JArr JObj
+          JSON_MAX_DEPTH
+          json-parse json-err-path
+          json-w-null json-w-bool json-w-f64 json-w-str
+          json-check-f64)
+
+  (import exact_pv :only (pv-f64-finite? pv-list-rev))
+  (import exact_slab :only (slab-utf8-valid?))
+
+  (def JSON_MAX_DEPTH () -> i64 127)
+
+  (data JVal
+    (JNull)
+    (JBool (val bool))
+    (JNum (val f64))
+    (JStr (val str))
+    (JArr (items (list JVal)))
+    (JObj (fields (map str JVal))))
+
+  (data JFrame
+    (JFArr (acc (list JVal)))
+    (JFObj (key str) (acc (map str JVal))))
+
+  (def json-err-path ((path str) (msg str)) -> str
+    (if (= (len path) 0)
+      msg
+      (cat msg " at " path)))
+
+  (def- skip-ws ((s str) (pos i64) (n i64)) -> i64
+    (if (>= pos n)
+      pos
+      (let ((c (char-code-at s pos)))
+        (if (or (= c 32) (= c 9) (= c 10) (= c 13))
+          (skip-ws s (+ pos 1) n)
+          pos))))
+
+  (def- hex-val ((c i64)) -> i64
+    (cond
+      ((and (>= c 48) (<= c 57)) (- c 48))
+      ((and (>= c 65) (<= c 70)) (+ 10 (- c 65)))
+      ((and (>= c 97) (<= c 102)) (+ 10 (- c 97)))
+      (t -1)))
+
+  (def- parse-hex4 ((s str) (pos i64) (n i64)) -> i64
+    (if (> (+ pos 4) n)
+      -1
+      (let ((h0 (hex-val (char-code-at s pos)))
+            (h1 (hex-val (char-code-at s (+ pos 1))))
+            (h2 (hex-val (char-code-at s (+ pos 2))))
+            (h3 (hex-val (char-code-at s (+ pos 3)))))
+        (if (or (< h0 0) (< h1 0) (< h2 0) (< h3 0))
+          -1
+          (+ (fxshl h0 12) (fxshl h1 8) (fxshl h2 4) h3)))))
+
+  (def- push-utf8 ((sb strbuf) (cp i64)) -> strbuf
+    (cond
+      ((< cp 128) (strbuf-push-byte! sb cp))
+      ((< cp 2048)
+       (let ((sb1 (strbuf-push-byte! sb (fxor 192 (fxshr cp 6)))))
+         (strbuf-push-byte! sb1 (fxor 128 (fxand cp 63)))))
+      ((< cp 65536)
+       (let* ((sb1 (strbuf-push-byte! sb (fxor 224 (fxshr cp 12))))
+              (sb2 (strbuf-push-byte! sb1 (fxor 128 (fxand (fxshr cp 6) 63)))))
+         (strbuf-push-byte! sb2 (fxor 128 (fxand cp 63)))))
+      (t
+       (let* ((sb1 (strbuf-push-byte! sb (fxor 240 (fxshr cp 18))))
+              (sb2 (strbuf-push-byte! sb1 (fxor 128 (fxand (fxshr cp 12) 63))))
+              (sb3 (strbuf-push-byte! sb2 (fxor 128 (fxand (fxshr cp 6) 63)))))
+         (strbuf-push-byte! sb3 (fxor 128 (fxand cp 63)))))))
+
+  (def- parse-str-loop ((s str) (pos i64) (n i64) (sb strbuf)) -> any
+    (if (>= pos n)
+      (cons 'err "unterminated string")
+      (let ((c (char-code-at s pos)))
+        (cond
+          ((= c 34) (cons (strbuf-to-str sb) (+ pos 1)))
+          ((< c 32) (cons 'err "unescaped control character in string"))
+          ((= c 92)
+           (if (>= (+ pos 1) n)
+             (cons 'err "unterminated string escape")
+             (let ((e (char-code-at s (+ pos 1))))
+               (cond
+                 ((= e 34) (parse-str-loop s (+ pos 2) n (strbuf-push-byte! sb 34)))
+                 ((= e 92) (parse-str-loop s (+ pos 2) n (strbuf-push-byte! sb 92)))
+                 ((= e 47) (parse-str-loop s (+ pos 2) n (strbuf-push-byte! sb 47)))
+                 ((= e 98) (parse-str-loop s (+ pos 2) n (strbuf-push-byte! sb 8)))
+                 ((= e 102) (parse-str-loop s (+ pos 2) n (strbuf-push-byte! sb 12)))
+                 ((= e 110) (parse-str-loop s (+ pos 2) n (strbuf-push-byte! sb 10)))
+                 ((= e 114) (parse-str-loop s (+ pos 2) n (strbuf-push-byte! sb 13)))
+                 ((= e 116) (parse-str-loop s (+ pos 2) n (strbuf-push-byte! sb 9)))
+                 ((= e 117)
+                  (let ((u1 (parse-hex4 s (+ pos 2) n)))
+                    (if (< u1 0)
+                      (cons 'err "invalid unicode escape")
+                      (if (and (>= u1 55296) (<= u1 56319))
+                        (if (or (> (+ pos 12) n)
+                                (not (= (char-code-at s (+ pos 6)) 92))
+                                (not (= (char-code-at s (+ pos 7)) 117)))
+                          (cons 'err "unpaired high surrogate")
+                          (let ((u2 (parse-hex4 s (+ pos 8) n)))
+                            (if (and (>= u2 56320) (<= u2 57343))
+                              (let ((cp (+ 65536 (fxshl (- u1 55296) 10) (- u2 56320))))
+                                (parse-str-loop s (+ pos 12) n (push-utf8 sb cp)))
+                              (cons 'err "invalid low surrogate"))))
+                        (if (and (>= u1 56320) (<= u1 57343))
+                          (cons 'err "unpaired low surrogate")
+                          (parse-str-loop s (+ pos 6) n (push-utf8 sb u1)))))))
+                 (t (cons 'err "invalid string escape"))))))
+          (t (parse-str-loop s (+ pos 1) n (strbuf-push-byte! sb c)))))))
+
+  (def- parse-str ((s str) (pos i64) (n i64)) -> any
+    (if (or (>= pos n) (not (= (char-code-at s pos) 34)))
+      (cons 'err "expected string")
+      (parse-str-loop s (+ pos 1) n (strbuf-new 32))))
+
+  (def- digit? ((c i64)) -> bool
+    (and (>= c 48) (<= c 57)))
+
+  (def- scan-digits ((s str) (pos i64) (n i64)) -> i64
+    (if (and (< pos n) (digit? (char-code-at s pos)))
+      (scan-digits s (+ pos 1) n)
+      pos))
+
+  (def- parse-num ((s str) (start i64) (n i64)) -> any
+    (let* ((p0 (if (and (< start n) (= (char-code-at s start) 45)) (+ start 1) start)))
+      (if (or (>= p0 n) (not (digit? (char-code-at s p0))))
+        (cons 'err "invalid number")
+        (let ((p1 (if (= (char-code-at s p0) 48)
+                    (+ p0 1)
+                    (scan-digits s (+ p0 1) n))))
+          (if (and (= (char-code-at s p0) 48) (< p1 n) (digit? (char-code-at s p1)))
+            (cons 'err "leading zero in number")
+            (let ((p2 (if (and (< p1 n) (= (char-code-at s p1) 46))
+                        (let ((fp (scan-digits s (+ p1 1) n)))
+                          (if (= fp (+ p1 1)) -1 fp))
+                        p1)))
+              (if (< p2 0)
+                (cons 'err "missing fractional digits")
+                (let ((p3 (if (and (< p2 n) (or (= (char-code-at s p2) 101) (= (char-code-at s p2) 69)))
+                            (let* ((e0 (+ p2 1))
+                                   (e1 (if (and (< e0 n) (or (= (char-code-at s e0) 43) (= (char-code-at s e0) 45)))
+                                         (+ e0 1)
+                                         e0))
+                                   (e2 (scan-digits s e1 n)))
+                              (if (= e2 e1) -1 e2))
+                            p2)))
+                  (if (< p3 0)
+                    (cons 'err "missing exponent digits")
+                    (let ((v (f64 (sub s start p3))))
+                      (if (pv-f64-finite? v)
+                        (cons (JNum v) p3)
+                        (cons 'err "non-finite number"))))))))))))
+
+  (def- match-lit ((s str) (pos i64) (n i64) (lit str)) -> bool
+    (let ((m (len lit)))
+      (and (<= (+ pos m) n) (equal (sub s pos (+ pos m)) lit))))
+
+  ;; Single-function iterative parser state machine (O(1) call stack).
+  ;; mode=0: expecting a JSON value at `pos`
+  ;; mode=1: finished a JSON value `cur` at `pos`, attach to top frame
+  ;; mode=2: expecting an object key at `pos` with `cur` holding the (map str JVal)
+  (def- parse-machine ((s str) (pos i64) (n i64) (mode i64) (cur any) (frames (list JFrame)) (depth i64)) -> any
+    (cond
+      ((= mode 0)
+       (let ((p (skip-ws s pos n)))
+         (if (>= p n)
+           (cons 'err "unexpected end of JSON")
+           (let ((c (char-code-at s p)))
+             (cond
+               ((= c 110)
+                (if (match-lit s p n "null")
+                  (parse-machine s (+ p 4) n 1 (JNull) frames depth)
+                  (cons 'err "invalid literal")))
+               ((= c 116)
+                (if (match-lit s p n "true")
+                  (parse-machine s (+ p 4) n 1 (JBool t) frames depth)
+                  (cons 'err "invalid literal")))
+               ((= c 102)
+                (if (match-lit s p n "false")
+                  (parse-machine s (+ p 5) n 1 (JBool nil) frames depth)
+                  (cons 'err "invalid literal")))
+               ((= c 34)
+                (let ((r (parse-str s p n)))
+                  (if (and (pairp r) (eq (car r) 'err))
+                    r
+                    (parse-machine s (cdr r) n 1 (JStr (car r)) frames depth))))
+               ((= c 91)
+                (if (>= depth (JSON_MAX_DEPTH))
+                  (cons 'err "JSON nesting depth exceeded")
+                  (let ((p1 (skip-ws s (+ p 1) n)))
+                    (if (and (< p1 n) (= (char-code-at s p1) 93))
+                      (parse-machine s (+ p1 1) n 1 (JArr nil) frames depth)
+                      (parse-machine s p1 n 0 nil (cons (JFArr nil) frames) (+ depth 1))))))
+               ((= c 123)
+                (if (>= depth (JSON_MAX_DEPTH))
+                  (cons 'err "JSON nesting depth exceeded")
+                  (let ((p1 (skip-ws s (+ p 1) n)))
+                    (if (and (< p1 n) (= (char-code-at s p1) 125))
+                      (parse-machine s (+ p1 1) n 1 (JObj (make-map)) frames depth)
+                      (parse-machine s p1 n 2 (make-map) frames (+ depth 1))))))
+               ((or (= c 45) (digit? c))
+                (let ((r (parse-num s p n)))
+                  (if (and (pairp r) (eq (car r) 'err))
+                    r
+                    (parse-machine s (cdr r) n 1 (car r) frames depth))))
+               (t (cons 'err "unexpected character in JSON")))))))
+
+      ((= mode 2)
+       (let ((p (skip-ws s pos n)))
+         (if (>= p n)
+           (cons 'err "unterminated object")
+           (let ((kr (parse-str s p n)))
+             (if (and (pairp kr) (eq (car kr) 'err))
+               kr
+               (let* ((k (car kr))
+                      (p1 (skip-ws s (cdr kr) n)))
+                 (if (map-has cur k)
+                   (cons 'err (cat "duplicate key \"" k "\""))
+                   (if (or (>= p1 n) (not (= (char-code-at s p1) 58)))
+                     (cons 'err "expected ':' after object key")
+                     (parse-machine s (+ p1 1) n 0 nil (cons (JFObj k cur) frames) depth)))))))))
+
+      (t
+       (if (null frames)
+         (cons cur pos)
+         (let ((f (car frames))
+               (rest (cdr frames))
+               (p2 (skip-ws s pos n)))
+           (match f
+             ((JFArr acc)
+              (let ((next-acc (cons cur acc)))
+                (if (>= p2 n)
+                  (cons 'err "unterminated array")
+                  (let ((c (char-code-at s p2)))
+                    (cond
+                      ((= c 93)
+                       (parse-machine s (+ p2 1) n 1 (JArr (pv-list-rev next-acc)) rest (- depth 1)))
+                      ((= c 44)
+                       (parse-machine s (+ p2 1) n 0 nil (cons (JFArr next-acc) rest) depth))
+                      (t (cons 'err "expected ',' or ']' in array")))))))
+             ((JFObj k acc)
+              (let ((next-acc (map-put acc k cur)))
+                (if (>= p2 n)
+                  (cons 'err "unterminated object")
+                  (let ((c (char-code-at s p2)))
+                    (cond
+                      ((= c 125)
+                       (parse-machine s (+ p2 1) n 1 (JObj next-acc) rest (- depth 1)))
+                      ((= c 44)
+                       (parse-machine s (+ p2 1) n 2 next-acc rest depth))
+                      (t (cons 'err "expected ',' or '}' in object")))))))))))))
+
+  ;; Returns `(cons 'ok JVal)` or `(cons 'err msg)`.
+  (def json-parse ((s str)) -> any
+    (if (not (slab-utf8-valid? s))
+      (cons 'err "invalid UTF-8 in JSON")
+      (let* ((n (len s))
+             (r (parse-machine s 0 n 0 nil nil 0)))
+        (if (and (pairp r) (eq (car r) 'err))
+          r
+          (let ((tail (skip-ws s (cdr r) n)))
+            (if (< tail n)
+              (cons 'err "trailing bytes after JSON value")
+              (cons 'ok (car r))))))))
+
+  ;; --- Strict JSON encoder helpers ---
+  (def json-check-f64 ((x f64)) -> bool
+    (pv-f64-finite? x))
+
+  (def json-w-null ((sb strbuf)) -> strbuf
+    (strbuf-push-str! sb "null"))
+
+  (def json-w-bool ((sb strbuf) (b bool)) -> strbuf
+    (strbuf-push-str! sb (if b "true" "false")))
+
+  (def json-w-f64 ((sb strbuf) (x f64)) -> strbuf
+    (if (not (pv-f64-finite? x))
+      (error "E_JSON: non-finite number")
+      (let ((s (if (f64= x 0.0) "0" (f64->str x))))
+        (strbuf-push-str! sb s))))
+
+  (def- hex-digit ((v i64)) -> i64
+    (if (< v 10) (+ 48 v) (+ 87 v)))
+
+  (def- json-w-str-loop ((sb strbuf) (s str) (i i64) (n i64)) -> strbuf
+    (if (>= i n)
+      (strbuf-push-byte! sb 34)
+      (let ((c (char-code-at s i)))
+        (cond
+          ((= c 34) (json-w-str-loop (strbuf-push-str! sb "\\\"") s (+ i 1) n))
+          ((= c 92) (json-w-str-loop (strbuf-push-str! sb "\\\\") s (+ i 1) n))
+          ((= c 8) (json-w-str-loop (strbuf-push-str! sb "\\b") s (+ i 1) n))
+          ((= c 12) (json-w-str-loop (strbuf-push-str! sb "\\f") s (+ i 1) n))
+          ((= c 10) (json-w-str-loop (strbuf-push-str! sb "\\n") s (+ i 1) n))
+          ((= c 13) (json-w-str-loop (strbuf-push-str! sb "\\r") s (+ i 1) n))
+          ((= c 9) (json-w-str-loop (strbuf-push-str! sb "\\t") s (+ i 1) n))
+          ((< c 32)
+           (let* ((sb1 (strbuf-push-str! sb "\\u00"))
+                  (sb2 (strbuf-push-byte! sb1 (hex-digit (fxshr c 4))))
+                  (sb3 (strbuf-push-byte! sb2 (hex-digit (fxand c 15)))))
+             (json-w-str-loop sb3 s (+ i 1) n)))
+          (t (json-w-str-loop (strbuf-push-byte! sb c) s (+ i 1) n))))))
+
+  (def json-w-str ((sb strbuf) (s str)) -> strbuf
+    (json-w-str-loop (strbuf-push-byte! sb 34) s 0 (len s))))

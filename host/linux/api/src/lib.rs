@@ -6,6 +6,8 @@ pub mod activity;
 #[cfg(feature = "app-code")]
 pub mod app_code;
 mod artwork;
+#[cfg(feature = "app-code")]
+pub mod bg_names;
 #[cfg(feature = "facts")]
 pub mod delivery;
 #[cfg(feature = "documents")]
@@ -250,10 +252,8 @@ pub use presenter::{
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
 
-/// The folder for an installed app or development session below the Exact data root.
-pub fn app_dir(root: &Path, id: &str, dev: bool) -> std::path::PathBuf {
-    root.join(if dev { "dev" } else { "apps" }).join(id)
-}
+mod folders;
+pub use folders::{app_dir, desktop_app_dir, xdg_root};
 
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, Refusals> {
     describe_inner(root, plan, dev, None)

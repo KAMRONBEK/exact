@@ -587,6 +587,14 @@ pub fn hero(mut app: App, call: exact.Call) needs { exact.Host } {
 "#,
             "blood-hero",
         ),
+        (
+            Language::Alien,
+            r#"(import exact_app)
+(def exact-sources () -> str "hero")
+(def hero () -> Task (task-ok "alien-hero"))
+"#,
+            "alien-hero",
+        ),
     ];
 
     let shader_pkg = exact_module_schema::local::shader::PACKAGE_ID;

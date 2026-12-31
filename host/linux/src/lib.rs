@@ -13,6 +13,9 @@ macro_rules! desktop_main {
     ($launch:expr) => {
         #[cfg(target_os = "linux")]
         fn main() -> Result<(), String> {
+            if $crate::desktop::try_headless_background()? {
+                return Ok(());
+            }
             $launch
         }
 
@@ -28,6 +31,8 @@ mod address;
 pub mod answer;
 #[cfg(feature = "app-code")]
 pub mod app_code;
+#[cfg(feature = "app-code")]
+pub mod app_code_services;
 #[cfg(feature = "app-http")]
 pub mod app_files;
 #[cfg(feature = "app-http")]

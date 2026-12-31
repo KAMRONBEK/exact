@@ -1,4 +1,6 @@
 //! Integration tests share their scene builders and each owns its renderer.
+#![allow(clippy::duplicate_mod)]
+
 use socket_scene::animation_scene;
 #[path = "animation_scene/reference.rs"]
 mod animation_reference;

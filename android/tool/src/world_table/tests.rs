@@ -179,7 +179,7 @@ component App:
                 assert!(verify(&[class]).unwrap_err().contains(class));
             }
         }
-        let generated = generate(&ws, app.path(), &out, sends_models(&plan))
+        let generated = generate(&ws, app.path(), &out, sends_models(&plan).unwrap())
             .unwrap()
             .unwrap();
         let cargo = fs::read_to_string(generated.manifest).unwrap();
@@ -200,9 +200,57 @@ component App:
     }
     declare("plant-life", false);
     let plan = contract::compile(source).unwrap();
-    let why = generate(&ws, app.path(), &out, sends_models(&plan)).unwrap_err();
+    let why = generate(&ws, app.path(), &out, sends_models(&plan).unwrap()).unwrap_err();
     assert!(
         why.contains("exact-game-plant-life") && why.contains("models"),
         "{why}"
     );
+}
+
+#[test]
+fn model_sends_need_the_android_game_even_when_another_canvas_exists() {
+    use serde_json::json;
+    let game = json!({"worlds": {"world": "exact-game-model-preview"}});
+    let plain = json!({"surfaces": {"world": "preview::Drawer"}});
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  mutation shown as shape bool queue
+  action choose:
+    send shown = unloadModel("world", page.platform)
+    send shown = loadModel("other", "world", page.platform)
+  view:
+    column:
+      canvas surface=world() width=80 height=48
+      canvas surface=other() width=80 height=48
+      button "Choose" press=choose
+"#;
+    let valid = source.replace(r#"loadModel("other""#, r#"loadModel("world""#);
+    let bad_clear = valid.replace(r#"unloadModel("world""#, r#"unloadModel("other""#);
+    for (body, call) in [(source, "loadModel"), (&bad_clear, "unloadModel")] {
+        let plan = contract::compile(body).unwrap();
+        let why = surfaces::admit(&game, &plan).unwrap_err();
+        assert!(
+            why.contains(call) && why.contains("other") && why.contains("worlds.world"),
+            "{why}"
+        );
+    }
+    let branched = valid.replace(
+        r#""world", page.platform)"#,
+        r#""world", match failure(shown) { case some(why) => why.message, case none => page.platform })"#,
+    );
+    surfaces::admit(&game, &contract::compile(&branched).unwrap()).unwrap();
+    let guarded = source.replace(
+        "    send shown = load",
+        "    if page.platform == \"web\":\n      send shown = load",
+    );
+    let plan = contract::compile(&guarded).unwrap();
+    surfaces::admit(&game, &plan).unwrap();
+    for app in [plain, json!({})] {
+        let why = surfaces::admit(&app, &plan).unwrap_err();
+        assert!(
+            why.contains("unloadModel") && why.contains("worlds.world"),
+            "{why}"
+        );
+    }
 }

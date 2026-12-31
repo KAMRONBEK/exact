@@ -550,6 +550,33 @@ async function textPage(source,run,{app={},dev=false,head='',path='',touch=false
   }
 }
 
+const prefixCases=JSON.parse(readFileSync(join(import.meta.dir,'../../engine/core-engine/tests/fixtures/prefix-atoms.json'),'utf8'));
+for(const icon of ['','symbol:person'])test('prefix atoms in published and live text, icon='+icon,()=>textPage(`
+  state loaded = false
+  action load:
+    loaded = true
+  view:
+    column:
+      button "Load" press=load
+${['fixed','live'].flatMap(mode=>prefixCases.map(([source],i)=>{
+  const literal=JSON.stringify(source);
+  const text=mode==='fixed'?literal:`(loaded ? ${literal} : "")`;
+  return `      text ${text} markup="markdown" atoms="mention" atomFaces=[${look('@ada',{label:'Ada',icon})}] testId="${mode}${i}"`;
+})).join('\n')}
+`,async page=>{
+  const html=await (await page.request.get(page.url())).text();
+  await page.getByRole('button',{name:'Load'}).click();
+  await page.getByTestId(/^live/).locator('[data-exact-atom]').first().waitFor();
+  const lines=await page.evaluate(html=>{
+    const read=(root,mode)=>Array.from(root.querySelectorAll(`[data-testid^="${mode}"]`),line=>[
+      line.textContent,Array.from(line.querySelectorAll('[data-exact-atom="mention"]'),pill=>[pill.textContent,pill.dataset.exactIcon??'']),
+    ]);
+    return [read(new DOMParser().parseFromString(html,'text/html'),'fixed'),read(document,'live')];
+  },html);
+  const expected=prefixCases.map(([,shown])=>[shown,[['Ada',icon]]]);
+  expect(lines).toEqual([expected,expected]);
+},{app:{web_live_markdown:true}}),15000);
+
 // Labels in text that is known at build time and in text that changes in the page. A page with an
 // editor uses another reader module.
 const said='Ask [Ann](ref:1) about\\n\\n- [the plan](page:2)\\n- **[Bo](ref:3)** @cy now\\n\\n> by [Di](ref:4)';
@@ -880,7 +907,7 @@ for(const engine of ['chromium','firefox','webkit'])test('a pill icon stays with
     faces = [${look('@ada',{label:'Ada'})}]
   view:
     column:
-      text "hi @ada there" markup="markdown" atoms="mention" atomFaces=[${look('@ada',{label:'Ada',icon:'symbol:person'})}] testId="fixed"
+      text "hi @ada" markup="markdown" atoms="mention" atomFaces=[${look('@ada',{label:'Ada',icon:'symbol:person'})}] testId="fixed"
       text said markup="markdown" atoms="mention" atomFaces=faces testId="read"
       textarea bind=said atoms="mention" atomFaces=faces aria-label="Draft" testId="field"
       button "Hide" press=hide
@@ -931,6 +958,12 @@ for(const engine of ['chromium','firefox','webkit'])test('a pill icon stays with
   await field.press('ControlOrMeta+z');
   await page.getByText('Hide').click();
   expect(await labels.evaluateAll(ns=>ns.map(n=>getComputedStyle(n,'::before').maskImage!=='none'))).toEqual([true,false,false]);
+  await field.evaluate(n=>{n.focus();n.setSelectionRange(7,n.value.length)});
+  await field.press('Backspace');
+  const value=()=>field.evaluate(n=>[n.value,n.textContent,n.selectionStart]);
+  expect(await value()).toEqual(['hi @ada','hi Ada',7]);
+  await page.keyboard.insertText('m');
+  expect(await value()).toEqual(['hi @adam','hi @adam',8]);
 },{engine,app:{web_live_markdown:true,userInterfaceStyle:'automatic'}}),30000);
 
 for(const engine of ['chromium','firefox','webkit'])test('pill pictures reserve space before loading in '+engine,async()=>{

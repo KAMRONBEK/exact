@@ -180,7 +180,8 @@ component App:
         "`textarea` on the web, iOS, macOS and Android",
         "role=\"none\"",
         "Other native targets refuse",
-        "trailing whitespace",
+        "end of the text",
+        "punctuation",
     ] {
         assert!(help.contains(word), "{help}");
     }

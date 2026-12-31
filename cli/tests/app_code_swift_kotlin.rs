@@ -467,11 +467,25 @@ fun checkErr(x: Double) {
 val exactApp = exactExport(direct = listOf("ping", "greet", "checkErr"))
 "#;
 
+    let alien_src = r#"(import exact_app)
+
+(def exact-direct () -> str "ping, greet, checkErr")
+
+(def ping ((_n f64)) -> nil nil)
+
+(def greet ((name str)) -> str
+  (if (= (len name) 0) "" (cat "hi:" name)))
+
+(def check-err ((x f64)) -> (Result Unit i64)
+  (if (f64< x 0.0) (Err 7) (Ok nil)))
+"#;
+
     let cases: &[(&str, Language, &str, bool)] = &[
         ("rust", Language::Rust, rust_src, true),
         ("c", Language::C, c_src, true),
         ("swift", Language::Swift, swift_src, false),
         ("kotlin", Language::Kotlin, kotlin_src, true),
+        ("alien", Language::Alien, alien_src, true),
     ];
 
     for &(label, lang, src, run_web) in cases {

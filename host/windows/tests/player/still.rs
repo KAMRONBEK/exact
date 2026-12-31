@@ -65,6 +65,7 @@ fn seeded_a_paused_clip_shows_the_frame_it_sought_as_sharp_as_its_box() {
                     None,
                     None,
                     Some(Video {
+                        cuts: None,
                         room,
                         target: Target::Painter,
                         part: None,

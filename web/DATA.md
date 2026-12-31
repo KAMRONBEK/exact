@@ -626,7 +626,17 @@ If the text or its faces change in the page, set `"web_live_markdown": true` as 
 
 ## Edit plain text with mentions
 
-Declare a prefix and supply a face keyed by the full source token. A prefix token becomes a pill when it starts a word, ends in whitespace and has a matching face. The field keeps the original text, including any Markdown punctuation.
+Declare a prefix and supply a face keyed by the full source token. In a Markdown `text` or a `textarea`, a token can start a line or follow whitespace. It needs no space after it. Here the page shows `Hi` followed by the pill `Ada`. In `Hi @ada.`, the period stays outside the pill. A face for the whole token wins, so you can also name a file such as `@src/lib.rs`.
+
+```contract
+atom mention prefix="@" role="none"
+
+component Message:
+  view:
+    text "Hi @ada" markup="markdown" atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="symbol:person", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+```
+
+A plain field keeps the original text, including any Markdown punctuation. You can supply a face when the person edits the field.
 
 ```contract
 atom mention prefix="@" role="none"

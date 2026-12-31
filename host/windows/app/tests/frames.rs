@@ -7,7 +7,10 @@ use exact_linux::{
 };
 use exact_plan::EventKind::*;
 use exact_windows::{
-    frames::{Content, Heard, Measured, Shown, Start},
+    frames::{
+        holds::{Holds, Paused, Step, Turn},
+        Content, Heard, Measured, Shown, Start,
+    },
     Display, Held, Input,
 };
 use exact_windows_api::describe;
@@ -715,6 +718,148 @@ fn seeded_the_app_answers_each_step_of_a_web_page_once() {
     assert!(app.frames().is_empty() && app.asks().is_empty());
     tell(&mut app, "push\nhttps://pages.test/two?allow");
     assert!(app.asks().is_empty());
+}
+
+#[test]
+fn seeded_a_step_waits_with_its_request_until_the_action_has_run() {
+    let paused = |request: &str, frame: &str| {
+        let event = format!(r#"{{"requestId":"{request}","frameId":"{frame}","request":{{}}}}"#);
+        Paused::read(&event).unwrap()
+    };
+    let step = |to: &str| Step {
+        kind: "push",
+        to: format!("https://pages.test/{to}"),
+        navigation: 7,
+    };
+    let mut holds = Holds::default();
+    // Without its frame nothing tells the page from a frame in it, so no page loads.
+    assert!(!holds.knows("") && Paused::read("{}").is_none());
+    let tree = r#"{"frameTree":{"frame":{"id":"page"},"childFrames":[{"frame":{"id":"inner"}}]}}"#;
+    assert!(holds.knows(tree));
+    let asks = |holds: &mut Holds, to: &str, request: &str| {
+        assert!(holds.starts(Some(step(to)), false));
+        assert_eq!(holds.paused(&paused("0", "inner")), Turn::Goes);
+        assert_eq!(holds.paused(&paused(request, "page")), Turn::Asks(step(to)));
+        holds.hold(step(to), Some(request.into()))
+    };
+    let first = asks(&mut holds, "one", "a");
+    // An answer counts once, for its own step.
+    assert_eq!(holds.answered(first + 1, true), None);
+    assert_eq!(holds.answered(first, true).unwrap().request.unwrap(), "a");
+    assert_eq!(holds.answered(first, true), None);
+    // The browser can start an allowed request over, but no refused one.
+    assert_eq!(holds.paused(&paused("b", "page")), Turn::Goes);
+    let second = asks(&mut holds, "two", "c");
+    assert!(holds.answered(second, false).is_some());
+    assert_eq!(holds.paused(&paused("d", "page")), Turn::Stops);
+    // A command of the app takes the place of the step, whose request can still be on its way.
+    let third = asks(&mut holds, "two", "e");
+    assert_eq!(holds.drops().as_deref(), Some("e"));
+    assert_eq!(holds.answered(third, true), None);
+    assert!(holds.starts(Some(step("two")), false));
+    assert_eq!(holds.drops(), None);
+    assert_eq!(holds.paused(&paused("f", "page")), Turn::Stops);
+    // The page of the app loads without asking, also when another command follows.
+    assert!(holds.starts(None, false));
+    assert_eq!(holds.drops(), None);
+    assert_eq!(holds.paused(&paused("g", "page")), Turn::Goes);
+
+    // A page that is loaded ahead opens without a request, so only a form can wait beside one.
+    holds.preloads();
+    assert!(!holds.starts(Some(step("ahead")), false));
+    assert_eq!(holds.paused(&paused("h", "page")), Turn::Stops);
+    assert!(holds.starts(Some(step("send")), true));
+    assert_eq!(holds.paused(&paused("i", "page")), Turn::Asks(step("send")));
+    assert!(holds.starts(None, false));
+    holds.arrives();
+    assert!(holds.starts(Some(step("one")), false));
+}
+
+#[test]
+fn seeded_the_last_request_of_a_page_belongs_to_its_last_step() {
+    let paused = |request: &str| {
+        let event = format!(r#"{{"requestId":"{request}","frameId":"page"}}"#);
+        Paused::read(&event).unwrap()
+    };
+    let step = |to: &str| Step {
+        kind: "push",
+        to: format!("https://pages.test/{to}"),
+        navigation: 7,
+    };
+    let mut holds = Holds::default();
+    assert!(holds.knows(r#"{"frameTree":{"frame":{"id":"page"}}}"#));
+    // The page starts another step before the request of the first one pauses.
+    assert!(holds.starts(Some(step("one")), false));
+    assert!(holds.starts(Some(step("two")), false));
+    assert_eq!(holds.paused(&paused("first")), Turn::Asks(step("two")));
+    let number = holds.hold(step("two"), Some("first".into()));
+    holds.starts_here();
+    // The app is asked once, and its yes lets the request go that the browser still has.
+    assert_eq!(holds.paused(&paused("second")), Turn::Waits);
+    let held = holds.answered(number, true).unwrap();
+    assert_eq!(
+        (held.step, held.request.as_deref()),
+        (step("two"), Some("second"))
+    );
+    // A refusal is for the later request too.
+    assert!(holds.starts(Some(step("three")), false));
+    assert_eq!(holds.paused(&paused("third")), Turn::Asks(step("three")));
+    let number = holds.hold(step("three"), Some("third".into()));
+    assert!(holds.answered(number, false).is_some());
+    assert_eq!(holds.paused(&paused("fourth")), Turn::Stops);
+    // To go to a place in the page does not free the step before it. A reload there needs no answer.
+    assert!(holds.starts(Some(step("four")), false));
+    holds.starts_here();
+    assert_eq!(holds.paused(&paused("a")), Turn::Asks(step("four")));
+    holds.starts_here();
+    assert_eq!(holds.paused(&paused("b")), Turn::Goes);
+    assert!(holds.starts(Some(step("window")), false));
+    assert_eq!(holds.paused(&paused("c")), Turn::Asks(step("window")));
+    // A step that was refused as it came gets no request.
+    let number = holds.hold(step("window"), None);
+    assert_eq!(holds.paused(&paused("fifth")), Turn::Stops);
+    assert_eq!(holds.answered(number, true).unwrap().request, None);
+    // A step that starts takes the place of one that waits, also before its own request pauses.
+    assert!(holds.starts(Some(step("five")), false));
+    assert_eq!(holds.paused(&paused("d")), Turn::Asks(step("five")));
+    let number = holds.hold(step("five"), Some("d".into()));
+    assert!(holds.starts(Some(step("six")), false));
+    assert_eq!(holds.answered(number, true), None);
+    assert_eq!(holds.paused(&paused("e")), Turn::Asks(step("six")));
+}
+
+#[test]
+fn seeded_the_action_answers_the_step_that_waits() {
+    let mut app = open("wait");
+    let page = shown(&mut app, "page");
+    assert!(page.listens && page.asks && page.waits);
+    let ask = |app: &mut Display<Standard>, step: &str, number: u64| {
+        let told = pressed(&format!("push\nhttps://pages.test/{step}"));
+        let message = app.targets().asked(page.document, None, told, Some(number));
+        app.deliver(message.unwrap(), |frame, _| Ok(frame)).unwrap();
+    };
+    let answer = |number, goes| (page.document, Ask::Answer(number, goes));
+    ask(&mut app, "two", 1);
+    assert_eq!(app.asks(), [answer(1, false)]);
+    let allow = app.host.find("allow").unwrap();
+    app.host.press(allow).unwrap();
+    ask(&mut app, "two", 2);
+    assert_eq!(app.asks(), [answer(2, true)]);
+    assert!(app.asks().is_empty());
+    // The action loads another page in place of the step.
+    ask(&mut app, "two?again", 3);
+    let again = Ask::Reload { whole: false };
+    assert_eq!(app.asks(), [answer(3, false), (page.document, again)]);
+
+    // Of the steps that the app has not read, only the last one can go on.
+    let targets = app.targets();
+    let told = || pressed("push\nhttps://pages.test/two");
+    let first = targets.asked(page.document, None, told(), Some(4)).unwrap();
+    assert!(targets
+        .asked(page.document, None, told(), Some(5))
+        .is_none());
+    app.deliver(first, |frame, _| Ok(frame)).unwrap();
+    assert_eq!(app.asks(), [answer(5, true)]);
 }
 
 #[test]

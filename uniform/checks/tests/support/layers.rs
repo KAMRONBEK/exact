@@ -128,7 +128,8 @@ impl Layers {
             let (gpu, mut done) = (&mut self.gpu, true);
             for (tiles, shown) in self.pages.iter_mut().rev() {
                 let ground = Some([255; 3]);
-                let plan = shown.refresh(gpu, tiles, ground, &scrolled, |_| None, &[]);
+                let plan = shown.plan(gpu, tiles, ground, &scrolled);
+                shown.show(gpu, &plan.layers, ground, |_| None, &[]);
                 done &= !plan.busy && plan.wanted.is_empty();
                 for key in plan.wanted {
                     let picture = &pictures[key.picture as usize];

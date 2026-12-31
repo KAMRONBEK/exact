@@ -30,6 +30,12 @@ fn page(words: [usize; 2], deep: bool) -> (LayoutSession, NodeKey, [NodeKey; 5])
         text
     });
     let below = tree.insert(Some(around), block());
+    let job = breaking_its_own_lines(tree);
+    (job, page, [around, grid, first, second, below])
+}
+
+/// A session for a page that breaks its own lines.
+pub(super) fn breaking_its_own_lines(tree: SimpleTree) -> LayoutSession {
     let registry = registry().with_factory_beside_fast_paths(|q| {
         (q.solver == Solver::Block).then(|| {
             let shaper = Box::new(DeterministicShaper::default());
@@ -39,14 +45,19 @@ fn page(words: [usize; 2], deep: bool) -> (LayoutSession, NodeKey, [NodeKey; 5])
     });
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
     job.set_shaper(Some(Box::new(DeterministicShaper::default())));
-    (job, page, [around, grid, first, second, below])
+    job
 }
 
 fn text_of(words: usize) -> String {
     vec!["word"; words].join(" ")
 }
 
-fn turn(job: &mut LayoutSession, page: NodeKey, width: i32, edit: impl Fn(&mut LayoutSession)) {
+pub(super) fn turn(
+    job: &mut LayoutSession,
+    page: NodeKey,
+    width: i32,
+    edit: impl Fn(&mut LayoutSession),
+) {
     job.begin_txn();
     edit(job);
     lay_out(job, page, space(width), true);
@@ -54,12 +65,13 @@ fn turn(job: &mut LayoutSession, page: NodeKey, width: i32, edit: impl Fn(&mut L
     job.settle();
 }
 
+pub(super) fn widths<const N: usize>(job: &LayoutSession, boxes: [NodeKey; N]) -> [LayoutUnit; N] {
+    let layouts = boxes.map(|node| job.accepted_fragment(node).unwrap());
+    layouts.map(|id| job.arena().get(id).size.width)
+}
+
 /// An edit after a resize gives the last text fewer words. `beside` is what the resize's turn edits.
 fn assert_narrows(deep: bool, beside: impl Fn(&mut LayoutSession, [NodeKey; 5])) {
-    let widths = |job: &LayoutSession, boxes: [NodeKey; 5]| {
-        let layouts = boxes.map(|node| job.accepted_fragment(node).unwrap());
-        layouts.map(|id| job.arena().get(id).size.width)
-    };
     let (mut job, root, boxes) = page([5, 7], deep);
     turn(&mut job, root, 320, |_| ());
     turn(&mut job, root, 90, |job| beside(job, boxes));

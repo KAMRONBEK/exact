@@ -6,11 +6,15 @@ const BACKGROUND: u32 = 1;
 /// How far left those of the sides of the border are, from the top one round to the left.
 const SIDES: u32 = 1;
 const TEXT: u32 = 32;
+/// Is alone in the numbers for the node 0: Android's setting for text of high contrast is on.
+const CONTRAST: u32 = 64;
 
 #[derive(Default)]
 pub struct Looks {
     all: Vec<Look>,
     states: Vec<(State, u32)>,
+    /// Whether words are to be black or white.
+    pub contrast: bool,
 }
 
 impl Looks {
@@ -20,6 +24,10 @@ impl Looks {
         let mut looks = Self::default();
         for &[node, has, ref colours @ ..] in numbers.as_chunks::<8>().0 {
             let (node, has) = (node as u32, has as u32);
+            if has == CONTRAST {
+                looks.contrast = true;
+                continue;
+            }
             // The host gives the colour of the scheme that shows.
             let colour = |at: usize| [(colours[at] as u32).rotate_left(8); 2];
             let mut add = |other| {

@@ -8,6 +8,8 @@ mod calls;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod colours;
 #[cfg(any(target_os = "android", test))]
+mod contrast;
+#[cfg(any(target_os = "android", test))]
 mod controls;
 #[cfg(target_os = "android")]
 mod decode;

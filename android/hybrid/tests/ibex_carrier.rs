@@ -705,6 +705,210 @@ component App:
         }
     }
 
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        feature = "app-modules",
+        feature = "ibex-carrier"
+    ))]
+    fn sample_reader(plan: &exact_plan::Plan, source: &str) -> (Session, wire::Mirror, u64) {
+        use exact_plan::Value;
+        let ibc = compile_module("app.ts", source).unwrap();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            Some(ibc.bytes),
+        )
+        .unwrap();
+        #[cfg(exact_app_library)]
+        session.install_no_app_libraries(0);
+        let mut mirror = wire::Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let frames = session.take_local_calls();
+        let mut rest = frames.as_slice();
+        let mut reader = None;
+        while !rest.is_empty() {
+            let size = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize + 4;
+            let (id, activation) = wire::local_call(
+                &rest[..size],
+                "local/counter",
+                "samples",
+                Value::list(vec![]),
+            );
+            if activation == u64::MAX {
+                reader = Some(id);
+            }
+            rest = &rest[size..];
+        }
+        (
+            session,
+            mirror,
+            reader.expect("script must open its own reader"),
+        )
+    }
+
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        feature = "app-modules",
+        feature = "ibex-carrier"
+    ))]
+    #[test]
+    fn script_reads_one_provider_until_end_or_return() {
+        use exact_plan::Value;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/native-calls-demo/app.contract");
+        let plan = contract::compile_path_source(
+            &path,
+            r#"use samples from "local/counter"
+component App:
+  resource raw = samples() as shape string
+  resource echo = collect() as shape string
+  view:
+    text `Echo: ${echo}`
+"#,
+        )
+        .unwrap();
+        for finish in ["end", "error", "return"] {
+            let source = r#"
+let done
+function read() { return new Promise(resolve => { done = resolve }) }
+export async function collect() {
+  const id = __exact_turn_host("@stream local/counter#samples", "{}")
+  let text = ""
+  for (;;) {
+    const value = await read()
+    if (value[0] === "!") return text + "!"
+    if (!value.length) return text + " end"
+    text += value[0]
+    if (text === "abc" && FINISH) {
+      __exact_turn_host("@close", id)
+      return text
+    }
+    __exact_turn_host("@next", id)
+  }
+}
+export function __exactLocalPump() {
+  const reply = __exact_turn_host("poll", "")
+  if (!reply) return false
+  done(reply[2] === "!" ? ["!"] : JSON.parse(reply.slice(3)))
+  return true
+}"#
+            .replace("FINISH", if finish == "return" { "true" } else { "false" });
+            let (mut session, mut mirror, id) = sample_reader(&plan, &source);
+            for (i, s) in ["a", "b", "c"].iter().enumerate() {
+                let n = i as u64 + 1;
+                let bytes = Value::from(*s).to_bytes();
+                assert_eq!(
+                    session.publish_local_sample(id, n, &bytes, n),
+                    Some(exact_engine_api::Verdict::Accepted)
+                );
+                assert_eq!(session.publish_local_sample(id, n, &bytes, n), None);
+                let command = session.take_local_calls();
+                let close = finish == "return" && n == 3;
+                assert_eq!(command.len(), if close { 12 } else { 20 });
+                assert_eq!(&command[4..12], &(-(id as i64)).to_le_bytes());
+                if !close {
+                    assert_eq!(&command[12..], &2u64.to_le_bytes());
+                }
+            }
+            if finish != "return" {
+                let result = if finish == "end" {
+                    Ok(vec![])
+                } else {
+                    Err(Some("Broken"))
+                };
+                assert!(session.answer_local_call(id, result, 4));
+            }
+            assert!(!session.complete_local_call(id, None, 5));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            let expected = match finish {
+                "end" => "abc end",
+                "error" => "abc!",
+                _ => "abc",
+            };
+            assert_eq!(
+                mirror.texts_under(mirror.roots[0]),
+                [format!("Echo: {expected}")]
+            );
+        }
+    }
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        feature = "app-modules",
+        feature = "ibex-carrier"
+    ))]
+    #[test]
+    fn generator_waits_for_each_turn_and_keeps_the_last_value_on_failure() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/native-calls-demo/app.contract");
+        let plan = contract::compile_path_source(
+            &path,
+            r#"use samples from "local/counter"
+component App:
+  resource raw = samples() as shape string
+  resource echo = collect() as shape string
+  resource copy = copyText(echo) as shape string
+  view:
+    text `Echo: ${copy} ${failed(echo) ? "failed" : "reading"}`
+"#,
+        )
+        .unwrap();
+        let source = r#"
+let done
+export function copyText(text) { return text }
+export async function* collect() {
+  const id = __exact_turn_host("@stream local/counter#samples", "{}")
+  for (let i = 0; i < 3; i++) {
+    const place = await new Promise(resolve => { done = resolve })
+    yield String(new Uint8Array(__exact_turn_host("@take", place))[1])
+    if (i < 2) __exact_turn_host("@next", id)
+  }
+  __exact_turn_host("@close", id)
+  throw Error("broken")
+}
+export function __exactLocalPump() {
+  const reply = __exact_turn_host("poll", "")
+  if (!reply) return false
+  done(JSON.parse(reply.slice(3))[0])
+  return true
+}"#;
+        let (mut session, mut mirror, id) = sample_reader(&plan, source);
+        for n in 1..=3 {
+            let bytes = exact_js_ibex::carrier::arrays::frame(
+                &[vec![0xff, n as u8]],
+                &exact_plan::Value::from("@0").to_bytes(),
+            );
+            assert_eq!(
+                session.publish_local_sample(id, n, &bytes, n),
+                Some(exact_engine_api::Verdict::Accepted)
+            );
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert_eq!(
+                mirror.texts_under(mirror.roots[0]),
+                [format!("Echo: {n} reading")]
+            );
+            let pull = session.take_local_calls();
+            assert_eq!(pull.len(), 12);
+            let ticket = u64::from_le_bytes(pull[4..].try_into().unwrap());
+            assert!(session.complete_local_call(ticket, Some(vec![]), n));
+            let command = session.take_local_calls();
+            assert_eq!(&command[4..12], &(-(id as i64)).to_le_bytes());
+            if n == 3 {
+                assert_eq!(command.len(), 12);
+            } else {
+                assert_eq!(&command[12..], &2u64.to_le_bytes());
+            }
+        }
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(mirror.texts_under(mirror.roots[0]), ["Echo: 3 failed"]);
+        assert!(session.take_local_calls().is_empty());
+    }
     /// Answers the calls that wait and returns how many asked for a photo's address.
     #[cfg(all(
         exact_native,

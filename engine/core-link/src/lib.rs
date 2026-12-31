@@ -169,6 +169,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         theme_modes: changes_colours(plan),
         confirm_leave: exact_core_plan::confirms_leave(plan),
         visit_visible: plan.covered_slot().is_some(),
+        visit_status: plan.visit_status().next().is_some(),
         swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),
         action_calls: calls_actions(plan),
@@ -527,6 +528,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || p.covered_slot().is_some() {
         out.push_str(exact_plan::code_links::VISIT_VISIBLE);
+    }
+    if any || p.visit_status().next().is_some() {
+        out.push_str(exact_plan::code_links::VISIT_STATUS);
     }
     if any || has("table.route_results") {
         out.push_str(exact_plan::code_links::ROUTE_RESULTS);

@@ -1,0 +1,37 @@
+(import exact_app)
+(import exact_types)
+
+(def exact-sources () -> str "makeItems, echoItems, sumItems")
+
+(def- fill-items ((b ItemBuilder) (i i64) (n i64) (tag str)) -> bool !ffi
+  (if (>= i n)
+    t
+    (if (Item-builder-push b (make-Item (f64 i) (= (mod i 2) 0) (cat tag "-" (number-to-string i))))
+      (fill-items b (+ i 1) n tag)
+      nil)))
+
+(def make-items ((count f64) (tag str)) -> Task !ffi
+  (let* ((n (if (f64> count 0.0) (f64->int count) 0))
+         (b (Item-builder-new)))
+    (if (fill-items b 0 n tag)
+      (let ((t (Item-builder-finish b)))
+        (if (null t) (task-fail "E_TABLE" "finish failed") (task-ok t)))
+      (task-fail "E_TABLE" "push failed"))))
+
+(def echo-items ((items ItemTable)) -> Task
+  (task-ok items))
+
+(def- sum-ids ((r ItemRows) (i i64) (n i64) (acc f64)) -> f64 !ffi
+  (if (>= i n)
+    acc
+    (sum-ids r (+ i 1) n (f64+ acc (Item-rows-id r i)))))
+
+(def sum-items ((items ItemTable)) -> Task !ffi
+  (let* ((r (Item-table-open items))
+         (n (Item-rows-len r)))
+    (if (= n 0)
+      (task-ok "empty")
+      (let ((s (f64->int (sum-ids r 0 n 0.0)))
+            (first (Item-rows-label r 0))
+            (last (Item-rows-label r (- n 1))))
+        (task-ok (cat (number-to-string n) ":" (number-to-string s) ":" first ":" last))))))

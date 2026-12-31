@@ -1,6 +1,7 @@
 //! Shared desktop runtime for compiled app code (`app.rs`, `app.c`, LLP 1279), used by both Linux
 //! and Windows hosts over `exact_library_session::Libraries`.
 use crate::answer::{Answer, Mail, Mailbox};
+pub use crate::app_code_services::{AppIdentity, DesktopLifePusher, DesktopServiceConfig};
 use crate::host::Calls;
 use exact_engine_api::{Call, CallFailure, Reply};
 pub use exact_library_session::{
@@ -103,7 +104,7 @@ impl Drop for PendingMainClosure {
 }
 
 /// Late-bound per-session slot for the desktop UI-thread platform-handles hook (P12).
-type DesktopPlatformMainSlot = Arc<Mutex<Option<DesktopPlatformMainHook>>>;
+pub type DesktopPlatformMainSlot = Arc<Mutex<Option<DesktopPlatformMainHook>>>;
 
 struct DesktopPlatformMainBackend {
     slot: DesktopPlatformMainSlot,
@@ -406,6 +407,41 @@ impl Drop for CallSlot {
     }
 }
 
+/// Runs `f` on the attached desktop UI thread (GTK main loop or Win32 UI thread) with borrowed
+/// live platform handles, returning `None` if no window hook is attached or the window closed.
+pub fn query_platform_main<T: Send + 'static>(
+    slot: &DesktopPlatformMainSlot,
+    f: impl FnOnce(&abi::PlatformHandles) -> T + Send + 'static,
+) -> Option<T> {
+    let hook = slot.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    type Boxed<T> = (
+        Option<Box<dyn FnOnce(&abi::PlatformHandles) -> T + Send>>,
+        std::sync::mpsc::Sender<T>,
+    );
+    unsafe extern "C" fn run_fn<T: Send + 'static>(
+        data: *mut std::ffi::c_void,
+        handles: *const abi::PlatformHandles,
+    ) {
+        let mut boxed = unsafe { Box::from_raw(data.cast::<Boxed<T>>()) };
+        if let (Some(f), Some(h)) = (boxed.0.take(), unsafe { handles.as_ref() }) {
+            let _ = boxed.1.send(f(h));
+        }
+    }
+    unsafe extern "C" fn drop_fn<T: Send + 'static>(data: *mut std::ffi::c_void) {
+        drop(unsafe { Box::from_raw(data.cast::<Boxed<T>>()) });
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let payload: Box<Boxed<T>> = Box::new((Some(Box::new(f)), tx));
+    let raw = abi::MainClosureRaw {
+        run: run_fn::<T>,
+        drop_ctx: drop_fn::<T>,
+        user_data: Box::into_raw(payload).cast(),
+    };
+    let closure = unsafe { MainClosure::from_raw_abi(raw) };
+    hook(closure, Box::new(|_| {}));
+    rx.recv_timeout(std::time::Duration::from_secs(5)).ok()
+}
+
 /// Session-owned compiled app-code carrier shared by Linux and Windows.
 pub struct AppCode {
     libraries: Libraries<CallSlot>,
@@ -414,6 +450,7 @@ pub struct AppCode {
     package_host: DesktopPackageSlot,
     dev_nav: Option<std::path::PathBuf>,
     _file: Option<File>,
+    life_pusher: DesktopLifePusher,
 }
 
 // `AppCode` is owned by one session; panics never cross its boundary.
@@ -427,33 +464,28 @@ impl AppCode {
         expected: Option<[u8; 32]>,
         plan: &Plan,
         http: bool,
+        identity: impl Into<DesktopServiceConfig>,
     ) -> Result<Self, String> {
         let file = expected.map(|sha| verify_file(path, sha)).transpose()?;
         let app = load_entry(path)?;
-        let app_identity = path.to_string_lossy().into_owned();
-        let mut opened = Self::open_linked_with_identity(app, plan, http, &app_identity)?;
+        let mut opened = Self::open_linked(app, plan, http, identity)?;
         opened._file = file;
         Ok(opened)
     }
 
-    /// Opens compiled app libraries from a static [`AppLibraries`] table.
+    /// Opens compiled app libraries from a static [`AppLibraries`] table, composing network,
+    /// sockets, packages, platform handles, and any enabled desktop services in one opener.
     pub fn open_linked(
         app: &'static AppLibraries,
         plan: &Plan,
         http: bool,
+        identity: impl Into<DesktopServiceConfig>,
     ) -> Result<Self, String> {
-        let identity = format!("linked-{}", plan.app_id);
-        Self::open_linked_with_identity(app, plan, http, &identity)
-    }
-
-    fn open_linked_with_identity(
-        app: &'static AppLibraries,
-        plan: &Plan,
-        http: bool,
-        app_identity: &str,
-    ) -> Result<Self, String> {
+        let mut cfg = identity.into();
+        let life_pusher = cfg.life_pusher.clone();
         let mailbox: Arc<Mutex<Weak<Mailbox>>> = Arc::default();
-        let platform_main: DesktopPlatformMainSlot = Arc::default();
+        let platform_main: DesktopPlatformMainSlot = cfg.platform_main.clone();
+        cfg.platform_main = platform_main.clone();
         let package_host: DesktopPackageSlot = Arc::default();
         let wake_target = mailbox.clone();
         let mut libraries = Libraries::new(move || {
@@ -472,13 +504,17 @@ impl AppCode {
                     Arc::new(crate::library_http::open_client);
                 let make_ws: Arc<exact_library_session::sockets::MakeSocketClient> =
                     Arc::new(crate::library_http::open_ws_client);
-                let app_dir = crate::library_http::app_state_dir(app_identity);
+                let app_dir = crate::library_http::app_state_dir(&cfg.identity);
                 let file_root = Some(app_dir.join("private"));
                 let transfer_root = app_dir.join("transfers");
                 // SAFETY: `app` points to static storage from `entry.c` or `AppLibraries::linked`.
                 unsafe {
                     libraries.install(app, &abi::Platform::NONE, |grants| {
                         exact_library_session::sockets::SocketsBackend::validate_grants(grants)?;
+                        let prepared = crate::app_code_services::prepare_desktop_services(
+                            grants,
+                            cfg.clone(),
+                        )?;
                         let transfers = crate::library_http::open_transfers_with_grants(
                             transfer_root.clone(),
                             grants,
@@ -507,14 +543,14 @@ impl AppCode {
                                 exact_library_session::sockets::SocketsBackend::new(
                                     &grants_owned,
                                     ws_maker,
-                                    replies,
+                                    replies.clone(),
                                 )
                             {
                                 *ws_closes_keep.lock().unwrap_or_else(|e| e.into_inner()) =
                                     Some(ws_closes);
                                 bundle = bundle.with_sockets(backend);
                             }
-                            bundle
+                            prepared.attach(bundle, replies)
                         };
                         Ok((make, (http_closes, ws_closes_slot)))
                     })?;
@@ -522,6 +558,7 @@ impl AppCode {
             }
             #[cfg(not(feature = "app-code-http"))]
             {
+                let _ = cfg;
                 return Err(
                     "This host was built without HTTP support for compiled app code.".into(),
                 );
@@ -529,12 +566,20 @@ impl AppCode {
         } else {
             // SAFETY: `app` points to static storage from `entry.c` or `AppLibraries::linked`.
             unsafe {
-                libraries.install(app, &abi::Platform::NONE, |_| {
+                libraries.install(app, &abi::Platform::NONE, |grants| {
+                    let prepared =
+                        crate::app_code_services::prepare_desktop_services(grants, cfg.clone())?;
                     let pm = platform_main.clone();
                     let pkg = package_host.clone();
                     Ok((
                         move |replies: Replies| {
-                            compose_desktop_services(NoNetwork(replies.clone()), replies, pm, pkg)
+                            let bundle = compose_desktop_services(
+                                NoNetwork(replies.clone()),
+                                replies.clone(),
+                                pm,
+                                pkg,
+                            );
+                            prepared.attach(bundle, replies)
                         },
                         (),
                     ))
@@ -549,7 +594,96 @@ impl AppCode {
             package_host,
             dev_nav: None,
             _file: None,
+            life_pusher,
         })
+    }
+
+    /// Runs one background task, `--background <source>`. No window opens, so the code sees an
+    /// app in the background.
+    pub fn run_headless(&mut self, source: &str) -> Result<Value, String> {
+        self.life_pusher.set_window_active(false);
+        self.run_source_blocking(source, &[], std::time::Duration::from_secs(600))
+    }
+
+    /// Runs one declared source and blocks until it answers or `timeout` elapses.
+    ///
+    /// A source that returns a `Table<Record>` (`Reply::CalledTable`) yields `Ok(Value::Unit)`,
+    /// because a caller without a screen has no consumer for rendered table rows.
+    pub fn run_source_blocking(
+        &mut self,
+        source: &str,
+        args: &[u8],
+        timeout: std::time::Duration,
+    ) -> Result<Value, String> {
+        if self.libraries.owner(source).is_none() {
+            return Err(format!("No compiled app source named `{source}`"));
+        }
+        let wake_flag = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let wake_ref = wake_flag.clone();
+        let mb = Arc::new(Mailbox::default());
+        mb.wake_with(Box::new(move || {
+            let (lock, cv) = &*wake_ref;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            cv.notify_all();
+        }));
+        {
+            let mut slot = self.mailbox.lock().unwrap_or_else(|e| e.into_inner());
+            *slot = Arc::downgrade(&mb);
+        }
+        let encoded_args = if args.is_empty() {
+            Value::list(Vec::new()).to_bytes()
+        } else {
+            args.to_vec()
+        };
+        let mut calls = vec![Call {
+            source: source.to_owned(),
+            target: String::new(),
+            args: encoded_args,
+            capability: CallSlot {
+                key: 1,
+                cancelled: AtomicBool::new(false),
+                stream_opened: AtomicBool::new(false),
+                answer: None,
+            },
+        }];
+        self.libraries.take(&mut calls, |c| c.key);
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            for (_slot, reply) in self.libraries.answers() {
+                return match reply {
+                    Reply::Called(Ok(bytes)) => {
+                        Value::from_bytes(&bytes).map_err(|e| format!("{e:?}"))
+                    }
+                    Reply::Called(Err(err)) => Err(match err.source_code {
+                        Some(code) => format!("{code}: {}", err.message),
+                        None => err.message,
+                    }),
+                    Reply::CalledTable(_) => Ok(Value::Unit),
+                    _ => Err("unexpected background reply".into()),
+                };
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                self.cancel_call(1);
+                return Err(format!("background source `{source}` timed out"));
+            }
+            let (lock, cv) = &*wake_flag;
+            let mut ready = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if !*ready {
+                let wait = deadline
+                    .saturating_duration_since(now)
+                    .min(std::time::Duration::from_millis(50));
+                let (guard, _) = cv
+                    .wait_timeout(ready, wait)
+                    .unwrap_or_else(|e| e.into_inner());
+                ready = guard;
+            }
+            *ready = false;
+        }
+    }
+
+    pub fn life_pusher(&self) -> DesktopLifePusher {
+        self.life_pusher.clone()
     }
 
     /// Installs the UI-thread platform-handles hook for this session's window.
@@ -726,6 +860,11 @@ impl Calls for AppCode {
         self.dev_nav.as_deref()
     }
 
+    #[cfg(feature = "app-code-life")]
+    fn window_active(&mut self, active: bool) {
+        self.life_pusher.set_window_active(active);
+    }
+
     fn attach_platform_main(&self, hook: DesktopPlatformMainHook) {
         self.attach_platform_main(hook);
     }
@@ -785,6 +924,11 @@ impl<S: crate::worker::Requests> Calls for ScriptWithAppCode<S> {
 
     fn dev_nav_dir(&self) -> Option<&Path> {
         self.app_code.dev_nav_dir()
+    }
+
+    #[cfg(feature = "app-code-life")]
+    fn window_active(&mut self, active: bool) {
+        self.app_code.window_active(active);
     }
 
     fn attach_platform_main(&self, hook: DesktopPlatformMainHook) {
@@ -1174,7 +1318,13 @@ mod platform_main_tests {
         mb.wake_with(Box::new(move || {
             let _ = wake_tx.send(());
         }));
-        let mut app_code = AppCode::open_linked(app, &plan, false).unwrap();
+        let mut app_code = AppCode::open_linked(
+            app,
+            &plan,
+            false,
+            AppIdentity::new("test.desktop.streams", false),
+        )
+        .unwrap();
         let ans = Answer::to(1, mb.clone());
         assert!(app_code
             .dispatch_bytes("prices", &Value::list(vec![]).to_bytes(), ans)

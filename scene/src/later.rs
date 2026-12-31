@@ -20,7 +20,7 @@ const PLAIN: &str =
     TextStyle ImageSource ImageStyle Effect Href BoxShadow BorderPattern LinearGradient \
     GlyphLines PressFeedback PressCue ColourRoles ButtonFace ParagraphLinks ScrollExtent \
     ScrollEdge ScrollPolicy Refresh TextLanguage ScrollClip HoverFeedback FocusFeedback ScrollZoom TextSizeLimit \
-    TextLineInk ImageStandIn InsetClip";
+    TextLineInk TextStroke ImageStandIn InsetClip";
 
 /// The nodes that the consumer does not have yet. Every revision leaves them out until one of
 /// [`Producer::later`] brings them. A node changes its place only among its siblings, so none

@@ -2,9 +2,11 @@
 //!
 //! Spawns no thread until the first timer is set. Uses native kernel timers without rounding or
 //! a shared slow tick:
-//! - Apple (`macos` / `ios`): `kqueue` with `EVFILT_TIMER`, `NOTE_NSECONDS | NOTE_CRITICAL`, and
-//!   `EVFILT_USER` wake.
+//! - Apple (`macos` / `ios` / `watchos`): `kqueue` with `EVFILT_TIMER`,
+//!   `NOTE_NSECONDS | NOTE_CRITICAL`, and `EVFILT_USER` wake.
 //! - Linux / Android: `timerfd_create(CLOCK_MONOTONIC)` + `eventfd` + `poll`.
+//! - Windows: `CreateWaitableTimerExW(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)` + `CreateEventW`
+//!   + `WaitForMultipleObjects`.
 //! - Other platforms: `Condvar::wait_timeout` over a nanosecond `BTreeSet`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -140,6 +142,27 @@ impl OsTimerScheduler {
         }
         if !to_remove.is_empty() && state.next_due() != first_before {
             self.backend.sync_deadline(state.next_due());
+        }
+    }
+
+    /// Whether the active OS backend uses kernel high-resolution timers rather than coarse fallback.
+    pub fn is_high_resolution(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.backend.is_high_resolution()
+        }
+        #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+        {
+            true
+        }
+        #[cfg(not(any(
+            target_vendor = "apple",
+            target_os = "linux",
+            target_os = "android",
+            windows
+        )))]
+        {
+            false
         }
     }
 
@@ -376,6 +399,9 @@ mod platform {
             state: Arc<Mutex<State>>,
             on_fire: Arc<dyn Fn(u64) + Send + Sync>,
         ) {
+            // Request minimal hrtimer slack on the dedicated timerfd thread so kernel coalescing
+            // does not add the default 50 us slack on top of the requested deadline.
+            unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, 1, 0, 0, 0) };
             let mut fds = [
                 libc::pollfd {
                     fd: self.tfd,
@@ -442,9 +468,169 @@ mod platform {
 }
 
 // ---------------------------------------------------------------------------
-// Fallback (Windows / other): Condvar wait_timeout over BTreeSet
+// Windows backend: high-resolution waitable timer + wake event
 // ---------------------------------------------------------------------------
-#[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
+#[cfg(windows)]
+mod platform {
+    use super::*;
+    use std::ffi::c_void;
+    use std::ptr;
+
+    type Handle = *mut c_void;
+
+    const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: u32 = 0x0000_0002;
+    const TIMER_ALL_ACCESS: u32 = 0x001F_0003;
+    const INFINITE: u32 = 0xFFFF_FFFF;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateWaitableTimerExW(
+            attrs: *const c_void,
+            name: *const u16,
+            flags: u32,
+            desired_access: u32,
+        ) -> Handle;
+        fn SetWaitableTimer(
+            timer: Handle,
+            due_time: *const i64,
+            period: i32,
+            completion: *const c_void,
+            arg: *const c_void,
+            resume: i32,
+        ) -> i32;
+        fn CancelWaitableTimer(timer: Handle) -> i32;
+        fn CreateEventW(
+            attrs: *const c_void,
+            manual_reset: i32,
+            initial_state: i32,
+            name: *const u16,
+        ) -> Handle;
+        fn SetEvent(event: Handle) -> i32;
+        fn WaitForMultipleObjects(
+            count: u32,
+            handles: *const Handle,
+            wait_all: i32,
+            timeout_ms: u32,
+        ) -> u32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+
+    pub(super) struct WakeBackend {
+        timer: Handle,
+        wake_event: Handle,
+        high_resolution: bool,
+    }
+
+    // SAFETY: Win32 timer and event handles are kernel objects safe to signal/wait across threads.
+    unsafe impl Send for WakeBackend {}
+    unsafe impl Sync for WakeBackend {}
+
+    impl WakeBackend {
+        pub(super) fn new() -> Self {
+            // SAFETY: Standard Win32 synchronization object creation with null name/security.
+            let (timer, high_resolution) = unsafe {
+                let hi = CreateWaitableTimerExW(
+                    ptr::null(),
+                    ptr::null(),
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    TIMER_ALL_ACCESS,
+                );
+                if !hi.is_null() {
+                    (hi, true)
+                } else {
+                    (
+                        CreateWaitableTimerExW(ptr::null(), ptr::null(), 0, TIMER_ALL_ACCESS),
+                        false,
+                    )
+                }
+            };
+            assert!(!timer.is_null(), "CreateWaitableTimerExW failed");
+            let wake_event = unsafe { CreateEventW(ptr::null(), 0, 0, ptr::null()) };
+            assert!(!wake_event.is_null(), "CreateEventW failed");
+            Self {
+                timer,
+                wake_event,
+                high_resolution,
+            }
+        }
+
+        pub(super) fn is_high_resolution(&self) -> bool {
+            self.high_resolution
+        }
+
+        pub(super) fn sync_deadline(&self, next_due: Option<Instant>) {
+            match next_due {
+                Some(due) => {
+                    let rem = due.saturating_duration_since(Instant::now());
+                    // Negative 100 ns intervals specify a relative waitable timer deadline.
+                    let ticks_100ns = (rem.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64;
+                    let due_time = -ticks_100ns;
+                    unsafe {
+                        SetWaitableTimer(self.timer, &due_time, 0, ptr::null(), ptr::null(), 0);
+                    }
+                }
+                None => {
+                    unsafe { CancelWaitableTimer(self.timer) };
+                }
+            }
+        }
+
+        pub(super) fn wake(&self) {
+            unsafe { SetEvent(self.wake_event) };
+        }
+
+        pub(super) fn run(
+            &self,
+            state: Arc<Mutex<State>>,
+            on_fire: Arc<dyn Fn(u64) + Send + Sync>,
+        ) {
+            let handles = [self.timer, self.wake_event];
+            loop {
+                let (fired, closed) = {
+                    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if s.closed {
+                        (Vec::new(), true)
+                    } else {
+                        let fired = s.drain_due(Instant::now());
+                        if let Some(next) = s.next_due() {
+                            self.sync_deadline(Some(next));
+                        }
+                        (fired, false)
+                    }
+                };
+                for id in fired {
+                    on_fire(id);
+                }
+                if closed {
+                    break;
+                }
+                // SAFETY: `handles` remain open until `Drop` after this thread joins.
+                unsafe {
+                    WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, INFINITE);
+                }
+            }
+        }
+    }
+
+    impl Drop for WakeBackend {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.timer);
+                CloseHandle(self.wake_event);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fallback (other platforms): Condvar wait_timeout over BTreeSet
+// ---------------------------------------------------------------------------
+#[cfg(not(any(
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "android",
+    windows
+)))]
 mod platform {
     use super::*;
     use std::sync::Condvar;

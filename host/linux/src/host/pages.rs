@@ -143,18 +143,20 @@ impl<
         nodes.into_iter().map(|node| (node, page(node))).collect()
     }
 
-    /// Whether the source is a web page and whether the app hears every navigation.
-    /// Both depend only on the declaration, so the window asks once when it opens the page.
-    pub fn page_policy(&self, page: &Page) -> (bool, bool) {
+    /// Whether the source is a web page, whether the app hears every navigation, and whether a step
+    /// of a web page waits for the action. The declaration alone decides these, so the window asks
+    /// once when it opens the page.
+    pub fn page_policy(&self, page: &Page) -> (bool, bool, bool) {
         let plan = self.engine.plan();
         let node = plan.node(NodesId(page.declaration - 1));
         let web = exact_core_link::reader::web_page(plan, &node);
-        let asks = if web {
-            frame_veto(plan, node) == Some(true)
+        if web {
+            let veto = frame_veto(plan, node);
+            (web, veto != Some(false), veto.is_none())
         } else {
-            exact_core_link::reader::reports_all(plan, &node)
-        };
-        (web, asks)
+            let all = exact_core_link::reader::reports_all(plan, &node);
+            (web, all, false)
+        }
     }
 
     /// Add each `iframe` shown to the stops of the page.
@@ -246,11 +248,13 @@ impl<
         self.settle()
     }
 
-    /// A web page did something that the app can listen to.
-    pub fn page_told(&mut self, page: &Page, told: &Told) -> Result<(), String> {
+    /// A web page did something that the app can listen to. Returns whether a step that waits for the
+    /// action may go on.
+    pub fn page_told(&mut self, page: &Page, told: &Told) -> Result<bool, String> {
         let from = (page.session, page.target, page.declaration, &*page.source);
-        told.report(&mut self.engine, from)?;
-        self.settle_from(told.pressed())
+        let goes = told.report(&mut self.engine, from)?;
+        self.settle_from(told.pressed())?;
+        Ok(goes)
     }
 
     /// A shown document sent the app a text, or none when it has ended its messages.

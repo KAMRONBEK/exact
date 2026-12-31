@@ -134,6 +134,7 @@ pub(crate) fn has_colour(field: F) -> bool {
         | F::Tint
         | F::AccentColor
         | F::CaretColor
+        | F::TextStrokeColor
         | F::GlassTint
         | F::PressBackgroundColor
         | F::SymbolPalette
@@ -161,6 +162,7 @@ pub(crate) fn has_colour(field: F) -> bool {
         | F::TransformOrigin
         | F::ColorScheme
         | F::FontSmoothing
+        | F::TextStrokeWidth
         | F::ScrollEdgeEffect
         | F::ScrollEdgeHidden
         | F::PressOpacity

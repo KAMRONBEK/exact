@@ -178,6 +178,7 @@ pub mod var_tokens;
 pub mod warning_rank;
 pub use shorthands::style_values;
 mod visible_keys;
+mod visit_status;
 pub mod vocab;
 mod warnings;
 pub use class::rows as style_class_rows;

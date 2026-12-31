@@ -104,6 +104,8 @@ impl<
     /// Tell the app whether its window has the keyboard and can be seen.
     #[cfg(feature = "place")]
     pub fn follow_window(&mut self, focused: bool, hidden: bool) -> Result<(), String> {
+        #[cfg(feature = "app-code-life")]
+        self.calls.window_active(focused && !hidden);
         let changed = self.engine.set_window_visibility(focused, hidden);
         self.follow_page(changed)
     }
@@ -111,6 +113,8 @@ impl<
     /// As [`Self::follow_window`], for a window that the app keeps while it is hidden.
     #[cfg(feature = "kept-window")]
     pub fn follow_kept(&mut self, focused: bool, kept: bool, restores: u16) -> Result<(), String> {
+        #[cfg(feature = "app-code-life")]
+        self.calls.window_active(focused && !kept);
         let changed = self.engine.keep_window(focused, false, kept, restores);
         self.follow_page(changed)
     }

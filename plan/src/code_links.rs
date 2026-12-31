@@ -134,6 +134,8 @@ pub struct Archive {
     pub dials: bool,
     /// List the visits that are not on screen.
     pub visit_visible: bool,
+    /// List the visits whose request is pending, failed or current.
+    pub visit_status: bool,
     /// Inset the content between the swipe buttons of a list row.
     pub swipe_groups: bool,
     /// Whether a routed editor can defer a user move.
@@ -147,7 +149,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 31] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 32] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -175,6 +177,7 @@ impl Archive {
             (&mut self.dials, "+dials"),
             (&mut self.confirm_leave, "+confirm-leave"),
             (&mut self.visit_visible, "+visit-visible"),
+            (&mut self.visit_status, "+visit-status"),
             (&mut self.swipe_groups, "+swipe-groups"),
             (&mut self.action_calls, "+action-calls"),
             (&mut self.bottom_bar, "+bottom-bar"),
@@ -219,6 +222,7 @@ impl Archive {
             THEME_MODES => self.theme_modes || self.dials,
             CONFIRM_LEAVE => self.confirm_leave,
             VISIT_VISIBLE => self.visit_visible,
+            VISIT_STATUS => self.visit_status,
             SWIPE_GROUPS => self.swipe_groups,
             DIALS => self.dials,
             ACTION_CALLS => self.action_calls,
@@ -387,6 +391,9 @@ pub const CONFIRM_LEAVE: &str = "// confirm leave\n";
 
 /// Only an app that calls `visitVisible()` lists the visits that are not on screen.
 pub const VISIT_VISIBLE: &str = "// visible visits\n";
+
+/// Only an app whose screens read the status of their own request lists the visits by status.
+pub const VISIT_STATUS: &str = "// visit status\n";
 
 /// Fixed products only compute colours when the design has a dial that changes while the app
 /// runs. Its links have [`THEME_MODES`] too, whose code holds and applies those colours.

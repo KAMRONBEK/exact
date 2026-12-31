@@ -22,3 +22,9 @@ fn linux_session_runs_step5c_app_rs_and_app_c() {
 fn linux_app_rs_combines_with_rust_queries() {
     suite::run_queries_combine(exact_library_build::Host::Linux, "linux");
 }
+
+#[cfg(feature = "app-code-services")]
+#[test]
+fn linux_app_ts_and_package_compose_with_services() {
+    step5c::run_app_ts_and_package_with_services(exact_library_build::Host::Linux, "linux");
+}

@@ -1,0 +1,47 @@
+(import exact_app)
+(import exact_pv)
+
+(def exact-sources () -> str "fileOp")
+
+(def- meta-bool-true? ((v PvVal)) -> bool
+  (match v
+    ((PvBool b) b)
+    (_ nil)))
+
+(def- join-pv-strs ((xs (list PvVal)) (first bool) (sb strbuf)) -> str
+  (if (null xs)
+    (strbuf-to-str sb)
+    (let* ((sb1 (if first sb (strbuf-push-byte! sb 44)))
+           (txt (match (car xs) ((PvText s) s) (_ ""))))
+      (join-pv-strs (cdr xs) nil (strbuf-push-str! sb1 txt)))))
+
+(def- meta-join-list ((v PvVal)) -> str
+  (match v
+    ((PvList items) (join-pv-strs items t (strbuf-new 32)))
+    (_ "")))
+
+(def file-op ((op str)) -> Task
+  (cond
+    ((equal op "write")
+     (task-do
+       (r <- (file-private-write "notes/hello.txt" "from-files"))
+       (if (SvcReply-ok r) (task-ok "wrote") (task-fail (SvcReply-code r) (SvcReply-message r)))))
+    ((equal op "read")
+     (task-do
+       (r <- (file-private-read "notes/hello.txt"))
+       (if (not (SvcReply-ok r))
+         (task-fail (SvcReply-code r) (SvcReply-message r))
+         (if (and (meta-bool-true? (SvcReply-meta r)) (SvcReply-has-data r))
+           (task-ok (SvcReply-data r))
+           (task-ok "missing")))))
+    ((equal op "list")
+     (task-do
+       (r <- (file-private-list "notes"))
+       (if (SvcReply-ok r)
+         (task-ok (meta-join-list (SvcReply-meta r)))
+         (task-fail (SvcReply-code r) (SvcReply-message r)))))
+    ((equal op "remove")
+     (task-do
+       (r <- (file-private-remove "notes/hello.txt"))
+       (if (SvcReply-ok r) (task-ok "removed") (task-fail (SvcReply-code r) (SvcReply-message r)))))
+    (t (task-fail "E_BAD_OP" op))))

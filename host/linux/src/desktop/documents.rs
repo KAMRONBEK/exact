@@ -91,11 +91,17 @@ pub fn run_app_code<const MOTION: bool, const HTTP: bool>() -> Result<(), String
         };
         path
     };
+    let identity = crate::app_code::AppIdentity::new(&app.id, app.dev);
     windows::run::<MOTION, _>(app, plan, entry, dev, move |plan| {
         let store = open_store(library.clone(), plan, (*binding).clone(), LIBRARIES)?;
-        let app_code =
-            crate::app_code::AppCode::open_file(&lib_path, Some(digest), plan, code_http)?
-                .with_dev_nav(dev_nav.clone());
+        let app_code = crate::app_code::AppCode::open_file(
+            &lib_path,
+            Some(digest),
+            plan,
+            code_http,
+            identity.clone(),
+        )?
+        .with_dev_nav(dev_nav.clone());
         #[cfg(feature = "app-code-direct")]
         let script = if !module.is_empty() {
             let libs = app_code.libraries();
@@ -331,5 +337,14 @@ impl crate::Calls for StoreWithAppCode {
 
     fn dev_nav_dir(&self) -> Option<&std::path::Path> {
         self.app_code.dev_nav_dir()
+    }
+
+    #[cfg(feature = "app-code-life")]
+    fn window_active(&mut self, active: bool) {
+        self.app_code.window_active(active);
+    }
+
+    fn attach_platform_main(&self, hook: crate::app_code::DesktopPlatformMainHook) {
+        self.app_code.attach_platform_main(hook);
     }
 }

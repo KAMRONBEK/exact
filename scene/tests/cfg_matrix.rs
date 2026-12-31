@@ -362,6 +362,8 @@ fn fixed_products_refuse_unlinked_readers() {
         ".with_page()",
         "lower: exact_core_eval::lower",
         RESTORATION_STATE,
+        SKIPPED_LISTS,
+        KEPT_MUTATIONS,
     ] {
         selection.push_str(marker);
     }

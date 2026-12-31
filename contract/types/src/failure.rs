@@ -100,6 +100,13 @@ pub(super) fn check(
             });
         }
     }
+    // A route's screen reads the request of its own visit.
+    let args = match args {
+        [target @ Expr::Ident(..), visit] if contract_syntax::ast::visit_id(visit).is_some() => {
+            std::slice::from_ref(target)
+        }
+        args => args,
+    };
     let [Expr::Ident(target, tspan)] = args else {
         return Some(err(id, format!("`{name}(x)` names one {what}"), span));
     };

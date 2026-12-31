@@ -142,7 +142,9 @@ impl MountedIds {
     // A shared declaration can print once per call. Generated alert IDs
     // have no declaration in the plan, even on a page without shared calls.
     pub(super) fn declare(&mut self, plan: &Plan, name: String, site: NodesId, id: PropId) {
-        if !plan.facts.mounted_refs
+        // An empty id names no target, even when many calls use the same default.
+        if !name.is_empty()
+            && !plan.facts.mounted_refs
             && (!plan.component_defs.is_empty() || name.starts_with(ALERT_PREFIX))
         {
             self.names.entry(name).or_insert((0, site, id)).0 += 1;

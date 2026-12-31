@@ -251,7 +251,7 @@ fn unshelved_generated_rows_replay_before_the_web_draw_hook() {
                         borrowed += usize::from(bytes == b"rgba");
                     } else {
                         assert_eq!(r.y, y);
-                        for row in bytes.chunks_exact(4096) {
+                        for row in bytes.as_chunks::<4096>().0 {
                             assert!(row.iter().all(|&v| v == (y / 3) as u8));
                             y += 1;
                         }

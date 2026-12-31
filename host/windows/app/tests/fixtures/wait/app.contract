@@ -1,0 +1,30 @@
+component App
+  state asked = 0
+  state last = "none"
+  state arrivals = 0
+  state allows = false
+  action decide(e: FrameNavigation)
+    asked = asked + 1
+    last = `${e.navigationType} ${e.destination}`
+    if !allows
+      preventDefault()
+    if e.destination == "https://pages.test/two?again"
+      reload("page")
+  action arrived(e: FrameNavigation)
+    arrivals = arrivals + 1
+  action start
+    navigate("page", "https://pages.test/forms")
+  action allow
+    allows = true
+  action refuse
+    allows = false
+  view
+    column gap=8
+      text `Asked ${asked} ${last}`
+      text `${arrivals} arrived`
+      text (allows ? "Allowed" : "Refused")
+      row gap=8
+        button "Start" press=start testId="start"
+        button "Allow" press=allow testId="allow"
+        button "Refuse all" press=refuse testId="refuse"
+      iframe "https://pages.test/forms" id="page" sandbox="allow-scripts" navigate=decide navigatesuccess=arrived width=300 height=200 aria-label="Page" testId="page"

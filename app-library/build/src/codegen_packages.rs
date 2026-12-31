@@ -5,8 +5,8 @@
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
 use crate::services::{
-    collect_c_sources, collect_manifest_extra_sources, collect_rust_sources,
-    collect_sibling_sources, strip_comments_and_strings_for,
+    collect_alien_sources, collect_c_sources, collect_manifest_extra_sources, collect_rust_sources,
+    collect_sibling_sources, strip_alien_comments_and_strings, strip_comments_and_strings_for,
 };
 use crate::{detect_all, Language};
 use serde_json::Value as Json;
@@ -169,36 +169,41 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     };
     let mut rust_code = String::new();
     let mut c_code = String::new();
+    let mut alien_code = String::new();
     let mut swift_code = String::new();
     let mut kotlin_code = String::new();
     let mut has_rust = false;
     let mut has_c = false;
+    let mut has_alien = false;
     let mut has_swift = false;
     let mut has_kotlin = false;
     for (lang, path) in entries {
         if let Ok(raw) = fs::read_to_string(&path) {
-            let nested_block = !matches!(lang, Language::C | Language::Cpp);
-            let stripped = strip_comments_and_strings_for(&raw, nested_block);
             match lang {
                 Language::Rust => {
                     has_rust = true;
                     rust_code.push('\n');
-                    rust_code.push_str(&stripped);
+                    rust_code.push_str(&strip_comments_and_strings_for(&raw, true));
                 }
                 Language::C | Language::Cpp => {
                     has_c = true;
                     c_code.push('\n');
-                    c_code.push_str(&stripped);
+                    c_code.push_str(&strip_comments_and_strings_for(&raw, false));
+                }
+                Language::Alien => {
+                    has_alien = true;
+                    alien_code.push('\n');
+                    alien_code.push_str(&strip_alien_comments_and_strings(&raw));
                 }
                 Language::Swift => {
                     has_swift = true;
                     swift_code.push('\n');
-                    swift_code.push_str(&stripped);
+                    swift_code.push_str(&strip_comments_and_strings_for(&raw, true));
                 }
                 Language::Kotlin => {
                     has_kotlin = true;
                     kotlin_code.push('\n');
-                    kotlin_code.push_str(&stripped);
+                    kotlin_code.push_str(&strip_comments_and_strings_for(&raw, true));
                 }
                 _ => {}
             }
@@ -209,6 +214,9 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     }
     if has_c {
         collect_c_sources(app, app, &mut c_code);
+    }
+    if has_alien {
+        collect_alien_sources(app, &mut alien_code);
     }
     if has_swift {
         collect_sibling_sources(app, "swift", "app.swift", &mut swift_code);
@@ -223,6 +231,9 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     }
     if !c_code.is_empty() {
         scan_c_exact_packages(&c_code, &mut out);
+    }
+    if !alien_code.is_empty() {
+        crate::codegen_alien_packages::scan_alien_exact_packages(&alien_code, &mut out);
     }
     if !swift_code.is_empty() {
         scan_swift_exact_packages(&swift_code, &mut out);
@@ -372,7 +383,7 @@ fn read_ident(s: &str, start: usize) -> Option<(&str, usize)> {
     (i > id_start).then_some((&s[id_start..i], i))
 }
 
-fn map_snake_member_to_declared(pkg: &str, snake: &str) -> Option<String> {
+pub(crate) fn map_snake_member_to_declared(pkg: &str, snake: &str) -> Option<String> {
     if pkg == "@exact/location" && snake == "current" {
         return Some("getCurrentPosition".to_owned());
     }

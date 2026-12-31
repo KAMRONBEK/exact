@@ -17,7 +17,7 @@ pub(super) use crate::host::motion_ends::Ended;
 #[cfg(feature = "app-code")]
 pub(super) use frame::schedule_stream_frame;
 pub(super) use frame::Frame;
-pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
+pub(super) use input::{watch_parent, Action, Around, Interactions, Jump, Port, Receipt, Target};
 use input::{End, Visits};
 #[cfg(test)]
 use project::reserve_list;
@@ -40,31 +40,6 @@ impl Control {
             Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
             _ => left,
         }
-    }
-}
-
-/// The elements that a fixed box is written in and that hear of the pointer over it. GTK tells only
-/// those whose widgets hold the box.
-pub(super) struct Around {
-    #[cfg(feature = "commands")]
-    pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
-    #[cfg(feature = "context-menus")]
-    pub context: Option<Target>,
-    /// From the innermost outward, each with whether its `hover` action takes a `PointerEvent`.
-    pub hovers: Vec<(Target, bool)>,
-}
-
-impl Around {
-    fn hears(&self) -> bool {
-        #[cfg(feature = "commands")]
-        if self.pointer.is_some() {
-            return true;
-        }
-        #[cfg(feature = "context-menus")]
-        if self.context.is_some() {
-            return true;
-        }
-        !self.hovers.is_empty()
     }
 }
 
@@ -1059,8 +1034,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "commands")]
                 Action::Open(issuing, _) if issuing != epoch => continue,
+                #[cfg(any(feature = "commands", feature = "app-code-life"))]
+                Action::Active(_) => {
+                    host.input(action)?;
+                    continue;
+                }
                 #[cfg(feature = "commands")]
-                Action::Active(_) | Action::Open(..) => {
+                Action::Open(..) => {
                     host.input(action)?;
                     continue;
                 }

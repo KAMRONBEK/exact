@@ -41,11 +41,34 @@ pub struct DesktopAppCode {
     pub sends_http: bool,
     /// Whether `app.json` grants plain `http://` `net.fetch`.
     pub sends_plain_http: bool,
+    /// Step 5 host services used by compiled app code (P9: pay for what you use).
+    pub services: crate::ServicesNeed,
 }
 
 impl DesktopAppCode {
     pub fn file_name(&self) -> &'static str {
         self.language.file_name()
+    }
+
+    /// Canonical Step 5d service names needed by this desktop app (empty when unused).
+    pub fn service_names(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.services.timers {
+            out.push("timers".to_owned());
+        }
+        if self.services.life {
+            out.push("life".to_owned());
+        }
+        if self.services.secrets {
+            out.push("secrets".to_owned());
+        }
+        if self.services.files {
+            out.push("files".to_owned());
+        }
+        if self.services.background {
+            out.push("background".to_owned());
+        }
+        out
     }
 }
 
@@ -137,6 +160,7 @@ pub fn check_desktop(
     let used = !owned.is_empty() || (!app_plan_sources.is_empty() && direct);
     let sends_http = sends(manifest) || crate::opens_sockets(manifest);
     let sends_plain_http = plain_http(manifest)? != exact_grants::PlainHttp::NONE;
+    let services = crate::services_need(app, manifest);
     Ok(Some(DesktopAppCode {
         language,
         exported,
@@ -146,6 +170,7 @@ pub fn check_desktop(
         used,
         sends_http,
         sends_plain_http,
+        services,
     }))
 }
 

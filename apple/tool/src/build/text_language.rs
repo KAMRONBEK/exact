@@ -1,6 +1,9 @@
 //! The functions through which the Swift code of both hosts reads the language and line colours of a text.
 
 pub const LINE_INK: &str = "\
+typedef struct { uint32_t node; float width; uint32_t light, dark; } ExactTextStroke;
+const ExactTextStroke *exact_revision_text_strokes(const void *, size_t *);
+const ExactTextStroke *exact_snapshot_text_stroke(const void *, uint32_t);
 typedef struct { uint32_t node, lines, underline_light, underline_dark, through_light, through_dark; float underline_offset; } ExactTextLineInk;
 const ExactTextLineInk *exact_revision_text_line_inks(const void *, size_t *);
 const ExactTextLineInk *exact_snapshot_text_line_ink(const void *, uint32_t);
@@ -28,10 +31,15 @@ let exact_snapshot_text_language = exact_images_snapshot_text_language
 #[cfg(test)]
 mod tests {
     #[test]
-    fn only_a_coloured_decoration_links_the_line_reader() {
-        for (line, linked) in [("underline", false), ("underline #245c46", true)] {
+    fn only_an_outline_or_coloured_decoration_links_the_line_reader() {
+        for (ink, linked) in [
+            ("", false),
+            (r#"text-decoration="underline""#, false),
+            (r#"text-decoration="underline #245c46""#, true),
+            (r#"-webkit-text-stroke="2px black""#, true),
+        ] {
             let page = contract::compile(&format!(
-                "component App:\n  view:\n    text \"Sale\" text-decoration=\"{line}\"\n"
+                "component App:\n  view:\n    text \"Sale\" {ink}\n"
             ))
             .unwrap();
             let host = crate::build::native_session::Host::default()
@@ -41,6 +49,7 @@ mod tests {
                 .emit(&page)
                 .unwrap();
             assert_eq!(host.header.contains("exact_snapshot_text_line_ink"), linked);
+            assert_eq!(host.header.contains("exact_snapshot_text_stroke"), linked);
             assert_eq!(host.required_cfgs.contains(&"exact_text_line_ink"), linked);
             assert_eq!(
                 host.required_sources

@@ -391,6 +391,7 @@ impl App {
     //    on native hosts, while web refuses its native-only secrets/background grants.
     //    Run against a temporary copy so the checkout's app-library/phone-check never gains `.exact/`.
     let phone_check_src = repo_root().join("app-library/phone-check");
+    let ran_here = phone_check_src.join(".exact").exists();
     let phone_check_copy = tempfile::tempdir().unwrap();
     copy_dir_without_exact(&phone_check_src, phone_check_copy.path());
     for args in [
@@ -413,8 +414,9 @@ impl App {
     }
     let web_phone_check = exact(&["check", "web"], phone_check_copy.path());
     assert_ne!(web_phone_check.exit_code, 0);
-    assert!(
-        !phone_check_src.join(".exact").exists(),
+    assert_eq!(
+        phone_check_src.join(".exact").exists(),
+        ran_here,
         "checking phone-check must not leave .exact/ inside the checkout"
     );
 }

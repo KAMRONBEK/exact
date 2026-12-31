@@ -1,0 +1,29 @@
+(import exact_app)
+
+(def exact-sources () -> str "readCounter, bumpOne, bumpAll")
+
+(def app-init () -> i64 1)
+
+(def read-counter () -> Task
+  (task-do
+    (n <- (state-get))
+    (task-ok (cat "count:" (number-to-string n)))))
+
+(def bump-one () -> Task
+  (task-do
+    (n <- (state-get))
+    (let next (+ n 1))
+    (state-set next)
+    (refresh "readCounter")
+    (task-ok (cat "bumped:" (number-to-string next)))))
+
+(def bump-all () -> Task
+  (task-do
+    (n <- (state-get))
+    (let next (+ n 1))
+    (state-set next)
+    (task-spawn
+      (task-do
+        (sleep 5)
+        (refresh-all)))
+    (task-ok (cat "bumped-all:" (number-to-string next)))))

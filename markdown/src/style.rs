@@ -297,7 +297,7 @@ pub(crate) fn analyze_selection(source: &str, sel: &B) -> Analysis {
         source,
         sel,
         None,
-        &Atoms::default(),
+        Atoms::empty(),
         block::scan_with_selection(source, Some(sel)),
         true,
         true,
@@ -587,7 +587,7 @@ fn analyze(
 /// touching a paragraph reveals all its markers, as [`MARKER`](crate::MARKER) spans. `None`
 /// is reading: every marker hidden.
 pub fn style(source: &str, reveal: Option<Range>) -> Styled {
-    style_with(source, reveal, &Atoms::default())
+    style_with(source, reveal, Atoms::empty())
 }
 
 /// [`style`] for an editor that draws nothing in place of a block's marker:
@@ -601,11 +601,11 @@ pub fn style_with_block_markers(source: &str, reveal: Option<Range>) -> Styled {
             *kind = MarkerKind::Ordered;
         }
     }
-    let atoms = Atoms::default();
+    let atoms = Atoms::empty();
     let reveal = reveal.map(|r| offsets.range8(r));
     let scope = 0..source.len();
-    let analysis = analyze(source, &scope, reveal, &atoms, blocks, true, true);
-    styled(source, &offsets, analysis, &atoms)
+    let analysis = analyze(source, &scope, reveal, atoms, blocks, true, true);
+    styled(source, &offsets, analysis, atoms)
 }
 
 // Disjoint atoms end in source order. Only the first to reach r.end can contain r.
@@ -635,17 +635,17 @@ pub fn style_table_row(source: &str) -> Styled {
     let range = 0..source.len();
     let mut row = Block::new(BlockKind::Table, range.clone());
     row.content.push(range.clone());
-    let atoms = Atoms::default();
+    let atoms = Atoms::empty();
     let analysis = analyze(
         source,
         &range,
         Some(range.clone()),
-        &atoms,
+        atoms,
         vec![row],
         true,
         false,
     );
-    styled(source, &Offsets::new(source), analysis, &atoms)
+    styled(source, &Offsets::new(source), analysis, atoms)
 }
 
 fn styled(source: &str, offsets: &Offsets, analysis: Analysis, atoms: &Atoms) -> Styled {

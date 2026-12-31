@@ -120,6 +120,13 @@ impl PartialEq for Target {
 }
 
 impl Canvases {
+    #[cfg(feature = "authored-tests")]
+    pub(crate) fn composing(&self) -> bool {
+        self.live
+            .iter()
+            .any(|l| l.text.as_ref().is_some_and(|t| t.drafting))
+    }
+
     pub(crate) fn target(&mut self) -> Option<Target> {
         let text = self
             .live

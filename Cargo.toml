@@ -38,6 +38,7 @@ members = [
     "apps/caltrain/harness",
     "apps/caltrain/logic",
     "apps/caltrain/schedule",
+    "apps/markdown-reader/reader",
     "apps/reversi/engine",
     "apps/forma-workload",
     "apps/harness",

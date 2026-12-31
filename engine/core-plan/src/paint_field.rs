@@ -65,6 +65,8 @@ paint_fields! {
     "symbol_palette" => SymbolPalette(closed),
     "tint_color" => Tint(open),
     "box_shadow" | "text_shadow" => Shadows(open),
+    "text_stroke_width" => TextStrokeWidth(closed),
+    "text_stroke_color" => TextStrokeColor(closed),
     "background_image" => Gradient(closed),
     "z_index" => ZIndex(open),
     "opacity" => Opacity(open),

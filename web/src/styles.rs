@@ -833,7 +833,7 @@ pub(crate) fn own_declaration(
         return Ok(format!("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:{text};"));
     }
     let mut css = format!("{}:{text};", css_name(id));
-    crate::motion::drags::declare(&plan.facts.motion.drags, style, id, &mut css);
+    crate::motion::drags::declare(plan, style, id, &mut css);
     if id == StyleId::PositionArea && crate::css_sheet::named_positions(plan) {
         css.push_str(&format!("--exact-area:{text};"));
     }
@@ -980,7 +980,7 @@ pub(crate) fn value(
             }
             v.css()
         }
-        (Printer::Text, RowValue::Animations(v)) => v.css(),
+        (Printer::Text, RowValue::Animations(v)) => crate::keyframes::shorthand(plan, v),
         (Printer::Text, RowValue::Transitions(v)) => crate::height_drag::transition_css(v, plan)?,
         (Printer::Text, RowValue::BackgroundImage(image) | RowValue::MaskImage(image)) => {
             image.css()

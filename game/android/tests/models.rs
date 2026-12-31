@@ -1,6 +1,6 @@
 //! Load and clear a place through the Android world constructor (LLP 1183.007 L6).
 use exact_game_android::Registered;
-use exact_game_host::{Format, Frame, FrameClock, HostTime, Made, Refusal, ViewFacts, WallTime};
+use exact_game_host::{Format, Frame, FrameClock, HostTime, Made, ViewFacts, WallTime};
 use exact_game_hosted::{DeviceEvent, Models};
 use exact_game_model_preview::{hosted_world, hosted_world_with_assets, places};
 use exact_gpu_device::NoticeWake;
@@ -189,5 +189,7 @@ fn a_bad_reservation_stops_world_construction() {
         Ok(())
     });
     let made = make("{}", None, WallTime(0));
-    assert!(matches!(made, Err(Refusal(why)) if why.contains("no preview places")));
+    assert!(
+        matches!(made, Err(exact_game_host::Refusal(why)) if why.contains("no preview places"))
+    );
 }

@@ -463,6 +463,15 @@ fn table_source_with_shaders(
     Ok(out)
 }
 
+// The session and game must use the same toolchain even when the app is outside the checkout.
+fn world_cargo(root: &Path, target: &str) -> Command {
+    let mut cargo = Command::new("cargo");
+    if target == "aarch64-apple-tvos-sim" {
+        cargo.current_dir(root);
+    }
+    cargo
+}
+
 /// Phase 1 (LLP 1225.002 D1/D2, LLP 1226.001 D3): bakes and verifies optional
 /// multi-family asset bundles (`assets = true`) and Metal shader bundles for
 /// every declared world whose policy is `WorldRendererPolicy::Baked`.
@@ -504,7 +513,7 @@ fn bake_and_verify_world_shaders(
             dir.join("Cargo.toml")
         };
         let bake_command = |mode: &str| {
-            let mut cmd = Command::new("cargo");
+            let mut cmd = world_cargo(root, target);
             cmd.args(["run", "--locked", "--manifest-path"])
                 .arg(&manifest_for_bake)
                 .args(["-p", package, "--example", "bake_shaders", "--", mode])
@@ -1064,7 +1073,7 @@ pub(super) fn build_archive_with_options(
     } else {
         "world-target"
     };
-    let output = Command::new("cargo")
+    let output = world_cargo(root, target)
         .args(&cargo_args)
         .env("CARGO_TARGET_DIR", out_dir.join(target_sub))
         .env("CARGO_ENCODED_RUSTFLAGS", &rustflags)

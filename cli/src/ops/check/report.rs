@@ -101,6 +101,17 @@ pub(super) fn check_report(
         let compiled = session.check_target(&path, request.host, &mut report.files);
         let mut account = false;
         let (plan, map, is_origin) = match compiled {
+            Ok(compiled) if host == "tvos" => {
+                use exact_apple_tool::build::tvos;
+                let admitted = match compiled {
+                    Ordinary(plan, map) => tvos::admit(map.compiled_app_root(), &plan),
+                    Collection(_) => Err(tvos::COLLECTION.into()),
+                };
+                if let Err(reason) = admitted {
+                    target_findings.push(Diagnostic::new(ids::CHECK_FINDING, reason.to_string()));
+                }
+                None
+            }
             Ok(Ordinary(mut plan, map)) if host == "ios" => {
                 match exact_apple_tool::build::admit_ordinary(&mut plan, &map) {
                     Ok(()) => Some((plan, map, false)),
@@ -1027,6 +1038,13 @@ pub(super) fn check_report(
             {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
             } else {
+                for warning in crate::ops::release::service_probes::app_machine_service_warnings(
+                    app_dir,
+                    &manifest_json,
+                    request.host.as_deref(),
+                ) {
+                    findings.push(Diagnostic::new(ids::CHECK_WARNING, warning));
+                }
                 // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
                 let release = request.flags.get("release") == Some(&true);
                 if let Err(message) = check_rust_app_code(app_dir, None, None, release) {

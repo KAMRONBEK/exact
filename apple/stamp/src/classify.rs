@@ -933,7 +933,14 @@ fn scan_dir(
             }
             if matches!(
                 s,
-                "app.rs" | "app.c" | "app.cpp" | "app.zig" | "app.lsr" | "app.blood" | "app.swift"
+                "app.rs"
+                    | "app.c"
+                    | "app.cpp"
+                    | "app.zig"
+                    | "app.lsr"
+                    | "app.blood"
+                    | "app.swift"
+                    | "app.aln"
             ) {
                 refuse(
                     "rust_app_code_unsupported",

@@ -71,6 +71,7 @@ pub(crate) fn desktop_media(plan: &Plan, n: &NodesRow, tables: &NativeTables) ->
                     Some(SemanticTag | Src | Paused | Id | TestId) => true,
                     Some(Volume | Muted) => tables.media_volume,
                     Some(PlaybackRate) => tables.media_rate,
+                    Some(VideoCuts) => tables.video_cuts && !is_audio(plan, n),
                     Some(
                         StartTime | EndTime | Loop | Autoplay | CurrentTime | Controls
                         | Playsinline | Poster | VideoStart,

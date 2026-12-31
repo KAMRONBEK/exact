@@ -908,7 +908,10 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       return clearDisplay()
     }
     if presentMacNumber(self, label) { return clearDisplay() }
-    paintBitmap(drawing, target: trimInk) { scale, space in
+    let pad = ceil(strokeRadius(label.lineInk))
+    let target = strokeTarget(self, macShadowInk(self) == nil ? pad : 0)
+    if target != nil { trimInk?.contents = nil }
+    paintBitmap(drawing, target: target ?? trimInk, pad: pad) { scale, space in
       if allowDefer, deferMacScrollText(self) { return nil }
       let ink =
         macSelectionColour(self, lightInk, darkInk)
@@ -920,6 +923,11 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         self, label, ink, scale, space, { self.drawText(label, ink, scale, space) },
         centered: boxPaint != nil)
     }
+  }
+
+  override func clearDisplay() {
+    _ = strokeTarget(self, 0)
+    super.clearDisplay()
   }
 
   func textLines(_ label: MacLabel, _ resolvedAttr: NSAttributedString) -> ([CTLine], [CGPoint]) {
@@ -1026,15 +1034,18 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     autoreleasepool {
       let rect = label.contentRect(bounds)
       guard !rect.isEmpty else { return nil }
+      let radius = strokeRadius(label.lineInk)
       func bitmap(_ right: CGFloat) -> CGContext? {
-        let ctx = textBitmap(paintsSelection ? bounds.width : right, scale, colorSpace)
+        let pad = ceil(radius)
+        let ctx = textBitmap(paintsSelection ? bounds.width : right, scale, colorSpace, pad)
+        if pad > 0 { ctx?.translateBy(x: pad, y: pad) }
         label.smoothing.apply(to: ctx)
         if label.insetSize != .zero {
           // Core Text gives us the entire unwrapped line. The bitmap counts up from the bottom.
           var clip = rect
           clip.origin.y = bounds.height - rect.maxY
           if trimInk != nil { clip.size.height += bitmapHeight - bounds.height }
-          ctx?.clip(to: clip)
+          ctx?.clip(to: clip.insetBy(dx: -pad, dy: -pad))
         }
         return ctx
       }
@@ -1049,10 +1060,11 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       if let (line, origin) = singleLine(label, ink, ascii: ascii) {
         let right = ascii && origin.x == 0 ? CTLineGetImageBounds(line, nil).maxX : bounds.width
         guard let ctx = bitmap(right) else { return nil }
-        (ctx.textMatrix, ctx.textPosition) = (
-          .identity, CGPoint(x: origin.x, y: bounds.height - origin.y)
-        )
+        let position = CGPoint(x: origin.x, y: bounds.height - origin.y)
+        ctx.textMatrix = .identity
         fillSelection(in: ctx)
+        if radius > 0 { strokeLine(label.lineInk, line, position, isDark, ctx) }
+        ctx.textPosition = position
         CTLineDraw(line, ctx)
         return ctx.makeImage()
       }
@@ -1077,6 +1089,12 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       }
       fillSelection(in: ctx)
       ctx.textMatrix = .identity
+      if radius > 0 {
+        for i in 0..<limit {
+          let origin = CGPoint(x: origins[i].x, y: bitmapHeight - origins[i].y)
+          strokeLine(label.lineInk, lines[i], origin, isDark, ctx)
+        }
+      }
       for i in 0..<limit {
         let (line, baseline) = (lines[i], bitmapHeight - origins[i].y)
         if i == limit - 1 && truncates {
@@ -1269,6 +1287,11 @@ class SceneDrawingView: SceneIdentifiedView {
   }
 }
 
+@inline(__always) private func strokeTarget<T>(_: T, _: CGFloat) -> CALayer? { nil }
+@inline(__always) private func strokeRadius<T>(_: T) -> CGFloat { 0 }
+@inline(__always) private func strokeLine<T>(
+  _: T, _: CTLine, _: CGPoint, _: Bool, _: CGContext
+) {}
 @inline(__always) private func macShadowInk<T>(_: T) -> CALayer? { nil }
 @inline(__always) func removeMacTextShadow<T>(_: T) {}
 @inline(__always) private func drawMacTextShadow<T>(_: T, _: CGImage?, _: CGFloat) {}
@@ -1308,9 +1331,11 @@ class SceneBitmapView: SceneDrawingView {
 
   func paintBitmap(
     _ appearance: NSAppearance, space: CGColorSpace? = nil, target: CALayer? = nil,
+    pad: CGFloat = 0,
     draw: (CGFloat, CGColorSpace) -> CGImage?
   ) {
-    guard let layer = macShadowInk(self) ?? target ?? layer, !isHiddenOrHasHiddenAncestor,
+    let shadow = macShadowInk(self)
+    guard let layer = shadow ?? target ?? layer, !isHiddenOrHasHiddenAncestor,
       bounds.width > 0.5, bounds.height > 0.5
     else { return clearDisplay() }
     let scale = backingScale
@@ -1322,15 +1347,25 @@ class SceneBitmapView: SceneDrawingView {
     layer.contentsScale = scale
     // On flipped views this pins cropped text to the top left.
     if isFlipped { layer.contentsGravity = .bottomLeft }
+    if pad > 0 || shadow != nil {
+      layer.frame = CGRect(
+        x: -pad, y: -pad, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale
+      )
+    }
     layer.contents = image
     drawMacTextShadow(self, image, scale)
   }
 
   // Leave two device pixels for antialiasing at the trailing ink edge.
-  func textBitmap(_ right: CGFloat, _ scale: CGFloat, _ space: CGColorSpace) -> CGContext? {
+  func textBitmap(_ right: CGFloat, _ scale: CGFloat, _ space: CGColorSpace, _ pad: CGFloat = 0)
+    -> CGContext?
+  {
     let full = Int(ceil(bounds.width * scale))
     let width = right > 0 && right < bounds.width ? min(full, Int(ceil(right * scale)) + 2) : full
-    return macBitmapContext(width, Int(ceil(bitmapHeight * scale)), scale, space)
+    guard let extra = Int(exactly: ceil(2 * pad * scale)), extra <= Int(Int32.max) else {
+      return nil
+    }
+    return macBitmapContext(width + extra, Int(ceil(bitmapHeight * scale)) + extra, scale, space)
   }
 }
 

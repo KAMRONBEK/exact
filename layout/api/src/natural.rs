@@ -250,8 +250,11 @@ fn reads_percent_within(
         }
         // A box whose width follows from a height can have another one once the row around it is
         // given its height. A block gives that only to percentages, and the lines of a wrapping row
-        // stay as high as their items.
-        if ends && (info.hints.intrinsic_depends_on_block == 0 || !gives_items_height(node_s)) {
+        // stay as high as their items. A percentage in a span is of the block that the span is in.
+        if ends
+            && cs.display != Display::Inline
+            && (info.hints.intrinsic_depends_on_block == 0 || !gives_items_height(node_s))
+        {
             continue;
         }
         // A flex basis replaces the height of a column's item.
@@ -932,12 +935,14 @@ pub fn widens_at_height(
 
 /// Whether a box of these styles is of a kind whose layout is known to stay at a height that is
 /// given once it is laid out, but for what [`stretches_a_ratio`] and [`breaks_at_content_height`]
-/// look for and for lengths that read that height. Every other
-/// kind counts as one that can change.
-fn stays_at_its_height(s: &BoxStyle) -> bool {
+/// look for and for lengths that read that height. [`stretches_a_ratio`] does not look into a
+/// span, so one stays only if nothing in it reads a height. Every other kind counts as one that
+/// can change.
+fn stays_at_its_height(s: &BoxStyle, deps: &SubtreeDeps) -> bool {
     use Display::*;
     let kind = match s.display {
         None | Block | InlineBlock | Flex | InlineFlex => true,
+        Inline => row_basis_independent(deps),
         Grid | InlineGrid | GridLanes | InlineGridLanes => {
             s.grid_container.auto_repeat[1].is_none()
         }
@@ -962,7 +967,7 @@ pub(crate) fn may_change_at_content_height(
     node: NodeKey,
 ) -> bool {
     let find = || {
-        !stays_at_its_height(tree.style(node))
+        !stays_at_its_height(tree.style(node), tree.deps(node))
             || tree.text_style(node).properties.is_some()
             || (tree.children(node).iter())
                 .any(|&child| may_change_at_content_height(tree, arena, child))
@@ -1013,7 +1018,7 @@ pub(crate) fn keep_that_none_changes(
             return true;
         }
         !wraps_as_column(info.style)
-            && stays_at_its_height(info.style)
+            && stays_at_its_height(info.style, info.deps)
             && tree.text_style(node).properties.is_none()
             && (info.children.iter()).all(|&child| none(tree, arena, gen, child))
     }

@@ -146,7 +146,8 @@ impl Setting {
                 );
             }
             let manifest = contract::Manifest::read(root)?;
-            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
             let app = if code.script_sources.is_empty() {
                 api::app_code::describe(root, plan, false, meta)?
             } else {

@@ -148,6 +148,8 @@ mod identities {
         let mac = exact_macos::MacosAppConfig::load(&app.0).unwrap();
         assert_eq!(mac.name, name);
         assert_eq!(mac.url_schemes, [format!("notes{suffix}")]);
+        // The Keychain implementation needs a POSIX clock.
+        #[cfg(unix)]
         assert_eq!(
             exact_apple_keychain::kept_service(&mac.bundle_id),
             format!("org.example.notes{suffix}/exact.secrets")

@@ -236,6 +236,9 @@ pub(super) fn admit(
             }
         }
         if manifest.json["renderer"] == "uniform" && resident.is_none() && !reference {
+            if let Some(message) = crate::admit::uniform_stroke_refusal(&compiled.0) {
+                refusals.push(message.into());
+            }
             let ordinary = origin.is_none() && !has_canvas && !gpu;
             if ordinary && (own.is_tier2() || own.promote_tier2()) {
                 own.config.uniform = true;

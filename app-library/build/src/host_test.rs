@@ -2,7 +2,7 @@
 //! using the same shared work folder as `exact check` (LLP 1279.000 D6).
 
 use crate::{
-    blood, c, cargo_toml, check_work_dir, code_config, codegen, cpp, direct, fingerprint,
+    alien, blood, c, cargo_toml, check_work_dir, code_config, codegen, cpp, direct, fingerprint,
     host_target, kotlin, laser, lock_work, swift, zig, ContractPlans, CrateType, Host, Language,
     Package,
 };
@@ -104,6 +104,12 @@ pub fn build_host_libraries(
                     "app.kt requires compiled Contract plans for exact.types.".to_owned()
                 })?;
                 Some(kotlin::kotlin_types_source(&app_canon, plans)?)
+            }
+            Language::Alien => {
+                let plans = plans.ok_or_else(|| {
+                    "app.aln requires compiled Contract plans for exact_types.aln.".to_owned()
+                })?;
+                Some(alien::alien_types_source(&app_canon, plans)?)
             }
         };
 
@@ -250,6 +256,22 @@ fn compute_stamp(
     } else if lang == Language::Blood {
         let cfg = code_config::load(app, "blood", target)?;
         content.extend(cfg.watch);
+    } else if lang == Language::Alien {
+        let cfg = code_config::load(app, "alien", target)?;
+        content.extend(cfg.watch);
+        if let Ok(entries) = fs::read_dir(app) {
+            let mut siblings: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.extension().and_then(|s| s.to_str()) == Some("aln")
+                        && p.file_name().and_then(|s| s.to_str()) != Some("app.aln")
+                })
+                .collect();
+            siblings.sort();
+            content.extend(siblings);
+        }
     } else if lang == Language::Kotlin {
         let cfg = crate::kotlin_maven::load_kotlin_config(app, target)?;
         content.extend(crate::kotlin::collect_kotlin_sources(app, source, &cfg)?);
@@ -290,6 +312,28 @@ fn compute_stamp(
         for hdr in [
             "app-library/blood/exact_app.blood",
             "app-library/blood/exact_blood_bridge.h",
+        ] {
+            let p = root.join(hdr);
+            if p.is_file() {
+                meta.push(p);
+            }
+        }
+    }
+    if lang == Language::Alien {
+        for hdr in [
+            "app-library/alien/exact_alien_bridge.h",
+            "app-library/alien/exact_abi.aln",
+            "app-library/alien/exact_plat_native.aln",
+            "app-library/alien/exact_plat_wasm.aln",
+            "app-library/alien/exact_pv.aln",
+            "app-library/alien/exact_slab.aln",
+            "app-library/alien/exact_json.aln",
+            "app-library/alien/exact_app.aln",
+            "app-library/alien/exact_rt.aln",
+            "app-library/alien/exact_net.aln",
+            "app-library/alien/exact_svc.aln",
+            "app-library/alien/exact_step.aln",
+            "app-library/alien/exact_turn.aln",
         ] {
             let p = root.join(hdr);
             if p.is_file() {

@@ -975,6 +975,56 @@ fn app_blood_links_and_bundles_on_macos_and_ios() {
     assert!(ios_bundle.library.is_file());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn app_alien_links_and_bundles_on_macos_and_ios() {
+    if !exact_library_build::test_compiler(exact_library_build::Language::Alien) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
+    fs::write(
+        dir.path().join("app.aln"),
+        "(import exact_app)\n(def exact-sources () -> str \"notes, addNote\")\n(def notes () -> Task (task-ok \"from-alien\"))\n(def add-note () -> Task (task-ok \"added-alien\"))\n",
+    )
+    .unwrap();
+
+    let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
+    let work = tempfile::tempdir().unwrap();
+    let mac_target = format!("{}-apple-darwin", std::env::consts::ARCH);
+    let mac = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("mac"),
+        target: &mac_target,
+        minimum: "14.0",
+        plan: None,
+    };
+    let (objs, _flags) = mac.objects_with_flags(true).unwrap();
+    assert_eq!(objs.len(), 2, "entry.o + alien.o: {objs:?}");
+    let dylib = mac.compile_bundle().unwrap();
+    let exported = crate::run(
+        "xcrun",
+        &strings(&["nm", "-gUj", &dylib.library.display().to_string()]),
+    )
+    .unwrap();
+    assert_eq!(
+        exported.lines().collect::<Vec<_>>(),
+        ["_exact_app_libraries"]
+    );
+
+    let ios = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("ios"),
+        target: "aarch64-apple-ios-sim",
+        minimum: "16.0",
+        plan: None,
+    };
+    let ios_bundle = ios.compile_bundle().unwrap();
+    assert!(ios_bundle.library.is_file());
+}
+
 #[test]
 fn multi_language_compiled_apps_combine_and_name_owning_file_on_overlap() {
     let plan = contract::compile(
@@ -988,6 +1038,10 @@ fn multi_language_compiled_apps_combine_and_name_owning_file_on_overlap() {
         (
             "app.blood",
             "pub const EXACT_SOURCES: str = \"fromOther\"\n",
+        ),
+        (
+            "app.aln",
+            "(import exact_app)\n(def exact-sources () -> str \"fromOther\")\n",
         ),
     ];
     for (file, code) in cases {

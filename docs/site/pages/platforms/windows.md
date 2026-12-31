@@ -722,7 +722,7 @@ $to.Dispose(); $copy.Dispose()
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse, [`contextmenu`](../interactions.md#open-a-menu-at-the-pointer), and [`pan`, `panrelease` and `pancancel`](../interactions.md#drag-a-divider) with a literal `touch-action` | `wheel`, `gesture`, `-exact-pan-start`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, other packaged formats with a Rust decoder, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
-| Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
+| Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part or a list of cuts, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these transforms, `visibility`, `opacity` and `background-color`, also on exit. | Transitions and `keyframes` of other properties, `-exact-layout-transition`, `sharedElement`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, fields, pictures and links inside a system menu, and `sourceRect`, `selectionStart` and `selectionEnd` in `showPopover` |
@@ -924,6 +924,29 @@ component App:
 Put a PNG named `badge.png` beside the movie. The player sends `play` when it starts or resumes. Once a frame arrives, `playing` gives the position in seconds. Use `pause` to update your controls when playback stops and `seeked` to clear a seek indicator. A loop or a move to the next part sends no `seeked`.
 
 The first 2.5 seconds repeat until you press Wave. The current pass finishes, then the next part plays from 2.5 seconds up to, but excluding, 4 seconds. It repeats until you choose another part. The app receives `ended` when a part finishes without repeating. To change parts immediately, give the video an `id` and call `fastSeek` with that id and a time inside the new part.
+
+To play several parts of one bundled MP4, give `-exact-video-cuts` a list of start and end times in seconds. Windows prepares the picture and sound together. Use a path under `assets/` or a choice of such paths. Leave out `startTime`, `endTime` and `loop`.
+
+Try this with [the four-second numbered video](../../../@main/web/tests/fixtures/video-part/assets/numbers.mp4) saved as `assets/numbers.mp4`.
+
+```contract
+component App:
+  state second = 0
+  state ends = 0
+  action tick(at: number):
+    second = at
+  action count:
+    ends = ends + 1
+  action jump:
+    fastSeek("clip", 2.5)
+  view:
+    column:
+      video "assets/numbers.mp4" id="clip" -exact-video-cuts="1:2,3:3.5" autoplay=true timeupdate=tick ended=count width=256 height=64
+      text `Second ${second}, cuts played ${ends}`
+      button "Skip to the second cut" press=jump
+```
+
+The player shows frames 30–59 and 90–104. Each cut sends its exclusive end through `timeupdate`, then sends `ended`. Positions stay in seconds of the file. The jump to 2.5 lands at 3, and `durationchange` reports 4. A seek to 3.5 or later holds frame 104. To edit the preview, [bind the list to a string](linux.md#preview-a-list-of-cuts). A new list starts at `currentTime` or at its first cut.
 
 For a feed, give each video an HTTPS address for an MP4 or an HLS playlist ending in `.m3u8`. Write it directly, keep it in state or read it from data. Here the feed, videos and covers share a server. Replace the feed address with one that returns an array of clips.
 

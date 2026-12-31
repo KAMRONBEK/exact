@@ -7,9 +7,9 @@ use exact_scene::Kind;
 pub(super) fn observe<C: Sources>(
     display: &Display<C>,
     message: &Message,
-    delivered: Option<usize>,
+    delivered: usize,
     dragging: &mut bool,
-) -> Option<usize> {
+) -> Result<usize, &'static str> {
     match message.input {
         Input::Down(..) | Input::Up(..) => *dragging = false,
         Input::MouseUp(..) => (),
@@ -17,14 +17,158 @@ pub(super) fn observe<C: Sources>(
         Input::MouseDown(..) => *dragging = false,
         #[cfg(feature = "pointers")]
         Input::MouseMove(_, _, _, crate::Button::Down | crate::Button::Dragged) => *dragging = true,
-        _ => return delivered,
+        _ => return Ok(delivered),
     }
-    match display.view.accept_for::<C>(message)? {
-        Input::Cancel => None,
+    match display
+        .view
+        .accept_for::<C>(message)
+        .ok_or("The pointer message belongs to an earlier window or target.")?
+    {
+        Input::Cancel => Err("The layout changed before the pointer press reached the page."),
         #[cfg(feature = "pointers")]
-        Input::Lift(..) if !*dragging => None,
-        _ => delivered.map(|n| n + 1),
+        Input::Lift(..) if !*dragging => Err("The layout changed before the tap was released."),
+        _ => Ok(delivered + 1),
     }
+}
+
+/// Window-thread facts, sampled before dispatch can move the keyboard or end a draft.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Native {
+    pub active: Option<bool>,
+    pub keyboard: &'static str,
+    pub focused_editor: Option<u32>,
+    pub captured: bool,
+    pub menu: bool,
+    pub composing: bool,
+    pub limit: Option<u32>,
+}
+
+/// A native draft can be busy even while the page presents an enabled field.
+#[cfg(feature = "forms")]
+#[derive(Default)]
+pub(super) struct Edit {
+    pub private: bool,
+    pub focused: bool,
+    pub read_only: bool,
+    pub composing: bool,
+    pub pending: bool,
+    pub writable: bool,
+}
+
+#[cfg(feature = "forms")]
+impl Edit {
+    pub fn replacement_failure(end: u32, append: bool, text: &str, limit: u32) -> &'static str {
+        let units = text.encode_utf16().count() + if append { end as usize } else { 0 };
+        // An app can lower maxlength while a longer value is still on screen.
+        if units > limit.max(end) as usize {
+            "The edit exceeds the native editing limit. Use shorter text."
+        } else {
+            "The native draft changed or became unavailable during replacement."
+        }
+    }
+
+    pub fn check(self) -> Result<(), &'static str> {
+        if self.private {
+            Err("The editor is private.")
+        } else if !self.focused {
+            Err("The native editor lacks keyboard focus.")
+        } else if self.read_only {
+            Err("The native editor is read-only.")
+        } else if self.composing {
+            Err("Finish the IME draft before typing.")
+        } else if self.pending {
+            Err("The native editor still has edits to send.")
+        } else if !self.writable {
+            Err("The text service has locked the draft.")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn name<C: Sources>(host: &crate::Host<C>, node: u32) -> String {
+    let scene = host.snapshot();
+    let meta = &host.companion().nodes;
+    if std::iter::successors(Some(node), |&n| scene.parent(n)).any(|n| {
+        meta.get(&n).is_some_and(|m| m.secure)
+            || scene
+                .item(n)
+                .is_some_and(|i| Kind::of(i.node.kind) == Some(Kind::WebView))
+    }) {
+        return "private".into();
+    }
+    match meta.get(&node).and_then(|m| m.test_id.as_deref()) {
+        Some(id) => format!("{:?}", format!("{id:.80}")),
+        None => format!("node {node}"),
+    }
+}
+
+pub(super) fn state<C: Sources>(host: &crate::Host<C>, active: Option<bool>) -> serde_json::Value {
+    serde_json::json!({
+        "focus": host.focus().map_or_else(|| "none".into(), |n| name(host, n)),
+        "revision": host.snapshot().header.revision,
+        "active": active,
+    })
+}
+
+/// Keep the first refusal, including the page before a later presentation can replace it.
+pub(super) fn refusal<C: Sources>(
+    display: &Display<C>,
+    target: Option<u32>,
+    native: Native,
+    reason: &str,
+) -> serde_json::Value {
+    let host = &display.host;
+    let mut reason = reason.to_owned();
+    if let Some(node) = target {
+        let id = name(host, node);
+        if id == "private" {
+            reason.push_str(" The target is private.");
+        } else if let Some(item) = host.snapshot().item(node) {
+            let grid = display::frame::Grid::new(host.size(), display.view.shown);
+            let shown = host.presented().is_some_and(|frame| {
+                frame
+                    .places
+                    .iter()
+                    .any(|p| p.node == node && !grid.rect(p.rect.intersect(p.clip)).is_empty())
+            });
+            let enabled = !disabled(host, node);
+            let focused = host.focus() == Some(node);
+            reason.push_str(&format!(
+                " Target {id} is mounted, shown={shown}, enabled={enabled}, focused={focused}."
+            ));
+            if Kind::of(item.node.kind) == Some(Kind::Field) {
+                let prefs = host
+                    .companion()
+                    .nodes
+                    .get(&node)
+                    .and_then(|m| m.preferences.as_ref());
+                if prefs.is_some_and(|p| p.read_only) {
+                    reason.push_str(" The field is read-only.");
+                }
+                match prefs.and_then(|p| p.max_length) {
+                    Some(n) => reason.push_str(&format!(" maxlength={n} UTF-16 units.")),
+                    None => reason.push_str(" No authored maxlength."),
+                }
+                if let Some(n) = native.limit {
+                    reason.push_str(&format!(" The native editing limit is {n} UTF-16 units."));
+                }
+            }
+        } else {
+            reason.push_str(" The target is no longer mounted.");
+        }
+    }
+    let keyboard = native
+        .focused_editor
+        .map_or_else(|| native.keyboard.to_owned(), |n| name(host, n));
+    let menu = native.menu || host.view().menus.is_some_and(|m| !m.stack.is_empty());
+    let dialog = host.dialog_openings().next().is_some();
+    let composing = native.composing;
+    #[cfg(feature = "surfaces")]
+    let composing = composing || display.view.surfaces.composing();
+    let captured = native.captured;
+    reason.push_str(&format!(" Keyboard focus is {keyboard}. Pointer captured={captured}, menu open={menu}, dialog open={dialog}, IME draft={composing}."));
+    serde_json::json!({"reason": reason, "state": state(host, native.active)})
 }
 
 pub(super) fn page<C: Sources>(
@@ -305,18 +449,22 @@ mod tests {
         let down = || targets.capture(Input::MouseDown(5, 5, keys));
         let up = || targets.capture(Input::MouseUp(25, 5, keys));
         let motion = targets.capture(Input::MouseMove(25, 5, keys, Button::Dragged));
-        let mut count = observe(&page, &down(), Some(0), &mut dragging);
-        count = observe(&page, &motion, count, &mut dragging);
+        let mut count = observe(&page, &down(), 0, &mut dragging).unwrap();
+        count = observe(&page, &motion, count, &mut dragging).unwrap();
         let end = up();
         page.view.publish(true, true, true);
         assert!(matches!(page.view.accept(&end), Some(Input::Lift(..))));
-        assert_eq!(observe(&page, &end, count, &mut dragging), Some(3));
+        assert_eq!(observe(&page, &end, count, &mut dragging), Ok(3));
         let press = down();
-        let count = observe(&page, &press, Some(0), &mut dragging);
+        let count = observe(&page, &press, 0, &mut dragging).unwrap();
         let release = up();
         page.view.publish(true, true, true);
-        assert_eq!(observe(&page, &release, count, &mut dragging), None);
-        assert_eq!(observe(&page, &press, Some(0), &mut dragging), None);
+        assert!(observe(&page, &release, count, &mut dragging)
+            .unwrap_err()
+            .contains("released"));
+        assert!(observe(&page, &press, 0, &mut dragging)
+            .unwrap_err()
+            .contains("press"));
     }
 
     #[test]
@@ -346,13 +494,52 @@ mod tests {
         }
         let shown = page.host.presented().unwrap();
         assert!(shown.card.is_some());
+        let report = refusal(&page, Some(open), Native::default(), "Cannot press.");
+        assert!(
+            report["reason"]
+                .as_str()
+                .unwrap()
+                .contains("dialog open=true"),
+            "{report}"
+        );
         assert!(!shown.places.iter().any(|p| p.node == open));
         assert!(!disabled(&page.host, page.host.find("close").unwrap()));
     }
 
     #[cfg(feature = "forms")]
     #[test]
-    fn a_field_can_take_focus_even_when_typing_is_refused() {
+    fn the_native_editor_identifies_the_check_that_refused_the_edit() {
+        let ready = || Edit {
+            focused: true,
+            writable: true,
+            ..Default::default()
+        };
+        assert!(ready().check().is_ok());
+        let refuses = |change: fn(&mut Edit), why: &str| {
+            let mut edit = ready();
+            change(&mut edit);
+            assert!(edit.check().unwrap_err().contains(why));
+        };
+        refuses(|e| e.private = true, "private");
+        refuses(|e| e.focused = false, "keyboard focus");
+        refuses(|e| e.read_only = true, "read-only");
+        refuses(|e| e.composing = true, "IME draft");
+        refuses(|e| e.pending = true, "edits to send");
+        refuses(|e| e.writable = false, "locked");
+
+        for (end, append, text, limit, exceeds) in [
+            (2, false, "Long", 3, true),
+            (2, true, "𐐀", 3, true),
+            (2, false, "𐐀", 3, false),
+            (4, false, "Ink", 2, false),
+        ] {
+            let reason = Edit::replacement_failure(end, append, text, limit);
+            assert_eq!(reason.contains("exceeds"), exceeds);
+        }
+    }
+
+    #[cfg(feature = "forms")]
+    fn fields(source: &str) -> Display<impl Sources> {
         struct Page;
         impl crate::Calls for Page {
             fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: crate::Answer) {
@@ -363,7 +550,109 @@ mod tests {
             const NAMES: &'static [&'static str] = &[];
             const FORMS: bool = true;
         }
-        let plan = contract::compile(
+        let plan = contract::compile(source).unwrap();
+        let mut page = Display::with_calls(plan, Page, (300, 200), 96, || {}).unwrap();
+        page.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+        page
+    }
+
+    #[cfg(feature = "forms")]
+    #[test]
+    fn refused_field_reports_both_focus_owners_and_keeps_drafts_private() {
+        let mut page = fields(
+            r#"component App:
+  state words = ""
+  view:
+    column:
+      input bind=words aria-label="Words" testId="words" maxlength=2 width=100 height=30
+      input value="locked" disabled=true aria-label="Code" testId="code" height=30
+      input type="password" value="secret" aria-label="Passphrase" testId="sensitive" height=30
+      input value="hidden" display="none" aria-label="Off" testId="off"
+"#,
+        );
+        let words = page.host.find("words").unwrap();
+        let code = page.host.find("code").unwrap();
+        let private = page.host.find("sensitive").unwrap();
+        let off = page.host.find("off").unwrap();
+        page.host.set_focus(Some(words));
+        page.dispatch(Input::Tick, |frame, _| Ok(frame)).unwrap();
+        let facts = Native {
+            active: Some(false),
+            keyboard: "none",
+            captured: true,
+            menu: true,
+            composing: true,
+            limit: Some(2),
+            ..Default::default()
+        };
+        let report = refusal(
+            &page,
+            Some(words),
+            facts,
+            "The native editor lacks keyboard focus.",
+        );
+        let why = report["reason"].as_str().unwrap();
+        for fact in [
+            "lacks keyboard focus",
+            r#"Target "words" is mounted"#,
+            "shown=true",
+            "enabled=true",
+            "focused=true",
+            "maxlength=2",
+            "limit is 2 UTF-16 units",
+            "Keyboard focus is none",
+            "Pointer captured=true",
+            "menu open=true",
+            "dialog open=false",
+            "IME draft=true",
+        ] {
+            assert!(why.contains(fact), "{why}");
+        }
+        assert_eq!(report["state"]["focus"], r#""words""#);
+        assert_eq!(report["state"]["active"], false);
+        assert_eq!(
+            report["state"]["revision"],
+            page.host.snapshot().header.revision
+        );
+        let facts = Native {
+            focused_editor: Some(words),
+            ..Default::default()
+        };
+        for (node, state) in [
+            (code, "enabled=false, focused=false"),
+            (off, "shown=false"),
+            (u32::MAX, "no longer mounted"),
+        ] {
+            let report = refusal(&page, Some(node), facts, "Cannot edit.");
+            let why = report["reason"].as_str().unwrap();
+            assert!(
+                why.contains(state) && why.contains(r#"Keyboard focus is "words""#),
+                "{why}"
+            );
+        }
+        page.host.set_focus(Some(private));
+        let facts = Native {
+            focused_editor: Some(private),
+            ..Default::default()
+        };
+        let report = refusal(&page, Some(private), facts, "Cannot edit.").to_string();
+        assert!(report.contains("private"), "{report}");
+        for secret in [
+            "sensitive",
+            "Passphrase",
+            "secret",
+            "maxlength",
+            "locked",
+            "hidden",
+        ] {
+            assert!(!report.contains(secret), "{report}");
+        }
+    }
+
+    #[cfg(feature = "forms")]
+    #[test]
+    fn a_field_can_take_focus_even_when_typing_is_refused() {
+        let mut page = fields(
             r#"component App:
   state words = ""
   view:
@@ -371,10 +660,7 @@ mod tests {
       input value=words width=100 height=30 aria-label="Words" testId="words"
       input value="Fixed" readonly=true width=100 height=30 aria-label="Code" testId="code"
 "#,
-        )
-        .unwrap();
-        let mut page = Display::with_calls(plan, Page, (300, 200), 96, || {}).unwrap();
-        page.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+        );
         for (id, y, writable) in [("words", 5, true), ("code", 35, false)] {
             let (&node, meta) = page
                 .host
@@ -400,6 +686,10 @@ mod tests {
             assert_eq!(page.host.focus(), Some(node));
             assert_eq!(active.face.field.node, node);
             assert_eq!(active.face.read_only, !writable);
+            let report = refusal(&page, Some(node), Native::default(), "Cannot edit.");
+            let reason = report["reason"].as_str().unwrap();
+            assert!(reason.contains("No authored maxlength"), "{reason}");
+            assert_eq!(reason.contains("read-only"), !writable);
         }
     }
 

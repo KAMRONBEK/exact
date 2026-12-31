@@ -2,7 +2,7 @@
 
 This trial (LLP 1172.015 E13) runs a standalone scorekeeper or a game with a live score. It uses the Contract compiler, Apple session, generated scene records and Apple snapshot. UIKit owns directional focus, native button actions and the root Menu gesture. The session runs off the main thread and receives the acknowledgement after the display transaction completes.
 
-The experiment covers one fixed viewport, single-line text and system buttons. It leaves device distribution, accessibility qualification, resizing, navigation and general app admission open. It adds no target to the beta CLI.
+The experiment covers one fixed viewport, single-line text and system buttons. It leaves device distribution, accessibility qualification, resizing, navigation and general app admission open. To package a game directly, follow the [Apple TV simulator instructions](../../docs/site/pages/platforms/index.md).
 
 ## Compile the scorekeeper
 
@@ -12,6 +12,7 @@ From the repository root on an Apple silicon Mac, use the pinned Rust toolchain,
 set -eu
 export CARGO_TARGET_DIR="$PWD/target"
 trial=trials/tvos
+host=apple/tvos
 mkdir -p target
 scene_dir() {
   python3 -c '
@@ -35,7 +36,7 @@ mkdir -p target/score-mac
 cp "$scene/Scene-native.h" target/score-mac/Scene.h
 cat "$scene/Scene-native.swift" apple/swift/SnapAreas.swift > target/score-mac/Scene.swift
 swiftc -parse-as-library -I target/score-mac -import-objc-header apple/include/Session.h \
-  target/score-mac/Scene.swift apple/scene/SceneReads.swift apple/swift/Snapshot.swift "$trial/Remote.swift" \
+  target/score-mac/Scene.swift apple/scene/SceneReads.swift apple/swift/Snapshot.swift "$host/Remote.swift" \
   "$trial/tests/Play.swift" target/debug/libexact_apple_session.a -o target/play-score
 target/play-score target/score.plan
 ```
@@ -79,12 +80,12 @@ cargo rustc --locked -p exact-apple-session --lib --crate-type staticlib --targe
 scene=$(scene_dir)
 app=target/Score.app
 mkdir -p "$app"
-cp "$trial/Info.plist" target/score.plan "$app/"
+cp "$host/Info.plist" target/score.plan "$app/"
 sdk=$(xcrun --sdk appletvsimulator --show-sdk-path)
 xcrun --sdk appletvsimulator swiftc -parse-as-library \
   -target arm64-apple-tvos18.0-simulator -sdk "$sdk" -I "$scene" \
   -import-objc-header apple/include/Session.h "$scene/Scene.swift" \
-  apple/scene/SceneReads.swift apple/swift/Snapshot.swift "$trial/Remote.swift" "$trial/Television.swift" \
+  apple/scene/SceneReads.swift apple/swift/Snapshot.swift "$host/Remote.swift" "$host/Television.swift" \
   "target/$triple/debug/libexact_apple_session.a" -framework Security \
   -Xlinker -dead_strip -o "$app/Score"
 codesign --force --sign - "$app"

@@ -579,14 +579,28 @@ with `"expressions": "any"`. The new condition and safe-area inset pass
 together. Try `padding-top="calc(33.333% + 8px)"` instead. The check names
 the element and `padding-top` when the build lacks that calculation.
 
-The check reports each affected element and property once. If UIKit refuses
-the plan, the JSON receipt shows `ios_admission.status` as `refused`. The
-build comparisons in `ios_kinds`, `ios_styles` and `ios_expressions` then
-show `not checked`.
+UIKit checks the plan first. If it refuses a style, the message gives the
+first location it can identify. For example, build this app, then change
+both margins to `margin-top="-21474836.48%"` and run the check again.
 
-The source check compares the capabilities the plan needs with those in
-the bundled `delivery.json`. If an older build omits a required name, the
-source check refuses the update.
+```contract
+component App:
+  view:
+    column margin-top=24:
+      text "Today" margin-top=24
+```
+
+The check names element 0. Fix that margin and run it again to see element 1.
+In the JSON receipt, `ios_admission.status` is `refused`. The build comparisons
+in `ios_kinds`, `ios_styles` and `ios_expressions` show `not checked`.
+
+After those comparisons, the source check compares the app's requirements
+with the bundled `delivery.json`. It refuses a missing capability even on an
+older build. It also refuses changes to fixed tables, including removing the
+last sheet detent, widget or Live Activity. Keep the installed definitions
+or ship a new binary. A capability refusal preserves the results of the
+three build comparisons.
+
 Check the prepared files with the recovery plan before publication. This
 step also checks bytecode grants that the source check cannot see. Use the
 bundled bootstrap, which can differ from the source file.
@@ -621,10 +635,11 @@ element, attribute, event, command and declaration that the app uses.
 later version of Exact added the function.
 Omitting the option skips the check and leaves the receipt unchanged.
 
-The check counts missing expression uses and style bindings that need
-a value or reader key absent from the record. It names each missing style
-property with its first offset and the element when the plan identifies it. For builds with the length reader, the
-check covers
+The check counts every missing expression use. For a style value or reader
+key absent from the record, `ios_styles.missing_bindings` counts each
+element and property pair once. The message gives the first failing offset
+and the element when the plan identifies it. For builds with the length
+reader, the check covers
 [literal box lengths and fixed-point sums](#let-updates-use-new-expressions),
 including a change from `padding-top=24` to
 `padding-top="env(safe-area-inset-top)"`. Older records can lack this

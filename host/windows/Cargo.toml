@@ -65,11 +65,22 @@ required-features = ["koma"]
 name = "app_code"
 required-features = ["app-code-direct-http"]
 
+[[test]]
+name = "desktop_services"
+required-features = ["app-code-services"]
+
 [features]
 # Compiled app code (`app.rs`, `app.c`) loaded as a DLL (LLP 1279), without HTTP or a JS engine.
 app-code = ["display/app-code", "windows-sys/Win32_Graphics_Dwm"]
 # Pooled WinHTTP outbound HTTP for compiled app code under `net.fetch` grants, without a JS engine.
 app-code-http = ["app-code", "display/app-code-http"]
+# Step 5d per-service Windows backends for compiled app code (P9: pay for what you use).
+app-code-timers = ["app-code", "display/app-code-timers"]
+app-code-life = ["app-code", "display/app-code-life"]
+app-code-secrets = ["app-code", "display/app-code-secrets"]
+app-code-files = ["app-code", "display/app-code-files"]
+app-code-background = ["app-code", "display/app-code-background"]
+app-code-services = ["app-code", "display/app-code-services"]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
 app-code-direct = ["app-code", "script-http", "display/app-code-direct"]
 app-code-direct-http = ["app-code-direct", "app-code-http"]
@@ -256,6 +267,7 @@ titlebar = ["button-access", "directwrite", "windows-sys/Win32_UI_Accessibility"
 video-feed = [
     "player", "artwork", "display/video-feed", "dep:windows-future",
     "windows/Media_Streaming_Adaptive", "windows/Web_Http",
+    "windows/Media_Editing", "windows/Media_MediaProperties", "dep:tempfile",
     "windows/Networking_Connectivity", "windows/Foundation_Collections",
 ]
 player = [
@@ -493,11 +505,14 @@ windows = { version = "0.62.2", features = [
     "Win32_Media_Audio",
     "Win32_Media_MediaFoundation",
     "Win32_Security",
+    "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
     "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
     "Win32_System_JobObjects",
+    "Win32_System_Power",
     "Win32_System_StationsAndDesktops",
     "Win32_System_LibraryLoader",
     "Win32_System_Ole",

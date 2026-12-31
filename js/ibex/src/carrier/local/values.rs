@@ -19,6 +19,13 @@ pub(super) enum Step {
 }
 
 impl LocalCall {
+    /// Read the invocation's console even after the host has dropped a suspended reader.
+    #[cfg(debug_assertions)]
+    pub fn observe_console(&self) -> Option<impl Fn() -> Vec<String>> {
+        let host = self.running.as_ref()?.engine.host_state.clone();
+        Some(move || host.borrow().console_lines.clone())
+    }
+
     /// The value that the call has now, and its number, which counts from one. The call goes on
     /// after [`Self::pull`]. When the iterator ends, the reply is its last value.
     pub fn take_value(&mut self) -> Option<(u64, Vec<u8>)> {

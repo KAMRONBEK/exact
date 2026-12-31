@@ -1,12 +1,12 @@
-//! The fixtures `frame`, `talk`, `pages`, `browse`, `decide`, `mail` and `chapter` in the packaged program, with the WebView2
+//! The fixtures `frame`, `talk`, `pages`, `browse`, `decide`, `wait`, `mail` and `chapter` in the packaged program, with the WebView2
 //! of this computer. Its pages ask nothing of the network but of this test.
 use super::*;
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
         atomic::{AtomicU32, Ordering},
-        Arc,
+        Arc, Mutex,
     },
 };
 use windows::{
@@ -250,6 +250,8 @@ struct Served {
     visits: AtomicU32,
     held: AtomicU32,
     dropped: AtomicU32,
+    /// What the forms have posted, each with its path.
+    posts: Mutex<Vec<String>>,
 }
 
 const PAGE_ONE: &str = r#"<p>Page one<p id="ran"></p><a href="/two">Two</a> <a href="/gone">Gone</a>
@@ -261,6 +263,17 @@ const PAGE_ONE: &str = r#"<p>Page one<p id="ran"></p><a href="/two">Two</a> <a h
 const WAYS: &str = r#"<p>Ways</p><a href="/two">Two</a> <a href="/two?window" target="_blank">Window</a>
 <button onclick="setTimeout(() => location = '/two?script', 6000)">Script</button>
 <form action="/two?form" method="post"><button>Send</button></form><a href="/two?allow">Allow</a>"#;
+
+/// The frame posts to the address of a form of the page. The last link is loaded ahead.
+const FORMS: &str = r#"<p>Forms</p><form action="/two?send" method="post"><button name="reply" value="yes &amp; no">Send</button></form>
+<form action="/on" method="post"><button name="reply" value="on">Pass</button></form>
+<button onclick="inner.submit()">Inside</button>
+<form id="inner" action="/two?send" method="post" target="inside"><input type="hidden" name="reply" value="inside"></form>
+<iframe name="inside" src="/one" width="60" height="30"></iframe>
+<a href="/two?refuse">Refuse</a> <a href="/two?ahead">Ahead</a>
+<button onclick="const rules = document.createElement('script'); rules.type = 'speculationrules';
+rules.textContent = JSON.stringify({ prefetch: [{ urls: ['/two?ahead'], eagerness: 'immediate' }] });
+document.head.append(rules)">Load</button>"#;
 
 /// Answer for `pages.test` on this computer alone, at the port that this returns.
 fn serve() -> (u16, Arc<Served>) {
@@ -294,10 +307,21 @@ fn answer(
     let mut stream = BufReader::new(rustls::StreamOwned::new(session, stream));
     let mut asked = String::new();
     stream.read_line(&mut asked)?;
-    let mut line = String::from("more");
+    let (mut line, mut length) = (String::from("more"), 0);
     while !line.trim().is_empty() {
         line.clear();
         stream.read_line(&mut line)?;
+        let header = line.to_ascii_lowercase();
+        if let Some(value) = header.strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap();
+        }
+    }
+    let mut sent = vec![0; length];
+    stream.read_exact(&mut sent)?;
+    if asked.starts_with("POST ") {
+        let path = asked.split(' ').nth(1).unwrap_or_default();
+        let post = format!("{path} {}", String::from_utf8_lossy(&sent));
+        served.posts.lock().unwrap().push(post);
     }
     // The first request for the late page waits as well.
     let held = served.held.load(Ordering::Relaxed);
@@ -324,6 +348,9 @@ fn answer(
         // Every way that a page can leave.
         Some("/ways") => ("200 OK", WAYS.to_owned()),
         Some("/turn") => ("302 Found\r\nLocation: /two?allow", String::new()),
+        Some("/forms") => ("200 OK", FORMS.to_owned()),
+        // The server sends the form on with what it posts.
+        Some("/on") => ("307 Temporary Redirect\r\nLocation: /two?on", String::new()),
         Some("/gone") => ("404 Not Found", "<p>Nothing here".to_owned()),
         Some("/late") => ("200 OK", "<p>Page late".to_owned()),
         _ => (members, "<p>Members only".to_owned()),
@@ -665,6 +692,61 @@ fn seeded_the_app_decides_where_a_web_page_goes() -> Result<()> {
         close(window)
     }
     packaged("decide", check)
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_page_goes_on_with_its_own_request_when_the_app_lets_it() -> Result<()> {
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let (port, served) = serve();
+        let window = Window::open_with(desktop, program, Some(&[(QUIET.0, &mapped(port))]))?;
+        let posts = || std::mem::take(&mut *served.posts.lock().unwrap());
+        let visits = || served.visits.load(Ordering::Relaxed);
+        window.shows("Forms");
+        window.shows("1 arrived");
+        // A refusal keeps the page and sends nothing.
+        window.press("Send")?;
+        window.shows("Asked 1 push https://pages.test/two?send");
+        follow(&window, "Refuse")?;
+        window.shows("Asked 2 push https://pages.test/two?refuse");
+        assert_eq!((posts().len(), visits()), (0, 0));
+        // A frame of the page asks for nothing.
+        window.press("Inside")?;
+        window.shows("Page two, visit 1");
+        assert_eq!(posts(), ["/two?send reply=inside"]);
+        // The server gets the form once, with what it posts, and may send it on.
+        window.press("Allow")?;
+        window.shows("Allowed");
+        window.press("Send")?;
+        window.shows("Asked 3 push https://pages.test/two?send");
+        window.shows("Page two, visit 2");
+        window.shows("2 arrived");
+        assert_eq!(posts(), ["/two?send reply=yes+%26+no"]);
+        window.press("Start")?;
+        window.shows("3 arrived");
+        window.press("Pass")?;
+        window.shows("Asked 5 redirect https://pages.test/two?on");
+        window.shows("Page two, visit 3");
+        window.shows("4 arrived");
+        assert_eq!(posts(), ["/on reply=on", "/two?on reply=on"]);
+        window.press("Refuse all")?;
+        window.shows("Refused");
+        window.press("Start")?;
+        window.shows("5 arrived");
+        // The browser asks for a page ahead by itself. It still opens only if the app lets it.
+        window.press("Load")?;
+        let start = Instant::now();
+        while visits() < 4 {
+            assert!(start.elapsed() < Duration::from_secs(10), "loads ahead");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        follow(&window, "Ahead")?;
+        window.shows("Asked 6 push https://pages.test/two?ahead");
+        window.shows("Forms");
+        window.shows("5 arrived");
+        close(window)
+    }
+    packaged("wait", check)
 }
 
 #[test]

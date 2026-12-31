@@ -236,8 +236,7 @@ impl App {
 
     /// The app's own folder under LOCALAPPDATA.
     pub fn data_dir(&self, base: &Path) -> std::path::PathBuf {
-        let space = if self.dev { "dev" } else { "apps" };
-        base.join("Exact").join(space).join(&self.id)
+        exact_linux_api::app_dir(&base.join("Exact"), &self.id, self.dev)
     }
 }
 

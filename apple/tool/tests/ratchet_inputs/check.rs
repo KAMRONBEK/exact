@@ -205,8 +205,8 @@ pub fn check() {
             "Accepted",
         ),
         (
-            "apps/notes/app.contract",
-            "list",
+            "apps/badge/app.contract",
+            "edit",
             "input-used",
             "scroll",
             "AppRefused",
