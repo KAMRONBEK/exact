@@ -1,0 +1,274 @@
+use crate::component_factories::component_dom;
+
+const BADGE: &str = r##"
+component Badge(ink: string):
+  view:
+    svg width=40 height=40 viewBox="0 0 40 40":
+      defs:
+        linearGradient id="ink":
+          stop offset=0 stop-color=ink
+        clipPath id="edge":
+          rect width=30 height=40
+        path id="mark" d="M0 0h10v40h-10z"
+      rect width=40 height=40 fill="url(#ink) none" clip-path="url(#edge)"
+      use href="#mark"
+"##;
+
+fn publish(view: &str, development: bool) -> (Vec<String>, String) {
+    let manifest = r#"{"app":{"id":"dev.exact.drawings","name":"Drawings"}}"#;
+    let source = format!("component App:\n{view}{BADGE}");
+    let (dir, result) = crate::tests::build_app(manifest, &source, development);
+    let findings = result.findings.iter().map(|f| f.message.clone()).collect();
+    let html = std::fs::read_to_string(dir.path().join("out/index.html"));
+    (findings, html.unwrap_or_default())
+}
+
+fn page(view: &str, development: bool) -> String {
+    let (findings, html) = publish(view, development);
+    assert!(!html.is_empty(), "{findings:?}");
+    html
+}
+
+fn count(html: &str, text: &str) -> usize {
+    html.matches(text).count()
+}
+
+#[test]
+fn a_second_copy_of_a_drawing_reads_its_own_definitions() {
+    let one = page("  view:\n    main:\n      Badge(ink=\"red\")\n", false);
+    for text in [
+        r#"id="ink""#,
+        "fill:url(#ink) none",
+        "clip-path:url(#edge)",
+        r##"href="#mark""##,
+    ] {
+        assert_eq!(count(&one, text), 1, "{text} in {one}");
+    }
+    assert!(!one.contains('@'), "{one}");
+
+    let two = page(
+        "  view:\n    main:\n      Badge(ink=\"red\")\n      Badge(ink=\"blue\")\n",
+        false,
+    );
+    for (id, reference) in [
+        ("ink", "fill:url(#ID) none"),
+        ("edge", "clip-path:url(#ID)"),
+        ("mark", r##"href="#ID""##),
+    ] {
+        let (_, own) = two.split_once(&format!("id=\"{id}@")).unwrap();
+        let own = format!("{id}@{}", own.split_once('"').unwrap().0);
+        for id in [id, own.as_str()] {
+            assert_eq!(count(&two, &format!("id=\"{id}\"")), 1, "{id} in {two}");
+            let reference = reference.replace("ID", id);
+            assert_eq!(count(&two, &reference), 1, "{reference} in {two}");
+        }
+    }
+}
+
+#[test]
+fn a_definition_that_a_condition_replaces_keeps_its_id() {
+    let html = page(
+        r#"  state night = false
+  action turn:
+    night = !night
+  view:
+    column:
+      button "Turn" press=turn
+      svg width=40 height=40:
+        if night:
+          linearGradient id="sky":
+            stop offset=0 stop-color="navy"
+        else:
+          linearGradient id="sky":
+            stop offset=0 stop-color="gold"
+        rect width=40 height=40 fill="url(#sky)"
+"#,
+        false,
+    );
+    assert!(
+        html.contains("fill:url(#sky)") && !html.contains("sky@"),
+        "{html}"
+    );
+}
+
+#[test]
+fn each_row_reads_its_own_definitions_after_every_turn() {
+    let view = r#"  state names = ["a b", "c"]
+  state clear = false
+  action turn:
+    names = ["c", "d')", "a b"]
+    clear = true
+  view:
+    column:
+      button "Turn" press=turn
+      for name in names key=name:
+        column:
+          Badge(ink=(name == "c" ? "red" : "blue"))
+          svg width=40 height=40:
+            defs:
+              linearGradient id="wash":
+                stop offset=0 stop-color=(name == "c" ? "red" : "blue")
+            for part in [1, 2] key=part:
+              rect width=(part * 10) height=40 fill=(clear ? "none" : "url(#wash)") stroke="url(#wash)"
+"#;
+    for development in [false, true] {
+        let html = page(view, development);
+        component_dom::run(
+            &component_dom::extract_scripts(&html),
+            r##"
+const all = node => [node, ...node.children.flatMap(all)];
+function check(rows, fills) {
+  const ids = new Set();
+  const drawings = all(root).filter(node => node.tagName.toLowerCase() === 'svg');
+  if (drawings.length !== rows * 2) throw Error('drawings ' + drawings.length);
+  for (const drawing of drawings) {
+    const parts = all(drawing), own = new Set();
+    for (const id of parts.map(node => node.getAttribute('id')).filter(Boolean)) {
+      if (ids.has(id) || id.includes('%')) throw Error('id ' + id);
+      ids.add(id), own.add(id);
+    }
+    let found = 0;
+    for (const node of parts) {
+      const style = node.getAttribute('style') ?? '';
+      const names = [...style.matchAll(/url\("#([^"]*)"\)/g)].map(match => match[1]);
+      const href = node.getAttribute('href');
+      if (href) names.push(href.slice(1));
+      for (const name of names) if (!own.has(name)) throw Error(name + ' in ' + [...own]);
+      found += names.length;
+    }
+    if (found !== (own.size === 3 ? 3 : fills)) throw Error('references ' + found);
+  }
+}
+check(2, 4);
+buttons(root)[0].onclick(ev());
+check(3, 2);
+"##,
+        );
+    }
+}
+
+#[test]
+fn branches_that_all_hold_a_definition_follow_their_copy() {
+    let view = r#"  state night = false
+  action turn:
+    night = !night
+  view:
+    column:
+      button "Turn" press=turn
+      Sky(night=night)
+      Sky(night=night)
+      for name in ["a", "b"] key=name:
+        Sky(night=night)
+
+component Sky(night: bool):
+  view:
+    svg width=40 height=40:
+      if night:
+        linearGradient id="sky":
+          stop offset=0 stop-color="navy"
+      else:
+        linearGradient id="sky":
+          stop offset=0 stop-color="gold"
+      rect width=40 height=40 fill="url(#sky)"
+"#;
+    for development in [false, true] {
+        let html = page(view, development);
+        component_dom::run(
+            &component_dom::extract_scripts(&html),
+            r##"
+const all = node => [node, ...node.children.flatMap(all)];
+function check() {
+  const ids = new Set();
+  for (const drawing of all(root).filter(node => node.tagName.toLowerCase() === 'svg')) {
+    const parts = all(drawing);
+    const own = parts.map(node => node.getAttribute('id')).filter(Boolean);
+    const style = parts.map(node => node.getAttribute('style') ?? '').join();
+    const [, name] = style.match(/url\("?#([^")]*)/);
+    if (own.length !== 1 || own[0] !== name) throw Error(name + ' in ' + own);
+    ids.add(name);
+  }
+  if (ids.size !== 4) throw Error([...ids].join());
+}
+buttons(root)[0].onclick(ev());
+check();
+buttons(root)[0].onclick(ev());
+check();
+"##,
+        );
+    }
+}
+
+#[test]
+fn a_shared_body_does_not_pick_one_of_several_copies() {
+    let view = r#"  state n = 0
+  action turn:
+    n = n + 1
+  view:
+    column:
+      button "Turn" press=turn
+      Badge(ink="red")
+      Badge(ink="blue")
+      Card():
+        text `one ${n}`
+      Card():
+        text `two ${n}`
+
+component Card:
+  slot
+  view:
+    column:
+      svg width=40 height=40:
+        rect width=40 height=40 fill="url(#ink)"
+      children
+"#;
+    let (findings, html) = publish(view, false);
+    assert!(html.is_empty());
+    assert!(
+        findings[0].contains(r#"id "ink" matches 2 elements"#),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_clip_needs_a_clip_path_with_its_id() {
+    let view = |id: &str| {
+        format!("  view:\n    column:\n      svg width=40 height=40:\n        clipPath id=\"wash\"\n      svg width=40 height=40:\n        linearGradient id=\"wash\"\n        rect width=40 height=40 clip-path=\"url(#{id})\"\n")
+    };
+    for id in ["wash", "missing"] {
+        let (findings, html) = publish(&view(id), false);
+        assert!(html.is_empty());
+        let [why] = findings.as_slice() else {
+            panic!("{findings:?}")
+        };
+        assert!(why.contains(&format!("clip-path names {id:?}")), "{why}");
+    }
+}
+
+#[test]
+fn a_page_with_public_row_ids_keeps_the_id_that_a_style_names() {
+    let view = r#"component App:
+  view:
+    column:
+      for name in ["a"] key=name:
+        column:
+          text "Name" id="label"
+          input aria-labelledby="label"
+          svg width=40 height=40:
+            linearGradient id="wash":
+              stop offset=0 stop-color="red"
+            rect width=40 height=40 fill="url(#wash)"
+"#;
+    let manifest =
+        r#"{"app":{"id":"dev.exact.drawings","name":"Drawings"},"web_mounted_references":true}"#;
+    let guard = "&&!target.ownerSVGElement";
+    for (view, guarded) in [
+        (view.to_owned(), true),
+        (view.replace("url(#wash)", "red"), false),
+    ] {
+        let (dir, result) = crate::tests::build_app(manifest, &view, false);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        assert!(html.contains("scopedIds"), "{html}");
+        assert_eq!(html.contains(guard), guarded);
+    }
+}

@@ -1673,7 +1673,7 @@ An MP3 file has no edit list, so its times can also differ between players.
 | `svg`, `g`, `path`, `line`, `rect`, `circle`, `ellipse`, `polyline`, `polygon` | All six |
 | `linearGradient`, `radialGradient`, `stop` | Web, iOS. On iOS, omit `fx`, `fy` and `fr`, use only `"pad"` for `spreadMethod`, and write stops as literals. |
 | `mask` | Web, iOS. On iOS, a mask takes only shapes with solid white fills and no strokes, and the masked drawing cannot have a stroke. |
-| `clipPath` | Web, iOS. The web refuses a `clip-path="url(#id)"` reference to it, and iOS refuses a `clipPath` without one. For both hosts, use a `mask` of solid white shapes. |
+| `clipPath` | Web, iOS. Apply it with `clip-path="url(#id)"`. iOS refuses a `clipPath` without a reference. |
 | `defs` | Web, iOS. On iOS, it holds only `clipPath`, `mask` and gradient definitions that the same `svg` uses. |
 | `text` in an `svg`, `tspan`, `use`, `symbol`, `pattern`, `marker`, `foreignObject` | Web |
 | `filter`, `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight`, `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB`, `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMerge`, `feMergeNode`, `feMorphology`, `feOffset`, `fePointLight`, `feSpecularLighting`, `feSpotLight`, `feTile`, `feTurbulence` | Web |
@@ -1708,6 +1708,7 @@ Where an `svg` takes an `if` or a `for` depends on the host. The web has none of
 - **`if` on iOS, macOS, Android, Linux and Windows:** an `svg` takes one `if` that follows state, with its `elif` and `else`. Put it directly in the `svg`, with only plain shapes and groups in it and beside it. Put the `svg` in a container such as a `column`.
 - **Inside a `g` or a keyed `for` on iOS and macOS**, an `if` can show and hide shapes for each item. On iOS, a loop or branch can also define a static `clipPath`, `mask` or gradient. A reference uses the nearest enclosing branch or loop that defines the id, then the enclosing `svg`.
 - **For a second `if` directly in the `svg`, or a nested condition on Android, Linux and Windows**, keep the shape and hide it with a value, such as `r=(on ? 10 : 0)` or `fill=(on ? "red" : "none")`.
+- **On the web**, each copy of a component and each row of a `for` can define its own gradient, `mask` or other definition under one literal id. A reference uses the nearest definition around it. An `if` can define it when every branch does, the `else` included. The browser uses the first definition on the page with the id, so copies can share it, if a condition or another row can take the nearest one away, or if a conditional and an unconditional definition stand side by side.
 - **`for` on iOS, macOS, Android, Linux and Windows:** it works directly in the `svg` or in a `g`. On iOS, `exact check` refuses it in a `clipPath`, `mask` or gradient.
 
 Items that share one style can also be one shape, which is less for a host to draw. This drawing follows a list and a state without a `for` or an `if`:

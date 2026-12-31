@@ -1022,6 +1022,14 @@ pub(crate) fn expression_scoped(
         if let Some(name) = idref::repeated_id(plan, site) {
             return Ok(format!("id:{}", instance_id(plan, site, site, &name)));
         }
+        if let Some(copy) = crate::svg_refs::own_id(plan, site) {
+            return Ok(script_attribute("id", &crate::resource::quote(&copy)));
+        }
+    }
+    if id == PropId::Href && ns == super::nodes::SVG {
+        if let Some(href) = crate::svg_refs::live_href(plan, site, code) {
+            return Ok(script_attribute("href", &href));
+        }
     }
     if id == PropId::AlertPart {
         let part: String =
@@ -1272,19 +1280,7 @@ pub(crate) fn attribute_at(
         if idref::repeated_id(plan, target).is_none() || idref::linked_part(plan, target) {
             return Ok(name.into());
         }
-        let by_site = ids.by_site.get_or_init(|| {
-            let mut index = std::collections::BTreeMap::<_, Vec<_>>::new();
-            for (view, site, path) in runner.view_sites_all() {
-                index.entry(site.0 as usize).or_default().push((view, path));
-            }
-            index
-        });
-        let found: Vec<_> = by_site
-            .get(&target)
-            .into_iter()
-            .flatten()
-            .filter_map(|(view, scope)| path.starts_with(scope).then_some(*view))
-            .collect();
+        let found = ids.views.around(runner, &path, target);
         if found.len() != 1 {
             return Err(format!("id reference {name:?} from site {site} matches {} instances of target site {target}; keep exactly one in this row",found.len()));
         }
@@ -1319,6 +1315,17 @@ pub(crate) fn attribute_at(
             .collect::<Result<Vec<_>, _>>()?;
         return Ok(html_attribute(name, &resolved.join(" ")));
     }
+    if id == PropId::Href && ns == super::nodes::SVG {
+        let copy = crate::svg_refs::published_href(
+            plan,
+            site,
+            value.as_str().unwrap_or_default(),
+            |targets, name| ids.views.row_copy(plan, runner, node.id, targets, name),
+        );
+        if let Some(href) = copy {
+            return Ok(html_attribute("href", &href));
+        }
+    }
     // Keep the first copy's fragment target. Both the dialog and its direct
     // child know the dialog's view ID, so later copies need no row search.
     let mut alert_id = |part, dialog| -> Result<String, String> {
@@ -1346,7 +1353,7 @@ pub(crate) fn attribute_at(
             if idref::repeated_id(plan, site).is_some() && !idref::linked_part(plan, site) {
                 format!("{name}@{:?}", node.id)
             } else {
-                name.to_owned()
+                crate::svg_refs::own_id(plan, site).unwrap_or_else(|| name.to_owned())
             }
         };
         let attr = html_attribute("id", &idref::field::published(plan, site, &name));

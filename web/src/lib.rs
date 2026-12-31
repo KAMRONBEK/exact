@@ -16,6 +16,7 @@ mod disclosure;
 mod press_haptic;
 mod press_keys;
 mod shortcuts;
+mod svg_refs;
 mod tooltip;
 pub use agent_manifest::{build_recorded_with_agent_manifest, build_with_agent_manifest};
 mod embed_build;

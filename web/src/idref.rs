@@ -69,7 +69,52 @@ pub(crate) struct MountedIds {
     pub(super) references: Vec<(String, NodesId, PropId)>,
     pub(super) names: BTreeMap<String, (usize, NodesId, PropId)>,
     pub(super) first_alert: BTreeMap<usize, exact_core_engine::SsrViewId>,
-    pub(super) by_site: std::cell::OnceCell<std::collections::BTreeMap<usize, Vec<MountedView>>>,
+    pub(crate) views: MountedViews,
+}
+
+#[derive(Default)]
+pub(crate) struct MountedViews(std::cell::OnceCell<BTreeMap<usize, Vec<MountedView>>>);
+
+impl MountedViews {
+    /// The views of `target` in the rows and arms of `path`.
+    pub(crate) fn around(
+        &self,
+        runner: &exact_core_engine::DevStyleSnapshot,
+        path: &[exact_core_engine::SsrInstanceStep],
+        target: usize,
+    ) -> Vec<exact_core_engine::SsrViewId> {
+        let by_site = self.0.get_or_init(|| {
+            let mut index = BTreeMap::<_, Vec<_>>::new();
+            for (view, site, path) in runner.view_sites_all() {
+                index.entry(site.0 as usize).or_default().push((view, path));
+            }
+            index
+        });
+        let views = by_site.get(&target).into_iter().flatten();
+        views
+            .filter_map(|(view, scope)| path.starts_with(scope).then_some(*view))
+            .collect()
+    }
+
+    /// The published id of the one of `targets`, elements of a drawing, in the row of `from`.
+    pub(crate) fn row_copy(
+        &self,
+        plan: &Plan,
+        runner: &exact_core_engine::DevStyleSnapshot,
+        from: exact_core_engine::SsrViewId,
+        targets: &[usize],
+        name: &str,
+    ) -> Option<String> {
+        if targets.iter().any(|&target| linked_part(plan, target)) {
+            return None;
+        }
+        let (_, path) = runner.view_site_path(from)?;
+        let views = |&target: &usize| self.around(runner, &path, target);
+        match targets.iter().flat_map(views).collect::<Vec<_>>()[..] {
+            [view] => Some(format!("{name}@{view:?}")),
+            _ => None,
+        }
+    }
 }
 
 impl MountedIds {
@@ -154,17 +199,29 @@ pub(crate) fn instance_id(plan: &Plan, from: usize, site: usize, name: &str) -> 
             name.to_owned()
         });
     }
+    let (prefix, key) = row_id(plan, from, site, name);
+    format!("{}+{key}", quote(&prefix))
+}
+
+/// The id of `site` in the row of `from`: its text, and JavaScript for the key after it.
+pub(crate) fn row_id(plan: &Plan, from: usize, site: usize, name: &str) -> (String, String) {
+    let arm = plan.node(NodesId(site as u32)).arm;
     let keys = if arm == plan.node(NodesId(from as u32)).arm {
         "$ids".to_owned()
     } else {
         format!("$ids.slice(0,{})", plan.repeat_regions(arm).count())
     };
-    let prefix = quote(&format!("{name}@{site}:"));
-    if shared_suffix(plan) {
-        format!("{prefix}+$rowId({keys})")
+    let mut key = if shared_suffix(plan) {
+        format!("$rowId({keys})")
     } else {
-        format!("{prefix}+encodeURIComponent(JSON.stringify({keys}))")
+        format!("encodeURIComponent(JSON.stringify({keys}))")
+    };
+    // A browser decodes `%` in the fragment of a URL but not in an id.
+    if crate::svg_refs::in_rows(plan, site) {
+        key.push_str(".replaceAll('%',':')");
     }
+    let site = crate::svg_refs::leader(plan, site);
+    (format!("{name}@{site}:"), key)
 }
 fn route_owner(plan: &crate::plan::Plan, site: usize) -> Option<usize> {
     crate::mode::ancestry(plan, Some(NodesId(site as u32)))

@@ -40,7 +40,7 @@ function mountedIds(ids,coverage){
       if(scoped&&node!==target){node.id=scoped;scopedIds.delete(node);}
     }
     const id=/*form{*/target?.form?name.replace(/^(?:FIELD_NAMES)$/,'$&@field'):/*}else{*//*}form*/name;
-    if(target&&focusRows.get(target)?.[0]&&target.id!==id&&!root.getElementById(id)){
+    if(target&&focusRows.get(target)?.[0]/*drawings{*/&&!target.ownerSVGElement/*}else{*//*}drawings*/&&target.id!==id&&!root.getElementById(id)){
       scopedIds.set(target,target.id);
       target.id=id;
     }

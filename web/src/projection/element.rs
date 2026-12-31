@@ -327,6 +327,11 @@ pub(super) fn open(
             .then_some(runner),
         if split_prefix { Some(&excluded) } else { None },
     );
+    let [body_css, dyn_css] = [body_css, dyn_css].map(|css| {
+        crate::svg_refs::published(plan, site.0 as usize, css, |targets, name| {
+            ids.views.row_copy(plan, runner, node.id, targets, name)
+        })
+    });
     let (css, prefix_split) = if census.development {
         (format!("{prefix}{body_css}"), None)
     } else if split_prefix {
