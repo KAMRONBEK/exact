@@ -223,17 +223,24 @@ fn flows(row: &Node, tag: &str, bordered: bool, file: &File) -> bool {
 /// Whether the virtualized list of `c` with these `attrs` and `children` lowers alike for every
 /// loop that a call supplies. The list says how high a row is, since each call has rows of its own,
 /// and it reads no key of a row.
-pub(crate) fn holds_window(c: &Component, attrs: &[Attr], children: &[Node]) -> bool {
+pub(crate) fn check_window(
+    c: &Component,
+    attrs: &[Attr],
+    children: &[Node],
+) -> Result<(), &'static str> {
     let slots = Node::walk(&c.view).filter(|n| matches!(n, Node::Children { .. }));
-    matches!(children, [Node::Children { .. }])
-        && slots.count() == 1
+    if slots.count() > 1 {
+        return Err("virtual-list-children-in-multiple-places");
+    }
+    let shared = matches!(children, [Node::Children { .. }])
         && attrs.iter().any(|a| a.name == "estimated-item-height")
         && !attrs.iter().any(|a| {
             matches!(
                 a.name.as_str(),
                 "keep-mounted" | "display" | "class" | "press" | "scroll-snap-type"
             )
-        })
+        });
+    shared.then_some(()).ok_or("placed-scroller")
 }
 
 /// The property that `a` sets, without its condition.

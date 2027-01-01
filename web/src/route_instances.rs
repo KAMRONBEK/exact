@@ -62,7 +62,11 @@ impl InstanceSlots<'_> {
             } else if arm.is_some_and(framed) {
                 -1
             } else {
-                plan.repeat_regions(arm).count() as isize
+                // A supplied row inherits the loops around the call.
+                plan.lexical_arms(arm)
+                    .into_iter()
+                    .filter(|&(_, id)| plan.region(id).kind == exact_plan::RegionKind::Each)
+                    .count() as isize
             };
             framed_only &= depth < 0 || arm.is_none();
             depths.push(depth);

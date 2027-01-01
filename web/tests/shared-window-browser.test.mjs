@@ -47,11 +47,18 @@ component App:
             Feed(id="notes"):
               ${indent(notes, 14)}
             Feed(id="more"):
-              ${indent(notes, 14)}
+              for i in range(count) key=i:
+                Counter(name=\`Count \${i}\`)
         if e.name == "other":
           column navigationKey=\`\${e.id}\`:
             text "Other page"
 component Note(name: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button \`\${name} \${taps}\` press=tap height=30 appearance="none"
+component Counter(name: string):
   state taps = 0
   action tap:
     taps = taps + 1
@@ -111,7 +118,10 @@ const steps = [
   ['the first notes again', scroll('notes', 0)],
   ['a body\'s own state', page => press(page, 'Open notes 0')],
   ['more rows', page => press(page, 'Add')],
+  ['a stateful row', page => press(page, 'Count 1 0')],
   ['the last rows', scroll('more', 1e6)],
+  ['the counter again', scroll('more', 0)],
+  ['a second press', page => press(page, 'Count 1 1')],
   ['another page', async page => {
     await page.getByRole('link', {name: 'Other'}).click();
     await page.getByText('Other page').waitFor();

@@ -754,6 +754,10 @@ test "independent selections":
 /// Calls of a feed whose virtualized list draws the loop that each call supplies.
 fn feeds(calls: usize, list: &str, first: &str) -> String {
     let rows = "for item in items key=item:\n  button item press=pick(item) height=30 appearance=\"none\" testId=`${item}IN`";
+    feeds_with_rows(calls, list, first, rows)
+}
+
+fn feeds_with_rows(calls: usize, list: &str, first: &str, rows: &str) -> String {
     let calls: String = (0..calls)
         .map(|i| {
             let rows = if i == 0 { first } else { rows };
@@ -837,11 +841,7 @@ test "rows of two calls":
   tap "c1"
 "#;
     let row = "Row(name=item, id=`${item}IN`)";
-    for (row, calls) in [
-        (format!("column:\n    {row}"), 2),
-        // A component at the root of a row is expanded there. Its state keeps the list's call inline.
-        (row.to_owned(), 0),
-    ] {
+    for row in [format!("column:\n    {row}"), row.to_owned()] {
         let rows = format!("for item in items key=item:\n  {row}");
         let own = rows.replace("IN", "1");
         let second = format!(
@@ -853,11 +853,22 @@ test "rows of two calls":
         let tests = contract_syntax::parse(&source).unwrap().tests;
         for web in [true, false] {
             let (shared, inline) = lowered_for(&source, web);
-            assert_eq!(feed_calls(&shared), calls, "{row}");
+            assert_eq!(feed_calls(&shared), 2, "{row}");
             let plans = (Outcome::Accepted(shared), Outcome::Accepted(inline));
             let steps = compare(&row, plans, &tests).unwrap();
-            assert_eq!(steps > 0, calls > 0, "{row}");
+            assert!(steps > 0, "{row}");
         }
+    }
+}
+
+#[test]
+fn repeated_stateful_row_roots_keep_their_feed_shared() {
+    let row = "for item in items key=item:\n  Row(name=item, id=`${item}IN`)";
+    let source = feeds_with_rows(16, WINDOW, row, row);
+    for web in [true, false] {
+        let (shared, copied) = lowered_for(&source, web);
+        assert_eq!(feed_calls(&shared), 16);
+        assert!(shared.encode().len() < copied.encode().len());
     }
 }
 

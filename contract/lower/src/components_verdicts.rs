@@ -484,3 +484,31 @@ component Readout(label: string):
     assert_eq!(plan.component_defs.len(), 1);
     assert_eq!(plan.component_uses.len(), 2);
 }
+
+#[test]
+fn a_window_in_each_arm_reports_why_the_feed_is_copied() {
+    let calls = [true, false, true, false]
+        .map(|end| format!("      Feed(end={end}):\n        for n in range(60) key=n:\n          text `${{n}}` height=30\n"))
+        .concat();
+    let source = format!(
+        r#"component App:
+  view:
+    column:
+{calls}component Feed(end: bool):
+  slot
+  view:
+    if end:
+      list virtualized=true height=90 estimated-item-height=30 listStyle="none" scrollFollowEnd=true:
+        children
+    else:
+      list virtualized=true height=90 estimated-item-height=30 listStyle="none":
+        children
+"#
+    );
+    for web in [true, false] {
+        assert_eq!(
+            feed_copied(&source, web).as_deref(),
+            Some("virtual-list-children-in-multiple-places")
+        );
+    }
+}

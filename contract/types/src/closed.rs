@@ -312,7 +312,13 @@ fn all_sites_plain_and_complete(file: &File, closed: &BTreeSet<String>) -> BTree
                         }
                     }
                     if !children.is_empty() {
-                        stack.extend(children.iter().rev().map(|ch| (ch, plain, bad)));
+                        // The list reads its row root as an element. Check that call
+                        // expanded so lowering has the types of its local state.
+                        let window = matches!(children.as_slice(), [Node::Each { .. }])
+                            && by_name
+                                .get(name.as_str())
+                                .is_some_and(|c| contract_syntax::inline::draws_window_rows(c));
+                        stack.extend(children.iter().rev().map(|ch| (ch, plain && !window, bad)));
                     }
                     continue;
                 }

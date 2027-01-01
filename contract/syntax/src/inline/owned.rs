@@ -288,6 +288,26 @@ pub fn or_shared<T, E: Refusal>(
     compile(&shared)
 }
 
+/// Whether a virtualized list takes its rows directly from the caller.
+pub fn draws_window_rows(c: &Component) -> bool {
+    Node::walk(&c.view).any(|node| {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = node
+        else {
+            return false;
+        };
+        tag == "list"
+            && matches!(children.as_slice(), [Node::Children { .. }])
+            && attrs
+                .iter()
+                .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)))
+    })
+}
+
 /// Whether [`or_shared`] can compile `file` twice.
 pub fn inlines_shared_calls(file: &File) -> bool {
     !parted_slots(file).is_empty()
@@ -474,9 +494,21 @@ impl Ctx<'_> {
         }
     }
 
+    // A loop supplied to one unconditional window owns the same row state
+    // whether the list around it is expanded or shared.
+    pub(super) fn window_rows(&self, name: &str, children: &[Node]) -> bool {
+        self.app_root
+            && matches!(children, [Node::Each { .. }])
+            && !self.parts_fill(name)
+            && self
+                .component_index
+                .get(name)
+                .is_some_and(|&i| draws_window_rows(&self.file.components[i]))
+    }
+
     // Lift an inlined child's state and mutations under the arms around
     // `children`, where each instance mounts (LLP 1191 S4b).
-    pub(super) fn lifts_state(&self, children: &[Node]) -> bool {
+    pub(super) fn lifts_state(&self, children: &[Node], rows: bool) -> bool {
         if children.is_empty() {
             return false;
         }
@@ -498,7 +530,7 @@ impl Ctx<'_> {
                         };
                         if seen.insert((index, popover)) {
                             let c = &self.file.components[index];
-                            if !c.states.is_empty()
+                            if !c.states.is_empty() && !rows
                                 || !c.mutations.is_empty()
                                 || (!c.tasks.is_empty() && keyed_mount(self))
                             {

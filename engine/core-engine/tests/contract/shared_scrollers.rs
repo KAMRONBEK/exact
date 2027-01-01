@@ -555,6 +555,45 @@ component Feed(id: string, title: string):
     scrolls_apart(&filling);
 }
 
+#[test]
+fn a_shared_list_keeps_state_in_the_rows_of_its_caller() {
+    let source = r#"component App:
+  state focus = ""
+  action hear(key: string, event: KeyboardEvent):
+    focus = event.target
+  view:
+    column width=300 height=400 testId="page" keydown=hear:
+      text focus testId="focus"
+      Feed(id="a"):
+        for item in range(100) key=item:
+          Counter(id=`a-${item}`)
+      Feed(id="b"):
+        for item in range(100) key=item:
+          column height=30:
+            CountLabel(id=`b-${item}`)
+component Counter(id: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button id=id testId=id height=30 appearance="none" press=tap:
+      text `${id} ${taps}`
+component CountLabel(id: string):
+  state active = false
+  action flip:
+    active = !active
+  view:
+    button id=id testId=id height=30 appearance="none" press=flip:
+      text (active ? "On" : "Off")
+component Feed(id: string):
+  slot
+  view:
+    list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
+      children
+"#;
+    scrolls_apart(source);
+}
+
 /// A header above each feed and a composer below it change the height that is left for the feed.
 #[test]
 fn shared_windows_follow_the_height_that_their_parents_give_them() {

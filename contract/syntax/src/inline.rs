@@ -55,7 +55,7 @@ pub use arms::settled;
 use arms::{inline_when, Expansion};
 pub use derives::resolved_derives;
 use owned::Gate;
-pub use owned::{inlines_shared_calls, or_shared, Refusal, COPIES};
+pub use owned::{draws_window_rows, inlines_shared_calls, or_shared, Refusal, COPIES};
 pub use rename::attribute_values;
 pub(crate) use rename::map_attr_value;
 use rename::map_positional;
@@ -1193,11 +1193,17 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
                 children,
                 span,
             } if ctx.retained(name, *span, ctx.popover_child)
-                && !(Node::has_local_id_calls(children) && ctx.parts_fill(name))
-                && !ctx.lifts_state(children)
-                && !ctx.shows(name, false) =>
+                && !(Node::has_local_id_calls(children) && ctx.parts_fill(name)) =>
             {
-                vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
+                let rows = ctx.window_rows(name, children);
+                if ctx.lifts_state(children, rows) || ctx.shows(name, false) {
+                    use_node::inline_use(n, subst, ctx, &mut out);
+                } else {
+                    let blocked = ctx.row_blocked;
+                    ctx.row_blocked |= rows;
+                    vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out);
+                    ctx.row_blocked = blocked;
+                }
             }
             Node::Use { .. } => use_node::inline_use(n, subst, ctx, &mut out),
             Node::Children { span } => vnext::inline_fill(None, *span, ctx, &mut out),
