@@ -280,14 +280,55 @@ pages.blurWindow = blurred(pages.windowRows)
   .replace('    column:', '    main navigationKey=`${top(nav).id}`:')
   .replace('input aria-label', 'input blur=clear aria-label');
 
+const opening = `routes nav:
+  home "/" ?q: string = ""
+source read() -> number[]:
+  url "https://rows.example/list/1"
+component App:
+  resource items = read() as shape number[] else empty()
+  state draft = ""
+  view:
+    main:
+      input bind=draft aria-label="Draft" testId="entry"
+      column width=(10 / (searchParam(top(nav), "q") == "bad" ? 0 : 1))
+      if !pending(items):
+        text "Ready"
+`;
+
 let browser, published;
 beforeAll(async () => {
-  published = publications({...pages, ...startupLists});
+  published = publications({...pages, ...startupLists, opening});
   browser = await observedBrowser();
 }, 120_000);
 afterAll(async () => {
   await browser?.close();
   published?.close();
+});
+
+for (const cold of [true, false]) test(cold ? 'a cold session adopts without opening reads' :
+  'a refused opening leaves no adoption for the next visit', async () => {
+  const server = site(published.dirs.get('opening/development'), null, html =>
+    html.replace('function adopt(parent,rows){', '$&if(parent===r)window.adoptions++;'));
+  const page = await browser.newPage();
+  try {
+    await page.addInitScript(cold => {
+      window.exactSessionCold = cold;
+      window.adoptions = 0;
+    }, cold);
+    await page.goto(server.url + (cold ? '' : '?q=bad'));
+    if (cold) {
+      expect(server.counts().resources).toBe(0);
+      expect(await page.locator('main').getAttribute('data-site')).toBe('0');
+      expect(await page.evaluate(() => window.adoptions)).toBe(1);
+    } else {
+      expect(await page.evaluate(() => document.body.sessionHost.frame().verdict)).toBe('CommitRefused');
+      expect(await page.evaluate(() => document.body.sessionHost.open('/'))).toEqual({Ok:'/'});
+      expect(await page.evaluate(() => window.adoptions)).toBe(0);
+    }
+  } finally {
+    server.close();
+    await page.close();
+  }
 });
 
 for (const kind of Object.keys(startupLists)) test(`deferred startup keeps rows and replays a press (${kind})`, async () => {

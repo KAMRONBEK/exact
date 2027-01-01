@@ -9,7 +9,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..'), same = html => html;
 const TEXT = 'a</script><!--<script>\u2028b & "c" \\ d', LONG = 'long '.repeat(110000);
-const paused = kind => ['shell-forms', 'controls', 'lazy-controls', 'shared-edits', 'stored'].includes(kind);
+const paused = kind => ['shell-forms', 'controls', 'lazy-controls', 'shared-edits', 'stored', 'pending', 'disabled'].includes(kind);
 let pause, stream, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
 const listen = async handler => {
   const server = createServer(handler);
@@ -161,6 +161,15 @@ test('a deferred script keeps an edit on a field added by the answer', () => vis
   await reads('draft', 'ab/');
 }, {session: 'lazy-controls'}));
 
+test('a pending branch keeps an early edit in a sibling field', () => visit(async (page, reads, resume) => {
+  const note = page.getByLabel('Note');
+  await note.fill('written');
+  resume();
+  await reads('name', 'Lamp 7');
+  assert.equal(await note.inputValue(), 'written');
+  assert.equal(await page.getByTestId('note').textContent(), 'written');
+}, {session: 'pending', page: 'fallback'}));
+
 test('a press before the next field arrives reads its initial value', () => {
   const chunk = Promise.withResolvers();
   return visit(async (page, reads, resume) => {
@@ -224,7 +233,11 @@ test('a refused shell URL releases the early submit listener', () => visit(async
   }));
 }, {session: 'shell-forms', address: '/products/%FF'}), 30000);
 
-for (const gesture of ['Keep', 'Enter']) test(gesture + ' before the shared boot keeps the draft without navigating', () => visit(async (page, reads, resume) => {
+for (const [session, when, gestures] of [
+  ['shared-edits', 'before the shared boot', ['Keep', 'Enter']],
+  ['pending', 'on a control added by an answer', ['Keep', 'Enter']],
+  ['disabled', 'on a control enabled by an answer', ['Keep', 'Enter']]
+]) for (const gesture of gestures) test(gesture + ' ' + when + ' keeps the draft without navigating', () => visit(async (page, reads, resume) => {
   const field = page.getByLabel('Draft');
   await field.fill('ab');
   // WebKit can defer animation frames until the parser resumes. Space activates the button now.
@@ -238,7 +251,7 @@ for (const gesture of ['Keep', 'Enter']) test(gesture + ' before the shared boot
   resume();
   await page.waitForLoadState('networkidle');
   assert.equal(await page.getByTestId('draft').textContent(), 'cd/ab');
-}, {session: 'shared-edits'}), 30000);
+}, {session}), 30000);
 
 test('the published fallback keeps a route choice but skips a resource choice', () => visit(async (page, reads, resume) => {
   await page.getByLabel('Here').press('Space');

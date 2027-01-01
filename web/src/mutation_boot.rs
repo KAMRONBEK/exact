@@ -187,6 +187,12 @@ pub(super) fn activate(
         && !cooperative
         && !routed
         && !controls.activates_early();
+    let (before, after) = if data_module && routed {
+        crate::routes::requests::EARLY_TRAVERSAL
+    } else {
+        ("", "")
+    };
+    let mut after = after.to_owned();
     let mut adoption = crate::routes::requests::adopt(plan, answers);
     if isolated {
         let capture = locals.then_some(instance_slots);
@@ -196,15 +202,29 @@ pub(super) fn activate(
         } else {
             adoption.patch("view()", "publishedView()")?;
         }
+    } else if !cold_patch
+        && !controls.ordinary
+        && (page.cold.reader || page.cold.choice_reader || page.cold.actions())
+        && pending_placement(plan)
+    {
+        // Until the gates run, pending() is false even for a read the document shows
+        // as pending. Adopt the first turn's rows before patching can overwrite an edit.
+        let cold = pick(
+            development,
+            "if(globalThis.exactSessionCold)adopt(r,view());else ",
+        );
+        js.push_str("const commit=commitView;");
+        adoption.patch(
+            "adopt(r,view());",
+            &format!("{cold}commitView=()=>{{commitView=commit;adopt(r,prepared);commit();}};"),
+        )?;
+        // A refused turn returns before commitView. Disarm it before replay or navigation.
+        after.insert_str(0, "commitView=commit;");
     }
     if guards {
         adoption = crate::routes::requests::unless_refused(&adoption, development);
     }
-    let traversal = if data_module && routed {
-        crate::routes::requests::EARLY_TRAVERSAL
-    } else {
-        ("", "")
-    };
+    let traversal = (before, after.as_str());
     if startup {
         page.boot.startup = Some(crate::routes::requests::startup_activation(
             js,
@@ -350,4 +370,51 @@ pub(super) fn activate(
         asks,
         adopt,
     })
+}
+
+fn pending_placement(plan: &Plan) -> bool {
+    if plan.resources.is_empty() {
+        return false;
+    }
+    let mut pending = false;
+    let inputs = plan
+        .regions
+        .iter()
+        .filter(|r| crate::regions::included(plan, r.parent, r.arm))
+        .filter(|r| !waiting_label(plan, r))
+        .flat_map(|r| [r.subject, r.key])
+        .collect();
+    crate::active::view_inputs(plan, inputs, true, |op, id| {
+        pending |=
+            op == Opcode::PendingResource && !sources::platform(plan, &plan.resources[id as usize]);
+    });
+    pending
+}
+
+// A waiting label occupies the same place as the row it replaces. It has no
+// early input of its own and leaves every sibling at its published position.
+fn waiting_label(plan: &Plan, region: &exact_plan::RegionsRow) -> bool {
+    use exact_kernel_style::NodeType;
+    if region.kind != exact_plan::RegionKind::When {
+        return false;
+    }
+    let mut arms = region.arms.iter();
+    let (Some(yes), Some(no)) = (arms.next(), arms.next()) else {
+        return false;
+    };
+    let single = |arm| match plan.sole_children(None, Some(arm)) {
+        Some(([site], [])) => Some(plan.node(exact_plan::NodesId(*site as u32))),
+        _ => None,
+    };
+    let (Some(first), Some(second)) = (single(yes), single(no)) else {
+        return false;
+    };
+    let text = |node: &exact_plan::NodesRow| {
+        node.node_type == NodeType::Text as u8 && node.handlers.is_empty()
+    };
+    text(&first)
+        && (text(&second)
+            || crate::plan::direct(plan, region.subject)
+                .is_some_and(|op| op.op == Opcode::PendingResource)
+                && second.node_type == NodeType::Control as u8)
 }
