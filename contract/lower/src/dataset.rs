@@ -681,6 +681,14 @@ fn hint_choices(a: &Attr) -> bool {
 }
 
 impl Lowerer<'_> {
+    fn fits_placeholder(&self) -> bool {
+        self.profile != crate::Profile::Terminal
+            && matches!(
+                self.cx.named_host,
+                None | Some("ios" | "macos" | "web" | "android")
+            )
+    }
+
     pub(crate) fn placeholder_choices(
         &self,
         tag: &str,
@@ -690,14 +698,6 @@ impl Lowerer<'_> {
     ) -> Result<Option<Attr>, LowerError> {
         if !matches!(tag, "input" | "textarea") || !hint_choices(a) {
             return Ok(None);
-        }
-        if self.profile == crate::Profile::Terminal
-            || !matches!(
-                self.cx.named_host,
-                None | Some("ios" | "macos" | "web" | "android")
-            )
-        {
-            return err("lower-attr-tag", "A list of `placeholder` alternatives needs Android, iOS, macOS or the web. Use one placeholder string on this host.", a.span);
         }
         if tag != "input"
             || !crate::controls::sized_input(tag, attrs)
@@ -729,14 +729,8 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
-        // Only the separators inserted here may reach the field as line feeds.
-        let mut parts = Vec::new();
-        for (i, item) in items.iter().enumerate() {
-            if i > 0 {
-                parts.push(Text("\n".into()));
-            }
-            if let Expr::Str(text, _) = item {
-                parts.push(Text(text.replace("\r\n", " ").replace(['\r', '\n'], " ")));
+        for item in items.iter() {
+            if matches!(item, Expr::Str(..)) {
                 continue;
             }
             if !contract_types::infer(item, scope, &self.types.shapes)
@@ -747,6 +741,29 @@ impl Lowerer<'_> {
                     "Use a string for each `placeholder` alternative.",
                     item.span(),
                 );
+            }
+        }
+        // Select before replacing line breaks, which never makes a hint empty.
+        let fallback;
+        let items = if self.fits_placeholder() {
+            &items[..]
+        } else {
+            fallback = items
+                .iter()
+                .cloned()
+                .reduce(|earlier, later| crate::labelled_by::fallback(later, earlier))
+                .unwrap();
+            std::slice::from_ref(&fallback)
+        };
+        // Only the separators inserted here may reach the field as line feeds.
+        let mut parts = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 {
+                parts.push(Text("\n".into()));
+            }
+            if let Expr::Str(text, _) = item {
+                parts.push(Text(text.replace("\r\n", " ").replace(['\r', '\n'], " ")));
+                continue;
             }
             let mut text = item.clone();
             for end in ["\r\n", "\r", "\n"] {
@@ -1179,7 +1196,7 @@ impl Lowerer<'_> {
         words.extend(hint_size.as_ref());
         let choices = attrs
             .iter()
-            .find(|a| tag == "input" && hint_choices(a))
+            .find(|a| tag == "input" && hint_choices(a) && self.fits_placeholder())
             .map(|a| Attr {
                 name: HINT_CHOICES_KEY.into(),
                 value: Expr::Str("true".into(), a.span),
