@@ -46,10 +46,11 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
     return field.inputValue();
   };
 
-  for (const mode of ['release', 'development']) for (const name of ['fields', 'routed', 'number']) {
+  for (const mode of ['release', 'development']) for (const name of ['fields', 'routed', 'number', 'shared']) {
     test(`${engine} ${name} ${mode} keeps what is typed into a date, time or number field`, async () => {
       const plain = {};
-      const typed = name === 'number' ? ['Count'] : Object.keys(fields);
+      const onlyNumber = name === 'number' || name === 'shared';
+      const typed = onlyNumber ? ['Count'] : Object.keys(fields);
       await open(null, async page => {
         for (const label of typed) {
           const [kind, value, keys] = fields[label];
@@ -61,6 +62,15 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
       if (engine === 'chromium') for (const label of typed) expect(plain[label], label).toBe(fields[label][3]);
       await open(`${name}-${mode}`, async page => {
         const status = page.getByRole('status');
+        if (name === 'shared') {
+          const types = await page.locator('input').evaluateAll(nodes => nodes.map(n => n.type));
+          expect(types).toEqual(['email', 'tel', 'url', 'number', 'text']);
+          await page.getByLabel('Email').fill('field@example.org');
+          await page.getByLabel('Phone').fill('123');
+          await page.getByLabel('Site').fill('https://example.org/');
+          await page.getByLabel('Name').fill('Home');
+          expect(await status.innerText()).toBe('field@example.org 123 https://example.org/ Home 7');
+        }
         for (const label of typed) {
           const field = page.getByLabel(label, {exact: true});
           expect(await type(page, field, fields[label][2]), label).toBe(plain[label]);
@@ -75,7 +85,7 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
         await type(page, count, ['-']);
         await count.blur();
         expect(await count.inputValue()).toBe('7');
-        if (name === 'number') return;
+        if (onlyNumber) return;
         const end = page.getByLabel('End');
         expect(await end.inputValue()).toBe('14:00');
         expect(await status.innerText()).toContain(' 14:00 ');

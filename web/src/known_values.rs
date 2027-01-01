@@ -43,6 +43,43 @@ pub(crate) fn decides(plan: &Plan) -> bool {
     decided(plan).next().is_some() || expressions(plan).into_iter().any(expression)
 }
 
+/// Evaluate only the props the expression reads, keeping arguments from the same call together.
+/// A single live result leaves the expression to the rules for changing values.
+pub(crate) fn at_calls(plan: &crate::plan::Plan, code: Code) -> Option<Vec<Value>> {
+    let body = plan.code(code);
+    let inputs: Vec<_> = crate::active::access(plan, code, Opcode::LoadDerive)
+        .into_iter()
+        .filter_map(|id| Some((id, plan.component_prop(id)?)))
+        .collect();
+    let mut caller = Derives::default();
+    let Some(&(_, (def, _))) = inputs.first() else {
+        return Some(vec![Body::read(plan, body, &[], &mut caller)?.value?]);
+    };
+    let mut values = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for call in plan.component_uses.iter().filter(|call| call.def == def) {
+        let mut args = Vec::new();
+        for &(id, (owner, index)) in &inputs {
+            if owner != def {
+                return None;
+            }
+            let arg = plan.arg(ArgsId(call.args.start + index)).expr;
+            args.push((id, arg));
+        }
+        if !seen.insert(args.clone()) {
+            continue;
+        }
+        let mut derives = Derives::default();
+        for (id, arg) in args {
+            let value = crate::plan::scalar_literal(plan, arg)
+                .or_else(|| Body::read(plan, plan.code(arg), &[], &mut caller)?.value)?;
+            derives.known.insert(id, Read::Value(value));
+        }
+        values.push(Body::read(plan, body, &[], &mut derives)?.value?);
+    }
+    (!values.is_empty()).then_some(values)
+}
+
 /// The plan with its known values worked out.
 pub(crate) fn settle(plan: Plan, notes: &contract_lower::Expansions) -> Result<Settled, String> {
     let codes = expressions(&plan);

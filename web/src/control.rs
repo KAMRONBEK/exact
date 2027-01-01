@@ -46,6 +46,32 @@ const OBSERVED_INPUT: &str = "if(e._controlRead)return;e._controlRead=true;if(n.
 const RETIRE_IME: &str = "r._ime?.abort();r._ime=r.oninput=null;";
 const CONSUMED_RESTORATION: &str = "if(n._restored!==undefined){const seen=n._restored;delete n._restored;if(p.value===seen)continue;}";
 
+#[derive(Default)]
+pub(crate) struct InputTypes {
+    pub(crate) password: bool,
+    number: bool,
+    selectable: bool,
+}
+
+pub(crate) fn fixed_input_types(plan: &Plan, site: usize) -> Option<InputTypes> {
+    let binding = props::binding(plan, site, PropId::Type)?;
+    let mut types = InputTypes::default();
+    let mut include = |kind: &str| {
+        let number = kind.eq_ignore_ascii_case("number");
+        types.number |= number;
+        types.password |= kind.eq_ignore_ascii_case("password");
+        types.selectable |= !number && !kind.eq_ignore_ascii_case("email");
+    };
+    if let Some(kind) = props::literal(plan, site, PropId::Type) {
+        include(&kind);
+    } else {
+        for value in crate::known_values::at_calls(plan, binding.expr)? {
+            include(value.as_str()?);
+        }
+    }
+    Some(types)
+}
+
 pub(crate) fn textarea_markup(html: &mut String, value: Option<&str>) {
     if let Some(value) = value {
         // The parser consumes one initial line feed after the opening tag.
@@ -569,14 +595,6 @@ impl Hooks {
             hooks.textarea |= textarea;
             let kind = row_kind(plan, site, &node);
             hooks.managed_textarea |= textarea && kind == 2;
-            if kind == 2 && bound_value(plan, &node) {
-                // A dynamic input type can become selectable after activation.
-                hooks.text_writer |= textarea
-                    || !matches!(
-                        props::literal(plan, site, PropId::Type).as_deref(),
-                        Some("email" | "number")
-                    );
-            }
             if kind == 0 {
                 continue;
             }
@@ -611,8 +629,11 @@ impl Hooks {
                 );
                 hooks.unbound_text |= !bound;
                 hooks.text |= reads;
-                hooks.typed_keys |=
-                    reads && props::literal(plan, site, PropId::Type).as_deref() == Some("number");
+                let types = fixed_input_types(plan, site);
+                hooks.typed_keys |= reads && types.as_ref().is_some_and(|t| t.number);
+                // Both the default type and a changing text/password field support selection.
+                hooks.text_writer |=
+                    bound_value(plan, &node) && (textarea || types.is_none_or(|t| t.selectable));
                 let completion = events().any(|event| event == Compositionend);
                 hooks.completion |= completion;
                 hooks.starts |= events().any(|event| event == Compositionstart);

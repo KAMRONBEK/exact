@@ -870,8 +870,8 @@ pub(crate) fn password_type(plan: &Plan, site: usize) -> Result<bool, String> {
     let Some(binding) = binding(plan, site, PropId::Type) else {
         return Ok(false);
     };
-    if let Some(value) = literal(plan, site, PropId::Type) {
-        return Ok(value.eq_ignore_ascii_case("password"));
+    if let Some(types) = crate::control::fixed_input_types(plan, site) {
+        return Ok(types.password);
     }
     let probe = plan.unselected();
     let mut scope = Scope::at_arm(&probe, plan.node(exact_plan::NodesId(site as u32)).arm);
