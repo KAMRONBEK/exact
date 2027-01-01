@@ -302,9 +302,20 @@ pub fn draws_window_rows(c: &Component) -> bool {
     Node::walk(&c.view).any(window_outlet)
 }
 
+/// The loop or slot between optional fixed views. Lowering checks the views and the host.
+pub fn window_body(nodes: &[Node]) -> &[Node] {
+    let mark = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "view");
+    match nodes {
+        [first, middle @ .., last] if mark(first) && mark(last) => middle,
+        [first, rest @ ..] if mark(first) => rest,
+        [rest @ .., last] if mark(last) => rest,
+        _ => nodes,
+    }
+}
+
 fn window_outlet(node: &Node) -> bool {
     matches!(node, Node::Element { tag, attrs, children, .. }
-        if tag == "list" && matches!(children.as_slice(), [Node::Children { .. }])
+        if tag == "list" && matches!(window_body(children), [Node::Children { .. }])
             && attrs.iter().any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _))))
 }
 

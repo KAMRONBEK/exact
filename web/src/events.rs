@@ -934,6 +934,7 @@ fn runtime_for(
             hooks.contained_reach,
             retire,
             hooks.window_measured_reach,
+            hooks.window_marks,
             kinds.contains(&EventKind::Reachstart),
             hooks.window_margin.0,
             hooks.window_margin.1,

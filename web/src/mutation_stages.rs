@@ -106,7 +106,11 @@ pub(super) fn adopted_row(
     let mut adopt_site = page.cold.bind_action(plan, shaped);
     adopt_site.push_if(
         adoption_inputs.window,
-        "if(row.windowPitch!==undefined&&node.firstElementChild)windowAdopt({rail:node.firstElementChild,slots:node._bakedSlots=new Map()},row.children);",
+        if census.list_windows.marks {
+            "if(row.windowPitch!==undefined&&node.firstElementChild)windowAdopt({rail:row.windowBefore?node.children[1]:node.firstElementChild,slots:node._bakedSlots=new Map()},row.children);"
+        } else {
+            "if(row.windowPitch!==undefined&&node.firstElementChild)windowAdopt({rail:node.firstElementChild,slots:node._bakedSlots=new Map()},row.children);"
+        },
     );
     if !controls.ordinary && controls.activates_early() {
         crate::control::admission::writer();

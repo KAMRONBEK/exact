@@ -65,7 +65,8 @@ use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
 pub use owned::{
-    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, Refusal, COPIES,
+    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, window_body, Refusal,
+    COPIES,
 };
 pub use rename::attribute_values;
 pub(crate) use rename::map_attr_value;

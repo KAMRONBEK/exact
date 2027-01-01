@@ -9,6 +9,8 @@ use exact_kernel_style::style::{
 };
 use exact_kernel_style::{StyleId, StyleMask, StyleProps};
 
+mod marks;
+
 /// Explain how to keep a horizontal strip on a target without drag reordering.
 pub fn strip_reorder_refusal(target: &str, span: Span) -> LowerError {
     LowerError {
@@ -180,7 +182,7 @@ impl Lowerer<'_> {
         {
             return None;
         }
-        let [Node::Each { body, .. }] = children else {
+        let [Node::Each { body, .. }] = contract_syntax::inline::window_body(children) else {
             return None;
         };
         let [Node::Element {
@@ -895,7 +897,7 @@ impl Lowerer<'_> {
             if !virtualized {
                 return err("lower-list-virtualized", "`keep-mounted` names rows a virtualized list keeps mounted wherever its window is; it goes on `list virtualized=true`, whose rows are the only ones that unmount", keep.span);
             }
-            self.check_row_keys(keep, children, scope)?;
+            self.check_row_keys(keep, contract_syntax::inline::window_body(children), scope)?;
         }
         if let Some(bind) = literal(attrs, "bind").filter(|_| tag == "list") {
             if !virtualized {
@@ -968,6 +970,7 @@ impl Lowerer<'_> {
         if matches!(opt.value, Expr::Bool(false, _)) {
             return Ok(());
         }
+        let children = self.window_body(attrs, children, span)?;
         if let Some(id) = literal(attrs, "id") {
             self.check_visible_keys(id, children, scope)?;
         }
@@ -989,42 +992,6 @@ impl Lowerer<'_> {
             return Ok(());
         }
         self.check_window_rows(children, span)
-    }
-
-    /// Check what a virtualized list draws: one loop of one element in normal flow.
-    pub(super) fn check_window_rows(
-        &self,
-        children: &[Node],
-        span: Span,
-    ) -> Result<(), LowerError> {
-        let [Node::Each {
-            var, index, body, ..
-        }] = children
-        else {
-            return err(
-                "lower-collection-template",
-                "a virtualized list holds exactly one direct `for` and nothing beside it; a header, footer, loading or streaming row is a row of that `for`'s collection, appended by a derive (`contract vocab long-lists`)",
-                span,
-            );
-        };
-        self.check_nested(body, false)?;
-        let [Node::Element { tag, attrs, .. }] = body.as_slice() else {
-            return err("lower-collection-template", "a `for` in a virtualized list needs exactly one element flow root (wrap conditional or multiple roots in column)", span);
-        };
-        if tag == "dialog" {
-            return err(
-                "lower-collection-flow",
-                "a virtual row root must participate in normal flow",
-                span,
-            );
-        }
-        // An unknown class is the node's own refusal; here it has no rows.
-        let mut expanded = attrs.clone();
-        if let Some((_, rows)) = self.class_rows(attrs).ok().flatten() {
-            expanded.extend(rows);
-        }
-        self.fold_margin_templates(&mut expanded);
-        self.collection_flow(&expanded, attrs.len(), None, [Some(var), index.as_deref()])
     }
 
     /// `reorderdrop`'s action takes the dragged row's key and the key it

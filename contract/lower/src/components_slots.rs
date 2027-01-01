@@ -246,14 +246,16 @@ pub(crate) fn check_window(
         }
         if Node::walk(&c.view).any(|node| {
             matches!(node, Node::Element { attrs: other, children, .. }
-                if matches!(&children[..], [Node::Children { .. }])
+                if matches!(contract_syntax::inline::window_body(children), [Node::Children { .. }])
                     && !same_window(attrs, other))
         }) {
             return Err("virtual-lists-differ");
         }
     }
-    let shared = matches!(children, [Node::Children { .. }])
-        && attrs.iter().any(|a| a.name == "estimated-item-height")
+    let shared = matches!(
+        contract_syntax::inline::window_body(children),
+        [Node::Children { .. }]
+    ) && attrs.iter().any(|a| a.name == "estimated-item-height")
         && !attrs.iter().any(|a| {
             matches!(
                 a.name.as_str(),

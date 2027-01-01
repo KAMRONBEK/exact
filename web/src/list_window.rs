@@ -53,6 +53,8 @@ pub(crate) struct Window {
     /// The length of every item is known before the item is built.
     exact: bool,
     padded: bool,
+    /// Order of the loop or slot between the fixed views, when there are any.
+    pub between: Option<u32>,
     pub pins: bool,
     keep: Option<exact_plan::Code>,
     estimate: Option<exact_plan::Code>,
@@ -273,6 +275,12 @@ pub(crate) fn end_refusal(plan: &Plan, id: NodesId) -> Option<&'static str> {
     if node.node_type != NodeType::List as u8 {
         return None;
     }
+    if lists::enabled(plan, id)
+        && plan.nodes_at(Some(id), node.arm).next().is_some()
+        && pitch(plan, id).is_none()
+    {
+        return Some("The web needs a window to place a fixed view beside the loop. Use a plain row with a height in points or move the view outside the list.");
+    }
     match hold(plan, &node) {
         Some(0) => None,
         None => Some("On the web `scrollFollowEnd` is `true` or `false`, not an expression."),
@@ -315,7 +323,6 @@ fn admit(
     (node.node_type == NodeType::List as u8
         && matches!(prop(node, PropId::Virtualized), Some(Value::Bool(true)))
         && (across || allows(node, Display, &["block"]))
-        && plan.nodes_at(Some(id), node.arm).next().is_none()
         && in_flow(node)
         && (across || !has_style(node, RowGap)))
     .then_some(())?;
@@ -431,6 +438,11 @@ fn admit(
     // Document ports already account for padding via the rail bounding rect.
     let padded =
         !document && (has_style(node, padding) || across && has_style(node, PaddingInlineStart));
+    let between = plan.nodes_at(Some(id), node.arm).next().map(|_| {
+        plan.slots_at(Some(id), node.arm)
+            .next()
+            .map_or(region.order, |(_, slot)| slot.order)
+    });
     let padded = padded || leftward && has_style(node, PaddingRight);
     if document {
         (one_of(node, Display, &["block"])
@@ -468,7 +480,8 @@ fn admit(
         }
     };
     let hold = hold(plan, node)?;
-    let short = bounded
+    let short = between.is_none()
+        && bounded
         && hold == 0
         && !flex_port
         && port.is_none()
@@ -618,6 +631,7 @@ fn admit(
                 || crate::commands::selected(plan).seek && scrolls_smoothly(plan)),
         goals: crate::commands::selected(plan).seek,
         padded,
+        between,
         keep,
         estimate,
         pins,
@@ -1156,8 +1170,14 @@ pub(crate) fn leftward(plan: &Plan) -> bool {
     windows(plan).values().any(|w| w.leftward)
 }
 
+pub(crate) fn marks(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.between.is_some())
+}
+
 pub(crate) fn padded(plan: &Plan) -> bool {
-    windows(plan).values().any(|w| w.padded || w.loose())
+    windows(plan)
+        .values()
+        .any(|w| w.padded || w.between.is_some() || w.loose())
 }
 
 pub(crate) fn holds_end(plan: &Plan) -> bool {
@@ -1329,7 +1349,8 @@ window_flags! {
     measured_element => window.measured && !window.document,
     // Home and End scroll no strip.
     end_keys => window.measured && !window.document && !window.across,
-    padded => window.padded,
+    padded => window.padded || window.between.is_some(),
+    pub marks => window.between.is_some(),
     pub across => window.across,
     pub leftward => window.leftward,
     shares => window.share && window.across,

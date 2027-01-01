@@ -219,6 +219,7 @@ row_hooks! {
     window_rows: bool = false,
     window_items: bool = false,
     window_reach: bool = false,
+    window_marks: bool = false,
     window_across: bool = false,
     window_leftward: bool = false,
     window_snaps: bool = false,

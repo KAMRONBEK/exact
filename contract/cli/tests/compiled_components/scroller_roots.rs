@@ -938,6 +938,47 @@ fn a_call_that_supplies_no_single_loop_is_refused_as_a_copy_is() {
 }
 
 #[test]
+fn a_fixed_view_beside_a_virtual_loop_is_web_only() {
+    let feed = feeds(4, WINDOW, LABELS);
+    for body in [
+        "view height=1\n        children",
+        "children\n        view height=2",
+        "view height=1\n        children\n        view height=2",
+    ] {
+        let source = feed.replace("children", body);
+        let (shared, copied) = lowered_for(&source, true);
+        assert_eq!((feed_calls(&shared), feed_calls(&copied)), (4, 0));
+        assert_both_refused(
+            compile_both_source(&source).unwrap(),
+            "lower-collection-template",
+        );
+    }
+    for mark in [
+        "view height=0",
+        "view height=more",
+        "if more > 0:\n          view height=1",
+        "view height=1:\n          text \"Title\"",
+    ] {
+        let source = feed.replace("children", &format!("{mark}\n        children"));
+        for errors in refusals(&source) {
+            assert_eq!(errors.unwrap()[0].0, "lower-collection-template");
+        }
+    }
+    let kept = WINDOW.to_owned() + " keep-mounted=[1]";
+    let source = feeds(2, &kept, LABELS);
+    let marked = source.replace("children", "view height=1\n        children");
+    for [plain, marked] in std::iter::zip(refusals(&source), refusals(&marked)).map(<[_; 2]>::from)
+    {
+        let [plain, marked] = [plain, marked].map(|errors| {
+            let (id, message, _) = errors.unwrap().swap_remove(0);
+            (id, message)
+        });
+        assert_eq!(plain.0, "lower-attr-type");
+        assert_eq!(marked, plain);
+    }
+}
+
+#[test]
 fn visible_keys_follow_the_loop_of_each_call() {
     let source = r#"type Port = { visibleKeys: string[] }
 type Geo = { scroll: Port? }
@@ -958,6 +999,10 @@ component Feed(id: string):
       children
 "#;
     assert_both_refused(compile_both_source(source).unwrap(), "lower-visible-keys");
+    let marked = source.replace("      children", "      view height=1\n      children");
+    for errors in refusals(&marked) {
+        assert_eq!(errors.unwrap()[0].0, "lower-visible-keys");
+    }
     let valid = source.replace("visibleKeys: string[]", "visibleKeys: number[]");
     let (shared, _) = accepted(&valid);
     assert_eq!(uses(&shared), [("Feed", 2)]);

@@ -78,6 +78,7 @@ pub(super) fn hooks(
     row_hooks.window_rows = census.list_windows.enabled();
     row_hooks.window_items = census.list_windows.patch_items;
     row_hooks.window_reach = census.list_windows.reach;
+    row_hooks.window_marks = census.list_windows.marks;
     row_hooks.window_across = census.list_windows.across;
     row_hooks.window_leftward = census.list_windows.leftward;
     row_hooks.window_snaps = census.list_windows.snaps;

@@ -129,6 +129,7 @@ pub(crate) fn runtime(
     contained: bool,
     retire: bool,
     (measured, measured_end): (bool, bool),
+    marks: bool,
     start: bool,
     margin: bool,
     uniform: Option<EdgeMargin>,
@@ -164,6 +165,16 @@ pub(crate) fn runtime(
     };
     let index = if start { "start?0:len-1" } else { "len-1" };
     let rect = format!("{state}.slots.get({index})?.firstElementChild?.getBoundingClientRect()");
+    let rect = if marks && window_rows {
+        let side = if start {
+            format!("(start?{state}.before:{state}.after)")
+        } else {
+            format!("{state}.after")
+        };
+        format!("{side}?.firstElementChild?.getBoundingClientRect()||{rect}")
+    } else {
+        rect
+    };
     let bounds = if start_only {
         format!("({rect}||{{}})")
     } else {

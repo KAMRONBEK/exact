@@ -268,6 +268,7 @@ fn reach_mechanism_byte_reading() {
         (false, false),
         false,
         false,
+        false,
         None,
         false,
     );
@@ -341,6 +342,7 @@ fn reach_fixture_and_helper_cost() {
         true,
         false,
         (false, false),
+        false,
         false,
         false,
         None,

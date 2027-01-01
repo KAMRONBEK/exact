@@ -64,14 +64,19 @@ impl Window {
     }
 }
 
-/// The only region under a parent, where nothing else is.
+/// A list can put fixed views beside its loop. A fill still supplies only the loop.
 pub(super) fn sole_region<'a>(
     plan: &'a Plan,
     parent: Option<NodesId>,
     arm: Option<ArmsId>,
 ) -> Option<&'a RegionsRow> {
     match plan.sole_children(parent, arm)? {
-        ([], [region]) => Some(&plan.regions[*region]),
+        (nodes, [region])
+            if nodes.is_empty()
+                || parent.is_some_and(|p| exact_core_plan::lists::enabled(plan, p)) =>
+        {
+            Some(&plan.regions[*region])
+        }
         _ => None,
     }
 }
@@ -112,7 +117,7 @@ fn admit_fills(
     def: exact_plan::ComponentDefsId,
     fills: &mut BTreeMap<(ArmsId, NodesId), Window>,
 ) -> Option<Window> {
-    if plan.children(Some(id), node.arm) != (&[], &[]) {
+    if !plan.children(Some(id), node.arm).1.is_empty() {
         return None;
     }
     let frames = plan.component_use_frames.iter();
