@@ -1232,6 +1232,12 @@ impl LayoutJob {
                     new_parent_epoch,
                 })));
         }
+        // A box with a parent reads the page of its root. If it becomes a root again, its page is new.
+        if let Some(height) = self.tree.set_page(key, None) {
+            if self.state.txn.active {
+                (self.state.txn.undo).push(TxnUndo::Page(key, Some(height)));
+            }
+        }
         if old_parent.is_none() && self.state.accepted_roots.contains_key(&key) {
             // A root given a parent: its layout as a root is retired, so that being a
             // root again later is a first layout and not a change from this one.

@@ -214,3 +214,57 @@ fn two_windows_resized_in_place_keep_their_waiting_records_apart() {
         }
     }
 }
+
+/// The lines of vertical text in a row are as long as the page is high (CSS Writing Modes 4 §7.3.1).
+/// A root on a page as high as its content moves into a page 100 high, and is a root again once the
+/// box around it goes. A move that is undone leaves nothing to lay out.
+#[test]
+fn a_box_reads_the_height_of_the_page_that_it_is_in() {
+    let mut tree = SimpleTree::default();
+    let page = tree.insert(None, style(Display::Block));
+    let around = tree.insert(Some(page), style(Display::Block));
+    let moved = tree.insert(None, style(Display::Block));
+    let row = tree.insert(Some(moved), flex(FlexDirection::Row));
+    let mut vertical = style(Display::Block);
+    vertical.writing.mode = WritingMode::VerticalRl;
+    let words = tree.insert(Some(row), vertical);
+    tree.set_text(words, "one two three four".into());
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+    registry.flex = exact_layout_flex::flex_factory;
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    job.set_shaper(Some(Box::new(DeterministicShaper::default())));
+    let mut turn = |edit: fn(&mut LayoutSession, [NodeKey; 2]), root, height, undone: bool| {
+        job.begin_txn();
+        edit(&mut job, [moved, around]);
+        let mut space = in_width(320);
+        space.available[1] = height;
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, space, Solver::Block)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        let done = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
+        drop(task);
+        let spent = done.unwrap().spent;
+        if undone {
+            while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+        } else {
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        }
+        let text = job.accepted_fragment(words).unwrap();
+        (job.arena().get(text).size.height, spent)
+    };
+    let (alone, _) = turn(|_, _| {}, moved, Available::MaxContent, false);
+    assert!(alone > units(100));
+    let into =
+        |job: &mut LayoutSession, [moved, around]: [_; 2]| job.txn_reparent(moved, around, 0);
+    turn(into, page, Available::Definite(units(100)), true);
+    let again = turn(|_, _| {}, moved, Available::MaxContent, false);
+    assert_eq!(again, (alone, 0));
+    let (inside, _) = turn(into, page, Available::Definite(units(100)), false);
+    assert!(inside <= units(100), "{inside:?}");
+    let out = |job: &mut LayoutSession, [_, around]: [_; 2]| {
+        job.txn_remove_begin(around);
+        while !job.txn_remove_step() {}
+    };
+    let (out, _) = turn(out, moved, Available::MaxContent, false);
+    assert_eq!(out, alone);
+}
