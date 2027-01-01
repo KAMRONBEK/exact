@@ -54,6 +54,10 @@ pub(super) fn engine<C: crate::Sources>(
     };
     #[cfg(feature = "drops")]
     let ended = wake.clone();
+    #[cfg(all(feature = "authored-tests", feature = "shell"))]
+    let framed = app.framed();
+    #[cfg(all(feature = "authored-tests", not(feature = "shell")))]
+    let framed = true;
     let mut display = Display::start(
         &app.program,
         app.calls,
@@ -563,7 +567,14 @@ pub(super) fn engine<C: crate::Sources>(
             }
             // The window has its messages about fields and documents by now.
             #[cfg(feature = "authored-tests")]
-            if observations::publish(&display, handle, &delivered, !elsewhere, hold, &changes)? {
+            if observations::publish(
+                &display,
+                handle,
+                &delivered,
+                framed && !elsewhere,
+                hold,
+                &changes,
+            )? {
                 observations::keep_still(hold.take())?;
             }
             let clock = start.elapsed();

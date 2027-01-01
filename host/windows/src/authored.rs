@@ -24,6 +24,89 @@ fn overlay_uses_the_fixture_in_place_of_the_system_desktop() {
     assert_eq!(displays(|_| None, system), system());
 }
 
+/// Both presenters answer in physical client pixels, in RGB order.
+fn crop(
+    request: &[u8],
+    (width, height): (u32, u32),
+    pixel: impl Fn(usize) -> [u8; 3],
+) -> Option<Vec<u8>> {
+    let [x, y, w, h]: [u32; 4] = serde_json::from_slice(request).ok()?;
+    if x.checked_add(w)? > width || y.checked_add(h)? > height {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
+    for row in y..y + h {
+        let start = row as usize * width as usize + x as usize;
+        rgb.extend((start..start + w as usize).flat_map(&pixel));
+    }
+    Some(rgb)
+}
+
+/// A frame stretched at presentation has no one-to-one mapping to the window.
+pub(super) fn overlay_crop(
+    request: &[u8],
+    shown: (u32, u32),
+    frame: &crate::Frame,
+) -> Option<Vec<u8>> {
+    if (frame.width, frame.height) != shown
+        || frame.pixels.len() != shown.0 as usize * shown.1 as usize
+    {
+        return None;
+    }
+    crop(request, shown, |at| {
+        let [_, r, g, b] = frame.pixels[at].to_be_bytes();
+        [r, g, b]
+    })
+}
+
+#[cfg(any(feature = "uniform", test))]
+pub(super) fn uniform_crop(
+    request: &[u8],
+    shown: (u32, u32),
+    width: u32,
+    rgba: &[u8],
+) -> Option<Vec<u8>> {
+    if width != shown.0 || rgba.len() != width as usize * shown.1 as usize * 4 {
+        return None;
+    }
+    crop(request, shown, |at| {
+        let i = at * 4;
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    })
+}
+
+#[test]
+fn the_uniform_picture_must_fit_the_held_window() {
+    let rgba = [1, 2, 3, 255, 4, 5, 6, 255];
+    let read = |size, width| uniform_crop(b"[1,0,1,1]", size, width, &rgba);
+    assert_eq!(read((2, 1), 2).unwrap(), [4, 5, 6]);
+    assert!(read((2, 1), 1).is_none());
+    assert!(read((2, 2), 2).is_none());
+}
+
+#[test]
+fn a_held_overlay_reads_both_sides_of_the_join() {
+    let shown = (1440, 900);
+    let mut frame = crate::Frame::new(shown.0, shown.1, 0xff);
+    frame.pixels[106 * 1440 + 606] = 0xff808080;
+    frame.pixels[218 * 1440 + 719] = 0xff717171;
+    frame.pixels[218 * 1440 + 720] = 0xff959595;
+    frame.pixels[219 * 1440 + 720] = 0xff123456;
+    assert_eq!(
+        overlay_crop(b"[606,106,1,1]", shown, &frame).unwrap(),
+        [128; 3]
+    );
+    let join = b"[719,218,2,2]";
+    assert_eq!(
+        overlay_crop(join, shown, &frame).unwrap(),
+        [113, 113, 113, 149, 149, 149, 0, 0, 0, 0x12, 0x34, 0x56]
+    );
+    assert!(overlay_crop(join, (1152, 720), &frame).is_none());
+    assert!(overlay_crop(b"[1439,0,2,1]", shown, &frame).is_none());
+    frame.pixels.clear();
+    assert!(overlay_crop(join, shown, &frame).is_none());
+}
+
 /// Moving the page turns a release into a lift. A lift ends a drag but cannot activate a tap.
 pub(super) fn observe<C: Sources>(
     display: &Display<C>,
