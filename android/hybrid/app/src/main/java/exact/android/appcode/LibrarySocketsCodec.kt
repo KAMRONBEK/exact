@@ -75,8 +75,13 @@ internal fun classifyWsError(t: Throwable): Int {
 }
 
 // A text frame crosses JNI as bytes. ASCII needs neither a decoder nor a String.
-internal fun validWsText(bytes: ByteArray): Boolean =
-    bytes.all { it >= 0 } || validateUtf8Strict(bytes) != null
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun validWsText(bytes: ByteArray, offset: Int = 0, size: Int = bytes.size): Boolean {
+    for (i in offset until offset + size) {
+        if (bytes[i] < 0) return validateUtf8Strict(bytes, offset, size) != null
+    }
+    return true
+}
 
 internal fun validateUtf8Strict(bytes: ByteArray, offset: Int = 0, len: Int = bytes.size): String? {
     return try {
@@ -313,4 +318,82 @@ internal fun encodeWsHeaders(headers: List<Pair<String, String>>): ByteArray {
         out.put(vb)
     }
     return out.array()
+}
+
+private const val EV_MESSAGE = 2
+private const val EV_MESSAGES = 6
+
+// A read grant ends at the first nonempty drain. Counted grants survive a short read.
+internal class WsInbox {
+    private var credits = 0
+    private var readPending = false
+    private var first: ByteArray? = null
+    private var firstKind = 0
+    private var packed = ByteArray(0)
+    private var used = 0
+
+    val canRead get() = readPending || credits > 0
+
+    fun grant(count: Int) {
+        if (count == 0) readPending = true
+        else credits = (credits.toLong() + count).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    // A complete run of short, final data frames already has lengths in the wire
+    // buffer. Leave partial tails for the next read and mixed runs for the full decoder.
+    fun shortRead(bytes: ByteArray, start: Int, end: Int, ctx: Long, id: Long, send: LibrarySocketsEvent): Int {
+        if (!readPending) return start
+        var at = start
+        while (end - at >= 2) {
+            val tag = bytes[at].toInt() and 255
+            if (tag == 0x88) break
+            if (tag != 0x81 && tag != 0x82) return start
+            val size = bytes[at + 1].toInt()
+            if (size !in 0..125) return start
+            if (end - at < 2 + size) break
+            if (tag == 0x81 && !validWsText(bytes, at + 2, size)) return start
+            at += size + 2
+        }
+        if (at == start) return start
+        send(ctx, id, EV_MESSAGES, 2L, 0, bytes.copyOfRange(start, at), null)
+        readPending = false
+        return at
+    }
+
+    fun add(kind: Int, bytes: ByteArray, offset: Int = 0, size: Int = bytes.size) {
+        if (!readPending) credits--
+        val previous = first
+        if (previous == null) {
+            firstKind = kind
+            first = if (size == bytes.size) bytes else bytes.copyOfRange(offset, offset + size)
+        } else {
+            if (used == 0) pack(firstKind, previous, 0, previous.size)
+            pack(kind, bytes, offset, size)
+        }
+    }
+
+    private fun pack(kind: Int, bytes: ByteArray, offset: Int, size: Int) {
+        val end = used + 5 + size
+        if (end > packed.size) packed = packed.copyOf(maxOf(1024, end, packed.size * 2))
+        packed[used] = kind.toByte()
+        packed[used + 1] = size.toByte()
+        packed[used + 2] = (size ushr 8).toByte()
+        packed[used + 3] = (size ushr 16).toByte()
+        packed[used + 4] = (size ushr 24).toByte()
+        System.arraycopy(bytes, offset, packed, used + 5, size)
+        used = end
+    }
+
+    fun flush(ctx: Long, id: Long, send: LibrarySocketsEvent) {
+        val one = first ?: return
+        if (used == 0) {
+            send(ctx, id, EV_MESSAGE, firstKind.toLong(), 0, one, null)
+        } else {
+            send(ctx, id, EV_MESSAGES, if (readPending) 1L else 0L, 0, packed.copyOf(used), null)
+            if (packed.size > 256 * 1024) packed = ByteArray(0)
+            used = 0
+        }
+        first = null
+        readPending = false
+    }
 }

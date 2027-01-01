@@ -146,6 +146,7 @@ pub enum WsEventWire {
         protocol: String,
         headers: Vec<(String, String)>,
     },
+    Messages(Vec<(u8, Option<Table>)>),
     Message {
         kind: u8,
         payload: Option<Table>,
@@ -209,7 +210,7 @@ pub(crate) enum NetWork {
     },
     WsRead {
         socket: u64,
-        credits: u32,
+        credits: Option<u32>,
     },
     WsClose {
         socket: u64,
@@ -376,9 +377,13 @@ pub(crate) fn decode_net_work(kind: u8, fields: &[Value], views: &[Table]) -> Op
             kind: u8::try_from(whole(msg_kind)?).ok()?,
             payload: opt_view(payload, views)?,
         },
+        (work::WS_READ, [socket]) => NetWork::WsRead {
+            socket: whole(socket)?,
+            credits: None,
+        },
         (work::WS_READ, [socket, credits]) => NetWork::WsRead {
             socket: whole(socket)?,
-            credits: u32::try_from(whole(credits)?).ok()?,
+            credits: Some(u32::try_from(whole(credits)?).ok()?),
         },
         (work::WS_CLOSE, [socket, code, reason]) => NetWork::WsClose {
             socket: whole(socket)?,
@@ -389,11 +394,7 @@ pub(crate) fn decode_net_work(kind: u8, fields: &[Value], views: &[Table]) -> Op
     })
 }
 
-pub(crate) fn encode_http_stream_event(
-    request: u64,
-    ev: HttpStreamEvent,
-    add_view: &mut impl FnMut(Table) -> u64,
-) -> Vec<u8> {
+pub(crate) fn encode_http_stream_event(request: u64, ev: HttpStreamEvent) -> Vec<u8> {
     match ev {
         HttpStreamEvent::Head { status, headers } => {
             let hdrs = headers
@@ -408,19 +409,7 @@ pub(crate) fn encode_http_stream_event(
             ])
             .to_bytes()
         }
-        HttpStreamEvent::Chunk { bytes, done } => {
-            let place = match bytes {
-                Some(table) => Value::Option(Some(Rc::new(Value::Number(add_view(table) as f64)))),
-                None => Value::Option(None),
-            };
-            Value::list(vec![
-                Value::Number(f64::from(event::HTTP_CHUNK)),
-                Value::Number(request as f64),
-                place,
-                Value::Bool(done),
-            ])
-            .to_bytes()
-        }
+        HttpStreamEvent::Chunk { .. } => unreachable!("encoded directly in the batch"),
         HttpStreamEvent::BodyWant { max_bytes } => Value::list(vec![
             Value::Number(f64::from(event::HTTP_BODY_WANT)),
             Value::Number(request as f64),
@@ -489,11 +478,7 @@ pub(crate) fn encode_transfer_event(ev: TransferEventWire) -> Vec<u8> {
     .to_bytes()
 }
 
-pub(crate) fn encode_ws_event(
-    socket: u64,
-    ev: WsEventWire,
-    add_view: &mut impl FnMut(Table) -> u64,
-) -> Vec<u8> {
+pub(crate) fn encode_ws_event(socket: u64, ev: WsEventWire) -> Vec<u8> {
     match ev {
         WsEventWire::Opened { protocol, headers } => {
             let hdrs = headers
@@ -508,18 +493,8 @@ pub(crate) fn encode_ws_event(
             ])
             .to_bytes()
         }
-        WsEventWire::Message { kind, payload } => {
-            let place = match payload {
-                Some(table) => Value::Option(Some(Rc::new(Value::Number(add_view(table) as f64)))),
-                None => Value::Option(None),
-            };
-            Value::list(vec![
-                Value::Number(f64::from(event::WS_MESSAGE)),
-                Value::Number(socket as f64),
-                Value::Number(f64::from(kind)),
-                place,
-            ])
-            .to_bytes()
+        WsEventWire::Message { .. } | WsEventWire::Messages(_) => {
+            unreachable!("encoded directly in the batch")
         }
         WsEventWire::Sent { seq, ok, reason } => Value::list(vec![
             Value::Number(f64::from(event::WS_SENT)),

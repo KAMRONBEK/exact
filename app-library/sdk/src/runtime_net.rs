@@ -8,8 +8,6 @@ const MAX_UPLOAD_CHUNK: usize = 256 * 1024;
 /// Maximum unacknowledged outbound WebSocket frames and bytes before `send` awaits backpressure.
 const WS_MAX_IN_FLIGHT_FRAMES: usize = 64;
 const WS_MAX_IN_FLIGHT_BYTES: usize = 256 * 1024;
-/// Maximum adaptive incoming WebSocket credit window during continuous fast reading.
-const WS_MAX_READ_CREDITS: u32 = 32;
 
 pub(crate) struct UploadChannelState {
     pub(crate) request_id: Option<u64>,
@@ -57,13 +55,7 @@ pub(crate) struct WsSocketState {
     pub(crate) open_waker: Option<Waker>,
     pub(crate) messages: VecDeque<socket::Message>,
     pub(crate) recv_wakers: Vec<Waker>,
-    /// Incoming message credits currently outstanding at the host transport.
-    pub(crate) in_flight_credits: u32,
-    /// Consecutive same-turn `recv()` drains, used to ramp credit from 1 (strict slow-reader
-    /// bound) up to 32 (fast bulk drain) and reset immediately when the reader pauses across turns.
-    pub(crate) fast_streak: u32,
-    pub(crate) last_msg_turn: u64,
-    pub(crate) last_pop_turn: u64,
+    pub(crate) read_pending: bool,
     pub(crate) next_send_seq: u64,
     pub(crate) pending_sends: BTreeMap<u64, usize>,
     pub(crate) pending_send_bytes: usize,
@@ -109,10 +101,7 @@ impl Default for WsSocketState {
             open_waker: None,
             messages: VecDeque::new(),
             recv_wakers: Vec::new(),
-            in_flight_credits: 0,
-            fast_streak: 0,
-            last_msg_turn: 0,
-            last_pop_turn: 0,
+            read_pending: false,
             next_send_seq: 0,
             pending_sends: BTreeMap::new(),
             pending_send_bytes: 0,
@@ -337,10 +326,7 @@ impl Runtime {
         }
         if !st.read_in_flight {
             st.read_in_flight = true;
-            drop(st);
             self.http_read(request);
-            state.borrow_mut().chunk_waker = Some(cx.waker().clone());
-            return Poll::Pending;
         }
         st.chunk_waker = Some(cx.waker().clone());
         Poll::Pending
@@ -608,57 +594,14 @@ impl Runtime {
         .await
     }
 
-    pub(crate) fn ws_read(&self, socket_id: u64, credits: u32) {
-        if credits == 0 {
-            return;
-        }
-        self.work.borrow_mut().push_back(Work {
-            call: abi::SESSION,
-            refuse: WasmRefuse::Ignore,
-            fields: vec![
-                Value::Number(f64::from(abi::work::WS_READ)),
-                Value::Number(socket_id as f64),
-                Value::Number(f64::from(credits)),
-            ],
-            payload: WorkPayload::Record,
-        });
-    }
-
     pub(crate) fn poll_ws_recv(
         &self,
         socket_id: u64,
         state: &Rc<RefCell<WsSocketState>>,
         cx: &mut Context<'_>,
     ) -> Poll<Result<Option<socket::Message>, socket::Error>> {
-        let now_turn = self.turn.get();
         let mut st = state.borrow_mut();
         if let Some(msg) = st.messages.pop_front() {
-            if now_turn == st.last_msg_turn {
-                st.fast_streak = st.fast_streak.saturating_add(1);
-            } else {
-                st.fast_streak = 0;
-            }
-            st.last_pop_turn = now_turn;
-            // Only top up credits while the caller is draining in the same turn messages arrive;
-            // on the first message or after any inter-turn pause, keep total buffered + in-flight
-            // bounded to 1 so a slow reader immediately pauses the peer.
-            let target = if st.fast_streak <= 1 {
-                1u32
-            } else {
-                (1u32 << (st.fast_streak - 1).min(5)).min(WS_MAX_READ_CREDITS)
-            };
-            let have = st.messages.len() as u32 + st.in_flight_credits;
-            let want =
-                if st.closed.is_none() && st.failed.is_none() && target > 1 && have < target / 2 {
-                    target - have
-                } else {
-                    0
-                };
-            st.in_flight_credits += want;
-            drop(st);
-            if want > 0 {
-                self.ws_read(socket_id, want);
-            }
             return Poll::Ready(Ok(Some(msg)));
         }
         if let Some(err) = st.failed.clone() {
@@ -667,25 +610,18 @@ impl Runtime {
         if st.closed.is_some() {
             return Poll::Ready(Ok(None));
         }
-        // If a timer or other turn intervened since the last popped message, drop back to 1 credit.
-        if now_turn != st.last_pop_turn {
-            st.fast_streak = 0;
-        }
-        let want = if st.in_flight_credits == 0 {
-            let target = if st.fast_streak == 0 {
-                1u32
-            } else {
-                (1u32 << st.fast_streak.min(5)).min(WS_MAX_READ_CREDITS)
-            };
-            st.in_flight_credits += target;
-            target
-        } else {
-            0
-        };
         wait_too(&mut st.recv_wakers, cx);
-        drop(st);
-        if want > 0 {
-            self.ws_read(socket_id, want);
+        if !st.read_pending {
+            st.read_pending = true;
+            self.work.borrow_mut().push_back(Work {
+                call: abi::SESSION,
+                refuse: WasmRefuse::Ignore,
+                fields: vec![
+                    Value::Number(f64::from(abi::work::WS_READ)),
+                    Value::Number(socket_id as f64),
+                ],
+                payload: WorkPayload::Record,
+            });
         }
         Poll::Pending
     }
@@ -910,23 +846,21 @@ impl Runtime {
                     self.net.borrow().http_streams.get(&request).cloned()
                 };
                 if let Some(st) = st {
-                    let wakers = {
-                        let mut s = st.borrow_mut();
-                        s.read_in_flight = false;
-                        if let Some(chunk) = bytes {
-                            if !chunk.is_empty() {
-                                s.chunks.push_back(chunk);
-                            }
-                        }
-                        let mut wakers = Vec::from_iter(s.chunk_waker.take());
-                        if done {
-                            s.done = true;
-                            wakers.append(&mut end_upload(&s));
-                        }
-                        wakers
+                    let mut s = st.borrow_mut();
+                    s.read_in_flight = false;
+                    if let Some(chunk) = bytes.filter(|chunk| !chunk.is_empty()) {
+                        s.chunks.push_back(chunk);
+                    }
+                    let reader = s.chunk_waker.take();
+                    let senders = if done {
+                        s.done = true;
+                        end_upload(&s)
+                    } else {
+                        Vec::new()
                     };
-                    for w in wakers {
-                        w.wake();
+                    drop(s);
+                    for waker in reader.into_iter().chain(senders) {
+                        waker.wake();
                     }
                 }
             }
@@ -1115,50 +1049,25 @@ impl Runtime {
                     Value::Option(None) => Vec::new(),
                     _ => return None,
                 };
-                let parsed = match msg_kind {
-                    abi::ws_kind::TEXT => match String::from_utf8(payload) {
-                        Ok(text) => Ok(socket::Message::Text(text)),
-                        Err(_) => Err(socket::Error::new(
-                            socket::ErrorKind::Protocol,
-                            "WebSocket text message is not valid UTF-8",
-                        )),
-                    },
-                    abi::ws_kind::BINARY => Ok(socket::Message::Binary(payload)),
-                    abi::ws_kind::PING => Ok(socket::Message::Ping(payload)),
-                    abi::ws_kind::PONG => Ok(socket::Message::Pong(payload)),
-                    _ => return None,
-                };
-                match parsed {
-                    Ok(msg) => {
-                        let st = self.net.borrow().sockets.get(&socket_id).cloned();
-                        if let Some(st) = st {
-                            let wakers = {
-                                let mut s = st.borrow_mut();
-                                s.in_flight_credits = s.in_flight_credits.saturating_sub(1);
-                                s.last_msg_turn = self.turn.get();
-                                s.messages.push_back(msg);
-                                std::mem::take(&mut s.recv_wakers)
-                            };
-                            for w in wakers {
-                                w.wake();
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        if let Some(st) = self.net.borrow_mut().sockets.remove(&socket_id) {
+                let st = self.net.borrow().sockets.get(&socket_id).cloned();
+                if let Some(st) = st {
+                    let wakers = {
+                        let mut state = st.borrow_mut();
+                        state.read_pending = false;
+                        let mut wakers = std::mem::take(&mut state.recv_wakers);
+                        if let Err(err) = receive_messages(&mut state, msg_kind, payload)? {
+                            drop(state);
+                            self.net.borrow_mut().sockets.remove(&socket_id);
                             self.ws_send_close(socket_id, &st, 1007, "invalid UTF-8".into());
-                            let mut wakers = Vec::new();
-                            {
-                                let mut s = st.borrow_mut();
-                                s.failed.get_or_insert(err);
-                                wakers.append(&mut s.recv_wakers);
-                                wakers.extend(std::mem::take(&mut s.send_waiters));
-                                wakers.extend(std::mem::take(&mut s.close_waiters));
-                            }
-                            for w in wakers {
-                                w.wake();
-                            }
+                            let mut state = st.borrow_mut();
+                            state.failed.get_or_insert(err);
+                            wakers.append(&mut state.send_waiters);
+                            wakers.append(&mut state.close_waiters);
                         }
+                        wakers
+                    };
+                    for w in wakers {
+                        w.wake();
                     }
                 }
             }
@@ -1277,4 +1186,43 @@ fn decode_headers(value: Value) -> Option<Vec<(String, String)>> {
         headers.push((name, val));
     }
     Some(headers)
+}
+
+fn receive_messages(
+    state: &mut WsSocketState,
+    kind: u8,
+    payload: Vec<u8>,
+) -> Option<Result<(), socket::Error>> {
+    fn message(kind: u8, payload: Vec<u8>) -> Option<Result<socket::Message, socket::Error>> {
+        Some(match kind {
+            abi::ws_kind::TEXT => match String::from_utf8(payload) {
+                Ok(text) => Ok(socket::Message::Text(text)),
+                Err(_) => Err(socket::Error::new(
+                    socket::ErrorKind::Protocol,
+                    "WebSocket text message is not valid UTF-8",
+                )),
+            },
+            abi::ws_kind::BINARY => Ok(socket::Message::Binary(payload)),
+            abi::ws_kind::PING => Ok(socket::Message::Ping(payload)),
+            abi::ws_kind::PONG => Ok(socket::Message::Pong(payload)),
+            _ => return None,
+        })
+    }
+    if kind != 0 {
+        return Some(message(kind, payload)?.map(|msg| state.messages.push_back(msg)));
+    }
+    let mut bytes = &payload[..];
+    loop {
+        let (&kind, rest) = bytes.split_first()?;
+        let (length, rest) = rest.split_first_chunk()?;
+        let (data, rest) = rest.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+        match message(kind, data.to_vec())? {
+            Ok(msg) => state.messages.push_back(msg),
+            Err(err) => return Some(Err(err)),
+        }
+        if rest.is_empty() {
+            return Some(Ok(()));
+        }
+        bytes = rest;
+    }
 }

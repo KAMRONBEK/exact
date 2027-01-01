@@ -65,6 +65,9 @@ const METHOD_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Z]+$/;
 /** Maximum single chunk passed across one Wasm turn (well under the 16 MiB batch cap). */
 const MAX_STREAM_CHUNK = 4 << 20;
 const UPLOAD_WANT_BYTES = 256 * 1024;
+/** What one read of a WebSocket without a count takes, if more than one message has arrived. */
+const READ_MESSAGES = 256;
+const READ_BYTES = 4 << 20;
 
 /**
  * Extracts every effective uppercased HTTP method from `X-HTTP-Method`, `X-HTTP-Method-Override`,
@@ -234,6 +237,7 @@ export function decodeNetWork(kind, fields, reader, views, expectWhole, expectTe
       };
     }
     case WORK_WS_READ:
+      if (fields === 2) return { kind, socket: expectWhole(), credits: null };
       if (fields !== 3) throw new Error('wrong ws_read record');
       return { kind, socket: expectWhole(), credits: expectWhole() };
     case WORK_WS_CLOSE:
@@ -612,11 +616,26 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
       }
     }
 
+    function giveMessage(entry, msg) {
+      replies.giveWsEvent(entry.token, { kind: 'message', msgKind: msg.msgKind, payload: msg.payload });
+    }
+
     function drainWs(entry) {
+      if (!entry.dropped && entry.readPending && entry.queue.length > 0) {
+        entry.readPending = false;
+        // A read without a count takes what has arrived, within what one turn holds.
+        let count = 1;
+        let size = entry.queue[0].payload.byteLength;
+        while (count < entry.queue.length && count < READ_MESSAGES) {
+          size += entry.queue[count].payload.byteLength;
+          if (size > READ_BYTES) break;
+          count += 1;
+        }
+        for (const msg of entry.queue.splice(0, count)) giveMessage(entry, msg);
+      }
       while (!entry.dropped && entry.credits > 0 && entry.queue.length > 0) {
-        const msg = entry.queue.shift();
         entry.credits -= 1;
-        replies.giveWsEvent(entry.token, { kind: 'message', msgKind: msg.msgKind, payload: msg.payload });
+        giveMessage(entry, entry.queue.shift());
       }
       if (!entry.dropped && entry.pendingClose !== null && entry.queue.length === 0 && entry.decoding === 0) {
         const c = entry.pendingClose;
@@ -976,6 +995,7 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
           closing: false,
           pendingClose: null,
           credits: 0,
+          readPending: false,
           queue: [],
           decoding: 0,
           decodeChain: Promise.resolve(),
@@ -1072,7 +1092,8 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
       wsRead(token, credits) {
         const entry = wsActive.get(wsKey(token));
         if (!entry || entry.dropped) return;
-        entry.credits += credits;
+        if (credits === null) entry.readPending = true;
+        else entry.credits += credits;
         drainWs(entry);
       },
 

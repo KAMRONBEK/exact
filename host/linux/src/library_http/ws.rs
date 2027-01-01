@@ -95,6 +95,7 @@ struct Conn {
     tls_pending_acks: VecDeque<(u64, u64)>,
     pre_open_sends: VecDeque<(u64, WsFrame)>,
     credits: u32,
+    read_pending: bool,
     connect_deadline: Option<Instant>,
     close_sent: bool,
     closing: bool,
@@ -368,7 +369,14 @@ impl AsyncWebSocketClient for DesktopWsClient {
         self.send_cmd(Cmd::Send { id, seq, frame });
     }
 
+    fn read_batch(&self, id: u64) {
+        self.send_cmd(Cmd::Read { id, credits: 0 });
+    }
+
     fn read(&self, id: u64, credits: u32) {
+        if credits == 0 {
+            return;
+        }
         if self.shared.closed.load(Ordering::Acquire) {
             return;
         }
@@ -513,7 +521,11 @@ fn run_event_loop(shared: Arc<Shared>, cmd_rx: mpsc::Receiver<Cmd>) {
                 }
                 Cmd::Read { id, credits } => {
                     if let Some(conn) = conns.get_mut(&id) {
-                        conn.credits = conn.credits.saturating_add(credits);
+                        if credits == 0 {
+                            conn.read_pending = true;
+                        } else {
+                            conn.credits = conn.credits.saturating_add(credits);
+                        }
                         if conn.ws_opened {
                             drain_frames(&shared.rng, conn, shared.close_timeout);
                             maybe_finish_after_drain(conn);
@@ -553,6 +565,7 @@ fn run_event_loop(shared: Arc<Shared>, cmd_rx: mpsc::Receiver<Cmd>) {
             let want_read = !conn.peer_eof
                 && (!conn.ws_opened
                     || conn.tls.as_ref().is_some_and(|t| t.is_handshaking())
+                    || conn.read_pending
                     || conn.credits > 0
                     || conn.closing);
             let want_write = conn.raw_out_off < conn.raw_out.len()
@@ -703,6 +716,7 @@ fn start_connect(
             tls_pending_acks: VecDeque::new(),
             pre_open_sends: VecDeque::new(),
             credits: 0,
+            read_pending: false,
             connect_deadline: Some(Instant::now() + shared.connect_timeout),
             close_sent: false,
             closing: false,
@@ -1128,47 +1142,31 @@ fn try_parse_handshake(shared: &Shared, conn: &mut Conn) {
 }
 
 fn drain_frames(rng: &SystemRandom, conn: &mut Conn, close_timeout: Duration) {
+    let mut messages = Vec::new();
+    let deliver = |conn: &mut Conn, messages: &mut Vec<_>| {
+        if !messages.is_empty() {
+            conn.read_pending = false;
+            (conn.on_event)(WsEvent::Messages(std::mem::take(messages)));
+        }
+    };
     while !conn.terminated && conn.peer_closed.is_none() {
-        if conn.credits == 0 && !conn.closing {
+        if conn.credits == 0 && !conn.read_pending && !conn.closing {
             break;
         }
-        match conn.decoder.next_event() {
-            Ok(Some(DecodedFrame::Text(t))) => {
-                if !conn.closing {
-                    conn.credits = conn.credits.saturating_sub(1);
-                    (conn.on_event)(WsEvent::Message(WsFrame {
-                        kind: WsMessageKind::Text,
-                        payload: t.into_bytes(),
-                    }));
-                }
-            }
-            Ok(Some(DecodedFrame::Binary(b))) => {
-                if !conn.closing {
-                    conn.credits = conn.credits.saturating_sub(1);
-                    (conn.on_event)(WsEvent::Message(WsFrame {
-                        kind: WsMessageKind::Binary,
-                        payload: b,
-                    }));
-                }
-            }
+        let (kind, payload) = match conn.decoder.next_event() {
+            Ok(Some(DecodedFrame::Text(t))) => (WsMessageKind::Text, t.into_bytes()),
+            Ok(Some(DecodedFrame::Binary(b))) => (WsMessageKind::Binary, b),
+            Ok(Some(DecodedFrame::Pong(p))) => (WsMessageKind::Pong, p),
             Ok(Some(DecodedFrame::Ping(p))) => {
                 if !conn.close_sent {
                     if let Ok(mask) = random_bytes::<4>(rng) {
                         queue_plain_bytes(conn, rfc6455::encode_client_frame(OP_PONG, &p, mask), 0);
-                        pump_write(conn);
                     }
                 }
-            }
-            Ok(Some(DecodedFrame::Pong(p))) => {
-                if !conn.closing {
-                    conn.credits = conn.credits.saturating_sub(1);
-                    (conn.on_event)(WsEvent::Message(WsFrame {
-                        kind: WsMessageKind::Pong,
-                        payload: p,
-                    }));
-                }
+                continue;
             }
             Ok(Some(DecodedFrame::Close { code, reason })) => {
+                deliver(conn, &mut messages);
                 conn.peer_closed = Some((code, reason));
                 if !conn.close_sent {
                     conn.close_sent = true;
@@ -1193,6 +1191,7 @@ fn drain_frames(rng: &SystemRandom, conn: &mut Conn, close_timeout: Duration) {
             }
             Ok(None) => break,
             Err((close_code, why)) => {
+                deliver(conn, &mut messages);
                 if conn.ws_opened && !conn.close_sent {
                     conn.close_sent = true;
                     if let Ok(mask) = random_bytes::<4>(rng) {
@@ -1208,7 +1207,20 @@ fn drain_frames(rng: &SystemRandom, conn: &mut Conn, close_timeout: Duration) {
                 fail_conn(conn, WsFailure::new(WsErrorKind::Protocol, why));
                 return;
             }
+        };
+        if !conn.closing {
+            let frame = WsFrame { kind, payload };
+            if conn.read_pending {
+                messages.push(frame);
+            } else {
+                conn.credits -= 1;
+                (conn.on_event)(WsEvent::Message(frame));
+            }
         }
+    }
+    deliver(conn, &mut messages);
+    if !conn.terminated && !conn.out_queue.is_empty() {
+        pump_write(conn);
     }
 }
 
@@ -1226,7 +1238,7 @@ fn maybe_finish_after_drain(conn: &mut Conn) {
     }
     if conn.peer_eof {
         // Wait until all buffered frames in `decoder` are delivered via `credits` before reporting EOF.
-        if conn.closing || conn.credits > 0 {
+        if conn.closing || conn.read_pending || conn.credits > 0 {
             terminate_closed(conn, 1006, "connection closed unexpectedly".into(), false);
         }
     }

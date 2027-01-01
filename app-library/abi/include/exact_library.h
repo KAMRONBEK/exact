@@ -148,7 +148,7 @@ enum {
     EXACT_TRANSFER_EVENT = 36, /* transfer_id, event kind (EXACT_TRANSFER_EVENT_*), bytes_done, optional bytes_total, optional status, optional error, response headers, optional response body (base64) */
     EXACT_HTTP_PROGRESS = 37, /* request, direction (0=upload, 1=download), bytes_done, optional bytes_total */
     EXACT_WS_OPENED = 40, /* socket, protocol, headers (list of [name, value]) */
-    EXACT_WS_MESSAGE = 41, /* socket, kind (EXACT_WS_*), optional payload view place */
+    EXACT_WS_MESSAGE = 41, /* socket, kind (EXACT_WS_*), optional payload view place. After an uncounted WS_READ, kind 0 carries a sequence of (u8 kind, u32 little-endian byte length, payload) */
     EXACT_WS_SENT = 42, /* socket, seq, ok, reason */
     EXACT_WS_CLOSED = 43, /* socket, code, reason, clean */
     EXACT_WS_FAILED = 44 /* socket, kind (EXACT_NET_ERR_*), reason, optional status, headers (list of [name, value]) */
@@ -188,7 +188,7 @@ enum {
     EXACT_TRANSFER = 34, /* call (or EXACT_SESSION), request, action (EXACT_TRANSFER_*), transfer id, extra value */
     EXACT_WS_CONNECT = 40, /* call (or EXACT_SESSION), socket, url, headers (list of [name, value]), protocols (list of text) */
     EXACT_WS_SEND = 41, /* socket, seq, kind (EXACT_WS_*), optional payload view place */
-    EXACT_WS_READ = 42, /* socket, credits (number of incoming messages the library will take) */
+    EXACT_WS_READ = 42, /* socket, optional message count (omit for one read of complete messages) */
     EXACT_WS_CLOSE = 43 /* socket, code, reason */
 };
 

@@ -219,7 +219,7 @@ doc = "socket, protocol, headers (list of [name, value])"
 name = "WS_MESSAGE"
 c_name = "EXACT_WS_MESSAGE"
 value = 41
-doc = "socket, kind (EXACT_WS_*), optional payload view place"
+doc = "socket, kind (EXACT_WS_*), optional payload view place. After an uncounted WS_READ, kind 0 carries a sequence of (u8 kind, u32 little-endian byte length, payload)"
 
 [[abi.event]]
 name = "WS_SENT"
@@ -441,7 +441,7 @@ doc = "socket, seq, kind (EXACT_WS_*), optional payload view place"
 name = "WS_READ"
 c_name = "EXACT_WS_READ"
 value = 42
-doc = "socket, credits (number of incoming messages the library will take)"
+doc = "socket, optional message count (omit for one read of complete messages)"
 
 [[abi.work]]
 name = "WS_CLOSE"

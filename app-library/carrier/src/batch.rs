@@ -181,14 +181,24 @@ impl Events {
     }
 
     pub fn http_stream(&mut self, request: u64, ev: HttpStreamEvent, last_handle: &mut u64) {
-        let mut add_view = |table: Table| {
+        if let HttpStreamEvent::Chunk { bytes, done } = ev {
+            self.begin(event::HTTP_CHUNK, 3);
+            self.whole(request);
+            self.optional_view(bytes, last_handle);
+            self.bool(done);
+        } else {
+            self.push_encoded_record(&encode_http_stream_event(request, ev));
+        }
+    }
+
+    fn optional_view(&mut self, bytes: Option<Table>, last_handle: &mut u64) {
+        if let Some(table) = bytes {
+            self.records.push(5);
             *last_handle += 1;
-            let place = self.views.len() as u64;
-            self.views.push((*last_handle, table));
-            place
-        };
-        let encoded = encode_http_stream_event(request, ev, &mut add_view);
-        self.push_encoded_record(&encoded);
+            self.view(*last_handle, table);
+        } else {
+            self.records.push(4);
+        }
     }
 
     pub fn transfer_event(&mut self, ev: TransferEventWire) {
@@ -197,14 +207,21 @@ impl Events {
     }
 
     pub fn ws_event(&mut self, socket: u64, ev: WsEventWire, last_handle: &mut u64) {
-        let mut add_view = |table: Table| {
-            *last_handle += 1;
-            let place = self.views.len() as u64;
-            self.views.push((*last_handle, table));
-            place
+        let mut message = |kind: u8, payload| {
+            self.begin(event::WS_MESSAGE, 3);
+            self.whole(socket);
+            self.whole(kind.into());
+            self.optional_view(payload, last_handle);
         };
-        let encoded = encode_ws_event(socket, ev, &mut add_view);
-        self.push_encoded_record(&encoded);
+        match ev {
+            WsEventWire::Message { kind, payload } => message(kind, payload),
+            WsEventWire::Messages(frames) => {
+                for (kind, payload) in frames {
+                    message(kind, payload);
+                }
+            }
+            other => self.push_encoded_record(&encode_ws_event(socket, other)),
+        }
     }
 
     pub fn prepend_clock(&mut self, sample: ClockSample) {

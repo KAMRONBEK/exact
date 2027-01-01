@@ -52,6 +52,18 @@ pub struct SocketsBackend {
     state: Arc<Mutex<State>>,
 }
 
+fn message(frame: WsFrame) -> (u8, Option<exact_library_carrier::Table>) {
+    let kind = match frame.kind {
+        WsMessageKind::Text => abi::ws_kind::TEXT,
+        WsMessageKind::Binary => abi::ws_kind::BINARY,
+        WsMessageKind::Ping => abi::ws_kind::PING,
+        WsMessageKind::Pong => abi::ws_kind::PONG,
+    };
+    let payload =
+        (!frame.payload.is_empty()).then(|| exact_library_carrier::Table::from_vec(frame.payload));
+    (kind, payload)
+}
+
 impl SocketsBackend {
     pub fn validate_grants(grants: &str) -> Result<(), String> {
         let ws_lines: Vec<_> = grants
@@ -176,15 +188,15 @@ impl SocketsBackend {
                                 headers: o.headers,
                             },
                             WsEvent::Message(frame) => {
-                                let kind = match frame.kind {
-                                    WsMessageKind::Text => abi::ws_kind::TEXT,
-                                    WsMessageKind::Binary => abi::ws_kind::BINARY,
-                                    WsMessageKind::Ping => abi::ws_kind::PING,
-                                    WsMessageKind::Pong => abi::ws_kind::PONG,
-                                };
-                                let payload = (!frame.payload.is_empty())
-                                    .then(|| exact_library_carrier::Table::from_vec(frame.payload));
+                                let (kind, payload) = message(frame);
                                 WsEventWire::Message { kind, payload }
+                            }
+                            WsEvent::Packed(bytes) => WsEventWire::Message {
+                                kind: 0,
+                                payload: Some(exact_library_carrier::Table::from_vec(bytes)),
+                            },
+                            WsEvent::Messages(frames) => {
+                                WsEventWire::Messages(frames.into_iter().map(message).collect())
                             }
                             WsEvent::Sent { seq, ok, reason } => {
                                 WsEventWire::Sent { seq, ok, reason }
@@ -316,7 +328,11 @@ impl SocketsBackend {
                     .get(&(opening, socket))
                     .cloned();
                 if let Some(client) = client {
-                    client.read(socket, credits);
+                    match credits {
+                        None => client.read_batch(socket),
+                        Some(0) => {}
+                        Some(count) => client.read(socket, count),
+                    }
                 }
             }
             ServiceOp::WsClose {
@@ -430,6 +446,10 @@ mod tests {
             }
         }
 
+        fn read_batch(&self, id: u64) {
+            self.read(id, 1);
+        }
+
         fn read(&self, id: u64, credits: u32) {
             *self.0.credits.lock().unwrap().entry(id).or_default() += credits;
         }
@@ -448,6 +468,135 @@ mod tests {
             self.0.dropped.fetch_add(1, Ordering::SeqCst);
             self.0.connected.lock().unwrap().remove(&id);
         }
+    }
+
+    #[test]
+    fn one_read_delivers_a_burst_in_one_library_turn() {
+        use exact_app::__private::{Answering, App, RawTable, Value};
+        use exact_library_carrier::{ClockSample, Request, Services, Token};
+
+        // More messages than the carrier's normal yield interval.
+        const COUNT: u32 = 10_000;
+
+        #[derive(Default)]
+        struct Reader;
+        impl App for Reader {
+            fn call(
+                self: std::rc::Rc<Self>,
+                _: &str,
+                _: Vec<Value>,
+                _: Vec<RawTable>,
+            ) -> Answering {
+                Box::pin(async {
+                    let socket = exact_app::socket::connect("wss://chat.example.test/live").await?;
+                    for number in 0..COUNT {
+                        assert_eq!(
+                            socket.recv().await?,
+                            Some(exact_app::socket::Message::Text(number.to_string()))
+                        );
+                    }
+                    socket.close(1000, "").await?;
+                    Ok(Value::Unit.into())
+                })
+            }
+        }
+
+        struct Peer {
+            backend: SocketsBackend,
+            state: Arc<MockWsState>,
+            turn: usize,
+            read: Option<usize>,
+        }
+        impl Services for Peer {
+            fn send(&mut self, _: Token, _: Request) {
+                unreachable!()
+            }
+            fn stop(&mut self, _: Token) {
+                unreachable!()
+            }
+            fn close_opening(&mut self, opening: u64) {
+                self.backend.close_opening(opening);
+            }
+
+            // The carrier samples the host clock once per call of the library.
+            fn clock(&mut self) -> Option<ClockSample> {
+                self.turn += 1;
+                None
+            }
+
+            fn service(&mut self, op: ServiceOp) {
+                let (id, event) = match &op {
+                    ServiceOp::WsConnect { socket, .. } => (
+                        *socket,
+                        WsEvent::Opened(WsOpened {
+                            protocol: String::new(),
+                            headers: vec![],
+                        }),
+                    ),
+                    ServiceOp::WsRead {
+                        socket, credits, ..
+                    } => {
+                        assert_eq!(*credits, None);
+                        assert_eq!(
+                            self.read.replace(self.turn),
+                            None,
+                            "one grant for the burst"
+                        );
+                        let mut bytes = Vec::new();
+                        for n in 0..COUNT {
+                            let text = n.to_string();
+                            bytes.push(abi::ws_kind::TEXT);
+                            bytes.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                            bytes.extend_from_slice(text.as_bytes());
+                        }
+                        (*socket, WsEvent::Packed(bytes))
+                    }
+                    ServiceOp::WsClose { .. } => {
+                        assert_eq!(self.turn, self.read.unwrap() + 1);
+                        return self.backend.handle_op(op);
+                    }
+                    _ => unreachable!(),
+                };
+                self.backend.handle_op(op);
+                let sink = self.state.connected.lock().unwrap()[&id].1.clone();
+                sink(event);
+            }
+        }
+        static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
+        let lib = LIB.get_or_init(|| {
+            exact_app::__private::library::<Reader>(exact_app::__private::exports(&["read"]), &[])
+        });
+        let mut held = None;
+        let carrier = Carrier::start(unsafe { Library::new(lib) }.unwrap(), |replies| {
+            let state = Arc::new(MockWsState::default());
+            let client = state.clone();
+            let (backend, closes) = SocketsBackend::new(
+                "net.websocket wss://chat.example.test",
+                Arc::new(move || Ok(Arc::new(MockWsClient(client.clone())))),
+                replies,
+            )
+            .unwrap();
+            held = Some(closes);
+            Peer {
+                backend,
+                state,
+                turn: 0,
+                read: None,
+            }
+        });
+        let (tx, rx) = mpsc::channel();
+        carrier.ask(
+            "read",
+            exact_plan::Value::list(vec![]).to_bytes(),
+            vec![],
+            move |answer| {
+                tx.send(answer).unwrap();
+            },
+        );
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
+        carrier.close();
     }
 
     #[test]

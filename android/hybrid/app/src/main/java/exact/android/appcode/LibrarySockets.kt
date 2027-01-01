@@ -100,7 +100,6 @@ internal class NioLibrarySocketsPool(
     private val sslContext by lazy(sslContextProvider)
     companion object {
         private const val EV_OPENED = 1
-        private const val EV_MESSAGE = 2
         private const val EV_SENT = 3
         private const val EV_CLOSED = 4
         private const val EV_FAILED = 5
@@ -206,7 +205,7 @@ internal class NioLibrarySocketsPool(
         var peerCloseReason = ""
         var peerEof = false
         var terminated = false
-        var credits = 0
+        val inbox = WsInbox()
 
         // TLS buffers (allocated lazily once TCP/proxy tunnel is ready for wss://).
         var netIn: ByteBuffer? = null
@@ -308,7 +307,7 @@ internal class NioLibrarySocketsPool(
     }
 
     override fun read(id: Long, credits: Int) {
-        if (closed.get() || credits <= 0) return
+        if (closed.get() || credits < 0) return
         commands.offer(Cmd.Read(id, credits))
         selector.wakeup()
     }
@@ -703,8 +702,7 @@ internal class NioLibrarySocketsPool(
     private fun handleReadCmd(cmd: Cmd.Read) {
         val conn = conns[cmd.id] ?: return
         if (conn.terminated) return
-        conn.credits = (conn.credits.toLong() + cmd.credits.toLong())
-            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        conn.inbox.grant(cmd.credits)
         if (conn.wsOpened) {
             drainDecodedFrames(conn)
             maybeFinishAfterDrain(conn)
@@ -1212,6 +1210,9 @@ internal class NioLibrarySocketsPool(
     }
 
     private fun drainDecodedFrames(conn: Conn) {
+        if (!conn.terminated && !conn.peerClosed && !conn.closing && conn.fragOpcode == -1) {
+            conn.recvStart = conn.inbox.shortRead(conn.recvBuf, conn.recvStart, conn.recvEnd, poolCtx, conn.id, onEvent)
+        }
         while (!conn.terminated && !conn.peerClosed) {
             val avail = conn.recvEnd - conn.recvStart
             if (avail < 2) break
@@ -1228,7 +1229,7 @@ internal class NioLibrarySocketsPool(
             val isControl = (opcode and 0x08) != 0
             // Keep processing Close frames while closing, and gate data/pong messages strictly on credits.
             val requiresCredit = !isControl || opcode == OP_PONG
-            if (requiresCredit && !conn.closing && conn.credits <= 0) break
+            if (requiresCredit && !conn.closing && !conn.inbox.canRead) break
 
             val len7 = b1 and 0x7F
             val headerLen: Int
@@ -1266,12 +1267,28 @@ internal class NioLibrarySocketsPool(
             if (avail.toLong() < totalLong) break
 
             val payloadSize = payloadLen.toInt()
-            val payload = ByteArray(payloadSize)
-            if (payloadSize > 0) {
-                System.arraycopy(conn.recvBuf, conn.recvStart + headerLen, payload, 0, payloadSize)
-            }
+            val offset = conn.recvStart + headerLen
             conn.recvStart += totalLong.toInt()
+            if (opcode == OP_TEXT || opcode == OP_BINARY) {
+                if (conn.fragOpcode != -1) {
+                    protocolCloseAndFail(conn, 1002, "unexpected data frame during fragment")
+                    return
+                }
+                if (!fin) {
+                    conn.fragOpcode = opcode
+                    conn.fragOut.reset()
+                    conn.fragOut.write(conn.recvBuf, offset, payloadSize)
+                } else if (opcode == OP_TEXT && !validWsText(conn.recvBuf, offset, payloadSize)) {
+                    protocolCloseAndFail(conn, 1007, "invalid UTF-8 in WebSocket text frame")
+                    return
+                } else if (!conn.closing) {
+                    val kind = if (opcode == OP_TEXT) WS_TEXT else WS_BINARY
+                    conn.inbox.add(kind, conn.recvBuf, offset, payloadSize)
+                }
+                continue
+            }
 
+            val payload = conn.recvBuf.copyOfRange(offset, offset + payloadSize)
             when (opcode) {
                 OP_PING -> {
                     if (!conn.closeSent) {
@@ -1281,11 +1298,11 @@ internal class NioLibrarySocketsPool(
                 }
                 OP_PONG -> {
                     if (!conn.closing) {
-                        conn.credits -= 1
-                        onEvent(poolCtx, conn.id, EV_MESSAGE, WS_PONG.toLong(), 0, payload, null)
+                        conn.inbox.add(WS_PONG, payload)
                     }
                 }
                 OP_CLOSE -> {
+                    conn.inbox.flush(poolCtx, conn.id, onEvent)
                     val decoded = decodeWsClosePayloadStrict(payload)
                     if (decoded == null) {
                         protocolCloseAndFail(conn, 1007, "invalid WebSocket close frame payload")
@@ -1309,27 +1326,6 @@ internal class NioLibrarySocketsPool(
                     }
                     break
                 }
-                OP_TEXT, OP_BINARY -> {
-                    if (conn.fragOpcode != -1) {
-                        protocolCloseAndFail(conn, 1002, "unexpected data frame during fragment")
-                        return
-                    }
-                    if (fin) {
-                        if (opcode == OP_TEXT && !validWsText(payload)) {
-                            protocolCloseAndFail(conn, 1007, "invalid UTF-8 in WebSocket text frame")
-                            return
-                        }
-                        if (!conn.closing) {
-                            conn.credits -= 1
-                            val kind = if (opcode == OP_TEXT) WS_TEXT else WS_BINARY
-                            onEvent(poolCtx, conn.id, EV_MESSAGE, kind.toLong(), 0, payload, null)
-                        }
-                    } else {
-                        conn.fragOpcode = opcode
-                        conn.fragOut.reset()
-                        conn.fragOut.write(payload)
-                    }
-                }
                 OP_CONT -> {
                     if (conn.fragOpcode == -1) {
                         protocolCloseAndFail(conn, 1002, "unexpected continuation frame")
@@ -1350,9 +1346,8 @@ internal class NioLibrarySocketsPool(
                             return
                         }
                         if (!conn.closing) {
-                            conn.credits -= 1
                             val kind = if (startOp == OP_TEXT) WS_TEXT else WS_BINARY
-                            onEvent(poolCtx, conn.id, EV_MESSAGE, kind.toLong(), 0, full, null)
+                            conn.inbox.add(kind, full)
                         }
                     }
                 }
@@ -1362,6 +1357,7 @@ internal class NioLibrarySocketsPool(
                 }
             }
         }
+        conn.inbox.flush(poolCtx, conn.id, onEvent)
         // Shrink oversized receive buffer once completely drained.
         if (conn.recvStart == conn.recvEnd && conn.recvBuf.size > 256 * 1024) {
             conn.recvBuf = ByteArray(16 * 1024)
@@ -1384,7 +1380,7 @@ internal class NioLibrarySocketsPool(
             // Deliver all buffered frames in recvBuf BEFORE concluding unclean EOF!
             val bufferedLeft = conn.recvEnd - conn.recvStart
             if (bufferedLeft == 0 ||
-                (conn.credits > 0 && !canParseCompleteWsFrame(conn.recvBuf, conn.recvStart, conn.recvEnd))
+                (conn.inbox.canRead && !canParseCompleteWsFrame(conn.recvBuf, conn.recvStart, conn.recvEnd))
             ) {
                 terminateClosed(conn, 1006, "connection closed unexpectedly", clean = false)
             } else if (conn.closing) {
@@ -1406,7 +1402,7 @@ internal class NioLibrarySocketsPool(
             if (needWrite) ops = ops or SelectionKey.OP_WRITE
             // Keep OP_READ enabled during handshake, when closing (for peer Close), or when credits > 0.
             val wantRead = !conn.peerEof &&
-                (!conn.proxyTunnelReady || !conn.tlsHandshaked || !conn.wsOpened || conn.closing || conn.credits > 0)
+                (!conn.proxyTunnelReady || !conn.tlsHandshaked || !conn.wsOpened || conn.closing || conn.inbox.canRead)
             if (wantRead) ops = ops or SelectionKey.OP_READ
         }
         key.interestOps(ops)
@@ -1414,6 +1410,7 @@ internal class NioLibrarySocketsPool(
 
     private fun terminateClosed(conn: Conn, code: Int, reason: String, clean: Boolean) {
         if (conn.terminated) return
+        conn.inbox.flush(poolCtx, conn.id, onEvent)
         conn.terminated = true
         conns.remove(conn.id)
         closeAllChannelsQuietly(conn)
@@ -1422,6 +1419,7 @@ internal class NioLibrarySocketsPool(
 
     private fun failConn(conn: Conn, errKind: Int, httpStatus: Int, message: String, headers: ByteArray?) {
         if (conn.terminated) return
+        conn.inbox.flush(poolCtx, conn.id, onEvent)
         conn.terminated = true
         conns.remove(conn.id)
         closeAllChannelsQuietly(conn)

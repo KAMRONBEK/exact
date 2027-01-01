@@ -259,6 +259,10 @@ pub struct WsOpened {
 pub enum WsEvent {
     Opened(WsOpened),
     Message(WsFrame),
+    /// Complete messages from one transport read, in wire order.
+    Messages(Vec<WsFrame>),
+    /// One read of complete messages for a library that accepts the packed representation.
+    Packed(Vec<u8>),
     Sent {
         seq: u64,
         ok: bool,
@@ -272,14 +276,50 @@ pub enum WsEvent {
     Failed(WsFailure),
 }
 
+impl WsEvent {
+    /// Android and Apple pass a sequence of (kind, little-endian byte count, payload).
+    /// A malformed batch is refused before any of its frames reach the reader.
+    pub fn decode_messages(mut bytes: &[u8]) -> Self {
+        fn next(bytes: &mut &[u8]) -> Option<WsFrame> {
+            let (&kind, rest) = bytes.split_first()?;
+            let kind = match kind {
+                1 => WsMessageKind::Text,
+                2 => WsMessageKind::Binary,
+                4 => WsMessageKind::Pong,
+                _ => return None,
+            };
+            let (len, rest) = rest.split_first_chunk()?;
+            let (data, rest) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+            *bytes = rest;
+            Some(WsFrame {
+                kind,
+                payload: data.to_vec(),
+            })
+        }
+        let mut frames = Vec::new();
+        loop {
+            let Some(frame) = next(&mut bytes) else {
+                return Self::Failed(WsFailure::new(
+                    WsErrorKind::Protocol,
+                    "invalid WebSocket message batch",
+                ));
+            };
+            frames.push(frame);
+            if bytes.is_empty() {
+                return Self::Messages(frames);
+            }
+        }
+    }
+}
+
 /// Event sink for one WebSocket connection. May be called from any transport thread.
 pub type OnWsEvent = Arc<dyn Fn(WsEvent) + Send + Sync>;
 
 /// One library opening's asynchronous WebSocket client (P12: no process-wide mutable state).
 ///
 /// Dropping the client closes every open socket and releases its worker/pool resources.
-/// Implementations must not deliver incoming `WsEvent::Message` items beyond the cumulative
-/// `credits` granted by [`Self::read`], so a slow reader naturally applies TCP backpressure.
+/// A reader grants either individual messages or one transport read at a time. No
+/// further read starts while the application still holds the last batch.
 pub trait AsyncWebSocketClient: Send + Sync {
     /// Start an outbound WebSocket handshake for `id` (unique within this client).
     fn connect(&self, id: u64, req: SocketOpenRequest, on_event: OnWsEvent);
@@ -291,6 +331,9 @@ pub trait AsyncWebSocketClient: Send + Sync {
 
     /// Grant `credits` more incoming message permits for `id`.
     fn read(&self, id: u64, credits: u32);
+
+    /// Deliver the first nonempty group of complete messages. Never wait to fill it.
+    fn read_batch(&self, id: u64);
 
     /// Initiate the RFC 6455 closing handshake with validated `(code, reason)`.
     fn close(&self, id: u64, code: u16, reason: String);

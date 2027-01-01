@@ -331,8 +331,9 @@ impl Answered {
                             inbox.mark_latest(ticket)
                         }
                         StreamKind::Every { .. } => {
+                            let first = state.every.is_empty();
                             state.every.push_back(sample);
-                            inbox.mark_immediate(ticket)
+                            first && inbox.mark_immediate(ticket)
                         }
                     }
                 }

@@ -17,7 +17,7 @@ internal sealed class PkgEventItem {
 internal class PkgSubState(val callId: Long) {
     /** Ends with the item that ended the subscription. */
     val queue = ArrayDeque<PkgEventItem>()
-    val waiters = WaiterQueue<PkgEventItem>()
+    val waiters = WaiterQueue<PkgEventItem?>()
     var ended: Boolean = false
 }
 

@@ -76,7 +76,7 @@ pub mod event {
     pub const HTTP_PROGRESS: u8 = 37;
     /// socket, protocol, headers (list of [name, value])
     pub const WS_OPENED: u8 = 40;
-    /// socket, kind (EXACT_WS_*), optional payload view place
+    /// socket, kind (EXACT_WS_*), optional payload view place. After an uncounted WS_READ, kind 0 carries a sequence of (u8 kind, u32 little-endian byte length, payload)
     pub const WS_MESSAGE: u8 = 41;
     /// socket, seq, ok, reason
     pub const WS_SENT: u8 = 42;
@@ -153,7 +153,7 @@ pub mod work {
     pub const WS_CONNECT: u8 = 40;
     /// socket, seq, kind (EXACT_WS_*), optional payload view place
     pub const WS_SEND: u8 = 41;
-    /// socket, credits (number of incoming messages the library will take)
+    /// socket, optional message count (omit for one read of complete messages)
     pub const WS_READ: u8 = 42;
     /// socket, code, reason
     pub const WS_CLOSE: u8 = 43;

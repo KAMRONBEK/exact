@@ -139,6 +139,9 @@ internal class Waiter<T> {
         hook?.invoke()
     }
 
+    /** What the task was given, or null. */
+    fun given(): T? = lock.withLock { resolved?.getOrNull() }
+
     suspend fun await(
         bridge: CoroutinesBridge? = null,
         onCancel: (() -> Unit)? = null,
@@ -500,6 +503,28 @@ internal class Runtime(val shared: SharedState) {
         val waiter = queue.add()
         try {
             return awaitWaiter(callId, waiter, onCancel)
+        } finally {
+            queue.remove(waiter)
+        }
+    }
+
+    /**
+     * Waits in [queue] for the next item, or null at the end. `kotlinx.coroutines` can still cancel
+     * a task between the arrival of its item and its next step. The item then goes to the next
+     * task, or first into [unread].
+     */
+    internal suspend fun <T : Any> awaitItem(
+        queue: WaiterQueue<T?>,
+        unread: ArrayDeque<T>,
+        callId: Long,
+    ): T? {
+        val waiter = queue.add()
+        try {
+            return awaitWaiter(callId, waiter)
+        } catch (e: Throwable) {
+            val item = waiter.given()
+            if (item != null && !queue.give(item)) unread.addFirst(item)
+            throw e
         } finally {
             queue.remove(waiter)
         }

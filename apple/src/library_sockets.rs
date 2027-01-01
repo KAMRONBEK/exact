@@ -13,6 +13,7 @@ use std::{
 
 const EV_OPENED: u8 = 1;
 const EV_MESSAGE: u8 = 2;
+const EV_MESSAGES: u8 = 6;
 const EV_SENT: u8 = 3;
 const EV_CLOSED: u8 = 4;
 const EV_FAILED: u8 = 5;
@@ -97,7 +98,14 @@ impl AsyncWebSocketClient for AppleWebSocketClient {
         }
     }
 
+    fn read_batch(&self, id: u64) {
+        unsafe { (self.hooks.read)(self.pool, id, 0) };
+    }
+
     fn read(&self, id: u64, credits: u32) {
+        if credits == 0 {
+            return;
+        }
         unsafe { (self.hooks.read)(self.pool, id, credits) };
     }
 
@@ -169,6 +177,7 @@ unsafe extern "C" fn on_ws_event(
             let headers = decode_ws_headers(b2).unwrap_or_default();
             sink(WsEvent::Opened(WsOpened { protocol, headers }));
         }
+        EV_MESSAGES => sink(WsEvent::Packed(b1.to_vec())),
         EV_MESSAGE => {
             let msg_kind = match arg_u64 as u8 {
                 WS_TEXT => WsMessageKind::Text,

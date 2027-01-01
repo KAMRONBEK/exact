@@ -274,6 +274,39 @@ describe('Step 5b web streaming HTTP, OPFS files, method-override safety, and We
     }
   });
 
+  test('a read without a count takes what has arrived, and a counted one its count', () => {
+    const browserSocket = globalThis.WebSocket;
+    let socket;
+    globalThis.WebSocket = class extends EventTarget {
+      constructor() {
+        super();
+        socket = this;
+      }
+    };
+    try {
+      const sizes = [];
+      const giveWsEvent = (_, event) => event.kind === 'message' && sizes.push(event.payload.byteLength);
+      const net = createWebNetService({ allowWs: () => true })({ giveWsEvent }, null);
+      const token = { opening: 1, socket: 1 };
+      const receive = (size) =>
+        socket.dispatchEvent(new MessageEvent('message', { data: new ArrayBuffer(size) }));
+      const taken = (credits) => {
+        net.wsRead(token, credits);
+        return sizes.splice(0).length;
+      };
+      net.wsConnect(token, { url: 'ws://127.0.0.1/', headers: [], protocols: [] });
+      socket.dispatchEvent(new Event('open'));
+      for (let i = 0; i < 300; i++) receive(1);
+      expect([taken(2), taken(null), taken(null), taken(null)]).toEqual([2, 256, 42, 0]);
+      for (let i = 0; i < 3; i++) receive(3 << 20);
+      // The read that found nothing took the first message alone.
+      expect(sizes.splice(0)).toEqual([3 << 20]);
+      expect([taken(null), taken(null)]).toEqual([1, 1]);
+    } finally {
+      globalThis.WebSocket = browserSocket;
+    }
+  });
+
   test('does not overwrite file on 404 save_to_file, emits progress, reports ErrorKind, and rejects bad file range', async () => {
     const carrier = start(
       mod,

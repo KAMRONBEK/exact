@@ -279,6 +279,13 @@ fn start_ws_server() -> (u16, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
                             let _ = read_client_ws_frame(&mut reader);
                             return;
                         }
+                        if path == "/five-and-fault" {
+                            let mut frames = b"\x81\x01m".repeat(5);
+                            frames.extend_from_slice(b"\xf1\x01m");
+                            let _ = writer.write_all(&frames);
+                            let _ = read_client_ws_frame(&mut reader);
+                            return;
+                        }
                         if path == "/delayed-close" {
                             let mut seen = Vec::new();
                             while let Some((op, data)) = read_client_ws_frame(&mut reader) {
@@ -712,6 +719,61 @@ fn item_19_ws_50_messages_and_close_with_20ms_reader() {
     let expected: Vec<String> = (0..50).map(|i| format!("m-{i}")).collect();
     assert_eq!(received, expected);
     assert_eq!(closed, Some((1000, "all-50".into(), true)));
+
+    drop(client);
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+}
+
+#[test]
+fn a_faulty_frame_waits_for_the_messages_before_it_and_a_close_for_none() {
+    let hooks = load_swift_socket_hooks();
+    let (port, stop, server) = start_ws_server();
+    let client = open_client(hooks).unwrap();
+    let open = |id, path| {
+        let (tx, rx) = mpsc::channel();
+        client.connect(
+            id,
+            SocketOpenRequest {
+                url: format!("ws://127.0.0.1:{port}{path}"),
+                origin: Origin::new("ws", "127.0.0.1", port),
+                headers: Vec::new(),
+                protocols: Vec::new(),
+            },
+            Arc::new(move |event| {
+                let _ = tx.send(event);
+            }),
+        );
+        assert!(matches!(rx.recv_timeout(HANG).unwrap(), WsEvent::Opened(_)));
+        // Everything that the server sends is there before the first read.
+        std::thread::sleep(Duration::from_millis(100));
+        client.read(id, 1);
+        assert!(matches!(
+            rx.recv_timeout(HANG).unwrap(),
+            WsEvent::Message(_)
+        ));
+        rx
+    };
+
+    let rx = open(1, "/five-and-fault");
+    client.read(1, 9);
+    for _ in 0..4 {
+        assert!(matches!(
+            rx.recv_timeout(HANG).unwrap(),
+            WsEvent::Message(_)
+        ));
+    }
+    let WsEvent::Closed { code, clean, .. } = rx.recv_timeout(HANG).unwrap() else {
+        panic!("expected a close")
+    };
+    assert_eq!((code, clean), (1002, false));
+
+    let rx = open(2, "/fifty-close");
+    client.close(2, 4001, "enough".into());
+    let WsEvent::Closed { code, clean, .. } = rx.recv_timeout(HANG).unwrap() else {
+        panic!("expected a close")
+    };
+    assert_eq!((code, clean), (1000, true));
 
     drop(client);
     stop.store(true, Ordering::Relaxed);

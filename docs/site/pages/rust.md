@@ -331,7 +331,7 @@ while let Some(msg) = rx.recv().await? {
 tx.close(1000, "done").await?;
 ```
 
-- **Backpressure and ordered close:** `rx.recv().await?` grants receive credits on demand so a slow reader pauses reads from the socket without unbounded buffering and drains every queued message before observing the peer's close frame. `close(code, reason)` flushes queued outbound frames, sends an [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) close frame, waits for the peer's close frame, and reports the peer's code, reason, and `clean: true` only when that handshake completes.
+- **Backpressure and ordered close.** Each `rx.recv().await?` returns one message. On native hosts, the first call that finds the queue empty asks for a read. Exact delivers all complete messages from that read together, even when there is only one. It waits for the reader to drain them and ask again before reading more. You receive queued messages in order before the peer’s close frame. `close(code, reason)` flushes queued outbound frames, sends an [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) close frame, waits for the peer's close frame, and reports the peer's code, reason, and `clean: true` only when that handshake completes.
 - **Refused handshakes and error kinds:** when a server refuses the upgrade (such as `401` or `503`), `socket::Error` carries `ErrorKind::HttpStatus`, `.status()`, and `.headers()` / `.header(name)` alongside the shared network `ErrorKind` variants.
 - **Browser limits on the web:** browser WebSockets refuse custom handshake headers (pass credentials via subprotocols, cookies, or query parameters), handle ping/pong frames internally without exposing application pings, and ignore `net.websocket local-network`.
 

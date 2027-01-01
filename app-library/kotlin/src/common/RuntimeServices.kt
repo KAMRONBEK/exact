@@ -190,7 +190,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
         rt.ensureTurnThread()
         val sub = lifeSubs[subId] ?: return null
         if (sub.queue.isNotEmpty()) return sub.queue.removeFirst()
-        return rt.awaitIn(sub.waiters, callId)
+        return rt.awaitItem(sub.waiters, sub.queue, callId)
     }
 
     suspend fun beginLifeTask(callId: Long, name: String): LifeTaskInfo {
@@ -352,7 +352,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
         rt.ensureTurnThread()
         val state = watchers[watchId] ?: return null
         if (state.queue.isNotEmpty()) return state.queue.removeFirst()
-        return rt.awaitIn(state.waiters, callId)
+        return rt.awaitItem(state.waiters, state.queue, callId)
     }
 
     suspend fun bgOp(callId: Long, action: Int, taskId: String, extra: Value): Value {
@@ -502,7 +502,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
     suspend fun nextPackageEvent(callId: Long, subId: Long): PkgEventItem? {
         rt.ensureTurnThread()
         val st = pkgSubs[subId] ?: return null
-        val item = st.queue.removeFirstOrNull() ?: return rt.awaitIn(st.waiters, callId)
+        val item = st.queue.removeFirstOrNull() ?: return rt.awaitItem(st.waiters, st.queue, callId)
         if (st.ended && st.queue.isEmpty()) pkgSubs.remove(subId)
         return item
     }

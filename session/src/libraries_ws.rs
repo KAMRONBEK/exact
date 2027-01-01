@@ -363,6 +363,10 @@ impl AsyncWebSocketClient for TestWsClient {
         (self.wake)();
     }
 
+    fn read_batch(&self, id: u64) {
+        self.read(id, 1);
+    }
+
     fn read(&self, id: u64, credits: u32) {
         self.hub
             .lock()

@@ -17,7 +17,6 @@ import CExactLibrary
 private let maxUploadChunkBytes = 256 * 1024
 private let wsMaxInFlightFrames = 64
 private let wsMaxInFlightBytes = 256 * 1024
-private let wsMaxReadCredits: UInt32 = 32
 
 internal enum OpenBody {
   case none
@@ -172,10 +171,7 @@ internal final class WsSocketState: @unchecked Sendable {
   var messages: [Socket.Message] = []
   var msgHead = 0
   var recvWaiters = WaiterQueue<Socket.Message?>()
-  var inFlightCredits: UInt32 = 0
-  var fastStreak: UInt32 = 0
-  var lastMsgTurn: UInt64 = 0
-  var lastPopTurn: UInt64 = 0
+  var readPending = false
   var nextSendSeq: UInt64 = 0
   var pendingSends: [UInt64: Int] = [:]
   var pendingSendBytes = 0
@@ -637,8 +633,11 @@ extension Runtime {
     }
   }
 
-  internal func wsRead(socketId: UInt64, credits: UInt32) {
-    guard credits > 0 else { return }
+  private func wsRead(socketId: UInt64, state: WsSocketState) {
+    guard !state.readPending, state.closed == nil, state.failed == nil,
+      state.bufferedMessageCount == 0
+    else { return }
+    state.readPending = true
     work.pushBack(
       WorkItem(
         call: UInt64(EXACT_SESSION),
@@ -646,7 +645,6 @@ extension Runtime {
         payload: .record([
           .number(Double(EXACT_WS_READ)),
           .number(Double(socketId)),
-          .number(Double(credits)),
         ]),
         body: nil,
         viewIndex: nil
@@ -655,39 +653,10 @@ extension Runtime {
   }
 
   internal func wsRecv(socketId: UInt64, state: WsSocketState) async throws -> Socket.Message? {
-    let nowTurn = self.turn
-    if let msg = state.popMessage() {
-      if nowTurn == state.lastMsgTurn {
-        state.fastStreak = state.fastStreak &+ 1
-      } else {
-        state.fastStreak = 0
-      }
-      state.lastPopTurn = nowTurn
-      let target: UInt32 =
-        state.fastStreak <= 1
-        ? 1
-        : min(UInt32(1) << min(state.fastStreak - 1, 5), wsMaxReadCredits)
-      let have = UInt32(state.bufferedMessageCount) + state.inFlightCredits
-      if state.closed == nil && state.failed == nil && target > 1 && have < target / 2 {
-        let want = target - have
-        state.inFlightCredits += want
-        wsRead(socketId: socketId, credits: want)
-      }
-      return msg
-    }
+    if let msg = state.popMessage() { return msg }
     if let err = state.failed { throw err }
     if state.closed != nil { return nil }
-    if nowTurn != state.lastPopTurn {
-      state.fastStreak = 0
-    }
-    if state.inFlightCredits == 0 {
-      let target: UInt32 =
-        state.fastStreak == 0
-        ? 1
-        : min(UInt32(1) << min(state.fastStreak, 5), wsMaxReadCredits)
-      state.inFlightCredits += target
-      wsRead(socketId: socketId, credits: target)
-    }
+    wsRead(socketId: socketId, state: state)
     return try await state.recvWaiters.add().wait()
   }
 
@@ -981,38 +950,42 @@ extension Runtime {
         }
       default: return false
       }
-      let parsed: Result<Socket.Message, Socket.Error>
-      switch Int32(msgKind) {
-      case Int32(EXACT_WS_TEXT):
-        if let text = decodeValidUTF8(payload) {
-          parsed = .success(.text(text))
-        } else {
-          parsed = .failure(
-            Socket.Error(kind: .protocol, message: "WebSocket text message is not valid UTF-8"))
-        }
-      case Int32(EXACT_WS_BINARY): parsed = .success(.binary(payload))
-      case Int32(EXACT_WS_PING): parsed = .success(.ping(payload))
-      case Int32(EXACT_WS_PONG): parsed = .success(.pong(payload))
-      default: return false
-      }
-      switch parsed {
-      case .success(let msg):
-        if let st = net.sockets[sid] {
-          if st.inFlightCredits > 0 { st.inFlightCredits -= 1 }
-          st.lastMsgTurn = self.turn
-          if !st.recvWaiters.give(msg) {
-            st.messages.append(msg)
-          } else if st.inFlightCredits == 0 && !st.recvWaiters.isEmpty {
-            st.inFlightCredits = 1
-            wsRead(socketId: sid, credits: 1)
+      guard let st = net.sockets[sid] else { return true }
+      st.readPending = false
+      func deliver(_ kind: UInt8, _ bytes: [UInt8]) -> Bool {
+        let msg: Socket.Message
+        switch Int32(kind) {
+        case Int32(EXACT_WS_TEXT):
+          guard let text = decodeValidUTF8(bytes) else {
+            net.sockets.removeValue(forKey: sid)
+            wsSendClose(socketId: sid, state: st, code: 1007, reason: "invalid UTF-8")
+            st.fail(
+              Socket.Error(kind: .protocol, message: "WebSocket text message is not valid UTF-8"))
+            return true
           }
+          msg = .text(text)
+        case Int32(EXACT_WS_BINARY): msg = .binary(bytes)
+        case Int32(EXACT_WS_PING): msg = .ping(bytes)
+        case Int32(EXACT_WS_PONG): msg = .pong(bytes)
+        default: return false
         }
-      case .failure(let err):
-        if let st = net.sockets.removeValue(forKey: sid) {
-          wsSendClose(socketId: sid, state: st, code: 1007, reason: "invalid UTF-8")
-          st.fail(err)
-        }
+        if !st.recvWaiters.give(msg) { st.messages.append(msg) }
+        return true
       }
+      if msgKind != 0 && !deliver(msgKind, payload) { return false }
+      var at = msgKind == 0 ? 0 : payload.count
+      while at < payload.count && st.failed == nil {
+        guard payload.count - at >= 5 else { return false }
+        let kind = payload[at]
+        var size = 0
+        for i in 0..<4 { size |= Int(payload[at + 1 + i]) << (8 * i) }
+        at += 5
+        guard size <= payload.count - at, deliver(kind, Array(payload[at..<(at + size)])) else {
+          return false
+        }
+        at += size
+      }
+      if !st.recvWaiters.isEmpty { wsRead(socketId: sid, state: st) }
       return true
 
     case Int32(EXACT_WS_SENT):

@@ -11,7 +11,7 @@ use crate::{
 };
 use core::marker::PhantomData;
 use core::ops::Deref;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 #[cfg(not(target_arch = "wasm32"))]
@@ -213,7 +213,7 @@ impl<T: StreamPayload> StreamSource for LatestChannel<T> {
 }
 
 struct EveryInner<T> {
-    queue: VecDeque<T>,
+    queue: Vec<T>,
     credits: usize,
     notified: bool,
     closed_by_host: bool,
@@ -240,9 +240,8 @@ impl<T: StreamPayload> StreamSource for EveryChannel<T> {
                 g.queue.clear();
                 return false;
             }
-            let items: Vec<T> = g.queue.drain(..).collect();
-            let end = g.closed_by_sender && g.queue.is_empty();
-            (items, end)
+            let next = Vec::with_capacity(g.queue.len());
+            (std::mem::replace(&mut g.queue, next), g.closed_by_sender)
         };
         for val in items {
             emit(val.into_stream_wire());
@@ -251,13 +250,13 @@ impl<T: StreamPayload> StreamSource for EveryChannel<T> {
     }
 
     fn grant_demand(&self, credits: u32) {
-        let wakers: Vec<Waker> = {
+        let wakers = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if g.closed_by_host || g.closed_by_sender {
                 return;
             }
             g.credits = g.credits.saturating_add(credits as usize);
-            std::mem::take(&mut g.waiters).into_values().collect()
+            std::mem::take(&mut g.waiters).into_values()
         };
         #[cfg(not(target_arch = "wasm32"))]
         self.space_cv.notify_all();
@@ -267,11 +266,11 @@ impl<T: StreamPayload> StreamSource for EveryChannel<T> {
     }
 
     fn close_from_host(&self) {
-        let wakers: Vec<Waker> = {
+        let wakers = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.closed_by_host = true;
             g.queue.clear();
-            std::mem::take(&mut g.waiters).into_values().collect()
+            std::mem::take(&mut g.waiters).into_values()
         };
         #[cfg(not(target_arch = "wasm32"))]
         self.space_cv.notify_all();
@@ -425,7 +424,7 @@ impl<T: StreamPayload> Stream<T, Every> {
                 call,
                 wake,
                 inner: Mutex::new(EveryInner {
-                    queue: VecDeque::new(),
+                    queue: Vec::new(),
                     credits: cap as usize,
                     notified: false,
                     closed_by_host: false,
@@ -545,7 +544,7 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
                         return Err(TrySendError::Full(value));
                     }
                     g.credits -= 1;
-                    g.queue.push_back(value);
+                    g.queue.push(value);
                     let was = g.notified;
                     g.notified = true;
                     !was
@@ -594,7 +593,7 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
                         return Err(Error::code("E_CLOSED", "the stream closed"));
                     }
                     g.credits -= 1;
-                    g.queue.push_back(value);
+                    g.queue.push(value);
                     let was = g.notified;
                     g.notified = true;
                     !was
@@ -665,8 +664,7 @@ impl<T: StreamPayload, Mode> Future for SendFuture<'_, T, Mode> {
                         g.waiters.remove(&id);
                     }
                     g.credits -= 1;
-                    g.queue
-                        .push_back(this.value.take().expect("polled after ready"));
+                    g.queue.push(this.value.take().expect("polled after ready"));
                     let was = g.notified;
                     g.notified = true;
                     !was
@@ -717,7 +715,7 @@ mod tests {
             call: 1,
             wake: runtime::StreamWaker::noop_for_test(),
             inner: Mutex::new(EveryInner {
-                queue: VecDeque::new(),
+                queue: Vec::new(),
                 credits: 0,
                 notified: false,
                 closed_by_host: false,

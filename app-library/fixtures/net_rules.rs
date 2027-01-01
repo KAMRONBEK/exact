@@ -199,6 +199,23 @@ pub fn two_tasks_read_one_socket(host: Host) {
     assert_eq!(asked.answer(), "one two");
 }
 
+/// The host gives two tasks a message each in one read. The first one stops the second before it
+/// runs, and a third gets the message. Only `kotlinx.coroutines` can stop a task that late.
+#[allow(dead_code)]
+pub fn stopped_reader_leaves_its_message(host: Host) {
+    let asked = host.ask("stoppedReader");
+    let (opening, socket) = host.open_socket();
+    let ServiceOp::WsRead { .. } = host.next() else {
+        panic!("the library reads nothing from the socket")
+    };
+    let messages = WsEventWire::Message {
+        kind: 0,
+        payload: Some(Table::new(b"\x01\x03\0\0\0one\x01\x03\0\0\0two")),
+    };
+    host.replies.push_ws(opening, socket, messages);
+    assert_eq!(asked.answer(), "one two");
+}
+
 pub fn two_tasks_read_one_reply(host: Host) {
     let asked = host.ask("rules two reply readers");
     let token = host.request();

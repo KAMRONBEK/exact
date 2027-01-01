@@ -255,6 +255,7 @@ object LibraryHttpTest {
         verifyStreamingAndBackpressure()
         verifyStreamingUploadAndDirectFiles()
         verifyBackgroundTransfers()
+        verifySocketReadBatch()
         verifyWebSockets()
         println("LibraryHttpTest passed")
     }
@@ -860,6 +861,69 @@ object LibraryHttpTest {
         return opcode to data
     }
 
+    private fun verifySocketReadBatch() {
+        val inbox = WsInbox()
+        var calls = 0
+        val onEvent: LibrarySocketsEvent = { _, _, event, kind, _, payload, _ ->
+            calls++
+            when (calls) {
+                1 -> {
+                    check(event == 6 && kind == 1L)
+                    val data = ByteBuffer.wrap(payload!!).order(ByteOrder.LITTLE_ENDIAN)
+                    repeat(10_000) {
+                        check(data.get().toInt() == 2 && data.int == 2)
+                        check(data.short.toInt() == it)
+                    }
+                    check(!data.hasRemaining())
+                }
+                2 -> check(event == 2 && kind == 1L && payload!!.isEmpty())
+                3 -> check(event == 6 && kind == 0L && payload!!.size == 10)
+                else -> error("unexpected JNI call")
+            }
+        }
+        inbox.grant(0)
+        inbox.flush(1, 2, onEvent)
+        check(calls == 0 && inbox.canRead)
+        val bytes = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(10_000) {
+            bytes.putShort(0, it.toShort())
+            inbox.add(2, bytes.array().clone())
+        }
+        inbox.flush(1, 2, onEvent)
+        check(calls == 1 && !inbox.canRead)
+        inbox.grant(0)
+        inbox.add(1, ByteArray(0))
+        inbox.flush(1, 2, onEvent)
+        check(calls == 2 && !inbox.canRead)
+        inbox.grant(2)
+        inbox.add(1, ByteArray(0))
+        check(inbox.canRead)
+        inbox.add(2, ByteArray(0))
+        inbox.flush(1, 2, onEvent)
+        check(calls == 3 && !inbox.canRead)
+
+        val wire = ByteBuffer.allocate(4 * 10_000 + 3)
+        repeat(10_000) {
+            wire.put(0x82.toByte()).put(2).putShort(it.toShort())
+        }
+        val complete = wire.position()
+        wire.put(0x81.toByte()).put(2).put(65)
+        var delivered = 0
+        val receive: LibrarySocketsEvent = { _, _, event, format, _, payload, _ ->
+            check(event == 6 && format == 2L)
+            check(payload!!.contentEquals(wire.array().copyOf(complete)))
+            delivered++
+        }
+        inbox.grant(0)
+        check(inbox.shortRead(wire.array(), 0, wire.capacity(), 1, 2, receive) == complete)
+        check(delivered == 1 && !inbox.canRead)
+        inbox.grant(0)
+        check(inbox.shortRead(wire.array(), complete, wire.capacity(), 1, 2, receive) == complete)
+        val invalid = byteArrayOf(0x81.toByte(), 1, 0xff.toByte())
+        check(inbox.shortRead(invalid, 0, invalid.size, 1, 2, receive) == 0)
+        check(delivered == 1 && inbox.canRead)
+    }
+
     private fun verifyWebSockets() {
         val stop = AtomicBoolean(false)
         val server = ServerSocket(0, 256, loopback)
@@ -917,8 +981,18 @@ object LibraryHttpTest {
             poolCtx = 77L,
             onEvent = { ctx, id, kind, argLong, argInt, d1, d2 ->
                 check(ctx == 77L)
-                queues.computeIfAbsent(id) { LinkedBlockingQueue() }
-                    .offer(WsEv(kind, argLong, argInt, d1 ?: ByteArray(0), d2 ?: ByteArray(0)))
+                val queue = queues.computeIfAbsent(id) { LinkedBlockingQueue() }
+                if (kind == 6) {
+                    val packed = ByteBuffer.wrap(d1!!).order(ByteOrder.LITTLE_ENDIAN)
+                    while (packed.hasRemaining()) {
+                        val message = packed.get().toLong()
+                        val bytes = ByteArray(packed.int)
+                        packed.get(bytes)
+                        queue.offer(WsEv(2, message, 0, bytes, ByteArray(0)))
+                    }
+                } else {
+                    queue.offer(WsEv(kind, argLong, argInt, d1 ?: ByteArray(0), d2 ?: ByteArray(0)))
+                }
             },
             onRelease = { releases.incrementAndGet() },
         )

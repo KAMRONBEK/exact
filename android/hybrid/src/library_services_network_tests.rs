@@ -184,6 +184,10 @@ fn android_windowless_factory_supports_file_root_transfers_and_websockets_with_s
                 });
             }
         }
+        fn read_batch(&self, id: u64) {
+            self.read(id, 1);
+        }
+
         fn read(&self, id: u64, _credits: u32) {
             if let (Some(payload), Some(sink)) = (
                 self.queued.lock().unwrap().remove(&id),

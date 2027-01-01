@@ -24,6 +24,7 @@ const EV_MESSAGE: i32 = 2;
 const EV_SENT: i32 = 3;
 const EV_CLOSED: i32 = 4;
 const EV_FAILED: i32 = 5;
+const EV_MESSAGES: i32 = 6;
 
 const WS_TEXT: i32 = 1;
 const WS_BINARY: i32 = 2;
@@ -218,6 +219,23 @@ fn encode_connect_spec(url: &str, headers: &[(String, String)], protocols: &[Str
     out
 }
 
+// The selector already checked text and frame boundaries. Convert the short
+// RFC 6455 headers here so the JVM can copy the whole run in one operation.
+fn expand_short_messages(mut bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(bytes.len() * 2);
+    while !bytes.is_empty() {
+        let (&[tag, len], rest) = bytes.split_first_chunk()?;
+        if !matches!(tag, 0x81 | 0x82) || len > 125 {
+            return None;
+        }
+        let (body, rest) = rest.split_at_checked(usize::from(len))?;
+        out.extend_from_slice(&[tag & 15, len, 0, 0, 0]);
+        out.extend_from_slice(body);
+        bytes = rest;
+    }
+    Some(out)
+}
+
 fn decode_ws_headers(bytes: &[u8]) -> Vec<(String, String)> {
     if bytes.is_empty() {
         return Vec::new();
@@ -371,6 +389,10 @@ impl AsyncWebSocketClient for JniSocketsClient {
                 emit_send_fail("Android WebSocket send failed");
             }
         }
+    }
+
+    fn read_batch(&self, id: u64) {
+        self.read(id, 0);
     }
 
     fn read(&self, id: u64, credits: u32) {
@@ -586,6 +608,15 @@ pub unsafe extern "C" fn Java_exact_android_LibrarySocketsNative_onEvent(
             let headers = decode_ws_headers(&b2);
             sink(WsEvent::Opened(WsOpened { protocol, headers }));
         }
+        EV_MESSAGES if arg_long == 2 => match expand_short_messages(&b1) {
+            Some(packed) => sink(WsEvent::Packed(packed)),
+            None => sink(WsEvent::Failed(WsFailure::new(
+                WsErrorKind::Protocol,
+                "invalid short WebSocket frames",
+            ))),
+        },
+        EV_MESSAGES if arg_long == 1 => sink(WsEvent::Packed(b1)),
+        EV_MESSAGES => sink(WsEvent::decode_messages(&b1)),
         EV_MESSAGE => {
             let msg_kind = match arg_long as i32 {
                 WS_TEXT => WsMessageKind::Text,
