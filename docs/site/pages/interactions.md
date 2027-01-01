@@ -571,7 +571,15 @@ component App:
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. The menu sets the size of the image. If the symbol adds meaning, give it a name, as in `image "symbol:star" alt="Favorite"`. On iOS the item's accessible name is then the symbol's name, followed by the item's text and any subtitle. Write `alt=""` for a decorative symbol. An `aria-label` on the item replaces the whole name.
+For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. A second `text` supplies a subtitle.
+
+On iOS and macOS, put one image before the label. Use a symbol such as `image "symbol:star"` or a bundled picture such as `image "assets/mark.png" alt="Work"`. The menu fits the picture to the size of a symbol and keeps its colors and proportions. The same rule applies to context menus, menus opened from an iOS bar and the rows of a Mac status menu or menu bar submenu.
+
+Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. A fixed path shows the same picture in light and dark appearances.
+
+Native menu rows cannot fetch network pictures. iOS refuses a network URL. On macOS, if a row names a network URL or the bundled file is missing, a page button opens a popover instead. Context menus, status menus and menu bar submenus keep the row but omit its picture.
+
+Give an image that adds meaning an `alt` name. The item’s accessible name includes it before the text and subtitle. Write `alt=""` for decoration. An `aria-label` on the item replaces the whole name.
 
 Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). For more choices, [open a submenu](#open-a-submenu).
 
@@ -757,7 +765,7 @@ component Card:
       text `Deck: ${deck}`
 ```
 
-Submenus work on the web, iOS, macOS, Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button). In a Windows menu, omit the image and use a text label for **Move to deck**. On iOS the item takes one text label after an optional `symbol:` image and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
+Submenus work on the web, iOS, macOS, Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button). In a Windows menu, omit the image and use a text label for **Move to deck**. On iOS the item takes one text label after an optional symbol or bundled picture and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
 
 In a native menu on iOS or macOS, you can also put independent action buttons directly in a `row role="group" aria-label="Text size"`. The row becomes a submenu named **Text size**. On macOS this works in context menus, at the top level of a status item menu, in menus opened from the menu bar and in a page button’s native pull-down.
 

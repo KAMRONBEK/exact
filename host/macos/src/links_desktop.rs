@@ -1364,7 +1364,10 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     let rows = selected.collects_menu_rows();
     let images = selected.archive_plan.images;
     swift_sources! { swift;
-        images && (rows || selected.status_items) => [include_str!("../swift/MenuSymbol.swift")];
+        images && (rows || selected.status_items) => [
+            include_str!("../swift/MenuSymbol.swift"),
+            exact_apple_tool::build::images::menu_picture_swift(rows && selected.menu_pictures)
+        ];
         rows && images => [include_str!("../../../apple/scene/MenuImage.swift")];
         rows && !images => ["func macRowSymbol(_ snapshot: Snapshot, _ id: UInt32) -> (NSImage?, String) { (nil, \"\") }\n\
              @inline(__always) func preferMenuImage(_ item: NSMenuItem, informative: Bool) {}\n"];

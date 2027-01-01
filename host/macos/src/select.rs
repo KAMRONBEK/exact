@@ -652,6 +652,7 @@ selection_flags! {
         search_menu: true,
         menu_submenus: true => "macMenuSubmenus" from menu_popovers(plan, menus::Placement::Bar),
         page_menus: true from menu_popovers(plan, menus::Placement::Page),
+        menu_pictures: true from selection::menu_pictures(plan),
         menu_palettes: true from role_inside(plan, "menuitemradio", "group"),
         menu_groups: true => "macMenuGroups" derived(menu_groups(plan, base.page_menus)),
         menu_alternates: true => "macMenuAlternates",

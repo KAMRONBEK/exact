@@ -138,6 +138,13 @@ final class Observe: XCTestCase {{
 fn rows_and_a_button_open_one_menu_around_the_pages() -> exact_apple_tool::Result<()> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let path = dir.path().join("shared-menu.contract");
+    let assets = dir.path().join("assets");
+    fs::create_dir(&assets).unwrap();
+    fs::copy(
+        repo_root().join("apps/apple-images/assets/sample.png"),
+        assets.join("mark.png"),
+    )
+    .unwrap();
     fs::write(
         &path,
         r#"routes nav:
@@ -162,7 +169,9 @@ component App:
       column id="rows" popover="auto" role="menu":
         button "Open" press=move("open") popovertarget="rows" popovertargetaction="hide"
         column role="group" aria-label="Lists":
-          button "Inbox" press=move("inbox") popovertarget="rows" popovertargetaction="hide"
+          button aria-label="Inbox" press=move("inbox") popovertarget="rows" popovertargetaction="hide":
+            image "assets/mark.png" alt="Mark" width=40 height=20
+            text "Inbox"
           button "Later" press=move("later") popovertarget="rows" popovertargetaction="hide"
 "#,
     )
@@ -178,7 +187,7 @@ component App:
     let test = format!(
         r#"import XCTest
 final class Observe: XCTestCase {{
-  @MainActor func testSharedMenu() {{
+  @MainActor func testSharedMenu() throws {{
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "{}")
     app.launch()
@@ -192,6 +201,20 @@ final class Observe: XCTestCase {{
       let item = app.buttons[choice]
       XCTAssertTrue(item.waitForExistence(timeout: 10), "\(result): \(app.debugDescription)")
       XCTAssertTrue(app.staticTexts["Lists"].exists, "\(result): \(app.debugDescription)")
+      if choice == "Inbox" {{
+        // The middle half of the mark is red. Read it in both the pull-down and the link menu.
+        let shot = item.screenshot().image
+        let w = Int(shot.size.width), h = Int(shot.size.height)
+        let context = try XCTUnwrap(CGContext(
+          data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 4 * w,
+          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(try XCTUnwrap(shot.cgImage), in: CGRect(origin: .zero, size: shot.size))
+        let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
+        let red = stride(from: 0, to: 4 * w * h, by: 4).filter {{
+          pixels[$0] > 200 && pixels[$0 + 1] < 60 && pixels[$0 + 2] < 60
+        }}
+        XCTAssertGreaterThan(red.count, 20, "missing picture in \(result)")
+      }}
       item.tap()
       XCTAssertTrue(app.staticTexts[result].waitForExistence(timeout: 10), app.debugDescription)
       XCTAssertTrue(item.waitForNonExistence(timeout: 10))

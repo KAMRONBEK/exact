@@ -197,7 +197,7 @@ pub(crate) fn may_have_role(plan: &Plan, roles: &[&str]) -> bool {
 }
 
 /// Whether a role binding can name one of `roles`. A condition counts with the text of each arm.
-fn may_name_role(plan: &Plan, binding: &BindingsRow, roles: &[&str]) -> bool {
+pub(super) fn may_name_role(plan: &Plan, binding: &BindingsRow, roles: &[&str]) -> bool {
     let mut named = false;
     let closed = exact_core_plan::closed_string_words(plan, binding, |text| {
         named |= has_role_token(text, roles);

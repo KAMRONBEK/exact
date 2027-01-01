@@ -664,6 +664,9 @@ final class SessionView: UIView {
     refreshBodyFonts()
     let colourChanged = traitCollection.hasDifferentColorAppearance(comparedTo: previous)
     if colourChanged { scheduleHatchAppearanceRefresh(self) }
+    if colourChanged || traitCollection.displayScale != previous?.displayScale {
+      refreshButtonMenus(self)
+    }
     #if APPEARANCE
       // UIKit updates descendants after this callback. Resolve their layer colours at layout.
       if colourChanged { needsAppearanceRefresh = true }
@@ -1125,6 +1128,7 @@ private func closeAuthHost(_: some UIView) {}
 private func closeIntersections(_: some UIView) {}
 private func buttonOpening(_: some UIView, _ open: Bool) -> Bool { open }
 private func prepareButtonMetrics(_: some UIView, _: UnsafeMutableRawPointer, _: Bool) throws {}
+private func refreshButtonMenus(_: some UIView) {}
 private func refreshButtonMetrics(_: some UIView) {}
 private func refreshRowRasterTraits(_: some UIView) {}
 private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}

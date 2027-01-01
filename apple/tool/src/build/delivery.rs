@@ -372,6 +372,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
+        .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
         .chain(controls)
         .chain(
@@ -431,6 +432,7 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const MENU_PICTURES: &str = "host.ios.v1.menu_pictures";
 const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
 const SHARE_FILES: &str = "host.ios.v1.share_files";
 const SHOW_FILE: &str = "host.ios.v1.show_file";
@@ -582,6 +584,11 @@ pub fn check_ios_update(
                 .is_some_and(|file| file.starts_with(prefix))
         })
     };
+    if needs.contains(MENU_PICTURES) && !listed.contains(MENU_PICTURES) {
+        return Err(format!(
+            "The update uses bundled menu pictures. Ship a binary with the menu picture reader. {COPY}"
+        ));
+    }
     if needs.contains(SHARE_TEMPLATE) && !listed.contains(SHARE_TEMPLATE) {
         return Err(format!(
             "The update uses a share `template`. Ship a binary with the template renderer. {COPY}"

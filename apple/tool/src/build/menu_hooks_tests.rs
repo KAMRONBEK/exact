@@ -63,8 +63,8 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
         (hooks.images, hooks.button) = (false, false);
         let stands_in = |swift: &str| swift.contains("class SceneButton");
         assert!(stands_in(&plain) && !stands_in(&routed));
-        assert!(routed.contains("host.buttonSymbol"));
-        assert!(!plain.contains("host.buttonSymbol"));
+        assert!(routed.contains("host.styledButtonSymbol"));
+        assert!(!plain.contains("host.styledButtonSymbol"));
         assert!(routed.contains("BarPop.settle(host, accepted)"));
         for file in ["BarMenu.swift", "BarSelection.swift", "ButtonMenu.swift"] {
             assert!(sources.iter().any(|s| s.ends_with(file)), "{file}");
@@ -109,6 +109,44 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
             };
             assert!(out.contains(expected), "{name} (tier2={tier2}):\n{out}");
         }
+    }
+}
+
+#[test]
+fn only_a_picture_in_a_menu_links_the_thumbnail_reader() {
+    for (image, linked) in [
+        (r#""symbol:star""#, false),
+        (r#""assets/mark.png""#, true),
+        (r#"(picked ? "symbol:star" : "assets/other.png")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    column:
+      button "Info" popovertarget="panel"
+      column id="panel" popover="auto":
+        image "assets/banner.png" alt=""
+      button "Open" popovertarget="more"
+      column id="more" popover="auto" role="menu":
+        button press=pick popovertarget="more" popovertargetaction="hide":
+          image {image} alt=""
+          text "Choose"
+"#
+        ))
+        .unwrap();
+        let mut config = CoreArchivePlan::default();
+        config.uikit.bar_menus = true;
+        let mut hooks = swift_hooks::SwiftHooks {
+            alerts: true,
+            images: true,
+            ..Default::default()
+        };
+        let mut out = String::new();
+        hooks.select_plan_chrome(&mut out, &mut Vec::new(), &plan, &mut config, false, false);
+        assert_eq!(out.contains("class MenuPictures"), linked, "{image}");
     }
 }
 

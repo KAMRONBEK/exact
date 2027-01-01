@@ -735,6 +735,24 @@ pub(crate) fn next_on_pad(plan: &Plan) -> bool {
     })
 }
 
+/// A menu and a picture elsewhere on the page need no thumbnail reader.
+pub fn menu_pictures(plan: &Plan) -> bool {
+    use exact_apple_stamp::popovers::{all_closed_words, last_prop};
+    let roles = ["menu", "menuitem", "menuitemcheckbox", "menuitemradio"];
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::Image as u8
+            && last_prop(plan, &node, PropId::ImageSource)
+                .is_some_and(|b| !all_closed_words(plan, &b, |s| !s.starts_with("assets/")))
+            && mounts.ancestors(&node).into_iter().any(|id| {
+                let parent = plan.node(id);
+                last_prop(plan, &parent, PropId::AccessibilityRole)
+                    .is_some_and(|b| access::may_name_role(plan, &b, &roles))
+            })
+    })
+}
+
 pub(crate) fn row_menus(plan: &Plan) -> bool {
     plan.nodes.iter().any(|link| {
         has_prop(plan, &link, PropId::ContextPopover)

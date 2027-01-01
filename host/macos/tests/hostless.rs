@@ -883,6 +883,39 @@ fn macos_wave4_dogfood_regressions_hold() {
 }
 
 #[test]
+fn only_a_picture_in_a_menu_links_the_thumbnail_reader() {
+    let config = MacosAppConfig::defaults_for("Marks");
+    for (source, linked) in [
+        (r#""symbol:star""#, false),
+        (r#""https://example.invalid/mark.png""#, false),
+        (r#""assets/mark.svg""#, true),
+        (r#"(picked ? "symbol:star" : "assets/mark.png")"#, true),
+        ("icon", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state picked = false
+  state icon = "symbol:star"
+  action pick(value: string):
+    picked = true
+    icon = value
+  view:
+    column:
+      image "assets/banner.png" alt=""
+      button "Open" popovertarget="more"
+      column id="more" popover="auto" role="menu":
+        button press=pick("https://example.invalid/other.png") popovertarget="more" popovertargetaction="hide":
+          image {source} alt=""
+          text "Choose"
+"#
+        ))
+        .unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(links.contains("class MenuPictures"), linked, "{source}");
+    }
+}
+
+#[test]
 fn menus_project_only_authored_commands() {
     let menu_src = r#"component App:
   state n = 0
@@ -1198,6 +1231,7 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     assert!(select_rs.contains("appkit_host: true from true,"));
     let (_, key) = dev_rs.split_once("pub fn dev_host_cache_key(").unwrap();
     assert!(key.contains("url-result/URLPolicy.swift"));
+    assert!(key.contains("scene/MenuPicture.swift"));
     assert!(dev_rs.contains("fs::copy(&template_exec"));
     assert!(dev_rs.contains("codesign failed on dev host"));
     assert!(package_rs.contains("pub fn package_dmg("));

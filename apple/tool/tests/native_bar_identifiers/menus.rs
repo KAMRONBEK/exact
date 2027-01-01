@@ -14,6 +14,11 @@ fn link_menu_tracks_the_opening_and_live_submenu() {
 pub(super) fn link_menu() -> Probe {
     let dir = tempfile::tempdir().unwrap();
     let fixture = dir.path().join("LinkFixture.swift");
+    let applier = include_str!("../../../swift/Applier.swift");
+    let start = applier
+        .find("override func traitCollectionDidChange(")
+        .unwrap();
+    let callback = applier[start..].split_once("\n  }").unwrap().0;
     fs::write(
         &fixture,
         concat!("\n", include_str!("LinkScene.swift.in"), "\n", r#"@main enum Test {
@@ -536,6 +541,58 @@ pub(super) fn link_menu() -> Probe {
     scene.authored = nil
     UIButton(primaryAction: rich).sendActions(for: .primaryActionTriggered)
     check(host.presses.isEmpty, "a removed label dispatched its old choice")
+    (scene.symbol, scene.alternative) = ("assets/mark.png", "Mark")
+    host.overrideUserInterfaceStyle = .light
+    host.updateTraitsIfNeeded()
+    host.traitOverrides.displayScale = 2
+    host.updateTraitsIfNeeded()
+    let openPictures = OpenMenu(host, button, button)
+    let light = UIMenu(children: openPictures.items)
+    var visible = light
+    let update = class_getInstanceMethod(
+      UIContextMenuInteraction.self, #selector(UIContextMenuInteraction.updateVisibleMenu(_:)))!
+    let stand: @convention(block) (AnyObject, (UIMenu) -> UIMenu) -> Void = { visible = $1(visible) }
+    let restoreUpdate = method_setImplementation(update, imp_implementationWithBlock(stand))
+    for style in [UIUserInterfaceStyle.light, .dark] {
+      host.overrideUserInterfaceStyle = style
+      host.updateTraitsIfNeeded()
+      let group = barMenuElements(host, 7, host.item).first as! UIMenu
+      for row in [firstAction(), group.children.first as! UIAction] {
+        check(row.image?.size == CGSize(width: 20, height: 10)
+              && row.image?.renderingMode == .alwaysOriginal, "wrong menu picture size or rendering mode")
+        check(row.accessibilityLabel == "Mark Lake Day trip", "the picture lost its alternative")
+        check(requestsImage(row), "wrong request for the menu image")
+      }
+    }
+    let dark = visible
+    check(dark !== light, "a picture kept the old appearance")
+    let before = (dark.children.first as! UIMenu).children.first as! UIAction
+    host.traitOverrides.displayScale = 1
+    host.updateTraitsIfNeeded()
+    method_setImplementation(update, restoreUpdate)
+    let marked = (visible.children.first as! UIMenu).children.first as! UIAction
+    check(before.image?.cgImage?.width == 40 && marked.image?.cgImage?.width == 20
+          && marked.image?.size == before.image?.size, "a picture kept the old display scale")
+    scene.symbol = "assets/other.png"
+    let newPictures = openPictures.refresh(host, visible)
+    let changed = (newPictures.children.first as! UIMenu).children.first as! UIAction
+    check(changed.image != nil && changed.image?.pngData() != marked.image?.pngData(),
+          "an open menu kept its old picture")
+    UIButton(primaryAction: marked).sendActions(for: .primaryActionTriggered)
+    check(host.presses.isEmpty, "a changed picture dispatched its old choice")
+    host.traitOverrides.remove(UITraitDisplayScale.self)
+    host.overrideUserInterfaceStyle = .unspecified
+    host.updateTraitsIfNeeded()
+    scene.hidden = [14]
+    check(firstAction().image == nil, "a hidden picture reached the menu")
+    scene.hidden = []
+    scene.symbol = "assets/mark.svg"
+    let baked = firstAction().image
+    check(baked?.size == CGSize(width: 10, height: 20) && baked?.renderingMode == .alwaysOriginal,
+          "the menu lost its baked SVG")
+    scene.symbol = "assets/missing.png"
+    let missing = firstAction()
+    check(missing.title == "Lake" && missing.image == nil, "wrong menu row for a missing file")
     for (source, alt, title) in [
       ("folder", "Folder", "Archive"), ("folder.badge.gearshape", "Smart folder", "Archive"),
       ("pencil", "", "Rename"), ("trash", nil, "Delete")
@@ -547,7 +604,7 @@ pub(super) fn link_menu() -> Probe {
       let informative = !(alt ?? "").isEmpty
       check(row.accessibilityLabel == (informative ? "\(alt!) \(title) Day trip" : nil),
             "the image lost its alternative")
-      check(requestsImage(row) == informative, "wrong request for the menu symbol")
+      check(requestsImage(row) == informative, "wrong request for the menu image")
       #if compiler(>=6.4)
       if #available(iOS 27, *) {
         check(row.preferredImageVisibility == (informative ? .visible : .automatic),
@@ -1157,11 +1214,11 @@ pub(super) fn link_menu() -> Probe {
     print("Link menu passed")
   }
 }
-"#),
+"#).replace("// Trait callback", &format!("{callback}\n  }}")),
     )
     .unwrap();
     let swift = repo_root().join("apple/swift");
-    prepare(
+    let probe = prepare(
         "m-link-preview",
         &[
             &repo_root().join("apple/controls/PopoverAnchor.swift"),
@@ -1171,6 +1228,8 @@ pub(super) fn link_menu() -> Probe {
             &swift.join("MenuSymbol.swift"),
             &repo_root().join("apple/scene/MenuLabels.swift"),
             &repo_root().join("apple/scene/MenuImage.swift"),
+            &repo_root().join("apple/scene/MenuPicture.swift"),
+            &repo_root().join("apple/image-pipeline/ImagePixels.swift"),
             &swift.join("LinkPreview.swift"),
             &swift.join("LinkMenu.swift"),
             &swift.join("LinkContentPreview.swift"),
@@ -1183,5 +1242,31 @@ pub(super) fn link_menu() -> Probe {
         "Link menu passed",
         menu_mutations::MUTATIONS,
         &[],
+    );
+    let assets = probe.binaries.path().join("assets");
+    fs::create_dir(&assets).unwrap();
+    fs::copy(
+        repo_root().join("apps/apple-images/assets/sample.png"),
+        assets.join("mark.png"),
     )
+    .unwrap();
+    fs::copy(
+        repo_root().join("apple/tool/tests/list/row_recycle/assets/alternate.png"),
+        assets.join("other.png"),
+    )
+    .unwrap();
+    let bundle = probe.binaries.path();
+    fs::write(
+        assets.join("mark.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20" fill="blue"/></svg>"#,
+    )
+    .unwrap();
+    let (plan, map) = contract::compile_path_source_mapped(
+        &bundle.join("app.contract"),
+        "component App:\n  view:\n    image \"assets/mark.svg\"\n",
+    )
+    .unwrap();
+    exact_apple_stamp::stamp::bake_svg_images(bundle, &plan, &map).unwrap();
+    fs::remove_file(assets.join("mark.svg")).unwrap();
+    probe
 }

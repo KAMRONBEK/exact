@@ -9,7 +9,7 @@ func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIDr
   return parameters
 }
 
-enum SceneTable { case buttonface, invocation, authored, dialogpart, contextmenu, label, href, site }
+enum SceneTable { case imagesource, imagestyle, buttonface, invocation, authored, dialogpart, contextmenu, label, href, site }
 enum SceneRole { case menuitemradio, menuitemcheckbox, menu, separator, group, list, none }
 struct ExactSceneSite { var grouped_edges: UInt32 }
 final class SceneButton: UIButton {
@@ -26,6 +26,7 @@ struct ExactSceneButtonFace { var image_placement: UInt32, flags: UInt32 = 0 }
 struct ExactSceneLabel {}
 struct ExactSceneHref {}
 let barMenuTap: UInt32 = 1 << 30
+struct ExactSceneImageSource { var kind: UInt32 }
 struct ExactSceneImageStyle { var tint: UInt32 }
 struct ExactSceneAuthored { var state: UInt32 }
 struct ExactSceneInvocation {
@@ -151,6 +152,9 @@ final class Snapshot {
   var face: ExactSceneButtonFace?
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .imagesource:
+      return id == 14 ? ExactSceneImageSource(kind: symbol.hasPrefix("assets/") ? 1 : 2) as? T : nil
+    case .imagestyle: return ExactSceneImageStyle(tint: tint) as? T
     case .buttonface: return face as? T
     case .invocation:
       if id == 7 || id == 10 { return ExactSceneInvocation(target: binding, menu_order: order) as? T }
@@ -181,6 +185,9 @@ final class Snapshot {
 }
 @MainActor
 final class SessionView: UIView {
+  // Trait callback
+  func refreshBodyFonts() {}
+  func refreshImages() {}
   var snapshot: Snapshot?
   var layers: [UInt32: CALayer] = [:]
   var recyclePool: AnyObject?
@@ -222,14 +229,14 @@ final class SessionView: UIView {
   }
 }
 
+@MainActor func scheduleHatchAppearanceRefresh(_: SessionView) {}
+@MainActor func refreshButtonMetrics(_: SessionView) {}
+@MainActor func refreshRowRasterTraits(_: SessionView) {}
 @MainActor func materialMountTargetHook(_ host: SessionView, _ view: UIView) -> UIView { host.glass ?? view }
 @MainActor func boxEdgeContent(_ view: UIView) -> UIView { view.subviews.first { $0.tag == 77 } ?? view }
 
 extension SessionView {
-  func buttonSymbolEntry(_ scene: Snapshot, _ ids: inout [UInt32]) -> (UInt32, String, ExactSceneImageStyle?)? {
-    guard ids.contains(14) else { return nil }
-    return (14, scene.symbol, ExactSceneImageStyle(tint: scene.tint))
-  }
+  func currentImageSource(_ scene: Snapshot, _ id: UInt32) -> String { scene.symbol }
   func styledButtonSymbol(_ source: String, _ style: ExactSceneImageStyle?) -> UIImage? {
     UIImage(systemName: source)
   }

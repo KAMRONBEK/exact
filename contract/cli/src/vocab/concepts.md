@@ -1322,10 +1322,11 @@ component App
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
   its grey subtitle on iOS and macOS 14.4 or later. For example, write `text "Name"` then
   `text "A to Z"`. Side by side or on older macOS versions they stay one title.
-- On iOS and macOS, put a symbol before the text. Give it an alternative such as
-  `image "symbol:sf/folder" alt="Folder"` when it distinguishes the destination. The menu
+- On iOS and macOS, put a symbol or a bundled picture before the text, as in
+  `image "symbol:sf/folder" alt="Folder"` or `image "assets/work.png" alt="Work"`.
+  Choose from fixed paths under `assets/`. Native menu rows cannot fetch pictures. The menu
   includes the alternative in the accessible name unless the button has its own label.
-  From version 27 both systems also get a request to keep that symbol visible. Omit `alt`
+  From version 27 both systems also get a request to keep that image visible. Omit `alt`
   or write `alt=""` for decoration to leave visibility to the system.
 - On the web and Android, a menu and its rows without styles of their own get the look of a
   menu: below its button, padded rows, a check mark on a checked row. A `position-area` or an

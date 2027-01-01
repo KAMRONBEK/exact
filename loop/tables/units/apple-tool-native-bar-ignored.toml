@@ -8,7 +8,7 @@ gate = false
 daily = true
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apple/tool", "apple/swift", "apple/fold", "apple/keyboard", "apple/accessibility", "apple/panes", "apple/search", "apple/tabs", "contract/reference/docs/recipes/tabs.md"]
+paths = ["apple/tool", "apple/swift", "apple/scene/MenuPicture.swift", "apple/image-pipeline/ImagePixels.swift", "apps/apple-images/assets/sample.png", "apple/fold", "apple/keyboard", "apple/accessibility", "apple/panes", "apple/search", "apple/tabs", "contract/reference/docs/recipes/tabs.md"]
 requires = ["xcrun --find simctl", "xcrun --find swiftc", "xcrun --sdk iphonesimulator --show-sdk-path"]
 
 reason = "Check Back and tab identifiers, visible tab transitions, search font restoration and link menu updates on the pinned simulator. Open page and bar menus in release apps. Reject stale menu completions and misplaced tab stacks."

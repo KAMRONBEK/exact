@@ -114,7 +114,7 @@ private func fitsPageMenu(
         for child in scene.children(id) where !scene.displayNone(child) {
           if scene.node(child)?.kind == SceneKind.text.rawValue { continue }
           guard let kind = scene.node(child)?.kind, isImageSceneKind(kind) else {
-            return reject(id, "has custom content. Use text and at most one symbol.")
+            return reject(id, "has custom content. Use text and at most one image.")
           }
           if hasImage {
             return reject(
@@ -123,7 +123,7 @@ private func fitsPageMenu(
             )
           }
           guard macRowSymbol(scene, id).0 != nil else {
-            return reject(id, "has an unsupported image. Use a menu symbol.")
+            return reject(id, "has an unsupported image. Use a symbol or a picture under assets/.")
           }
           hasImage = true
         }

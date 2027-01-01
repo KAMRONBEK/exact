@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn an_ios_update_needs_the_menu_picture_reader() {
+    let source = r#"component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    column:
+      image "assets/mark.png" alt=""
+      button "Open" popovertarget="more"
+      column id="more" popover="auto" role="menu":
+        button press=pick popovertarget="more" popovertargetaction="hide":
+          image "symbol:star" alt=""
+          text "Choose"
+"#;
+    let (before, installed) = drawing(source);
+    let (after, update) = drawing(&source.replace("symbol:star", "assets/mark.png"));
+    let needs = &update.linked_capabilities;
+    let refused = stage(&installed.linked_capabilities, &after, needs.clone());
+    assert!(refused.contains("host.ios.v1.menu_pictures"), "{refused}");
+    let reason = check_ios_update(Some(&before), &after, &installed).unwrap_err();
+    assert!(reason.contains("menu pictures"), "{reason}");
+    check_ios_update(Some(&before), &after, &update).unwrap();
+    assert_eq!(stage(needs, &after, needs.clone()), "staged");
+}
+
+#[test]
 fn a_signed_update_needs_row_toggle_reporting() {
     let source = include_str!("../../tests/delivery/search.contract");
     let before = contract::compile(source).unwrap();

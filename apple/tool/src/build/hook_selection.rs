@@ -321,6 +321,11 @@ impl SwiftHooks {
             || self.native_tab_bar && selection::tab_menus(plan)
             || self.context_events && selection::context_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
+        if menus && self.images {
+            out.push_str(super::super::images::menu_picture_swift(
+                reloadable || selection::menu_pictures(plan),
+            ));
+        }
         self.list_menus =
             menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan));
         if self.list_menus {

@@ -4,6 +4,15 @@ use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
 use exact_core_plan::BindingKey;
 use exact_schema::StyleId;
 
+pub fn menu_picture_swift(selected: bool) -> &'static str {
+    if selected {
+        include_str!("../../../scene/MenuPicture.swift")
+    } else {
+        "let menuPicturesLinked = false\n\
+         @inline(__always) func menuPicture(_: AnyObject, _: String, pixels: CGFloat) -> CGImage? { nil }\n"
+    }
+}
+
 /// Generate both Apple loaders from the same headers as Contract admission.
 pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
     image_readers(data, cache_only, false)

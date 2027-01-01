@@ -19,7 +19,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Open a panel with a button or showPopover. For selectionStart and selectionEnd, name a plain text input or textarea as source. Omit both offsets for a password or other control. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". At the top level of a menu opened by tapping a page button, use press without popovertarget or popovertargetaction to keep it open. Use menuitem for an ordinary action or menuitemcheckbox or menuitemradio with aria-checked for a choice. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. For selectionStart and selectionEnd, name a plain text input or textarea as source. Omit both offsets for a password or other control. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu row can start with one symbol or a picture under assets/. Use a fixed path or choose between fixed paths. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". At the top level of a menu opened by tapping a page button, use press without popovertarget or popovertargetaction to keep it open. Use menuitem for an ordinary action or menuitemcheckbox or menuitemradio with aria-checked for a choice. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node_props(plan, node)
@@ -604,7 +604,6 @@ fn menu_nodes(
             && a.0 - left.arms.start == b.0 - right.arms.start
             && plan.code_at(left.subject) == plan.code_at(right.subject)
     };
-    // A button opens its menu on a hold when a tap runs its action.
     let key = |id| {
         if holds(id) {
             ContextPopover
@@ -648,7 +647,6 @@ fn menu_nodes(
                 && word(id, Id).is_some_and(|s| word(parent, AccessibilityLabelledBy) == Some(s))
         })
     };
-    // A menu's children, with the contents of each section after it.
     let contents = |menu| {
         children(menu).flat_map(|id| {
             let inside = if section(id) { child_ids(id) } else { &[] };
@@ -674,13 +672,14 @@ fn menu_nodes(
     };
     // Check the definition. A conditional list can have no mounted actions later.
     let has_items = |menu| rows(menu).any(|id| !separator(id) && !heads(id));
-    // The texts of a row, after one symbol.
     let labels_of = |id| match child_ids(id) {
         [image, rest @ ..] if plan.node(*image).node_type == NodeType::Image as u8 => {
-            let symbol = |s: &str| exact_core_plan::button_symbol(s).is_some();
-            (plan.node(*image).parent == Some(id)
-                && prop(*image, ImageSource).is_some_and(|b| all_closed_words(plan, &b, symbol)))
-            .then_some(rest)
+            let supported = |s: &str| {
+                exact_core_plan::button_symbol(s).is_some()
+                    || s.starts_with("assets/") && exact_plan::is_portable_asset_path(s)
+            };
+            let source = prop(*image, ImageSource).filter(|b| all_closed_words(plan, b, supported));
+            (plan.node(*image).parent == Some(id) && source.is_some()).then_some(rest)
         }
         labels => Some(labels),
     };

@@ -60,6 +60,12 @@ fn page_button_opens_the_menu_beside_it() {
             "        button \"More\" popovertarget=\"picker\"\n        button popovertarget=",
             true,
         ),
+        ("symbol:checkmark", "assets/mark.png", true),
+        (
+            r#""symbol:checkmark""#,
+            r#"(a == picked ? "assets/on.png" : "assets/off.png")"#,
+            true,
+        ),
         // Every row would have a menu of the same name.
         ("      row:", "      for n in [1, 2] key=n:", false),
         ("        column id=", "      row:\n        column id=", true),
@@ -77,6 +83,13 @@ fn page_button_opens_the_menu_beside_it() {
                 "button press=pick(\"x\") popovertarget=",
             ),
             ("text a", "text a\n              text a"),
+            ("symbol:checkmark", "app:/data/mark.png"),
+            ("symbol:checkmark", "mark"),
+            (r#""symbol:checkmark""#, "picked"),
+            (
+                r#""symbol:checkmark""#,
+                r#"(a == picked ? "assets/on.png" : "https://example.org/off.png")"#,
+            ),
             ("text a", "image \"symbol:star\""),
             (
                 "view role=\"separator\"",
