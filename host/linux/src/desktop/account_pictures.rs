@@ -113,6 +113,10 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             ));
             return true;
         }
+        if let Some(why) = super::requests::may_sign(&work, &self.issuer) {
+            asked.give(reads::refused(why));
+            return true;
+        }
         let ask = |headers| Ask {
             url: work.url(),
             headers,

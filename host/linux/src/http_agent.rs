@@ -110,6 +110,20 @@ pub(crate) fn allow<B>(
     config.timeout_global(Some(limit.max(TOTAL))).build()
 }
 
+/// [`allow`] for a request whose method is not known before it is made.
+#[cfg(all(target_os = "linux", feature = "account"))]
+pub(crate) fn allowed<B: ureq::AsSendBody>(
+    agent: &ureq::Agent,
+    request: ureq::http::Request<B>,
+    limit: Option<u32>,
+) -> ureq::http::Request<B> {
+    let Some(limit) = limit else { return request };
+    let limit = Duration::from_millis(limit.into());
+    let config = agent.configure_request(request);
+    let config = config.timeout_connect(Some(limit.max(CONNECT)));
+    config.timeout_global(Some(limit.max(TOTAL))).build()
+}
+
 type Builder = ureq::config::ConfigBuilder<ureq::typestate::AgentScope>;
 
 fn config() -> Builder {

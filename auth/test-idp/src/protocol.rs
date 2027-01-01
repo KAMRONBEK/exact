@@ -116,6 +116,9 @@ impl Provider {
                     None => self.error("401 Unauthorized", "invalid_token"),
                 }
             }
+            (_, path) if path.starts_with("/api/app/") => {
+                self.error("401 Unauthorized", "invalid_token")
+            }
             ("GET", "/fixture/log") => return Response::json("200 OK", &self.log),
             _ => self.error("404 Not Found", "not_found"),
         };
@@ -125,6 +128,19 @@ impl Provider {
             status: response.code(),
         });
         response
+    }
+
+    /// The account that `request` names, for one that the test answers. `None` leaves the answer
+    /// to the provider.
+    pub fn lets_in(&self, request: &Request, faults: FaultConfig) -> Option<Option<String>> {
+        let path = request.target.strip_prefix(self.mount)?;
+        if !path.starts_with("/api/app/") {
+            return None;
+        }
+        match request.bearer {
+            None => Some(None),
+            Some(_) => self.bearer(request, faults).map(|a| Some(a.to_owned())),
+        }
     }
 
     /// The account of a live access token.

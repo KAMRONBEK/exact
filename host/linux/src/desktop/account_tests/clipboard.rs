@@ -94,7 +94,7 @@ fn packed(source: &str, app_ts: Option<(String, String)>) -> (fixture::Notebook,
         api::account::prepare(root, compiled.envelope, auth, false, module, linked, "").unwrap();
     assert_eq!(app.provider(&plan), api::Provider::Providers);
     let bytes = api::encode(&app, &plan).unwrap();
-    let (app, plan) = api::account::decode_with_plan(&bytes).unwrap();
+    let (app, plan) = api::account::decode_with_plan::<false>(&bytes).unwrap();
     let account = api::account::get(&app).unwrap();
     fixture.config.envelope = account.envelope.clone();
 
@@ -106,6 +106,7 @@ fn packed(source: &str, app_ts: Option<(String, String)>) -> (fixture::Notebook,
     let answers = Answers {
         script: account.module.clone().map(|module| (plan, module)),
         services: Some(services),
+        ..Default::default()
     };
     (fixture, answers, sent)
 }
@@ -123,7 +124,8 @@ fn opened(
         Arc::new(move |step, _| granted(step, accounts.lock().unwrap().pop().unwrap()));
     let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
     let prepare = |channels: &mut worker::Channels| channels.streams = streams.into();
-    let (input, mut pages, ended) = answering(&fixture, &store, authorize, false, prepare, answers);
+    let (input, mut pages, ended) =
+        answering::<false>(&fixture, &store, authorize, false, prepare, answers);
     check(&input, &mut pages, &sent, &store);
     input.send(Action::End).unwrap();
     ended().unwrap();
@@ -449,7 +451,7 @@ fn an_installed_app_with_other_features_asks_to_be_reinstalled() {
     let (app, plan) =
         api::account::prepare(root, envelope, auth.clone(), false, None, None, "").unwrap();
     let installed = api::encode(&app, &plan).unwrap();
-    product::signs_in_alike(&installed, &app.id, auth).unwrap();
+    product::signs_in_alike(&installed, &app.id, auth, api::account::decode).unwrap();
     // This stands for the record of a build whose features this one lacks.
     let field = b"\n{\"auth\":";
     let at = installed.windows(field.len()).position(|w| w == field);
@@ -457,6 +459,7 @@ fn an_installed_app_with_other_features_asks_to_be_reinstalled() {
     let at = at.unwrap() - 32 + 2;
     body.splice(at..at, *b"\"later\":1,");
     let installed = [Sha256::digest(&body).to_vec(), body].concat();
-    let refused = product::signs_in_alike(&installed, &app.id, auth).unwrap_err();
+    let refused =
+        product::signs_in_alike(&installed, &app.id, auth, api::account::decode).unwrap_err();
     assert!(refused.starts_with("Rebuild and reinstall"), "{refused}");
 }

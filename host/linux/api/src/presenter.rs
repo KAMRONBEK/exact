@@ -458,6 +458,11 @@ pub enum MotionWindow {
     Commands,
     /// A device-local collection, whose boxes move without a gesture.
     Origin,
+    /// As `Origin`, for an app that signs its person in.
+    #[cfg(feature = "account")]
+    Account,
+    #[cfg(all(feature = "account", feature = "script"))]
+    AccountScript,
     Local,
     Reads,
     Sends,
@@ -481,6 +486,18 @@ impl MotionWindow {
                 Provider::OriginCommands,
                 "origin-motion-v1",
                 "exact-linux-origin-motion",
+            ),
+            #[cfg(feature = "account")]
+            Self::Account => (
+                Provider::AccountCommands,
+                "account-motion-v1",
+                "exact-linux-account-motion",
+            ),
+            #[cfg(all(feature = "account", feature = "script"))]
+            Self::AccountScript => (
+                Provider::AccountScript,
+                "account-script-motion-v1",
+                "exact-linux-account-script-motion",
             ),
             Self::Local => (
                 Provider::LocalCommands,
@@ -881,11 +898,11 @@ impl Provider {
             Self::OriginScriptHttp => "origin-script-http-v1",
             Self::OriginCommands => "origin-commands-v8",
             #[cfg(feature = "account")]
-            Self::Account => "account-v3",
+            Self::Account => "account-v4",
             #[cfg(all(feature = "account", feature = "script"))]
-            Self::AccountScript => "account-script-v4",
+            Self::AccountScript => "account-script-v5",
             #[cfg(feature = "account")]
-            Self::AccountCommands => "account-commands-v9",
+            Self::AccountCommands => "account-commands-v10",
             #[cfg(feature = "script")]
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
@@ -998,6 +1015,16 @@ impl Provider {
 }
 
 impl App {
+    /// Whether the app needs the player. No program that the app builds for itself has one.
+    #[cfg(feature = "account")]
+    fn account_moves(&self, plan: &Plan) -> bool {
+        #[cfg(feature = "app-code")]
+        if self.app_code.is_some() {
+            return false;
+        }
+        super::motion::used(plan)
+    }
+
     pub fn provider(&self, plan: &Plan) -> Provider {
         if self.regions.is_some() {
             return Provider::Regions;
@@ -1078,7 +1105,13 @@ impl App {
             }
             Some(Payload::Device(_)) => return Provider::origin(super::origin::window(plan)),
             #[cfg(all(feature = "account", feature = "script"))]
-            Some(Payload::Account(a)) if a.module.is_some() => return Provider::AccountScript,
+            Some(Payload::Account(a)) if a.module.is_some() => {
+                return MotionWindow::AccountScript.presenter(self.account_moves(plan))
+            }
+            #[cfg(feature = "account")]
+            Some(Payload::Account(_)) if self.account_moves(plan) => {
+                return MotionWindow::Account.presenter(true)
+            }
             #[cfg(feature = "account")]
             Some(Payload::Account(_)) => return Provider::account(super::origin::window(plan)),
             None =>

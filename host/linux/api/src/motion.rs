@@ -52,7 +52,11 @@ pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Re
         #[cfg(feature = "script")]
         Some(Payload::DeviceScript(..)) => "a collection and app.ts",
         #[cfg(feature = "account")]
-        Some(Payload::Account(_)) => "an account",
+        Some(Payload::Account(_)) if drags => "an account",
+        #[cfg(feature = "account")]
+        Some(Payload::Account(account)) if account.is_linked() => "an account and native packages",
+        #[cfg(feature = "account")]
+        Some(Payload::Account(_)) => "an account and compiled app code",
         Some(Payload::Device(_)) => "a collection",
         _ => return Ok(()),
     };

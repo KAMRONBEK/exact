@@ -160,8 +160,13 @@ impl WindowState {
             ground.aim.take();
             ground.pending.take();
             ground.node.take();
+            ground.fills.take();
             ground.shapes.borrow_mut().clear();
             self.return_to = None;
+            #[cfg(feature = "account")]
+            if let Some(motion) = &self.motion {
+                motion.retire();
+            }
             gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
         }
         true

@@ -568,6 +568,18 @@ path = "src/account_commands_main.rs"
 required-features = ["account", "commands"]
 test = false
 
+[[bin]]
+name = "exact-linux-account-motion"
+path = "src/account_motion_main.rs"
+required-features = ["account", "commands"]
+test = false
+
+[[bin]]
+name = "exact-linux-account-script-motion"
+path = "src/account_script_motion_main.rs"
+required-features = ["account", "script"]
+test = false
+
 [[example]]
 name = "gtk-transfer"
 path = "trials/gtk/transfer.rs"

@@ -247,7 +247,7 @@ fn seeded_https_account_binds_one_origin_for_the_login_and_profile() {
     let file = root.join("app.contract");
     std::fs::write(&file, both).unwrap();
     let both = contract::compile_path_collection_mapped(&file).unwrap();
-    assert!(package::describe(root, both.envelope, moved, false).is_err());
+    package::describe(root, both.envelope, moved, false).unwrap();
 
     let other = auth("https://other.example");
     let mut altered = auth(issuer);
@@ -487,7 +487,11 @@ fn seeded_collection_markdown_picks_an_editor_before_the_first_visit() {
             Provider::OriginCommands,
             "/origin-commands-v8",
         ),
-        ("release", Provider::AccountCommands, "/account-commands-v9"),
+        (
+            "release",
+            Provider::AccountCommands,
+            "/account-commands-v10",
+        ),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../apps/notes")
@@ -647,7 +651,7 @@ fn seeded_account_script_binds_its_worker_without_changing_the_login_namespace()
     let (old, _) = prepare(plain.clone(), None).unwrap();
     let (app, plan) = prepare(bytes, Some(code("heading"))).unwrap();
     let bundle = encode(&app, &plan).unwrap();
-    let (installed, loaded) = package::decode_with_plan(&bundle).unwrap();
+    let (installed, loaded) = package::decode_with_plan::<false>(&bundle).unwrap();
     assert_eq!(installed.provider(&loaded), Provider::AccountScript);
     assert_eq!(bundle, encode(&installed, &loaded).unwrap());
     assert!(origin::decode_script(&bundle).is_err());

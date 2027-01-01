@@ -265,8 +265,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut displayed = paint::Palette::default();
         let mut design = None;
         let mut last_positions = None;
-        let nests =
-            MOTION && exact_core_plan::visibility::outlasts_hidden(host.surface().engine.plan());
+        // An account that is still opening has no plan to read, so the first screen reads it.
+        let mut nests = None;
         let mut watch = intersect::Watch::default();
         let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
@@ -705,6 +705,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     lines::Rows::None => None,
                     _ => Some(checked.unwrap_or_else(read_lines)),
                 };
+                let nests = MOTION
+                    && *nests.get_or_insert_with(|| {
+                        exact_core_plan::visibility::outlasts_hidden(surface.engine.plan())
+                    });
                 let observed = watch.hears(surface.engine);
                 let (has_details, has_actions, has_active) = *detailed.get_or_insert_with(|| {
                     let plan = surface.engine.plan();
@@ -1029,6 +1033,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
+                // A motion of an account that is leaving answers nobody.
+                #[cfg(feature = "account")]
+                Action::Moved(_) if screen.expired() => continue,
                 // It names the revision that it saw, so it need not wait for the next frame.
                 Action::Moved(_) => {
                     host.input(action)?;

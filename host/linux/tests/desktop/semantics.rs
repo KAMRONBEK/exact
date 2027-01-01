@@ -1190,7 +1190,7 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     }
 }
 
-pub(super) fn button_window(input: Sender<Action>) -> WindowState {
+pub(in crate::desktop) fn button_window(input: Sender<Action>) -> WindowState {
     let root = gtk4::Overlay::new();
     let window = Window::builder().child(&root).build();
     let fixed = Fixed::new();

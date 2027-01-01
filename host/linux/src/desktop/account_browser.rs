@@ -19,6 +19,7 @@ pub(super) struct Browser {
 pub(super) struct Route {
     id: String,
     auth: api::account::AuthConfig,
+    read: product::Read,
     pending: Arc<Mutex<Option<Pending>>>,
 }
 
@@ -90,7 +91,7 @@ pub(super) fn listen(
 
 impl Route {
     fn installed(&self) -> Result<(), String> {
-        product::verify_install(&self.id, &self.auth)?;
+        product::verify_install(&self.id, &self.auth, self.read)?;
         let remedy = || {
             format!(
                 "Set {}.desktop as the handler for {} links in your desktop settings.",
@@ -188,6 +189,7 @@ pub(super) fn launch(
     id: &str,
     auth: api::account::AuthConfig,
     callback: Option<&str>,
+    read: product::Read,
     start: impl FnOnce(Browser) -> Result<(), String> + 'static,
 ) -> Result<(), String> {
     let bus_id = format!("org.exact3.Login.{id}");
@@ -206,6 +208,7 @@ pub(super) fn launch(
         route: Route {
             id: id.to_owned(),
             auth,
+            read,
             pending: Default::default(),
         },
         window: Rc::default(),

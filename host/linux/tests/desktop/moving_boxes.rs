@@ -307,6 +307,8 @@ const SWIPE: &str = "gesture=\"swipe(left, knee=56, commit=110)\" swipeleft=done
 
 #[test]
 fn seeded_collection_that_fades_has_a_window_with_the_player() {
+    let (app, plan) = notes("release", FADE).unwrap();
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-account-motion");
     let (app, plan) = notes("fixtures/local", FADE).unwrap();
     let provider = app.provider(&plan);
     assert_eq!(provider, Provider::MotionWindow(MotionWindow::Origin));
@@ -326,11 +328,6 @@ fn seeded_window_without_a_player_names_the_part_of_the_app() {
         "column gap=8 opacity=0.5 transition=\"opacity 1s\":\n     "
     );
     for (sample, list, refusal) in [
-        (
-            "release",
-            FADE,
-            "an app with an account plays no transition",
-        ),
         ("release", &home, "an app with an account takes no gesture"),
         (
             "fixtures/local",

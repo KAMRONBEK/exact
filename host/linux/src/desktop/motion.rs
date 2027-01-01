@@ -205,6 +205,9 @@ pub(super) trait Play {
     fn fade(&self, dialog: &worker::Modal, card: &Widget);
     /// These elements are gone, and every exit inside them with them.
     fn lose(&self, gone: &[Element]);
+    /// The account on the screen has changed. What still leaves goes now, and no action awaits it.
+    #[cfg(feature = "account")]
+    fn retire(&self);
     /// Whether the box plays an exit now that its element is gone.
     fn exits(&self, target: Target) -> bool;
     /// Play it. `root` is the box, or what a list has around it. It takes no input and stays over
@@ -1286,6 +1289,17 @@ impl Play for Rc<Player> {
         }
         let over = state.release(|_, _, m| inside(m));
         discard(over);
+    }
+
+    #[cfg(feature = "account")]
+    fn retire(&self) {
+        let mut state = self.state.borrow_mut();
+        if let Some(ends) = &mut state.ends {
+            ends.1 = Ends::default();
+        }
+        let gone = state.release(|_, _, _| true);
+        drop(state);
+        discard(gone);
     }
 
     fn exits(&self, target: Target) -> bool {

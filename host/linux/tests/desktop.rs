@@ -4,6 +4,8 @@ use std::path::Path;
 
 #[path = "desktop/account.rs"]
 mod account;
+#[path = "desktop/account_requests.rs"]
+mod account_requests;
 #[path = "desktop/documents.rs"]
 mod documents;
 #[path = "desktop/editor.rs"]

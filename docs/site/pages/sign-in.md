@@ -6,7 +6,7 @@ The sign-in flow depends on the host.
 
 - **iOS** signs in through a browser with PKCE or with a [password](#sign-in-with-a-password) in an app that keeps its records per account (see [Keep records per account](#keep-records-per-account)). The host stores the tokens in the Keychain.
 - **The web** can use a public OAuth client on a static site or a server-managed cookie session. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
-- **Linux** signs in to an app with an account-partitioned collection. Use an HTTPS origin as the issuer, or `http://127.0.0.1:<port>` for a local test provider, endpoints at that issuer and `<app.id>:/oauth` as the callback. The only API request allowed is a `GET` of one address at the issuer with `Authorization: Bearer {secret:<auth.secret>}`. It answers `{"subject": …}` for the signed-in person. The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with that header and open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream). Linux can also [sign in with a user name and password](#sign-in-with-a-password).
+- **Linux** signs in to an app with an account-partitioned collection. Use an HTTPS origin as the issuer, or `http://127.0.0.1:<port>` for a local test provider, endpoints at that issuer and `<app.id>:/oauth` as the callback. See [what the app can request](#requests-of-a-linux-app-with-sign-in). Linux can also [sign in with a user name and password](#sign-in-with-a-password).
 - **macOS** can build an [account app](#try-sign-in-on-macos) with browser or [password](#sign-in-with-a-password) sign-in. Its [windows share the sign-in](windows.md#share-an-account-between-windows). The AppKit flow is **unverified for distribution**.
 - **Android** can [sign in and read an account](#sign-in-on-android) using a browser Auth Tab.
 
@@ -345,7 +345,7 @@ Contract stays the same as with a browser. `exactSignIn()` opens a dialog that a
 - A refused password answers with the code `invalid_credentials`. Each `exactSignIn()` asks again.
 - The host sends the [standard form request](https://www.rfc-editor.org/rfc/rfc6749#section-4.3.2) with `grant_type=password`, `client_id`, `username`, `password` and any `scope`. The service must accept `grant_type=refresh_token` at the same endpoint, and its answers must name the [issuer and subject](#what-the-token-endpoint-returns). If the service expects another format, set [`tokenRequest`](#match-the-services-token-request).
 - To refuse a password or a refresh token, the service answers 400 or 401 with `{"error": "invalid_grant"}`. After any other refusal, `exactSignIn()` answers with the code `token_http`, and a refused refresh leaves the account signed in.
-- On Linux, the token endpoint is at the issuer, and the only API request besides [pictures](contract.md#show-a-picture-that-needs-a-header) is a `GET` of one address there, such as `<issuer>/api/me`, that answers `{"subject": …}`.
+- On Linux, the token endpoint is at the issuer, and so is every [request that sends the token](#requests-of-a-linux-app-with-sign-in).
 - `exact check` refuses `"password"` for Android and Windows. A web build works if `auth.web` names a [cookie session](#use-an-account-server).
 
 #### Match the service's token request
@@ -485,6 +485,25 @@ source me() -> Profile:
 - On iOS and macOS the host fills the placeholder from the Keychain as the request leaves. With no token stored, as when no one is signed in, the request is refused before anything is sent. The Keychain item stays on the device and can be read only after the device is first unlocked.
 - On iOS and macOS, when a request gets a 401, or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
 - The web refuses a `{secret:…}` header with `web.static-required`. A public client sends the token to the configured API origin. With a cookie session the server adds it (see [Sign in on the web](#sign-in-on-the-web)).
+
+### Requests of a Linux app with sign-in
+
+On Linux, an app with an [account partition](#keep-records-per-account) sends its declared requests like any other Linux app: a `GET`, or a `POST` or `PATCH` without a body or with a JSON or GraphQL one. A `resource` uses only a request that reads.
+
+```text
+source addNote(text: string) -> Note:
+  method "POST"
+  url "https://api.example.com/notes"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+  body json
+```
+
+- The token goes only into `Authorization`, as `Bearer {secret:<auth.secret>}`, and only to an address at `auth.issuer`. `exact check linux` names a source that sends it elsewhere. A request without the token can go to any HTTPS address. No declared request follows a redirect, so the app gets its status.
+- One refresh of an expired token serves every request that waits for it.
+- At most four reads are sent at once. Writes go one at a time, in the order in which the app sends them: the next one leaves when the app has the answer to the one before, also if that needed a new token. When the person signs out, a request that still waits is not sent, and the answer to one that has left does not reach the next account. The server can still have applied it.
+- Closing the window waits for a write that has left, until its timeout. If the connection of a write with the token fails, `failure(…)` says that the server may have the request. The app shows no notice about it at the next launch, as an app without an account does.
+- The window does not check whose data an answer holds. If your service returns the account's identifier with a profile, show the profile only while `profile.subject == account.subject`, where `account` holds [`exactAccount()`](#read-the-account).
+- The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with the token, show images and icons from its package, open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), and play transitions and animations. It cannot use an `iframe`, `readImage` or a gesture, nor a transition beside native packages or compiled code such as `app.rs`.
 
 ### Sign in to two APIs on Apple hosts
 

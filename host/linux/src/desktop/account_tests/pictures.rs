@@ -79,7 +79,7 @@ fn an_account_keeps_its_pictures_until_it_signs_out() {
             pictures: Some(Box::new(move || reads::Reads::cached(root, policy))),
             ..Default::default()
         };
-        answering(&fixture, &store, authorize, false, |_| {}, answers)
+        answering::<false>(&fixture, &store, authorize, false, |_| {}, answers)
     };
     let asked = |status: u16| {
         let served = fixture.provider.served();
@@ -158,7 +158,7 @@ fn an_expired_token_and_no_server_leave_the_kept_pictures() {
             pictures: Some(Box::new(move || reads::Reads::cached(root, policy))),
             ..Default::default()
         };
-        answering(&fixture, &store, authorize, false, |_| {}, answers)
+        answering::<false>(&fixture, &store, authorize, false, |_| {}, answers)
     };
     let (input, mut pages, ended) = open(Arc::new(|step, _| north(step)));
     let outside = page(&mut pages);
@@ -198,7 +198,8 @@ fn a_page_that_ends_lets_go_of_its_pictures() {
         ..Default::default()
     };
     let authorize: Authorize = Arc::new(|step, _| north(step));
-    let (input, mut pages, ended) = answering(&fixture, &store, authorize, false, |_| {}, answers);
+    let (input, mut pages, ended) =
+        answering::<false>(&fixture, &store, authorize, false, |_| {}, answers);
     let send = |action| input.send(action).unwrap();
     let press = |frame: Frame, name: &str| {
         send(Action::Presented(frame.receipt.id));

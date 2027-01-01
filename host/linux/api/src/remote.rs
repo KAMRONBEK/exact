@@ -62,18 +62,21 @@ pub fn request_headers(plan: &Plan, request: &FetchesRow) -> bool {
     if plan.fetch_uses_operation(request) {
         return true;
     }
-    plan.fetch_parts(request.headers).all(|(name, value)| {
-        if name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
-            loopback_client(plan.str(request.url), value)
-        } else if plan.str(request.method) == "GET" {
-            !value.contains("{secret:")
-                && (!name.eq_ignore_ascii_case("accept") || plan.answers_picture(request))
-        } else {
-            name.eq_ignore_ascii_case("content-type")
-                && value == "application/json"
-                && !plan.str(request.body).is_empty()
-        }
-    })
+    plan.fetch_parts(request.headers)
+        .all(|(name, value)| request_header(plan, request, name, value))
+}
+
+pub(crate) fn request_header(plan: &Plan, request: &FetchesRow, name: &str, value: &str) -> bool {
+    if name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
+        loopback_client(plan.str(request.url), value)
+    } else if plan.str(request.method) == "GET" {
+        !value.contains("{secret:")
+            && (!name.eq_ignore_ascii_case("accept") || plan.answers_picture(request))
+    } else {
+        name.eq_ignore_ascii_case("content-type")
+            && value == "application/json"
+            && !plan.str(request.body).is_empty()
+    }
 }
 
 /// An older presenter can read a picture with headers but refuse a page that uses them.
@@ -163,6 +166,30 @@ pub(crate) fn window_sources(
     Ok(ids)
 }
 
+/// Refuse a resource whose request can change something, by the name of its source.
+pub(crate) fn only_reads(plan: &Plan, request: &FetchesRow) -> Result<(), String> {
+    let source = plan.sources.get(request.source.0 as usize);
+    let source = source.ok_or("missing Linux source")?.name;
+    let method = plan.str(request.method);
+    if method == "GET" || !plan.resources.iter().any(|r| r.source == source) {
+        return Ok(());
+    }
+    let reads = plan.str(request.body) != "graphql"
+        || exact_plan::launch_set::is_readonly_graphql_document(plan.str(request.document));
+    if method == "POST" && reads {
+        return Ok(());
+    }
+    Err(format!(
+        "a Linux resource needs GET, or a POST that only reads. Change `{}`, or send it from an action",
+        plan.str(source)
+    ))
+}
+
+/// Whether the compile for Linux found that only the web page makes this request.
+pub(crate) fn web_only(plan: &Plan, request: &FetchesRow) -> bool {
+    plan.str(request.origin) == Plan::SERVING_ORIGIN && plan.page_platform() == Some("linux")
+}
+
 pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
     if app.provider(plan).submits() && plan.app_id != app.id {
         return Err("use the declared app id for Linux submissions".into());
@@ -188,26 +215,8 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
     for read in plan.fetches.iter() {
         let method = plan.str(read.method);
         let body = plan.str(read.body);
-        let source = plan
-            .sources
-            .get(read.source.0 as usize)
-            .ok_or("missing Linux source")?
-            .name;
-        if method != "GET" && plan.resources.iter().any(|r| r.source == source) {
-            let reads = body != "graphql"
-                || exact_plan::launch_set::is_readonly_graphql_document(plan.str(read.document));
-            if method != "POST" || !reads {
-                return Err(format!(
-                    "a Linux resource needs GET, or a POST that only reads. Change `{}`, or send it from an action",
-                    plan.str(source)
-                ));
-            }
-        }
-        // A compile for Linux accepts this address only for a request that Linux never makes.
-        if plan.str(read.origin) == Plan::SERVING_ORIGIN
-            && plan.page_platform() == Some("linux")
-            && sources.insert(read.source.0 as usize)
-        {
+        only_reads(plan, &read)?;
+        if web_only(plan, &read) && sources.insert(read.source.0 as usize) {
             continue;
         }
         // The connection carries the message, so it has no address of its own.

@@ -1,4 +1,6 @@
 //! Session-owned workers for declared HTTP reads (LLP 1231.000 D7).
+#[cfg(all(target_os = "linux", feature = "account"))]
+pub(crate) use crate::http_agent::allowed;
 pub(crate) use crate::http_agent::{agent, allow};
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 use crate::Http;

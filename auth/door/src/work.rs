@@ -86,6 +86,11 @@ impl DoorWork {
     pub fn forced(&self) -> bool {
         self.work.forced
     }
+    /// Whether a header carries a credential that the door fills.
+    pub fn sealed(&self) -> bool {
+        let mut headers = self.work.headers.iter();
+        headers.any(|(_, value)| value.contains('\u{1}'))
+    }
     pub fn header_names(&self) -> impl Iterator<Item = &str> {
         self.work.headers.iter().map(|(name, _)| name.as_str())
     }

@@ -43,15 +43,12 @@ fn packed(home: &Home) -> (fixture::Notebook, Answers) {
     .unwrap();
     assert_eq!(app.provider(&plan), api::Provider::Providers);
     let bytes = api::encode(&app, &plan).unwrap();
-    let (app, plan) = api::account::decode_with_plan(&bytes).unwrap();
+    let (app, plan) = api::account::decode_with_plan::<false>(&bytes).unwrap();
     let services = home.services(root, &plan, home.file().exists());
     fixture.config.envelope = api::account::get(&app).unwrap().envelope.clone();
     let answers = Answers {
-        #[cfg(feature = "script")]
-        script: None,
-        #[cfg(feature = "app-code")]
-        app_code: None,
         services: Some(services),
+        ..Default::default()
     };
     (fixture, answers)
 }
@@ -62,7 +59,8 @@ fn the_setting_of_an_account_app_outlives_its_login() {
     let (fixture, answers) = packed(&home);
     let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
     let authorize: Authorize = Arc::new(|step, _| granted(step, "north"));
-    let (input, mut pages, ended) = answering(&fixture, &store, authorize, false, |_| {}, answers);
+    let (input, mut pages, ended) =
+        answering::<false>(&fixture, &store, authorize, false, |_| {}, answers);
     let mut shown = page(&mut pages);
     input.send(Action::Presented(shown.receipt.id)).unwrap();
     let mut press = |button: &str, status: &str, next: &str| {

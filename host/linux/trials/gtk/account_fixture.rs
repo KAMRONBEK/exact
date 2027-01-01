@@ -1,10 +1,10 @@
 //! Exercise the account presenter with a private provider and disposable data.
 use exact_auth_door::DoorConfig;
 use exact_auth_oauth::{AuthConfig, Grant};
-use exact_auth_test_idp::{IdpConfig, TestIdp};
+use exact_auth_test_idp::{Call, IdpConfig, TestIdp};
 use exact_plan::collection::CollectionPlan;
 
-use std::time::Duration;
+use std::{sync::mpsc::Sender, time::Duration};
 
 pub struct Notebook {
     pub config: DoorConfig,
@@ -15,7 +15,7 @@ pub struct Notebook {
 pub const NOTES: &str = include_str!("../../../../apps/notes/release/app.contract");
 
 /// A PNG of one pixel.
-const DOT: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0c\
+pub const DOT: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0c\
     IDATx\x9cc\xb8\xe0\xa0\x00\x00\x03\x14\x011\xf7\xbf\xccV\x00\x00\x00\x00IEND\xaeB`\x82";
 
 pub fn notebook(source: &str) -> Result<Notebook, String> {
@@ -41,7 +41,18 @@ pub fn notebook_lasting(
     source: &str,
     manifest: &str,
 ) -> Result<Notebook, String> {
-    open("", Some(access_ttl), source, manifest, &[])
+    open("", Some(access_ttl), None, source, manifest, &[])
+}
+
+/// [`notebook_with`], whose provider passes the requests below `/api/app/` to `service`.
+#[allow(dead_code)]
+pub fn notebook_serving(
+    service: Sender<Call>,
+    source: &str,
+    manifest: &str,
+    files: &[(&str, &str)],
+) -> Result<Notebook, String> {
+    open("", None, Some(service), source, manifest, files)
 }
 
 /// The provider's endpoints and the addresses in the files begin with the path `mount`.
@@ -51,12 +62,13 @@ pub fn notebook_at(
     manifest: &str,
     tables: &[(&str, &str)],
 ) -> Result<Notebook, String> {
-    open(mount, None, source, manifest, tables)
+    open(mount, None, None, source, manifest, tables)
 }
 
 fn open(
     mount: &'static str,
     access_ttl: Option<Duration>,
+    service: Option<Sender<Call>>,
     source: &str,
     manifest: &str,
     tables: &[(&str, &str)],
@@ -67,6 +79,7 @@ fn open(
         accounts: vec!["north".into(), "south".into()],
         mount,
         access_ttl,
+        service,
         picture: Some(DOT),
         api_key: manifest.contains("tokenRequest").then_some("public-key"),
         allowed_callback_schemes: vec!["com.exact.notebookauth".into()],

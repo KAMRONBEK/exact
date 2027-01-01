@@ -26,7 +26,14 @@ fn owned(path: &Path) -> bool {
             .is_ok_and(|m| m.uid() == 0 && m.mode() & 0o022 == 0)
 }
 
-pub(super) fn verify_install(id: &str, login: &package_api::AuthConfig) -> Result<(), String> {
+/// Reads a package as this presenter does.
+pub(super) type Read = fn(&[u8]) -> Result<api::App, String>;
+
+pub(super) fn verify_install(
+    id: &str,
+    login: &package_api::AuthConfig,
+    read: Read,
+) -> Result<(), String> {
     let path = installed(id);
     if !owned(path.parent().unwrap()) || !owned(&path) || !owned(&path.with_file_name("app.exact"))
     {
@@ -34,16 +41,17 @@ pub(super) fn verify_install(id: &str, login: &package_api::AuthConfig) -> Resul
             "Install the {id} Debian package to enable browser sign-in."
         ));
     }
-    signs_in_alike(&bytes(&path)?, id, login)
+    signs_in_alike(&bytes(&path)?, id, login, read)
 }
 
 pub(super) fn signs_in_alike(
     installed: &[u8],
     id: &str,
     login: &package_api::AuthConfig,
+    read: Read,
 ) -> Result<(), String> {
     // This build cannot read the record of one that links other features.
-    let app = package_api::decode(installed).ok();
+    let app = read(installed).ok();
     let alike = app.is_some_and(|app| {
         let account = package_api::get(&app);
         app.id == id && !app.dev && account.is_ok_and(|account| &account.auth == login)
@@ -53,9 +61,13 @@ pub(super) fn signs_in_alike(
     })
 }
 
-pub fn run(commands: bool) -> Result<(), String> {
-    let provider = api::Provider::account(commands && cfg!(feature = "commands"));
-    run_with(
+/// `MOTION` is for an app whose boxes move.
+pub fn run<const MOTION: bool>(commands: bool) -> Result<(), String> {
+    let provider = match MOTION {
+        true => api::MotionWindow::Account.presenter(true),
+        false => api::Provider::account(commands && cfg!(feature = "commands")),
+    };
+    run_with::<MOTION>(
         provider,
         commands,
         #[cfg(feature = "providers")]
@@ -64,9 +76,9 @@ pub fn run(commands: bool) -> Result<(), String> {
 }
 
 #[cfg(feature = "script")]
-pub fn run_script() -> Result<(), String> {
-    run_with(
-        api::Provider::AccountScript,
+pub fn run_script<const MOTION: bool>() -> Result<(), String> {
+    run_with::<MOTION>(
+        api::MotionWindow::AccountScript.presenter(MOTION),
         true,
         #[cfg(feature = "providers")]
         None,
@@ -86,7 +98,7 @@ pub fn run_app_code<const HTTP: bool>(commands: bool) -> Result<(), String> {
         api::Provider::account(commands && cfg!(feature = "commands"))
     };
     let _ = HTTP;
-    run_with(
+    run_with::<false>(
         provider,
         commands,
         #[cfg(feature = "providers")]
@@ -101,7 +113,7 @@ pub(in crate::desktop) fn run_linked(
     identity: [u8; 32],
     linked: start::Linked,
 ) -> Result<(), String> {
-    run_with(api::Provider::Providers, true, Some((identity, linked)))
+    run_with::<false>(api::Provider::Providers, true, Some((identity, linked)))
 }
 
 /// Where the app opens, and a flag or the answer of the browser.
@@ -117,7 +129,7 @@ pub(super) fn arguments(
     Ok((entry, arg.map(str::to_owned)))
 }
 
-fn run_with(
+fn run_with<const MOTION: bool>(
     provider: api::Provider,
     commands: bool,
     #[cfg(feature = "providers")] linked: Option<([u8; 32], start::Linked)>,
@@ -134,7 +146,8 @@ fn run_with(
     if let Some((identity, _)) = &linked {
         api::providers::check_identity(&bytes, *identity)?;
     }
-    let (mut app, plan) = package_api::decode_with_plan(&bytes)?;
+    let read: Read = |bytes| package_api::decode_with_plan::<MOTION>(bytes).map(|(app, _)| app);
+    let (mut app, plan) = package_api::decode_with_plan::<MOTION>(&bytes)?;
     if app.provider(&plan) != provider {
         return Err("wrong Linux account presenter".into());
     }
@@ -178,6 +191,9 @@ fn run_with(
     let mut options = Options::collection(&app.id, commands, &plan, dev);
     options.entry = entry.clone();
     options.hint_delays = app.hint_delays;
+    if MOTION {
+        options.play(&plan);
+    }
     #[cfg(feature = "event-streams")]
     options.streams.clone_from(&app.streams);
     let system = installed(&app.id) == path;
@@ -186,7 +202,7 @@ fn run_with(
     }
     let record = package_api::get(&app)?;
     if system {
-        verify_install(&app.id, &record.auth)?;
+        verify_install(&app.id, &record.auth, read)?;
     }
     let transport = package_api::Transport::for_issuer(&record.auth.issuer)?;
     let pictures = super::pictures::fetches(&app, &plan);
@@ -205,6 +221,8 @@ fn run_with(
     let folder = namespace.clone();
     let answers = Answers {
         images: app.images.clone(),
+        catalogue: vector::decode(&app)?,
+        shows: false,
         pictures: pictures.then(|| -> super::pictures::Open {
             Box::new(move || super::account_reads(&app, &folder, super::cache_root))
         }),
@@ -216,7 +234,7 @@ fn run_with(
         services,
     };
     let package_api::Account { auth, envelope, .. } = *record;
-    browser::launch(&id, auth.clone(), callback, move |browser| {
+    browser::launch(&id, auth.clone(), callback, read, move |browser| {
         let root = data_root()?.join("accounts");
         let config = DoorConfig {
             second_client: None,
@@ -249,6 +267,6 @@ fn run_with(
                 other => other.to_string(),
             })
         };
-        present(config, open, browser, name, options, answers, turns)
+        present::<MOTION>(config, open, browser, name, options, answers, turns)
     })
 }

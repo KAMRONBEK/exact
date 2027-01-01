@@ -42,7 +42,7 @@ fn start(signed_in: bool) {
                 theme: Some(pango::FontDescription::from_string("Sans 12")),
             };
             let (size, answers) = ((540, 480), Answers::default());
-            run(
+            run::<false, _>(
                 config, &store, authorize, font, channels, size, false, answers,
             )
         });
@@ -71,7 +71,7 @@ fn start(signed_in: bool) {
                 return Ok(());
             };
             let answers = Answers::default();
-            run(
+            run::<false, _>(
                 config, &store, authorize, font, channels, size, false, answers,
             )
         })

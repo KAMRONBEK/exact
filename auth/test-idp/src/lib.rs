@@ -41,8 +41,34 @@ pub struct Served {
     pub status: u16,
 }
 
+/// A request below `/api/app/`, which the test answers itself on `stream`. The provider refuses
+/// one whose access token is not live before the test sees it.
+pub struct Call {
+    pub stream: TcpStream,
+    pub method: String,
+    pub path: String,
+    /// The account of the request's access token. A request without one has none.
+    pub account: Option<String>,
+    pub body: Vec<u8>,
+}
+
+impl Call {
+    /// Answer with `status`, such as `200 OK`, the lines of `headers` and `body`.
+    pub fn answer(mut self, status: &str, headers: &str, body: &str) {
+        use std::io::Write;
+        let length = body.len();
+        // The app can have left.
+        let _ = write!(
+            self.stream,
+            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {length}\r\n{headers}\r\n{body}"
+        );
+    }
+}
+
 #[derive(Default)]
 pub struct IdpConfig {
+    /// Takes the requests below `/api/app/`.
+    pub service: Option<std::sync::mpsc::Sender<Call>>,
     /// Additional accounts selectable through the authorization query.
     pub accounts: Vec<String>,
     pub default_account: Option<String>,
@@ -128,13 +154,14 @@ impl TestIdp {
     /// the provider accepted its bearer. The peer gets the stream, key and token.
     pub fn listen_with_upgrade(
         port: u16,
-        config: IdpConfig,
+        mut config: IdpConfig,
         upgrade: Option<std::sync::mpsc::Sender<(TcpStream, String, String)>>,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         let addr = listener.local_addr()?;
         let issuer = format!("http://{addr}");
         let faults = Arc::new(Mutex::new(Some(config.faults)));
+        let service = config.service.take();
         let provider = protocol::Provider::new(config, issuer.clone())?;
         let provider = Arc::new(Mutex::new(provider));
         let hold = Arc::new(Hold::default());
@@ -159,6 +186,18 @@ impl TestIdp {
                         req.bearer.clone()?,
                     ))
                 });
+                if let (Some(service), Some(asked)) = (&service, &request) {
+                    if let Some(account) = lock(&serving).lets_in(asked, current_faults) {
+                        let _ = service.send(Call {
+                            stream,
+                            method: asked.method.clone(),
+                            path: asked.target.clone(),
+                            account,
+                            body: asked.json.clone().unwrap_or_default(),
+                        });
+                        continue;
+                    }
+                }
                 let response = match request {
                     Some(request) => lock(&serving).respond(request, current_faults),
                     None => wire::bad_request(),
