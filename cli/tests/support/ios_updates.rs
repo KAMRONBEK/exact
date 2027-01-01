@@ -525,3 +525,37 @@ fn a_second_ios_route_keeps_the_first_routes_notes() {
         .unwrap()
         .contains(note));
 }
+
+#[test]
+fn a_computed_picture_checks_the_candidate_bytes_when_the_name_has_no_extension() {
+    let (f, bootstrap) = ios_fixture();
+    let plan = contract::compile(
+        r#"component App:
+  state name = ""
+  action edit(v: string):
+    name = v
+  view:
+    column:
+      input value=name input=edit aria-label="Image"
+      image (name)
+"#,
+    )
+    .unwrap()
+    .encode();
+    let prior = [("evolution.json", STATE), ("hello.plan", plan.as_slice())];
+    for (bytes, picture) in [(b"notes".as_slice(), false), (b"\x89PNG\r\n\x1a\n", true)] {
+        let next = [prior[0], prior[1], ("assets/cover", bytes)];
+        let out = check(&signed(&f, &bootstrap, &prior, &next), None);
+        if picture {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|d| d.message.contains("assets/cover")
+                        && d.message.contains("host.ios.v1.pictures")),
+                "{out:?}"
+            );
+        } else {
+            assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+        }
+    }
+}

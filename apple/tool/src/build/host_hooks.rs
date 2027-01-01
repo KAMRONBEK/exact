@@ -639,6 +639,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.delivery == DeliveryHooks::Origin && !self.account_windows => [ORIGIN_DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin && self.account_windows => [SCENE_DELIVERY_HOOKS];
             matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
+            self.delivery != DeliveryHooks::None && self.release_pictures => [include_str!("../../../delivery/swift/Pictures.swift")];
             delivery_vectors => [PLAN_FILE_HOOKS];
         }
         if let Some(hooks) = &self.auth {

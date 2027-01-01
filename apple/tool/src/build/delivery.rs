@@ -390,6 +390,10 @@ fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
 /// installed font table and route settings. A plan names drawings, font stacks and routes by
 /// number, so another table can show the wrong shape, font or sheet (LLP 1172.014 E7).
 pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
+    ios_plan_needs(plan, images::page_pictures(plan).needed())
+}
+
+fn ios_plan_needs(plan: &exact_plan::Plan, pictures: bool) -> std::collections::BTreeSet<String> {
     let vectors = exact_apple_stamp::vectors::needed(plan);
     let vectors = vectors.then(|| exact_delivery::IOS_VECTORS.to_owned());
     let fonts = exact_apple_stamp::plist::serialize_custom_font_stacks(plan);
@@ -414,6 +418,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
+        .chain(pictures.then(|| PICTURES.into()))
         .chain(selection::button_symbols(plan).then(|| BUTTON_SYMBOLS.into()))
         .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
@@ -476,6 +481,7 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const PICTURES: &str = "host.ios.v1.pictures";
 const BUTTON_SYMBOLS: &str = "host.ios.v1.button_symbols";
 const MENU_PICTURES: &str = "host.ios.v1.menu_pictures";
 const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
@@ -649,20 +655,26 @@ pub fn check_ios_bytecode(
 /// Refuses an iOS update that brings another plan's drawings, or that leaves out what its plan
 /// needs. It may leave a name out, for an app from before these names, if its drawings, fonts and
 /// route settings have the numbers of `prior`, the release inside that app.
-pub fn check_ios_update(
+pub fn check_prepared_ios_update(
     prior: Option<&exact_plan::Plan>,
     plan: &exact_plan::Plan,
     manifest: &exact_delivery::BundleManifest,
+    prefix: &exact_delivery::prepare::AssetPrefix<'_>,
 ) -> std::result::Result<(), String> {
     use exact_apple_stamp::vectors::bake;
     use exact_delivery::{IOS_ROUTES, IOS_VECTORS, IOS_WORLDS, VECTORS};
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
-    let needs = ios_needs(plan);
+    let needs = ios_plan_needs(plan, false);
     let listed = &manifest.linked_capabilities;
     if !plan.declared_defaults().is_empty()
         && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
     {
         return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
+    }
+    if !listed.contains(PICTURES) {
+        if let Some(name) = images::page_pictures(plan).supplied(manifest, prefix)? {
+            return Err(format!("The update brings {name} without listing {PICTURES}. Ship an iOS build with the release picture reader. {COPY}"));
+        }
     }
     if needs.contains(WORLD_MODELS) && !listed.contains(WORLD_MODELS) {
         return Err(format!("The update uses loadModel or unloadModel. Ship a binary with game model support. {COPY}"));
@@ -1481,6 +1493,8 @@ pub(super) mod signed;
 #[cfg(test)]
 #[path = "any_expression_tests.rs"]
 mod any_expression_tests;
+#[cfg(test)]
+use tests::check_ios_update;
 #[cfg(test)]
 #[path = "delivery_tests.rs"]
 mod tests;

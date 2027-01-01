@@ -197,6 +197,7 @@ fn plan_needs(
     (name, plan): (&str, &[u8]),
     ibc: Option<&[u8]>,
     newest: Option<&[u8]>,
+    prefix: &exact_delivery::prepare::AssetPrefix<'_>,
 ) -> Result<(), String> {
     if manifest.target == "macos-arm64" {
         if let (Some(prior), Some(plan)) = (read_plan(prior)?, read_plan(plan)?) {
@@ -238,7 +239,7 @@ fn plan_needs(
         {
             return Err("The installed iOS app has no settings store; ship a new build before adding a persisted state.".into());
         }
-        exact_apple_tool::build::delivery::check_ios_update(prior.as_ref(), &plan, manifest)
+        exact_apple_tool::build::delivery::check_prepared_ios_update(prior.as_ref(), &plan, manifest, prefix)
     })
 }
 
@@ -369,6 +370,7 @@ mod tests {
                 ("origin.plan", &with),
                 None,
                 newest,
+                &|_| unreachable!(),
             )
         };
         for newest in [None, Some(without.as_slice())] {

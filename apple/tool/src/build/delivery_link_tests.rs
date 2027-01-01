@@ -330,6 +330,150 @@ fn delivery_links_only_the_lookups_the_app_uses() {
 }
 
 #[test]
+fn signed_pictures_need_a_reader_and_keep_their_vectors() {
+    let (plan, mut update) = drawing(
+        r#"component App:
+  view:
+    column:
+      image "./assets/mark.png" alt=""
+      image "./assets//icon.svg" alt=""
+      image "assets/./cover" alt=""
+      svg width=24 height=24 viewBox="0 0 24 24":
+        path d="M5 12h14"
+"#,
+    );
+    let capability = "host.ios.v1.pictures";
+    let mut old = update.linked_capabilities.clone();
+    assert!(old.remove(capability));
+    assert!(stage(&old, &plan, update.linked_capabilities.clone()).contains(capability));
+    for path in [
+        "assets/mark.png",
+        "assets/cover",
+        "ExactImages/assets/icon.svg.3x.png",
+    ] {
+        update.assets.insert(path.into(), blob(b"image"));
+        check_ios_update(None, &plan, &update).unwrap();
+        update.linked_capabilities.remove(capability);
+        let error = check_ios_update(Some(&plan), &plan, &update).unwrap_err();
+        assert!(
+            error.contains(capability) && error.contains(path),
+            "{error}"
+        );
+        update.linked_capabilities.insert(capability.into());
+        update.assets.remove(path);
+    }
+    update.assets.remove("vectors.bin");
+    assert!(check_ios_update(None, &plan, &update)
+        .unwrap_err()
+        .contains("vectors.bin"));
+}
+
+#[test]
+fn signed_pictures_ignore_unrelated_files() {
+    for (source, computed) in [(r#""assets/mark.png""#, false), ("(name)", true)] {
+        let (plan, mut update) = drawing(&format!(
+            r#"component App:
+  state name = ""
+  action edit(v: string):
+    name = v
+  view:
+    column:
+      input value=name input=edit aria-label="Image"
+      image {source}
+"#
+        ));
+        assert!(update.linked_capabilities.remove(PICTURES));
+        let png = b"\x89PNG\r\n\x1a\n";
+        update.assets.insert("assets/cover".into(), blob(png));
+        let result = check_prepared_ios_update(Some(&plan), &plan, &update, &|file| {
+            assert!(computed);
+            assert_eq!(file, blob(png));
+            Ok(png.to_vec())
+        });
+        if computed {
+            assert!(result.unwrap_err().contains("assets/cover"));
+        } else {
+            result.unwrap();
+        }
+        update.assets.remove("assets/cover");
+        for path in [
+            "assets/greeting.txt",
+            "assets/theme.wav",
+            "assets/body.ttf",
+            "assets/other.png",
+        ] {
+            update.assets.insert(path.into(), blob(b"file"));
+            let result = check_ios_update(Some(&plan), &plan, &update);
+            if computed && path.ends_with(".png") {
+                assert!(result.unwrap_err().contains(PICTURES));
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn signed_pictures_need_no_reader_without_a_delivered_picture() {
+    for name in [
+        "symbol:star",
+        "https://example.com/mark.png",
+        "assets/mark.png",
+    ] {
+        let (plan, mut update) =
+            drawing(&format!("component App:\n  view:\n    image \"{name}\"\n"));
+        update.linked_capabilities.remove(PICTURES);
+        check_ios_update(None, &plan, &update).unwrap();
+    }
+}
+
+#[test]
+fn signed_pictures_select_only_page_assets() {
+    for (node, needed) in [
+        (r#"image "symbol:star""#, false),
+        (r#"image "https://example.com/mark.png""#, false),
+        (r#"text "Hi""#, false),
+        (r#"image "data:image/png;base64,AA==" alt="""#, false),
+        (r#"image "assets/cover""#, true),
+        (r#"image "./assets/mark.png""#, true),
+    ] {
+        let (plan, mut update) = drawing(&format!("component App:\n  view:\n    {node}\n"));
+        let selected = update.linked_capabilities.remove(PICTURES);
+        assert_eq!(selected, needed, "{node}");
+        update
+            .assets
+            .insert("assets/other.png".into(), blob(b"icon"));
+        update
+            .assets
+            .insert("ExactImages/assets/other.svg.png".into(), blob(b"icon"));
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
+        for delivery in [
+            swift_hooks::DeliveryHooks::View,
+            swift_hooks::DeliveryHooks::None,
+        ] {
+            let mut hooks = swift_hooks::SwiftHooks {
+                images: images::uses_images(&plan),
+                delivery,
+                ..Default::default()
+            };
+            hooks.select_image_readers(&plan, false);
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            assert_eq!(
+                swift.contains("func deliveryOwner("),
+                needed && delivery == swift_hooks::DeliveryHooks::View,
+                "{node}"
+            );
+            assert_eq!(
+                swift.contains("func releasePictureReader("),
+                needed && delivery == swift_hooks::DeliveryHooks::View,
+                "{node}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_ios_update_needs_the_button_symbol_reader() {
     let source = r#"component App:
   view:

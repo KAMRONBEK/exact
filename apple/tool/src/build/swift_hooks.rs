@@ -577,6 +577,7 @@ pub(super) struct SwiftHooks {
     pub local_drops: bool,
     pub file_drops: bool,
     pub images: bool,
+    pub release_pictures: bool,
     pub image_companion: bool,
     pub image_events: super::images::ImageEvents,
     pub later_rows: bool,

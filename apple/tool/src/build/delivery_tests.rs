@@ -1,4 +1,13 @@
 use super::*;
+
+pub(super) fn check_ios_update(
+    prior: Option<&exact_plan::Plan>,
+    plan: &exact_plan::Plan,
+    manifest: &exact_delivery::BundleManifest,
+) -> std::result::Result<(), String> {
+    check_prepared_ios_update(prior, plan, manifest, &|_| Ok(Vec::new()))
+}
+
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
 #[test]

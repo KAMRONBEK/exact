@@ -229,6 +229,110 @@ pub fn uses_images(plan: &exact_plan::Plan) -> bool {
         || exact_core_plan::native_tables::video_poster(plan)
 }
 
+/// Closed sources select their own files. Only an open source needs a format check.
+#[derive(Default)]
+pub(super) struct PagePictures {
+    names: std::collections::BTreeSet<String>,
+    computed: bool,
+}
+
+pub(super) fn page_pictures(plan: &exact_plan::Plan) -> PagePictures {
+    use exact_schema::PropId;
+    let mut pictures = PagePictures::default();
+    for binding in plan.bindings.iter() {
+        if binding.is_prop(PropId::AtomFaces) {
+            pictures.computed = true;
+        }
+        if ![
+            PropId::ImageSource,
+            PropId::ImagePlaceholder,
+            PropId::Poster,
+        ]
+        .iter()
+        .any(|&id| binding.is_prop(id))
+        {
+            continue;
+        }
+        let closed = exact_core_plan::closed_string_words(plan, &binding, |source| {
+            let path = source
+                .split('/')
+                .filter(|part| !matches!(*part, "" | "."))
+                .collect::<Vec<_>>()
+                .join("/");
+            if !path.starts_with("assets/") || path.split('/').any(|part| part == "..") {
+                return;
+            }
+            if path.to_ascii_lowercase().ends_with(".svg") {
+                for suffix in [".3x.png", ".png"] {
+                    pictures.names.insert(format!("ExactImages/{path}{suffix}"));
+                }
+            }
+            pictures.names.insert(path);
+        });
+        pictures.computed |= !closed;
+    }
+    pictures
+}
+
+impl PagePictures {
+    pub(super) fn needed(&self) -> bool {
+        self.computed || !self.names.is_empty()
+    }
+
+    pub(super) fn supplied<'a>(
+        &self,
+        manifest: &'a exact_delivery::BundleManifest,
+        prefix: &exact_delivery::prepare::AssetPrefix<'_>,
+    ) -> std::result::Result<Option<&'a str>, String> {
+        for (name, blob) in &manifest.assets {
+            if self.names.contains(name)
+                || self.computed
+                    && (picture_name(name)
+                        || name.starts_with("assets/") && picture_bytes(&prefix(*blob)?))
+            {
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn picture_bytes(bytes: &[u8]) -> bool {
+    matches!(
+        bytes,
+        [137, b'P', b'N', b'G', 13, 10, 26, 10, ..]
+            | [255, 216, 255, ..]
+            | [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..]
+            | [b'B', b'M', ..]
+            | [b'I', b'I', 42, 0, ..]
+            | [b'M', b'M', 0, 42, ..]
+            | [0, 0, 1, 0, ..]
+            | [0, 0, 0, 12, b'j', b'P', 32, 32, 13, 10, 135, 10, ..]
+    ) || bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
+        || bytes.get(4..8) == Some(b"ftyp")
+            && matches!(
+                bytes.get(8..12),
+                Some(b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"avif" | b"avis")
+            )
+}
+
+fn picture_name(path: &str) -> bool {
+    const EXTENSIONS: &[&str] = &[
+        "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "heif", "avif", "tiff", "tif", "bmp",
+        "ico", "jp2", "apng",
+    ];
+    if path.starts_with("ExactImages/assets/") {
+        let path = path.to_ascii_lowercase();
+        return path.ends_with(".svg.png") || path.ends_with(".svg.3x.png");
+    }
+    path.starts_with("assets/")
+        && path.rsplit_once('.').is_some_and(|(_, ext)| {
+            EXTENSIONS
+                .iter()
+                .any(|image| ext.eq_ignore_ascii_case(image))
+        })
+}
+
 pub fn emit_edges(
     boxes: bool,
     images: bool,
@@ -368,6 +472,7 @@ impl swift_hooks::SwiftHooks {
     }
 
     pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
+        self.release_pictures = self.images && page_pictures(plan).needed();
         self.image_data = self.images && (reloadable || uses_image_data(plan));
         self.image_fade = self.images && (reloadable || exact_core_plan::image_fade(plan));
         self.image_cache_only =

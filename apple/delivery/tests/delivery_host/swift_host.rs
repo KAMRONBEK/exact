@@ -119,6 +119,8 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     fs::write(
         &harness,
         SWIFT_HARNESS.replace("SIGNED_UPDATES", &format!("[{}]", updates.join(", ")))
+            // The test view has no UIKit state and runs on the test thread.
+            + &include_str!("../../swift/Pictures.swift").replace("MainActor.assumeIsolated", "onTestThread")
             + include_str!("../../swift/SessionCheck.swift")
             + include_str!("../../swift/StageCheck.swift"),
     )
@@ -220,6 +222,12 @@ fn seeded_swift_host_mutations_are_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let redirect = "    failure = Self.err(\"delivery fetch refused HTTP redirect (\\(response.statusCode))\")\n    completionHandler(nil)\n    task.cancel()\n";
     for (name, from, to, refused) in [
+        (
+            "keeps_reading_demoted_pictures",
+            "guard let h = raw, exact_delivery_launch_sequence(h) == planFiles.sequence else {",
+            "guard let h = raw else {",
+            Some(-95),
+        ),
         (
             "keeps_polling_when_blocked",
             "timer.schedule(deadline: .distantFuture)",
@@ -392,6 +400,10 @@ func verifySchedule() -> Bool { MacDeliverySchedule.verifySchedule() }
 /// host's own queue, and two crash marks (one through a handle retained past close) rolling back.
 const SWIFT_HARNESS: &str = r#"import Foundation
 
+final class ImageLoader {}
+final class SessionView: NSObject { let imageLoader = ImageLoader() }
+func onTestThread<T>(_ body: () -> T) -> T { body() }
+
 // A refused constructor returns a session carrying the diagnostic.
 func createAppSession(_ bytes: UnsafePointer<UInt8>?, _ count: Int, _ id: UInt64,
   _ width: Float, _ height: Float, _ font: Float, _ open: Bool) -> Data? {
@@ -481,7 +493,7 @@ public func exactSwiftVerifyDelivery(
   // An origin start reads the active release's plan from a file before any view exists, and
   // the view it mounts takes the host, reports first pixel and exits cleanly.
   let startup = NSObject()
-  let mounted = NSObject()
+  let mounted = SessionView()
   guard
     let originPlan = DeliveryHost.originPlanPath(
       attachedTo: startup, name: "app.plan", open: { try? DeliveryHost(configJSON: cfg) }),
@@ -492,7 +504,18 @@ public func exactSwiftVerifyDelivery(
   guard DeliveryHost.attached(to: startup) == nil, DeliveryHost.attached(to: mounted) === started,
     (try? started.markFirstPixel(nowMs: 100)) != nil, (try? started.markCleanExit()) != nil
   else { return -10 }
-  DeliveryHost.detach(from: mounted)
+  let loader = mounted.imageLoader
+  guard let read = releasePictureReader(loader, "./assets/mark.png"),
+    (try? read()?.0) == Data("swift-v2".utf8) else { return -90 }
+  guard releasePictureReader(loader, "assets/../app.plan") == nil,
+    let relative = try? releasePictureReader(loader, "assets/./mark.png")?(),
+    relative.0 == Data("swift-v2".utf8),
+    let big = try? releasePictureReader(loader, "./assets//star.svg")?(),
+    big.0 == Data("three".utf8), big.1 == 3,
+    let small = try? releasePictureReader(loader, "assets/moon.svg")?(),
+    small.0 == Data("one".utf8), small.1 == 1 else { return -91 }
+  DeliveryHost.detach(from: loader)
+  guard DeliveryHost.attached(to: mounted) == nil else { return -96 }
   // A refused plan read abandons, closes and detaches the view's host; the app runs its embedded plan.
   let view = NSObject()
   DeliveryHost.attach(try? DeliveryHost(configJSON: cfg), to: view)
@@ -570,12 +593,21 @@ public func exactSwiftVerifyDelivery(
     host.close()
     guard let release = try? DeliveryHost(configJSON: cfg) else { return -55 }
     defer { release.close() }
+    let page = SessionView()
+    DeliveryHost.attach(release, to: page)
+    guard DeliveryHost.loadPlan(attachedTo: page, name: "app.plan") != nil,
+      let picture = releasePictureReader(page.imageLoader, "assets/mark.png") else { return -92 }
+    do {
+      let file = try picture()
+      guard file?.0 == (reason == "rollback" ? nil : Data("swift-v4".utf8)) else { return -93 }
+    } catch { return -94 }
     var demotions: [Data] = []
     release.onDemoted = { demotions.append($0) }
     guard (try? release.reportUnhealthy("too early", nowMs: 100)) == nil, demotions.isEmpty,
       (try? release.markFirstPixel(nowMs: 200)) != nil
     else { return -56 }
     let result = try? release.reportUnhealthy(reason, nowMs: 300)
+    do { _ = try picture(); return -95 } catch {}
     if reason == "rollback" {
       guard let result, !result.isEmpty, demotions == [result] else { return -57 }
     } else {

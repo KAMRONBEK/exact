@@ -1,5 +1,9 @@
 import UIKit
 
+@inline(__always) private func releasePictureReader<T>(_ loader: T, _ name: String)
+  -> (() throws -> (Data, CGFloat)?)?
+{ nil }
+
 final class LoadedImage {
   let image: UIImage
   let natural: CGSize
@@ -474,11 +478,14 @@ final class ImageLoader {
       scheduler.updatePriority(existing.jobId, to: priority)
       return (flightKey, ticket)
     }
+    let release = releasePictureReader(self, name)
     let traits = UITraitCollection.current
     scheduler.enqueue(id: ticket, priority: priority) { [weak self] in
       let result: Result<LoadedImage, Error> = Result {
+        let file = try release?()
         if let loaded = try ImageDiskCache.decodeAsset(
-          name, appFile: appFile, thumbnail: thumbnail, picture: pictures.read(name))
+          name, appFile: appFile, thumbnail: thumbnail, picture: file?.0 ?? pictures.read(name),
+          pictureScale: file?.1 ?? 1)
         {
           return loaded
         }

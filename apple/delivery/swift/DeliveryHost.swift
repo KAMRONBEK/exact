@@ -9,6 +9,8 @@ import Foundation
 ) -> Bool { true }
 @inline(__always) private func deliveryPlanFiles<T>(_: T) -> [String] { [] }
 
+@inline(__always) private func deliveryOwner<T: AnyObject>(_ owner: T) -> AnyObject { owner }
+
 /// Coordinates cancellation from `DeliveryHost.close()` into any active `BoundedDeliveryFetcher`.
 private final class DeliveryCancelGate: @unchecked Sendable {
   private let lock = NSLock()
@@ -479,15 +481,16 @@ public final class DeliveryHost: @unchecked Sendable {
   /// The host `owner` holds for its session. It hangs off the owner (a session's view), so an
   /// app that never attaches one stores nothing for it.
   public static func attached(to owner: AnyObject) -> DeliveryHost? {
-    objc_getAssociatedObject(owner, key) as? DeliveryHost
+    objc_getAssociatedObject(deliveryOwner(owner), key) as? DeliveryHost
   }
 
   public static func attach(_ host: DeliveryHost?, to owner: AnyObject) {
-    if let previous = attached(to: owner), previous !== host {
+    let storage = deliveryOwner(owner)
+    if let previous = objc_getAssociatedObject(storage, key) as? DeliveryHost, previous !== host {
       let id = ObjectIdentifier(owner)
       previous.queue.async { [weak previous] in previous?.observers[id] = nil }
     }
-    objc_setAssociatedObject(owner, key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(storage, key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   /// Closes the host `owner` holds and detaches it.
@@ -630,6 +633,29 @@ public final class DeliveryHost: @unchecked Sendable {
 
   public func statusJSON() throws -> Data {
     try runBytes { exact_delivery_status($0, $1, $2) }
+  }
+
+  /// The view and its image loader belong to one launch. A later activation selects
+  /// the next launch. Never pair this plan with a file from a demoted generation.
+  func picture(_ name: String) throws -> Data? {
+    try queue.sync {
+      guard let h = raw, exact_delivery_launch_sequence(h) == planFiles.sequence else {
+        throw Self.err("picture release is no longer running")
+      }
+      guard planFiles.sequence != 0 else { return nil }
+      var path = name
+      var data: Data?
+      let ok = withUnsafeMutablePointer(to: &data) { output in
+        path.withUTF8 { bytes in
+          exact_delivery_read_picture(h, bytes.baseAddress, bytes.count, output) { ctx, ptr, len in
+            guard let ctx, let ptr else { return }
+            ctx.assumingMemoryBound(to: Data?.self).pointee = Data(bytes: ptr, count: len)
+          }
+        }
+      }
+      guard ok else { throw Self.lastErr(h) }
+      return data
+    }
   }
 
   public func openAsset(_ name: String) throws -> Data {

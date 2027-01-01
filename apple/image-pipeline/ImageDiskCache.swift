@@ -551,7 +551,8 @@ final class ImageDiskCache: @unchecked Sendable {
 
   // Only a bundle lookup can fall back to a named UIKit asset.
   static func decodeAsset(
-    _ name: String, appFile: Bool, thumbnail: ImageLoader.AssetThumbnail, picture: Data? = nil
+    _ name: String, appFile: Bool, thumbnail: ImageLoader.AssetThumbnail, picture: Data? = nil,
+    pictureScale: CGFloat = 1
   ) throws -> LoadedImage? {
     func decode(_ source: CGImageSource?, scale: CGFloat = 1) throws -> LoadedImage {
       let whole = thumbnail.bucket == ImagePixels.whole.width
@@ -562,7 +563,7 @@ final class ImageDiskCache: @unchecked Sendable {
       let natural = CGSize(width: size.width / scale, height: size.height / scale)
       return LoadedImage(cg, natural: natural, mode: .automatic, bytes: file?.bytes)
     }
-    if let picture { return try decode(ImagePixels.source(picture)) }
+    if let picture { return try decode(ImagePixels.source(picture), scale: pictureScale) }
     if appFile {
       let (data, file) = try ExactAppFiles(home: NSHomeDirectory(), mac: nil).imageBytes(
         name, limit: ImagePixels.encodedLimit)

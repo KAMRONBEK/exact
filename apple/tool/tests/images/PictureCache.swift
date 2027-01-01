@@ -111,3 +111,26 @@ func checkRedirect(_ path: String) {
 }
 checkRedirect("picture")
 checkRedirect("empty")
+
+// One loader per launch, even when a fallback brings back a name a newer release drew.
+func releasePictureReader(_ reader: ImageLoader, _ path: String) -> (() throws -> (Data, CGFloat)?)?
+{
+  guard path == "assets/mark.svg" else { return nil }
+  let scale: CGFloat = reader === loader ? 3 : 1
+  let bytes = png
+  return { (bytes, scale) }
+}
+
+func checkRelease(_ reader: ImageLoader, scale: CGFloat) {
+  var size: CGSize?
+  reader.loadAsset("assets/mark.svg", pixels: CGSize(width: 48, height: 48)) {
+    size = try! $0.get().natural
+  }
+  let end = Date().addingTimeInterval(10)
+  while size == nil && Date() < end { RunLoop.main.run(mode: .default, before: end) }
+  let edge = CGFloat(UIImage(data: png)!.cgImage!.width) / scale
+  precondition(size == CGSize(width: edge, height: edge))
+}
+checkRelease(loader, scale: 3)
+checkRelease(ImageLoader(), scale: 1)
+checkRelease(loader, scale: 3)

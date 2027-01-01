@@ -57,6 +57,9 @@ pub trait PlanCheck {
     ) -> std::result::Result<(), String>;
 }
 
+/// Read the start of a candidate file only when the plan needs to identify its format.
+pub type AssetPrefix<'a> = dyn Fn(Blob) -> std::result::Result<Vec<u8>, String> + 'a;
+
 /// Checks supplied by the toolchain that reads the plans. Installed host admission uses
 /// the embedded plan; persisted-state admission also compares every rollback candidate.
 #[derive(Clone, Copy)]
@@ -69,6 +72,7 @@ pub struct PlanNeeds {
         (&str, &[u8]),
         Option<&[u8]>,
         Option<&[u8]>,
+        &AssetPrefix<'_>,
     ) -> std::result::Result<(), String>,
     pub persisted: fn(&[u8], &[u8], Option<&[u8]>) -> std::result::Result<bool, String>,
 }
@@ -143,12 +147,27 @@ fn check_plan_needs(
             (name, &plan),
             ibc.as_deref(),
             latest.as_deref(),
+            &|blob| {
+                let file = open(next.0, &encode_hex(blob.sha256)).map_err(|e| e.to_string())?;
+                let mut prefix = Vec::new();
+                file.take(32)
+                    .read_to_end(&mut prefix)
+                    .map_err(|e| e.to_string())?;
+                Ok(prefix)
+            },
         )
         .map_err(invalid)?;
     }
     if plans.is_empty() && ibc.is_some() {
-        (needs.installed)(next.1, (&[], false), ("", &[]), ibc.as_deref(), None)
-            .map_err(invalid)?;
+        (needs.installed)(
+            next.1,
+            (&[], false),
+            ("", &[]),
+            ibc.as_deref(),
+            None,
+            &|_| Ok(Vec::new()),
+        )
+        .map_err(invalid)?;
     }
     check_saved_states(prior, next, newest, needs)
 }
@@ -422,7 +441,7 @@ pub fn compare(
 ) -> Result<Comparison> {
     let linux = "Use a publisher with Linux support.";
     let needs = PlanNeeds {
-        installed: |_, _, _, _, _| Ok(()),
+        installed: |_, _, _, _, _, _| Ok(()),
         persisted: |_, _, _| Ok(false),
     };
     compare_with(

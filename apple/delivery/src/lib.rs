@@ -352,6 +352,41 @@ pub unsafe extern "C" fn exact_delivery_open_asset(
     })
 }
 
+/// Calls the reader only for a verified file in the running update. An absent
+/// entry permits bundle lookup. A damaged file fails the read.
+///
+/// # Safety
+/// The handle is exclusive, the name is readable for its length and the callback
+/// copies the bytes before returning without reentering the handle.
+#[no_mangle]
+pub unsafe extern "C" fn exact_delivery_read_picture(
+    raw: *mut c_void,
+    name: *const u8,
+    name_len: usize,
+    context: *mut c_void,
+    receive: Option<unsafe extern "C" fn(*mut c_void, *const u8, usize)>,
+) -> bool {
+    let (Some(host), Some(receive)) = (raw.cast::<AppleDeliveryHost>().as_mut(), receive) else {
+        return false;
+    };
+    let name = match borrowed_str(name, name_len) {
+        Ok(name) => name,
+        Err(error) => return host.fail(error),
+    };
+    host.perform(|session, _| {
+        if session.active_release() == exact_delivery::ActiveRelease::Embedded {
+            return Ok(());
+        }
+        match session.open_asset(name) {
+            Ok(bytes) => receive(context, bytes.as_ptr(), bytes.len()),
+            Err(exact_delivery::Error::MissingAsset(_)) => (),
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    })
+    .is_some()
+}
+
 enum Reply {
     Keep,
     Release,

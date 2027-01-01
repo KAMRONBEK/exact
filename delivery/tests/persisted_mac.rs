@@ -52,7 +52,7 @@ fn only(app: &DeliveryBootstrap) -> RootList {
 }
 
 const NEEDS: PlanNeeds = PlanNeeds {
-    installed: |_, _, _, _, _| Ok(()),
+    installed: |_, _, _, _, _, _| Ok(()),
     persisted: reads,
 };
 

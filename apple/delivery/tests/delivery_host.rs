@@ -183,6 +183,14 @@ fn build_release(
     };
     add("app.plan", plan_bytes);
     add("plan.bin", plan_bytes);
+    if plan_bytes == b"swift-v2" {
+        add("ExactImages/assets/star.svg.png", b"one");
+        add("ExactImages/assets/star.svg.3x.png", b"three");
+        add("ExactImages/assets/moon.svg.png", b"one");
+    }
+    if sequence != 3 {
+        add("assets/mark.png", plan_bytes);
+    }
     if let Some(bytes) = bytecode {
         add("app.ibc", bytes);
     }
@@ -847,6 +855,7 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
             0,
             "activation keeps the embedded plan running"
         );
+        assert_eq!(picture(h).unwrap(), None);
         exact_delivery_close(h);
     }
 
@@ -914,6 +923,7 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
             v3_json.len(),
             base_now + 40
         ));
+        assert_eq!(picture(h).unwrap().as_deref(), Some(&b"plan-v2"[..]));
         exact_delivery_close(h);
     }
 
@@ -926,6 +936,7 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
             assert!(exact_delivery_status(h, &mut p, &mut n));
             let status: serde_json::Value = serde_json::from_slice(read_c_bytes(p, n)).unwrap();
             assert_eq!(status["sequence"], 3, "attempt {attempt} launches v3");
+            assert_eq!(picture(h).unwrap(), None);
             let marker = exact_delivery_crash_marker_retain(h) as usize;
             assert_ne!(marker, 0);
             let writer = thread::spawn(move || {
@@ -981,6 +992,15 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         #[cfg(feature = "refusals")]
         refusal(h, "storage", 0);
         let why = b"render-fault";
+        assert_eq!(picture(h).unwrap().as_deref(), Some(&b"plan-v4"[..]));
+        // The name is still listed. Damage to its blob cannot permit bundle fallback.
+        let file = tmp
+            .path()
+            .join("delivery-store/blobs")
+            .join(encode_hex(sha256(b"plan-v4")));
+        fs::write(&file, b"plan-v5").unwrap();
+        assert!(picture(h).is_err());
+        fs::write(file, b"plan-v4").unwrap();
         assert!(exact_delivery_report_unhealthy(
             h,
             why.as_ptr(),
@@ -991,6 +1011,7 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         ));
         let demoted: serde_json::Value = serde_json::from_slice(read_c_bytes(p, n)).unwrap();
         assert_eq!(demoted["sequence"], 2);
+        assert_eq!(picture(h).unwrap().as_deref(), Some(&b"plan-v2"[..]));
         #[cfg(feature = "refusals")]
         refusal(h, "boot", 4);
 
@@ -1269,5 +1290,24 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         assert!(exact_delivery_is_staged(h));
         assert_eq!(exact_delivery_launch_sequence(h), 2);
         exact_delivery_close(h);
+    }
+}
+
+unsafe fn picture(h: *mut std::ffi::c_void) -> Result<Option<Vec<u8>>, String> {
+    let name = b"assets/mark.png";
+    unsafe extern "C" fn receive(ctx: *mut std::ffi::c_void, ptr: *const u8, len: usize) {
+        *ctx.cast::<Option<Vec<u8>>>() = Some(read_c_bytes(ptr, len).to_vec());
+    }
+    let mut bytes = None;
+    if exact_apple_delivery::exact_delivery_read_picture(
+        h,
+        name.as_ptr(),
+        name.len(),
+        std::ptr::addr_of_mut!(bytes).cast(),
+        Some(receive),
+    ) {
+        Ok(bytes)
+    } else {
+        Err(last_error_string(h))
     }
 }
