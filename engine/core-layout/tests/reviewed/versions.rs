@@ -679,3 +679,22 @@ fn a_page_that_starts_again_measures_its_versions_as_a_new_one() {
     }
     assert_eq!(shown(&s, ids), fresh);
 }
+
+/// The page is the version, which takes the style on the root of the navigation itself. It chooses
+/// while the page is set aside.
+#[test]
+fn a_page_that_was_set_aside_is_measured_when_it_returns() {
+    let mut s = session_with_math();
+    let ids = s.turn(|t| {
+        let root = t.layout_node("", None, LayoutKind::Container, window(200), site(&[]))?;
+        let mut add =
+            |style: &[_]| t.layout_node("", Some(root), LayoutKind::Container, NONE, site(style));
+        Ok([root, add(&[height(10)])?, add(&[height(5)])?])
+    });
+    let ids = ids.unwrap();
+    s.turn(|t| t.set_aside(ids[1], true)).unwrap();
+    s.turn(|t| t.set_layout_style(ids[0], site(&[CHOOSES, width(100)])))
+        .unwrap();
+    s.turn(|t| t.set_aside(ids[1], false)).unwrap();
+    assert_eq!(shown(&s, ids), FIRST);
+}
