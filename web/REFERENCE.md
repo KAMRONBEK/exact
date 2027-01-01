@@ -223,6 +223,27 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+For a mail app built with `--embed --history document`, serve the host page at
+both `/` and `/compose`. Mount it in the page's own DOM like this.
+
+```html
+<div id="mail"></div>
+<script type="module">
+  import { mount } from "/index.js";
+  mount(document.getElementById("mail"), { shadow: false });
+</script>
+```
+
+Use the ID from the view in a link, such as `link "Jump" href="/#mark"` for
+`text "End" id="mark"`. The app finds the target in the visible visit even
+when the pane repeats. Leave the mount prefix out of the address.
+
+In a split view, `compose "/compose" modal-on-compact` uses the width of the
+outlet. Below 600 CSS pixels the page underneath becomes visible and takes
+no input. For example, if Compose is a child of Inbox, narrowing the outlet
+from 1280 to 560 pixels shows the inbox list behind Compose without changing
+the address.
+
 With `--fragment` or `--embed`, Back restores the app's own scroll boxes.
 The app saves and restores the window position only with `--embed --history document`
 and [`scroll document`](../docs/site/pages/navigation.md#going-back).

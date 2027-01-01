@@ -665,6 +665,7 @@ function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||
     let repeats = plan.regions.iter().any(|row| row.kind == RegionKind::Each);
     let source = select_template(&source, "capture-event", shell_travel || native);
     let source = select_template(&source, "wide-lookup", single && repeats);
+    let source = select_template(&source, "mount-anchor", plan.facts.route_options.embedded);
     let source = select_template(&source, "page-parts", repeats && names_parts);
     let source = select_template(&source, "stack-hash", plan.facts.route_options.stack_hash);
     let source = select_template(&source, "split-decl", columns);

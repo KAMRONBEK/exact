@@ -11,7 +11,11 @@ function routeSplitSpec(visit/*field-panes{*/,panes/*}else{*//*}field-panes*/){
 }
 /*}else{*//*}split-asks*/const routeSplitNodes=new Map(),routeSplitPanes=[];
 let /*split-compact{*/routeSplitSmall,/*}else{*//*}split-compact*/routeSplitCandidate,routeSplitHostEl=null,routeSplitMeasuredW=null,routeSplitRo=null;
-function routeSplitObserve(host){
+/*compact-embed{*/function routeCompact(){return routeSplitWidth()<600;}
+function routeCompactChanged(){
+  if(nav.stack.some(([,name])=>routeRows.some(r=>r.name===name&&r.presentation==='modalOnCompact')))turn(()=>{});
+}
+/*}else{*//*}compact-embed*/function routeSplitObserve(host){
   if(host===routeSplitHostEl)return;
   routeSplitRo?.disconnect();
   routeSplitHostEl=host;

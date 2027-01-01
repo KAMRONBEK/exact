@@ -281,16 +281,56 @@ export function modalLiveRows({publish, published, test}) {
     await press(page, 'Close');
     expect(await position()).toEqual([240, false, 320, 120]);
   };
+  const declared = mode => split.replace('compose "/compose"', `compose "/compose" ${mode}`)
+    .replace(' navigationPresentation="modal"', '').replace('minWidth=700', 'minWidth=500');
+  const compact = declared('modal-on-compact');
+  const narrow = async page => {
+    await settle(page);
+    const messages = page.locator('[aria-label=Messages]');
+    expect(page.viewportSize().width).toBe(1280);
+    expect(await messages.isVisible()).toBe(false);
+    await page.setViewportSize({width: 560, height: 720});
+    await settle(page);
+    expect(await messages.getByText('Message 0', {exact: true}).isVisible()).toBe(true);
+    expect(await messages.evaluate(node => [
+      node.getBoundingClientRect().left, !!node.closest('[data-route-base][inert]'),
+    ])).toEqual([240, true]);
+    await closeSplit(page);
+  };
+  const marked = split.replace('text "Folders" height=900 min-height=900', `link "Jump" href="/#mark"
+              text "Folders" height=900 min-height=900
+              text "End" id="mark" testId="target"`);
+  const reached = async page => {
+    await settle(page);
+    const target = page.getByTestId('target');
+    expect(await target.evaluate(node => [
+      node.getRootNode().activeElement === node, node.closest('[aria-label=Folders]').scrollTop > 0,
+    ]), await target.getAttribute('id')).toEqual([true, true]);
+  };
   for (const engine of engines) {
+    embedded('narrowing an embed mounts the compact presenter', engine, 'narrow', compact, narrow, '/compose');
+    published(`narrowing a page mounts the compact presenter in ${engine}`,
+      `narrow-${engine}`, compact, '/compose', narrow, [], {}, engine);
+    const viewport = {width: 2700, height: 720};
+    embedded('a direct link reaches a repeated pane', engine, 'mark', marked, reached, '/#mark', {viewport});
+    for (const fragment of [false, true]) {
+      const kind = fragment ? 'fragment' : 'page';
+      published(`a direct link reaches a repeated pane in a ${kind} in ${engine}`,
+        `mark-${kind}-${engine}`, marked, fragment ? null : '/inbox', async (page, mode, html) => {
+          await page.setViewportSize(viewport);
+          if (fragment) await page.route('https://site.example/**', route => route.fulfill({contentType: 'text/html',
+            body: `<!doctype html><div id="mount">${html}</div>`}));
+          await page.goto(new URL('/#mark', fragment ? 'https://site.example' : page.url()).href);
+          await reached(page);
+        }, fragment ? ['--fragment', 'mount'] : [], {}, engine);
+    }
     published(`closing a modal at its own address keeps the split detail in place in ${engine}`,
       `modal-split-${engine}`, split, '/compose', closeSplit, [], {}, engine);
     embedded('closing a modal keeps the split detail in place', engine, 'split', split, closeSplit, '/compose');
     for (const mode of ['modal', 'modal-on-compact']) {
-      const declared = split.replace('compose "/compose"', `compose "/compose" ${mode}`)
-        .replace(' navigationPresentation="modal"', '').replace('minWidth=700', 'minWidth=500');
       const viewport = mode === 'modal-on-compact' ? {width: 560, height: 720} : undefined;
       embedded(`closing a route-declared ${mode} keeps the split detail in place`, engine, `split-${mode}`,
-        declared, closeSplit, '/compose', {viewport});
+        declared(mode), closeSplit, '/compose', {viewport});
     }
 
     embedded('closing a modal leaves the surrounding page in place', engine, 'host', inbox, closeOverHost, '/compose');

@@ -451,6 +451,12 @@ pub(crate) fn compact_sheet(route: &exact_plan::RoutesRow) -> bool {
     route.presentation == exact_plan::RoutePresentation::ModalOnCompact
 }
 
+/// An embed has no sheet dialogs, but narrowing its split can uncover a cached presenter.
+pub(crate) fn compact_presenter(plan: &Plan) -> bool {
+    (declared_sheets(plan) || plan.facts.route_options.embedded && watched(plan))
+        && plan.routes.iter().any(|route| compact_sheet(&route))
+}
+
 /// Whether the width of the window can make a declared route a sheet.
 pub(crate) fn compact_sheets(plan: &Plan) -> bool {
     declared_sheets(plan) && plan.routes.iter().any(|route| compact_sheet(&route))
@@ -1365,6 +1371,7 @@ pub(crate) fn runtime_for(
     let decl_split = !plan.route_splits.is_empty();
     let resizable = decl_split && has_resizable(plan);
     let fold_enabled = decl_split && !embed;
+    let compact = decl_split && compact_presenter(plan);
     let mut js = format!("const routeSplitMedia=matchMedia('{}');", min_query(plan));
     if decl_split {
         let mut splits = serde_json::Map::new();
@@ -1454,7 +1461,8 @@ pub(crate) fn runtime_for(
         ("split-late", asks_overlay(plan)),
         ("split-under", decl_split && has_modal && watched(plan)),
         ("split-over", has_modal && !decl_split),
-        ("split-compact", decl_split && compact_sheets(plan)),
+        ("compact-embed", compact && embed),
+        ("split-compact", compact),
         ("split-tabs", super::tab_contexts(plan)),
         // `Number` reads `0x10`, `0o10` and `0b10`. Rust, and so the engine, does not.
         ("split-width", asks || bound(plan)),

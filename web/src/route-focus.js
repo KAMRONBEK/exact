@@ -46,7 +46,8 @@ function routeJump(changed,hash){
   if(changed){
     routeAnchor=anchorNode=null;
     /*page-parts{*/if(published)anchorKept=false;/*}else{*//*}page-parts*/
-    if(hash)try{routeAnchor=decodeURIComponent(hash)}catch{routeAnchor=hash}
+    if(hash)try{routeAnchor=decodeURIComponent(hash)}catch{routeAnchor=hash}/*mount-anchor{*/
+    routeAnchor=instPrefix(routeAnchor);/*}else{*//*}mount-anchor*/
   }
   if(!routeAnchor||anchorFrame||anchorNode?.isConnected)return;
   anchorFrame=requestAnimationFrame(()=>{

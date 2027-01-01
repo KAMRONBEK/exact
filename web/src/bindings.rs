@@ -1066,7 +1066,7 @@ pub(crate) fn split_revision(plan: &Plan) -> Option<String> {
 /// when an open page asks to open over the page below.
 pub(crate) fn presented(plan: &Plan) -> impl Iterator<Item = String> {
     use crate::routes::split;
-    let compact = split::compact_sheets(plan).then(|| "routeCompact()".into());
+    let compact = split::compact_presenter(plan).then(|| "routeCompact()".into());
     let asked = split::watches_asks(plan).then(|| "routeOver".into());
     compact.into_iter().chain(asked)
 }
