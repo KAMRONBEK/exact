@@ -126,6 +126,7 @@ fn is_closed_candidate(
     }
     // Must not be a route component or have any ambient/host-lifted declarations.
     let own = c.resources.is_empty()
+        && !c.states.iter().any(|s| s.name.starts_with("@report:"))
         && c.mutations.is_empty()
         && c.tasks.is_empty()
         && c.sequences.is_empty()

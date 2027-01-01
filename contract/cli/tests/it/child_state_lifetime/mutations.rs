@@ -451,3 +451,379 @@ fn a_screen_can_own_its_save_or_inject_the_roots_action() {
     )
     .unwrap();
 }
+
+fn collecting(source: &str) -> String {
+    source
+        .replace(
+            "component App:",
+            r#"component App:
+  collect:
+    saving: bool = any
+  state blocked = false
+  action before:
+    blocked = saving
+    if saving:
+      preventDefault()"#,
+        )
+        .replace("    main", "    main beforeunload=before")
+        .replace(
+            "  state note",
+            "  report:\n    saving = pending(saved)\n  state note",
+        )
+}
+
+fn blocked(r: &mut Runner<Items>) -> bool {
+    let event = exact_plan::EventKind::Beforeunload;
+    let target = *r
+        .handlers()
+        .iter()
+        .find(|(_, events)| events.contains(&event))
+        .unwrap()
+        .0;
+    r.dispatch(target, Event::Custom(event, vec![])).unwrap();
+    r.slot("blocked") == Some(&Value::Bool(true))
+}
+
+#[test]
+fn mounted_reports() {
+    let source = collecting(VISITS)
+        .replace(
+            "saving = pending(saved)",
+            "saving = id == \"same\" && pending(saved)",
+        )
+        .replace(
+            "component App:",
+            r#"  cover "/cover" modal Cover
+component App:
+  action middle:
+    nav = push(nav, path("home"))
+  action cover:
+    nav = push(nav, path("cover"))"#,
+        );
+    let source = source + "component Cover:\n  view:\n    text \"Cover\"\n";
+    let mut r = boot(&source);
+    assert!(!blocked(&mut r));
+    let save = |r: &mut Runner<Items>| {
+        r.act("open", vec![Value::str("same")]).unwrap();
+        let key = *r.kernel().find_by_test_id("same").last().unwrap();
+        let view = r.kernel().node_by_key(key).unwrap().id;
+        r.dispatch(view, Event::Press).unwrap();
+        r.take_requests()[0].ticket
+    };
+    let first = save(&mut r);
+    r.act("middle", vec![]).unwrap();
+    assert!(blocked(&mut r));
+    let second = save(&mut r);
+    respond(&mut r, first, 200, "one");
+    assert!(blocked(&mut r));
+    r.act("cover", vec![]).unwrap();
+    assert!(blocked(&mut r));
+    assert!(!blocked(&mut boot(&source)));
+    r.act("close", vec![]).unwrap();
+    r.act("close", vec![]).unwrap();
+    assert!(!blocked(&mut r));
+    let third = save(&mut r);
+    respond(&mut r, second, 200, "old");
+    assert!(blocked(&mut r));
+    r.act("close", vec![]).unwrap();
+    let fourth = save(&mut r);
+    respond(&mut r, third, 500, "");
+    assert!(blocked(&mut r));
+    respond(&mut r, fourth, 200, "done");
+    assert!(!blocked(&mut r));
+}
+
+#[test]
+fn mounted_reports_include_an_unselected_tab() {
+    let mut r = boot(&collecting(TABS));
+    r.act("open", vec![Value::str("one")]).unwrap();
+    press(&mut r, "one").unwrap();
+    let ticket = r.take_requests()[0].ticket;
+    r.act("show", vec![Value::str("draft")]).unwrap();
+    assert!(blocked(&mut r));
+    respond(&mut r, ticket, 200, "done");
+    assert!(!blocked(&mut r));
+}
+
+const PANELS: &str = r#"component App:
+  collect:
+    saving: bool = any
+  state blocked = false
+  state open = true
+  action before:
+    blocked = saving
+  action report:
+    open = !open
+  view:
+    column beforeunload=before:
+      Editor(report=false)
+      if open:
+        Editor(report=true)
+component Editor(report: bool):
+  state dirty = true
+  report:
+    saving = dirty && report
+  view:
+    text "Editor"
+"#;
+
+#[test]
+fn mounted_reports_follow_conditions_and_props() {
+    let mut r = boot(PANELS);
+    assert!(blocked(&mut r));
+    r.act("report", vec![]).unwrap();
+    assert!(!blocked(&mut r));
+    r.act("report", vec![]).unwrap();
+    assert!(blocked(&mut r));
+}
+
+#[test]
+fn mounted_reports_refuse_missing_collectors_types_and_cycles() {
+    for (from, to) in [
+        ("saving: bool", "saving: string"),
+        ("saving: bool", "other: bool"),
+        ("dirty && report", "42"),
+        ("dirty && report", "saving"),
+        ("if open:", "if saving:"),
+        ("report=true", "report=saving"),
+        ("Editor(report=true)", "Editor(report=true) key=saving"),
+        ("  state open = true", "  derive open = saving"),
+    ] {
+        assert!(
+            contract::compile(&PANELS.replace(from, to)).is_err(),
+            "{to}"
+        );
+    }
+    let rows = PANELS.replace("if open:", "for item in [1,2] key=item:");
+    let error = contract::compile(&rows).unwrap_err();
+    assert!(
+        error.message.contains("saving") && error.message.contains("items.some"),
+        "{error}"
+    );
+}
+
+#[test]
+fn mounted_reports_skip_unrelated_writes_and_a_send_that_pops_its_owner() {
+    let source = collecting(VISITS)
+        .replace(
+            "  action open",
+            r#"  mutation unrelated as shape string
+  action other:
+    send unrelated = save("other")
+  provide:
+    dismiss = close
+  action open"#,
+        )
+        .replace(
+            "  state note",
+            "  inject:\n    dismiss: action\n  state note",
+        )
+        .replace(
+            "send saved = save(id)",
+            "send saved = save(id)\n    dismiss()",
+        );
+    let mut r = boot(&source);
+    r.act("open", vec![Value::str("one")]).unwrap();
+    r.act("other", vec![]).unwrap();
+    assert_eq!(r.take_requests().len(), 1);
+    assert!(!blocked(&mut r));
+    press(&mut r, "one").unwrap();
+    assert_eq!(r.take_requests().len(), 1);
+    assert!(texts(&r, "status-one").is_empty());
+    assert!(!blocked(&mut r));
+}
+
+#[test]
+fn mounted_reports_repeated() {
+    for (count, child) in [(8, "Editor(report=true)"), (2, "Card()")] {
+        let mut source = PANELS.replace(
+            "      Editor(report=false)\n      if open:\n        Editor(report=true)\n",
+            &("      Label()\n".repeat(8) + &format!("      {child}\n").repeat(count)),
+        );
+        source.push_str("component Label:\n  view:\n    text \"Label\"\n");
+        if child == "Card()" {
+            source.push_str("component Card:\n  view:\n    column:\n      Editor(report=true)\n");
+        }
+        let mut r = boot(&source);
+        // The eight labels still share one body beside the reporting editors.
+        assert_eq!(r.plan().component_uses.len(), 8);
+        assert_eq!(
+            r.plan()
+                .actions
+                .iter()
+                .filter(|a| r.plan().str(a.name).starts_with("@read:"))
+                .count(),
+            count
+        );
+        assert!(blocked(&mut r));
+    }
+}
+
+#[test]
+fn mounted_reports_listener_bindings() {
+    assert!(blocked(&mut boot(
+        &PANELS.replace("=before:", "=before():")
+    )));
+    let twice = PANELS.replace(
+        "      Editor(report=false)",
+        "      column beforeunload=before:\n        Editor(report=false)",
+    );
+    let plan = contract::compile(&twice).unwrap();
+    assert_eq!(plan.handlers.len(), 2);
+}
+
+#[test]
+fn mounted_reports_members() {
+    let dir = crate::folder::Folder::new();
+    std::fs::write(
+        dir.join("before.contract"),
+        "members App\n  action before:\n    blocked = saving\n",
+    )
+    .unwrap();
+    let src = PANELS.replace(
+        "  action before:\n    blocked = saving",
+        "  members \"./before.contract\"",
+    );
+    let path = dir.join("app.contract");
+    std::fs::write(&path, src).unwrap();
+    assert!(blocked(&mut boot_plan(
+        contract::compile_path(&path).unwrap()
+    )));
+}
+
+#[test]
+fn mounted_reports_only_on_close() {
+    let mut r = boot(&PANELS.replace(
+        "      Editor(report=false)",
+        r#"      button "Try" press=before testId="try""#,
+    ));
+    press(&mut r, "try").unwrap();
+    assert_eq!(r.slot("blocked"), Some(&Value::Bool(false)));
+    r.act("before", vec![]).unwrap();
+    assert_eq!(r.slot("blocked"), Some(&Value::Bool(false)));
+    assert!(blocked(&mut r));
+}
+
+#[test]
+fn mounted_reports_are_pure_in_fixed_and_conditional_children() {
+    let arm = PANELS.replace("      Editor(report=false)\n", "");
+    let fixed = arm.replace("      if open:\n  ", "");
+    for source in [arm, fixed] {
+        let source = source.replace("column before", "column id=\"box\" before");
+        for read in [
+            "frame(\"box\").width > 0",
+            "measure(\"box\").height > 0",
+            "langOf(\"box\") == \"fr\"",
+            "match scrollMetrics(\"box\") { case some(m) => m.scrollTop > 0, case none => false }",
+        ] {
+            let error = contract::compile(&source.replace("dirty && report", read)).unwrap_err();
+            assert_eq!(error.id, "type-geometry-outside-action", "{error}");
+        }
+    }
+}
+
+#[test]
+fn mounted_reports_reject_data_rows_in_panels() {
+    for row in [
+        "list role=\"tabpanel\" id=\"panel\" virtualized=true height=144 estimated-item-height=48:\n        for item in range(2) key=item:",
+        "for item in range(2) key=item:\n        column role=\"tabpanel\" id=`panel-${item}`:",
+    ] {
+        let source = PANELS.replace("column before", "column navigationKey=\"none\" navigationBack=\"back\" before")
+            .replace("if open:\n  ", &format!("{row}\n    "));
+        let error = contract::compile(&source).unwrap_err();
+        assert!(error.message.contains("items.some"), "{error}");
+    }
+}
+
+#[test]
+fn mounted_reports_keep_tabs_under_a_condition() {
+    let source = collecting(TABS).replace("  collect:", "  state shown = true\n  collect:");
+    let (head, rest) = source.split_once("      for t in").unwrap();
+    let (tabs, tail) = rest.split_once("component Editor").unwrap();
+    let source = format!(
+        "{head}      if shown:\n        for t in{}component Editor{tail}",
+        tabs.replace("\n        ", "\n          ")
+    );
+    let mut r = boot(&source);
+    r.act("open", vec![Value::str("one")]).unwrap();
+    press(&mut r, "one").unwrap();
+    assert!(blocked(&mut r));
+}
+
+#[test]
+fn mounted_reports_hide_internal_names() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    std::fs::write(&path, PANELS).unwrap();
+    let symbols = contract::symbols_json(&path, None).unwrap();
+    assert!(
+        !symbols.contains("@collect:") && !symbols.contains("@report:"),
+        "{symbols}"
+    );
+    for name in ["App", "Editor", "before", "dirty"] {
+        let why = contract::why_path_json(&path, name, None).to_string();
+        for prefix in ["@collect:", "@report:", "@read:"] {
+            assert!(!why.contains(prefix), "{why}");
+        }
+    }
+}
+
+#[test]
+fn mounted_reports_name_conflicts() {
+    for source in [
+        PANELS.replace("state open", "state saving = false\n  state open"),
+        PANELS
+            .replace("action before:", "action before(saving: bool):")
+            .replace("=before:", "=before(true):"),
+    ] {
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "type-duplicate-name", "{error}");
+        assert!(error.message.contains("saving"), "{error}");
+    }
+}
+
+#[test]
+fn mounted_reports_shadow_unimported_data_in_either_file() {
+    let dir = crate::folder::Folder::new();
+    std::fs::write(dir.join("flag.json"), "false").unwrap();
+    std::fs::write(
+        dir.join("lib.contract"),
+        "data saving: bool from \"./flag.json\"\nfn one() -> number = 1\n",
+    )
+    .unwrap();
+    let path = dir.join("app.contract");
+    for member in ["action before:\n    blocked = saving", "state open = true"] {
+        std::fs::write(
+            dir.join("part.contract"),
+            format!("members App\n  {member}\n"),
+        )
+        .unwrap();
+        let src = PANELS
+            .replace(member, "members \"./part.contract\"")
+            .replace(
+                "component App:",
+                "use one from \"./lib.contract\"\ncomponent App:\n  state num = one()",
+            );
+        std::fs::write(&path, src).unwrap();
+        assert!(blocked(&mut boot_plan(
+            contract::compile_path(&path).unwrap()
+        )));
+    }
+}
+
+#[test]
+fn mounted_reports_follow_the_arm_even_when_a_task_keeps_state() {
+    let source = PANELS.replace("      Editor(report=false)\n", "").replace(
+        "  state dirty",
+        "  action ring:\n    dirty = false\n  task bell mount:\n    after(100, ring)\n  state dirty",
+    );
+    for source in [
+        source.clone(),
+        source.replace("if open:\n        Editor(report=true)", "match (open ? \"open\" : \"closed\"):\n        case \"open\":\n          Editor(report=true)\n        case _:\n          text \"Closed\""),
+    ] {
+        let mut r = boot(&source);
+        assert!(blocked(&mut r));
+        r.act("report", vec![]).unwrap();
+        assert!(!blocked(&mut r));
+    }
+}

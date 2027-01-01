@@ -367,12 +367,24 @@ fn list_rotor_seeks_unmounted_rows() {
 #[test]
 #[ignore = "asks a running AppKit window to close and its app to quit"]
 fn beforeunload_reviews_close_and_quit() {
-    exercise_list_fixture(
-        false,
-        "Unload",
-        include_str!("unload.contract"),
-        include_str!("UnloadWindow.swift"),
-    );
+    let source = include_str!("unload.contract")
+        .replace(
+            "  state leaving",
+            "  collect:\n    unsaved: bool = any\n  state leaving",
+        )
+        .replace("    if dirty:", "    if unsaved:")
+        .replace(
+            "      input value=draft",
+            "      Draft(dirty=dirty)\n      input value=draft",
+        )
+        + r#"
+component Draft(dirty: bool):
+  report:
+    unsaved = dirty
+  view:
+    text "Draft"
+"#;
+    exercise_list_fixture(false, "Unload", &source, include_str!("UnloadWindow.swift"));
 }
 
 #[test]

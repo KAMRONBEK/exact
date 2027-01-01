@@ -132,3 +132,45 @@ pub fn splice(host: &mut Component, at: Splice, block: Component) {
     put(&mut host.tasks, at.tasks, block.tasks);
     put(&mut host.sequences, at.sequences, block.sequences);
 }
+
+impl Component {
+    /// Bind the host's collectors before file scoping can resolve a read to imported data.
+    pub fn bind_collectors(&mut self, host: Option<&Component>) {
+        use crate::{Expr, Node, Stmt};
+        let (states, view) = match host {
+            Some(c) => (&c.states, &c.view),
+            None => (&self.states, &self.view),
+        };
+        if !states.iter().any(|s| s.name.starts_with("@collect:")) {
+            return;
+        }
+        let mut handlers = std::collections::BTreeSet::new();
+        for node in Node::walk(view) {
+            let Node::Element { attrs, .. } = node else {
+                continue;
+            };
+            for attr in attrs.iter().filter(|a| a.name == "beforeunload") {
+                if let Expr::Ident(name, _) | Expr::Call(name, _, _) = &attr.value {
+                    handlers.insert(name);
+                }
+            }
+        }
+        for action in &mut self.actions {
+            if !handlers.contains(&action.name) {
+                continue;
+            }
+            for slot in states {
+                if let Some(name) = slot.name.strip_prefix("@collect:") {
+                    action.body.insert(
+                        0,
+                        Stmt::Let {
+                            name: name.into(),
+                            expr: Expr::Ident(slot.name.clone(), slot.span),
+                            span: slot.span,
+                        },
+                    );
+                }
+            }
+        }
+    }
+}

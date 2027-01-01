@@ -105,7 +105,11 @@ pub(super) fn inline_each(
     } else if stack || ctx.virtual_panel {
         Gate::Local
     } else {
-        Gate::Row
+        let tabs = ctx.file.routes.as_ref().is_some_and(|router| {
+            matches!(&list, Expr::Member(base, field, _) if field == "tabs"
+                && matches!(&**base, Expr::Ident(name, _) if name == &router.slot))
+        });
+        Gate::Row { tabs }
     };
     let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
     if receiver {
@@ -559,11 +563,34 @@ pub(super) enum Gate {
     Shown(Expr),
     Option,
     Keyed,
-    Row,
+    Row {
+        tabs: bool,
+    },
     Panel,
     /// One visit in an `outlet`.
     Visit,
     Local,
+}
+
+pub(super) fn check_reports(c: &Component, ctx: &mut Ctx<'_>) {
+    // A tab panel keeps its own stack even while another tab is selected.
+    // A virtualized panel has one child, the loop over its data rows.
+    let row = ctx.virtual_panel
+        || ctx.gates.iter().enumerate().any(|(i, gate)| match gate {
+            Gate::Row { tabs } => !tabs || !matches!(ctx.gates.get(i + 1), Some(Gate::Panel)),
+            _ => false,
+        });
+    if row {
+        for slot in &c.states {
+            if let Some(key) = slot.name.strip_prefix("@report:") {
+                ctx.refuse(
+                    "syntax-expected-section",
+                    format!("Cannot report `{key}` from a for row. Report `items.some(…)` from the enclosing component."),
+                    slot.span,
+                );
+            }
+        }
+    }
 }
 
 /// Requests retain their separate placement rules for repeated calls.
@@ -572,7 +599,7 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
         && !ctx.gates.iter().any(|g| {
             matches!(
                 g,
-                Gate::Row | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
+                Gate::Row { .. } | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
             )
         })
 }
@@ -582,7 +609,9 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
 pub(super) fn framed_row(ctx: &Ctx<'_>) -> bool {
     let visit = ctx.gates.iter().rposition(|g| matches!(g, Gate::Visit));
     let inside = &ctx.gates[visit.unwrap_or(0)..];
-    inside.iter().any(|g| matches!(g, Gate::Row | Gate::Visit))
+    inside
+        .iter()
+        .any(|g| matches!(g, Gate::Row { .. } | Gate::Visit))
         && !inside
             .iter()
             .any(|g| matches!(g, Gate::Local | Gate::Panel))
@@ -938,7 +967,7 @@ pub(super) fn lift_tasks(
             false => ctx
                 .gates
                 .iter()
-                .any(|g| matches!(g, Gate::Row | Gate::Local)),
+                .any(|g| matches!(g, Gate::Row { .. } | Gate::Local)),
         };
         let frame = if screen {
             let mut remedy = String::new();

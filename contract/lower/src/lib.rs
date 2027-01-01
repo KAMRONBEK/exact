@@ -919,6 +919,17 @@ fn lower_body<'a>(
     // A continuation can read the row item or visit that supplies its props.
     // Its lexical scope becomes available when the view has been lowered.
     let mut callbacks = BTreeMap::new();
+    for (i, slot) in root.states.iter().enumerate() {
+        if let Some(key) = slot.name.strip_prefix("@report:") {
+            if let owner @ Owner::Arm { .. } = ex.owners[i] {
+                let action = format!("@read:{key}");
+                callbacks.insert(
+                    l.action_names[action.as_str()],
+                    ((owner, ex.state_instances[i]), false),
+                );
+            }
+        }
+    }
     for m in &root.mutations {
         if ex.instance_mutations.contains(&m.name) {
             for (name, _) in m.continuations() {

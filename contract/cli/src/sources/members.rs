@@ -245,8 +245,13 @@ impl Loader<'_, '_> {
         let blocks: Vec<_> = (1..=parts.len()).map(names).collect();
         self.units[host].file.components[component].members.outer = outer;
         for (part, outer) in parts.iter().zip(blocks) {
-            let block = self.units[part.unit].file.members.as_mut();
-            let members = &mut block.expect("checked").members;
+            let [listing, unit] = self
+                .units
+                .get_disjoint_mut([host, part.unit])
+                .expect("a component cannot list its own file");
+            let block = unit.file.members.as_mut().expect("checked");
+            block.bind_collectors(Some(&listing.file.components[component]));
+            let members = &mut block.members;
             members.props = props.clone();
             members.outer = outer;
         }

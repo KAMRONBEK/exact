@@ -598,7 +598,7 @@ impl<'a> Resolver<'a> {
             for (kind, bindings) in [("state", &c.states), ("derive", &c.derives)] {
                 for b in bindings
                     .iter()
-                    .filter(|b| !dial_word(&b.name) && !b.name.starts_with("@operation:"))
+                    .filter(|b| crate::vnext::authored_binding(&b.name))
                 {
                     self.graph
                         .define(kind, &b.name, names.name(b.span), cn, None);

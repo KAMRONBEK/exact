@@ -735,6 +735,7 @@ pub(crate) fn prepare_with_expanded_tier(
             .iter()
             .all(contract_syntax::inline::reads_device)
             && c.mutations.is_empty()
+            && !c.states.iter().any(|s| s.name.starts_with("@report:"))
             && c.sequences.is_empty()
             && c.tools.is_empty()
             && c.provides.is_empty()

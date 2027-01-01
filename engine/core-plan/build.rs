@@ -510,6 +510,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_before_unload)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_relaunch)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_meter)");

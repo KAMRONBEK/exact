@@ -1127,6 +1127,31 @@ fn check_with_sites(
         ..ComponentTypes::default()
     });
     let mut sink = Sink::default();
+    for (index, component) in file.components.iter().enumerate() {
+        for slot in &component.states {
+            if index != 0 && slot.name.starts_with("@collect:") {
+                sink.push(TypeError::new(
+                    "syntax-expected-section",
+                    "Move `collect:` to the root component.".into(),
+                    slot.span,
+                ));
+            }
+            if let Some(name) = slot.name.strip_prefix("@report:") {
+                if index == 0
+                    || !root
+                        .states
+                        .iter()
+                        .any(|s| s.name.strip_prefix("@collect:") == Some(name))
+                {
+                    sink.push(TypeError::new(
+                        "syntax-expected-section",
+                        format!("Declare `{name}: bool = any` under `collect:` in the root and report `{name}` from a descendant."),
+                        slot.span,
+                    ));
+                }
+            }
+        }
+    }
     for refusal in std::mem::take(&mut types.shapes.refused) {
         sink.push(refusal);
     }

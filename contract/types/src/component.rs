@@ -484,9 +484,18 @@ pub(crate) fn check_component_expanded(
             .map(|e| &e.curried_args)
             .filter(|args| !args.is_empty());
         let binding_scope = curried.map(|_| scope.clone());
+        let mut reports = BTreeMap::new();
+        for (slot, owner) in c.states.iter().zip(owners.unwrap_or_default()) {
+            if let (Some(key), Owner::Arm { tag, arm }) =
+                (slot.name.strip_prefix("@report:"), owner)
+            {
+                reports.insert(format!("@read:{key}"), (*tag, *arm));
+            }
+        }
         let binding_owners: Vec<_> = curried
             .into_iter()
             .flat_map(|args| args.values().map(|(_, owner)| *owner))
+            .chain(reports.values().map(|&(tag, arm)| Owner::Arm { tag, arm }))
             .collect();
         let binding_arms = checks::owned_scopes(c, &ct, types, &binding_owners);
         let calls = crate::calls::Bindings {
@@ -506,8 +515,12 @@ pub(crate) fn check_component_expanded(
         for (ai, a) in c.actions.iter().enumerate() {
             scope.enter_body(a, &ct.actions[ai]);
             crate::properties::check_requires_list(&a.requires, &scope, shapes, sink);
+            let frame = reports
+                .get(&a.name)
+                .and_then(|key| binding_arms.get(key))
+                .unwrap_or(&scope);
             let written =
-                crate::actions::check_body(a, &scope, &names, &mut ct, shapes, &calls, sink);
+                crate::actions::check_body(a, frame, &names, &mut ct, shapes, &calls, sink);
             if !a.params.is_empty() {
                 scope.pop();
             }
@@ -689,7 +702,8 @@ impl Scope {
                     .collect(),
             );
         }
-        self.enter_action();
+        // A report has an action body for lowering, but may only read pure expressions.
+        self.action = !action.name.starts_with("@read:");
     }
 
     fn push_name(&mut self, name: (String, Ref, Ty)) {

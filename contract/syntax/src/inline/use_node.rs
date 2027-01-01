@@ -452,6 +452,7 @@ fn prepare_use<'a>(
         return None;
     };
     let c = &ctx.file.components[index];
+    owned::check_reports(c, ctx);
     if !c.exposes.is_empty() {
         let taken: Vec<_> = c
             .exposes
@@ -1068,6 +1069,17 @@ fn prepare_use<'a>(
                 }
             }
             let name = &names[&a.name];
+            let mut body = body;
+            if a.name.starts_with("@read:") {
+                // A report has no event site to supply captured props.
+                let inputs = params
+                    .drain(..)
+                    .zip(args.drain(..))
+                    .map(|(p, e)| (p.name, with_lets(e, &ctx.lets)))
+                    .collect();
+                body = subst_stmts(&body, &mut Subst::new(&inputs, records), &BTreeMap::new());
+                bindings.clear();
+            }
             if !bindings.is_empty() {
                 held.insert(name.as_str(), bindings);
             }
@@ -1196,7 +1208,11 @@ fn prepare_use<'a>(
                 expr,
                 span: st.span,
             },
-            state_owner,
+            if st.name.starts_with("@report:") {
+                owner
+            } else {
+                state_owner
+            },
             instance,
         ));
     }

@@ -1,6 +1,51 @@
 //! Evaluate an action against the committed snapshot and stage its intents together.
 use super::*;
 
+// Only the close guard reads a reduction. At dispatch the previous turn has
+// installed its frames, including covered visits, and detached departing ones.
+#[cfg(any(not(exact_core_product), exact_mac_reports))]
+fn reports<const DATA: bool, const SELECT: u32>(
+    plan: &Plan,
+    state: &State,
+) -> Result<BTreeMap<usize, Value>, ActionError> {
+    let mut values = BTreeMap::new();
+    let empty = BTreeMap::new();
+    for (i, slot) in plan.slots.iter().enumerate() {
+        let Some(name) = plan.str(slot.name).strip_prefix("@collect:") else {
+            continue;
+        };
+        for (j, action) in plan.actions.iter().enumerate() {
+            let Some(key) = plan.str(action.name).strip_prefix("@read:") else {
+                continue;
+            };
+            if key.split('#').next() != Some(name) {
+                continue;
+            }
+            let write = action
+                .writes
+                .iter()
+                .next()
+                .ok_or(ActionError::Trap(Trap::Malformed { pc: 0 }))?;
+            let anchor = plan.write(write).slot;
+            let fixed = plan.slot(anchor).owner.is_none().then(Context::default);
+            let mounted = state.region.iter().flat_map(|r| r.live.owners(anchor.0));
+            for context in fixed.into_iter().chain(mounted) {
+                let mut scope = Image::<DATA, SELECT>::new(state, &empty);
+                scope.context = context;
+                scope.evaluate(plan, Call::new(plan, ActionsId(j as u32), &[])?)?;
+                if matches!(scope.turn.writes.last(), Some((_, Value::Bool(true)))) {
+                    values.insert(i, Value::Bool(true));
+                    break;
+                }
+            }
+            if values.contains_key(&i) {
+                break;
+            }
+        }
+    }
+    Ok(values)
+}
+
 /// Contract MouseEvent fields in declaration order. A non-pointer press uses zeroes.
 pub fn mouse_record(flags: u8, x: f64, y: f64, detail: f64, offset: [f64; 2]) -> Value {
     Value::record(vec![
@@ -226,7 +271,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             args.extend(extra_args.iter().take(remaining).cloned());
             #[cfg(any(exact_host_appkit, exact_pointer_capture))]
             let before = s.commands().len();
-            let changed = s.invoke_input(action, &args, context)?;
+            let changed = s.invoke_event(action, &args, context, kind)?;
             #[cfg(any(exact_host_appkit, exact_pointer_capture))]
             if cfg!(exact_pointer_capture) && kind == EventKind::Pointerdowncapture
                 || cfg!(exact_host_appkit)
@@ -251,7 +296,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         context: Context<Value>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.invoke_from(id, params, context, before_settlement, false)
+        self.invoke_from(id, params, context, before_settlement, false, false)
     }
 
     pub(super) fn invoke_input(
@@ -260,7 +305,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         params: &[Value],
         context: Context<Value>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.invoke_from(id, params, context, |_, _| Ok(()), true)
+        self.invoke_from(id, params, context, |_, _| Ok(()), true, false)
+    }
+
+    pub(super) fn invoke_event(
+        &mut self,
+        id: ActionsId,
+        params: &[Value],
+        context: Context<Value>,
+        _kind: EventKind,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        #[cfg(any(not(exact_core_product), exact_mac_reports))]
+        if _kind == EventKind::Beforeunload {
+            return self.invoke_from(id, params, context, |_, _| Ok(()), true, true);
+        }
+        self.invoke_input(id, params, context)
     }
 
     fn invoke_from(
@@ -270,10 +329,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         context: Context<Value>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
         _user_move: bool,
+        _collect: bool,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let input = Call::new(&self.plan, id, params)?;
         let writes = |plan: &Plan, state: &State, _: &mut Turn<'_>| {
             let snapshot = BTreeMap::new();
+            #[cfg(any(not(exact_core_product), exact_mac_reports))]
+            let snapshot = if _collect {
+                reports::<DATA, SELECT>(plan, state)?
+            } else {
+                snapshot
+            };
             let mut scope = Image::<DATA, SELECT>::new(state, &snapshot);
             scope.context = context.clone();
             scope.evaluate(plan, input)?;

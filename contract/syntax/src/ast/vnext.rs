@@ -35,9 +35,11 @@ impl Expr {
 }
 
 impl Action {
-    /// Whether the file declares it, rather than a prop's default or a run-time dial.
+    /// Whether the author wrote this action.
     pub fn is_authored(&self) -> bool {
-        !self.name.starts_with(NOOP) && !crate::scope::dial_word(&self.name)
+        !self.name.starts_with(NOOP)
+            && !self.name.starts_with("@read:")
+            && !crate::scope::dial_word(&self.name)
     }
 }
 

@@ -152,6 +152,8 @@ impl Parser<'_> {
                         "bind" => Some("bind"),
                         "props" => Some("props"),
                         "inject" => Some("inject"),
+                        "collect" => Some("collect"),
+                        "report" => Some("report"),
                         "provide" => Some("provide"),
                         "slot" if !matches!(self.peek2(), TokenKind::Ident(_)) => Some("slot"),
                         "view" => Some("view"),
@@ -178,6 +180,47 @@ impl Parser<'_> {
                         sections.push((sec, section_span));
                     }
                     match w.as_ref() {
+                        "collect" | "report" => {
+                            let collect = w == "collect";
+                            self.bump();
+                            for (name, span, expr) in self.block_or_brace(|p| {
+                                let (name, span) = p.ident()?;
+                                let expr = if collect {
+                                    p.expect_punct(":")?;
+                                    p.expect_word("bool")?;
+                                    p.expect_punct("=")?;
+                                    p.expect_word("any")?;
+                                    None
+                                } else {
+                                    p.expect_punct("=")?;
+                                    Some(p.expr()?)
+                                };
+                                p.item_end()?;
+                                Ok((name, span, expr))
+                            })? {
+                                let target = if collect {
+                                    format!("@collect:{name}")
+                                } else {
+                                    format!("@report:{name}")
+                                };
+                                c.states.push(Binding {
+                                    name: target.clone(),
+                                    expr: Expr::Bool(false, span),
+                                    span,
+                                });
+                                // An assignment gives the expression its owner's scope and
+                                // checks the Boolean result. The reader discards the write.
+                                if let Some(expr) = expr {
+                                    c.actions.push(crate::Action {
+                                        name: format!("@read:{name}"),
+                                        params: vec![],
+                                        requires: vec![],
+                                        span,
+                                        body: vec![crate::Stmt::Assign { target, expr, span }],
+                                    });
+                                }
+                            }
+                        }
                         "bind" => {
                             let span = self.bump();
                             let (value, _) = self.ident()?;
@@ -420,6 +463,7 @@ impl Parser<'_> {
         if let Some((value, edit, span)) = binding {
             c.binding = Some(Box::new(c.binding_pair(&value, &edit, span)?));
         }
+        c.bind_collectors(None);
         self.finish(cm, crate::cst::SyntaxKind::ComponentDecl);
         Ok(c)
     }

@@ -81,6 +81,12 @@ pub(super) fn prune(plan: &mut Plan, sites: Option<&mut Sites>, instances: &[u32
     }
     let mut keep: Vec<_> = instances.iter().map(|&owner| owner == 0).collect();
     keep.resize(plan.actions.len(), true);
+    // A close guard reads reports in their own frames, outside its call graph.
+    for (i, action) in plan.actions.iter().enumerate() {
+        if plan.str(action.name).starts_with("@read:") {
+            keep[i] = true;
+        }
+    }
     for id in targets(plan) {
         keep[id.0 as usize] = true;
     }

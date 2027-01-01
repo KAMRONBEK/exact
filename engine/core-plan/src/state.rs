@@ -489,7 +489,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     ));
                 }
             }
-            s.invoke_input(action, &args, context)
+            s.invoke_event(action, &args, context, kind)
         })
     }
 

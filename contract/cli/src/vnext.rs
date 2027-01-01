@@ -458,6 +458,13 @@ pub(crate) fn providers(
         .chain(c.exposes.iter().map(|b| ("slot", b)))
 }
 
+pub(crate) fn authored_binding(name: &str) -> bool {
+    !dial_word(name)
+        && !name.starts_with("@operation:")
+        && !name.starts_with("@collect:")
+        && !name.starts_with("@report:")
+}
+
 fn collect_why_matches(
     file: &File,
     types: Option<&Types>,
@@ -682,7 +689,7 @@ fn collect_why_matches(
                 "props": file.prop_names(c).collect::<Vec<_>>(),
                 "injects": c.injects.iter().map(|p| &p.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
                 "provides": c.provides.iter().map(|b| &b.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
-                "states": c.states.iter().map(|b| &b.name).filter(|n| !dial_word(n) && !n.starts_with("@operation:")).collect::<Vec<_>>(),
+                "states": c.states.iter().map(|b| &b.name).filter(|n| authored_binding(n)).collect::<Vec<_>>(),
                 "derives": c.derives.iter().map(|b| &b.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
                 "resources": c.resources.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
                 "mutations": c.mutations.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
@@ -769,7 +776,7 @@ fn collect_why_matches(
             .states
             .iter()
             .enumerate()
-            .filter(|(_, b)| !b.name.starts_with("@operation:"))
+            .filter(|(_, b)| authored_binding(&b.name))
         {
             if st.name == query || format!("{}.{}", c.name, st.name) == query {
                 let writers: Vec<String> = c
@@ -1102,6 +1109,10 @@ fn collect_action_footprint(
             | Stmt::Retry { target, .. } => {
                 refreshes.insert(target.clone());
             }
+            Stmt::Let {
+                expr: Expr::Ident(slot, _),
+                ..
+            } if slot.starts_with("@collect:") => {}
             Stmt::Let { expr, .. } => {
                 reads.extend(collect_ident_refs(expr));
             }
@@ -1292,7 +1303,10 @@ fn component_readers(c: &contract_syntax::Component, target: &str) -> Vec<String
             let mut rf = BTreeSet::new();
             collect_action_footprint(c, &a.body, &mut w, &mut r, &mut rf, &mut BTreeSet::new());
             if r.contains(target) || rf.contains(target) {
-                readers.push(format!("action:{}", a.name));
+                readers.push(match a.name.strip_prefix("@read:") {
+                    Some(key) => format!("report:{key}"),
+                    None => format!("action:{}", a.name),
+                });
             }
         }
     }
