@@ -196,7 +196,7 @@ impl Shapes {
     }
 
     /// `t` with each type as the file at `at` calls it.
-    fn as_named_at(&self, t: &Ty, at: Span) -> Ty {
+    pub fn as_named_at(&self, t: &Ty, at: Span) -> Ty {
         let inner = |t: &Ty| Box::new(self.as_named_at(t, at));
         match t {
             Ty::Record(name) => Ty::Record(self.local_name(name, at).into()),

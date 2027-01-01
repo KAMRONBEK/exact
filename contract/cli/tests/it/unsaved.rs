@@ -234,3 +234,162 @@ fn unsaved_text_of_a_used_file_is_built_with_its_app() {
     ];
     assert_eq!(run(&dir, &both, Some(row)).status.code(), Some(2));
 }
+
+#[test]
+fn action_signatures_follow_partial_and_forwarded_callbacks() {
+    let dir = Folder::new();
+    let src = r#"component App:
+  state last = "π"
+  action pick(k: string, e: MouseEvent):
+    last = k
+  action direct(e: MouseEvent):
+    last = "direct"
+  action clear():
+    last = ""
+  view:
+    column:
+      text last
+      Wrap(go=pick("a"))
+      Wrap(go=direct)
+component Wrap(go: action):
+  view:
+    Leaf(go=go)
+component Leaf:
+  props:
+    go: action
+  view:
+    button press=go appearance="none":
+      text "Pick"
+"#;
+    let suggestions = |text: &str| {
+        let out = run(
+            &dir,
+            &["check", "--stdin", "--json", "--action-signatures"],
+            Some(text),
+        );
+        assert!(out.status.success(), "{out:?}");
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        json["suggestions"].as_array().unwrap().clone()
+    };
+    let apply = |file: &serde_json::Value, source: &str| {
+        assert_eq!(file["revision"], contract::edits::sha256_revision(source));
+        let mut edited = source.to_string();
+        for edit in file["replacements"].as_array().unwrap().iter().rev() {
+            let start = edit["start"].as_u64().unwrap() as usize;
+            let end = edit["end"].as_u64().unwrap() as usize;
+            edited.replace_range(start..end, edit["text"].as_str().unwrap());
+        }
+        assert_eq!(
+            edited,
+            source.replace("go: action", "go: action(MouseEvent)")
+        );
+        edited
+    };
+    let (entry, body) = src.split_once("component Leaf").unwrap();
+    let leaf = format!("component Leaf{body}");
+    let path = dir.join("leaf.contract");
+    std::fs::write(&path, &leaf).unwrap();
+    let entry = format!("use Leaf from \"./leaf.contract\"\n{entry}");
+    let imported = suggestions(&entry);
+    assert_eq!(imported.len(), 1);
+    let files = imported[0]["action"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["file"], "app.contract");
+    assert!(files[1]["file"]
+        .as_str()
+        .unwrap()
+        .ends_with("leaf.contract"));
+    let edited_entry = apply(&files[0], &entry);
+    std::fs::write(&path, apply(&files[1], &leaf)).unwrap();
+    assert!(suggestions(&edited_entry).is_empty());
+
+    let fixes = suggestions(src);
+    assert_eq!(fixes.len(), 1);
+    let edited = apply(&fixes[0]["action"]["files"][0], src);
+    assert!(suggestions(&edited).is_empty());
+    assert!(suggestions(&src.replace("go=direct", "go=clear")).is_empty());
+    assert!(suggestions(&src.replace("press=go ", "")).is_empty());
+}
+
+#[test]
+fn signature_suggestions_require_a_successful_json_check_without_fix() {
+    let dir = Folder::new();
+    for args in [
+        &["check", "app.contract", "--action-signatures"][..],
+        &[
+            "check",
+            "app.contract",
+            "--action-signatures",
+            "--json",
+            "--fix",
+        ],
+    ] {
+        let out = run(&dir, args, None);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--action-signatures"));
+    }
+    let out = run(
+        &dir,
+        &["check", "--stdin", "--json", "--action-signatures"],
+        Some("component App:\n  view:\n    text missing\n"),
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["suggestions"], serde_json::json!([]));
+}
+
+#[test]
+fn signature_edits_use_each_files_imports_and_keep_independent_edits() {
+    let dir = Folder::new();
+    let entry = r#"use Item from "./types.contract"
+use Row from "./row.contract"
+component App:
+  state last = ""
+  action choose(item: Item):
+    last = item.id
+  action pick(e: MouseEvent):
+    last = "yes"
+  view:
+    column:
+      text last
+      Row(select=choose)
+      Leaf(go=pick)
+component Leaf(go: action):
+  view:
+    button "Pick" press=go
+"#;
+    std::fs::write(dir.join("types.contract"), "type Item = { id: string }\n").unwrap();
+    let row = r#"use Item as LocalItem from "./types.contract"
+component Row(select: action):
+  view:
+    button "Select" press=select(LocalItem(id="a"))
+"#;
+    let check = |entry: &str, row: &str| {
+        std::fs::write(dir.join("row.contract"), row).unwrap();
+        let out = run(
+            &dir,
+            &["check", "--stdin", "--json", "--action-signatures"],
+            Some(entry),
+        );
+        assert!(out.status.success(), "{out:?}");
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let files = json["suggestions"][0]["action"]["files"]
+            .as_array()
+            .expect("independent edit");
+        assert_eq!(files[0]["replacements"][0]["text"], "action(MouseEvent)");
+        files.clone()
+    };
+    let files = check(entry, row);
+    assert_eq!(files[1]["replacements"][0]["text"], "action(LocalItem)");
+
+    std::fs::write(dir.join("child.contract"), row.replace("Row(", "Child(")).unwrap();
+    let wrapper = "use Child from \"./child.contract\"\ncomponent Row(select: action):\n  view:\n    Child(select=select)\n";
+    for file in check(entry, wrapper) {
+        assert!(!file["file"].as_str().unwrap().ends_with("row.contract"));
+    }
+
+    std::fs::write(dir.join("row.ios.contract"), row).unwrap();
+    let platform = entry.replace("row.contract\"", "row.contract\" by platform");
+    assert_eq!(check(&platform, row).len(), 1);
+}

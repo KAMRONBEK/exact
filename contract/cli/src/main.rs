@@ -55,7 +55,7 @@ fn usage() -> String {
     format!("usage:
   {build}
   {preflight}
-  contract check <file.contract> [--json] [--fix] [--progress] [--stdin] [--stdin-as <path>]
+  contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--stdin] [--stdin-as <path>]
   contract migrate <file.contract>
   contract symbols <file.contract> [--stdin] [--editor] [--name <exact-name>]
   contract sources <file.contract>
@@ -857,13 +857,14 @@ fn lean(args: &[String]) -> ExitCode {
     }
 }
 
-/// `contract check <file.contract> [--json] [--fix] [--progress] [--stdin] [--stdin-as <path>]` (`LLP 1223.003` D2).
+/// `contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--stdin] [--stdin-as <path>]` (`LLP 1223.003` D2).
 fn check_cmd(args: &[String]) -> ExitCode {
     const USAGE: &str =
-        "usage: contract check <file.contract> [--json] [--fix] [--progress] [--stdin] [--stdin-as <path>]";
+        "usage: contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--stdin] [--stdin-as <path>]";
     let mut input: Option<String> = None;
     let mut json_mode = false;
     let mut fix_mode = false;
+    let mut signatures = false;
     let mut stdin_mode = false;
     let mut stdin_as: Option<String> = None;
     let mut it = args.iter();
@@ -875,6 +876,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
             }
             "--json" => json_mode = true,
             "--fix" => fix_mode = true,
+            "--action-signatures" => signatures = true,
             "--progress" => contract_syntax::progress::ask(),
             "--stdin" => stdin_mode = true,
             "--stdin-as" => match it.next() {
@@ -893,6 +895,23 @@ fn check_cmd(args: &[String]) -> ExitCode {
     }
 
     let mut session = contract::CompileSession::new();
+    if signatures && (!json_mode || fix_mode) {
+        eprintln!("contract check: use `--action-signatures` with `--json` and without `--fix`");
+        return ExitCode::from(2);
+    }
+    let mut suggestion = None;
+    let mut check = |path: &std::path::Path, source: Option<&str>| {
+        if signatures {
+            let (report, fix) = contract::edits::check_action_signatures(path, source);
+            suggestion = fix;
+            report
+        } else if let Some(buf) = source {
+            session.set_contract_overlay(path, buf);
+            session.check_path_source(path, buf)
+        } else {
+            contract::check_path(path)
+        }
+    };
     let report = if stdin_mode {
         if fix_mode {
             eprintln!("contract check: `--fix` cannot be combined with `--stdin`");
@@ -907,8 +926,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
         let target = stdin_as
             .or(input)
             .unwrap_or_else(|| "app.contract".to_string());
-        session.set_contract_overlay(&target, buf.as_str());
-        session.check_path_source(std::path::Path::new(&target), &buf)
+        check(std::path::Path::new(&target), Some(&buf))
     } else {
         let Some(target) = input else {
             eprintln!("{USAGE}");
@@ -924,12 +942,18 @@ fn check_cmd(args: &[String]) -> ExitCode {
                 }
             }
         } else {
-            contract::check_path(path)
+            check(path, None)
         }
     };
 
     if json_mode {
-        println!("{}", report.to_json_value());
+        let mut json = report.to_json_value();
+        if signatures {
+            json["suggestions"] = serde_json::Value::Array(
+                suggestion.iter().map(|fix| fix.to_json_value()).collect(),
+            );
+        }
+        println!("{json}");
     } else if report.ok && report.diagnostics.is_empty() {
         println!("{}: ok", report.file);
     } else {

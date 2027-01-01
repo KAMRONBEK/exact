@@ -56,6 +56,7 @@ pub(crate) struct CompileCx<'a> {
     pub(crate) target_warnings: Vec<CompileError>,
     pub(crate) verification_entry: Option<PathBuf>,
     pub(crate) observed_paths: Option<&'a mut Vec<PathBuf>>,
+    pub(crate) signatures: Option<Box<crate::edits::SignatureEdits>>,
     pub(crate) diagnostic_sources: Option<BTreeMap<PathBuf, Arc<str>>>,
 }
 

@@ -85,24 +85,35 @@ fn slot_arguments(file: &contract_syntax::File) -> BTreeSet<(&str, &str)> {
     open
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Purpose {
+    Share,
+    Annotate,
+}
+
 /// A handler can supply an optional event record. Only its callers can tell
 /// whether a bare action takes that record. Keep conflicting or incomplete
 /// bindings bare so lowering can decide which uses to share (LLP 1243.002).
-fn infer_untyped_action_props<'a>(
-    file: &'a contract_syntax::File,
+fn caller_signatures(
+    file: &contract_syntax::File,
     types: &Types,
     expanded: &Expanded,
     tied: &BTreeSet<&str>,
-    all: &mut AllSignatures<'a>,
-) {
+    all: &AllSignatures<'_>,
+    purpose: Purpose,
+) -> BTreeMap<(usize, usize), Vec<Ty>> {
     let open = slot_arguments(file);
     let mut targets = BTreeMap::new();
     for (ci, c) in file.components.iter().enumerate() {
-        if tied.contains(c.name.as_str()) || !matches!(all.get(c.name.as_str()), Some(Some(_))) {
+        let Some(Some(uses)) = all.get(c.name.as_str()) else {
+            continue;
+        };
+        if tied.contains(c.name.as_str()) {
             continue;
         }
         for (pi, prop) in c.props.iter().enumerate() {
             if matches!(types.components[ci].props[pi], Ty::Action(None))
+                && uses.contains_key(prop.name.as_str())
                 && !open.contains(&(c.name.as_str(), prop.name.as_str()))
             {
                 targets
@@ -113,7 +124,7 @@ fn infer_untyped_action_props<'a>(
         }
     }
     if targets.is_empty() {
-        return;
+        return BTreeMap::new();
     }
 
     // Resolve names once, while the caller's lexical bindings are in scope.
@@ -132,15 +143,19 @@ fn infer_untyped_action_props<'a>(
             for &(target, pi, prop) in props {
                 let arg = args.iter().find(|a| a.name == prop);
                 let binding = arg.and_then(|a| {
-                    let Expr::Ident(id, _) = &a.value else {
-                        return None;
+                    let (id, bound) = match &a.value {
+                        Expr::Ident(id, _) => (id.as_str(), 0),
+                        Expr::Call(id, args, _) if purpose == Purpose::Annotate => {
+                            (id.as_str(), args.len())
+                        }
+                        _ => return None,
                     };
                     let (reference, ty) = scope.lookup(id)?;
                     if let (Ref::Prop(i), Ty::Action(None)) = (reference, ty) {
                         forwarded.insert((ci, i as usize));
                         forwarded.insert((target, pi));
                     }
-                    Some((ci, reference))
+                    Some((ci, reference, bound))
                 });
                 bindings
                     .entry((target, pi))
@@ -151,7 +166,9 @@ fn infer_untyped_action_props<'a>(
     }
 
     // Standalone handlers keep the callee-side checks in bare_signature.
-    bindings.retain(|key, _| forwarded.contains(key));
+    if purpose == Purpose::Share {
+        bindings.retain(|key, _| forwarded.contains(key));
+    }
 
     // Each successful round resolves at least one prop. Cycles without a
     // complete signature stop when no remaining binding can be resolved.
@@ -159,10 +176,10 @@ fn infer_untyped_action_props<'a>(
     loop {
         let before = bindings.len();
         bindings.retain(|&(target, pi), sources| {
-            let params = |source: &Option<(usize, Ref)>| {
-                let (ci, reference) = (*source)?;
+            let params = |source: &Option<(usize, Ref, usize)>| {
+                let (ci, reference, bound) = (*source)?;
                 let caller = &types.components[ci];
-                match reference {
+                let full = match reference {
                     Ref::Action(i) => Some(&caller.actions[i as usize]),
                     Ref::Prop(i) => match &caller.props[i as usize] {
                         Ty::Action(Some(params)) => Some(params),
@@ -170,7 +187,8 @@ fn infer_untyped_action_props<'a>(
                         _ => None,
                     },
                     _ => None,
-                }
+                }?;
+                full.get(bound..)
             };
             let Some(first) = params(&sources[0]) else {
                 return true;
@@ -180,19 +198,35 @@ fn infer_untyped_action_props<'a>(
             {
                 return true;
             }
-            resolved.insert((target, pi), first.clone());
+            resolved.insert((target, pi), first.to_vec());
             false
         });
         if bindings.len() == before {
             break;
         }
     }
+    resolved
+}
+
+/// Bare props with a known use and one complete remaining signature across callers.
+/// The editor checks the resulting declarations together before offering the edit.
+pub fn action_annotations(
+    file: &contract_syntax::File,
+    types: &Types,
+    expanded: &Expanded,
+) -> Vec<(contract_syntax::Span, String)> {
+    let tied = BTreeSet::new();
+    let all = body_signatures(file, types, &tied, Purpose::Annotate);
+    let resolved = caller_signatures(file, types, expanded, &tied, &all, Purpose::Annotate);
+    let mut edits = Vec::new();
     for ((ci, pi), params) in resolved {
-        let c = &file.components[ci];
-        if let Some(Some(props)) = all.get_mut(c.name.as_str()) {
-            props.insert(&c.props[pi].name, params);
+        let prop = &file.components[ci].props[pi];
+        if let Some(contract_syntax::TypeExpr::Action(None, span)) = prop.ty.as_ref() {
+            let ty = types.shapes.as_named_at(&Ty::Action(Some(params)), *span);
+            edits.push((*span, ty.to_string()));
         }
     }
+    edits
 }
 
 pub(crate) fn bare_signatures<'a>(
@@ -201,6 +235,25 @@ pub(crate) fn bare_signatures<'a>(
     expanded: &Expanded,
     tied: &BTreeSet<&str>,
 ) -> AllSignatures<'a> {
+    let mut all = body_signatures(file, types, tied, Purpose::Share);
+    if !all.is_empty() {
+        let resolved = caller_signatures(file, types, expanded, tied, &all, Purpose::Share);
+        for ((ci, pi), params) in resolved {
+            let c = &file.components[ci];
+            if let Some(Some(props)) = all.get_mut(c.name.as_str()) {
+                props.insert(&c.props[pi].name, params);
+            }
+        }
+    }
+    all
+}
+
+fn body_signatures<'a>(
+    file: &'a contract_syntax::File,
+    types: &Types,
+    tied: &BTreeSet<&str>,
+    purpose: Purpose,
+) -> AllSignatures<'a> {
     let mut all = AllSignatures::new();
     let bare = |ct: &ComponentTypes| ct.props.iter().any(|ty| matches!(ty, Ty::Action(None)));
     if types.components.iter().any(bare) {
@@ -208,9 +261,8 @@ pub(crate) fn bare_signatures<'a>(
         let by_name = components.map(|(c, ct)| (c.name.as_str(), (c, ct)));
         let by_name = by_name.collect();
         for c in &file.components {
-            bare_signature(&c.name, &by_name, types, tied, &mut all);
+            bare_signature(&c.name, &by_name, types, tied, &mut all, purpose);
         }
-        infer_untyped_action_props(file, types, expanded, tied, &mut all);
     }
     all
 }
@@ -225,6 +277,7 @@ fn bare_signature<'a>(
     types: &Types,
     tied: &BTreeSet<&str>,
     all: &mut AllSignatures<'a>,
+    purpose: Purpose,
 ) {
     let Some((&name, &(c, ct))) = by_name.get_key_value(name) else {
         return;
@@ -240,7 +293,7 @@ fn bare_signature<'a>(
     }
     all.insert(name, None);
     for child in direct_use_targets(c) {
-        bare_signature(child, by_name, types, tied, all);
+        bare_signature(child, by_name, types, tied, all, purpose);
     }
     let tied = tied.contains(name);
     let mut found = Signatures::new();
@@ -333,8 +386,11 @@ fn bare_signature<'a>(
             supply(name, supplied(&a.name, control, args, scope, types));
         }
     });
-    for name in &bare {
-        found.entry(name).or_default();
+
+    if purpose == Purpose::Share {
+        for name in &bare {
+            found.entry(name).or_default();
+        }
     }
     if agree && reads.is_disjoint(&bare) {
         all.insert(name, Some(found));

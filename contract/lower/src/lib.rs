@@ -54,6 +54,7 @@ mod components_frames;
 mod components_frames_exprs;
 mod components_inputs;
 mod components_signatures;
+pub use components_signatures::action_annotations;
 mod components_slots;
 mod components_styles;
 mod components_svg_tint;

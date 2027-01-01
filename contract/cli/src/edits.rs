@@ -695,6 +695,10 @@ fn minimal_diff_range(old: &str, new: &str) -> (usize, usize, String) {
 
 /// Multi-file check entrypoint reading `path` from disk (and all `use` targets).
 pub fn check_path(path: &Path) -> CheckReport {
+    check_disk(&mut crate::cx::CompileCx::empty(), path)
+}
+
+fn check_disk(cx: &mut crate::cx::CompileCx<'_>, path: &Path) -> CheckReport {
     let display = path.to_string_lossy().to_string();
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
@@ -718,7 +722,7 @@ pub fn check_path(path: &Path) -> CheckReport {
             };
         }
     };
-    check_path_source(path, &src)
+    check_path_source_in(cx, path, &src)
 }
 
 /// Multi-file check entrypoint over an in-memory root snapshot `src` at `path` scoped by a
@@ -1008,5 +1012,132 @@ pub(crate) fn display_for_target(
         entry_display.to_string()
     } else {
         candidate.to_string_lossy().to_string()
+    }
+}
+
+/// Check the same source snapshot used to infer an optional action prop migration.
+pub fn check_action_signatures(
+    path: &Path,
+    src: Option<&str>,
+) -> (CheckReport, Option<DiagnosticFix>) {
+    let mut cx = crate::cx::CompileCx::empty();
+    cx.signatures = Some(Box::default());
+    let report = match src {
+        Some(src) => check_path_source_in(&mut cx, path, src),
+        None => check_disk(&mut cx, path),
+    };
+    let fix = cx
+        .signatures
+        .filter(|_| report.ok)
+        .and_then(|edits| edits.suggestion(&report));
+    (report, fix)
+}
+
+#[derive(Default)]
+pub(crate) struct SignatureEdits {
+    pub(crate) interfaces: std::collections::BTreeSet<usize>,
+    pub(crate) annotations: Vec<(Span, String)>,
+    sources: BTreeMap<usize, (std::path::PathBuf, std::sync::Arc<str>)>,
+}
+
+impl SignatureEdits {
+    pub(crate) fn capture(&mut self, sources: &crate::sources::Sources) {
+        for (id, origin) in sources.origins.iter().enumerate() {
+            // A platform sibling outside this check must match its interface.
+            if matches!(origin, crate::resolve::Origin::App) && !self.interfaces.contains(&id) {
+                self.sources
+                    .insert(id, (sources.paths()[id].clone(), sources.texts[id].clone()));
+            }
+        }
+    }
+
+    fn suggestion(&self, report: &CheckReport) -> Option<DiagnosticFix> {
+        let mut candidates = Vec::new();
+        for (span, text) in &self.annotations {
+            let id = span.source_id as usize;
+            let Some((_, source)) = self.sources.get(&id) else {
+                continue;
+            };
+            let Some((start, end)) = span_byte_range(source, *span) else {
+                continue;
+            };
+            if source.get(start..end) == Some("action") {
+                candidates.push((
+                    id,
+                    TextReplacement {
+                        start,
+                        end,
+                        text: text.clone(),
+                    },
+                ));
+            }
+        }
+
+        // Try forwarded declarations together. If one cannot be written in its
+        // file, split only the failed batch and recheck each addition with all
+        // edits already accepted.
+        let mut accepted = Vec::new();
+        let mut fix = None;
+        let mut pending = vec![candidates.as_slice()];
+        while let Some(batch) = pending.pop() {
+            if batch.is_empty() {
+                continue;
+            }
+            let before = accepted.len();
+            accepted.extend_from_slice(batch);
+            if let Some(valid) = self.validate(report, &accepted) {
+                fix = Some(valid);
+            } else {
+                accepted.truncate(before);
+                if batch.len() > 1 {
+                    let (left, right) = batch.split_at(batch.len() / 2);
+                    pending.extend([right, left]);
+                }
+            }
+        }
+        fix
+    }
+
+    fn validate(
+        &self,
+        report: &CheckReport,
+        edits: &[(usize, TextReplacement)],
+    ) -> Option<DiagnosticFix> {
+        let mut grouped = BTreeMap::<usize, Vec<TextReplacement>>::new();
+        for (id, edit) in edits {
+            grouped.entry(*id).or_default().push(edit.clone());
+        }
+        let mut files = Vec::new();
+        let mut cx = crate::cx::CompileCx::empty();
+        let mut entry = report.files.get(&report.file)?.clone();
+        for (id, mut replacements) in grouped {
+            let (target, source) = self.sources.get(&id)?;
+            replacements.sort_by_key(|r| r.start);
+            let mut edited = source.to_string();
+            if apply_replacements(&mut edited, replacements.clone()) != replacements.len() {
+                return None;
+            }
+            if id == 0 {
+                entry = edited;
+            } else {
+                cx.contract_overlays.insert(target.clone(), edited.into());
+            }
+            files.push(FileReplacement {
+                file: if id == 0 {
+                    report.file.clone()
+                } else {
+                    target.to_str()?.to_owned()
+                },
+                revision: sha256_revision(source),
+                replacements,
+            });
+        }
+        check_path_source_in(&mut cx, Path::new(&report.file), &entry)
+            .ok
+            .then_some(DiagnosticFix {
+                title: "Declare the action signatures shared by all callers".into(),
+                applicability: FixApplicability::MachineApplicable,
+                files,
+            })
     }
 }

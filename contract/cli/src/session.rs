@@ -231,6 +231,7 @@ impl CompileSession {
             refuse_whole: self.refuse_whole,
             took_whole: false,
             target_warnings: Vec::new(),
+            signatures: None,
             diagnostic_sources: None,
             observed_paths: self.observed_paths.as_mut(),
         };
