@@ -125,6 +125,8 @@ fn file_roots(app: &App) -> Result<[PathBuf; 3], String> {
 pub struct Standard {
     #[cfg(feature = "video")]
     video: Option<exact_windows::MediaFiles>,
+    #[cfg(feature = "sounds")]
+    sounds: exact_windows::SoundFiles,
     #[cfg(feature = "surfaces")]
     surface: Option<exact_windows::SurfaceLibrary>,
     #[cfg(feature = "standard")]
@@ -384,6 +386,11 @@ impl Sources for Standard {
 
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
+
+    #[cfg(feature = "sounds")]
+    fn sounds(&self) -> Option<&exact_windows::SoundFiles> {
+        Some(&self.sounds)
+    }
 
     #[cfg(feature = "video")]
     const VIDEO: bool = true;
@@ -777,6 +784,8 @@ fn check_linked_for(
                     )
                 }),
         },
+        #[cfg(feature = "sounds")]
+        sounds: _art.sounds.into(),
         #[cfg(feature = "surfaces")]
         surface: None,
         #[cfg(feature = "standard")]

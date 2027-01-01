@@ -2,21 +2,12 @@
 //! 10 ms and GStreamer gives each period to the loudspeaker at its time. The session, the pipeline
 //! and GTK's frames read the system's monotonic clock.
 use super::motion;
-use crate::sounds::Turn;
-use exact_plan::Plan;
-use exact_sounds::{
-    mixer::{mixer, starts, Dropped, Mixer, Remote},
-    wav::{self, Clip},
-};
+use exact_sounds::{Feed, Player};
 use gstreamer::{self as gst, glib, prelude::*, ClockTime};
 use gstreamer_app::{AppSrc, AppStreamType};
 use std::{
     path::PathBuf,
-    sync::{
-        atomic::{AtomicU32, Ordering},
-        mpsc::{channel, Receiver, RecvTimeoutError, Sender},
-        Arc,
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -51,87 +42,11 @@ impl Default for Speaker {
     }
 }
 
-/// The records of a turn, and how many outputs were lost before it.
-type Asked = (u32, Vec<u8>);
-
-/// The player of one session, whose thread starts with the first sound.
-pub(super) struct Player {
-    speaker: Speaker,
-    origin: Instant,
-    records: Option<Sender<Asked>>,
-}
-
-impl Player {
-    /// `origin` is when the session's clock read zero.
-    pub fn new(speaker: Speaker, origin: Instant) -> Self {
-        Self {
-            speaker,
-            origin,
-            records: None,
-        }
-    }
-
-    /// Does what a turn asked for that knew of `known` lost outputs. The thread counts them in
-    /// `lost`.
-    pub fn play(&mut self, turn: Turn, known: u32, plan: &Plan, lost: &Arc<AtomicU32>) {
-        for why in turn.dropped {
-            eprintln!("exact: a sound was dropped: {why}");
-        }
-        if turn.records.is_empty() {
-            return;
-        }
-        let records = self.records.get_or_insert_with(|| {
-            let (send, records) = channel();
-            let (speaker, origin, lost) = (self.speaker.clone(), self.origin, lost.clone());
-            let files = exact_sounds::files(plan);
-            let run = move || run(&speaker, &files, origin, &records, &lost);
-            let thread = std::thread::Builder::new().name("exact-sound".into());
-            thread.spawn(run).expect("a thread for sounds");
-            send
-        });
-        let _ = records.send((known, turn.records));
-    }
-}
-
-/// Plays until the session drops its end of `records`.
-fn run(
-    speaker: &Speaker,
-    files: &[String],
-    origin: Instant,
-    records: &Receiver<Asked>,
-    lost: &AtomicU32,
-) {
-    let clips = files.iter().map(|name| {
-        let bytes = std::fs::read(speaker.folder.join(name)).ok();
-        bytes
-            .and_then(|bytes| wav::read(&bytes))
-            .unwrap_or_else(|| {
-                eprintln!("exact: cannot read the sound {name}");
-                Clip::default()
-            })
-    });
-    let (mut remote, mut mixer) = mixer(clips.collect());
-    while let Ok((known, first)) = records.recv() {
-        // Without an output no voice is left to change or to end. The session has ended the voices
-        // of a turn that came before it knew of a lost output, so nothing could stop them.
-        if known != lost.load(Ordering::Relaxed) || !starts(&first) {
-            continue;
-        }
-        send(&mut remote, &first);
-        let played = Output::open(speaker)
-            .and_then(|mut output| output.play(&mut remote, &mut mixer, origin, records));
-        if let Err(why) = played {
-            eprintln!("exact: no sound: {why}");
-            lost.fetch_add(1, Ordering::Release);
-            mixer.clear();
-        }
-    }
-}
-
-fn send(remote: &mut Remote, records: &[u8]) {
-    if !remote.send(records) {
-        eprintln!("exact: a sound was dropped: too many at once");
-    }
+/// Plays the sounds of a session whose clock read zero at `origin`.
+pub(super) fn player(speaker: Speaker, origin: Instant) -> Player {
+    let folder = speaker.folder.clone();
+    let read = move |name: &str| std::fs::read(folder.join(name)).ok();
+    Player::new(read, move |feed| Output::open(&speaker)?.play(feed, origin))
 }
 
 struct Output {
@@ -245,24 +160,14 @@ impl Output {
     }
 
     /// Plays until the last voice is over for a while.
-    fn play(
-        &mut self,
-        remote: &mut Remote,
-        mixer: &mut Mixer,
-        origin: Instant,
-        records: &Receiver<Asked>,
-    ) -> Result<(), String> {
+    fn play(&mut self, feed: &mut Feed, origin: Instant) -> Result<(), String> {
         let zero = motion::zero(origin) as f64 / 1e3;
         let (opened, mut used) = (Instant::now(), Instant::now());
         let mut at = self.time();
         loop {
-            loop {
-                // A period that is due still takes what waits.
-                match records.recv_timeout(at.saturating_sub(self.time()).into()) {
-                    Ok((_, more)) => send(remote, &more),
-                    Err(RecvTimeoutError::Timeout) => break,
-                    Err(RecvTimeoutError::Disconnected) => return Ok(()),
-                }
+            // A period that is due still takes what waits.
+            if !feed.hear(at.saturating_sub(self.time()).into()) {
+                return Ok(());
             }
             self.follow()?;
             let now = self.time();
@@ -273,17 +178,7 @@ impl Output {
             // The hits wait for the loudspeaker, so that none is spent on silence.
             if let Some(latency) = self.latency {
                 let session = |time: ClockTime| (self.base + time).nseconds() as f64 / 1e6 - zero;
-                mixer.render(&mut out, RATE, session(at + latency), session(now));
-                let Dropped { late, empty, full } = remote.take_dropped();
-                for (count, why) in [
-                    (late, "it was too late"),
-                    (empty, "its file has no sound that can be read"),
-                    (full, "too many at once"),
-                ] {
-                    for _ in 0..count {
-                        eprintln!("exact: a sound was dropped: {why}");
-                    }
-                }
+                feed.render(&mut out, RATE, session(at + latency), session(now));
             } else if opened.elapsed() > START {
                 return Err("the output did not start".into());
             }
@@ -294,7 +189,7 @@ impl Output {
             let pushed = self.source.push_buffer(buffer);
             pushed.map_err(|e| self.error().unwrap_or_else(|| e.to_string()))?;
             at += PERIOD_TIME;
-            if remote.busy() {
+            if feed.busy() {
                 used = Instant::now();
             } else if used.elapsed() > IDLE {
                 return Ok(());

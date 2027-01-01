@@ -1,5 +1,5 @@
-check = "cargo test -p exact-windows-api --features video,share"
+check = "cargo test -p exact-windows-api --features video,share,sounds"
 gate = false
 package = "exact-windows-api"
 paths = ["host/windows/api", "host/linux/tests/split-live.contract", "host/windows/tests/player/lines.mp4"]
-reason = "Check video and share admission and MP4 packaging independently. The packaged Windows runner unit covers the API without them."
+reason = "Check video, share and sound admission and the packaging of MP4 and WAV files independently. The packaged Windows runner unit covers the API without them."

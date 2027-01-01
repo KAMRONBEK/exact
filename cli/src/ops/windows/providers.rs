@@ -102,12 +102,15 @@ pub(super) fn stage(
             || !app.streams.is_empty()
             || !code.services.is_empty()
     });
-    // The ready-made program with the store runs no code of the app and no player.
-    let keeps_pictures = app.picture_cache.is_some()
-        && (app.app_code.is_some()
-            || api::admit(plan, app).is_ok_and(|runner| runner != api::Runner::PictureCache));
+    // The ready-made programs with the store and with the player of sounds run no code of the app.
+    let beside =
+        |own| app.app_code.is_some() || api::admit(plan, app).is_ok_and(|runner| runner != own);
+    let keeps_pictures = app.picture_cache.is_some() && beside(api::Runner::PictureCache);
+    let sounds = exact_core_plan::sounds_required(plan);
+    let sounds_beside = sounds && (portable || beside(api::Runner::Sounds));
     let more = uniform
         || keeps_pictures
+        || sounds_beside
         || custom_sidebar
         || testing
         || modules
@@ -121,6 +124,7 @@ pub(super) fn stage(
     stage.custom_sidebar = custom_sidebar;
     stage.share = share;
     stage.keeps_pictures = keeps_pictures;
+    stage.sounds = sounds;
     if modules {
         for id in local::provider_ids(plan) {
             if local::provider_interface(id) == local::app_icon::PACKAGE_ID {
@@ -269,6 +273,9 @@ pub(super) fn stage(
     }
     if app.picture_cache.is_some() {
         identity.push_str(" pictures");
+    }
+    if sounds {
+        identity.push_str(" sounds");
     }
     stage.provider_images = !stage.libraries.is_empty()
         && plan
@@ -474,7 +481,7 @@ fn needs_clang(runner: api::Runner, script: bool) -> bool {
 
 fn missing_tools(missing: &[&str]) -> String {
     format!(
-            "Windows tests and apps with native modules, Rust queries, surfaces, `share`, the uniform renderer or a `pictureCache` beside app code, a stream, a web page or a video compile on this computer. Install {}, then open a new terminal.",
+            "Windows tests and apps with native modules, Rust queries, surfaces, `share`, the uniform renderer, or a `pictureCache` or declared sounds beside app code, a stream, a web page or a video compile on this computer. Install {}, then open a new terminal.",
             missing.join(" and ")
         )
 }
@@ -516,7 +523,7 @@ fn source() -> Result<PathBuf, String> {
 
 fn missing_source(installed: &Path) -> String {
     format!(
-        "Windows tests and apps with native modules, Rust queries, surfaces, `share`, the uniform renderer or a `pictureCache` beside app code, a stream, a web page or a video need the Windows host source. Put the Exact source of this version in {}.",
+        "Windows tests and apps with native modules, Rust queries, surfaces, `share`, the uniform renderer, or a `pictureCache` or declared sounds beside app code, a stream, a web page or a video need the Windows host source. Put the Exact source of this version in {}.",
         installed.display()
     )
 }
@@ -777,6 +784,7 @@ fn program_for(
         api::Runner::Video => ("video", "Video"),
         api::Runner::Standard => ("standard", "Standard"),
         api::Runner::PictureCache => ("picture-cache", "PictureCache"),
+        api::Runner::Sounds => ("sounds", "Sounds"),
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
@@ -788,6 +796,9 @@ fn program_for(
     }
     if stage.keeps_pictures && runner != api::Runner::PictureCache {
         feature.push_str(r#", "picture-cache""#);
+    }
+    if stage.sounds && runner != api::Runner::Sounds {
+        feature.push_str(r#", "sounds""#);
     }
     if let Some((http, services)) = app_code {
         if !matches!(

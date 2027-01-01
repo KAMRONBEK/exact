@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Decided
-**Governs:** `contract/lower/src/sounds.rs`, `engine/core-engine/src/sounds.rs`, `engine/sounds/`, `web/src/sounds.js`, `apple/sound/`, `apple/src/sounds.rs`, `apple/tool/src/build/sounds.rs`, `android/sound/`, `android/hybrid/src/sounds.rs`, `android/hybrid/sounds.sh`, `android/hybrid/app/src/main/java/exact/android/sounds/`, `host/linux/api/src/sounds.rs`, `host/linux/src/sounds.rs`, `host/linux/src/desktop/sound.rs`
+**Governs:** `contract/lower/src/sounds.rs`, `engine/core-engine/src/sounds.rs`, `engine/sounds/`, `web/src/sounds.js`, `apple/sound/`, `apple/src/sounds.rs`, `apple/tool/src/build/sounds.rs`, `android/sound/`, `android/hybrid/src/sounds.rs`, `android/hybrid/sounds.sh`, `android/hybrid/app/src/main/java/exact/android/sounds/`, `host/linux/api/src/sounds.rs`, `host/linux/src/sounds.rs`, `host/linux/src/desktop/sound.rs`, `host/windows/src/sound.rs`, `host/windows/src/win32/speaker.rs`, `host/windows/app/src/sounds.rs`
 
 ## D1. Short clips
 
@@ -274,6 +274,38 @@ asked for before the session knew of it, and only a new hit opens it again.
 When an account window signs in, signs out or locks, the player ends with
 the screen, because the next screen counts its voices anew.
 
+## D13. Windows output
+
+An app that declares a sound or runs a sound command gets a program with
+the `sounds` feature. No other program links the player (LLP 1271.000).
+The package holds the WAV files, at most 64 MiB together.
+
+The window's engine thread hands each turn's operations to a thread of the
+window as soon as the turn ends. `engine/sounds` has the part of that thread
+which Linux shares: it reads the files with the first hit, keeps the mixer
+between outputs and tells the session of a lost one. The output is a
+[shared-mode stream](https://learn.microsoft.com/windows/win32/coreaudio/exclusive-mode-streams)
+on the default device with a buffer of 40 ms, and its event asks for more.
+Windows converts the 48 kHz stereo to the format of the device.
+
+[`IAudioClock::GetPosition`](https://learn.microsoft.com/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getposition)
+gives the frame that is heard and the performance counter at that moment,
+which the session's clock reads too. The mixer places `at` on the frame that
+is heard then. One report can be wrong by more than a sample, so the
+placement counts its own frames and takes over a hundredth of each
+difference. Two hits thus keep their distance to the sample. A difference of
+20 ms or more means that the stream skipped, and the placement follows at
+once.
+
+The output opens with the first hit and closes 5 s after the last voice.
+Hits wait until it runs. The rule for a late one is that of Android. When the
+device goes or [the default changes](https://learn.microsoft.com/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-immnotificationclient-ondefaultdevicechanged),
+the thread opens the new default and the voices go on there. It looks for
+one second, because Windows names the next default shortly after a device is
+unplugged. If it finds none, or an output does not start within 5 s, every
+voice ends and only a new hit opens an output again. Closing the window ends
+the thread.
+
 ## D14. Continuous control
 
 `setSounds(group=, gain=, playbackRate=, pan=, ramp=)` changes one or
@@ -315,6 +347,16 @@ first plays within one period of its time. A press after an output that did
 not open is heard in full. Later presses change, replace and stop a loop while
 the output is open. With `account` and `signed-updates`, it also checks that a
 loop ends with its account and that an update with a sound is refused.
+
+`cargo test -p exact-windows --features sounds --lib sound::` presses
+buttons in a page on a clock that the test moves, and reads the samples that
+a stand-in for the output gets. It checks the starts, the overlap, a wavering
+clock, a loop that is changed and stopped, a lost output with and without
+another one, no output, the idle close and a closed window. No test opens a
+device, so the stream itself is checked by ear on a Windows machine.
+`seeded_an_app_links_the_player_only_when_it_declares_a_sound` in
+`cli/src/ops/windows/providers/tests/sounds.rs` compiles each kind of app with
+and without a sound and compares the programs.
 
 `cargo test -p exact-android-sound` runs the same three starts, rate
 change and stop from the app's actions to the samples of the Android

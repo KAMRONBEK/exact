@@ -17,7 +17,10 @@ pub(crate) struct Sounds {
     pub lost: Arc<AtomicU32>,
     /// The lost outputs that `voices` knows of.
     pub known: u32,
+    play: Option<Box<Play>>,
 }
+
+type Play = dyn FnMut(Turn, u32, &Plan, &Arc<AtomicU32>);
 
 impl Sounds {
     /// The voices at `now`, for the engine to change.
@@ -34,6 +37,22 @@ impl Sounds {
     /// Keeps what the engine asked for at `now`. The player reads the session's clock.
     pub fn add(&mut self, plan: &Plan, now: f64, ops: Vec<Op>) {
         self.turn.add(plan, now, 0., ops);
+        self.give(plan);
+    }
+
+    /// Hands every turn to `play` from now on, and what earlier turns left.
+    pub fn play(&mut self, plan: &Plan, play: Box<Play>) {
+        self.play = Some(play);
+        self.give(plan);
+    }
+
+    fn give(&mut self, plan: &Plan) {
+        if let Some(mut play) = self.play.take() {
+            if let Some(turn) = self.take() {
+                play(turn, self.known, plan, &self.lost);
+            }
+            self.play = Some(play);
+        }
     }
 
     /// What the turns since the last call asked for.

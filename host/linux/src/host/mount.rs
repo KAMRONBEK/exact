@@ -225,7 +225,7 @@ impl<
             asks: Vec::new(),
             #[cfg(feature = "videos")]
             seeks: Vec::new(),
-            #[cfg(feature = "sounds")]
+            #[cfg(feature = "sound-turns")]
             sounds: Default::default(),
             #[cfg(all(feature = "desktop", feature = "web-links"))]
             links: Vec::new(),

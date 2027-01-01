@@ -30,6 +30,9 @@ pub enum Runner {
     Standard,
     #[cfg(feature = "picture-cache")]
     PictureCache,
+    /// Everything in `Standard`, and the player of declared sounds (LLP 1096 D13).
+    #[cfg(feature = "sounds")]
+    Sounds,
     #[cfg(feature = "app-code")]
     AppCode,
     #[cfg(feature = "app-code")]
@@ -51,7 +54,8 @@ pub enum Runner {
 }
 
 impl Runner {
-    /// What `exact setup` asks for. `PictureCache` is installed only for the apps that name it.
+    /// What `exact setup` asks for. `PictureCache` and `Sounds` are installed only for the apps
+    /// that need them.
     pub const GENERAL: [Self; 6 + cfg!(feature = "video") as usize] = [
         Self::Plain,
         Self::Standard,
@@ -69,6 +73,8 @@ impl Runner {
             Self::Standard => "standard",
             #[cfg(feature = "picture-cache")]
             Self::PictureCache => "picture-cache",
+            #[cfg(feature = "sounds")]
+            Self::Sounds => "sounds",
             #[cfg(feature = "app-code")]
             Self::AppCode => "app-code",
             #[cfg(feature = "app-code")]
@@ -913,6 +919,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         } else if !COMMANDS.contains(&(name, arity))
+            && !(cfg!(feature = "sounds") && exact_plan::SOUND_COMMANDS.contains(&name))
             && !(surfaces && matches!((name, arity), ("postMessage", 2) | ("captureScreenshot", 3)))
         {
             #[cfg(feature = "video")]
@@ -1165,6 +1172,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let tables = DESKTOP.native.unwrap().with_windows_display(true);
         #[cfg(feature = "share")]
         let tables = tables.with_share_panel();
+        #[cfg(feature = "sounds")]
+        let tables = tables.with_sounds();
         tables
     };
     let native = match app.uniform {
@@ -1226,6 +1235,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         Ok(()) if calls && app.script => Ok(Runner::Script),
         #[cfg(feature = "picture-cache")]
         Ok(()) if app.picture_cache.is_some() => Ok(Runner::PictureCache),
+        #[cfg(feature = "sounds")]
+        Ok(()) if exact_core_plan::sounds_required(plan) => Ok(Runner::Sounds),
         Ok(()) => Ok(Runner::Standard),
         Err(message) => {
             let mut found = Vec::new();

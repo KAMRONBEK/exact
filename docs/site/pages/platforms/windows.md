@@ -57,6 +57,7 @@ Building most apps copies one of these programs and compiles nothing in C++ or R
 - An app that uses a native module, such as one that [calls Win32](#call-win32) or pastes a picture with [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
 - An app that [keeps pictures between launches](#keep-pictures-that-need-a-token) with `pictureCache` and also has code of its own, a declared stream, an `iframe` or a video.
+- An app that [plays short sounds](#play-short-sounds) and also has code of its own, a declared stream, an `iframe` or a video.
 - An app that sets `"renderer": "uniform"` in `app.json` to [draw with Exact's renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
 They need Rust and the C++ build tools from the list above. An app that has an `app.ts` or a `video` also needs the `clang-cl` setting above. The build reads the source of the Windows host, so keep the clone that you installed `exact` from.
@@ -79,7 +80,7 @@ The build writes a folder, `target/exact-windows/build/<app.name>/`, with the ap
 
 Add `--release` to also write a zip of the folder. The build checks the program and its native libraries for Visual C++ runtime DLLs that the app would need on another computer. If it names an installed `exact-windows-*` program, [reinstall that program](#install-the-tools) with the static runtime flag. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
-For an app with a Rust surface, live Rust queries, a native module or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
+For an app with a Rust surface, live Rust queries, a native module, declared sounds or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
 
 ```powershell
 exact build windows --release --out Meter.exe
@@ -896,6 +897,41 @@ export function cover(token: string): string {
 ```
 
 Show the returned path in an `image`. Here `7` identifies the account. Give each account and picture version its own path, since changing a file under the same name does not update a visible picture. When the token changes, keep showing the same path. Each call downloads the file again. Remove the picture from the page on sign-out. The file stays on disk.
+
+## Play short sounds
+
+An app plays its [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in its window. With `at=`, two sounds keep their distance to the sample:
+
+```contract
+sound "assets/kick.wav"
+sound "assets/snare.wav"
+
+component App:
+  action hit:
+    playSound("assets/kick.wav", group="drums")
+  action bar:
+    playSound("assets/kick.wav", at=performanceNow() + 100)
+    playSound("assets/snare.wav", at=performanceNow() + 600)
+  view:
+    column padding=16 gap=12:
+      button "Kick" press=hit
+      button "One bar" press=bar
+```
+
+Install the ready-made program with the player from the clone. `exact setup` does not ask for it. An app without a sound gets a program without the player.
+
+```powershell
+$env:CARGO_ENCODED_RUSTFLAGS = "-Ctarget-feature=+crt-static"
+cargo install --locked --path host/windows/app --bin exact-windows-sounds --features sounds
+```
+
+An app with code of its own, a native module, a declared stream, an `iframe` or a video compiles a program with the player, as [Install the tools](#install-the-tools) describes.
+
+- `exact build windows` puts the WAV files into `app.exact`, or into the program itself when `--out` names an `.exe`. Together they can have at most 64 MiB.
+- The output holds about 40 ms of sound, so a press is heard a little more than 40 ms after it. To play on a beat, set `at` further ahead than that.
+- Sounds play on the default output of Windows, at the volume that the person set for the app. When the default changes or is unplugged, they go on at the new one.
+- The first sound opens the output, which closes 5 seconds after the last one. Without an output the sound is lost, and the next press looks for one again.
+- A minimized or hidden window goes on playing. Closing the window ends its sounds.
 
 ## Play part of a video
 

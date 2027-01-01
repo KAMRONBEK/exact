@@ -283,7 +283,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
         #[cfg(feature = "sounds")]
-        let mut player = sound::Player::new(speaker.clone(), origin);
+        let mut player = sound::player(speaker.clone(), origin);
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
         #[cfg(feature = "videos")]
@@ -404,7 +404,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     // Ends what plays. The next screen numbers its voices from one again.
                     #[cfg(feature = "sounds")]
                     {
-                        player = sound::Player::new(speaker.clone(), origin);
+                        player = sound::player(speaker.clone(), origin);
                     }
                     // A retired screen may never paint. Its receipts and input cannot
                     // advance another engine, even if the scene starts at the same ids.

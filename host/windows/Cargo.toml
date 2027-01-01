@@ -210,6 +210,21 @@ storage = ["reads", "display/web-writes", "display/saved-state"]
 outside = ["dep:exact-fs", "dep:tempfile", "windows/System", "windows/Storage_Streams", "windows/Win32_System_WinRT", "shell", "text-export", "display/web-links", "windows-sys/Win32_System_Registry", "windows-sys/Win32_UI_Shell"]
 # The system's share panel, in the program of an app that shares (LLP 1069.003).
 share = ["outside", "display/share", "dep:windows-collections", "windows/ApplicationModel_DataTransfer", "windows/Foundation_Collections", "windows/Win32_UI_Shell"]
+# The declared sounds of the app (LLP 1096 D13).
+sounds = [
+    "display/sound-turns",
+    "exact-core-plan/window-sounds",
+    "dep:exact-sounds",
+    "dep:windows-core",
+    "windows/Win32_Media_Audio",
+    "windows/Win32_Media_Multimedia",
+    "windows/Win32_Security",
+    "windows/Win32_System_Com",
+    "windows/Win32_System_Com_StructuredStorage",
+    "windows/Win32_System_Performance",
+    "windows/Win32_System_Threading",
+    "windows/Win32_System_Variant",
+]
 artwork = ["web-pictures", "system-codecs", "display/artwork", "dep:exact-vector", "dep:exact-windows-raster", "exact-core-link/desktop"]
 dialog-blur = ["shell", "appearance", "dep:image", "windows-sys/Win32_System_Power", "windows-sys/Win32_System_SystemServices"]
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
@@ -425,6 +440,7 @@ exact-grants = { path = "../../grants", optional = true }
 getrandom = { version = "0.4", optional = true }
 display = { package = "exact-linux", path = "../linux", features = ["text-cuts"] }
 exact-plan = { path = "../../plan" }
+exact-sounds = { path = "../../engine/sounds", features = ["player"], optional = true }
 exact-scene = { path = "../../scene" }
 exact-schema = { path = "../../kernel/schema", optional = true }
 exact-core-link = { path = "../../engine/core-link" }

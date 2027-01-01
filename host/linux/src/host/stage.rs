@@ -200,7 +200,7 @@ impl<
     /// would discard it.
     pub(super) fn obey(&mut self) {
         self.drain_input();
-        #[cfg(feature = "sounds")]
+        #[cfg(feature = "sound-turns")]
         self.take_sounds();
         for (name, arguments) in self.engine.drain_terminal_commands() {
             self.command(&name, &arguments);
@@ -208,11 +208,28 @@ impl<
     }
 
     /// Take the sounds of the last turn at its time.
-    #[cfg(feature = "sounds")]
+    #[cfg(feature = "sound-turns")]
     pub(super) fn take_sounds(&mut self) {
         let now = self.engine.now_ms();
         let ops = self.engine.take_sounds(self.sounds.voices(now));
         self.sounds.add(self.engine.plan(), now, ops);
+    }
+
+    /// Gives `play` what each turn asks for, as soon as the turn ends. The clock must be lent
+    /// already.
+    #[cfg(feature = "sound-turns")]
+    pub fn on_sounds(
+        &mut self,
+        play: impl FnMut(exact_sounds::Turn, u32, &Plan, &Arc<std::sync::atomic::AtomicU32>) + 'static,
+    ) {
+        self.sounds.play(self.engine.plan(), Box::new(play));
+    }
+
+    /// How many outputs the player has lost or could not open.
+    #[cfg(feature = "sound-turns")]
+    #[doc(hidden)]
+    pub fn lost_sound_outputs(&self) -> u32 {
+        self.sounds.lost.load(std::sync::atomic::Ordering::Acquire)
     }
 
     #[cfg(debug_assertions)]

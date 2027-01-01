@@ -195,8 +195,12 @@ mod motion;
 #[cfg(feature = "own-pictures")]
 mod own_pictures;
 mod reads;
+#[cfg(all(feature = "sounds", any(windows, test)))]
+mod sound;
 mod sources;
 pub use reads::Host;
+#[cfg(feature = "sounds")]
+pub use sources::SoundFiles;
 pub use sources::Sources;
 #[cfg(feature = "surfaces")]
 pub use sources::SurfaceLibrary;
@@ -392,6 +396,15 @@ impl Program {
         #[cfg(feature = "artwork")]
         if let Some(artwork) = _calls.artwork() {
             artwork.covers(&plan)?;
+        }
+        #[cfg(feature = "sounds")]
+        for name in exact_sounds::files(&plan) {
+            if !_calls
+                .sounds()
+                .is_some_and(|files| files.contains_key(&name))
+            {
+                return Err(format!("The app's package has no sound `{name}`."));
+            }
         }
         let offline = reads::offline(&plan, _calls);
         #[cfg(feature = "post-attention")]
@@ -680,6 +693,8 @@ impl Program {
             ("motion", 1) => false,
             #[cfg(feature = "motion")]
             (name, 1) if name.starts_with(exact_plan::MOTION_THEN) => false,
+            #[cfg(feature = "sounds")]
+            (name, _) if exact_plan::SOUND_COMMANDS.contains(&name) => false,
             // It does nothing in an app without an `iframe`.
             ("reload", 2) => false,
             _ => {

@@ -14,6 +14,8 @@ script = ["dep:exact-js-ibex", "preview"]
 app-code = ["exact-linux-api/app-code"]
 script-app-code = ["script", "app-code"]
 surfaces = []
+# Accept declared sounds and pack their files (LLP 1096 D13).
+sounds = ["exact-core-plan/window-sounds"]
 # Accept `share`. The ready-made programs link no share panel (LLP 1069.003).
 share = ["preview", "exact-core-plan/share-panel"]
 video = ["exact-core-plan/desktop-audio", "dep:exact-grants"]

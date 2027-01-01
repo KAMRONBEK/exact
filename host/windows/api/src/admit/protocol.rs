@@ -22,6 +22,12 @@ fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> Strin
     } else {
         lists
     };
+    #[cfg(feature = "sounds")]
+    let lists = if _runner == Runner::Sounds {
+        format!("{lists}declared sounds")
+    } else {
+        lists
+    };
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))

@@ -1459,3 +1459,23 @@ fn seeded_only_a_virtualized_list_follows_its_end() {
     let message = refused("scroll scrollFollowEnd=true");
     assert!(message.contains("list virtualized=true"), "{message}");
 }
+
+/// A program without the player cannot open an app that declares a sound.
+#[cfg(not(feature = "sounds"))]
+#[test]
+fn seeded_a_program_without_the_player_refuses_each_sound_command() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app.contract");
+    // One 16-bit sample at 8 kHz.
+    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0";
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    std::fs::write(root.path().join("assets/kick.wav"), wav).unwrap();
+    for command in ["playSound(\"assets/kick.wav\")", "stopSounds()"] {
+        let source = format!(
+            "sound \"assets/kick.wav\"\ncomponent App:\n  action hit:\n    {command}\n  view:\n    button \"Hit\" press=hit\n"
+        );
+        std::fs::write(&app, source).unwrap();
+        let why = refused(&contract::compile_path(&app).unwrap());
+        assert!(why.contains("Windows does not run the command"), "{why}");
+    }
+}

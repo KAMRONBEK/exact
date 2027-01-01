@@ -35,6 +35,8 @@ pub(super) struct Stage {
     pub share: bool,
     /// Link the store of `host.windows.pictureCache`.
     pub keeps_pictures: bool,
+    /// Link the player of declared sounds.
+    pub sounds: bool,
     pub provider_images: bool,
     /// A packaged picture that requires a decoder in a compiled Windows library.
     pub decoder_for: Option<String>,

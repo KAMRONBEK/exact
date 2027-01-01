@@ -76,6 +76,7 @@ fn verify_runner(
             api::Runner::Plain => "",
             api::Runner::Standard => " --features standard",
             api::Runner::PictureCache => " --features picture-cache",
+            api::Runner::Sounds => " --features sounds",
             api::Runner::AppCode => " --features app-code",
             api::Runner::AppCodeHttp => " --features app-code-http",
             api::Runner::Script => " --features script",
@@ -810,7 +811,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         "host": {"runner": runner, "protocol": api::protocol(package.runner)},
     });
     if portable && (!release || package.modules.is_none()) {
-        return Err("A single .exe needs --release and an app compiled with Cargo (compiled app code, a surface, native module, Rust query or uniform renderer). Use a folder for --out instead.".into());
+        return Err("A single .exe needs --release and an app compiled with Cargo (compiled app code, a surface, native module, Rust query, declared sound or uniform renderer). Use a folder for --out instead.".into());
     }
     let name = package.app.file_name();
     let bundle = output.join(&name);
@@ -1141,7 +1142,7 @@ export function ask(token: string): string {
     }
 
     #[test]
-    fn setup_needs_each_general_program_and_no_picture_cache() {
+    fn setup_needs_each_general_program_and_none_for_a_single_need() {
         let without = |missing: api::Runner| {
             general(|runner| match runner == missing {
                 true => Err(runner.program()),
@@ -1149,6 +1150,7 @@ export function ask(token: string): string {
             })
         };
         without(api::Runner::PictureCache).unwrap();
+        without(api::Runner::Sounds).unwrap();
         without(api::Runner::Standard).unwrap_err();
         without(api::Runner::Sockets).unwrap_err();
         without(api::Runner::Video).unwrap_err();

@@ -375,7 +375,6 @@ component playSound:
         ("hit", "unchanged"),
         ("hit", "declares no `sound`"),
         ("pads", "ready"),
-        ("pads", "refuses its sounds on Windows"),
         ("capture", "@exact/media-capture"),
         ("stream", "pcmTap"),
         ("copy", "unchanged"),
@@ -405,14 +404,6 @@ fn kick_wav() -> Vec<u8> {
 #[test]
 fn migration_agrees_with_check_about_music() {
     let wav = kick_wav();
-    let hosts = [
-        ("Web", "web"),
-        ("iOS", "ios"),
-        ("macOS", "macos"),
-        ("Android", "android"),
-        ("Linux", "linux"),
-        ("Windows", "windows"),
-    ];
     for source in [
         "sound \"assets/kick.wav\"\ncomponent App:\n  view:\n    text \"Drums\"\n",
         "sound \"assets/kick.wav\"\ncomponent App:\n  action hit:\n    playSound(\"assets/kick.wav\")\n  view:\n    button \"Kick\" press=hit\n",
@@ -438,14 +429,11 @@ fn migration_agrees_with_check_about_music() {
             steps.find_map(|s| s.strip_prefix(prefix)).map(String::from)
         };
         let nowhere = text("app.contract: no host runs ").is_some();
-        let sounds = text("app.contract: `exact check` refuses its sounds on ");
-        assert_ne!(nowhere, sounds.is_some(), "{source}{steps:?}");
         let undeclared = text("app.contract: it plays a sound but declares no `sound`").is_some();
-        for (name, host) in hosts {
+        for host in ["web", "ios", "macos", "android", "linux", "windows"] {
             let refused = exact_cli::run(&["check".into(), host.into()], &dir.0).exit_code != 0;
-            let named = sounds.as_ref().is_some_and(|s| s.contains(name));
-            let named = named || (undeclared && host == "web");
-            assert_eq!(refused, nowhere || named, "{host}: {source}{steps:?}");
+            let named = nowhere || (undeclared && host == "web");
+            assert_eq!(refused, named, "{host}: {source}{steps:?}");
         }
     }
 }

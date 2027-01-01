@@ -33,6 +33,8 @@ pub(super) fn engine<C: crate::Sources>(
         .flatten();
     #[cfg(feature = "share")]
     let shared = app.calls.preview_files();
+    #[cfg(feature = "sounds")]
+    let sounds = app.calls.sounds().cloned();
     #[cfg(feature = "controls")]
     let mut files = exact_core_plan::needs_file_picker(app.program.app.plan())
         .then(Box::<crate::files::Files>::default);
@@ -169,6 +171,11 @@ pub(super) fn engine<C: crate::Sources>(
     let start = display.host.origin().unwrap_or(start);
     let now = move || start.elapsed().as_secs_f64() * 1000.0;
     display.host.lend_clock(Box::new(now))?;
+    #[cfg(feature = "sounds")]
+    if let Some(files) = sounds {
+        let open = Box::new(move || speaker::open(start));
+        crate::sound::connect(&mut display, files, open);
+    }
     #[cfg(feature = "motion")]
     display.motion_clock(now);
 

@@ -9,6 +9,8 @@ description = "Mixes the short sounds of an app for a host that writes samples i
 [features]
 # Encode the operations of the engine as the records of the mixer.
 engine = ["dep:exact-core-engine", "dep:exact-plan"]
+# The thread of a window that plays them.
+player = ["engine"]
 
 [dependencies]
 exact-core-engine = { path = "../core-engine", optional = true }

@@ -38,6 +38,8 @@ mod keys;
 pub(super) mod observations;
 #[cfg(feature = "full-screen")]
 mod screen;
+#[cfg(feature = "sounds")]
+mod speaker;
 #[cfg(feature = "text-drag")]
 use crate::clipboard;
 #[cfg(feature = "text-drag")]

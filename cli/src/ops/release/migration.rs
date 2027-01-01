@@ -89,7 +89,7 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
             }
         };
         let start = steps.len();
-        let mut sounds = Vec::new();
+        let mut sound = None;
         session.set_contract_overlay(&path, after.as_str());
         match session.compile_path_all(&path, false) {
             Ok((plan, _)) => {
@@ -100,7 +100,7 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
                         missing.join(", ")
                     ));
                 }
-                sounds = sound_steps(&file, &plan);
+                sound = sound_step(&file, &plan);
             }
             Err(errors) => steps.extend(errors.into_iter().filter_map(|e| {
                 (matches!(
@@ -120,7 +120,7 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
         if steps.len() == start {
             steps.push(format!("{file}: {status}"));
         }
-        steps.append(&mut sounds);
+        steps.extend(sound);
     }
     if has_tasks {
         steps.extend(session.migration_task_warnings(policy.root(), edits));
@@ -141,57 +141,14 @@ fn music_without_host(plan: &exact_plan::Plan) -> Vec<String> {
         .collect()
 }
 
-/// What `file` must change for its sounds to play, and the hosts that refuse them.
-fn sound_steps(file: &str, plan: &exact_plan::Plan) -> Vec<String> {
-    let mut steps = Vec::new();
+/// What `file` must change for its sounds to play.
+fn sound_step(file: &str, plan: &exact_plan::Plan) -> Option<String> {
     let plays = |name: &str| {
         plan.module_named(name).is_none() && exact_core_plan::any_command(plan, |c, _| c == name)
     };
-    if plan.sounds.is_empty() && (plays("playSound") || plays("playSounds")) {
-        steps.push(format!(
+    (plan.sounds.is_empty() && (plays("playSound") || plays("playSounds"))).then(|| {
+        format!(
             "{file}: it plays a sound but declares no `sound`, so nothing is heard and `exact check web` refuses it. Declare each WAV file, for example `sound \"assets/kick.wav\"`."
-        ));
-    }
-    let refusing = hosts_refusing_sounds(plan);
-    if !refusing.is_empty() {
-        steps.push(format!(
-            "{file}: `exact check` refuses its sounds on {}. To ship there, move them to a component file that you import `by platform`, and add a file without sounds for each of these hosts.",
-            refusing.join(", ")
-        ));
-    }
-    steps
-}
-
-/// The native hosts whose engine links lack a sound that `plan` uses.
-/// Windows also has a list of commands of its own, which it checks first.
-fn hosts_refusing_sounds(plan: &exact_plan::Plan) -> Vec<&'static str> {
-    use exact_core_plan::{AdmissionHost, StyleColumn};
-    if !exact_core_plan::sounds_required(plan) {
-        return Vec::new();
-    }
-    let windows = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
-    [
-        ("iOS", contract::target_links("ios", plan)),
-        ("macOS", contract::target_links("macos", plan)),
-        ("Android", contract::target_links("android", plan)),
-        (
-            "Linux",
-            (exact_linux_api::providers::links(plan), AdmissionHost::Gtk),
-        ),
-        ("Windows", (windows, AdmissionHost::Portable)),
-    ]
-    .into_iter()
-    .filter(|(_, (links, host))| {
-        let admission = links.admit_on(*host, plan, |_, _| {});
-        admission.is_ok_and(|a| {
-            a.missing.keys().any(|key| {
-                key == "table.sounds"
-                    || key
-                        .strip_prefix("command.")
-                        .is_some_and(|name| exact_plan::SOUND_COMMANDS.contains(&name))
-            })
-        })
+        )
     })
-    .map(|(name, _)| name)
-    .collect()
 }

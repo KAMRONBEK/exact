@@ -33,6 +33,13 @@ bench = false
 test = false
 
 [[bin]]
+name = "exact-windows-sounds"
+path = "src/sounds.rs"
+required-features = ["sounds"]
+bench = false
+test = false
+
+[[bin]]
 name = "exact-windows-app-code"
 path = "src/app_code.rs"
 required-features = ["app-code"]
@@ -103,6 +110,8 @@ query-files = ["queries", "exact-engine-carrier/files"]
 query-secrets = ["queries", "dep:exact-engine-carrier", "dep:exact-secrets"]
 authored-tests = ["exact-windows/authored-tests"]
 picture-cache = ["standard", "exact-windows/picture-cache", "exact-windows-api/picture-cache"]
+# Play the declared sounds (LLP 1096 D13).
+sounds = ["standard", "exact-windows/sounds", "exact-windows-api/sounds"]
 clipboard-rgba = ["modules", "exact-windows/clipboard-rgba"]
 clipboard-kinds = ["modules", "exact-windows/clipboard-kinds"]
 clipboard-read-text = ["modules", "exact-windows/clipboard-read-text"]

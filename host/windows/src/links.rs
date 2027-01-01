@@ -33,6 +33,8 @@ pub(crate) const LINKS: Links = Links {
 pub(crate) const fn window_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     #[cfg(feature = "share")]
     let tables = tables.with_share_panel();
+    #[cfg(feature = "sounds")]
+    let tables = tables.with_sounds();
     tables
         .with_windows_display(forms::<C>())
         .with_uniform_renderer(cfg!(feature = "uniform"))

@@ -5,10 +5,15 @@ use crate::desktop::{
     origin::tests::{channels, compiled, open_window, target, wait_for, Pages},
     Action, LaunchUrl,
 };
+use exact_sounds::wav;
 use gstreamer_app::{AppSink, AppSinkCallbacks};
 use std::{
     path::Path,
-    sync::{atomic::AtomicBool, Mutex},
+    sync::{
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc::{channel, Sender},
+        Mutex,
+    },
 };
 
 const PADS: &str = r#"sound "assets/low.wav"
@@ -248,6 +253,8 @@ fn seeded_two_sounds_start_at_their_times_and_overlap() {
 
 #[test]
 fn seeded_a_press_opens_an_output_again_after_one_that_failed() {
+    // The first start on a computer reads every plugin, which takes longer than the pause below.
+    gst::init().unwrap();
     let first = AtomicBool::new(true);
     pads(
         false,
@@ -338,16 +345,15 @@ fn seeded_a_failed_output_takes_the_presses_that_waited_for_it() {
 #[test]
 fn seeded_a_period_that_is_due_has_what_was_asked_before_it() {
     let (speaker, heard) = stand_in(Path::new(""), || false);
-    let (mut remote, mut mixer) = mixer(vec![wav::read(&level(0.25)).unwrap()]);
     let mut output = Output::open(&speaker).unwrap();
-    let mut play = |output: &mut Output, records: Vec<Vec<u8>>, done: &dyn Fn(&Heard) -> bool| {
+    let play = |output: &mut Output, records: Vec<Vec<u8>>, done: &dyn Fn(&Heard) -> bool| {
         std::thread::scope(|scope| {
             let (send, asked) = channel();
             for record in records {
                 send.send((0, record)).unwrap();
             }
-            let (remote, mixer) = (&mut remote, &mut mixer);
-            scope.spawn(move || output.play(remote, mixer, Instant::now(), &asked));
+            let mut feed = Feed::new(vec![wav::read(&level(0.25)).unwrap()], asked);
+            scope.spawn(move || output.play(&mut feed, Instant::now()));
             // The player ends with its sender, also when the wait fails.
             let _send = send;
             until(&heard, done);

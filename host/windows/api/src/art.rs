@@ -6,12 +6,17 @@ use exact_schema::{NodeType, PropId};
 use exact_vector::record::{self, Cap, Join, Paint};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[cfg(feature = "sounds")]
+use std::collections::BTreeSet;
 use std::path::Path;
 
 const MIB: usize = 1 << 20;
 /// The program holds every packaged video in memory.
 #[cfg(feature = "video")]
 const VIDEO_LIMIT: usize = 64 * MIB;
+/// The program holds every declared sound in memory.
+#[cfg(feature = "sounds")]
+const SOUND_LIMIT: usize = 64 * MIB;
 
 /// Encoded pictures by source, and compiled drawings by symbol name or by node.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -26,6 +31,9 @@ pub struct Art {
     #[cfg(feature = "video")]
     /// The MP4 files that the app's videos name, by source.
     pub videos: BTreeMap<String, Vec<u8>>,
+    /// The declared WAV files by source.
+    #[cfg(feature = "sounds")]
+    pub sounds: BTreeMap<String, Vec<u8>>,
 }
 
 /// The length of each part, in the order that the bytes follow the plan.
@@ -41,6 +49,9 @@ pub(crate) struct Index {
     #[cfg(feature = "video")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     videos: Vec<(String, usize)>,
+    #[cfg(feature = "sounds")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sounds: Vec<(String, usize)>,
 }
 
 fn lengths<K: Clone>(parts: &BTreeMap<K, Vec<u8>>) -> Vec<(K, usize)> {
@@ -68,6 +79,15 @@ impl Art {
         Ok(())
     }
 
+    #[cfg(feature = "sounds")]
+    pub(crate) fn check_sounds(&self, plan: &Plan) -> Result<(), String> {
+        let named: BTreeSet<_> = plan.sounds.iter().map(|row| plan.str(row.src)).collect();
+        if !named.into_iter().eq(self.sounds.keys()) {
+            return Err("The packaged sounds do not match the plan. Build the app again.".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn index(&self) -> Index {
         Index {
             pictures: lengths(&self.pictures),
@@ -77,6 +97,8 @@ impl Art {
             fonts: lengths(&self.fonts),
             #[cfg(feature = "video")]
             videos: lengths(&self.videos),
+            #[cfg(feature = "sounds")]
+            sounds: lengths(&self.sounds),
         }
     }
 
@@ -88,6 +110,8 @@ impl Art {
         }
         #[cfg(feature = "video")]
         self.videos.values().for_each(|v| out.extend_from_slice(v));
+        #[cfg(feature = "sounds")]
+        self.sounds.values().for_each(|v| out.extend_from_slice(v));
     }
 
     pub(crate) fn read(index: Index, mut body: &[u8]) -> Option<Self> {
@@ -99,6 +123,8 @@ impl Art {
             fonts: split(index.fonts, &mut body)?,
             #[cfg(feature = "video")]
             videos: split(index.videos, &mut body)?,
+            #[cfg(feature = "sounds")]
+            sounds: split(index.sounds, &mut body)?,
         };
         body.is_empty().then_some(art)
     }
@@ -226,6 +252,20 @@ impl Art {
                         art.videos.insert(path, bytes);
                     }
                     Err(message) => refusals.push(format!("`{path}`: {message}").into()),
+                }
+            }
+        }
+        #[cfg(feature = "sounds")]
+        {
+            let mut left = SOUND_LIMIT;
+            for row in plan.sounds.iter() {
+                let source = plan.str(row.src);
+                match sound(root, source, left) {
+                    Ok(bytes) => {
+                        left -= bytes.len();
+                        art.sounds.insert(source.into(), bytes);
+                    }
+                    Err(message) => refusals.push(format!("`{source}`: {message}").into()),
                 }
             }
         }
@@ -405,6 +445,21 @@ fn video(root: &Path, path: &str, left: usize) -> Result<Vec<u8>, String> {
         return Err("Windows packages at most 64 MiB of video in an app. Serve the larger files over HTTPS.".into());
     }
     std::fs::read(real).map_err(failed)
+}
+
+/// A link can change after the compiler read the file, so the path is resolved again.
+#[cfg(feature = "sounds")]
+fn sound(root: &Path, source: &str, left: usize) -> Result<Vec<u8>, String> {
+    let failed = |e| format!("cannot read this sound: {e}");
+    let root = root.canonicalize().map_err(failed)?;
+    let file = root.join(source).canonicalize().map_err(failed)?;
+    if !exact_plan::is_portable_asset_path(source) || !file.starts_with(&root) {
+        return Err("use a WAV file under the app's assets/ directory.".into());
+    }
+    if std::fs::metadata(&file).map_err(failed)?.len() > left as u64 {
+        return Err("Windows packages at most 64 MiB of sounds in an app.".into());
+    }
+    std::fs::read(file).map_err(failed)
 }
 
 /// Resolve the path again when packing. A link can change after compilation.
