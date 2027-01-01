@@ -4,6 +4,7 @@ import SwiftUI
   @MainActor static func main() {
     var paint = ExactScenePaint()
     paint.background_light = 0x00ff_00ff
+    paint.background_dark = 0x00ff_0080
     paint.top_left_x = 20
     paint.top_left_y = 20
     // The CSS line at 45 degrees extends beyond the short sides of this 160 by 80 box.
@@ -21,10 +22,16 @@ import SwiftUI
         gradient: gradient ? WidgetGradient(row) : nil, paragraph: nil, picture: nil, progress: nil,
         target: WidgetTarget(nil), name: "", heading: false, hidden: false)
     }
+    let solid = [box(root: true, gradient: false)]
+    precondition(widgetSurface(solid, .dark) == nil)
+    precondition(widgetSurface([box(root: true, gradient: true)], .light) == nil)
     let scene = HStack(spacing: 0) {
       widgetBackground([box(root: true, gradient: true)], .light).frame(width: 160, height: 80)
-      widgetBackground([box(root: true, gradient: false)], .light).frame(width: 160, height: 80)
+      widgetBackground(solid, .light).frame(width: 160, height: 80)
       WidgetItemView(item: box(root: false, gradient: true), date: .distantPast, container: true)
+      Color.clear.frame(width: 120, height: 40).padding(20)
+        .background { widgetSurface(solid, .light) }
+        .background(Color.gray)
     }.environment(\.colorScheme, .light)
     let image = NSBitmapImageRep(cgImage: ImageRenderer(content: scene).cgImage!)
     func pixel(_ x: Int, _ y: Int) -> NSColor {
@@ -41,6 +48,7 @@ import SwiftUI
       "WidgetKit masks the container. Corner alpha with gradient \(gradient.alphaComponent), plain \(plain.alphaComponent)"
     )
     precondition(plain.greenComponent > 0.9 && gradient.redComponent > plain.redComponent + 0.2)
+    precondition(pixel(481, 1).greenComponent > 0.9 && pixel(560, 40).greenComponent > 0.9)
     precondition(pixel(321, 1).alphaComponent == 0 && pixel(400, 40).alphaComponent == 1)
   }
 }

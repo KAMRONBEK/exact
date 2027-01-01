@@ -6,6 +6,8 @@ import WidgetKit
 struct WidgetContent: View {
   let entry: WidgetEntry
   @Environment(\.widgetFamily) private var family
+  @Environment(\.widgetRenderingMode) private var renderingMode
+  @Environment(\.showsWidgetContainerBackground) private var showsBackground
   @Environment(\.widgetContentMargins) private var margins
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.colorScheme) private var scheme
@@ -26,7 +28,7 @@ struct WidgetContent: View {
       GeometryReader { geometry in
         let across = geometry.size.width - margins.leading - margins.trailing
         let down = geometry.size.height - margins.top - margins.bottom
-        content(CGSize(width: max(1, across), height: max(1, down))).padding(margins)
+        content(CGSize(width: max(1, across), height: max(1, down)))
       }
     }
   }
@@ -70,6 +72,12 @@ struct WidgetContent: View {
           }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .padding(margins)
+        .background {
+          if showsBackground && renderingMode == .fullColor {
+            widgetSurface(items, scheme)
+          }
+        }
         .widgetURL(small ? items.lazy.compactMap(\.link).first : nil)
         .containerBackground(for: .widget) {
           widgetBackground(items, scheme)
@@ -77,6 +85,7 @@ struct WidgetContent: View {
       }
     } else {
       Text(verbatim: entry.app).font(.headline).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(inline ? EdgeInsets() : margins)
         .containerBackground(.background, for: .widget)
     }
   }
@@ -102,6 +111,14 @@ func ground(_ items: [WidgetItem], _ scheme: ColorScheme) -> Color? {
     (paint.background_light | paint.background_dark) & 255 != 0
   else { return nil }
   return colour(paint.background_light, paint.background_dark, scheme)
+}
+
+/// WidgetKit can shade the container behind the margins. Keep an opaque fill
+/// continuous under the content without compositing translucent colors twice.
+func widgetSurface(_ items: [WidgetItem], _ scheme: ColorScheme) -> Color? {
+  guard let root = items.first, let paint = root.paint, root.gradient == nil else { return nil }
+  let rgba = scheme == .dark ? paint.background_dark : paint.background_light
+  return rgba & 255 == 255 ? ground(items, scheme) : nil
 }
 
 @ViewBuilder func widgetBackground(_ items: [WidgetItem], _ scheme: ColorScheme) -> some View {
