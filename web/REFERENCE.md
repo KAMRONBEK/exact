@@ -1008,8 +1008,34 @@ the browser resolves the path against the page's own origin.
 Run `exact check web` before starting the server. For `render=request`, it checks whether
 the request renderer can prepare the release page. You can run the check before choosing a
 deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
-send the settled page with its scripts. The browser runs commands such as
-`scrollBy` and `scrollIntoView` and delivers `resize` and `intersect` events after activation.
+send the settled page with its scripts.
+
+The server runs no action, so a button on the page can use any
+[host command that works on the web](../docs/site/pages/contract-grammar.md#host-commands), such as
+`share`, `openURL` or `scrollIntoView`. The browser also delivers `resize` and `intersect` events
+after activation. This page has two buttons beside an answer that the server fetches:
+
+```contract
+routes nav:
+  shop "/" render=build
+  product "/products/:id" render=request
+
+type Product = { name: string }
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{id}"
+
+component App:
+  resource item = product(top(nav).params.id) when top(nav).name == "product" as shape Product else empty()
+  action shareItem:
+    share(title=item.name, url=`/products/${top(nav).params.id}`)
+  action help:
+    openURL("https://shop.example/help")
+  view:
+    column:
+      text item.name role="heading" aria-level=1
+      button "Share" press=shareItem
+      button "Help" press=help
+```
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.

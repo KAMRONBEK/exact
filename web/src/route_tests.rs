@@ -194,6 +194,31 @@ component App:
     }
 }
 
+/// A button that shares an answer or refreshes it writes no state and opens no route.
+#[test]
+fn a_page_with_an_answer_and_no_state_runs_its_buttons() {
+    let source = include_str!("../tests/request-adoption/stateless.contract");
+    let nested = source
+        .replace("  shop \"/\" render=build", "  shop \"/\" render=build:")
+        .replace("  product \"/products", "    product \"/products");
+    let client = source.replace("render=request", "render=client");
+    let built = source
+        .replace("/products/:id\" render=request", "/products\" render=build")
+        .replace("top(nav).params.id", "\"7\"");
+    let polled = source.replace(
+        "  view:",
+        "  task poll mount:\n    every(1000, again)\n  view:",
+    );
+    for source in [source, &nested, &client, &built, &polled] {
+        for development in [false, true] {
+            let (_temp, mut request) = crate::regressions_tests::fixture(source);
+            request.development = development;
+            let result = build(&request);
+            assert_eq!(result.exit_code, 0, "{source}\n{:?}", result.findings);
+        }
+    }
+}
+
 #[test]
 fn request_routes_preserve_the_full_session_from_entry() {
     let scalar = include_str!("../tests/routes/history-commits-scalar.contract");

@@ -1,0 +1,135 @@
+sound "assets/tick.wav"
+routes nav:
+  shop "/" render=build
+  product "/products/:id" render=request
+
+type Product = { name: string }
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{id}"
+
+component App:
+  resource item = product(top(nav).params.id) when top(nav).name == "product" as shape Product else empty()
+  state line = "one two"
+  state note = "one two"
+  state presses = 0
+  action write(value: string):
+    line = value
+  action rewrite(value: string):
+    note = value
+  action outer:
+    presses = presses + 1
+  action stopPress:
+    stopPropagation()
+  action stay:
+    preventDefault()
+  action openLink:
+    openURL("https://help.example/")
+  action openHere:
+    openURL("https://help.example/", target="_self")
+  action shareItem:
+    share(title="Lamp", url="/products/7")
+  action copyItem:
+    copyText("Lamp 7")
+  action showItem:
+    showFile("app:/data/lamp.txt", title="Lamp")
+  action saveItem:
+    saveFile("lamp", "app:/data/lamp.txt", "Lamp.txt")
+  action newWindow:
+    openWindow(path("shop"))
+  action scheme:
+    setScheme("dark")
+  action locale:
+    setLocale("de")
+  action rootSize:
+    setRootFontSize(20)
+  action focusLine:
+    focus("line")
+  action blurLine:
+    blur("line")
+  action selectLine:
+    selectText("line")
+  action selectRange:
+    setSelectionRange("line", 1, 3)
+  action replaceRange:
+    setRangeText("line", "1", 0, 3)
+  action clearRange:
+    removeAllRanges()
+  action bold:
+    format("note", "bold")
+  action pick:
+    showPicker("day")
+  action openTip:
+    showPopover("tip")
+  action closeTip:
+    hidePopover("tip")
+  action toggleTip:
+    togglePopover("tip")
+  action openSheet:
+    showModal("sheet")
+  action closeSheet:
+    close("sheet")
+  action enterFull:
+    requestFullscreen("panel")
+  action leaveFull:
+    exitFullscreen()
+  action buzz:
+    haptic("selection")
+  action still:
+    motion(transition="none")
+    presses = presses + 1
+  action tick:
+    playSound("assets/tick.wav")
+  action seek:
+    fastSeek("clip", 3)
+  action float:
+    requestPictureInPicture("clip")
+  action unfloat:
+    exitPictureInPicture()
+  view:
+    column:
+      text item.name role="heading" aria-level=1
+      button "openURL" press=openLink
+      button "openURL here" press=openHere
+      button "share" press=shareItem
+      button "copyText" press=copyItem
+      button "showFile" press=showItem
+      button "saveFile" press=saveItem
+      button "openWindow" press=newWindow
+      button "setScheme" press=scheme
+      button "setLocale" press=locale
+      button "setRootFontSize" press=rootSize
+      button "focus" press=focusLine
+      button "blur" press=blurLine
+      button "selectText" press=selectLine
+      button "setSelectionRange" press=selectRange
+      button "setRangeText" press=replaceRange
+      button "removeAllRanges" press=clearRange
+      button "format" press=bold
+      button "showPicker" press=pick
+      button "showPopover" press=openTip
+      button "hidePopover" press=closeTip
+      button "togglePopover" press=toggleTip
+      button "showModal" press=openSheet
+      button "requestFullscreen" press=enterFull
+      button "exitFullscreen" press=leaveFull
+      button "haptic" press=buzz
+      button "motion" press=still
+      button "playSound" press=tick
+      button "fastSeek" press=seek
+      button "requestPictureInPicture" press=float
+      button "exitPictureInPicture" press=unfloat
+      link "preventDefault" href="/" press=stay
+      box contextmenu=outer:
+        button "stopPropagation" contextmenu=stopPress
+      text `${presses}` testId="presses"
+      text t("greeting") testId="greeting"
+      input id="line" aria-label="Line" value=line input=write
+      textarea id="note" aria-label="Note" markup="markdown" value=note input=rewrite
+      input type="date" id="day" aria-label="Day"
+      box id="panel":
+        text "Panel"
+      video "https://help.example/clip.mp4" id="clip" width=160 height=90
+      box id="tip" popover="manual":
+        text "Tip"
+      dialog id="sheet" aria-label="Sheet":
+        button "close" press=closeSheet

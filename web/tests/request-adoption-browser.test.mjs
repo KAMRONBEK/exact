@@ -33,7 +33,8 @@ beforeAll(async () => {
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
-    if (/^\/(regions|assets|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
+    if (pathname.endsWith('.wav')) return void response.writeHead(200, {'content-type': 'audio/wav'}).end(readFileSync(join(work, kind, pathname)));
+    if (/^\/(regions|assets|exact-pkg|exact-app-modules|exact-texts)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
     const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
     if (pathname === '/picture.svg') return void response.writeHead(200, {'content-type': 'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
     if (!file) return void response.writeHead(404).end();
@@ -60,13 +61,14 @@ afterAll(() => {
   if (work) rmSync(work, {recursive: true, force: true});
 });
 
-async function visit(check, {scripts = true, session = 'component', page: document = 'answered', seed = same, chunk, address = '/products/7'} = {}) {
+async function visit(check, {scripts = true, session = 'component', page: document = 'answered', seed = same, chunk, address = '/products/7', setup} = {}) {
   const context = await (await suiteBrowser(process.env.EXACT_REQUEST_ADOPTION_BROWSER ?? 'chromium')).newContext({javaScriptEnabled: scripts});
   const {promise, resolve: resume} = Promise.withResolvers();
   pause = promise;
   stream = chunk?.promise;
   [kind, served, edit, asked, name] = [session, document, seed, [], 'Lamp 7'];
   try {
+    await setup?.(context);
     const page = await context.newPage(), errors = [];
     page.on('pageerror', error => errors.push(String(error)));
     await page.addInitScript(() => {
@@ -319,6 +321,155 @@ test('a request page observes its scroll box and reveals its last item', () => v
   assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')));
   assert.deepEqual(asked, []);
 }, {session: 'scroll'}), 30000);
+
+// Each button runs one command. Stand-ins record the calls that open a system surface.
+const help = 'https://help.example/';
+const outside = async context => {
+  await context.route(help, route => route.fulfill({contentType: 'text/plain', body: 'Help'}));
+  const clip = readFileSync(join(import.meta.dir, 'fixtures/video-part/assets/numbers.mp4'));
+  // A browser seeks only in a file that it can read by range.
+  await context.route(help + 'clip.mp4', route => {
+    const start = Number(/\d+/.exec(route.request().headers().range)?.[0] ?? 0);
+    const range = `bytes ${start}-${clip.length - 1}/${clip.length}`;
+    return route.fulfill({status: 206, contentType: 'video/mp4', headers: {'accept-ranges': 'bytes', 'content-range': range}, body: clip.subarray(start)});
+  });
+};
+test('a request page runs each browser command from a button', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), 'Lamp 7');
+  await page.evaluate(() => {
+    window.calls = [];
+    const record = (target, name, answer) => Object.defineProperty(target, name, {configurable: true, value(...args) {
+      window.calls.push([name, this?.id || '', ...args]);
+      return answer;
+    }});
+    record(Navigator.prototype, 'share', Promise.resolve());
+    record(Navigator.prototype, 'vibrate', true);
+    record(Clipboard.prototype, 'writeText', Promise.resolve());
+    record(HTMLInputElement.prototype, 'showPicker');
+    let picture = null;
+    Object.defineProperty(Document.prototype, 'pictureInPictureEnabled', {value: true});
+    Object.defineProperty(Document.prototype, 'pictureInPictureElement', {get: () => picture});
+    HTMLVideoElement.prototype.requestPictureInPicture = async function () { picture = this; };
+    Document.prototype.exitPictureInPicture = async () => { picture = null; };
+    record(AudioBufferSourceNode.prototype, 'start');
+  });
+  const press = name => page.getByRole('button', {name, exact: true}).click();
+  const calls = async (name, ...args) => {
+    await page.waitForFunction(name => window.calls.some(call => call[0] === name), name);
+    const seen = await page.evaluate(() => window.calls.splice(0));
+    assert.deepEqual(seen, [[name, ...args]]);
+  };
+  const holds = (check, arg) => page.waitForFunction(check, arg, {timeout: 5000});
+  const opens = async name => {
+    const [tab] = await Promise.all([page.context().waitForEvent('page'), press(name)]);
+    await tab.waitForLoadState();
+    const shown = [new URL(tab.url()).href, await tab.evaluate(() => document.body.innerText)];
+    await tab.close();
+    return shown;
+  };
+  assert.deepEqual(await opens('openURL'), [help, 'Help']);
+  assert.match((await opens('showFile')).join(' '), /^blob:.* Lamp 7$/);
+  assert.equal((await opens('openWindow'))[0], site.origin + '/');
+  await press('share');
+  await calls('share', '', {title: 'Lamp', url: site.origin + '/products/7'});
+  await press('copyText');
+  await calls('writeText', '', 'Lamp 7');
+  await press('haptic');
+  await calls('vibrate', '', 5);
+  await press('showPicker');
+  await calls('showPicker', 'day');
+  await press('saveFile');
+  await holds(() => window.saved?.join() === 'app:/data/lamp.txt,Lamp.txt');
+  await press('playSound');
+  await holds(() => window.calls.some(([name]) => name === 'start'));
+
+  await press('setScheme');
+  await holds(() => getComputedStyle(document.documentElement).colorScheme === 'dark');
+  await press('setLocale');
+  await reads('greeting', 'Hallo');
+  await press('setRootFontSize');
+  await holds(() => getComputedStyle(document.documentElement).fontSize === '20px');
+
+  const range = (...want) => holds(want => {
+    const field = document.getElementById('line');
+    return [field.value, field.selectionStart, field.selectionEnd].join() === want.join();
+  }, want);
+  await press('focus');
+  await holds(() => document.activeElement.id === 'line');
+  // A pointer would move the focus and the selection itself.
+  const activate = name => page.getByRole('button', {name, exact: true}).evaluate(button => button.click());
+  await activate('blur');
+  await holds(() => document.activeElement === document.body);
+  await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('h1')));
+  await activate('removeAllRanges');
+  await holds(() => getSelection().rangeCount === 0);
+  await press('selectText');
+  await range('one two', 0, 7);
+  await press('setSelectionRange');
+  await range('one two', 1, 3);
+  await press('setRangeText');
+  await holds(() => document.getElementById('line').value === '1 two');
+  await page.getByLabel('Note').selectText();
+  await press('format');
+  await holds(() => document.getElementById('note').value === '**one two**');
+
+  const shown = (id, state, want) => holds(([id, state, want]) => document.getElementById(id).matches(state) === want, [id, state, want]);
+  await press('showPopover');
+  await shown('tip', ':popover-open', true);
+  await press('hidePopover');
+  await shown('tip', ':popover-open', false);
+  await press('togglePopover');
+  await shown('tip', ':popover-open', true);
+  await press('togglePopover');
+  await shown('tip', ':popover-open', false);
+  await press('showModal');
+  await shown('sheet', ':modal', true);
+  await press('close');
+  await shown('sheet', ':modal', false);
+
+  await press('requestFullscreen');
+  await holds(() => document.fullscreenElement?.id === 'panel');
+  await activate('exitFullscreen');
+  await holds(() => !document.fullscreenElement);
+
+  await press('fastSeek');
+  await holds(() => document.getElementById('clip').currentTime === 3);
+  await press('requestPictureInPicture');
+  await holds(() => document.pictureInPictureElement?.id === 'clip');
+  await press('exitPictureInPicture');
+  await holds(() => !document.pictureInPictureElement);
+
+  await press('motion');
+  await reads('presses', '1');
+  await page.getByRole('button', {name: 'stopPropagation'}).click({button: 'right'});
+  await page.getByRole('link', {name: 'preventDefault'}).click();
+  await reads('presses', '1');
+  assert.equal(new URL(page.url()).pathname, '/products/7');
+  assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')));
+  assert.deepEqual(asked, []);
+
+  await press('openURL here');
+  await page.waitForURL(help);
+}, {session: 'commands', setup: outside}), 60000);
+
+test('buttons of a request page without state share, open a link and refresh', () => visit(async (page, reads) => {
+  await page.evaluate(() => {
+    Navigator.prototype.share = async data => { window.shared = data; };
+  });
+  const press = name => page.getByRole('button', {name}).click();
+  await press('Share');
+  await page.waitForFunction(() => window.shared);
+  assert.deepEqual(await page.evaluate(() => window.shared), {title: 'Lamp 7', url: site.origin + '/products/7'});
+  const [tab] = await Promise.all([page.context().waitForEvent('page'), press('Help')]);
+  await tab.waitForURL(help);
+  await tab.close();
+  assert.deepEqual(asked, []);
+  name = 'Lamp 8';
+  await press('Refresh');
+  await reads('name', 'Lamp 8');
+  assert.deepEqual(asked, ['/api/product/7']);
+  assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')));
+}, {session: 'stateless', setup: outside}), 30000);
 
 test('a guard, a keyed family and `current` start from the answers', () => visit(async (page, reads) => {
   await opens(page, reads);

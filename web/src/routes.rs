@@ -631,6 +631,16 @@ pub(crate) fn stateful_unkeyed(plan: &Plan) -> bool {
             let reads = reached(plan);
             reads.alias_top || only_router(plan) && (reads.stack || reads.tab || reads.record)
         }
+        || acts_on_answers(plan)
+}
+
+/// Whether the page has an answer and handlers beside it, such as a button that shares or refreshes
+/// it. Such a page runs a session even when it writes no state and opens no route.
+fn acts_on_answers(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && plan.mutations.is_empty()
+        && !plan.resources.is_empty()
+        && !plan.handlers.is_empty()
 }
 
 // A stack read can select the session writer for a URL shell. It cannot

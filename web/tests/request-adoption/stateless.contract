@@ -1,0 +1,22 @@
+routes nav:
+  shop "/" render=build
+  product "/products/:id" render=request
+
+type Product = { name: string }
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{id}"
+
+component App:
+  resource item = product(top(nav).params.id) when top(nav).name == "product" as shape Product else empty()
+  action shareItem:
+    share(title=item.name, url=`/products/${top(nav).params.id}`)
+  action help:
+    openURL("https://help.example/")
+  action again:
+    refresh item
+  view:
+    column:
+      text item.name role="heading" aria-level=1 testId="name"
+      button "Share" press=shareItem
+      button "Help" press=help
+      button "Refresh" press=again

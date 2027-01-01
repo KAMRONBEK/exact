@@ -527,6 +527,14 @@ fn publish_request_adoption() {
             "scroll",
             include_str!("request-adoption/scroll.contract").to_owned(),
         ),
+        (
+            "commands",
+            include_str!("request-adoption/commands.contract").to_owned(),
+        ),
+        (
+            "stateless",
+            include_str!("request-adoption/stateless.contract").to_owned(),
+        ),
         ("root", root_state()),
         ("controls", controls()),
         (
@@ -586,6 +594,19 @@ fn publish_request_adoption() {
         }
         if name == "markdown" {
             manifest["web_live_markdown"] = json!(true);
+        }
+        if name == "commands" {
+            manifest["web_live_markdown"] = json!(true);
+            manifest["modules"] = json!(["app-sources"]);
+            manifest["grants"] = json!(["clipboard.write"]);
+            let module = include_str!("request-adoption/commands.ts");
+            fs::write(app.join("app.ts"), module).unwrap();
+            fs::create_dir(app.join("assets")).unwrap();
+            let wav = include_bytes!("../../semantics/corpus/actions/assets/tick.wav");
+            fs::write(app.join("assets/tick.wav"), wav).unwrap();
+            fs::create_dir(app.join("strings")).unwrap();
+            fs::write(app.join("strings/en.json"), r#"{"greeting":"Hello"}"#).unwrap();
+            fs::write(app.join("strings/de.json"), r#"{"greeting":"Hallo"}"#).unwrap();
         }
         if name.starts_with("shell") {
             manifest["web_routes"] = json!({"client_shell":true});
@@ -647,7 +668,9 @@ fn publish_request_adoption() {
             ("linked", "Lamp 7", 0),
             ("bare", "Lamp 7", 0),
         ] {
-            if matches!(name, "scroll" | "shell-forms") && page != "answered" {
+            if matches!(name, "scroll" | "commands" | "stateless" | "shell-forms")
+                && page != "answered"
+            {
                 continue;
             }
             let url = match page {
