@@ -1034,7 +1034,11 @@ pub(crate) fn reachable_component_uses(
 /// slot's fill can lose a use in one of its copies only, so each one left can be any of them.
 /// Places that share an instance in `full` ([`Expanded::repeats`]) each have their own in
 /// `selected`, which can be any of those that stand there.
-fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<Vec<usize>> {
+pub(crate) fn checked_instances(
+    full: &Expanded,
+    selected: &Expanded,
+    pruned: bool,
+) -> Vec<Vec<usize>> {
     /// Every instance but the root with its parent and its call there, in the order of these.
     fn calls(ex: &Expanded) -> Vec<((usize, &str, Span), usize)> {
         let sites = ex.instances.iter().enumerate().skip(1);

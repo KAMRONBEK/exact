@@ -235,7 +235,7 @@ used	completion.exactNativeChain	54
 used	completion.exactPage	2
 used	completion.exactSurface	4
 used	completion.exactTime	2
-used	completion.exactViewport	42
+used	completion.exactViewport	40
 used	completion.fetches	105
 used	completion.modules	1
 used	completion.sources	113
@@ -394,7 +394,7 @@ used	opcode.Unit	1179
 used	opcode.Unwrap	1151
 used	pool.code	403997
 used	pool.data	997
-used	pool.strings	24185
+used	pool.strings	24183
 used	prop.accessibilityBusy	4
 used	prop.accessibilityChecked	36
 used	prop.accessibilityControls	29
@@ -525,7 +525,7 @@ used	resource.exactNativeChain	54
 used	resource.exactPage	2
 used	resource.exactSurface	4
 used	resource.exactTime	2
-used	resource.exactViewport	42
+used	resource.exactViewport	40
 used	resource.fetches	70
 used	resource.sources	44
 used	resources.args	239
@@ -764,7 +764,7 @@ used	table.redirects	2
 used	table.refusals	12
 used	table.regions	1342
 used	table.resource_pages	2
-used	table.resources	338
+used	table.resources	336
 used	table.route_form_widths	1
 used	table.route_sheet_options	2
 used	table.route_sheet_placements	1

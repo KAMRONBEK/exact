@@ -1448,6 +1448,24 @@ Both sides of an operator need compatible types (`type-operand`), and the branch
 
 `where` narrows a type. A `number where -10..10` is a number from -10 to 10, and a `string where !isEmpty` or `T[] where !isEmpty` has at least one character or item. The compiler must be able to prove the condition (`type-refinement-unproved`). For example, `max(0, min(10, n))` keeps `n` in range.
 
+When an action parameter has a `where`, supply every argument so the compiler can check the call. An event, a callback passed through a prop or `provide:`, or a mutation reply can supply any value of its type. Give it an action that checks the value first. Here the field can be empty while the saved name stays nonempty.
+
+```contract
+component App:
+  state draft = "Oak"
+  state name: string where !isEmpty = "Oak"
+  action save(value: string where !isEmpty):
+    name = value
+  action edit(value: string):
+    draft = value
+    if value != "":
+      save(value)
+  view:
+    column:
+      input value=draft input=edit aria-label="Name"
+      text name
+```
+
 ### Forms from JavaScript and Exact 2
 
 | Not Contract | Write |

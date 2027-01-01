@@ -1110,3 +1110,58 @@ fn shared_dispatch_counts_bindings_separately() {
     let wrong = at_limit.replacen("record(1, 2)", "record(1, false)", 1);
     assert_eq!(refused(&wrong).id, "type-argument");
 }
+
+fn bounded_callback(params: &str, members: &str, view: &str) {
+    let app = |bound: &str| {
+        contract::compile(&format!(
+            r#"source save() -> string:
+  method "POST"
+  url "https://a.example/save"
+
+component App:
+  state name = "a"
+  action edit({params}{bound}):
+    name = value
+{members}  view:
+    {view}
+"#
+        ))
+    };
+    app("").unwrap();
+    let error = app(" where !isEmpty").unwrap_err();
+    assert_eq!(error.id, "type-refinement-unproved", "{error}");
+    assert!(error.message.contains("without the `where`"), "{error}");
+}
+
+#[test]
+fn a_bounded_callback_cannot_take_input() {
+    bounded_callback(
+        "value: string",
+        "",
+        r#"input value=name input=edit aria-label="Name""#,
+    );
+}
+
+#[test]
+fn a_bounded_callback_cannot_be_provided_in_part() {
+    bounded_callback(
+        "id: string, value: string",
+        "  provide:\n    pick = edit(\"7\")\n",
+        r#"Pick()
+
+component Pick:
+  inject:
+    pick: action(string)
+  view:
+    button "Clear" press=pick("")"#,
+    );
+}
+
+#[test]
+fn a_bounded_callback_cannot_take_a_reply() {
+    bounded_callback(
+        "value: string",
+        "  mutation saved as shape string then edit\n  action go:\n    send saved = save()\n",
+        "button name press=go",
+    );
+}

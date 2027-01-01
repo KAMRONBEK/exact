@@ -288,7 +288,7 @@ pub(crate) struct Lowerer<'a> {
     /// Boxed, since unoptimised code copies a lowerer on the stack.
     sites: Option<Box<Sites>>,
     origin: Option<&'a mut origin::OriginState>,
-    text_styles: Option<&'a mut warnings::TextStyles>,
+    text_styles: Option<(&'a mut warnings::TextStyles, &'a [Vec<usize>])>,
     pub types: &'a Types,
     sharing: sharing::Sharing<'a>,
     pub root: &'a contract_syntax::Component,
@@ -514,6 +514,11 @@ fn lower_with_sites(
         .map(|f| contract_syntax::share_calls(&f.body, &is_fn))
         .collect();
     cx.native_scene = native_scene(profile, capture);
+    let instances = if text_styles.is_some() && ex.instances != full_ex.instances {
+        components_frames::checked_instances(full_ex, ex, false)
+    } else {
+        Vec::new()
+    };
     let mut l = Lowerer {
         file,
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
@@ -524,7 +529,7 @@ fn lower_with_sites(
         theme: Vec::new(),
         inherited_dials: Vec::new(),
         sites: capture.is_mapped().then(|| Box::new(Sites::declared(file, ex, full_ex.page_task, capture))),
-        text_styles,
+        text_styles: text_styles.map(|styles| (styles, instances.as_slice())),
         origin: origin.map(|origin| &mut origin.state),
         types,
         held: Default::default(),

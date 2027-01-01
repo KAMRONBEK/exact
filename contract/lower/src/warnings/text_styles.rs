@@ -25,8 +25,8 @@ impl crate::Lowerer<'_> {
         span: Span,
         instance: u32,
     ) {
-        if let Some(styles) = &mut self.text_styles {
-            let mut style = TextStyle {
+        if let Some((styles, instances)) = &mut self.text_styles {
+            let style = TextStyle {
                 native,
                 implicit_heading,
                 parent_horizontal_flex: self.parent_horizontal_flex,
@@ -55,21 +55,36 @@ impl crate::Lowerer<'_> {
                     .cloned()
                     .collect(),
             };
-            styles
-                .entry((span, instance, tag.to_owned()))
-                .and_modify(|known| {
-                    // A shared slot can have different parents but the same own style.
-                    if let Some(previous) = known.as_mut() {
-                        if previous.parent_horizontal_flex != style.parent_horizontal_flex {
-                            previous.parent_horizontal_flex = None;
-                            style.parent_horizontal_flex = None;
+            // Only the selected root uses these numbers. A retained body has its own instances.
+            let at = instance as usize;
+            let checked = if self.components.active_component == 0 && !instances.is_empty() {
+                &instances[at][..]
+            } else {
+                std::slice::from_ref(&at)
+            };
+            let mut record = |&owner: &usize, mut style: TextStyle| {
+                styles
+                    .entry((span, owner as u32, tag.to_owned()))
+                    .and_modify(|known| {
+                        // A shared slot can have different parents but the same own style.
+                        if let Some(previous) = known.as_mut() {
+                            if previous.parent_horizontal_flex != style.parent_horizontal_flex {
+                                previous.parent_horizontal_flex = None;
+                                style.parent_horizontal_flex = None;
+                            }
                         }
-                    }
-                    if known.as_ref() != Some(&style) {
-                        *known = None;
-                    }
-                })
-                .or_insert(Some(style));
+                        if known.as_ref() != Some(&style) {
+                            *known = None;
+                        }
+                    })
+                    .or_insert(Some(style));
+            };
+            if let Some((first, rest)) = checked.split_first() {
+                for owner in rest {
+                    record(owner, style.clone());
+                }
+                record(first, style);
+            }
         }
     }
 }

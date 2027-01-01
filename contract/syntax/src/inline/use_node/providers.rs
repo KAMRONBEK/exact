@@ -176,7 +176,7 @@ pub(in crate::inline) fn bind_injects<'a>(
             bind(p.name.clone(), value);
             continue;
         }
-        let action = p.ty.as_ref().is_some_and(is_action);
+        let action = ctx.file.callback(p);
         let provided = ctx
             .provides
             .iter()

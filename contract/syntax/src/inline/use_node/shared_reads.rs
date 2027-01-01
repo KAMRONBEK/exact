@@ -11,7 +11,7 @@ pub(super) fn shared_props(
     c.props
         .iter()
         .chain(&c.injects)
-        .filter(|p| !p.ty.as_ref().is_some_and(is_action))
+        .filter(|p| !ctx.file.callback(p))
         .filter(|p| computed(&child_subst[&p.name]))
         .filter(|p| shareable(&child_subst[&p.name], ctx))
         .map(|p| p.name.clone())
@@ -98,7 +98,7 @@ pub(super) fn share_instance_props(
             c.props
                 .iter()
                 .chain(&c.injects)
-                .filter(|p| p.ty.as_ref().is_some_and(is_action))
+                .filter(|p| ctx.file.callback(p))
                 .map(|p| p.name.clone()),
         )
         .collect();
@@ -250,7 +250,7 @@ fn share_view_props(
                     let value = callee.is_some_and(|c| {
                         c.props
                             .iter()
-                            .any(|p| p.name == arg.name && !p.ty.as_ref().is_some_and(is_action))
+                            .any(|p| p.name == arg.name && !ctx.file.callback(p))
                     });
                     if value && !names_action(&arg.value) {
                         arg.value = share(&arg.value);

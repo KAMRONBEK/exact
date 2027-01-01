@@ -173,3 +173,22 @@ component App:
     let error = contract::compile_path(&path).unwrap_err();
     assert_eq!(error.id, "contract-use-missing", "{error}");
 }
+
+#[test]
+fn an_unused_component_leaves_no_device_read() {
+    for (view, used) in [("text \"Home\"", false), ("Details()", true)] {
+        let plan = contract::compile(&format!(
+            r#"type Page = {{ platform: string }}
+component App:
+  view:
+    {view}
+component Details:
+  resource device = exactPage() as shape Page
+  view:
+    text device.platform
+"#
+        ))
+        .unwrap();
+        assert_eq!(plan.strings.iter().any(|s| s == "device@Details"), used);
+    }
+}

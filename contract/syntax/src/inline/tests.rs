@@ -1167,3 +1167,19 @@ component Counted(left: number[], right: number[])
         );
     }
 }
+
+#[test]
+fn a_record_named_action_shares_computed_reads() {
+    let source = r#"type action = { values: number[] }
+component App:
+  state n = 3
+  view:
+    Counted(data=action(values=range(n)))
+component Counted:
+  props:
+    data: action
+  view:
+    text `${data.values.length}/${data.values.length > 0}`
+"#;
+    assert_eq!(range_calls(source), 1);
+}

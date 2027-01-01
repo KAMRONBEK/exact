@@ -129,10 +129,6 @@ pub(crate) fn check(
     // owner, where the sink leaves it out.
     for (store, ct) in file.stores().iter().zip(&types.stores) {
         checker.check_component(store, ct, &types.component_scope(store, ct));
-        // A reply can be any value of its type.
-        for (action, span) in store.mutations.iter().flat_map(|m| m.continuations()) {
-            checker.check_whole_call(store, action, 0, *span);
-        }
     }
 
     // 6. Check every component's states, derives, actions, and views.
@@ -534,11 +530,15 @@ impl<'a> Checker<'a, '_> {
 
         // Check view tree.
         self.check_nodes(&c.view, &env, scope, c);
-        // A store's action under another name. The store's own bindings (`desk.edit`) keep its
+        // A reply can be any value of its type.
+        for (action, span) in c.mutations.iter().flat_map(|m| m.continuations()) {
+            self.check_whole_call(c, action, 0, *span);
+        }
+        // An action under another name. The store's own bindings (`desk.edit`) keep its
         // `where`, which holds for the calls of each reader.
         for b in c.provider_bindings().filter(|b| !b.name.contains('.')) {
             if let Expr::Ident(name, _) | Expr::Call(name, ..) = &b.expr {
-                if name.contains('.') && self.action_of(c, name).is_some() {
+                if self.action_of(c, name).is_some() {
                     self.check_expr(&b.expr, &env, scope, Some(c));
                 }
             }
@@ -982,10 +982,7 @@ impl<'a> Checker<'a, '_> {
                 // 3. Component action call (e.g. in a handler `press=setAge(x)`).
                 if let Some(c) = comp {
                     self.check_action_call_args(name, args, env, scope, c);
-                    // Only a store's member has a dot in its name.
-                    if name.contains('.') {
-                        self.check_whole_call(c, name, args.len(), *span);
-                    }
+                    self.check_whole_call(c, name, args.len(), *span);
                 }
             }
             Expr::RecordUpdate { base, fields, span } => {
@@ -1030,14 +1027,16 @@ impl<'a> Checker<'a, '_> {
             Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(..) | Expr::Hole(..) => {
             }
             Expr::Ident(name, span) => {
-                if let Some(c) = comp.filter(|_| name.contains('.')) {
+                if let Some(c) = comp.filter(|_| {
+                    name.contains('.') || matches!(scope.lookup(name), Some((_, Ty::Action(_))))
+                }) {
                     self.check_whole_call(c, name, 0, *span);
                 }
             }
         }
     }
 
-    /// Refuse a use of a store's action that gives `given` of its arguments and leaves others open,
+    /// Refuse a use of an action that gives `given` of its arguments and leaves others open,
     /// if a parameter has a `where`: the call that follows can bring any value.
     fn check_whole_call(&mut self, c: &Component, name: &str, given: usize, span: Span) {
         let Some((of, action)) = self.action_of(c, name) else {

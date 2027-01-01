@@ -789,7 +789,16 @@ fn reached(file: &File, visit: &mut dyn FnMut(&str, &Node)) -> BTreeSet<String> 
     };
     // Outlet expansion includes pending components only when a guard reads a resource.
     let expanded = crate::inline::routes::expand_outlets(file, &root.view);
-    let mut worklist = vec![(&root.name, expanded.as_deref().unwrap_or(&root.view))];
+    reached_from(file, expanded.as_deref().unwrap_or(&root.view), visit)
+}
+
+pub(crate) fn reached_from(
+    file: &File,
+    view: &[Node],
+    visit: &mut dyn FnMut(&str, &Node),
+) -> BTreeSet<String> {
+    let root = &file.components[0];
+    let mut worklist = vec![(&root.name, view)];
     let mut seen = BTreeSet::from([root.name.clone()]);
     while let Some((component, view)) = worklist.pop() {
         for node in Node::walk(view) {

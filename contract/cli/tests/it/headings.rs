@@ -514,3 +514,43 @@ fn grouped_header_level_belongs_to_the_title_only() {
         .collect();
     assert_eq!(lines, [19]);
 }
+
+#[test]
+fn a_heading_after_shared_calls_keeps_its_role() {
+    let source = r#"component App
+  view
+    column
+      Cell()
+      Cell()
+      Cell()
+      Books()
+component Cell
+  view
+    column
+      Small()
+      Small()
+
+component Books
+  view
+    list listStyle="inset-grouped"
+      section
+        header
+          row
+            text "Books" aria-level=3
+            box flex=1
+            text "3 of 8" aria-level=3
+        row
+          text "One"
+component Small
+  view
+    text "Cell"
+"#;
+    let (plan, warnings) = contract::compile_warned(source);
+    plan.unwrap();
+    let lines: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.id == "lower-level-without-heading")
+        .map(|w| w.span.line)
+        .collect();
+    assert_eq!(lines, [22]);
+}

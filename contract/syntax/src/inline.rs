@@ -512,17 +512,6 @@ fn expand_once<'a>(
     };
     let app_root = !matches!(root_kind, Root::Body(_));
     let visit_visible = file.components.iter().find_map(visit_visible::asked);
-    // Only the app owns the device facts shared by all instances.
-    if app_root {
-        for c in file.components.iter().skip(1) {
-            for r in c.resources.iter().filter(|r| reads_device(r)) {
-                root.resources.push(ResourceDecl {
-                    name: hoisted(&c.name, &r.name),
-                    ..r.clone()
-                });
-            }
-        }
-    }
     // The router precedes authored initializers. Type checking supplies its type,
     // and launch replaces the placeholder with the initial URL (LLP 1038 D3).
     if let Some(routes) = &file.routes {
@@ -566,6 +555,24 @@ fn expand_once<'a>(
         })
         .flatten();
     let source_view = screen.as_deref().unwrap_or(view_after_outlet);
+    // Only the app owns the device facts shared by all instances.
+    if app_root {
+        let mut reached = None;
+        for c in file.components.iter().skip(1) {
+            for r in c.resources.iter().filter(|r| reads_device(r)) {
+                let used = reached.get_or_insert_with(|| {
+                    crate::normalize_vnext::reached_from(file, source_view, &mut |_, _| ())
+                });
+                if !used.contains(&c.name) {
+                    break;
+                }
+                root.resources.push(ResourceDecl {
+                    name: hoisted(&c.name, &r.name),
+                    ..r.clone()
+                });
+            }
+        }
+    }
     let renamed = rename_nodes(source_view, &BTreeMap::new(), 0, &discarded_slots);
     let mut ctx = Ctx {
         file,
