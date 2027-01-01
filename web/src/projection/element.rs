@@ -225,7 +225,8 @@ pub(super) fn open(
     };
     // A covered page can itself be the text or the field.
     let live_markdown_before = page.shows_live_markdown;
-    let mut saved_live_markdown = None;
+    let mut saved_live_markdown =
+        (tag == "dialog" || node.props.contains(PropId::Popover)).then_some(live_markdown_before);
     page.shows_live_markdown |= crate::live_replies::opens(plan, site.0 as usize, tag, node.props);
     let heading = heading_tag(node.props).map_err(|e| at(unsupported(e)))?;
     let tag = heading.as_deref().unwrap_or(tag);
@@ -601,8 +602,9 @@ pub(super) fn open(
                     if covered {
                         page.covered = true;
                         collect_links = false;
+                        // Only the browser knows whether the list fits beside its detail.
+                        saved_live_markdown = Some(live_markdown_before);
                         if !shown || modal.is_some() {
-                            saved_live_markdown = Some(live_markdown_before);
                             attrs.push_if(!*split, " data-route-pane");
                             if !*split
                                 && crate::page_scroll::modal_presenter(plan)

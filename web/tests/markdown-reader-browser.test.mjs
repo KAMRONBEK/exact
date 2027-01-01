@@ -47,7 +47,7 @@ component App:
 `;
 
 // Serves a routed app whose Markdown reader answers its n-th request if `answer(n)` is true.
-async function readerSite(client_shell,answer,run,{presentation='""',runs=true,contract=source(presentation)}={}){
+async function readerSite(client_shell,answer,run,{presentation='""',runs=true,contract=source(presentation),engine}={}){
   const root=mkdtempSync(join(tmpdir(),'exact-reader-retry-')),app=join(root,'app'),out=join(root,'site');
   let browser,server;
   const errors=[],asked=[];
@@ -70,7 +70,7 @@ async function readerSite(client_shell,answer,run,{presentation='""',runs=true,c
       if(pathname.endsWith('.wasm')&&!answer(asked.push(pathname)))return new Response('missing',{status:404,headers:{...headers,'Cache-Control':'max-age=31536000'}});
       return new Response(found.body,{headers});
     }});
-    browser=await suiteBrowser();
+    browser=await suiteBrowser(engine);
     const page=await browser.newPage();
     page.on('pageerror',error=>errors.push(error.message));
     page.setDefaultTimeout(4000);
@@ -238,8 +238,7 @@ test('a Markdown reader that the browser refuses to run is not asked for again',
   },{runs:false});
 },30000);
 
-test('a list loads the Markdown reader when a wider window shows it below a sheet',async()=>{
-  const contract=`routes nav:
+const listReader=`routes nav:
   home "/" split Home width=320:
     about "/about" About:
       note "/about/note" modal Note
@@ -268,6 +267,7 @@ component Note:
       button "Count" press=bump
       text count testId="count"
 `;
+test('a list loads the Markdown reader when a wider window shows it below a sheet',async()=>{
   for(const shell of [false,true])await readerSite(shell,()=>true,async({page,quiet,url,reads})=>{
     await page.setViewportSize({width:500,height:700});
     await page.goto(url('/about/note'));
@@ -278,7 +278,7 @@ component Note:
     await page.setViewportSize({width:1000,height:700});
     await reads('preview','first');
     await quiet(1);
-  },{contract});
+  },{contract:listReader});
 },30000);
 
 // The list of a hand-written split below a page and a sheet. An even count takes its column away.
@@ -352,3 +352,55 @@ for(const [name,path,contract,cover,show] of [
     await quiet(2);
   },{contract});
 },30000);
+
+for(const engine of ['chromium','firefox','webkit']){
+  test('a narrow split detail waits for its list before loading the reader in '+engine,async()=>{
+    await readerSite(false,()=>true,async({page,quiet,url,reads})=>{
+      await width(500)(page);
+      await page.goto(url('/about'));
+      await reads('preview','**first**');
+      expect(await page.locator('link[rel=preload][href*="reader."]').count()).toBe(0);
+      await quiet(0);
+      await width(1000)(page);
+      await reads('preview','first');
+      await quiet(1);
+    },{contract:listReader,engine});
+  },30000);
+
+  for(const [kind,button,panel] of [
+    ['dialog','press=open','dialog id="preview" aria-label="Preview"'],
+    ['popover','popovertarget="preview"','column id="preview" popover="auto"'],
+  ])for(const inline of [false,true])test(`a closed ${kind} waits to start the ${inline?'inline':'shared'} reader in ${engine}`,async()=>{
+    const routes=inline?'':'routes nav:\n  home "/"\n    about "/about"\n';
+    const contract=`${routes}component App:
+  state draft = "**first**"
+  action edit(value: string):
+    draft = value
+  ${kind==='dialog'?'action open:\n    showModal("preview")':''}
+  view:
+    column:
+      input value=draft input=edit aria-label="Draft"
+      button "Preview" ${button}
+      ${panel}:
+        text draft markup="markdown" testId="preview"
+`;
+    await readerSite(false,()=>true,async({page,quiet,url,reads})=>{
+      // An inline reader can start without making a request.
+      await page.addInitScript(()=>{
+        globalThis.starts=0;
+        const start=WebAssembly.instantiate;
+        WebAssembly.instantiate=(...args)=>{starts++;return start(...args);};
+      });
+      await page.goto(url('/'));
+      await page.getByRole('textbox').fill('**second**');
+      await quiet(0);
+      expect(await page.evaluate(()=>starts)).toBe(0);
+      expect(await page.locator('link[rel=preload][href*="reader."]').count()).toBe(0);
+      await reads('preview','**second**');
+      await press('Preview')(page);
+      await reads('preview','second');
+      await quiet(inline?0:1);
+      expect(await page.evaluate(()=>starts)).toBe(1);
+    },{contract,engine});
+  },30000);
+}

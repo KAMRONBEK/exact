@@ -461,15 +461,16 @@ pub(crate) fn bundle_module(
     embed: &EmbedBuild,
     app_id: Option<&str>,
 ) -> Result<String, String> {
+    let (shared_css, urls) = crate::svg_refs::shared_sheet(plan, root_css);
     // Two versions of an app on one page each find their own sheet by it.
-    let app_hash = digest(&[&crate::route_window::app_id_hash(plan, app_id), root_css]);
+    let app_hash = digest(&[&crate::route_window::app_id_hash(plan, app_id), &shared_css]);
     let mut app_hash = app_hash[..16].to_owned();
     if plan.facts.embedded_faces.is_some() {
         // The sheet names the fonts of its folder.
         app_hash.push_str(BESIDE);
     }
     let shadow_sheet = shadow_css(root_css);
-    let light_sheet = light_scope_css(&app_hash, root_css);
+    let light_sheet = light_scope_css(&app_hash, &shared_css);
     let markup_len = page.html.len().saturating_sub(page.shape_data.len());
     let markup = &page.html[..markup_len];
     let initial_html_json = serde_json::to_string(markup).unwrap_or_else(|_| "\"\"".into());
@@ -691,6 +692,46 @@ function __faces(doc,signal){{\n\
     let anchors = anchors.concat();
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
+    // A style can change every frame. Only a new subtree or a change to an id or an
+    // IDREF needs the tree walk. A row's URL can be quoted to protect its key.
+    // A name that the mount does not hold means an element of the host page.
+    let svg = crate::svg_refs::local_references(plan);
+    let drawing = crate::control_emission::pick(
+        svg,
+        r##"const __named=id=>{
+  const own=id.startsWith(instId+'-')?id.slice(instId.length+1):id,held=instId+'-'+own;
+  return r.querySelector('#'+CSS.escape(held))?held:own;
+};
+const __url=id=>'url("#'+CSS.escape(__named(id))+'")';
+const __drawing=el=>{
+  const href=el.ownerSVGElement&&el.getAttribute('href');
+  if(href?.startsWith('#')){
+    const next='#'+__named(href.slice(1));
+    if(next!==href)el.setAttribute('href',next);
+  }
+  const css=el.getAttribute('style');
+  if(css?.includes('url(')){
+    const next=css.replace(/url\(\s*(["']?)#((?:\\[^]|[^\\])*?)\1\s*\)/g,(url,_,text)=>{
+      const id=text.replace(/\\(?:([\da-f]{1,6})\s?|([^]))/gi,(_,hex,char)=>hex?String.fromCodePoint('0x'+hex):char);
+      return __named(id)===id?url:__url(id);
+    });
+    if(next!==css)el.setAttribute('style',next);
+  }
+};
+"##,
+    );
+    let drawings = crate::control_emission::optional(svg, || {
+        format!(
+            "for(const el of root.querySelectorAll('[style*=\"url(\"],svg [href]'))__drawing(el);\n{urls}"
+        )
+    });
+    let changes = crate::control_emission::choose(
+        svg,
+        "records=>{for(const {attributeName:name,target} of records){\
+         if(name!=='style'&&name!=='href')return __prefixTree(r);__drawing(target);}}",
+        "()=>__prefixTree(r)",
+    );
+    let watched = crate::control_emission::pick(svg, ",'style','href'");
     // The host can stand in a frame, so `document` and `window` are its own in the whole mount.
     // Another module on the page counts its mounts too, so each starts at a place of its own. The
     // ids keep the form that `idref` reserves, `ex` and digits.
@@ -738,7 +779,7 @@ export function mount(host,opts={{}}){{\n\
   }}\n\
   const r=container;{mode}\n\
   r.innerHTML=__INITIAL_HTML;\n\
-  const __prefixTree=root=>{{\n\
+  {drawing}const __prefixTree=root=>{{\n\
     if(shadow||!root||!root.querySelectorAll)return;\n\
     for(const el of root.querySelectorAll('[id]')){{\n\
       const cur=el.getAttribute('id');\n\
@@ -752,7 +793,7 @@ export function mount(host,opts={{}}){{\n\
         if(next!==cur)el.setAttribute(attr,next);\n\
       }}\n\
     }}\n\
-  }};\n\
+  {drawings}}};\n\
   __prefixTree(r);\n\
   const doc=r.getRootNode();\n\
   const __activeEl=()=>{{const a=doc.activeElement;return a&&r.contains(a)?a:null;}};\n\
@@ -775,8 +816,8 @@ export function mount(host,opts={{}}){{\n\
   const clearTimeout=id=>{{__timers.delete(id);globalThis.clearTimeout(id);}};\n\
   const clearInterval=id=>{{__timers.delete(id);globalThis.clearInterval(id);}};\n\
   if(!shadow){{\n\
-    const __idMo=new __MO(()=>__prefixTree(r));\n\
-    __idMo.observe(r,{{childList:true,subtree:true,attributes:true,attributeFilter:['id',...__IDREF_ATTRS]}});\n\
+    const __idMo=new __MO({changes});\n\
+    __idMo.observe(r,{{childList:true,subtree:true,attributes:true,attributeFilter:['id',...__IDREF_ATTRS{watched}]}});\n\
   }}\n\
   const __baseDestroy=r.exactDestroy;\n\
   routeEmbedAc.signal.addEventListener('abort',()=>{{for(const o of __obs)try{{o.disconnect();}}catch{{}}for(const c of __chans)try{{c.close();}}catch{{}}for(const id of __timers)try{{globalThis.clearTimeout(id);globalThis.clearInterval(id);}}catch{{}}__timers.clear();{retire}}},{{once:true}});\n\

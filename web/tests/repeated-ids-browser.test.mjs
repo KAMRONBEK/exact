@@ -1,9 +1,10 @@
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {press, publishedPages, text} from './support/published-pages.mjs';
 
-const {place, publish, published, newPage} = publishedPages();
+const {place, publish, published} = publishedPages();
 const hello = JSON.parse(readFileSync(resolve(import.meta.dir, '../../apps/hello/app.json'), 'utf8'));
 const files = {'app.json': JSON.stringify({...hello, data: ['kind'], web_shortcuts: {in_editors: [], when_hidden: ['chord']}})};
 
@@ -161,7 +162,7 @@ const selects = `component App:
 
 // Opens a page whose `#a` and `#b` each hold the app, and gives the second one to `check`.
 // With `alone` the app is the page.
-async function mounted({site}, {shadow, fragment, alone}, check) {
+async function mounted({site}, {shadow, fragment, alone, engine}, check) {
   const html = fragment || alone ? readFileSync(join(site, 'index.html'), 'utf8') : '';
   const body = alone ? html : fragment ? `<div id="a"></div><div id="b"><div id="part"><template shadowrootmode="open">${html}</template></div></div>`
     : `<div id="a"></div><div id="b"></div><script type="module">
@@ -170,10 +171,12 @@ async function mounted({site}, {shadow, fragment, alone}, check) {
     </script>`;
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request => {
     const {pathname} = new URL(request.url);
+    if (pathname === '/favicon.ico') return new Response(null, {status: 204});
     return pathname === '/' ? new Response('<!doctype html>' + body, {headers: {'content-type': 'text/html'}})
       : new Response(Bun.file(join(site, pathname)));
   }});
-  const page = await newPage(), errors = [];
+  const browser = await suiteBrowser(engine);
+  const page = await browser.newPage(), errors = [];
   page.setDefaultTimeout(5000);
   page.on('pageerror', error => errors.push(error.message));
   try {
@@ -181,7 +184,7 @@ async function mounted({site}, {shadow, fragment, alone}, check) {
     await check(page.locator(alone ? 'body' : '#b'), page);
     expect(errors).toEqual([]);
   } finally {
-    await page.context().close();
+    await browser.close();
     server.stop(true);
   }
 }
@@ -364,3 +367,149 @@ for (const [name, flags, mode] of [
     await said('0/0');
   });
 }, 120000);
+
+const drawingApp = `component App:
+  state other = false
+  action swap:
+    other = !other
+  view:
+    column:
+      button "Swap" press=swap
+      svg width=40 height=40:
+        defs:
+          linearGradient id="ink":
+            stop offset=0 stop-color="red"
+          linearGradient id="wash":
+            stop offset=0 stop-color="blue"
+          path id="mark" d="M0 0h10v40h-10z"
+          path id="bar" d="M0 0h20v40h-20z"
+        rect width=40 height=40 fill=(other ? "url(#wash)" : "url(#ink)"):
+          @media (min-width: 600px):
+            stroke="url(#wash)"
+        use href=(other ? "#bar" : "#mark")
+        circle r=9 fill="url(#page)"
+        use href="#page"
+`;
+
+// Styles that the publisher moves from the elements to the sheet of the app.
+const sheetApp = `type Window = {pointer: string}
+
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    svg width=40 height=40:
+      defs:
+        linearGradient id="ink":
+          stop offset=0 stop-color="red"
+        linearGradient id="wash":
+          stop offset=0 stop-color="blue"
+        clipPath id="half":
+          rect width=20 height=40
+${'      rect width=40 height=40 fill="url(#ink)" stroke="url(#wash)" clip-path="url(#half)"\n'.repeat(4)}\
+      circle r=9 fill=(viewport.pointer == "coarse" ? "url(#wash)" : "url(#ink)")
+`;
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  test(`two light DOM mounts draw with their own SVG references in ${engine}`, async () => {
+    const app = publish('drawing-' + engine, drawingApp, '--embed');
+    await mounted(app, {shadow: false, engine}, async (second, page) => {
+      const drawing = host => host.evaluate(root => {
+        const svg = root.querySelector('svg'), style = getComputedStyle(svg.querySelector('rect'));
+        const target = value => {
+          const id = value.split('#')[1]?.split(/[")]/)[0], node = document.getElementById(id);
+          return svg.contains(node) ? id.split('-').at(-1) : value;
+        };
+        const use = svg.querySelector('use');
+        return [target(style.fill), target(style.stroke), target(use.getAttribute('href')), use.getBBox().width];
+      });
+      expect(await drawing(second)).toEqual(['ink', 'wash', 'mark', 10]);
+      await second.getByRole('button').click();
+      expect(await drawing(second)).toEqual(['wash', 'wash', 'bar', 20]);
+      expect(await drawing(page.locator('#a'))).toEqual(['ink', 'wash', 'mark', 10]);
+      // The drawing does not hold `page`, so its references mean an element of the page around it.
+      expect(await second.evaluate(root => [getComputedStyle(root.querySelector('circle')).fill,
+        root.querySelector('use:last-of-type').getAttribute('href')])).toEqual(['url("#page")', '#page']);
+    });
+  }, 30000);
+
+  test(`a drawing whose styles are in the sheet of the app uses its own definitions in ${engine}`, async () => {
+    const app = publish('sheet-' + engine, sheetApp, '--embed');
+    for (const shadow of [false, true]) await mounted(app, {shadow, engine}, async (second, page) => {
+      for (const host of [second, page.locator('#a')]) expect(await host.evaluate(host => {
+        const svg = (host.shadowRoot ?? host).querySelector('svg');
+        const target = value => {
+          const id = value.split('#')[1]?.split(/[")]/)[0], node = svg.getRootNode().getElementById(id);
+          return svg.contains(node) ? id.split('-').at(-1) : value;
+        };
+        const rect = getComputedStyle(svg.querySelector(':scope>rect')), circle = getComputedStyle(svg.querySelector('circle'));
+        return [rect.fill, rect.stroke, rect.clipPath, circle.fill].map(target);
+      })).toEqual(['ink', 'wash', 'half', 'ink']);
+    });
+  }, 30000);
+}
+
+// The sheet names the definitions of both badges, and the last shape can outlive its own. A row
+// key and two names hold characters that end a URL.
+const namesApp = `type Window = {pointer: string}
+
+component App:
+  resource viewport = exactViewport() as shape Window
+  state held = true
+  action drop:
+    held = false
+  view:
+    column:
+      button "Drop" press=drop
+      Badge(ink="red")
+      Badge(ink="blue")
+      svg width=40 height=40:
+        defs:
+          linearGradient id="edge(ink)":
+            stop offset=0 stop-color="red"
+          linearGradient id="soft shade":
+            stop offset=0 stop-color="blue"
+        rect width=40 height=40 fill="url('#edge(ink)')" stroke=(held ? "url('#soft shade')" : "url('#edge(ink)')")
+      for name in ["d')", "a b"] key=name:
+        svg width=40 height=40:
+          defs:
+            linearGradient id="wash":
+              stop offset=0 stop-color=(name == "a b" ? "red" : "blue")
+          rect width=40 height=40 fill=(held ? "url(#wash)" : "none") stroke="url(#wash)"
+      svg width=40 height=40:
+        if held:
+          linearGradient id="page":
+            stop offset=0 stop-color="red"
+        circle r=9 fill=(viewport.pointer == "coarse" ? "none" : "url(#page)") stroke="url(#page)"
+component Badge(ink: string):
+  resource viewport = exactViewport() as shape Window
+  view:
+    svg width=40 height=40:
+      defs:
+        linearGradient id="ink":
+          stop offset=0 stop-color=ink
+      rect width=40 height=40 fill=(viewport.pointer == "coarse" ? "none" : "url(#ink)"):
+        @media (min-width: 600px):
+          stroke="url(#ink)"
+`;
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  test(`light DOM mounts tell apart every form of a reference in ${engine}`, async () => {
+    const app = publish('names-' + engine, namesApp, '--embed');
+    await mounted(app, {shadow: false, engine}, async (second, page) => {
+      // For each shape, whether its fill and stroke name a gradient of its own drawing.
+      const own = host => host.evaluate(root => [...root.querySelectorAll('svg')].map(svg => {
+        const shape = svg.querySelector(':scope>rect,:scope>circle'), style = getComputedStyle(shape);
+        return [style.fill, style.stroke].map(value => {
+          if (!value.startsWith('url(')) return value;
+          const id = /^url\((["']?)#(.*?)\1\)/.exec(value)[2].replace(/\\(.)/g, '$1');
+          return svg.contains(document.getElementById(id)) || id;
+        });
+      }));
+      const none = 'none';
+      const before = [[true, true], [true, true], [true, true], [true, true], [true, true], [true, true]];
+      for (const host of [second, page.locator('#a')]) expect(await own(host)).toEqual(before);
+      await second.getByRole('button').click();
+      expect(await own(second)).toEqual([[true, true], [true, true], [true, true], [none, true], [none, true], ['page', 'page']]);
+      expect(await own(page.locator('#a'))).toEqual(before);
+    });
+  }, 30000);
+}

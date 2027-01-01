@@ -490,8 +490,7 @@ component App:
     assert!(!text(&files["index.html"]).contains(r#"rel="preload" as="fetch""#));
 }
 
-/// The page below another may itself be the Markdown text or the field. A list that a wide window shows
-/// beside its detail is in view.
+/// The page below another may itself be the Markdown text or the field.
 #[test]
 fn a_document_does_not_preload_the_reader_for_a_page_that_another_covers() {
     for (shape, page) in [
@@ -538,8 +537,106 @@ component App:
         for (document, preloads) in [("index.html", true), ("about/index.html", false)] {
             let html = std::str::from_utf8(&files[document]).unwrap();
             let link = r#"<link rel="preload" as="fetch" href="/assets/reader."#;
-            let expected = preloads || shape == "split";
-            assert_eq!(html.contains(link), expected, "{shape}: {document}");
+            assert_eq!(html.contains(link), preloads, "{shape}: {document}");
+        }
+    }
+}
+
+fn live_markdown_page(source: &str) -> String {
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let manifest =
+        r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"web_live_markdown":true}"#;
+    std::fs::write(request.app.join("app.json"), manifest).unwrap();
+    let files = crate::prepare(&request).unwrap().files;
+    String::from_utf8(files["index.html"].clone()).unwrap()
+}
+
+/// A windowed list publishes its first rows by another path than other elements.
+#[test]
+fn a_closed_popover_that_is_a_windowed_list_does_not_preload_the_reader() {
+    for (popover, preloads) in [("", true), (r#"popover="auto""#, false)] {
+        let html = live_markdown_page(&format!(
+            r#"routes nav:
+  home "/"
+    about "/about"
+component App:
+  state draft = "**hello**"
+  action edit(v: string):
+    draft = v
+  view:
+    column:
+      input value=draft input=edit aria-label="Draft"
+      list virtualized=true height=100 estimated-item-height=20 {popover}:
+        for i in range(10) key=i:
+          row height=20:
+            text draft markup="markdown"
+"#
+        ));
+        assert!(html.contains("window-rail"), "{popover}");
+        let link = r#"<link rel="preload" as="fetch" href="/assets/reader."#;
+        assert_eq!(html.contains(link), preloads, "{popover}");
+    }
+}
+
+/// A page whose dialog holds no live Markdown starts its reader at once, and carries no code to wait.
+#[test]
+fn only_a_reader_inside_a_dialog_or_popover_waits_for_it() {
+    for (outside, inside, waits) in [
+        (r#"text draft markup="markdown""#, r#"text "About""#, false),
+        (
+            r#"textarea bind=draft markup="markdown" aria-label="Source""#,
+            r#"text "About""#,
+            false,
+        ),
+        (r#"text "About""#, r#"text draft markup="markdown""#, true),
+        (
+            r#"text "About""#,
+            r#"textarea bind=draft markup="markdown" aria-label="Source""#,
+            true,
+        ),
+        ("Preview(draft=draft)", "Preview(draft=draft)", true),
+        (
+            "Preview(draft=draft)\n      Preview(draft=draft)",
+            r#"text "About""#,
+            false,
+        ),
+        (
+            "Panel(name=\"one\"):\n        text draft markup=\"markdown\"\n      Panel(name=\"two\"):\n        text \"Help\"",
+            r#"text "About""#,
+            true,
+        ),
+    ] {
+        for panel in ["dialog", r#"column popover="auto""#] {
+            let html = live_markdown_page(&format!(
+                r#"component App:
+  state draft = "**hello**"
+  action edit(v: string):
+    draft = v
+  view:
+    column:
+      input value=draft input=edit aria-label="Draft"
+      {outside}
+      {panel} id="panel" aria-label="Panel":
+        {inside}
+component Preview:
+  props:
+    draft: string
+  view:
+    text draft markup="markdown"
+component Panel(name: string):
+  slot
+  view:
+    dialog id=name aria-label="Other":
+      children
+"#
+            ));
+            assert!(html.contains("ensureReader"), "{outside} {inside}");
+            assert_eq!(
+                html.contains("readerNodes"),
+                waits,
+                "{outside} {panel} {inside}"
+            );
         }
     }
 }

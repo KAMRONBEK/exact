@@ -9,23 +9,22 @@ function readerUnavailable(){
   liveReader=null;
   readerWarn();
 }
-// Undefined until the reader arrives, and null where it cannot run.
-/*file{*/// The elements that wait for it. A load that failed starts again when the browser is online,
-// when another element needs the reader, and after a pause that doubles.
+/*wait{*/// Check after the turn that places the node. A list can mount many rows in one turn.
 const readerNodes=new Set();
-let readerAsks=false,readerFailed,readerTimer,readerPause=2000/*covered{*/,readerCover/*}else{*//*}covered*/;
-function ensureReader(node){
+/*pages{*/let readerCover;
+/*}else{*//*}pages*//*file{*/let readerAsks=false,readerFailed,readerTimer,readerPause=2000;
+/*}else{*//*}file*/function ensureReader(node){
   if(liveReader!==undefined||readerNodes.has(node))return;
   readerNodes.add(node);
-  // The turn that calls this has not placed the node yet. Rows that mount one after
-  // another ask at most once a second.
-  if(readerFailed===undefined)queueMicrotask(askReader);
-  else{
+  /*file{*/if(readerFailed===undefined)/*}else{*//*}file*/queueMicrotask(askReader);
+  /*file{*/else{
+    // After a failure, new rows ask at most once a second.
     clearTimeout(readerTimer);
     readerTimer=setTimeout(askReader,readerFailed+1000-performance.now());
   }
+  /*}else{*//*}file*/
 }
-function readerRefused(){
+/*file{*/function readerRefused(){
   readerAsks=false;
   readerFailed=performance.now();
   clearTimeout(readerTimer);
@@ -34,22 +33,23 @@ function readerRefused(){
   readerWarn();
 }
 addEventListener('online',()=>{readerPause=2000;askReader();});
-async function askReader(){
-  if(liveReader!==undefined||readerAsks||hidden)return;
+/*}else{*//*}file*/async function askReader(){
+  if(liveReader!==undefined||/*file{*/readerAsks||/*}else{*//*}file*/hidden)return;
   for(const node of readerNodes)if(!r.contains(node))readerNodes.delete(node);
-  /*covered{*/readerCover?.disconnect();
+  /*panels{*/r.removeEventListener('toggle',askReader,true);
+  /*}else{*//*}panels*//*pages{*/readerCover?.disconnect();
   removeEventListener('resize',askReader);
-  // A page under a sheet is inert but in view, so only its style tells. The page above
-  // it can leave or become a sheet, and a wider window can have room for a list.
-  if(readerNodes.size&&[...readerNodes].every(node=>node.closest('COVERED')?.checkVisibility({visibilityProperty:true})===false)){
-    readerCover??=new MutationObserver(askReader);
+  /*}else{*//*}pages*/if(!readerNodes.size)return;
+  /*covered{*/// A page under a sheet is inert but in view. Only its style tells.
+  if([...readerNodes].every(node=>node.closest('COVERED')?.checkVisibility({visibilityProperty:true})===false)){
+    /*panels{*/r.addEventListener('toggle',askReader,true);
+    /*}else{*//*}panels*//*pages{*/readerCover??=new MutationObserver(askReader);
     readerCover.observe(r,{subtree:true,childList:true,attributeFilter:['inert','navigationpresentation','data-route-list','data-route-pane','data-route-top','data-route-width']});
     // A media query alone can show a list.
     addEventListener('resize',askReader);
-    return;
+    /*}else{*//*}pages*/return;
   }
-  /*}else{*//*}covered*/if(!readerNodes.size)return;
-  readerAsks=true;
+  /*}else{*//*}covered*//*file{*/readerAsks=true;
   let bytes;
   try{
     // The cache can hold the answer that failed.
@@ -57,12 +57,15 @@ async function askReader(){
     bytes=await reply.arrayBuffer();
   }catch{return readerRefused();}
   await startReader(bytes);
-  readerNodes.clear();
-}/*}else{*/function ensureReader(){
+  /*}else{*/loadReader();
+  /*}file*/readerNodes.clear();
+}
+/*}else{*//*}wait*//*inline{*/function /*panels{*/loadReader/*}else{*/ensureReader/*}panels*/(){
   if(liveReader!==undefined)return;
   liveReader=null;
   Promise.resolve().then(()=>startReader(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))));
-}/*}file*/
+}
+/*}else{*//*}inline*/
 async function startReader(bytes){
   try{
     const {instance}=await WebAssembly.instantiate(bytes);

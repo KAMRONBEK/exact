@@ -662,6 +662,23 @@ A client-routed page can read a transcript from a serving source, even with no b
 
 The publisher includes the shared Rust reader only for a changing binding. In a release of an app with `client_shell` or several routes, the pages load it from one file, `/assets/reader.<hash>.wasm`, when the page first shows a changing text, a Markdown field or a field with `atoms`. The browser fetches it once if the host lets it keep `/assets/`. Until it arrives, the text shows its source. If the request fails, the page asks again when the browser is back online, when another such text or field appears, and after pauses that double from two seconds to an hour. A page that another covers asks only when it is shown. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the browser refuses to run the reader, the source stays visible. The reader formats up to 64 KiB of UTF-8, where a curly quote or a dash takes three bytes. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal, `##` and `**` included, and a development page says so in the console. To format a text with links, set [`data-markdown-links="true"`](#links-tables-and-previews) on it. Use typed runs for feeds.
 
+If a split list contains the only preview, the browser waits until the list fits beside its detail or the visitor returns to the list. A preview inside a closed dialog or popover waits until it opens. In this example, edit the draft before pressing Preview. The dialog formats the latest draft.
+
+```contract
+component App:
+  state draft = "**first**"
+  action edit(value: string):
+    draft = value
+  action open:
+    showModal("preview")
+  view:
+    column:
+      input value=draft input=edit aria-label="Draft"
+      button "Preview" press=open
+      dialog id="preview" aria-label="Preview":
+        text draft markup="markdown"
+```
+
 ### Quote across a Markdown preview
 
 An app can draw a card or a grid between paragraphs and still receive one selection in the original Markdown. Declare `"data": ["markdown-source"]` in `app.json`. Give the preview column the full source and a `selectionchange` handler. Give each block the exact source it replaces, including any fence markers, attributes and link destinations.

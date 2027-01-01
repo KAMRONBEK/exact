@@ -86,12 +86,11 @@ component Missing:
 let work, browser, site = 0;
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'orientation-lock-'));
-  const split = source.replace('home "/" Home\n  detail', 'home "/" split Home width=280 minWidth=600:\n    detail');
-  const fluid = split.replace('width=(wide ? 800 : 400)', 'width="100%" wakelock="screen"');
+  const panes = source => source.replace('home "/" Home\n  detail', 'home "/" split Home width=280 minWidth=600:\n    detail');
+  const split = source => panes(source).replace('text "Clip"', 'text "Clip" visibility="visible"');
+  const fluid = panes(source).replace('width=(wide ? 800 : 400)', 'width="100%" wakelock="screen"');
   const wake = source.replaceAll('orientationlock=', 'wakelock=')
     .replace('"landscape"', '"screen"').replace('"portrait"', '"screen"').replace('"portrait-primary"', '"none"');
-  const splitWake = wake.replace('home "/" Home\n  detail', 'home "/" split Home width=280 minWidth=600:\n    detail')
-    .replace('text "Clip"', 'text "Clip" visibility="visible"');
   const toggle = `component App:
   state on = false
   derive request = on ? "screen" : "none"
@@ -105,7 +104,7 @@ beforeAll(async () => {
   const stacked = wake.replace('modal Sheet', 'modal Sheet:\n    next "/sheet/next" modal Detail')
     .replace('    close: action', '    close: action\n    open: action(string)')
     .replace('      button "done"', '      button "next" press=open("/sheet/next")\n      button "done"');
-  for (const [name, contract] of [['splitWake', splitWake], ['toggle', toggle], ['stacked', stacked], ['wake', wake], ['app', source], ['split', split], ['fluid', fluid]]) {
+  for (const [name, contract] of [['splitWake', split(wake)], ['toggle', toggle], ['stacked', stacked], ['wake', wake], ['app', source], ['split', split(source)], ['fluid', fluid]]) {
     mkdirSync(join(work, name));
     writeFileSync(join(work, name, 'app.contract'), contract);
     writeFileSync(join(work, name, 'app.json'), '{"app":{"name":"Turn","id":"org.example.turn"}}');
@@ -218,10 +217,10 @@ test.serial('a split list asks only while visible beside the detail', () => open
   expect(await log()).toEqual(['landscape']);
   await press('detail');
   await page.getByText('Detail page').waitFor();
-  await page.getByText('Clip').waitFor({ state: 'hidden' });
+  await page.getByText('Caption').waitFor({ state: 'hidden' });
   expect(await log()).toEqual(['unlock']);
   await press('widen');
-  await page.getByText('Clip').waitFor();
+  await page.getByText('Caption').waitFor();
   expect(await log()).toEqual(['landscape']);
 }, phone, 'split'), 60000);
 

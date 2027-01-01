@@ -604,6 +604,24 @@ pub(crate) fn opens(
     replies.sites.contains(&site) && props.str(PropId::Text).is_some_and(|text| !text.is_empty())
 }
 
+/// Whether a dialog or a popover can hide a text or a field that the reader in the browser works on.
+fn waits_for_panel(plan: &Plan) -> bool {
+    let replies = &plan.facts.replies;
+    let field = |site, node: &_| {
+        nodes::textarea(plan, node)
+            && [PropId::Atoms, PropId::Markup]
+                .into_iter()
+                .any(|prop| props::has_prop(plan, site, prop))
+    };
+    let readers = plan.view_nodes().filter(|(site, node)| {
+        replies.sites.contains(site) || replies.editor && field(*site, node)
+    });
+    let places = readers.map(|(site, _)| (Some(exact_plan::NodesId(site as u32)), None));
+    plan.ancestors_of(places)
+        .into_iter()
+        .any(|id| crate::routes::dialog_or_popover(plan, id.0 as usize))
+}
+
 /// Asks for the shared reader in the head of a document whose page in view needs it, because its
 /// script can start as late as the first input. A client shell also opens at the addresses
 /// of other views, so its script asks.
@@ -772,21 +790,39 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
                 "function atomColor(color){{return {{{colors}}}[color?.trim()]??color}}\n"
             ));
         }
-        // The sections of `theme` lie inside those of `atoms`, which lie inside the others.
-        let reader = select_template(include_str!("live_markdown.js"), "theme", themed);
-        let reader = select_template(&reader, "iconRange", mapped);
-        let reader = select_template(&reader, "icons", read && icons);
-        let reader = select_template(&reader, "atoms", read);
-        let reader = select_template(&reader, "editor", formats);
-        let reader = select_template(&reader, "preview", preview);
-        let reader = select_template(&reader, "mapped", mapped);
-        let reader = select_template(&reader, "offsets", mapped || formats);
-        let reader = select_template(&reader, "ranges", preview || formats);
-        let reader = select_template(&reader, "dev", development);
+        let panels = waits_for_panel(plan);
+        let mut covered = Vec::new();
         let pages = crate::focus::pages(plan);
-        let reader = select_template(&reader, "covered", pages.is_some())
-            .replace("COVERED", pages.map_or("", |pages| pages.covered));
-        let reader = select_template(&reader, "file", replies.files.is_some());
+        if let Some(pages) = &pages {
+            covered.push(pages.covered);
+        }
+        if panels {
+            covered.push("dialog:not([open]),[popover]:not(:popover-open)");
+        }
+        let file = replies.files.is_some();
+        // Resolve inner sections before the ones that contain them.
+        let reader = crate::control_emission::select(
+            include_str!("live_markdown.js"),
+            &[
+                ("theme", themed),
+                ("iconRange", mapped),
+                ("icons", read && icons),
+                ("atoms", read),
+                ("editor", formats),
+                ("preview", preview),
+                ("mapped", mapped),
+                ("offsets", mapped || formats),
+                ("ranges", preview || formats),
+                ("dev", development),
+                ("pages", pages.is_some()),
+                ("panels", panels),
+                ("covered", !covered.is_empty()),
+                ("file", file),
+                ("wait", file || panels),
+                ("inline", !file),
+            ],
+        )
+        .replace("COVERED", &covered.join(","));
         let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
         if let Some(files) = &replies.files {
             let digest = Sha256::digest(module);

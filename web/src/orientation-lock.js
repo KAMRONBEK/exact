@@ -21,8 +21,13 @@ function allowed(){
   for(const node of began.keys())if(!root.contains(node))began.delete(node);
   for(const node of root.querySelectorAll('[data-exact-orientationlock]')){
     let word=node.dataset.exactOrientationlock;
-    // A sheet of a route is a page, also when a `dialog` draws it.
-    const shown=(stage.contains(node)||node.closest('dialog:modal'))&&node.checkVisibility({visibilityProperty:true})&&!node.closest('dialog:not([data-route-modal]),[popover],/*covered*/');
+    /*split{*/// A child can override the visibility it inherits from its pane.
+    const pane=node.closest('[data-route-top=false]');
+    /*}else{*//*}split*/// A sheet of a route is a page, also when a `dialog` draws it.
+    const shown=(stage.contains(node)||node.closest('dialog:modal'))
+      &&node.checkVisibility({visibilityProperty:true})
+      /*split{*/&&(!pane||getComputedStyle(pane).visibility!=='hidden')
+      /*}else{*//*}split*/&&!node.closest('dialog:not([data-route-modal]),[popover],/*covered*/');
     if(word!=='current'||!shown)began.delete(node);
     if(word==='none'||!shown)continue;
     if(word==='current'&&!began.has(node))began.set(node,screen.orientation?.type);

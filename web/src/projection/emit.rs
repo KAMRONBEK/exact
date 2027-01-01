@@ -80,6 +80,12 @@ fn emit_checked(
         return Ok(());
     };
     let close = |page: &mut Page, context: &mut Context<'_>| {
+        if let Some(len) = saved_preloads {
+            page.hero_preloads.truncate(len);
+        }
+        if let Some(shows) = saved_live_markdown {
+            page.shows_live_markdown = shows;
+        }
         if let Some(after) = place_after {
             context
                 .pending_offsets
@@ -133,12 +139,6 @@ fn emit_checked(
         page.html.push_if(items, "</div>");
     }
     page.disabled_fieldset = outer;
-    if let Some(len) = saved_preloads {
-        page.hero_preloads.truncate(len);
-    }
-    if let Some(shows) = saved_live_markdown {
-        page.shows_live_markdown = shows;
-    }
     close(page, context);
     if let Some(script) = literal_press {
         page.inline_press |= enabled && !script.is_empty();

@@ -211,11 +211,14 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   opens the page's own address and ignores this option.
 - `shadow` is `true` by default and mounts in an open ShadowRoot. With `false`,
   the app mounts in the page's own DOM, with styles under `@scope` and a prefix
-  on each ID. Several apps, or versions of one app, can share a page this way: each
-  keeps its own IDs, styles, `keyframes` and `anchor-name`s. The prefix is another
-  one at each visit, so the page should find an element by its `data-testid` or
-  text. The name of an animation in the page, as in `event.animationName`, has a
-  digest after the name that the app wrote, such as `fade-56cbb83a`.
+  on each ID. Write SVG references such as `fill="url(#ink)"` and `use href="#mark"`
+  with the IDs from your drawing. Each mount resolves them to its own gradient
+  and shape, even when the app changes them. An ID that the app does not have means
+  an element of the page around it. Each mount also keeps its own
+  styles, `keyframes` and `anchor-name`s. The prefix changes with each mount,
+  so the page should find an element by its `data-testid` or text. The name of
+  an animation in the page, as in `event.animationName`, has a digest after the
+  name that the app wrote, such as `fade-56cbb83a`.
 - `storageKey` separates the saved column widths of a `split` from those of
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.

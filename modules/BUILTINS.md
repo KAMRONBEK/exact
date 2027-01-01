@@ -1298,7 +1298,10 @@ change of the request there, and releases the lock when it leaves. `"current"`
 keeps the orientation the screen has when full screen begins. While
 [one element](../docs/site/pages/migrate.md#keep-custom-video-controls-in-full-screen-on-the-web)
 has the screen, only the requests on it, inside it and on a sheet above it
-count. Outside full screen the attribute does nothing, and `orientation` in
+count. When a narrow split hides the list, its requests stop counting even
+if a child sets `visibility="visible"`. They count again when the list returns.
+
+Outside full screen the attribute does nothing, and `orientation` in
 `app.json` does not limit the request. Computers and Safari do not lock the screen, and other
 browsers can decline. The console then says why and the page stays as it is, so
 lay it out for both orientations.

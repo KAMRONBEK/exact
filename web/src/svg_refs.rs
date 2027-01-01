@@ -24,6 +24,8 @@ pub(crate) struct Definitions {
     shared: BTreeSet<String>,
     /// Each id that a `clip-path` names, and whether it means a `clipPath` in every place.
     clips: BTreeMap<String, bool>,
+    /// A reference can name a local definition, even if a condition hides it.
+    local_references: bool,
 }
 
 /// An element, with the elements and the arms around it from the outside in.
@@ -117,6 +119,7 @@ fn find(plan: &Plan) -> Definitions {
             let leaders = sites.iter().filter_map(|site| found.leaders.get(site));
             leaders.copied().collect()
         };
+        found.local_references = !found.leaders.is_empty() || !open.is_empty();
         // The browser still chooses between definitions that come and go around a reference.
         found.copies = &leaders(copies) - &leaders(open);
     }
@@ -279,6 +282,41 @@ pub(crate) fn copies(plan: &Plan) -> bool {
     !definitions(plan).copies.is_empty()
 }
 
+/// A light DOM mount gives even a single drawing its own ids.
+pub(crate) fn local_references(plan: &Plan) -> bool {
+    definitions(plan).local_references
+}
+
+/// The sheet that several light DOM mounts share, with a custom property in place of each URL of a
+/// local definition, and the JavaScript that gives the mount `r` its own value for each.
+pub(crate) fn shared_sheet(plan: &Plan, css: &str) -> (String, String) {
+    let (mut sheet, mut names) = (String::new(), Vec::new());
+    let mut end = 0;
+    let local = &definitions(plan).named;
+    for (range, name) in urls(css) {
+        if !local.contains_key(&name) {
+            continue;
+        }
+        let index = names.iter().position(|n| *n == name).unwrap_or_else(|| {
+            names.push(name);
+            names.len() - 1
+        });
+        sheet.push_str(&css[end..range.start]);
+        sheet.push_str(&format!("var(--exact-url-{index})"));
+        end = range.end;
+    }
+    sheet.push_str(&css[end..]);
+    let values = crate::control_emission::optional(!names.is_empty(), || {
+        let names: Vec<_> = names.iter().map(|name| quote(name)).collect();
+        format!(
+            "[{}].forEach((id,n)=>{{const name='--exact-url-'+n,url=__url(id);\
+             if(r.style.getPropertyValue(name)!==url)r.style.setProperty(name,url);}});\n",
+            names.join(",")
+        )
+    });
+    (sheet, values)
+}
+
 /// Whether a drawing refers to a definition that each row has.
 pub(crate) fn rows(plan: &Plan) -> bool {
     let definitions = definitions(plan);
@@ -317,18 +355,22 @@ pub(crate) fn follows_row(plan: &Plan, site: usize, b: &BindingsRow) -> bool {
         })
 }
 
-/// Each `url(#id)` of a style, and where it stands.
+/// Each `url(#id)` of a style or a sheet, and where it stands.
 fn urls(css: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let mut found = Vec::new();
     if !css.contains('#') {
         return found;
     }
     let mut input = ParserInput::new(css);
-    let mut parser = Parser::new(&mut input);
+    collect_urls(&mut Parser::new(&mut input), &mut found);
+    found
+}
+
+fn collect_urls(parser: &mut Parser, found: &mut Vec<(std::ops::Range<usize>, String)>) {
     loop {
         let start = parser.position().byte_index();
         let url = match parser.next_including_whitespace() {
-            Err(_) => return found,
+            Err(_) => return,
             Ok(Token::UnquotedUrl(url)) => Some(url.to_string()),
             Ok(Token::Function(name)) if name.eq_ignore_ascii_case("url") => parser
                 .parse_nested_block(|p| {
@@ -336,6 +378,18 @@ fn urls(css: &str) -> Vec<(std::ops::Range<usize>, String)> {
                     url.map_err(cssparser::ParseError::<()>::from)
                 })
                 .ok(),
+            Ok(
+                Token::Function(_)
+                | Token::ParenthesisBlock
+                | Token::SquareBracketBlock
+                | Token::CurlyBracketBlock,
+            ) => {
+                let _ = parser.parse_nested_block(|p| {
+                    collect_urls(p, found);
+                    Ok::<_, cssparser::ParseError<()>>(())
+                });
+                None
+            }
             Ok(_) => None,
         };
         if let Some(name) = url.as_deref().and_then(|url| url.strip_prefix('#')) {
