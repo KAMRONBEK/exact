@@ -5,6 +5,8 @@ use super::*;
 mod areas;
 #[path = "contacts_tests/menus.rs"]
 mod menus;
+#[path = "contacts_tests/rest.rs"]
+mod rest;
 
 const PAGE: &str = r#"component App:
   state log = ""

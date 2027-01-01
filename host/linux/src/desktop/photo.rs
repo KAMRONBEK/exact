@@ -33,6 +33,29 @@ impl Pose {
         })
     }
 
+    /// Whether an element with this pose rests where one with the other does, in the same width.
+    /// Its box can have moved or grown.
+    pub fn rests_at(&self, other: &Self) -> bool {
+        let read = |p: &Self| (p.offset, p.scale, p.rect.w);
+        read(self) == read(other)
+    }
+
+    pub fn held(&self) -> gesture::Held {
+        gesture::Held {
+            offset: self.offset,
+            scale: self.scale,
+            height: self.rect.h,
+        }
+    }
+
+    pub fn at(self, held: gesture::Held) -> Self {
+        Self {
+            offset: held.offset,
+            scale: held.scale,
+            ..self
+        }
+    }
+
     /// The layout width, which a scale does not change.
     pub fn width(self) -> f64 {
         f64::from(self.rect.w)
@@ -59,8 +82,9 @@ impl Pose {
     }
 }
 
-fn widget_point(widget: &Widget, x: f64, y: f64) -> Option<[f64; 2]> {
-    let window = widget.native().and_downcast::<Window>()?;
+/// A place on the surface of a widget, in the widget.
+pub(super) fn widget_point(widget: &Widget, x: f64, y: f64) -> Option<[f64; 2]> {
+    let window = widget.native()?;
     let (dx, dy) = window.surface_transform();
     let point = Point::new((x - dx) as f32, (y - dy) as f32);
     let local = window.compute_point(widget, &point)?;
@@ -68,7 +92,9 @@ fn widget_point(widget: &Widget, x: f64, y: f64) -> Option<[f64; 2]> {
 }
 
 struct Photo {
-    frame: u64,
+    origin: gesture::Origin,
+    /// The element has changed since. The contact only follows the press of a button to its end.
+    stale: bool,
     start: u32,
     center: [f64; 2],
     runtime: GestureRuntime,
@@ -95,20 +121,17 @@ impl Photo {
     }
 
     fn new(
-        frame: u64,
+        origin: gesture::Origin,
         start: u32,
         parent: &Fixed,
-        pose: Pose,
         key: u64,
         spec: &str,
     ) -> Option<Self> {
+        let pose = origin.pose;
         let window = parent.native()?.downcast::<Window>().ok()?;
-        let origin = window.surface_transform();
+        let (dx, dy) = window.surface_transform();
         let center = parent.compute_point(&window, &pose.center())?;
-        let center = [
-            f64::from(center.x()) + origin.0,
-            f64::from(center.y()) + origin.1,
-        ];
+        let center = [f64::from(center.x()) + dx, f64::from(center.y()) + dy];
         let mut runtime = GestureRuntime::new();
         runtime.register_dsl(key, spec).ok()?;
         let mut engine = Engine::new();
@@ -127,7 +150,8 @@ impl Photo {
                 .ok()?;
         }
         Some(Self {
-            frame,
+            origin,
+            stale: false,
             start,
             center,
             runtime,
@@ -181,10 +205,10 @@ impl Photo {
                 } => self.cancel_click(),
                 // No Linux app hears a pinch, and `photo-transform` reports the scale.
                 Event::Commit(c) if matches!(c.kind, Pinch(_)) => {}
-                Event::Commit(c) => {
+                Event::Commit(c) if !self.stale => {
                     // A pan alone leaves the element where the app puts it.
                     self.committed |= !matches!(c.kind, PanRelease { .. });
-                    let _ = tx.send(Action::Gesture(target, self.frame, c.kind));
+                    let _ = tx.send(Action::Gesture(target, self.origin.deliveries, c.kind));
                 }
                 _ => {}
             }
@@ -231,14 +255,14 @@ pub(super) fn attach(
     spec: String,
     target: Target,
     tx: Sender<Action>,
-    receipt: Rc<Cell<Receipt>>,
-    rest: Rc<Cell<Pose>>,
+    rest: Rc<gesture::Rest>,
     follow: Option<motion::Dragged>,
 ) {
     let controller = EventControllerLegacy::new();
     controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let state = Rc::new(RefCell::new(None::<Photo>));
     let tracker = state.clone();
+    let unmapped = rest.clone();
     controller.connect_event(move |controller, event| {
         use gdk::EventType::*;
         let primary = || {
@@ -253,7 +277,8 @@ pub(super) fn attach(
             TouchBegin => (Phase::Down, Some(event.event_sequence())),
             TouchUpdate => (Phase::Move, Some(event.event_sequence())),
             TouchEnd => (Phase::Up, Some(event.event_sequence())),
-            TouchCancel | GrabBroken => (Phase::Cancel, None),
+            TouchCancel => (Phase::Cancel, Some(event.event_sequence())),
+            GrabBroken => (Phase::Cancel, None),
             _ => return Proceed,
         };
         if phase == Phase::Move && event.time() == gdk::CURRENT_TIME {
@@ -265,24 +290,27 @@ pub(super) fn attach(
         let Some(parent) = widget.parent().and_downcast::<Fixed>() else {
             return Proceed;
         };
-        let show = |pose: Pose| {
-            pose.apply(&parent, &widget);
+        let show = |held: Option<Pose>| {
+            rest.hold(held.map(|pose| pose.held()));
+            rest.show(&parent, &widget);
             if let Some(follow) = &follow {
-                follow(target, pose.offset.map(f64::from));
+                let offset = held.unwrap_or(rest.origin().pose).offset;
+                follow(target, offset.map(f64::from));
             }
         };
         let mut state = tracker.borrow_mut();
-        let frame = receipt.get().id;
-        // A frame retires the transform. Keep tracking a pending GTK click
-        // until the finger lifts or the gesture takes it.
-        state.take_if(|s| s.frame != frame && s.click.is_none());
+        if let Some(photo) = state.as_mut() {
+            photo.stale = !rest.keeps(&photo.origin);
+        }
+        // Keep tracking a pending GTK click until the finger lifts or the gesture takes it.
+        state.take_if(|s| s.stale && s.click.is_none());
         if phase == Phase::Down {
             let Some(hit) = gesture::gesture_target(&widget, event) else {
                 return Proceed;
             };
             if state.is_none() {
                 let key = u64::from(target.node);
-                *state = Photo::new(frame, event.time(), &parent, rest.get(), key, &spec);
+                *state = Photo::new(rest.origin(), event.time(), &parent, key, &spec);
             }
             // Only the first contact can press a button. A pinch can start on another one.
             if let Some(photo) = state.as_mut().filter(|p| p.contacts.is_empty()) {
@@ -292,22 +320,22 @@ pub(super) fn attach(
         let Some(photo) = state.as_mut() else {
             return Proceed;
         };
-        if !matches!(phase, Phase::Down | Phase::Cancel) && !photo.contacts.contains_key(&sequence)
-        {
+        let all = phase == Phase::Cancel && sequence.is_none();
+        if phase != Phase::Down && !all && !photo.contacts.contains_key(&sequence) {
             return Proceed;
         }
         let Some(propagation) = photo.feed(event, &widget, sequence, phase, target, &tx) else {
             state.take();
-            show(rest.get());
+            show(None);
             return Stop;
         };
-        if photo.frame != frame {
+        if photo.stale {
             return propagation;
         }
-        if photo.contacts.is_empty() && !photo.committed {
-            show(rest.get());
-        } else {
-            show(photo.pose);
+        show(Some(photo.pose).filter(|_| !photo.contacts.is_empty() || photo.committed));
+        if photo.contacts.is_empty() {
+            // What a gesture leaves on display waits for the next frame.
+            rest.hold(None);
         }
         if photo.contacts.is_empty() && (photo.committed || photo.runtime.next_deadline().is_none())
         {
@@ -317,6 +345,7 @@ pub(super) fn attach(
     });
     widget.connect_unmap(move |_| {
         state.borrow_mut().take();
+        unmapped.hold(None);
     });
     widget.add_controller(controller);
 }

@@ -155,9 +155,11 @@ impl Board {
         for event in events {
             if let Event::Commit(c) = event {
                 if let Some(dest) = self.mounts.get(&c.node) {
-                    let _ = self
-                        .tx
-                        .send(Action::Gesture(dest.target, self.receipt.id, c.kind));
+                    let _ = self.tx.send(Action::Gesture(
+                        dest.target,
+                        self.receipt.deliveries,
+                        c.kind,
+                    ));
                 }
             }
         }
@@ -322,6 +324,7 @@ fn schedule(state: &State) {
 fn pointer_input(root: &Overlay, state: &State) {
     use gtk4::EventSequenceState::{Claimed, Denied};
     let gesture = gtk4::GestureDrag::new();
+    gesture.set_name(Some(native::yields::GRIPS));
     gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let weak = Rc::downgrade(state);
     gesture.connect_drag_begin(move |g, x, y| {

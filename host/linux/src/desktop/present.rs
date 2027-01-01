@@ -202,11 +202,11 @@ impl WindowState {
                 }
                 if c.meta.has_gesture {
                     let attach = self.gesture.ok_or("Linux gesture runner required")?;
-                    new.pose = Some(attach(
+                    new.rest = Some(attach(
                         &c,
                         &new.widget,
                         self.input.clone(),
-                        self.receipt.clone(),
+                        frame.receipt.deliveries,
                         self.motion.as_ref().map(|m| m.dragged()),
                     )?);
                 }
@@ -332,12 +332,16 @@ impl WindowState {
                 });
             }
             let container = self.container(c.parent, c.modal, in_sidebar);
+            if let Some(rest) = &native.rest {
+                rest.settle(gesture::Origin {
+                    pose: photo::Pose::from_control(&c)?,
+                    deliveries: frame.receipt.deliveries,
+                });
+            }
             if let Some(row) = ready {
                 row.show(container, &native.widget, c.rect);
-            } else if let Some(rest) = &native.pose {
-                let pose = photo::Pose::from_control(&c)?;
-                rest.set(pose);
-                pose.apply(container, &native.widget);
+            } else if let Some(rest) = &native.rest {
+                rest.show(container, &native.widget);
             } else if pending.is_none() {
                 place(container, &native.widget, c.rect);
             }
@@ -467,6 +471,11 @@ impl WindowState {
         if let Some(motion) = &self.motion {
             motion.lift(frame.lifted, &self.widgets);
             motion.commit(frame.receipt.revision);
+            for (target, native) in &self.widgets {
+                if let Some(offset) = native.rest.as_ref().and_then(|rest| rest.held()) {
+                    motion.dragged()(*target, offset);
+                }
+            }
         }
         // The window can place a control before the box that hides it, so ask now.
         let autofocus = autofocus.into_iter().find(|w| !native::concealed(w));

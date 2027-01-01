@@ -28,7 +28,7 @@ fn seeded_animation_goes_where_the_drag_it_names_is() {
     for (source, side, animations) in [(DRAG, 1., true), (&left, -1., true), (DRAG, 1., false)] {
         settings.set_gtk_enable_animations(animations);
         let mut stage = Stage::open(source, "mark", 1, true);
-        let gestured = |n: &&Target| stage.state.widgets[n].pose.is_some();
+        let gestured = |n: &&Target| stage.state.widgets[n].rest.is_some();
         let card = *stage.state.widgets.keys().find(gestured).unwrap();
         for (x, opacity) in [
             (0., 0.),
@@ -63,7 +63,7 @@ fn seeded_transform_list_follows_a_drag() {
         .replace("from opacity=0", "from transform=\"translateX(0px)\"")
         .replace("to opacity=1", "to transform=\"translateX(40px)\"");
     let stage = Stage::open(&source, "mark", 0, true);
-    let gestured = |n: &&Target| stage.state.widgets[n].pose.is_some();
+    let gestured = |n: &&Target| stage.state.widgets[n].rest.is_some();
     let card = *stage.state.widgets.keys().find(gestured).unwrap();
     let rest = stage.seen().1[0];
     for (x, moved) in [(32., 20.), (64., 40.), (0., 0.)] {
@@ -113,7 +113,7 @@ fn follow_the_pointer(source: &str, name: &str, stays: bool) {
     let title = format!("{name}-{}", std::process::id());
     stage.state.window.set_title(Some(&title));
     stage.wait();
-    let gestured = |n: &&Native| n.pose.is_some();
+    let gestured = |n: &&Native| n.rest.is_some();
     let card = stage.state.widgets.values().find(gestured).unwrap();
     let card = card.widget.clone();
     let bounds = stage

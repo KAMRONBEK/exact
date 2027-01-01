@@ -46,7 +46,7 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
         Host::boot(contract::compile(SOURCE).unwrap(), "/", (), (), (240, 600)).unwrap();
     let mut frames = replies_with::<true>(host, [Action::End], Options::default());
     let frame = frames.swap_remove(0);
-    let receipt = Rc::new(Cell::new(frame.receipt));
+    let mut rests = Vec::new();
     let (tx, rx) = mpsc::channel();
     let fixed = Fixed::new();
     let mut mounted = HashMap::<Target, Native>::new();
@@ -62,7 +62,7 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
         )
         .unwrap();
         if c.meta.has_gesture {
-            gesture::attach(c, &native.widget, tx.clone(), receipt.clone(), None).unwrap();
+            rests.push(gesture::attach(c, &native.widget, tx.clone(), 0, None).unwrap());
         }
         native.apply(c, 0, &mut Default::default());
         let parent = c.parent.map_or(&fixed, |p| mounted[&p].container());
@@ -208,29 +208,29 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
     parent.set_child_transform(widget, Some(&transform));
     composition::wait_for_editor_frame(&window);
     assert_eq!(act(4, &drag), ["TransformRelease"], "scaled edge");
-    // Present another frame between the button's press and release.
+    // Present another frame between the button's press and release, with a reply or without one.
+    let replies = Rc::new(Cell::new(0));
     for button in mounted
         .values()
         .filter_map(|n| n.widget.downcast_ref::<Button>())
     {
-        let shown = receipt.clone();
+        let (rests, replies) = (rests.clone(), replies.clone());
         native::aim::click(button)
             .unwrap()
             .connect_pressed(move |_, _, _, _| {
-                let mut next = shown.get();
-                next.id += 1;
-                shown.set(next);
+                for rest in &rests {
+                    let mut origin = rest.origin();
+                    origin.deliveries += replies.get();
+                    rest.settle(origin);
+                }
             });
     }
-    for row in [2, 4] {
-        let before = receipt.get().id;
-        let actions = act(row, &tap);
-        assert_eq!(receipt.get().id, before + 1);
-        assert_eq!(actions, ["press"], "row {row} after a frame");
-        assert!(
-            act(row, &drag).is_empty(),
-            "row {row} committed a stale drag"
-        );
+    for (reply, dragged) in [(0, &["TransformRelease"][..]), (1, &[])] {
+        replies.set(reply);
+        for row in [2, 4] {
+            assert_eq!(act(row, &tap), ["press"], "row {row} after {reply} replies");
+            assert_eq!(act(row, &drag), dragged, "row {row} after {reply} replies");
+        }
     }
     window.close();
 }
@@ -302,14 +302,14 @@ fn seeded_a_photo_hears_its_transform_after_the_frame_of_its_pan() {
         }
         let mut actions = Vec::from_iter((1..=shown).map(Action::Presented));
         actions.extend([
-            Action::Gesture(photo, shown, PAN),
-            Action::Gesture(photo, shown, transform(40.)),
+            Action::Gesture(photo, 0, PAN),
+            Action::Gesture(photo, 0, transform(40.)),
             // Another picture is ready before the frame of the pan is on the display.
             Action::Image("other".into(), 0, raster::Loaded::Small((1, 1))),
         ]);
         actions.extend((shown + 1..shown + 4).map(Action::Presented));
-        // Without its pan, a transform of an earlier frame is stale.
-        actions.push(Action::Gesture(photo, shown, transform(80.)));
+        // The app has had no reply of that number.
+        actions.push(Action::Gesture(photo, 1, transform(80.)));
         actions.extend([Action::Presented(shown + 4), Action::End]);
         let frames = replies_showing::<true>(host, actions, Options::default(), images);
         let last = frames.last().unwrap();
@@ -329,7 +329,7 @@ fn seeded_a_reply_before_the_frame_of_the_pan_ends_the_photos_contact() {
         let host: Host = Host::boot(plan, "/", (), (), (320, 96)).unwrap();
         let photo = target(&host, "photo");
         let mailbox = host.mailbox.clone();
-        let actions = [Action::Presented(1), Action::Gesture(photo, 1, PAN)];
+        let actions = [Action::Presented(1), Action::Gesture(photo, 0, PAN)];
         let (frames, mut shown) = unbounded::<Result<Frame, String>>();
         let last = std::thread::scope(|scope| {
             let mut display = None;
@@ -347,7 +347,7 @@ fn seeded_a_reply_before_the_frame_of_the_pan_ends_the_photos_contact() {
                         input.send(Action::Wake).unwrap();
                     }
                     input
-                        .send(Action::Gesture(photo, 1, transform(40.)))
+                        .send(Action::Gesture(photo, 0, transform(40.)))
                         .unwrap();
                     input.send(Action::Presented(2)).unwrap();
                     let last = next();

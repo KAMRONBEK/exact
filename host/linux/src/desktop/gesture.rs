@@ -53,6 +53,70 @@ impl Handoff {
     }
 }
 
+/// Where the app puts an element with a gesture, and where a contact holds it until it ends.
+pub(super) struct Rest {
+    origin: Cell<Origin>,
+    held: Cell<Option<Held>>,
+    /// The last contact began a drag of the height.
+    resizes: Cell<bool>,
+}
+
+/// Where a contact begins.
+#[derive(Clone, Copy)]
+pub(super) struct Origin {
+    pub pose: photo::Pose,
+    /// How many replies the app had when it drew the element.
+    pub deliveries: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Held {
+    pub offset: [f32; 2],
+    pub scale: f32,
+    pub height: i32,
+}
+
+impl Rest {
+    pub fn origin(&self) -> Origin {
+        self.origin.get()
+    }
+
+    /// Whether a contact goes on. A frame that only draws the element anew or moves it in the
+    /// layout leaves it. A reply ends it, because the element can stand for something else now, and
+    /// so does another translation, scale or width.
+    pub fn keeps(&self, began: &Origin) -> bool {
+        let now = self.origin.get();
+        let height = |origin: &Origin| self.resizes.get().then(|| origin.pose.held().height);
+        now.deliveries == began.deliveries
+            && now.pose.rests_at(&began.pose)
+            && height(&now) == height(began)
+    }
+
+    /// Take the place that a frame gives the element.
+    pub fn settle(&self, origin: Origin) {
+        let before = self.origin.replace(origin);
+        if !self.keeps(&before) {
+            self.held.take();
+        }
+    }
+
+    pub fn hold(&self, held: Option<Held>) {
+        self.held.set(held);
+    }
+
+    /// The translation that a contact gives the element now.
+    pub fn held(&self) -> Option<[f64; 2]> {
+        self.held.get().map(|held| held.offset.map(f64::from))
+    }
+
+    pub fn show(&self, parent: &Fixed, widget: &Widget) {
+        let pose = self.origin.get().pose;
+        let held = self.held.get().unwrap_or(pose.held());
+        pose.at(held).apply(parent, widget);
+        widget.set_height_request(held.height);
+    }
+}
+
 struct Drag {
     /// The innermost widget under the press.
     hit: Widget,
@@ -60,14 +124,12 @@ struct Drag {
     claimed: bool,
     press: KneePress,
     handoff: Option<Handoff>,
-    height: Option<i32>,
-    start: exact_motion::Value,
+    resizes: bool,
     position: Option<exact_motion::Value>,
     engine: Engine,
     runtime: GestureRuntime,
     start_ms: u32,
-    receipt: u64,
-    base: (f64, f64),
+    origin: Origin,
     target: Target,
     follow: Option<motion::Dragged>,
 }
@@ -117,20 +179,28 @@ impl Drop for Drag {
 }
 
 impl Drag {
-    fn restore(&self, parent: &Fixed, widget: &Widget) {
-        if let Some(h) = self.height {
-            widget.set_height_request(h);
-        } else {
-            parent.move_(widget, self.base.0, self.base.1);
-            self.follow(self.start);
-        }
+    fn restore(&self, rest: &Rest, parent: &Fixed, widget: &Widget) {
+        rest.hold(None);
+        rest.show(parent, widget);
+        self.follow(self.origin.pose.offset);
     }
 
     /// Take the animations that name this drag where it is.
-    fn follow(&self, position: exact_motion::Value) {
-        if let Some(follow) = &self.follow {
-            follow(self.target, [position.x, position.y]);
+    fn follow(&self, offset: [f32; 2]) {
+        if let Some(follow) = self.follow.as_ref().filter(|_| !self.resizes) {
+            follow(self.target, offset.map(f64::from));
         }
+    }
+
+    /// Where the drag has the element.
+    fn held(&self) -> Held {
+        let mut held = self.origin.pose.held();
+        match self.position {
+            Some(at) if self.resizes => held.height = at.x.round() as i32,
+            Some(at) => held.offset = [at.x as f32, at.y as f32],
+            None => {}
+        }
+        held
     }
 
     /// Whether the contact is the gesture's from now on, which ends the press of a button.
@@ -222,23 +292,22 @@ fn row(gesture: &GestureDrag) -> Option<(Fixed, Widget)> {
 /// Names the gesture of an element that a held finger is for.
 pub(super) const HOLDS: &str = "exact-holds";
 
-pub(super) type Attach = fn(
-    &Control,
-    &Widget,
-    Sender<Action>,
-    Rc<Cell<Receipt>>,
-    Option<motion::Dragged>,
-) -> Result<Rc<Cell<photo::Pose>>, String>;
+pub(super) type Attach =
+    fn(&Control, &Widget, Sender<Action>, u64, Option<motion::Dragged>) -> Result<Rc<Rest>, String>;
 
 pub(super) fn attach(
     c: &Control,
     widget: &Widget,
     tx: Sender<Action>,
-    receipt: Rc<Cell<Receipt>>,
+    deliveries: u64,
     follow: Option<motion::Dragged>,
-) -> Result<Rc<Cell<photo::Pose>>, String> {
-    let rest = Rc::new(Cell::new(photo::Pose::from_control(c)?));
-    let rest_position = rest.clone();
+) -> Result<Rc<Rest>, String> {
+    let pose = photo::Pose::from_control(c)?;
+    let rest = Rc::new(Rest {
+        origin: Cell::new(Origin { pose, deliveries }),
+        held: Cell::default(),
+        resizes: Cell::default(),
+    });
     let (kind, spec) = c
         .meta
         .dataset
@@ -262,7 +331,7 @@ pub(super) fn attach(
         }
     });
     if kind == api::Gesture::Photo {
-        photo::attach(widget, spec, target, tx, receipt, rest_position, follow);
+        photo::attach(widget, spec, target, tx, rest.clone(), follow);
         return Ok(rest);
     }
     let key = u64::from(target.node);
@@ -273,10 +342,10 @@ pub(super) fn attach(
     gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let active = Rc::new(RefCell::new(None::<Drag>));
     let begin = active.clone();
-    let shown = receipt.clone();
+    let shown = rest.clone();
     let lift_tx = tx.clone();
     gesture.connect_drag_begin(move |g, x, y| {
-        let Some((parent, widget)) = row(g) else {
+        let Some((_, widget)) = row(g) else {
             return;
         };
         let Some(event) = g.current_event() else {
@@ -295,17 +364,17 @@ pub(super) fn attach(
             g.set_state(EventSequenceState::Denied);
             return;
         }
-        runtime.measure(key, rest_position.get().width());
-        let height = runtime
-            .has_height_program(key)
-            .then(|| widget.height_request());
-        let (property, start) = if let Some(h) = height {
+        let origin = shown.origin();
+        runtime.measure(key, origin.pose.width());
+        let resizes = runtime.has_height_program(key);
+        shown.resizes.set(resizes);
+        let (property, value) = if resizes {
             (
                 exact_motion::Property::Height,
-                exact_motion::Value::scalar(f64::from(h)),
+                exact_motion::Value::scalar(f64::from(origin.pose.held().height)),
             )
         } else {
-            let [dx, dy] = rest_position.get().offset;
+            let [dx, dy] = origin.pose.offset;
             (
                 exact_motion::Property::Translate,
                 exact_motion::Value::new(f64::from(dx), f64::from(dy)),
@@ -314,7 +383,7 @@ pub(super) fn attach(
         let rest = exact_motion::Change {
             node: key,
             property,
-            value: start,
+            value,
             velocity: None,
         };
         if engine.observe(rest).is_err() || runtime.step_down(down, &[key], &mut engine).is_err() {
@@ -338,8 +407,8 @@ pub(super) fn attach(
                 let mut held = active.borrow_mut();
                 let Some(drag) = held.as_mut() else { return };
                 drag.timer.take();
-                let frame = drag.receipt;
-                if drag.claimed || frame != display.get().id {
+                let deliveries = drag.origin.deliveries;
+                if drag.claimed || !display.keeps(&drag.origin) {
                     return;
                 }
                 let Ok(events) = drag.runtime.advance(deadline, &mut drag.engine) else {
@@ -356,7 +425,8 @@ pub(super) fn attach(
                 drop(held);
                 if let Some(g) = gesture.upgrade() {
                     if claim(&g, &hit) {
-                        let _ = sender.send(Action::Gesture(target, frame, Commit::LongPress));
+                        let lift = Action::Gesture(target, deliveries, Commit::LongPress);
+                        let _ = sender.send(lift);
                     } else {
                         active.borrow_mut().take();
                     }
@@ -369,20 +439,18 @@ pub(super) fn attach(
             claimed: false,
             press: KneePress::default(),
             handoff,
-            height,
-            start,
+            resizes,
             position: None,
             runtime,
             engine,
             start_ms: event.time(),
-            receipt: shown.get().id,
-            base: parent.child_position(&widget),
+            origin,
             target,
             follow: follow.clone(),
         });
     });
     let moving = active.clone();
-    let shown = receipt.clone();
+    let shown = rest.clone();
     let motion_tx = tx.clone();
     gesture.connect_drag_update(move |g, _, _| {
         let Some((parent, widget)) = row(g) else {
@@ -398,24 +466,19 @@ pub(super) fn attach(
         }
         let mut held = moving.borrow_mut();
         let Some(drag) = held.as_mut() else { return };
-        if !shown.get().accepts(target, drag.receipt) {
+        if !shown.keeps(&drag.origin) {
             held.take();
             return;
         }
         let Some((claims, lift)) = drag.motion(&event) else {
-            drag.restore(&parent, &widget);
+            drag.restore(&shown, &parent, &widget);
             held.take();
             return;
         };
         let hit = drag.hit.clone();
-        let frame = drag.receipt;
-        let position = drag.position.unwrap_or(drag.start);
-        let x = drag.base.0 + position.x - drag.start.x;
-        let y = drag.base.1 + position.y - drag.start.y;
-        let resized = drag.height.is_some();
-        if !resized {
-            drag.follow(position);
-        }
+        let deliveries = drag.origin.deliveries;
+        let place = drag.held();
+        drag.follow(place.offset);
         let scroll = drag.handoff.as_ref().map(|h| (h.axis.clone(), h.offset));
         drop(held);
         if claims && !claim(g, &hit) {
@@ -423,35 +486,33 @@ pub(super) fn attach(
             return;
         }
         if lift {
-            let _ = motion_tx.send(Action::Gesture(target, frame, Commit::LongPress));
+            let _ = motion_tx.send(Action::Gesture(target, deliveries, Commit::LongPress));
         }
-        if resized {
-            widget.set_height_request(position.x.round() as i32);
-        } else {
-            parent.move_(&widget, x, y);
-        }
+        shown.hold(Some(place));
+        shown.show(&parent, &widget);
         if let Some((axis, offset)) = scroll {
             axis.set_value(offset);
         }
     });
     let cancelled = active.clone();
-    let shown = receipt.clone();
+    let shown = rest.clone();
     gesture.connect_cancel(move |g, _| {
         let Some(mut drag) = cancelled.borrow_mut().take() else {
             return;
         };
         drag.runtime.cancel_node(key, &mut drag.engine);
-        if shown.get().accepts(target, drag.receipt) {
+        if shown.keeps(&drag.origin) {
             if let Some((parent, widget)) = row(g) {
-                drag.restore(&parent, &widget);
+                drag.restore(&shown, &parent, &widget);
             }
         }
     });
+    let shown = rest.clone();
     gesture.connect_drag_end(move |g, _, _| {
         let Some(mut drag) = active.borrow_mut().take() else {
             return;
         };
-        if !receipt.get().accepts(target, drag.receipt) {
+        if !shown.keeps(&drag.origin) {
             return;
         }
         let Some((parent, widget)) = row(g) else {
@@ -459,7 +520,7 @@ pub(super) fn attach(
         };
         // GTK moves the widget at its next layout, so a button in it still hears this release at the
         // place where the drag shows it.
-        drag.restore(&parent, &widget);
+        drag.restore(&shown, &parent, &widget);
         let Some(event) = g.current_event() else {
             return;
         };
@@ -487,7 +548,7 @@ pub(super) fn attach(
         }
         for event in events {
             if let Event::Commit(commit) = event {
-                let _ = tx.send(Action::Gesture(target, drag.receipt, commit.kind));
+                let _ = tx.send(Action::Gesture(target, drag.origin.deliveries, commit.kind));
             }
         }
     });

@@ -387,6 +387,7 @@ async fn session(
         glib::Propagation::Proceed
     });
     window.add_controller(keys);
+    native::yields::watch(&window);
     scroll::wheel::route(&window);
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     let follow_canvas_scale = options.follow_canvas_scale;

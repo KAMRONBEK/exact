@@ -1364,7 +1364,7 @@ component Inbox:
         if frame == 2 {
             actions.extend([Action::Presented(1), Action::Presented(2)]);
         }
-        actions.push(Action::Gesture(row, frame, SwipeLeft));
+        actions.push(Action::Gesture(row, frame - 1, SwipeLeft));
         if frame == 1 {
             actions.extend([Action::Presented(1), Action::Presented(2)]);
         }

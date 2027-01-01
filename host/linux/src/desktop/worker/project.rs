@@ -405,6 +405,7 @@ pub(super) fn project<const MOTION: bool>(
         let row = lines.and_then(|rows| rows.get(&node)).copied();
         let mut group = false;
         let mut passive = false;
+        let mut in_button = false;
         let mut port = None;
         // The box that holds a fixed box is the first that can move it.
         let above = |id| fixed(id).map_or(scene.parent(id), |f| f.holder().filter(|_| !f.pinned));
@@ -492,6 +493,11 @@ pub(super) fn project<const MOTION: bool>(
                         let hears = meta.has_hover && !meta.pointer_ignored;
                         hears.then_some((named(id)?, layers::crosses(meta)))
                     })
+                    .collect(),
+                looks: path
+                    .clone()
+                    .filter(|id| owners.contains(id) || paint::hover_paints(scene, companion, *id))
+                    .filter_map(named)
                     .collect(),
             };
             around.hears().then(|| Box::new(around))
@@ -934,6 +940,7 @@ pub(super) fn project<const MOTION: bool>(
             let links = inner.as_ref().is_some_and(|i| !i.parts.links.is_empty());
             let own = links || meta.has_press || meta.href.is_some();
             if inside == Within::Button || inside == Within::Box && !own {
+                in_button = inside == Within::Button && !meta.pointer_ignored;
                 meta.pointer_ignored = true;
                 if let Some(inner) = &mut inner {
                     inner.parts.links.clear();
@@ -1093,6 +1100,7 @@ pub(super) fn project<const MOTION: bool>(
             enabled,
             group,
             passive,
+            in_button,
             modal: in_dialog,
             #[cfg(feature = "custom-sidebar")]
             sidebar: in_sidebar.get(),

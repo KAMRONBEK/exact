@@ -111,6 +111,8 @@ pub(super) struct Control {
     pub parent: Option<Target>,
     pub group: bool,
     pub passive: bool,
+    /// A text in a button that the app leaves to the pointer. A press on it is the button's.
+    pub in_button: bool,
     pub modal: bool,
     #[cfg(feature = "custom-sidebar")]
     pub sidebar: bool,
@@ -286,7 +288,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut fence = video::Fence::default();
         #[cfg(feature = "surfaces")]
         let mut drawn = surface::Told::default();
-        let mut hold = None;
         let mut edit = 0;
         let mut previous = None;
         let mut activated = false;
@@ -334,7 +335,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     pending = None;
                     shown = None;
                     previous = None;
-                    hold = None;
                     edit = 0;
                     changed = true;
                     resume_input = false;
@@ -420,7 +420,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     resume_input = false;
                     previous = None;
-                    hold = None;
                     live = LiveRegions::default();
                     #[cfg(feature = "videos")]
                     {
@@ -517,7 +516,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     previous = None;
                     live = LiveRegions::default();
-                    hold = None;
                     last_positions = None;
                     edit = 0;
                     #[cfg(feature = "videos")]
@@ -598,8 +596,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             // Even a reply with identical pixels ends the contact.
             if MOTION && receipt.deliveries != host.deliveries() {
                 changed = true;
-                hold = None;
-                receipt.hold = None;
             }
             #[cfg(feature = "gtk-refresh")]
             pulls.look(&surface, &mut changed);
@@ -806,7 +802,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 receipt.id += 1;
                 receipt.revision = scene.header.revision;
                 *serial = receipt.id;
-                receipt.hold = hold.take();
                 #[cfg(feature = "surfaces")]
                 if let Some(frame) = drawn.stage(&surface, &controls) {
                     if frames.unbounded_send(Ok(frame)).is_err() {
@@ -1293,27 +1288,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 Action::Context(t, ..) if live(*t) => {}
                 Action::Hint(opener) if opener.is_none_or(live) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
-                Action::Gesture(t, frame, kind)
-                    if MOTION && live(*t) && receipt.accepts(*t, *frame) =>
+                // The frame of a pan can come before the release of its photo, but no reply can.
+                Action::Gesture(t, deliveries, _)
+                    if MOTION && live(*t) && *deliveries == host.deliveries() =>
                 {
-                    use exact_motion::gesture::GestureCommitKind::{
-                        LongPress, PanRelease, TransformRelease,
-                    };
-                    // A pan can follow the hold, and a photo's transform its pan. The first
-                    // action stages a frame that the second must outlive.
-                    let still = !changed && !host.stale();
-                    let admitted = match kind {
-                        // Pictures that the pan's action shows can ask for a frame of their own.
-                        TransformRelease { .. } if *frame != receipt.id => true,
-                        PanRelease { .. } => still,
-                        _ => still && *frame == receipt.id,
-                    };
-                    if !admitted {
-                        continue;
-                    }
-                    if matches!(kind, LongPress | PanRelease { .. }) {
-                        hold = Some((*t, *frame));
-                    }
                     changed = true;
                 }
                 Action::Dismiss(v, serial, depth)

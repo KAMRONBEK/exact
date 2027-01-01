@@ -55,6 +55,9 @@ impl DialogWidgets {
     pub(super) fn listen(&self, modal: &worker::Modal, mounts: &Mounts, tx: &Sender<Action>) {
         let (target, meta) = (modal.target, &modal.meta);
         let ignored = meta.pointer_ignored;
+        let popup = self.popup.downcast_ref::<Group>().unwrap().imp();
+        popup.ignored.set(ignored);
+        popup.single.set(false);
         let last = self.heard.take();
         let same = |last: &Heard| last.target == target && last.ignored == ignored;
         if last.as_ref().is_some_and(same) {
@@ -76,7 +79,7 @@ impl DialogWidgets {
         let trail = Rc::<contacts::Trail>::default();
         // With `pointer-events="none"`, the pointer is only over what the dialog holds.
         let widgets: Vec<Widget> = match ignored {
-            true => vec![self.content.clone().upcast()],
+            true => vec![self.popup.clone().upcast()],
             false => vec![self.card.clone().upcast(), self.backdrop.clone().upcast()],
         };
         let queue = || &mounts.pointer.get_or_init(Box::default).queue;
@@ -144,7 +147,7 @@ impl DialogSlot {
     pub(super) fn display(&self, page: &ScrolledWindow, visible: bool) -> Option<&DialogWidgets> {
         let dialog = if visible {
             self.widgets.get_or_init(|| {
-                let popup = container();
+                let popup: Fixed = glib::Object::new::<Group>().upcast();
                 let content = dialog_content(&popup);
                 let card = gtk4::Frame::builder()
                     .accessible_role(Ar::Dialog)
@@ -231,8 +234,9 @@ pub(super) struct Native {
     content: Option<Fixed>,
     pub scroll: Option<scroll::Scroll>,
     background: Background,
+    owners: hover::Owners,
     drawing: raster::Drawing,
-    pub pose: Option<Rc<Cell<photo::Pose>>>,
+    pub rest: Option<Rc<gesture::Rest>>,
     pub menu: Option<Box<layers::Command>>,
     #[cfg(all(feature = "commands", feature = "origin"))]
     pub link: Option<std::sync::Arc<origin::links::Link>>,
@@ -400,6 +404,8 @@ struct GroupData {
     #[cfg(feature = "glass-trial")]
     surface: Cell<glass::Surface>,
     passive: Cell<bool>,
+    /// The app takes it from the pointer, and something in it can still hear.
+    ignored: Cell<bool>,
     /// Its `visibility` hides it, and something in it still shows.
     hollow: Cell<bool>,
     single: Cell<bool>,
@@ -439,6 +445,7 @@ impl WidgetImpl for GroupData {
         let (wide, high) = self.obj().size_request();
         let boxed = |at: f64, size: i32| size < 0 || at < size.into();
         !self.passive.get()
+            && !self.ignored.get()
             && !self.hollow.get()
             && boxed(x, wide)
             && boxed(y, high)
@@ -581,6 +588,7 @@ mod rows;
 mod selection;
 mod sets;
 mod spin;
+pub(super) mod yields;
 pub(super) use acting::{button, front};
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
@@ -878,7 +886,8 @@ impl Native {
                     pressable::framed(c.kind == Kind::Button)
                 };
                 if c.group {
-                    let child = container();
+                    // At the size of the button, also around a child that sticks out of it.
+                    let child: Fixed = glib::Object::new::<fading::Fading>().upcast();
                     child.set_can_target(false);
                     button.set_child(Some(&child));
                     content = Some(child);
@@ -1015,9 +1024,10 @@ impl Native {
             #[cfg(feature = "showcase")]
             region: None,
             background: Background::default(),
+            owners: hover::Owners::default(),
             drawing: raster::Drawing::default(),
             parent: c.parent,
-            pose: None,
+            rest: None,
             dataset: gesture_data(c).cloned(),
             kind: c.kind,
             mouse_press: c.meta.mouse_press,
@@ -1050,6 +1060,8 @@ impl Native {
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));
         }
+        let content = self.content.and_downcast_ref::<Group>();
+        content.inspect(|content| content.imp().single.set(false));
         if let Some(group) = w.downcast_ref::<Group>() {
             #[cfg(feature = "glass-trial")]
             glass::apply(group, c);
@@ -1060,12 +1072,8 @@ impl Native {
                 group.set_focusable(!c.hidden);
                 group.set_focus_on_click(!c.meta.retain_focus);
             }
-            // What such an element holds can still tell it, or the element around a fixed box, of
-            // the pointer.
-            let hears = layers::hears_pointer(&c.meta);
-            let hears = hears || c.around.is_some();
-            let ignored = c.meta.pointer_ignored && hears;
-            group.imp().passive.set(c.passive || ignored);
+            group.imp().passive.set(c.passive);
+            group.imp().ignored.set(c.meta.pointer_ignored);
             group.imp().single.set(false);
             // Fixed clips by default, including a child's shadow and focus ring.
             w.set_overflow(if (c.passive || c.spills) && !c.meta.height_owner {
@@ -1208,10 +1216,12 @@ impl Native {
                 push_radii(&mut properties, &p);
             }
         }
+        let looks = c.around.as_ref().map_or(&[][..], |around| &around.looks);
+        self.owners.follow(w, looks);
         hover::apply(&mut self.background, front, c, properties, tinted && !drawn);
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
-        w.set_can_target(c.group || !c.meta.pointer_ignored);
+        w.set_can_target(c.group || c.in_button || !c.meta.pointer_ignored);
         let class = |name: &str, on| {
             if on {
                 front.add_css_class(name)

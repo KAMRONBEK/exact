@@ -8,13 +8,10 @@ use gtk4::{
     EventSequenceState::{Claimed, Denied},
     GestureDrag, ScrolledWindow,
 };
+use native::yields::{gestures, room, PAN, PRESSES};
 
 /// How far the pointer moves before a press becomes a drag, in layout pixels.
 const DRAG: f64 = 4.;
-/// How far a finger moves in a scroller before the scroller takes it.
-const PAN: f64 = 8.;
-/// Names the controllers that make a widget the innermost one for a press.
-const PRESSES: &str = "exact-presses";
 /// Names the controllers that make a widget the innermost one for a move with no button down.
 const MOVES: &str = "exact-moves";
 /// The class of a button that is a field, and keeps its press as other fields do.
@@ -284,6 +281,17 @@ impl Listener {
         self.end(ContactEdge::Up);
     }
 
+    /// Whether the mouse, which has no sequence, or this finger holds the press.
+    fn held_by(&self, sequence: Option<&gdk::EventSequence>) -> bool {
+        self.held.borrow().as_ref().is_some_and(|hold| {
+            sequence
+                == match &hold.holder {
+                    Holder::Button(_) => None,
+                    Holder::Touch(finger) => Some(finger),
+                }
+        })
+    }
+
     fn end(&self, edge: ContactEdge) {
         let held = self.held.take();
         if let Some(hold) = held {
@@ -298,12 +306,6 @@ fn inside<'a>(widget: &'a Widget, hit: &Widget) -> impl Iterator<Item = Widget> 
     around.take_while(move |w| w != widget)
 }
 
-fn gestures(widget: &Widget) -> Vec<gtk4::Gesture> {
-    let all = widget.observe_controllers();
-    let all = all.iter::<glib::Object>().flatten();
-    all.filter_map(|c| c.downcast().ok()).collect()
-}
-
 /// Whether a widget has the controller of this name, or a page of its own that hears the pointer.
 fn hears(widget: &Widget, name: &str) -> bool {
     let controllers = widget.observe_controllers();
@@ -312,17 +314,6 @@ fn hears(widget: &Widget, name: &str) -> bool {
         controller.and_then(|c| c.name()).as_deref() == Some(name)
     });
     named || widget.type_().name().starts_with("WebKit")
-}
-
-fn room(scroller: &ScrolledWindow) -> [bool; 2] {
-    let [across, down] = scroller.policy().into();
-    [
-        (across, scroller.hadjustment()),
-        (down, scroller.vadjustment()),
-    ]
-    .map(|(policy, axis)| {
-        policy != gtk4::PolicyType::Never && axis.upper() - axis.lower() > axis.page_size()
-    })
 }
 
 /// Whether a scroller around the press can take its finger.
@@ -394,6 +385,10 @@ pub(super) fn attach(
     gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let to = listener.clone();
     gesture.connect_drag_begin(move |gesture, _, _| {
+        // It begins again once a second finger is gone.
+        if to.held.borrow().is_some() {
+            return;
+        }
         let (widget, event) = (gesture.widget(), gesture.current_event());
         if !widget
             .zip(event)
@@ -406,9 +401,17 @@ pub(super) fn attach(
     let to = listener.clone();
     let unmap = widget.connect_unmap(move |_| to.end(ContactEdge::Cancel));
     let to = listener.clone();
-    gesture.connect_cancel(move |_, _| to.end(ContactEdge::Cancel));
+    gesture.connect_cancel(move |_, sequence| {
+        if to.held_by(sequence) {
+            to.end(ContactEdge::Cancel);
+        }
+    });
     let to = listener.clone();
-    gesture.connect_drag_end(move |gesture, _, _| {
+    gesture.connect_end(move |gesture, sequence| {
+        // A second finger ends the gesture too, and the first goes on.
+        if !to.held_by(sequence) {
+            return;
+        }
         // Text that claims the press ends the other gestures on it, and from GTK 4.22 also those
         // around it. As in a browser, the element hears the rest of that press.
         let selects = gesture.widget().is_some_and(|widget| {
@@ -432,6 +435,7 @@ pub(super) fn attach(
             match event.event_type() {
                 MotionNotify | TouchUpdate => listener.follow(&widget, &gesture, event),
                 ButtonRelease | TouchEnd => listener.release(&widget, &gesture, event),
+                TouchCancel if !listener.held_by(Some(&event.event_sequence())) => {}
                 TouchCancel | GrabBroken => listener.end(ContactEdge::Cancel),
                 _ => {}
             }

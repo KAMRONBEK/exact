@@ -694,6 +694,11 @@ impl Controller {
         self.0.sites.borrow_mut().clear();
     }
     pub fn mount(&self, widget: &Widget, c: &Control) {
+        let source = c.transfer.as_ref().and_then(|site| site.source.as_ref());
+        match source {
+            Some(_) => widget.add_css_class(native::yields::LIFTS),
+            None => widget.remove_css_class(native::yields::LIFTS),
+        }
         if let Some(site) = c.transfer.as_deref() {
             self.0.sites.borrow_mut().push(Hit {
                 target: c.target,

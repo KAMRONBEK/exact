@@ -288,6 +288,49 @@ fn class(node: u32) -> String {
     format!("exact-over-{node}")
 }
 
+/// The elements that a fixed box is written in and that look different while the pointer is over it.
+/// Their widgets do not hold it, so GTK gives them no state for it.
+#[derive(Default)]
+pub(super) struct Owners(Option<Rc<RefCell<Vec<Target>>>>);
+
+impl Owners {
+    /// Take the elements of a new frame. A text that comes later can be the first that changes.
+    pub fn follow(&mut self, fixed: &Widget, looks: &[Target]) {
+        let same = |old: &Rc<RefCell<Vec<Target>>>| *old.borrow() == looks;
+        if self.0.as_ref().map_or(looks.is_empty(), same) {
+            return;
+        }
+        let owners = self.0.get_or_insert_with(|| {
+            let owners = Rc::<RefCell<Vec<Target>>>::default();
+            let read = owners.clone();
+            fixed.connect_state_flags_changed(move |fixed, before| {
+                pass(fixed, &read.borrow(), before, fixed.state_flags());
+            });
+            owners
+        });
+        let now = fixed.state_flags();
+        pass(fixed, &owners.borrow(), now, Flags::empty());
+        owners.replace(looks.to_vec());
+        pass(fixed, looks, Flags::empty(), now);
+    }
+}
+
+/// Give `owners` what changes in the states of the pointer over a fixed box.
+fn pass(fixed: &Widget, owners: &[Target], before: Flags, now: Flags) {
+    let pointed = Flags::PRELIGHT | Flags::ACTIVE;
+    let (before, now) = (before & pointed, now & pointed);
+    let Some(root) = fixed.root().filter(|_| before != now) else {
+        return;
+    };
+    for owner in owners {
+        if let Some(owner) = named(root.upcast_ref(), *owner) {
+            let owner = front(&owner);
+            owner.set_state_flags(now - before, false);
+            owner.unset_state_flags(before - now);
+        }
+    }
+}
+
 /// The class of a widget that took the focus after a key.
 const KEYED: &str = "exact-keyed";
 const KEYED_SELECTOR: &str = ".exact-keyed";

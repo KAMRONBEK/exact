@@ -1,6 +1,13 @@
 use super::*;
 use exact_motion::gesture::GestureCommitKind::TransformRelease;
 
+fn origin(pose: Pose) -> gesture::Origin {
+    gesture::Origin {
+        pose,
+        deliveries: 0,
+    }
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_second_contact_takes_the_photo_button_press() {
@@ -21,7 +28,7 @@ fn seeded_second_contact_takes_the_photo_button_press() {
     };
     let (tx, rx) = mpsc::channel();
     for pinch in [false, true] {
-        let mut photo = Photo::new(1, 0, &parent, pose, 1, "photo-transform").unwrap();
+        let mut photo = Photo::new(origin(pose), 0, &parent, 1, "photo-transform").unwrap();
         photo.click = native::aim::click(&button);
         let mut step = |id, phase, x, t| {
             let sample = PointerSample::new(id, phase, x, 30., t);
@@ -89,7 +96,7 @@ fn seeded_the_first_direction_wins_and_a_pinch_ends_both_pans() {
         ] {
             // Without a pinch in the declaration, a pan follows its first finger alone.
             let pan = Some(pan).filter(|_| !photo || second.is_none());
-            let mut touch = Photo::new(1, 0, &parent, pose, 1, spec).unwrap();
+            let mut touch = Photo::new(origin(pose), 0, &parent, 1, spec).unwrap();
             let mut time = 0.;
             let mut step = |id, phase, (x, y)| {
                 time += 0.02;

@@ -333,7 +333,6 @@ fn seeded_text_that_is_selected_ends_no_press_in_a_real_window() {
     in_window(name, contract::compile(WORDS).unwrap(), use_words());
 }
 
-/// The rows with a `gesture` hear no `pointerdown`, because a new frame ends a swipe.
 const TAKEN: &str = r#"component App:
   state log = ""
   action hear(what: string):
@@ -357,8 +356,8 @@ const TAKEN: &str = r#"component App:
       text `Log ${log}.`
 "#;
 
-/// The letters are so narrow that the text selects one before the scroller or the swipe takes the
-/// drag. From GTK 4.22 that keeps both from it.
+/// The letters are so narrow that text on its own selects one before the scroller or the swipe takes
+/// the drag.
 async fn use_taken() {
     let hand = Hand::opened("illillillillill").await;
     let mut log = String::new();
@@ -383,15 +382,15 @@ async fn use_taken() {
                 glib::timeout_future(std::time::Duration::from_millis(50)).await;
             }
             at(&hand, 0., [x + 60., y], &[]).await;
-            at(&hand, 0., [x + 80., y], &["mouseup", "1"]).await;
+            at(&hand, 0., [x + 130., y], &["mouseup", "1"]).await;
         }
-        let (_, end) = label.selection_bounds().expect(words);
-        let taken = match scrolls {
-            true => scrolled(&hand, [x, y]) > 0.,
-            false => end < words.len() as i32,
+        assert_eq!(label.selection_bounds(), None, "{words}");
+        assert!(!scrolls || scrolled(&hand, [x, y]) > 0., "{words}");
+        log += if scrolls {
+            "cancel; "
+        } else {
+            "cancel; swiped; "
         };
-        assert!(taken || gtk4::minor_version() >= 22, "{words}");
-        log += if taken { "cancel; " } else { "up; " };
         logs(&hand, &log).await;
     }
     hand.0.close();
