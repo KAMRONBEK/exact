@@ -246,8 +246,7 @@ impl ItemSolvers {
                 && (!style.uses_ratio() || matches!(style.display, Display::Block | Display::Flex))
                 && !childless_needs_tracks(style)
         };
-        let scrolls = || has_kids && !style.has_gutter();
-        (supported && (non_scrolling_overflow(style) || scrolls())).then_some((has_kids, is_leaf))
+        (supported && !style.has_gutter()).then_some((has_kids, is_leaf))
     }
 
     /// What [`Self::supports`] says of an item, and its alignment in each axis.
@@ -510,7 +509,7 @@ pub(crate) fn try_answer_cold_grid(
     if s.display != Display::Grid
         || s.writing != Writing::default()
         || s.uses_ratio()
-        || !non_scrolling_overflow(s)
+        || s.has_gutter()
         || s.block.is_some()
         || s.has_intrinsic_bounds(0)
         || s.size[0].is_intrinsic_keyword() && !s.fits_content()

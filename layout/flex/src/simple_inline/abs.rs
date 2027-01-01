@@ -34,11 +34,7 @@ pub(super) fn abs_child_is_simple(
             Display::Grid => (allowed & ALLOW_GRID) != 0,
             _ => true,
         };
-        if !solver_ok
-            || cinfo.has_leaf
-            || !cs.has_no_gutter()
-            || is_grid && !non_scrolling_overflow(cs)
-        {
+        if !solver_ok || cinfo.has_leaf || !cs.has_no_gutter() {
             return false;
         }
         true

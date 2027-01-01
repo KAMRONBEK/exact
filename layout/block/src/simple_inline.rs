@@ -112,9 +112,8 @@ fn styled_child<'a>(
                 .map(Some);
         }
         Display::Flex => zero_gutter_overflow(cs) && cold.has_builtin(Solver::Flex),
-        Display::Grid | Display::GridLanes => {
-            non_scrolling_overflow(cs) && cold.has_builtin(Solver::Grid)
-        }
+        Display::Grid => zero_gutter_overflow(cs) && cold.has_builtin(Solver::Grid),
+        Display::GridLanes => non_scrolling_overflow(cs) && cold.has_builtin(Solver::Grid),
         _ => false,
     };
     let sized = info.children.is_empty() || !cs.uses_ratio();

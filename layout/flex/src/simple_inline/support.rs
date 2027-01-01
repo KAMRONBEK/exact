@@ -1145,7 +1145,7 @@ fn child_is_simple<const TEXT: bool>(
                 && !abs_ratio_ok
                 && !sized_by_ratio(cs)
                 && !(a == 1 && rises_over_ratio(cs)))
-            || !(if matches!(cs.display, Display::Flex | Display::Block) {
+            || !(if matches!(cs.display, Display::Flex | Display::Block | Display::Grid) {
                 cs.has_no_gutter()
             } else {
                 non_scrolling_overflow(cs)

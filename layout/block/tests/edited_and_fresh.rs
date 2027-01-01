@@ -106,6 +106,8 @@ mod root_sizes;
 mod scene;
 #[path = "edited_and_fresh/scrolled_rows.rs"]
 mod scrolled_rows;
+#[path = "edited_and_fresh/scrolling_grids.rs"]
+mod scrolling_grids;
 #[path = "edited_and_fresh/shown_again.rs"]
 mod shown_again;
 #[path = "edited_and_fresh/shown_items.rs"]
@@ -258,7 +260,8 @@ fn boxes(
 ) {
     let id = job.published_child(id);
     let children: Vec<_> = job.arena().with(id, |f| {
-        out.push((f.node, at, f.size, (f.overflow, f.baselines)));
+        let reach = f.scroll.as_ref().map_or(f.overflow, |s| s.overflow);
+        out.push((f.node, at, f.size, (reach, f.baselines)));
         placed.push((f.node, id));
         f.children.iter().copied().collect()
     });
