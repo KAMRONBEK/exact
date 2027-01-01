@@ -1,6 +1,7 @@
 import ObjectiveC
 import UIKit
 
+@inline(__always) private func searchTokensBound<T>(_: T) -> Bool { false }
 @inline(__always) private func searchQueryRange<T>(_: T, _ range: NSRange) -> NSRange { range }
 
 // A sidebar clear can produce a cancel callback before the empty edit.
@@ -36,6 +37,9 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
 
   var disabledObservation: NSKeyValueObservation?
   weak var editor: UISearchTextField?
+  private weak var bar: UISearchBar?
+  private var fittedLine: (font: UIFont, resize: NSKeyValueObservation)?
+
   var nativeTraits: (keyboard: UIKeyboardType, correction: UITextAutocorrectionType)?
   fileprivate var origin: SearchListOrigin?
   private var cancellation: UInt64 = 0
@@ -48,6 +52,86 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
   // Removing a mark can commit a draft without a search bar text change.
   private var composition: CFRunLoopObserver?
 
+  private func setHeight(
+    _ height: CGFloat, on field: UISearchTextField, from base: NSParagraphStyle
+  ) {
+    let style = base.mutableCopy() as! NSMutableParagraphStyle
+    style.minimumLineHeight = height
+    setFieldParagraph(field as UITextField, style)
+  }
+
+  func fitLine(resized: Bool = false) {
+    guard let bar, let field = editor, field === bar.searchTextField,
+      field.markedTextRange == nil, let font = field.font
+    else { return }
+    let empty = !field.hasText
+    let ink = field.fieldInk(font, empty: empty)
+    guard ink.height > 0 || fittedLine != nil else { return }
+    let height = empty ? 0 : ink.height
+    let base = field.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
+    // UIKit rewrites token attachments as plain characters when the paragraph changes.
+    // Position the query before putting the tokens and their selection back.
+    let changed = height != base.minimumLineHeight
+    let tokens = changed && searchTokensBound(field as UITextField) ? field.tokens : []
+    let selection = tokens.isEmpty ? nil : field.selectedTextRange
+    if !tokens.isEmpty { field.tokens = [] }
+    defer {
+      if !tokens.isEmpty {
+        field.tokens = tokens
+        field.selectedTextRange = selection
+      }
+    }
+    if changed {
+      setHeight(height, on: field, from: base)
+    } else if !resized && height > 0 && fittedLine?.font == font
+      && field.contentVerticalAlignment == .fill
+    {
+      return
+    }
+    guard ink.height > 0 else {
+      fittedLine = nil
+      field.contentVerticalAlignment = .center
+      bar.searchTextPositionAdjustment.vertical = 0
+      return
+    }
+    if fittedLine?.font != font {
+      let resize = field.layer.observe(\.bounds, options: [.old, .new]) {
+        [weak self] _, change in
+        guard change.oldValue?.height != change.newValue?.height else { return }
+        MainActor.assumeIsolated { self?.fitLine(resized: true) }
+      }
+      fittedLine = (font, resize)
+    }
+
+    // Fill gives the query the full editor to scroll in. The compact toolbar also clips
+    // the hint. Align the empty caret lower so we can move the hint's drawing area up.
+    let shift = ceil(ink.height - font.lineHeight)
+    let compact = field.bounds.height < font.lineHeight + 2 * shift
+    var delta: CGFloat = 0
+    if field.contentVerticalAlignment != .center { field.contentVerticalAlignment = .center }
+    if !empty || compact {
+      let origin = field.caretRect(for: field.endOfDocument).minY
+      field.contentVerticalAlignment = empty ? .bottom : .fill
+      delta = origin - field.caretRect(for: field.endOfDocument).minY
+    }
+    let offset = delta - field.lineRise(height, font)
+    if bar.searchTextPositionAdjustment.vertical != offset {
+      bar.searchTextPositionAdjustment.vertical = offset
+    }
+
+    guard empty, let hint = field.attributedPlaceholder else { return }
+    // UIKit centers the hint independently. Balance the space above and below its baseline.
+    let line = NSMutableParagraphStyle()
+    line.minimumLineHeight = font.lineHeight + 2 * (shift - delta)
+    line.alignment = field.textAlignment
+    line.lineBreakMode = .byTruncatingTail
+    let next = NSMutableAttributedString(attributedString: hint)
+    next.addAttributes(
+      [.paragraphStyle: line, .baselineOffset: shift],
+      range: NSRange(location: 0, length: hint.length))
+    if next != hint { field.attributedPlaceholder = next }
+  }
+
   private func observeCommit(_ bar: UISearchBar) {
     guard composition == nil, bar.searchTextField.markedTextRange != nil else { return }
     composition = CFRunLoopObserverCreateWithHandler(
@@ -57,6 +141,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         let field = bar.searchTextField
         guard field.markedTextRange == nil else { return }
         host.settleFieldLength(field)
+        self.fitLine()
         if host.fieldValues[self.id] == nil && !self.cancelled { self.draft = field.text }
         host.textInputDidChangeSelection(field)
       }
@@ -76,15 +161,31 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
       retireSuggestions(host, editor)
       host.forgetMarkedRange(editor)
     }
+    if fittedLine != nil {
+      fittedLine = nil
+      bar?.searchTextPositionAdjustment.vertical = 0
+      // UIKit can return this editor when search moves back from the toolbar.
+      editor?.contentVerticalAlignment = .center
+      if let editor, editor.markedTextRange == nil,
+        let base = editor.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle,
+        base.minimumLineHeight != 0
+      {
+        setHeight(0, on: editor, from: base)
+      }
+    }
+    bar = nil
     disabledObservation = nil
     if let editor, editor.delegate === clear { editor.delegate = clear.original }
     clear.pending = false
     clear.original = nil
   }
 
-  func bind(_ next: UISearchTextField, _ host: SessionView, _ scene: Snapshot) {
+  func bind(
+    _ next: UISearchTextField, _ host: SessionView, _ scene: Snapshot, in bar: UISearchBar? = nil
+  ) {
     let delegate = next.delegate === clear ? clear.original : next.delegate
     unbindEditor()
+    self.bar = bar
     clear.original = delegate
     next.delegate = clear
     editor = next
@@ -108,7 +209,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
       if editor.markedTextRange == nil, next.markedTextRange == nil, next.text?.isEmpty != false {
         next.text = editor.text
       }
-      bind(next, host, scene)
+      bind(next, host, scene, in: bar)
       syncSearchControls(host, bar, scene)
       applySearchGate(next, scene, node)
       host.fieldFace(id)
@@ -152,6 +253,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     origin = nil
     guard !cancelled, let host = current(bar) else { return }
     clear.pending = false
+    fitLine()
     host.edit(bar.searchTextField)
     if host.fieldValues[id] == nil, bar.searchTextField.markedTextRange == nil { draft = bar.text }
     observeCommit(bar)
@@ -224,6 +326,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     layoutSearchPanes(host)
     if let value = host.fieldValues[id] ?? draft, bar.searchTextField.markedTextRange == nil {
       bar.text = value
+      fitLine()
     }
     guard cancelled else { return report(false, host) }
     cancelled = false
@@ -248,6 +351,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
       if answer.allowed != 0, host.textInputPermitsEdit(bar.searchTextField) {
         self.draft = nil
         bar.text = ""
+        self.fitLine()
         host.edit(bar.searchTextField)
       }
     }
@@ -384,6 +488,15 @@ func searchFieldOwner(_ field: UITextField) -> SessionView? {
     owner.editor === field, let host = owner.host, host.views[owner.id] === field
   else { return nil }
   return host
+}
+
+@MainActor
+func fitSearchLine(_ input: TextInputView) {
+  guard let field = input as? UISearchTextField,
+    let events = objc_getAssociatedObject(field, SearchEvents.key) as? SearchEvents,
+    events.editor === field
+  else { return }
+  events.fitLine()
 }
 
 // Moving the navigation controller can end editing without closing search.
@@ -560,7 +673,7 @@ func prepareHeaderSearch(
     item.searchController = search
     let editor = search.searchBar.searchTextField
     if host.views[id] != nil { host.remove(id) }
-    search.events.bind(editor, host, scene)
+    search.events.bind(editor, host, scene, in: search.searchBar)
     search.events.replaces(previous, in: search)
     search.events.syncSearchControls(host, search.searchBar, scene)
     // The initial toolbar placement can finish after this scene application.

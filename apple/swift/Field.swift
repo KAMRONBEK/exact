@@ -59,26 +59,13 @@ extension FittedField {
     guard markedTextRange == nil, let font else { return }
     if line.update == .deferred { resetLine() }
     let empty = !hasText
-    let shown = empty ? placeholder : (isSecureTextEntry ? nil : text)
-    var height: CGFloat = 0
-    line.overhang = 0
     let hint = empty ? sizedHint(self as UITextField) : nil
-    if let shown, hint != nil || !shown.utf8.allSatisfy({ $0 < 128 }) {
-      // Measure the hint at its own baseline, before UIKit shifts it to the editor's.
-      let attributes = hint.map { [NSAttributedString.Key.font: $0] } ?? defaultTextAttributes
-      let words = NSAttributedString(string: shown, attributes: attributes)
-      let ink = CTLineGetImageBounds(CTLineCreateWithAttributedString(words), nil)
-      if !ink.isEmpty {
-        line.overhang = max(0, ceil(ink.maxY - font.ascender), ceil(font.descender - ink.minY))
-        if !empty && ink.maxY > font.ascender {
-          height = ceil(ink.maxY) - font.descender
-        }
-      }
-    }
+    let ink = fieldInk(font, empty: empty, hint: hint)
+    line.overhang = ink.overhang
+    let height = empty ? 0 : ink.height
     guard height > 0 || line.rise > 0 else { return }
     if line.rise == 0 { line.normalHeight = intrinsicContentSize.height }
-    let scale = max(1, traitCollection.displayScale)
-    line.rise = max(0, floor(height * scale) - floor(font.lineHeight * scale)) / scale
+    line.rise = lineRise(height, font)
     setLineHeight(line.rise > 0 ? height : 0)
   }
 
@@ -121,10 +108,6 @@ class LineTextField: UITextField, FittedField {
   override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
     line.placeholder(super.placeholderRect(forBounds: bounds))
   }
-}
-
-@MainActor private func setFieldParagraph<T: UITextField>(_ field: T, _ style: NSParagraphStyle) {
-  field.defaultTextAttributes[.paragraphStyle] = style
 }
 
 extension UITextField {
@@ -193,6 +176,32 @@ extension TextInputView {
     if kept != textInputSelection { selectedTextRange = textInputRange(kept) }
   }
 }
+
+extension UITextField {
+  func fieldInk(_ font: UIFont, empty: Bool, hint: UIFont? = nil)
+    -> (height: CGFloat, overhang: CGFloat)
+  {
+    let shown = empty ? placeholder : (isSecureTextEntry ? nil : text)
+    guard let shown, hint != nil || !shown.utf8.allSatisfy({ $0 < 128 }) else { return (0, 0) }
+    // Measure a sized hint at its own baseline, before UIKit shifts it to the editor's.
+    let attributes = hint.map { [NSAttributedString.Key.font: $0] } ?? defaultTextAttributes
+    let words = NSAttributedString(string: shown, attributes: attributes)
+    let ink = CTLineGetImageBounds(CTLineCreateWithAttributedString(words), nil)
+    guard !ink.isEmpty else { return (0, 0) }
+    let height = ink.maxY > font.ascender ? ceil(ink.maxY) - font.descender : 0
+    return (height, max(0, ceil(ink.maxY - font.ascender), ceil(font.descender - ink.minY)))
+  }
+
+  func lineRise(_ height: CGFloat, _ font: UIFont) -> CGFloat {
+    let scale = max(1, traitCollection.displayScale)
+    return max(0, floor(height * scale) - floor(font.lineHeight * scale)) / scale
+  }
+}
+
+@MainActor func setFieldParagraph<T: UITextField>(_ field: T, _ style: NSParagraphStyle) {
+  field.defaultTextAttributes[.paragraphStyle] = style
+}
+
 extension Snapshot {
   // A native editor can cross its own header cover. The scene still checks
   // modal ownership, other covers and authored inert ancestors.
@@ -583,6 +592,7 @@ extension SessionView: UITextFieldDelegate {
       settleFieldDelivery(id, field)
       guard let value = fieldValues[id] else { continue }
       writeTextInput(id, field, value, from: edit.text, source: edit.source)
+      fitSearchLine(field)
       repaintLine(field)
     }
   }
@@ -649,6 +659,7 @@ extension SessionView: UITextFieldDelegate {
     applyControlHint(input, node, snapshot)
     syncFieldPaste(input, node.flags)
     applyEditorStyle(id, input, snapshot)
+    defer { fitSearchLine(input) }
     guard textInputReadsValue(node.flags) else { return }
     let value = snapshot.text(id)
     guard fieldValues[id]?.utf8.elementsEqual(value.utf8) != true else { return }
@@ -765,6 +776,7 @@ extension SessionView: UITextFieldDelegate {
 @inline(__always) private func watchCombobox(_: some UIView, _: UITextField) {}
 @inline(__always) private func settleFocusLoss<T>(_: T) {}
 
+@inline(__always) private func fitSearchLine<T>(_ input: T) {}
 @inline(__always) private func recycleSearch(_: some UIView, _: TextInputView) {}
 @inline(__always) private func retireSearchTokens<T>(_: T) {}
 @inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}

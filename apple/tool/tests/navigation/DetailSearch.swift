@@ -389,6 +389,7 @@ func checkSearchPlacement() {
     request(stacked: stacked)
     precondition(search.hidesNavigationBarDuringPresentation, "search kept the previous setting")
     settle(stacked: stacked, "the search kept its old place")
+    if !stacked { checkToolbarInk(search.searchBar) }
   }
   _ = open(search)
   request(stacked: true, keepBar: true)
@@ -440,8 +441,23 @@ func checkSearchTokens() {
   let field = bar.searchTextField
   func values() -> [String] { field.tokens.compactMap { $0.representedObject as? String } }
   precondition(bar.scopeButtonTitles == nil && values() == ["current", "all", "tag"], "tokens")
-  field.text = "海辺"
   precondition(field.becomeFirstResponder())
+  let filters = field.tokens
+  let query = "aبَّْٰٓb"
+  let selected = NSRange(location: 1, length: query.utf16.count - 2)
+  field.text = query
+  field.selectedTextRange = field.textInputRange(selected)
+  fitSearchLine(field)
+  precondition(field.tokens == filters && field.text == query, "line change lost a search token")
+  precondition(field.textInputSelection == selected, "line change moved the query selection")
+  field.text = ""
+  fitSearchLine(field)
+  precondition(
+    field.tokens == filters && field.text == "" && host.choices.isEmpty, "clearing removed a filter"
+  )
+  field.text = "海辺"
+  fitSearchLine(field)
+  precondition(field.tokens == filters && host.choices.isEmpty, "line reset changed the filters")
   scene.scope = 2048 | 1024
   sync()
   precondition(
@@ -1193,6 +1209,7 @@ enum Probe {
   @MainActor static func main() {
     checkDefaultDetailSearch()
     checkSidebarPublication()
+    checkSearchInk()
     checkSearchClear()
     checkSearchTokens()
     if #available(iOS 26.0, *) { checkSearchPlacement() }
