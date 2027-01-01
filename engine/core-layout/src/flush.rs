@@ -370,8 +370,9 @@ impl CoreLayoutDriver {
         #[cfg(exact_view_that_fits)]
         self.measure_versions(true)?;
         // A box inside a version needs layouts of its own to be measured and to choose.
+        // A box that shrinks beside another can offer less after each choice, until the last version.
         #[cfg(exact_view_that_fits)]
-        let mut choices = MEASURED_PASSES * self.choosing_depth();
+        let mut choices = 2 * MEASURED_PASSES * self.choosing_depth();
         #[cfg(exact_view_that_fits)]
         let mut places = Vec::new();
         let (mut pass, mut passes, mut first) = (1, 1, true);
@@ -477,8 +478,7 @@ impl CoreLayoutDriver {
             }
             // What reads the layout below waits for the versions that stay.
             #[cfg(exact_view_that_fits)]
-            if choices > 0 && self.choose_versions(&mut chosen, choices == 1)? {
-                choices -= 1;
+            if choices > 0 && self.choose_versions(&mut chosen, &mut choices)? {
                 if choices > 0 {
                     self.measure_versions(false)?;
                 }
@@ -532,7 +532,7 @@ impl CoreLayoutDriver {
             #[cfg(exact_view_that_fits)]
             if pass < MEASURED_PASSES {
                 chosen.clear();
-                choices = MEASURED_PASSES * self.choosing_depth();
+                choices = 2 * MEASURED_PASSES * self.choosing_depth();
             }
             #[cfg(exact_view_that_fits)]
             if choices > 0 {

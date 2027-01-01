@@ -870,6 +870,194 @@ fn a_limit_of_a_version_does_not_follow_the_box() {
     }
 }
 
+/// A panel in a column is as high as its small version. Its own height does not tell when what is
+/// around it leaves more room.
+#[test]
+fn a_box_as_high_as_its_version_sees_new_room_around_it() {
+    let vertical = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(2));
+    let column = [
+        (
+            StylePropId::DISPLAY,
+            StyleValue::Display(exact_core::style_ir::Display::Flex),
+        ),
+        (
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(exact_core::style_ir::FlexDirection::Column),
+        ),
+    ];
+    let of = |more: &[Declared]| [&column[..], more].concat();
+    let padding = (StylePropId::PAD_BOTTOM, px(40));
+    let small = [20, 0, 20];
+    for (edited, new, seen) in [
+        (1, of(&[height(100)]), [50, 50, 0]),
+        (1, of(&[height(140), padding]), [50, 50, 0]),
+        (5, vec![height(5)], [50, 50, 0]),
+        (6, vec![height(20)], small),
+        (3, vec![height(25)], [25, 25, 0]),
+    ] {
+        let (mut s, ids) = blocks(&[
+            (0, LayoutKind::Container, &of(&[height(100), padding])),
+            (
+                1,
+                LayoutKind::Container,
+                &[vertical, (StylePropId::MIN_HEIGHT, px(0))],
+            ),
+            (2, LayoutKind::Container, &[height(50)]),
+            (2, LayoutKind::Container, &[height(20)]),
+            (1, LayoutKind::Container, &[height(35)]),
+            (5, LayoutKind::Container, &[height(10)]),
+            (0, LayoutKind::Container, &[height(20)]),
+            (7, LayoutKind::Container, &[height(10)]),
+        ]);
+        let heights = |s: &CoreSession| [2, 3, 4].map(|i| rect(s, ids[i]).height / 64);
+        assert_eq!(heights(&s), small);
+        s.turn(|t| t.set_layout_style(ids[edited], site(&new)))
+            .unwrap();
+        assert_eq!(heights(&s), seen, "box {edited}, {new:?}");
+        // The same again and an edit elsewhere start no new choice.
+        for (id, style) in [(ids[edited], site(&new)), (ids[8], site(&[height(5)]))] {
+            s.turn(|t| t.set_layout_style(id, style)).unwrap();
+            assert_eq!(heights(&s), seen);
+            let work = s.layout_counters().solver_work;
+            assert!(work < 20, "box {edited}: {work}");
+        }
+    }
+}
+
+/// Flex boxes alone stand between the box and a header. An edit of the header moves the frame around
+/// the box, and a height of its own keeps the room in that frame.
+#[test]
+fn a_box_in_a_frame_of_its_own_height_ignores_an_edit_outside_it() {
+    let vertical = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(2));
+    let column = [
+        (
+            StylePropId::DISPLAY,
+            StyleValue::Display(exact_core::style_ir::Display::Flex),
+        ),
+        (
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(exact_core::style_ir::FlexDirection::Column),
+        ),
+    ];
+    let of = |more: &[Declared]| [&column[..], more].concat();
+    let padding = (StylePropId::PAD_BOTTOM, px(10));
+    let whole = (StylePropId::BOX_SIZING, StyleValue::Keyword(1));
+    for frame in [vec![height(40), padding], vec![height(50), padding, whole]] {
+        let (mut s, ids) = blocks(&[
+            (0, LayoutKind::Container, &of(&[height(200)])),
+            (1, LayoutKind::Container, &[height(20)]),
+            (1, LayoutKind::Container, &of(&frame)),
+            (
+                3,
+                LayoutKind::Container,
+                &[vertical, (StylePropId::MIN_HEIGHT, px(0))],
+            ),
+            (4, LayoutKind::Container, &[height(50)]),
+            (4, LayoutKind::Container, &[height(20)]),
+        ]);
+        let heights = |s: &CoreSession| [4, 5, 6].map(|i| rect(s, ids[i]).height / 64);
+        assert_eq!(heights(&s), [20, 0, 20]);
+        for tall in [30, 10] {
+            s.turn(|t| t.set_layout_style(ids[2], site(&[height(tall)])))
+                .unwrap();
+            assert_eq!(heights(&s), [20, 0, 20]);
+            let work = s.layout_counters().solver_work;
+            assert!(work < 20, "{frame:?}: {work}");
+        }
+    }
+}
+
+/// The box shrinks beside one that is as high as the column, so each version offers it another
+/// height. It needs every layout that a choice may take, also when it starts again.
+#[test]
+fn a_box_that_starts_again_ends_as_on_a_new_page() {
+    let vertical = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(2));
+    let column = |tall| {
+        [
+            (
+                StylePropId::DISPLAY,
+                StyleValue::Display(exact_core::style_ir::Display::Flex),
+            ),
+            (
+                StylePropId::FLEX_DIRECTION,
+                StyleValue::FlexDirection(exact_core::style_ir::FlexDirection::Column),
+            ),
+            height(tall),
+        ]
+    };
+    let page = |tall| {
+        blocks(&[
+            (0, LayoutKind::Container, &column(tall)),
+            (
+                1,
+                LayoutKind::Container,
+                &[vertical, (StylePropId::MIN_HEIGHT, px(0))],
+            ),
+            (2, LayoutKind::Container, &[height(60)]),
+            (2, LayoutKind::Container, &[height(20)]),
+            (2, LayoutKind::Container, &[]),
+            (2, LayoutKind::Container, &[height(5)]),
+            (
+                1,
+                LayoutKind::Container,
+                &[(StylePropId::HEIGHT, StyleValue::Percent(10000))],
+            ),
+        ])
+    };
+    let rects =
+        |(s, ids): &(CoreSession, Vec<_>)| ids.iter().map(|&id| rect(s, id)).collect::<Vec<_>>();
+    let mut kept = page(200);
+    for tall in [220, 200, 100, 200] {
+        let id = kept.1[1];
+        kept.0
+            .turn(|t| t.set_layout_style(id, site(&column(tall))))
+            .unwrap();
+        assert_eq!(rects(&kept), rects(&page(tall)), "{tall}");
+    }
+}
+
+/// The first two versions take turns while the box shrinks, and it takes more than eight layouts
+/// until the second one stays.
+#[test]
+fn a_box_that_shrinks_ends_at_the_version_that_a_new_page_has() {
+    let column = [
+        (
+            StylePropId::DISPLAY,
+            StyleValue::Display(exact_core::style_ir::Display::Flex),
+        ),
+        (
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(exact_core::style_ir::FlexDirection::Column),
+        ),
+        height(60),
+    ];
+    let chooses = [
+        (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(2)),
+        (StylePropId::MIN_HEIGHT, px(0)),
+    ];
+    let page = |second| {
+        blocks(&[
+            (0, LayoutKind::Container, &column),
+            (1, LayoutKind::Container, &[height(40)]),
+            (1, LayoutKind::Container, &chooses),
+            (3, LayoutKind::Container, &[height(20)]),
+            (3, LayoutKind::Container, &[height(second)]),
+            (3, LayoutKind::Container, &[height(5)]),
+            (1, LayoutKind::Container, &[height(5)]),
+        ])
+    };
+    let heights =
+        |(s, ids): &(CoreSession, Vec<SlotId>)| [4, 5, 6].map(|i| rect(s, ids[i]).height / 64);
+    let mut kept = page(60);
+    assert_eq!(heights(&kept), [0, 0, 5]);
+    let id = kept.1[5];
+    kept.0
+        .turn(|t| t.set_layout_style(id, site(&[height(10)])))
+        .unwrap();
+    assert_eq!(heights(&kept), [0, 10, 0]);
+    assert_eq!(heights(&kept), heights(&page(10)));
+}
+
 /// Two boxes share a row. When the wide first version of one leaves, the other has room for its own.
 #[test]
 fn a_version_that_leaves_makes_room_in_the_box_beside_it() {

@@ -33,6 +33,8 @@ pub(super) struct Versions {
     /// Each box that chooses, and the natural width of its first version once that is known.
     boxes: BTreeMap<SlotId, Option<LayoutUnit>>,
     of: BTreeMap<SlotId, Version>,
+    /// For a box that chooses by height, the last layout of the box that decides its room.
+    rooms: BTreeMap<SlotId, (SpaceId, Epoch)>,
 }
 
 #[derive(Default)]
@@ -53,6 +55,7 @@ impl Versions {
     pub(super) fn forget(&mut self, id: SlotId) {
         self.boxes.remove(&id);
         self.of.remove(&id);
+        self.rooms.remove(&id);
     }
 }
 
@@ -305,16 +308,17 @@ impl CoreLayoutDriver {
     }
 
     /// After a layout: read the widths that it measured and choose. Whether the boxes have to be
-    /// laid out again. `chosen` holds the choices of this flush. A later one only goes on to a
-    /// further version, so that a box whose width follows its own height cannot alternate. With
-    /// `settle` this is the last choice of the flush: a box that has not come to rest shows its last
-    /// version.
+    /// laid out again. `chosen` holds each box that has chosen in this flush, with its choice once
+    /// that binds: a later one only goes on to a further version, so that a box whose width follows
+    /// its own height cannot alternate. In the last of the `choices` of a flush, a box that has not
+    /// come to rest shows its last version.
     pub(super) fn choose_versions(
         &mut self,
         chosen: &mut BTreeMap<SlotId, usize>,
-        settle: bool,
+        choices: &mut usize,
     ) -> Result<bool, CoreFault> {
-        let mut changed = false;
+        let (mut changed, mut anew) = (false, false);
+        let settle = *choices == 1;
         let boxes = self.choosing();
         let shows = |id| {
             self.nodes
@@ -356,6 +360,32 @@ impl CoreLayoutDriver {
                 let versions = self.versions_of(key);
                 let last = versions.len().saturating_sub(1);
                 let [width, height] = self.content_room(key).unwrap_or_default();
+                // What a box by height offers can be the height of the version on display, and then
+                // does not tell that there is more room. So it chooses as on a new page when the
+                // layout around it is new.
+                let by_height = self.fits_height(owner);
+                let room = by_height.then(|| self.room_of(key)).flatten();
+                let known = self.versions().and_then(|s| s.boxes.get(&owner)?.as_ref());
+                let begins = !chosen.contains_key(&owner) && known.is_some();
+                chosen.entry(owner).or_default();
+                let moved = room.is_some_and(|room| {
+                    self.versions_mut().rooms.insert(owner, room) != Some(room)
+                });
+                if begins && moved {
+                    for (i, &(id, _)) in versions.iter().enumerate() {
+                        self.forget_width(id);
+                        let version = self.versions().and_then(|s| s.of.get(&id)).copied();
+                        if let Some(mut version) = version {
+                            version.stand = if i == 0 { Stand::Shown } else { Stand::Hidden };
+                            self.stand(id, version)?;
+                        }
+                    }
+                    self.versions_mut().boxes.insert(owner, None);
+                    self.restyle_slot(owner)?;
+                    self.measure_around(owner, &mut outdated);
+                    (changed, anew) = (true, true);
+                    continue;
+                }
                 let mut waits = false;
                 // The width of the box needs the first version, also where that is the last one.
                 for &(id, key) in &versions[..last.max(1).min(versions.len())] {
@@ -464,6 +494,8 @@ impl CoreLayoutDriver {
                 }
             }
         }
+        // The layout that a box starts anew from is none of its own.
+        *choices -= usize::from(changed && !anew);
         Ok(changed)
     }
 
@@ -611,6 +643,24 @@ impl CoreLayoutDriver {
         self.nodes
             .find(&slot_key(owner))
             .is_some_and(|m| m.style.fits_height())
+    }
+
+    /// The layout of the box that decides the room in which `of` chooses: of the next one around it
+    /// with a height of its own, or of the next one in a block, which limits no height but a
+    /// percentage. `None` if that is `of` itself.
+    fn room_of(&self, of: NodeKey) -> Option<(SpaceId, Epoch)> {
+        let tree = self.job.tree();
+        let decides = |&key: &NodeKey| {
+            let style = tree.style(key);
+            let heights = [style.size[1], style.min_size[1], style.max_size[1]];
+            let parent = tree.parent(key).map(|parent| tree.style(parent).display);
+            key != of && matches!(style.size[1], LengthValue::Px(_))
+                || !parent.is_some_and(|display| display.is_flex_or_grid())
+                    && !heights.iter().any(|h| h.reads_basis(tree.calc_table()))
+        };
+        let outer = core::iter::successors(Some(of), |&key| tree.parent(key)).find(decides)?;
+        let layout = self.job.accepted_fragment(outer).filter(|_| outer != of)?;
+        Some(self.job.arena().get(layout).key)
     }
 
     /// At their ordinary block width the versions wrap as they will on screen. Bring back
