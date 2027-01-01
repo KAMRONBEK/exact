@@ -775,6 +775,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.background_calls,
             ibex_http,
             library_http,
+            library_sockets,
             self.app_code_loaded,
             delivery_plan,
             library_services,

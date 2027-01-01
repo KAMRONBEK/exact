@@ -1,28 +1,66 @@
-// Blood gap program for `background` (LLP 1279 step 5).
+// Typed Blood 0.0.28 suite program for `background` (LLP 1279 step 6d).
 namespace app
 
 pub const EXACT_SOURCES: str = "scheduleWork, readWork, cancelWork, bgTick"
 
+const TAG_AVAIL: u64 = 1
+const TAG_REG: u64 = 2
+const TAG_READ: u64 = 3
+const TAG_CANCEL: u64 = 4
+const TAG_BG_WRITE: u64 = 5
+
 pub struct App {
-    pub unused: u32
+    pub lifetime: str
 }
 
 pub fn app_init() -> App {
-    App { unused: 0 }
+    App { lifetime: "" }
 }
 
 pub fn scheduleWork(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_scheduleWork(call, "unsupported")
+    exact.bg_availability(call, TAG_AVAIL, 0)
 }
 
 pub fn readWork(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_readWork(call, "unsupported")
+    exact.file_private_read(call, "bg-status.txt", TAG_READ, 0)
 }
 
 pub fn cancelWork(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_cancelWork(call, "unsupported")
+    exact.bg_unregister(call, "sync", TAG_CANCEL, 0)
 }
 
 pub fn bgTick(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_bgTick(call, "unsupported")
+    exact.file_private_write_str(call, "bg-status.txt", "bg-done", TAG_BG_WRITE, 0)
+}
+
+pub fn on_service(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.SvcReply) needs { exact.Host } {
+    let _ = ctx
+    if tag == TAG_READ {
+        if reply.ok && exact.svc_meta_bool(reply) && reply.has_data {
+            exact_types.answer_readWork(call, exact.svc_data_str(reply))
+        } else {
+            exact_types.answer_readWork(call, "pending")
+        }
+        return
+    }
+    if !reply.ok {
+        exact.fail(call, exact.svc_code(reply), exact.svc_message(reply))
+        return
+    }
+    if tag == TAG_AVAIL {
+        app.lifetime = exact.bg_avail_lifetime(reply)
+        exact.bg_register(call, "sync", "refresh", "bgTick", true, 5000.0, true, false, TAG_REG, 0)
+        return
+    }
+    if tag == TAG_REG {
+        exact_types.answer_scheduleWork(call, "scheduled:${app.lifetime}")
+        return
+    }
+    if tag == TAG_CANCEL {
+        exact_types.answer_cancelWork(call, "cancelled")
+        return
+    }
+    if tag == TAG_BG_WRITE {
+        exact_types.answer_bgTick(call, "done")
+    }
 }

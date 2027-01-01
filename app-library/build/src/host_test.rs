@@ -298,6 +298,7 @@ fn compute_stamp(
             "app-library/c/exact_app.h",
             "app-library/c/exact_net.h",
             "app-library/c/exact_services.h",
+            "app-library/c/exact_services_internal.h",
             "app-library/c/exact_slab.h",
             "app-library/c/exact_json.h",
             "app-library/c/exact_schema_json.h",
@@ -311,7 +312,10 @@ fn compute_stamp(
     if lang == Language::Blood {
         for hdr in [
             "app-library/blood/exact_app.blood",
+            "app-library/blood/exact_net.blood",
             "app-library/blood/exact_blood_bridge.h",
+            "app-library/blood/exact_blood_services.h",
+            "app-library/blood/exact_blood_net.h",
         ] {
             let p = root.join(hdr);
             if p.is_file() {
@@ -345,6 +349,8 @@ fn compute_stamp(
         for hdr in [
             "app-library/laser/exact_app.lsr",
             "app-library/laser/exact_laser_bridge.h",
+            "app-library/laser/exact_laser_services.h",
+            "app-library/laser/exact_laser_net.h",
         ] {
             let p = root.join(hdr);
             if p.is_file() {
@@ -353,26 +359,17 @@ fn compute_stamp(
         }
     }
     if lang == Language::Cpp {
-        for hdr in [
-            "app-library/cpp/exact_app.hpp",
-            "app-library/cpp/exact_wasm_std.hpp",
-        ] {
-            let p = root.join(hdr);
-            if p.is_file() {
-                meta.push(p);
-            }
+        if let Ok(cpp_files) = crate::collect_ext(&root.join("app-library/cpp"), "hpp") {
+            meta.extend(cpp_files);
         }
     }
     if lang == Language::Zig {
-        for hdr in [
-            "app-library/zig/exact_app.zig",
-            "app-library/zig/exact_slab.zig",
-            "app-library/zig/exact_json.zig",
-        ] {
-            let p = root.join(hdr);
-            if p.is_file() {
-                meta.push(p);
-            }
+        if let Ok(zig_files) = crate::collect_ext(&root.join("app-library/zig"), "zig") {
+            meta.extend(zig_files);
+        }
+        let bridge = root.join("app-library/zig/exact_zig_bridge.c");
+        if bridge.is_file() {
+            meta.push(bridge);
         }
     }
     if lang == Language::Swift {

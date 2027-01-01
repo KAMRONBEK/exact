@@ -1,11 +1,95 @@
-// Laser S gap stub for `http_stream` (LLP 1279 D1, step 5).
+// Typed Laser S suite program for `http_stream` (LLP 1279 step 6d).
 use exact_app
 use exact_types
+use text
 
 const EXACT_SOURCES = "streamOp"
 
+const TAG_STREAM: u64 = 1
+const TAG_WHOLE: u64 = 2
+
 record App:
-	_unused: u32
+	rt: u64
+	stream_req: u64
+	wait_call: u64
+	wait_op: u32
+	head_status: u32
+	mode: u8[+]
+	acc: u8[+]
+
+fn app_init(edit app: App, rt: u64):
+	app.rt = rt
 
 fn streamOp(edit app: App, call: u64, op: u8[]):
-	exact_fail(call, "E_UNSUPPORTED", "http_stream gap in Laser S")
+	let rt = call_rt(call)
+	app.rt = rt
+	if op == "open":
+		app.wait_call = call_id(call)
+		app.wait_op = 1
+		app.head_status = 0
+		app.mode.cut(0)
+		app.stream_req = http_get("https://api.example.test/stream").http_open_stream(rt, EXACT_SESSION, TAG_STREAM, 0)
+		return
+	if op == "next":
+		app.wait_call = call_id(call)
+		app.wait_op = 2
+		http_read(rt, app.stream_req)
+		return
+	if op == "rest":
+		app.wait_call = call_id(call)
+		app.wait_op = 3
+		app.acc.cut(0)
+		http_read(rt, app.stream_req)
+		return
+	http_get("https://api.example.test/stream").send(call, TAG_WHOLE, 0)
+
+fn on_http_stream(edit app: App, call: u64, req_id: u64, ev: HttpStreamEvent, tag: u64, ctx: u64):
+	if ev.kind == HTTP_EV_HEAD:
+		app.head_status = ev.flags
+		app.mode = http_stream_header(ev, "x-mode")
+		return
+	if ev.kind == HTTP_EV_CHUNK:
+		let wait = call_by_id(app.rt, app.wait_call)
+		if wait == 0: return
+		let chunk = bytes_copy(ev.handle)
+		if app.wait_op == 1:
+			var msg: u8[+]
+			msg.add_number(app.head_status)
+			msg.add(':')
+			msg.add_all(app.mode)
+			msg.add(':')
+			msg.add_all(chunk)
+			app.wait_call = 0
+			answer_streamOp(wait, msg)
+			return
+		if app.wait_op == 2:
+			app.wait_call = 0
+			answer_streamOp(wait, chunk)
+			return
+		if app.wait_op == 3:
+			app.acc.add_all(chunk)
+			if ev.flags != 0:
+				var msg: u8[+]
+				msg.add_all(app.acc)
+				msg.add_all(":eof")
+				app.acc.cut(0)
+				app.wait_call = 0
+				answer_streamOp(wait, msg)
+			else:
+				http_read(app.rt, req_id)
+		return
+	if ev.kind == HTTP_EV_FAILED:
+		let wait = call_by_id(app.rt, app.wait_call)
+		app.wait_call = 0
+		if wait != 0:
+			exact_fail(wait, "E_NETWORK", bytes_copy(ev.handle))
+
+fn on_http(edit app: App, call: u64, tag: u64, ctx: u64, reply: HttpReply):
+	if not reply.ok:
+		exact_fail(call, "E_NETWORK", reply_error(reply))
+		return
+	var msg: u8[+]
+	msg.add_number(reply.status)
+	msg.add(':')
+	msg.add_all(reply_body(reply))
+	answer_streamOp(call, msg)

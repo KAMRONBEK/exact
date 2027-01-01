@@ -1,16 +1,84 @@
-// Blood gap stub for `websocket` (LLP 1279 D1, step 5).
+// Typed Blood 0.0.28 suite program for `websocket` (LLP 1279 step 6d).
 namespace app
 
 pub const EXACT_SOURCES: str = "wsOp"
 
 pub struct App {
-    pub unused: u32
+    pub live_sock: u64
+    pub denied_sock: u64
+    pub wait_call: u64
+    pub op: u32
+    pub proto: str
 }
 
 pub fn app_init() -> App {
-    App { unused: 0 }
+    App { live_sock: 0, denied_sock: 0, wait_call: 0, op: 0, proto: "" }
 }
 
 pub fn wsOp(mut app: App, call: exact.Call, op: str) needs { exact.Host } {
-    exact.fail(call, "E_UNSUPPORTED", "websocket gap in Blood")
+    let rt = exact.call_rt(call)
+    app.wait_call = exact.call_id(call)
+    if op == "open" {
+        app.op = 1
+        app.live_sock = exact.ws_connect(rt, exact.EXACT_SESSION, "wss://chat.example.test/live", "chat.v1", 1, 0)
+        return
+    }
+    if op == "exchange" {
+        app.op = 2
+        let _ = exact.ws_send_text(rt, app.live_sock, "ping-from-app")
+        exact.ws_read(rt, app.live_sock, 1)
+        return
+    }
+    if op == "close" {
+        app.op = 3
+        exact.ws_close(rt, app.live_sock, 4001, "done")
+        return
+    }
+    app.op = 4
+    app.denied_sock = exact.ws_connect(rt, exact.EXACT_SESSION, "wss://evil.example.test/nope", "", 2, 0)
+}
+
+pub fn on_ws(mut app: App, rt: u64, sock_id: u64, ev: exact.WsEvent, tag: u64, ctx: u64) needs { exact.Host } {
+    let _ = (tag, ctx)
+    if ev.kind == exact.WS_EV_OPEN {
+        if sock_id == app.live_sock && app.op == 1 {
+            app.proto = exact.bytes_str(ev.raw)
+            exact.ws_read(rt, sock_id, 1)
+        }
+        return
+    }
+    if ev.kind == exact.WS_EV_MESSAGE {
+        if sock_id != app.live_sock || app.wait_call == 0 { return }
+        let wait = exact.call_by_id(rt, app.wait_call)
+        app.wait_call = 0
+        if wait.raw == 0 { return }
+        let payload = exact.bytes_str(ev.raw)
+        if app.op == 1 {
+            exact_types.answer_wsOp(wait, "${app.proto}:${payload}")
+            return
+        }
+        if app.op == 2 {
+            exact_types.answer_wsOp(wait, payload)
+        }
+        return
+    }
+    if ev.kind == exact.WS_EV_CLOSED {
+        if sock_id != app.live_sock || app.op != 3 || app.wait_call == 0 { return }
+        let wait = exact.call_by_id(rt, app.wait_call)
+        app.wait_call = 0
+        if wait.raw == 0 { return }
+        let reason = exact.bytes_str(ev.raw)
+        exact_types.answer_wsOp(wait, "closed:${ev.code}:${reason}")
+        return
+    }
+    if ev.kind == exact.WS_EV_FAILED {
+        let wait = exact.call_by_id(rt, app.wait_call)
+        app.wait_call = 0
+        if wait.raw == 0 { return }
+        if sock_id == app.denied_sock && app.op == 4 {
+            exact_types.answer_wsOp(wait, "denied")
+        } else {
+            exact.fail(wait, "E_SOCKET", exact.bytes_str(ev.raw))
+        }
+    }
 }

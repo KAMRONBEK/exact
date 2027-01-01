@@ -462,7 +462,7 @@ mod tests {
                 plans: Some(&plans),
             };
             pkg.check_swift(&app.join("app.swift"), false)
-                .expect("all 31 shipped packages must compile in Swift 6");
+                .expect("all shipped packages must compile in Swift 6");
         }
     }
 }

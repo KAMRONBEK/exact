@@ -424,20 +424,6 @@ impl SessionArchive {
             (self.delivery_check, "-delivery", "exact_delivery_check"),
             (self.update_script, "-update-script", "exact_update_script"),
             (self.app_code, "-app-code", "exact_app_library"),
-            (self.app_services.timers, "-timers", "exact_app_timers"),
-            (self.app_services.life, "-life", "exact_app_life"),
-            (
-                self.app_services.secrets,
-                "-lib-secrets",
-                "exact_app_library_secrets",
-            ),
-            (self.app_services.files, "-files", "exact_app_files"),
-            (self.app_services.background, "-bg", "exact_app_background"),
-            (self.app_services.packages, "-pkgs", "exact_app_packages"),
-            (self.app_services.platform, "-plat", "exact_app_platform"),
-            (self.app_services.streams, "-streams", "exact_app_streams"),
-            (self.app_services.refresh, "-refresh", "exact_app_refresh"),
-            (self.app_services.sockets, "-sockets", "exact_app_sockets"),
             (self.app_direct, "-app-direct", "exact_app_direct"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
@@ -500,6 +486,8 @@ impl SessionArchive {
                 flags.extend(["--cfg", flag]);
             }
         }
+        dir.push_str(&self.app_services.folder_suffix());
+        flags.extend(self.app_services.cfgs().flat_map(|name| ["--cfg", name]));
         let package = format!("exact-apple-{}", piece.replace('_', "-"));
         let mut args = rust_archive_in(target, &dir, &package);
         if !features.is_empty() {

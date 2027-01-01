@@ -332,7 +332,7 @@ export function start(module, services) {
               writeNetEvent(
                 opening.events,
                 EVENT_HTTP_FAILED,
-                { request: reqId, reason: rep.reason },
+                { request: reqId, errorKind: rep.errorKind, reason: rep.reason },
                 () => (opening.lastHandle += 1n));
             }
           } else {

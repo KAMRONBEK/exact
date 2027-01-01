@@ -272,8 +272,104 @@ fn step5c_suite_rows_refuse_seeded_mistakes() {
         );
     }
 
+    // 5. C++, Zig, Laser S, and Blood W1 seeded checks for packages, platform, streams, refresh.
+    let lang_cases: &[(&str, exact_library_build::Language, &str, &str)] = &[
+        (
+            "packages",
+            exact_library_build::Language::Cpp,
+            "refused:",
+            "bad:",
+        ),
+        (
+            "packages",
+            exact_library_build::Language::Zig,
+            "refused:",
+            "bad:",
+        ),
+        (
+            "packages",
+            exact_library_build::Language::Laser,
+            "refused:",
+            "bad:",
+        ),
+        (
+            "packages",
+            exact_library_build::Language::Blood,
+            "refused:",
+            "bad:",
+        ),
+        ("platform", exact_library_build::Language::Cpp, "42", "99"),
+        ("platform", exact_library_build::Language::Zig, "42", "99"),
+        ("platform", exact_library_build::Language::Laser, "42", "99"),
+        ("platform", exact_library_build::Language::Blood, "42", "99"),
+        (
+            "streams",
+            exact_library_build::Language::Cpp,
+            "30.0",
+            "25.0",
+        ),
+        (
+            "streams",
+            exact_library_build::Language::Zig,
+            "30.0",
+            "25.0",
+        ),
+        (
+            "streams",
+            exact_library_build::Language::Laser,
+            "30.0",
+            "25.0",
+        ),
+        (
+            "streams",
+            exact_library_build::Language::Blood,
+            "30.0",
+            "25.0",
+        ),
+        (
+            "refresh",
+            exact_library_build::Language::Cpp,
+            "exact::refresh(\"readCounter\");",
+            "",
+        ),
+        (
+            "refresh",
+            exact_library_build::Language::Zig,
+            "exact.refresh(call.runtime(), \"readCounter\");",
+            "",
+        ),
+        (
+            "refresh",
+            exact_library_build::Language::Laser,
+            "refresh(call_rt(call), \"readCounter\")",
+            "",
+        ),
+        (
+            "refresh",
+            exact_library_build::Language::Blood,
+            "exact.refresh(exact.call_rt(call), \"readCounter\")",
+            "",
+        ),
+    ];
+    for &(cap, lang, from, to) in lang_cases {
+        if !exact_library_build::test_compiler(lang) {
+            continue;
+        }
+        let file = lang.file_name();
+        let dir = copy_suite_case(cap, file);
+        let path = dir.path().join(file);
+        let orig = fs::read_to_string(&path).unwrap();
+        assert!(orig.contains(from), "seed `{from}` missing in {cap}/{file}");
+        fs::write(&path, orig.replacen(from, to, 1)).unwrap();
+        assert_ne!(
+            exact(&["test"], dir.path()).exit_code,
+            0,
+            "seeded {cap}/{file} mutation ({from} -> {to}) must fail"
+        );
+    }
+
     if exact_library_build::test_compiler(exact_library_build::Language::Alien) {
-        // 5. Alien packages, platform, streams, and refresh refuse seeded mistakes (W1).
+        // 6. Alien packages, platform, streams, and refresh refuse seeded mistakes (W1).
         for (cap, from, to) in [
             (
                 "packages",

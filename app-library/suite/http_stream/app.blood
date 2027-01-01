@@ -1,16 +1,103 @@
-// Blood gap stub for `http_stream` (LLP 1279 D1, step 5).
+// Typed Blood 0.0.28 suite program for `http_stream` (LLP 1279 step 6d).
 namespace app
 
 pub const EXACT_SOURCES: str = "streamOp"
 
+const TAG_STREAM: u64 = 1
+const TAG_WHOLE: u64 = 2
+
 pub struct App {
-    pub unused: u32
+    pub rt: u64
+    pub stream_req: u64
+    pub wait_call: u64
+    pub wait_op: u32
+    pub head_status: u32
+    pub mode: str
+    pub acc: str
 }
 
-pub fn app_init() -> App {
-    App { unused: 0 }
+pub fn app_init(rt: u64) -> App {
+    App { rt: rt, stream_req: 0, wait_call: 0, wait_op: 0, head_status: 0, mode: "", acc: "" }
 }
 
 pub fn streamOp(mut app: App, call: exact.Call, op: str) needs { exact.Host } {
-    exact.fail(call, "E_UNSUPPORTED", "http_stream gap in Blood")
+    let rt = exact.call_rt(call)
+    app.rt = rt
+    if op == "open" {
+        app.wait_call = exact.call_id(call)
+        app.wait_op = 1
+        app.head_status = 0
+        app.mode = ""
+        app.stream_req = exact.http_open_stream(
+            exact.http_get("https://api.example.test/stream"), rt, exact.EXACT_SESSION, TAG_STREAM, 0
+        )
+        return
+    }
+    if op == "next" {
+        app.wait_call = exact.call_id(call)
+        app.wait_op = 2
+        exact.http_read(rt, app.stream_req)
+        return
+    }
+    if op == "rest" {
+        app.wait_call = exact.call_id(call)
+        app.wait_op = 3
+        app.acc = ""
+        exact.http_read(rt, app.stream_req)
+        return
+    }
+    exact.http_send(exact.http_get("https://api.example.test/stream"), call, TAG_WHOLE, 0)
+}
+
+pub fn on_http_stream(mut app: App, call: exact.Call, req_id: u64, ev: exact.HttpStreamEvent, tag: u64, ctx: u64) needs { exact.Host } {
+    let _ = (call, tag, ctx)
+    if ev.kind == exact.HTTP_EV_HEAD {
+        app.head_status = ev.flags
+        app.mode = exact.http_stream_header(ev, "x-mode")
+        return
+    }
+    if ev.kind == exact.HTTP_EV_CHUNK {
+        let wait = exact.call_by_id(app.rt, app.wait_call)
+        if wait.raw == 0 { return }
+        let chunk = exact.bytes_str(ev.raw)
+        if app.wait_op == 1 {
+            app.wait_call = 0
+            exact_types.answer_streamOp(wait, "${app.head_status}:${app.mode}:${chunk}")
+            return
+        }
+        if app.wait_op == 2 {
+            app.wait_call = 0
+            exact_types.answer_streamOp(wait, chunk)
+            return
+        }
+        if app.wait_op == 3 {
+            app.acc = "${app.acc}${chunk}"
+            if ev.flags != 0 {
+                let final_acc = app.acc.clone()
+                app.acc = ""
+                app.wait_call = 0
+                exact_types.answer_streamOp(wait, "${final_acc}:eof")
+            } else {
+                exact.http_read(app.rt, req_id)
+            }
+        }
+        return
+    }
+    if ev.kind == exact.HTTP_EV_FAILED {
+        let wait = exact.call_by_id(app.rt, app.wait_call)
+        app.wait_call = 0
+        if wait.raw != 0 {
+            exact.fail(wait, "E_NETWORK", exact.bytes_str(ev.raw))
+        }
+    }
+}
+
+pub fn on_http(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.HttpReply) needs { exact.Host } {
+    let _ = (tag, ctx)
+    if !reply.ok {
+        exact.fail(call, "E_NETWORK", exact.reply_error(reply))
+        return
+    }
+    let body = exact.reply_body(reply)
+    exact_types.answer_streamOp(call, "${reply.status}:${body}")
 }

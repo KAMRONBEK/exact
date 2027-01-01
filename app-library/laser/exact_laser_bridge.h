@@ -123,6 +123,7 @@ struct exact_lsr_scope_ {
     exact_lsr_builder_slot_ *builders;
     size_t builders_cap;
     exact_lsr_alloc_hdr_ *allocs;
+    exact_view direct_ret_view;
     uint32_t next_gen;
 };
 
@@ -287,6 +288,23 @@ static inline void exact_lsr_scope_destroy_(exact_lsr_scope_ *sc) {
         sc->allocs = h->next;
         free(h);
     }
+    if (sc->direct_ret_view.handle != 0u) {
+        exact_drop_view_impl_(sc->direct_ret_view.handle);
+        sc->direct_ret_view.handle = 0u;
+    }
+}
+
+int32_t exact_lsr_direct_ret_str(const uint8_t *data, uint32_t len) {
+    if (!exact_lsr_active_scope_) return EXACT_ERR_INVALID;
+    if (exact_lsr_active_scope_->direct_ret_view.handle != 0u) {
+        exact_drop_view_impl_(exact_lsr_active_scope_->direct_ret_view.handle);
+    }
+    memset(&exact_lsr_active_scope_->direct_ret_view, 0, sizeof(exact_view));
+    exact_str s = { (const char *)data, len };
+    if (!exact_str_into_direct_view_(s, &exact_lsr_active_scope_->direct_ret_view)) {
+        return EXACT_ERR_UTF8;
+    }
+    return 0;
 }
 
 static inline int32_t exact_lsr_table_take_direct_view_(
@@ -545,6 +563,11 @@ void exact_lsr_reply_header_copy(
 uint32_t exact_lsr_reply_error_len(uint64_t rep_h) {
     const exact_http_reply *r = (const exact_http_reply *)(uintptr_t)rep_h;
     return r ? (uint32_t)r->error.len : 0u;
+}
+
+uint32_t exact_lsr_reply_error_kind(uint64_t rep_h) {
+    const exact_http_reply *r = (const exact_http_reply *)(uintptr_t)rep_h;
+    return r ? (uint32_t)r->error_kind : 0u;
 }
 
 void exact_lsr_reply_error_copy(uint64_t rep_h, uint8_t *dst, uint32_t n_dst) {
@@ -854,5 +877,7 @@ void exact_lsr_res_free(uint64_t res_h) {
     exact_buf_free(&r->data);
     free(r);
 }
+
+#include "exact_laser_services.h"
 
 #endif

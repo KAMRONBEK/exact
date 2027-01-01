@@ -1,11 +1,87 @@
-// Laser S gap stub for `http_upload` (LLP 1279 D1, step 5).
+// Typed Laser S suite program for `http_upload` (LLP 1279 step 6d).
 use exact_app
 use exact_types
+use text
 
 const EXACT_SOURCES = "uploadOp"
 
+const TAG_STREAM: u64 = 1
+const TAG_FILE_WROTE: u64 = 2
+const TAG_FILE_UP: u64 = 3
+const TAG_RANGE_UP: u64 = 4
+const TAG_DOWNLOAD: u64 = 5
+const TAG_SAVED_READ: u64 = 6
+
 record App:
-	_unused: u32
+	saved_bytes: u64
+	status: u32
+	sent_parts: u32
+	body: u8[+]
 
 fn uploadOp(edit app: App, call: u64, op: u8[]):
-	exact_fail(call, "E_UNSUPPORTED", "http_upload gap in Laser S")
+	let rt = call_rt(call)
+	let cid = call_id(call)
+	app.status = 0
+	app.sent_parts = 0
+	app.body.cut(0)
+	if op == "stream":
+		let _ = http_post("https://api.example.test/stream-up").http_open_body_stream(rt, cid, TAG_STREAM, 0)
+		return
+	if op == "file":
+		file_private_write(call, "up.txt", "{\"v\":123456}", TAG_FILE_WROTE, 0)
+		return
+	if op == "range":
+		let _ = http_put("https://api.example.test/range-up").http_open_body_file_range(rt, cid, "up.txt", 5, 6, TAG_RANGE_UP, 0)
+		return
+	if op == "download":
+		let _ = http_get("https://api.example.test/download").http_open_save_file(rt, cid, "saved.txt", TAG_DOWNLOAD, 0)
+		return
+	exact_fail(call, "E_BAD_OP", op)
+
+fn on_service(edit app: App, call: u64, tag: u64, ctx: u64, reply: SvcReply):
+	if not reply.ok:
+		exact_fail(call, svc_code(reply), svc_message(reply))
+		return
+	if tag == TAG_FILE_WROTE:
+		let _ = http_put("https://api.example.test/file-up").http_open_body_file(call_rt(call), call_id(call), "up.txt", TAG_FILE_UP, 0)
+		return
+	if tag == TAG_SAVED_READ:
+		var msg: u8[+]
+		msg.add_number(app.saved_bytes)
+		msg.add(':')
+		if svc_meta_bool(reply) and reply.has_data:
+			msg.add_all(svc_data(reply))
+		answer_uploadOp(call, msg)
+
+fn on_http_stream(edit app: App, call: u64, req_id: u64, ev: HttpStreamEvent, tag: u64, ctx: u64):
+	if ev.kind == HTTP_EV_HEAD:
+		app.status = ev.flags
+		return
+	if ev.kind == HTTP_EV_BODY_WANT:
+		let rt = call_rt(call)
+		if app.sent_parts == 0:
+			app.sent_parts = 1
+			http_body_chunk(rt, req_id, "{\"part\":\"A-", false)
+			return
+		if app.sent_parts == 1:
+			app.sent_parts = 2
+			http_body_chunk(rt, req_id, "B\"}", true)
+		return
+	if ev.kind == HTTP_EV_CHUNK:
+		app.body.add_all(bytes_copy(ev.handle))
+		if ev.flags != 0:
+			var msg: u8[+]
+			msg.add_number(app.status)
+			msg.add(':')
+			msg.add_all(app.body)
+			app.body.cut(0)
+			answer_uploadOp(call, msg)
+		else:
+			http_read(call_rt(call), req_id)
+		return
+	if ev.kind == HTTP_EV_FILE_DONE:
+		app.saved_bytes = ev.a
+		file_private_read(call, "saved.txt", TAG_SAVED_READ, 0)
+		return
+	if ev.kind == HTTP_EV_FAILED:
+		exact_fail(call, "E_HTTP", bytes_copy(ev.handle))

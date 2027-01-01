@@ -259,15 +259,15 @@ pub fn main() !void {{
         .arg(cache_dir.join("local"))
         .arg("--global-cache-dir")
         .arg(cache_dir.join("global"))
-        .args([
-            "-target",
-            ztarget,
-            "-lc",
-            "--dep",
-            "exact_app",
-            "--dep",
-            "exact_types",
-        ])
+        .args(["-target", ztarget, "-lc", "-cflags", "-std=c11", "--"])
+        .arg("-I")
+        .arg(root.join("app-library/abi/include"))
+        .arg("-I")
+        .arg(root.join("app-library/c"))
+        .arg("-I")
+        .arg(root.join("app-library/zig"))
+        .arg(root.join("app-library/zig/exact_zig_bridge.c"))
+        .args(["--dep", "exact_app", "--dep", "exact_types"])
         .arg(format!("-Mroot={}", driver_zig.display()))
         .args(["-target", ztarget])
         .arg(format!(
@@ -569,4 +569,58 @@ fn zig_version_pin_refuses_wrong_or_missing_compiler_with_one_sentence() {
         "unexpected missing error: {err}"
     );
     assert!(!err.contains('\n'), "refusal should be one sentence: {err}");
+}
+
+/// A thread that Zig makes without libc has no thread state of Android's, so the first lock it takes
+/// in the host's code hangs.
+#[test]
+fn zig_threads_on_android_are_the_systems() {
+    let Some(sdk) = std::env::var_os("ANDROID_HOME").map(std::path::PathBuf::from) else {
+        eprintln!("skipped: ANDROID_HOME is not set");
+        return;
+    };
+    let env = crate::kotlin_android_tests::ndk_env(&sdk);
+    if env.is_empty() || !crate::test_compiler(Language::Zig) {
+        return;
+    }
+    let env: Vec<_> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.zig"),
+        r#"const std = @import("std");
+const exact = @import("exact_app");
+pub const exact_sources = .{"count"};
+var seen = std.atomic.Value(u32).init(0);
+fn work() void {
+    _ = seen.fetchAdd(1, .monotonic);
+}
+pub const App = struct {
+    pub fn count(_: *App, call: *exact.Call) void {
+        const thread = std.Thread.spawn(.{}, work, .{}) catch return;
+        thread.join();
+        call.answer(@as(f64, @floatFromInt(seen.load(.monotonic))));
+    }
+};
+"#,
+    )
+    .unwrap();
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let number = b.primitive(exact_plan::TypeKind::Number);
+    b.source("count", &[], number);
+    let plans = ContractPlans::from_plan(b.finish().unwrap());
+    let work = tempfile::tempdir().unwrap();
+    let built = Package {
+        app: app.path(),
+        root: repo_root(),
+        work: work.path(),
+        target: "aarch64-linux-android",
+        crate_type: CrateType::StaticLib,
+        env: &env,
+        plans: Some(&plans),
+    }
+    .build_lang(Language::Zig, true)
+    .unwrap();
+    let names = Command::new("nm").arg(&built.library).output().unwrap();
+    let names = String::from_utf8_lossy(&names.stdout);
+    assert!(names.contains("U pthread_create"), "{names}");
 }

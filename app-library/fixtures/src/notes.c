@@ -772,7 +772,10 @@ static bool replied(app_t *app, in_t *in, const exact_view *views, size_t view_c
     }
     size_t place = ok ? (size_t)take_number(in) : 0;
     exact_bytes reason = {NULL, 0};
-    if (!ok) reason = take_text(in);
+    if (!ok) {
+        reason = take_text(in);
+        (void)take_number(in);
+    }
     if (in->wrong || (ok && place >= view_count)) return false;
     waiting_t *waiting = app->waiting;
     while (waiting && waiting->request != number) waiting = waiting->next;

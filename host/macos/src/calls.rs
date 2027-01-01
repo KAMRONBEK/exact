@@ -488,8 +488,12 @@ void exact_mac_calls_close(void *);
     } else {
         swift.push_str(exact_apple_tool::build::APP_HTTP_STUB);
     }
+    let library_transfers = library_http && archive.app_services.transfers;
     if library_http {
         header.push_str(exact_apple_tool::build::LIBRARY_HTTP_HEADER);
+        if !library_transfers {
+            swift.push_str(exact_apple_tool::build::LIBRARY_TRANSFERS_STUB);
+        }
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_HTTP_STUB);
     }
@@ -512,11 +516,12 @@ void exact_mac_calls_close(void *);
             "@inline(__always) func exactLibraryAppGroupId() -> String? {{ {group} }}"
         );
         if archive.app_services.background {
-            let http_run = if library_http {
-                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, read_next: readNextLibraryHTTP, push_body: pushBodyLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          nameCopy.withUTF8 { n in\n            exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, httpPtr, nil, nil)\n          }\n        }\n      }"
-            } else {
-                "var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        nameCopy.withUTF8 { n in\n          exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, nil, nil, nil)\n        }\n      }"
-            };
+            let bg_call = exact_apple_tool::build::emit_library_background_run_call(
+                library_http,
+                library_sockets,
+                "planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0",
+                "nil, nil",
+            );
             let _ = write!(
                 swift,
                 "func exactLibraryBackgroundOp(\n\
@@ -529,7 +534,10 @@ void exact_mac_calls_close(void *);
                  \x20   guard let libs = loadAppCodeLibraries() else {{ return }}\n\
                  \x20   var planLen = 0\n\
                  \x20   let planPtr = exactMacBundledPlan(&planLen)?.assumingMemoryBound(to: UInt8.self)\n\
-                 \x20   {http_run}\n\
+                 \x20   var nameCopy = src\n\
+                 \x20   _ = nameCopy.withUTF8 {{ n -> Int32 in\n\
+                 {bg_call}\n\
+                 \x20   }}\n\
                  \x20 }}\n\
                  }}\n"
             );

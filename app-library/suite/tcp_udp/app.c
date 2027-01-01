@@ -71,24 +71,15 @@ static bool run_udp_echo(char *out, size_t *out_len) {
 }
 #endif
 
-typedef struct { int bg; } App;
-
-static void on_event(void *raw, exact_runtime *rt, int kind, exact_val_r *r, uint32_t fields, const exact_batch *events) {
-    (void)rt; (void)events;
-    App *st = (App *)raw;
-    if (kind == EXACT_LIFE && fields == 3u) {
-        double lk = 0;
-        if (!exact_val_r_f64(r, &lk)) return;
-        if ((int)lk == EXACT_LIFE_BACKGROUND) st->bg = 1;
-        else if ((int)lk == EXACT_LIFE_FOREGROUND) st->bg = 0;
-    }
-}
-
-static void app_open(App *app, exact_runtime *rt) { (void)app; exact_set_event_handler(rt, on_event); }
+typedef struct { int unused; } App;
 
 static void netOp(App *app, exact_call *call, exact_str op) {
+    (void)app;
     if (exact_str_eq_cstr(op, "life")) {
-        exact_answer_netOp(call, exact_str_from_cstr(app->bg ? "background" : "foreground"));
+        const char *state = exact_life_state(exact_call_runtime(call)) == EXACT_LIFE_BACKGROUND
+            ? "background"
+            : "foreground";
+        exact_answer_netOp(call, exact_str_from_cstr(state));
         return;
     }
 #if defined(__wasm__) || defined(_WIN32)
@@ -104,4 +95,4 @@ static void netOp(App *app, exact_call *call, exact_str op) {
 #endif
 }
 
-EXACT_EXPORT_APP(App, app_open, NULL, netOp);
+EXACT_EXPORT(App, netOp);

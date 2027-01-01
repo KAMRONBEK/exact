@@ -240,7 +240,7 @@ fn bench_windows_background(bg_built: &BuiltSuiteApp) {
 }
 
 #[test]
-fn windows_five_services_rust_c_and_benchmarks() {
+fn windows_five_services_and_benchmarks() {
     let release = cfg!(not(debug_assertions));
     let mode = if release { "release" } else { "debug" };
     println!("[WIN_SERVICES] mode={mode}");
@@ -253,7 +253,12 @@ fn windows_five_services_rust_c_and_benchmarks() {
     println!("[WIN_PROBES] tpm={tpm_probe:?} hello={hello_probe:?}");
 
     let (mut rust_life_built, mut rust_bg_built) = (None, None);
-    for lang in ["rust", "c"] {
+    use exact_library_build::Language as L;
+    for lang in [L::Rust, L::C, L::Cpp, L::Zig, L::Blood]
+        .into_iter()
+        .filter(|&l| exact_library_build::test_compiler(l))
+    {
+        let lang = lang.id();
         verify_timers_row(&build_suite_row(
             "timers",
             lang,

@@ -33,6 +33,7 @@ toml = "1"
 exact-library-abi = { path = "../abi" }
 exact-library-carrier = { path = "../carrier" }
 exact-slab = { path = "../slab", features = ["plan", "test-golden"] }
+libloading = "0.8"
 tempfile = "3"
 
 [target.'cfg(unix)'.dev-dependencies]

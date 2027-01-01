@@ -203,11 +203,12 @@ static void notes(App *app, exact_call *call) {
 
 - Start multiple requests from the same call to run them concurrently; register cleanup with `exact_call_on_drop(call, free_fn, ctx)` or `exact_http_send_with_drop`.
 - Use `exact_http_spawn(exact_call_runtime(call), &req, on_reply, on_drop, ctx)` for session work that outlives one call and ends on sign-out or close.
+- When `reply->ok` is false, `reply->error` says why and `reply->error_kind` is one of `EXACT_NET_ERR_*`, such as `EXACT_NET_ERR_TIMEOUT`.
 - `<Type>_from_json` and `<Type>_from_reply` enforce strict RFC 8259 JSON, apply Contract field defaults, and report errors with RFC 6901 paths such as `at /items/1/title`.
 
 ## Call C from TypeScript
 
-Export synchronous functions with `EXACT_EXPORT_DIRECT(...)`. They accept `<Record>Rows`, `<Record>Table`, `double`, `bool`, and `exact_str`, and return `double`, `bool`, `<Record>Table`, or a flat record of numbers and booleans (or `int32_t` with a trailing `T *out` parameter to report failure). Returning `<Record>Table` hands the table to Exact without copying on native hosts (`drop_view`):
+Export synchronous functions with `EXACT_EXPORT_DIRECT(...)`. They accept `<Record>Rows`, `<Record>Table`, `double`, `bool`, and `exact_str`, and return `void`, `double`, `bool`, `exact_str`, `<Record>Table`, or a flat record of numbers and booleans (or `int32_t` with a trailing `T *out` parameter to report failure; a fallible `void` function returns `int32_t` with no `out` parameter). Returning `<Record>Table` hands the table to Exact without copying on native hosts (`drop_view`), and returning `exact_str` validates UTF-8 and hands Exact an owned byte view released via `drop_view`:
 
 ```c app.c
 #include "exact_types.h"
@@ -247,6 +248,23 @@ Name extra C sources, include directories, static archives, frameworks, system l
   }
 }
 ```
+
+## Services, sockets, packages, and streams
+
+`exact_types.h` pulls in `exact_services.h` and `exact_net.h` — the single C11 interface shared by `app.c`, `app.cpp`, `app.zig`, `app.lsr`, and `app.blood` — and `#include "exact_packages.h"` adds typed functions for only the device packages your code calls:
+
+- **Timers, clock, and randomness:** `exact_timer_set`, `exact_timer_clear`, `exact_now_ms`, `exact_mono_ns`, and `exact_random_bytes` follow `clock +N` in `exact test` and `exact test web`.
+- **App life:** `exact_life_state`, `exact_life_on_event` / `exact_life_on_event_with_drop`, `exact_life_begin_task`, and `exact_life_end_task`.
+- **Secrets and hardware keys:** `exact_secret_send` and `exact_secret_opts_write` (read, write, delete, P-256 hardware keys with accessibility, unlock policy, prompt, and access group) require `secret.keep <key>` in `grants` and are refused on the web.
+- **Files and background work:** `exact_file_send`, `exact_file_decode_dirs`, `exact_file_on_change` / `exact_file_on_change_with_drop`, `exact_bg_send`, `exact_bg_register`, `exact_bg_request`, and `exact_bg_decode_availability`.
+- **Streaming HTTP, transfers, and WebSockets:** `exact_http_open`, `exact_http_read`, `exact_http_body_chunk`, `exact_http_cancel`, `exact_transfer_{start, list, status, cancel, forget_cb, on_event, decode_info, decode_opt_info}`, `exact_ws_{connect, send, read, close, drop}`, and `exact_net_error_kind_name` / `exact_http_error_code` / `exact_ws_error_code` (covering `UNSENT` and refused-handshake status and headers). On Android 14 and later, `notice_title` in `exact_transfer_opts` runs the transfer as a [user-initiated job](https://developer.android.com/develop/background-work/background-tasks/uidt) with that notification; other systems ignore it.
+- **Packages, platform handles, streams, and refresh:** `#include "exact_packages.h"` for `exact_pkg_<slug>_<op>` calls and `exact_pkg_resolve_bytes`, `exact_platform_main_thread` for borrowed `exact_platform_handles`, `exact_stream_{open, on_demand, emit, emit_table, emit_bytes, end}` for streaming resources, and `exact_refresh` / `exact_refresh_many` / `exact_refresh_all` / `exact_refresher_*` / `exact_on_wake` to wake resources from the turn thread or another OS thread.
+
+### Call lifetimes, sockets, and threads
+
+- **How waits end with a call:** Every call-bound HTTP request, timer, service call, package call, or main-thread request cancels when its call is dropped, invoking its `on_drop` callback once so per-call allocations can be freed without running any later reply callback.
+- **Opened sockets outlive their call:** A WebSocket that is still connecting belongs to the call that started it and closes automatically if that call is dropped. Once `on_open` fires, the socket moves to the session (`EXACT_SESSION`) and stays open until your code calls `exact_ws_close` or `exact_ws_drop`, or the library closes.
+- **Threads:** `App` state and all `exact_*` runtime functions belong to Exact's turn thread. Only `exact_platform_main_thread`'s `run_on_main` callback runs on the host's main thread (with borrowed handles valid only for that call), and only `exact_refresher` (`exact_refresher_refresh`, `exact_refresher_refresh_many`, `exact_refresher_refresh_all`, `exact_refresher_wake`, `exact_refresher_clone`, `exact_refresher_free`) and retained `<Record>Table` handles may be used from other OS threads. Run blocking POSIX/WinSock TCP or UDP work on a worker thread and call `exact_refresher_wake` to resume on the turn thread via `exact_on_wake`.
 
 ## Where it runs
 

@@ -1,31 +1,77 @@
-// Laser S gap program for `streams` (LLP 1279 step 5c).
+// Typed Laser S suite program for `streams` (LLP 1279 step 6d).
 use exact_app
 use exact_types
 
 const EXACT_SOURCES = "prices, ticks, tableStream, bytesStream, countTo, silent"
 
+const TAG_PRICES: u64 = 1
+const TAG_ROWS: u64 = 2
+const TAG_BYTES: u64 = 3
+
 record App:
 	_unused: u32
 
+fn emit_price(call: u64, amount: f64, ccy: u8[]):
+	var b: u8[+]
+	pv_w_Price(Price(amount:, currency: str(ccy)), edit b)
+	stream_emit_raw(call, b)
+
 fn prices(edit app: App, call: u64):
-	answer_prices(call, Price(amount: 0.0, currency: copy("unsupported")))
+	stream_open_latest(call)
+	emit_price(call, 10.0, "USD")
+	let _ = timer_set(call, 5, TAG_PRICES, 0)
 
 fn ticks(edit app: App, call: u64):
-	answer_ticks(call, 0.0)
+	stream_open_every(call, 16)
+	for i in 1..<6:
+		stream_emit_f64(call, f64(i))
+	stream_end(call)
 
 fn tableStream(edit app: App, call: u64):
+	stream_open_latest(call)
 	var b = RowBuilder_new()
-	let t = RowBuilder_finish(b) else:
-		exact_fail(call, "E_TABLE", "finish")
+	RowBuilder_push(edit b, Row(id: 1.0, label: str("alpha"))) else:
+		RowBuilder_free(b)
 		return
-	answer_tableStream(call, t)
-	RowTable_release(t)
+	let tbl = RowBuilder_finish(b) else: return
+	stream_emit_table_handle(call, tbl.handle)
+	RowTable_release(tbl)
+	let _ = timer_set(call, 5, TAG_ROWS, 0)
 
 fn bytesStream(edit app: App, call: u64):
-	answer_bytesStream(call, "unsupported")
+	stream_open_latest(call)
+	stream_emit_bytes(call, "first")
+	let _ = timer_set(call, 5, TAG_BYTES, 0)
 
 fn countTo(edit app: App, call: u64, id: u8[]):
-	answer_countTo(call, 0.0)
+	stream_open_every(call, 16)
+	let n = id.len + 2
+	for i in 1..<(n + 1):
+		stream_emit_f64(call, f64(i))
+	stream_end(call)
 
 fn silent(edit app: App, call: u64):
-	answer_silent(call, 0.0)
+	stream_open_latest(call)
+	stream_end(call)
+
+fn on_timer(edit app: App, call: u64, tid: u64, tag: u64, ctx: u64):
+	if tag == TAG_PRICES:
+		emit_price(call, 20.0, "USD")
+		emit_price(call, 30.0, "USD")
+		return
+	if tag == TAG_ROWS:
+		var b = RowBuilder_new()
+		RowBuilder_push(edit b, Row(id: 1.0, label: str("alpha"))) else:
+			RowBuilder_free(b)
+			return
+		RowBuilder_push(edit b, Row(id: 2.0, label: str("beta"))) else:
+			RowBuilder_free(b)
+			return
+		let tbl = RowBuilder_finish(b) else: return
+		stream_emit_table_handle(call, tbl.handle)
+		RowTable_release(tbl)
+		stream_end(call)
+		return
+	if tag == TAG_BYTES:
+		stream_emit_bytes(call, "stream-bytes-ok")
+		stream_end(call)

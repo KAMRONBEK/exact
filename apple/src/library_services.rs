@@ -657,9 +657,19 @@ pub fn compose_apple_services_full<H: Services>(
 /// Callback receiving canonical `exact_plan::Value` reply bytes from a windowless compiled handler.
 pub type ReplyWrite = unsafe extern "C" fn(*mut c_void, *const u8, usize);
 
+/// Optional network hooks passed to windowless background runs (`P9`, `P11`).
+#[derive(Clone, Default)]
+pub(crate) struct AppleBackgroundNet {
+    #[cfg(all(exact_app_library, exact_app_http))]
+    pub(crate) http: Option<crate::library_factory::AppleHttpInstall>,
+    #[cfg(all(exact_app_library, exact_app_sockets))]
+    pub(crate) sockets: Option<crate::library_sockets::ExactLibrarySocketsHooks>,
+}
+
 /// Runs a compiled `background_tasks`, `live_activities` `press`, or `background` handler
-/// headlessly through one unified path with the active plan, arguments, app services, time budget,
-/// and expiration/revocation cancellation.
+/// headlessly through one unified path with the active plan, arguments, app services, network
+/// (file folder, background transfers, and WebSockets via the same factory as a window), time
+/// budget, and expiration/revocation cancellation (`P9`, `P11`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_apple_background(
     libraries: &AppLibraries,
@@ -669,7 +679,7 @@ pub(crate) fn run_apple_background(
     budget: Duration,
     cancel: Option<BackgroundCancel>,
     config: &AppleServiceConfig,
-    http_hooks: Option<bridge::ExactAppleHttpHooks>,
+    net: AppleBackgroundNet,
 ) -> Result<exact_library_session::Answer, i32> {
     // SAFETY: `libraries` is the app's compiled library table.
     let Ok((library, grants_owned)) =
@@ -681,74 +691,40 @@ pub(crate) fn run_apple_background(
     let Ok(prepared) = PreparedAppleServices::new(grants, config) else {
         return Err(2);
     };
-    let _ = http_hooks;
-    #[cfg(all(exact_app_library, exact_app_http))]
-    let outcome = {
-        if let Some(h) = http_hooks {
-            let hooks = crate::library_http::ExactLibraryHttpHooks {
-                open: h.open,
-                start: h.start,
-                read_next: h.read_next,
-                push_body: h.push_body,
-                cancel: h.cancel,
-                close: h.close,
-            };
-            match exact_library_session::network::Network::new(
-                grants,
-                Arc::new(move || crate::library_http::open_client_from_hooks(hooks)),
-            ) {
-                Ok((make_http, _closes)) => run_background_task(
-                    library,
-                    move |replies| {
-                        let base = make_http(replies.clone());
-                        prepared.compose(base, replies)
-                    },
-                    plan,
-                    source,
-                    args,
-                    budget,
-                    cancel,
-                ),
-                Err(_) => return Err(1),
-            }
-        } else {
-            run_background_task(
-                library,
-                move |replies| {
-                    prepared.compose(exact_library_session::NoNetwork(replies.clone()), replies)
-                },
-                plan,
-                source,
-                args,
-                budget,
-                cancel,
-            )
-        }
+    let _ = &net;
+    let Ok((make_services, _closes)) = crate::library_factory::build_apple_library_bundle(
+        grants,
+        crate::library_factory::AppleBundleInputs {
+            #[cfg(all(exact_app_library, exact_app_http))]
+            http: net
+                .http
+                .map(crate::library_factory::AppleHttpSource::Direct),
+            #[cfg(all(exact_app_library, exact_app_sockets))]
+            sockets: net
+                .sockets
+                .map(crate::library_factory::AppleSocketsSource::Direct),
+            prepared,
+            life_targets: None,
+        },
+    ) else {
+        return Err(1);
     };
-    #[cfg(not(all(exact_app_library, exact_app_http)))]
-    let outcome = run_background_task(
-        library,
-        move |replies| prepared.compose(exact_library_session::NoNetwork(replies.clone()), replies),
-        plan,
-        source,
-        args,
-        budget,
-        cancel,
-    );
+    let outcome = run_background_task(library, make_services, plan, source, args, budget, cancel);
     Ok(outcome)
 }
 
 /// Single C ABI entry point for every windowless compiled app-code invocation on Apple
 /// (`BGTaskScheduler` `background_tasks`, Live Activity `press` handlers, `module` tasks, and
 /// macOS `NSBackgroundActivityScheduler`): opens the library without a UI scene or JS engine,
-/// attaches every host service the app uses (timers, secrets, files, requests), runs `source`
-/// with `plan` and `args` under `timeout_ms` and `cancel_ptr`, writes canonical
-/// `exact_plan::Value` reply bytes to `write` on success, and returns `0` on success, `1` on
-/// failure/timeout/cancellation, or `2` on invalid input or missing export.
+/// attaches every host service and network capability the app uses (timers, secrets, files, HTTP
+/// with file folder and background transfers, and WebSockets), runs `source` with `plan` and
+/// `args` under `timeout_ms` and `cancel_ptr`, writes canonical `exact_plan::Value` reply bytes
+/// to `write` on success, and returns `0` on success, `1` on failure/timeout/cancellation, or `2`
+/// on invalid input or missing export.
 ///
 /// # Safety
 /// `plan`, `source`, `args`, `libraries`, and optional `cancel_ptr`, `folders`, `access_group`,
-/// `http_hooks`, and `write` must be valid for the duration of the call.
+/// `http_hooks`, `transfer_hooks`, `sockets_hooks`, and `write` must be valid for the call.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn exact_library_background_run(
@@ -764,7 +740,9 @@ pub unsafe extern "C" fn exact_library_background_run(
     folders: *const bridge::ExactAppleFolders,
     access_group: *const u8,
     access_group_len: usize,
-    http_hooks: *const bridge::ExactAppleHttpHooks,
+    http_hooks: *const c_void,
+    transfer_hooks: *const c_void,
+    sockets_hooks: *const c_void,
     write_ctx: *mut c_void,
     write: Option<ReplyWrite>,
 ) -> i32 {
@@ -800,7 +778,14 @@ pub unsafe extern "C" fn exact_library_background_run(
     } else {
         Some((&*(cancel_ptr as *const BackgroundCancel)).clone())
     };
-    let _ = (folders, access_group, access_group_len);
+    let _ = (
+        folders,
+        access_group,
+        access_group_len,
+        http_hooks,
+        transfer_hooks,
+        sockets_hooks,
+    );
     let config = AppleServiceConfig {
         life: None,
         background: None,
@@ -817,6 +802,28 @@ pub unsafe extern "C" fn exact_library_background_run(
         #[cfg(any(test, all(exact_app_library, exact_app_files)))]
         picker: None,
     };
+    let net = AppleBackgroundNet {
+        #[cfg(all(exact_app_library, exact_app_http))]
+        http: http_hooks
+            .cast::<crate::library_http::ExactLibraryHttpHooks>()
+            .as_ref()
+            .copied()
+            .map(|http| crate::library_factory::AppleHttpInstall {
+                hooks: crate::library_http::Hooks {
+                    http,
+                    transfers: transfer_hooks
+                        .cast::<crate::library_http::ExactLibraryTransferHooks>()
+                        .as_ref()
+                        .copied(),
+                },
+                data_dir: bridge::data_dir_from_c(folders),
+            }),
+        #[cfg(all(exact_app_library, exact_app_sockets))]
+        sockets: sockets_hooks
+            .cast::<crate::library_sockets::ExactLibrarySocketsHooks>()
+            .as_ref()
+            .copied(),
+    };
     let budget = Duration::from_millis(timeout_ms);
     let outcome = match run_apple_background(
         app,
@@ -826,7 +833,7 @@ pub unsafe extern "C" fn exact_library_background_run(
         budget,
         cancel,
         &config,
-        http_hooks.as_ref().copied(),
+        net,
     ) {
         Ok(outcome) => outcome,
         Err(code) => return code,

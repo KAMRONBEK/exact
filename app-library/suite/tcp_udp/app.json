@@ -1,3 +1,7 @@
 {
-  "app": { "id": "dev.exact.suite.tcp-udp", "name": "SuiteTcpUdp" }
+  "app": { "id": "dev.exact.suite.tcp-udp", "name": "SuiteTcpUdp" },
+  "code": {
+    "laser": { "sources": ["tcp_udp_worker.c"] },
+    "blood": { "sources": ["tcp_udp_worker.c"] }
+  }
 }

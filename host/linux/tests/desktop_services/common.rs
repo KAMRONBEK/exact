@@ -55,12 +55,11 @@ pub fn build_suite_row(
     let (app_dir, work_dir) = (tmp.path().join("app"), tmp.path().join("work"));
     fs::create_dir_all(&app_dir).unwrap();
     fs::create_dir_all(&work_dir).unwrap();
-    let code_file = match lang {
-        "rust" => "app.rs",
-        "c" => "app.c",
-        "alien" => "app.aln",
-        _ => panic!("no suite program for {lang}"),
-    };
+    let code_file = exact_library_build::Language::ALL
+        .into_iter()
+        .find(|l| l.id() == lang)
+        .unwrap_or_else(|| panic!("no language {lang}"))
+        .file_name();
     for f in ["app.contract", "app.json", code_file] {
         fs::copy(src.join(f), app_dir.join(f)).unwrap();
     }

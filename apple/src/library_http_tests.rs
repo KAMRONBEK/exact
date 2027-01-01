@@ -29,6 +29,8 @@ pub(super) struct SwiftHooks {
     pub(super) default: Hooks,
     pub(super) short_idle: Hooks,
     pub(super) transfers: ExactLibraryTransferHooks,
+    pub(super) test_bg_session_reopen:
+        unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const u8, usize) -> bool,
     pub(super) test_bg_session_wake:
         unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> bool,
 }
@@ -73,6 +75,7 @@ pub(super) fn load_swift_hooks() -> SwiftHooks {
             transfers: Some(transfers),
         },
         transfers,
+        test_bg_session_reopen: unsafe { std::mem::transmute(sym("test_bg_session_reopen")) },
         test_bg_session_wake,
     }
 }
@@ -259,21 +262,60 @@ public func testBgSessionWake(
       done()
     })
   _ = doneSem.wait(timeout: .now() + .seconds(5))
-  // Pump main queue briefly if needed; in CLI test binary DispatchQueue.main doesn't run a CFRunLoop,
-  // so verify wakeRan AND warm-attach behavior on a second manager.
-  let warmMgr = LibraryBackgroundTransferManager(
-    identifier: id + ".warm", storeDir: dir, context: nil, onUpdate: nil, release: nil)
-  host.register(warmMgr)
+  let warmId = id + ".warm"
+  let listen: LibraryBackgroundTransferManager.OnUpdate = { _, _, _ in }
+  let (warmMgr, window) = host.open(identifier: warmId, storeDir: dir, onUpdate: listen)
   var warmAttached = false
   host.handleBackgroundURLSession(
-    identifier: id + ".warm",
+    identifier: warmId,
     storeDir: dir,
     completionHandler: { warmAttached = true },
-    wakeLibrary: nil)
-  let foundWarm = host.existing(for: id + ".warm") === warmMgr
-  warmMgr.releaseOwner()
+    wakeLibrary: { _, _, _ in wakeRan = false })
+  let (again, other) = host.open(identifier: warmId, storeDir: dir)
+  let foundWarm = again === warmMgr
+  warmMgr.releaseOwner(listenerId: other)
+  warmMgr.releaseOwner(listenerId: window)
   _ = (completed, warmAttached)
   return wakeRan && foundWarm
+}
+
+/// Whether a second window can still start transfers after those of a closed window have ended.
+@_cdecl("test_bg_session_reopen")
+public func testBgSessionReopen(
+  _ idPtr: UnsafePointer<UInt8>?, _ idLen: Int,
+  _ dirPtr: UnsafePointer<UInt8>?, _ dirLen: Int,
+  _ urlPtr: UnsafePointer<UInt8>?, _ urlLen: Int
+) -> Bool {
+  let id = String(decoding: UnsafeBufferPointer(start: idPtr, count: idLen), as: UTF8.self)
+  let dir = String(decoding: UnsafeBufferPointer(start: dirPtr, count: dirLen), as: UTF8.self)
+  let url = String(decoding: UnsafeBufferPointer(start: urlPtr, count: urlLen), as: UTF8.self)
+  let host = ExactLibraryTransfersHost.attached(to: NSObject())
+  func started(_ name: String) -> (LibraryBackgroundTransferManager, UInt64)? {
+    let (manager, token) = host.open(identifier: id, storeDir: dir)
+    let outcome = manager.start(
+      id: name, direction: "download", method: "GET", url: url + name, headers: [],
+      filePath: dir + "/" + name)
+    guard case .ok = outcome else { return nil }
+    return (manager, token)
+  }
+  func finishes(_ manager: LibraryBackgroundTransferManager, _ name: String) -> Bool {
+    for _ in 0..<1000 {
+      let status = manager.statusJSON(id: name).map { String(decoding: $0, as: UTF8.self) }
+      if status?.contains("completed") == true { return true }
+      Thread.sleep(forTimeInterval: 0.01)
+    }
+    return false
+  }
+  guard let (first, token) = started("held") else { return false }
+  first.releaseOwner(listenerId: token)
+  guard let (second, token) = started("answered"), second.cancel(id: "held") else { return false }
+  defer { second.releaseOwner(listenerId: token) }
+  guard finishes(second, "answered") else { return false }
+  // A session that was closed becomes invalid on its own queue after its last transfer.
+  Thread.sleep(forTimeInterval: 0.3)
+  guard let (third, token) = started("later") else { return false }
+  defer { third.releaseOwner(listenerId: token) }
+  return finishes(third, "later")
 }
 "#,
     )

@@ -11,10 +11,25 @@ use exact_js_api::direct::{DirectFunction, DirectParam, DirectReturn, MAX_DIRECT
 const HELP: &str = "app.blood names its sources in a line starting with `pub const EXACT_SOURCES: str = \"notes, addNote\"` (or `pub const EXACT_DIRECT: str = \"total\"` for direct functions).";
 
 /// Optional callback/lifecycle hooks declared in `app.blood`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BloodHooks {
+    pub has_app_init_rt: bool,
     pub has_on_http: bool,
     pub has_on_drop: bool,
+    pub has_on_timer: bool,
+    pub has_on_life: bool,
+    pub has_on_service: bool,
+    pub has_on_file_change: bool,
+    pub has_on_http_stream: bool,
+    pub has_on_transfer: bool,
+    pub has_on_ws: bool,
+    pub has_on_package: bool,
+    pub has_on_main: bool,
+    pub has_on_platform: bool,
+    pub has_on_stream_demand: bool,
+    pub has_on_wake: bool,
+    /// Author `pub extern service <Name>` declarations in `app.blood` / sibling files.
+    pub extern_services: Vec<String>,
 }
 
 /// Scans `app.blood` for optional callback hooks at column 0.
@@ -23,10 +38,49 @@ pub(crate) fn scan_blood_hooks(text: &str) -> BloodHooks {
     let mut h = BloodHooks::default();
     for line in text.lines() {
         let l = line.trim_end();
-        if l.starts_with("pub fn on_http(") {
+        if let Some(rest) = l.strip_prefix("pub fn app_init(") {
+            if let Some(args) = rest.split(')').next() {
+                if !args.trim().is_empty() {
+                    h.has_app_init_rt = true;
+                }
+            }
+        } else if l.starts_with("pub fn on_http(") {
             h.has_on_http = true;
         } else if l.starts_with("pub fn on_drop(") {
             h.has_on_drop = true;
+        } else if l.starts_with("pub fn on_timer(") {
+            h.has_on_timer = true;
+        } else if l.starts_with("pub fn on_life(") {
+            h.has_on_life = true;
+        } else if l.starts_with("pub fn on_service(") {
+            h.has_on_service = true;
+        } else if l.starts_with("pub fn on_file_change(") {
+            h.has_on_file_change = true;
+        } else if l.starts_with("pub fn on_http_stream(") {
+            h.has_on_http_stream = true;
+        } else if l.starts_with("pub fn on_transfer(") {
+            h.has_on_transfer = true;
+        } else if l.starts_with("pub fn on_ws(") {
+            h.has_on_ws = true;
+        } else if l.starts_with("pub fn on_package(") {
+            h.has_on_package = true;
+        } else if l.starts_with("pub fn on_main(") {
+            h.has_on_main = true;
+        } else if l.starts_with("pub fn on_platform(") {
+            h.has_on_platform = true;
+        } else if l.starts_with("pub fn on_stream_demand(") {
+            h.has_on_stream_demand = true;
+        } else if l.starts_with("pub fn on_wake(") {
+            h.has_on_wake = true;
+        } else if let Some(rest) = l.strip_prefix("pub extern service ") {
+            let name = rest
+                .trim_start()
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("");
+            if !name.is_empty() && !h.extern_services.iter().any(|s| s == name) {
+                h.extern_services.push(name.to_owned());
+            }
         }
     }
     h
@@ -238,20 +292,25 @@ fn find_blood_fn_signature(src: &str, fn_name: &str) -> Option<(String, String, 
             let rest = &text[start..];
             let close = rest.find(')')?;
             let params = rest[..close].trim().to_owned();
-            let after = &rest[close + 1..];
-            let arrow = after.find("->")?;
-            let after_arrow = after[arrow + 2..].trim_start();
-            // Return type ends before `needs`, `fails`, or `{`; skip effect/failure braces.
-            let ret_end = [
-                after_arrow.find("needs"),
-                after_arrow.find("fails"),
-                after_arrow.find('{'),
-            ]
-            .into_iter()
-            .flatten()
-            .min()?;
-            let ret = after_arrow[..ret_end].trim().to_owned();
-            let mut cursor = after_arrow[ret_end..].trim_start();
+            let after = rest[close + 1..].trim_start();
+            let (ret, mut cursor) = if let Some(after_arrow) = after.strip_prefix("->") {
+                let after_arrow = after_arrow.trim_start();
+                // Return type ends before `needs`, `fails`, or `{`; skip effect/failure braces.
+                let ret_end = [
+                    after_arrow.find("needs"),
+                    after_arrow.find("fails"),
+                    after_arrow.find('{'),
+                ]
+                .into_iter()
+                .flatten()
+                .min()?;
+                (
+                    after_arrow[..ret_end].trim().to_owned(),
+                    after_arrow[ret_end..].trim_start(),
+                )
+            } else {
+                (String::new(), after)
+            };
             let mut is_fallible = false;
             loop {
                 if let Some(rest) = cursor.strip_prefix("needs") {
@@ -326,6 +385,12 @@ fn parse_blood_return(
     shapes: &ContractShapes,
 ) -> Result<DirectReturn, String> {
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.is_empty() || compact == "()" {
+        return Ok(DirectReturn::Unit);
+    }
+    if compact == "str" {
+        return Ok(DirectReturn::String);
+    }
     if compact == "f64" {
         return Ok(DirectReturn::Number);
     }
@@ -361,7 +426,7 @@ fn parse_blood_return(
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported return type `{raw}` (expected `f64`, `bool`, `exact_types.<Record>Table`, or a flat numeric/bool Contract record)"
+            "unsupported return type `{raw}` (expected `()`, `f64`, `bool`, `str`, `exact_types.<Record>Table`, or a flat numeric/bool Contract record)"
         ),
     ))
 }

@@ -1,25 +1,56 @@
-// Blood gap program for `timers` (LLP 1279 step 5).
+// Typed Blood 0.0.28 suite program for `timers` (LLP 1279 step 6d).
 namespace app
 
 pub const EXACT_SOURCES: str = "waitFor, raceTimeout, checkClock"
 
+const TAG_WAIT: u64 = 1
+const TAG_RACE: u64 = 2
+const TAG_CLOCK: u64 = 3
+
 pub struct App {
-    pub unused: u32
+    pub start_wall_ms: f64
+    pub start_mono_ns: u64
 }
 
 pub fn app_init() -> App {
-    App { unused: 0 }
+    App { start_wall_ms: 0.0, start_mono_ns: 0 }
 }
 
 pub fn waitFor(mut app: App, call: exact.Call, ms: f64) needs { exact.Host } {
-    let _ = ms
-    exact_types.answer_waitFor(call, "unsupported")
+    let d: u64 = if ms > 0.0 { ms.to_u64() } else { 0 }
+    let _ = exact.timer_set(call, d, TAG_WAIT, d)
 }
 
 pub fn raceTimeout(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_raceTimeout(call, "unsupported")
+    let cancel_id = exact.timer_set(call, 5000, 0, 0)
+    let _ = exact.timer_set(call, 50, TAG_RACE, cancel_id)
 }
 
 pub fn checkClock(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_checkClock(call, "unsupported")
+    let rt = exact.call_rt(call)
+    app.start_wall_ms = exact.clock_now_ms(rt)
+    app.start_mono_ns = exact.clock_mono_ns(rt)
+    let _ = exact.timer_set(call, 10, TAG_CLOCK, 0)
+}
+
+pub fn on_timer(mut app: App, call: exact.Call, tid: u64, tag: u64, ctx: u64) needs { exact.Host } {
+    let _ = tid
+    if tag == TAG_WAIT {
+        exact_types.answer_waitFor(call, "slept:${ctx}")
+        return
+    }
+    if tag == TAG_RACE {
+        exact.timer_clear(exact.call_rt(call), ctx)
+        exact_types.answer_raceTimeout(call, "timed-out")
+        return
+    }
+    if tag == TAG_CLOCK {
+        let now_ns = exact.clock_mono_ns(exact.call_rt(call))
+        let elapsed_ms = (now_ns - app.start_mono_ns) / 1000000
+        if app.start_wall_ms > 1600000000000.0 && elapsed_ms >= 9 {
+            exact_types.answer_checkClock(call, "clock-ok")
+        } else {
+            exact_types.answer_checkClock(call, "clock-bad")
+        }
+    }
 }

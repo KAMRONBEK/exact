@@ -1,20 +1,52 @@
-// Laser S gap program for `background` (LLP 1279 step 5).
+// Typed Laser S suite program for `background` (LLP 1279 step 6d).
 use exact_app
 use exact_types
 
 const EXACT_SOURCES = "scheduleWork, readWork, cancelWork, bgTick"
 
+const TAG_AVAIL: u64 = 1
+const TAG_REG: u64 = 2
+const TAG_READ: u64 = 3
+const TAG_CANCEL: u64 = 4
+const TAG_BG_WRITE: u64 = 5
+
 record App:
-	_unused: u32
+	lifetime: u8[+]
 
 fn scheduleWork(edit app: App, call: u64):
-	answer_scheduleWork(call, "unsupported")
+	bg_availability(call, TAG_AVAIL, 0)
 
 fn readWork(edit app: App, call: u64):
-	answer_readWork(call, "unsupported")
+	file_private_read(call, "bg-status.txt", TAG_READ, 0)
 
 fn cancelWork(edit app: App, call: u64):
-	answer_cancelWork(call, "unsupported")
+	bg_unregister(call, "sync", TAG_CANCEL, 0)
 
 fn bgTick(edit app: App, call: u64):
-	answer_bgTick(call, "unsupported")
+	file_private_write(call, "bg-status.txt", "bg-done", TAG_BG_WRITE, 0)
+
+fn on_service(edit app: App, call: u64, tag: u64, ctx: u64, reply: SvcReply):
+	if tag == TAG_READ:
+		if reply.ok and svc_meta_bool(reply) and reply.has_data:
+			answer_readWork(call, svc_data(reply))
+		else:
+			answer_readWork(call, "pending")
+		return
+	if not reply.ok:
+		exact_fail(call, svc_code(reply), svc_message(reply))
+		return
+	if tag == TAG_AVAIL:
+		app.lifetime = bg_avail_lifetime(reply)
+		bg_register(call, "sync", "refresh", "bgTick", true, 5000.0, true, false, TAG_REG, 0)
+		return
+	if tag == TAG_REG:
+		var out: u8[+]
+		out.add_all("scheduled:")
+		out.add_all(app.lifetime)
+		answer_scheduleWork(call, out)
+		return
+	if tag == TAG_CANCEL:
+		answer_cancelWork(call, "cancelled")
+		return
+	if tag == TAG_BG_WRITE:
+		answer_bgTick(call, "done")

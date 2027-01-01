@@ -76,6 +76,7 @@ template <class T>
 constexpr remove_reference_t<T> &&move(T &&t) noexcept {
     return static_cast<remove_reference_t<T> &&>(t);
 }
+template <class T> T &&declval() noexcept;
 template <class T>
 constexpr T &&forward(remove_reference_t<T> &t) noexcept {
     return static_cast<T &&>(t);
@@ -661,6 +662,8 @@ const typename var_nth_<I, Ts...>::type &get(const variant<Ts...> &v) {
     if (v.index() != I) abort();
     return *reinterpret_cast<const typename var_nth_<I, Ts...>::type *>(v.raw_buf_());
 }
+
+template <class T> constexpr const T &min(const T &a, const T &b) { return b < a ? b : a; }
 
 } /* namespace std */
 

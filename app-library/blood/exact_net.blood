@@ -1,0 +1,377 @@
+// Blood 0.0.28 streaming HTTP, background transfers, WebSockets, and network error wrappers
+// (LLP 1279 step 6d). Staged alongside `exact_app.blood` in `namespace exact`.
+namespace exact
+
+fn net_bytes(s: str) -> Vec<u8> {
+    std.bytes.of_str(s)
+}
+
+// --- Streaming HTTP, incremental/file upload, direct file download ---
+pub fn http_stream_header(ev: HttpStreamEvent, name: str) -> str needs { Host } {
+    let nb = net_bytes(name)
+    let n: u64 = Host.headers_find_len(ev.raw, nb.view_of()).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.headers_find_copy(ev.raw, nb.view_of(), mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn http_open_stream(r: HttpReq, rt: u64, cid: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let empty: Vec<u8> = []
+    Host.http_open(rt, cid, r.raw, EXACT_HTTP_BODY_NONE.to_u32(), empty.view_of(), 0, false, 0, EXACT_HTTP_RESPONSE_STREAM.to_u32(), empty.view_of(), false, tag, ctx)
+}
+
+pub fn http_open_progress(r: HttpReq, rt: u64, cid: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let empty: Vec<u8> = []
+    Host.http_open(rt, cid, r.raw, EXACT_HTTP_BODY_NONE.to_u32(), empty.view_of(), 0, false, 0, EXACT_HTTP_RESPONSE_STREAM.to_u32(), empty.view_of(), true, tag, ctx)
+}
+
+pub fn http_open_body_stream(r: HttpReq, rt: u64, cid: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let empty: Vec<u8> = []
+    Host.http_open(rt, cid, r.raw, EXACT_HTTP_BODY_STREAM.to_u32(), empty.view_of(), 0, false, 0, EXACT_HTTP_RESPONSE_STREAM.to_u32(), empty.view_of(), false, tag, ctx)
+}
+
+pub fn http_open_body_stream_len(r: HttpReq, rt: u64, cid: u64, length: u64, report_progress: bool, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let empty: Vec<u8> = []
+    Host.http_open_ext(rt, cid, r.raw, EXACT_HTTP_BODY_STREAM.to_u32(), true, length, empty.view_of(), 0, false, 0, EXACT_HTTP_RESPONSE_STREAM.to_u32(), empty.view_of(), report_progress, tag, ctx)
+}
+
+pub fn http_open_body_file(r: HttpReq, rt: u64, cid: u64, path: str, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let pb = net_bytes(path)
+    let empty: Vec<u8> = []
+    Host.http_open(rt, cid, r.raw, EXACT_HTTP_BODY_FILE.to_u32(), pb.view_of(), 0, false, 0, EXACT_HTTP_RESPONSE_STREAM.to_u32(), empty.view_of(), false, tag, ctx)
+}
+
+pub fn http_open_body_file_range(r: HttpReq, rt: u64, cid: u64, path: str, start: u64, length: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let pb = net_bytes(path)
+    let empty: Vec<u8> = []
+    Host.http_open(rt, cid, r.raw, EXACT_HTTP_BODY_FILE.to_u32(), pb.view_of(), start, true, length, EXACT_HTTP_RESPONSE_STREAM.to_u32(), empty.view_of(), false, tag, ctx)
+}
+
+pub fn http_open_save_file(r: HttpReq, rt: u64, cid: u64, save_path: str, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let sp = net_bytes(save_path)
+    let empty: Vec<u8> = []
+    Host.http_open(rt, cid, r.raw, EXACT_HTTP_BODY_NONE.to_u32(), empty.view_of(), 0, false, 0, EXACT_HTTP_RESPONSE_FILE.to_u32(), sp.view_of(), false, tag, ctx)
+}
+
+pub fn http_open_save_file_progress(r: HttpReq, rt: u64, cid: u64, save_path: str, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let sp = net_bytes(save_path)
+    let empty: Vec<u8> = []
+    Host.http_open(rt, cid, r.raw, EXACT_HTTP_BODY_NONE.to_u32(), empty.view_of(), 0, false, 0, EXACT_HTTP_RESPONSE_FILE.to_u32(), sp.view_of(), true, tag, ctx)
+}
+
+pub fn http_progress_is_upload(ev: HttpStreamEvent) -> bool { (ev.flags & 1) != 0 }
+pub fn http_progress_has_total(ev: HttpStreamEvent) -> bool { (ev.flags & 2) != 0 }
+pub fn http_read(rt: u64, req_id: u64) needs { Host } { Host.http_read(rt, req_id) }
+
+pub fn http_body_chunk(rt: u64, req_id: u64, data: [u8], eof: bool) needs { Host } {
+    Host.http_body_chunk(rt, req_id, data, true, eof)
+}
+
+pub fn http_body_chunk_str(rt: u64, req_id: u64, data: str, eof: bool) needs { Host } {
+    let db = net_bytes(data)
+    Host.http_body_chunk(rt, req_id, db.view_of(), true, eof)
+}
+
+pub fn http_cancel(rt: u64, req_id: u64) needs { Host } { Host.http_cancel(rt, req_id) }
+
+// --- Background transfers ---
+pub fn transfer_new(id: str, url: str, path: str) -> u64 needs { Host } {
+    let ib = net_bytes(id)
+    let ub = net_bytes(url)
+    let pb = net_bytes(path)
+    Host.transfer_new(ib.view_of(), ub.view_of(), pb.view_of())
+}
+
+pub fn transfer_method(req: u64, method: str) needs { Host } {
+    let mb = net_bytes(method)
+    Host.transfer_method(req, mb.view_of())
+}
+
+pub fn transfer_header(req: u64, name: str, val: str) needs { Host } {
+    let nb = net_bytes(name)
+    let vb = net_bytes(val)
+    Host.transfer_header(req, nb.view_of(), vb.view_of())
+}
+
+/// Asks Android 14 and later for a user-initiated data transfer job with a progress notification.
+/// An empty body shows the title alone. Other systems ignore it.
+pub fn transfer_user_initiated(req: u64, title: str, body: str) needs { Host } {
+    let tb = net_bytes(title)
+    let bb = net_bytes(body)
+    Host.transfer_user_initiated(req, tb.view_of(), bb.view_of())
+}
+
+pub fn transfer_start_download_req(call: Call, req: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
+    Host.transfer_start_req(call.raw, req, false, tag, ctx)
+}
+
+pub fn transfer_start_upload_req(call: Call, req: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
+    Host.transfer_start_req(call.raw, req, true, tag, ctx)
+}
+
+pub fn transfer_start_download(call: Call, id: str, url: str, path: str, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let ib = net_bytes(id)
+    let ub = net_bytes(url)
+    let pb = net_bytes(path)
+    Host.transfer_start_download(call.raw, ib.view_of(), ub.view_of(), pb.view_of(), tag, ctx)
+}
+
+pub fn transfer_start_upload(call: Call, id: str, url: str, path: str, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let ib = net_bytes(id)
+    let ub = net_bytes(url)
+    let pb = net_bytes(path)
+    Host.transfer_start_upload(call.raw, ib.view_of(), ub.view_of(), pb.view_of(), tag, ctx)
+}
+
+pub fn transfer_status(call: Call, id: str, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let ib = net_bytes(id)
+    Host.transfer_op(call.raw, EXACT_TRANSFER_STATUS.to_u32(), ib.view_of(), tag, ctx)
+}
+
+pub fn transfer_cancel(call: Call, id: str, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let ib = net_bytes(id)
+    Host.transfer_op(call.raw, EXACT_TRANSFER_CANCEL.to_u32(), ib.view_of(), tag, ctx)
+}
+
+pub fn transfer_forget(call: Call, id: str, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let ib = net_bytes(id)
+    Host.transfer_op(call.raw, EXACT_TRANSFER_FORGET.to_u32(), ib.view_of(), tag, ctx)
+}
+
+pub fn transfer_list(call: Call, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let empty: Vec<u8> = []
+    Host.transfer_op(call.raw, EXACT_TRANSFER_LIST.to_u32(), empty.view_of(), tag, ctx)
+}
+
+pub fn transfer_on_event(rt: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
+    Host.transfer_on_event(rt, tag, ctx)
+}
+
+pub fn transfer_off_event(rt: u64, sub_id: u64) needs { Host } {
+    Host.transfer_off_event(rt, sub_id)
+}
+
+pub fn transfer_reply_code(ev: TransferEvent) -> str needs { Host } {
+    let n: u64 = Host.transfer_reply_code_len(ev.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.transfer_reply_code_copy(ev.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn transfer_reply_message(ev: TransferEvent) -> str needs { Host } {
+    let n: u64 = Host.transfer_reply_msg_len(ev.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.transfer_reply_msg_copy(ev.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn transfer_decode_info(rt: u64, ev: TransferEvent) -> u64 needs { Host } {
+    Host.transfer_decode_info(rt, ev.raw)
+}
+
+pub fn transfer_decode_opt_info(rt: u64, ev: TransferEvent) -> u64 needs { Host } {
+    Host.transfer_decode_opt_info(rt, ev.raw)
+}
+
+pub fn transfer_list_count(ev: TransferEvent) -> u32 needs { Host } {
+    Host.transfer_list_count(ev.raw)
+}
+
+pub fn transfer_list_get(rt: u64, ev: TransferEvent, idx: u32) -> u64 needs { Host } {
+    Host.transfer_list_get(rt, ev.raw, idx)
+}
+
+fn transfer_info_str_(info_h: u64, field: u32) -> str needs { Host } {
+    let n: u64 = Host.transfer_info_str_len(info_h, field).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.transfer_info_str_copy(info_h, field, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn transfer_info_id(info_h: u64) -> str needs { Host } { transfer_info_str_(info_h, 0) }
+pub fn transfer_info_direction(info_h: u64) -> str needs { Host } { transfer_info_str_(info_h, 1) }
+pub fn transfer_info_url(info_h: u64) -> str needs { Host } { transfer_info_str_(info_h, 2) }
+pub fn transfer_info_file_path(info_h: u64) -> str needs { Host } { transfer_info_str_(info_h, 3) }
+pub fn transfer_info_state(info_h: u64) -> str needs { Host } { transfer_info_str_(info_h, 4) }
+pub fn transfer_info_error(info_h: u64) -> str needs { Host } { transfer_info_str_(info_h, 5) }
+pub fn transfer_info_body_b64(info_h: u64) -> str needs { Host } { transfer_info_str_(info_h, 6) }
+pub fn transfer_info_bytes_done(info_h: u64) -> u64 needs { Host } { Host.transfer_info_bytes_done(info_h) }
+pub fn transfer_info_has_total(info_h: u64) -> bool needs { Host } { Host.transfer_info_has_total(info_h) }
+pub fn transfer_info_bytes_total(info_h: u64) -> u64 needs { Host } { Host.transfer_info_bytes_total(info_h) }
+pub fn transfer_info_has_status(info_h: u64) -> bool needs { Host } { Host.transfer_info_has_status(info_h) }
+pub fn transfer_info_status(info_h: u64) -> u32 needs { Host } { Host.transfer_info_status(info_h) }
+pub fn transfer_info_has_error(info_h: u64) -> bool needs { Host } { Host.transfer_info_has_error(info_h) }
+pub fn transfer_info_has_body_b64(info_h: u64) -> bool needs { Host } { Host.transfer_info_has_body_b64(info_h) }
+
+pub fn transfer_info_header(info_h: u64, name: str) -> str needs { Host } {
+    let nb = net_bytes(name)
+    let n: u64 = Host.transfer_info_header_len(info_h, nb.view_of()).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.transfer_info_header_copy(info_h, nb.view_of(), mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn transfer_opt_state(rt: u64, ev: TransferEvent) -> str needs { Host } {
+    let n: u64 = Host.transfer_opt_state_len(rt, ev.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.transfer_opt_state_copy(rt, ev.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn transfer_ev_id(ev: TransferEvent) -> str needs { Host } {
+    let n: u64 = Host.transfer_ev_id_len(ev.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.transfer_ev_id_copy(ev.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn transfer_ev_bytes_done(ev: TransferEvent) -> u64 needs { Host } { Host.transfer_ev_bytes_done(ev.raw) }
+pub fn transfer_ev_has_total(ev: TransferEvent) -> bool needs { Host } { Host.transfer_ev_has_total(ev.raw) }
+pub fn transfer_ev_bytes_total(ev: TransferEvent) -> u64 needs { Host } { Host.transfer_ev_bytes_total(ev.raw) }
+pub fn transfer_ev_has_status(ev: TransferEvent) -> bool needs { Host } { Host.transfer_ev_has_status(ev.raw) }
+pub fn transfer_ev_status(ev: TransferEvent) -> u32 needs { Host } { Host.transfer_ev_status(ev.raw) }
+pub fn transfer_ev_has_error(ev: TransferEvent) -> bool needs { Host } { Host.transfer_ev_has_error(ev.raw) }
+pub fn transfer_ev_has_body_b64(ev: TransferEvent) -> bool needs { Host } { Host.transfer_ev_has_body_b64(ev.raw) }
+
+pub fn transfer_ev_error(ev: TransferEvent) -> str needs { Host } {
+    let n: u64 = Host.transfer_ev_error_len(ev.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.transfer_ev_error_copy(ev.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn transfer_ev_body_b64(ev: TransferEvent) -> str needs { Host } {
+    let n: u64 = Host.transfer_ev_body_b64_len(ev.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.transfer_ev_body_b64_copy(ev.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn transfer_ev_header(ev: TransferEvent, name: str) -> str needs { Host } {
+    let nb = net_bytes(name)
+    let n: u64 = Host.transfer_ev_header_len(ev.raw, nb.view_of()).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.transfer_ev_header_copy(ev.raw, nb.view_of(), mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+// --- WebSockets & unified network errors ---
+pub fn ws_new(url: str) -> u64 needs { Host } {
+    let ub = net_bytes(url)
+    Host.ws_new(ub.view_of())
+}
+
+pub fn ws_header(req: u64, name: str, val: str) needs { Host } {
+    let nb = net_bytes(name)
+    let vb = net_bytes(val)
+    Host.ws_header(req, nb.view_of(), vb.view_of())
+}
+
+pub fn ws_protocol(req: u64, proto: str) needs { Host } {
+    let pb = net_bytes(proto)
+    Host.ws_protocol(req, pb.view_of())
+}
+
+pub fn ws_connect_req(rt: u64, cid: u64, req: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
+    Host.ws_connect_req(rt, cid, req, tag, ctx)
+}
+
+pub fn ws_connect(rt: u64, cid: u64, url: str, proto: str, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let ub = net_bytes(url)
+    let pb = net_bytes(proto)
+    Host.ws_connect(rt, cid, ub.view_of(), pb.view_of(), tag, ctx)
+}
+
+pub fn ws_send_text(rt: u64, sid: u64, text: str) -> u64 needs { Host } {
+    let tb = net_bytes(text)
+    Host.ws_send(rt, sid, EXACT_WS_TEXT.to_u32(), tb.view_of())
+}
+
+pub fn ws_send_binary(rt: u64, sid: u64, data: [u8]) -> u64 needs { Host } {
+    Host.ws_send(rt, sid, EXACT_WS_BINARY.to_u32(), data)
+}
+
+pub fn ws_send_ping(rt: u64, sid: u64, data: [u8]) -> u64 needs { Host } {
+    Host.ws_send(rt, sid, EXACT_WS_PING.to_u32(), data)
+}
+
+pub fn ws_send_pong(rt: u64, sid: u64, data: [u8]) -> u64 needs { Host } {
+    Host.ws_send(rt, sid, EXACT_WS_PONG.to_u32(), data)
+}
+
+pub fn ws_read(rt: u64, sid: u64, credits: u32) needs { Host } { Host.ws_read(rt, sid, credits) }
+
+pub fn ws_close(rt: u64, sid: u64, code: u32, reason: str) needs { Host } {
+    let rb = net_bytes(reason)
+    Host.ws_close(rt, sid, code, rb.view_of())
+}
+
+pub fn ws_drop(rt: u64, sid: u64) needs { Host } { Host.ws_drop(rt, sid) }
+
+pub fn ws_open_header(ev: WsEvent, name: str) -> str needs { Host } {
+    let nb = net_bytes(name)
+    let n: u64 = Host.ws_open_header_len(ev.raw, nb.view_of()).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.ws_open_header_copy(ev.raw, nb.view_of(), mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn ws_sent_seq(ev: WsEvent) -> u64 needs { Host } { Host.ws_sent_seq(ev.raw) }
+pub fn ws_closed_clean(ev: WsEvent) -> bool needs { Host } { Host.ws_closed_clean(ev.raw) }
+
+pub fn net_error_kind_name(kind: u32) -> str needs { Host } {
+    let n: u64 = Host.net_error_kind_name_len(kind).to_u64()
+    if n == 0 { return "other" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.net_error_kind_name_copy(kind, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn http_error_code(kind: u32) -> str needs { Host } {
+    let n: u64 = Host.http_error_code_len(kind).to_u64()
+    if n == 0 { return "E_NETWORK" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.http_error_code_copy(kind, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn ws_error_code(kind: u32) -> str needs { Host } {
+    let n: u64 = Host.ws_error_code_len(kind).to_u64()
+    if n == 0 { return "E_SOCKET" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.ws_error_code_copy(kind, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn ws_error_has_status(ev: WsEvent) -> bool needs { Host } { Host.ws_error_has_status(ev.raw) }
+pub fn ws_error_status(ev: WsEvent) -> u32 needs { Host } { Host.ws_error_status(ev.raw) }
+
+pub fn ws_error_header(ev: WsEvent, name: str) -> str needs { Host } {
+    let nb = net_bytes(name)
+    let n: u64 = Host.ws_error_header_len(ev.raw, nb.view_of()).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.ws_error_header_copy(ev.raw, nb.view_of(), mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn transfer_error_kind(ev: TransferEvent) -> u32 needs { Host } { Host.transfer_error_kind(ev.raw) }
+
+pub fn transfer_error_code(ev: TransferEvent) -> str needs { Host } {
+    let n: u64 = Host.transfer_error_code_len(ev.raw).to_u64()
+    if n == 0 { return "E_TRANSFER" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.transfer_error_code_copy(ev.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}

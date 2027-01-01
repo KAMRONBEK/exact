@@ -1,0 +1,150 @@
+// Laser S rules program answering `app-library/fixtures/net_rules.rs` (LLP 1279 step 6d).
+use exact_app
+use text
+
+extern fn rules_lsr_pkg_send(call: u64, tag: u64, ctx: u64)
+
+record RulesApp:
+	kept_sock: u64
+	open_call_id: u64
+	read_call_id: u64
+	err_call_id: u64
+	_pad: u8[+]
+
+record ExactAppBox:
+	app: RulesApp
+
+fn answer_str(call: u64, s: u8[]):
+	var b: u8[+]
+	pv_w_str(edit b, s)
+	exact_lsr_answer_raw(call, b)
+
+pub fn exact_laser_dispatch(
+	edit box: ExactAppBox, call: u64, src: u8[], data: u8[], views: u64[]
+) -> bool:
+	let rt = call_rt(call)
+	if src == "rules open and keep":
+		box.app.open_call_id = call_id(call)
+		let _ = ws_connect(rt, call_id(call), "wss://chat.test/live", "", 1, 0)
+		return true
+	if src == "rules read kept":
+		box.app.read_call_id = call_id(call)
+		ws_read(rt, box.app.kept_sock, 1)
+		return true
+	if src == "rules package bytes":
+		rules_lsr_pkg_send(call, 1, 0)
+		return true
+	if src == "rules http error":
+		let _ = http_get("https://api.test/").http_open_stream(rt, call_id(call), 1, 0)
+		return true
+	if src == "rules socket error":
+		box.app.err_call_id = call_id(call)
+		let _ = ws_connect(rt, call_id(call), "wss://chat.test/live", "", 2, 0)
+		return true
+	if src == "rules transfer error":
+		let _ = transfer_list(call, 1, 0)
+		return true
+	if src == "rules transfer notice":
+		let req = transfer_new("photos", "https://api.test/photos", "photos.zip")
+		transfer_user_initiated(req, "Sending photos", "42 pictures")
+		let _ = transfer_start_upload_req(call, req, 1, 0)
+		return true
+	return false
+
+pub fn exact_laser_http(edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, rep_h: u64, status: u32, ok: bool):
+	pass
+pub fn exact_laser_drop(edit box: ExactAppBox, tag: u64, ctx: u64):
+	pass
+pub fn exact_laser_timer(edit box: ExactAppBox, call: u64, tid: u64, tag: u64, ctx: u64):
+	if call != 0: answer_str(call, "slept")
+pub fn exact_laser_life(edit box: ExactAppBox, rt: u64, kind: u32, task_id: u64, tag: u64, ctx: u64):
+	pass
+pub fn exact_laser_service(
+	edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, rep_h: u64,
+	task_id: u64, remaining_ms: u64, ok: bool, has_data: bool, has_remaining_ms: bool
+):
+	pass
+
+fn rule_kind_str(kind: u32) -> u8[+]:
+	if kind == u32(EXACT_NET_ERR_HTTP_STATUS): return str("http status")
+	if kind == u32(EXACT_NET_ERR_REFUSED_BY_GRANT): return str("refused by grant")
+	return net_error_kind_name(kind)
+
+pub fn exact_laser_http_stream(
+	edit box: ExactAppBox, call: u64, req_id: u64, kind: u32, flags: u32,
+	handle: u64, a: u64, b: u64, tag: u64, ctx: u64
+):
+	if kind == HTTP_EV_FAILED and call != 0:
+		var msg: u8[+]
+		msg.add_all(http_error_code(flags))
+		msg.add(' ')
+		msg.add_all(rule_kind_str(flags))
+		answer_str(call, msg)
+
+pub fn exact_laser_transfer(
+	edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, kind: u32, handle: u64, ok: bool
+):
+	if kind != 0 or call == 0: return
+	let ev = TransferEvent(handle:, kind:, ok:)
+	if ok:
+		answer_str(call, "ok")
+	else:
+		var msg: u8[+]
+		msg.add_all(transfer_error_code(ev))
+		msg.add(' ')
+		msg.add_all(rule_kind_str(transfer_error_kind(ev)))
+		answer_str(call, msg)
+
+pub fn exact_laser_ws(
+	edit box: ExactAppBox, rt: u64, sock_id: u64, kind: u32, code: u32,
+	handle: u64, tag: u64, ctx: u64
+):
+	if kind == WS_EV_OPEN and tag == 1:
+		box.app.kept_sock = sock_id
+		let c = call_by_id(rt, box.app.open_call_id)
+		if c != 0:
+			let _ = timer_set(c, 3600000, 1, 0)
+		return
+	if kind == WS_EV_MESSAGE:
+		let c = call_by_id(rt, box.app.read_call_id)
+		box.app.read_call_id = 0
+		if c != 0:
+			answer_str(c, bytes_copy(handle))
+		return
+	if kind == WS_EV_FAILED and tag == 2:
+		let c = call_by_id(rt, box.app.err_call_id)
+		box.app.err_call_id = 0
+		if c != 0:
+			let ev = WsEvent(handle:, kind:, code:)
+			var msg: u8[+]
+			msg.add_all(ws_error_code(code))
+			msg.add(' ')
+			msg.add_all(rule_kind_str(code))
+			msg.add(' ')
+			msg.add_number(ws_error_status(ev))
+			let hdr = ws_error_header(ev, "x-reason")
+			if hdr.len > 0:
+				msg.add(' ')
+				msg.add_all(hdr)
+			answer_str(c, msg)
+
+pub fn exact_laser_package(
+	edit box: ExactAppBox, rt: u64, call: u64, tag: u64, ctx: u64,
+	ev_kind: u32, rep_h: u64, ok: bool
+):
+	if call == 0: return
+	let rep = PkgReply(handle: rep_h, rt:, event_kind: ev_kind, ok:)
+	if not ok:
+		exact_fail(call, pkg_reply_code(rep), pkg_reply_message(rep))
+		return
+	let raw = pkg_reply_value(rep)
+	var p = PvPos(at: 0)
+	let tok = pv_r_str(raw, edit p) else:
+		exact_fail(call, "E_DECODE", "expected string")
+		return
+	answer_str(call, pkg_resolve_bytes(rep, tok))
+
+pub fn exact_laser_platform(
+	edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, result: u64, ok: bool
+):
+	pass

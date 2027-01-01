@@ -282,7 +282,7 @@ fn bench_linux_background(bg_built: &BuiltSuiteApp) {
 }
 
 #[test]
-fn linux_five_services_rust_c_and_benchmarks() {
+fn linux_five_services_and_benchmarks() {
     let release = cfg!(not(debug_assertions));
     let mode = if release { "release" } else { "debug" };
     println!("[LINUX_SERVICES] mode={mode}");
@@ -412,15 +412,13 @@ fn linux_five_services_rust_c_and_benchmarks() {
     }
 
     let (mut rust_life_built, mut rust_bg_built) = (None, None);
-    let mut langs = vec!["rust", "c"];
-    match exact_library_build::find_alien(&[]) {
-        Ok(_) => langs.push("alien"),
-        Err(why) if std::env::var("EXACT_REQUIRE_ALL_LANGS").as_deref() == Ok("1") => {
-            panic!("{why}")
-        }
-        Err(why) => eprintln!("without app.aln: {why}"),
-    }
-    for lang in langs {
+    use exact_library_build::Language as L;
+    let langs = [L::Rust, L::C, L::Cpp, L::Zig, L::Laser, L::Blood, L::Alien];
+    for lang in langs
+        .into_iter()
+        .filter(|&l| exact_library_build::test_compiler(l))
+    {
+        let lang = lang.id();
         verify_timers_row(&build_suite_row(
             "timers",
             lang,
@@ -461,7 +459,8 @@ fn linux_five_services_rust_c_and_benchmarks() {
             &secrets_c
         };
         verify_secrets_roundtrip(secrets, linux_tpm::probe_tpm().is_ok(), || {
-            assert_eq!(dir_contains_bytes(xdg_root.path(), b"after-reload"), None);
+            // A compiler keeps the program's own text in the cache folder.
+            assert_eq!(dir_contains_bytes(&data_home, b"after-reload"), None);
         });
         verify_files_row(
             &build_suite_row("files", lang, BuildHost::Linux, "linux", release),

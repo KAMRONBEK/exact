@@ -65,6 +65,43 @@ fn compile_kt_jar(
     run(cmd, "compile fixture Maven jar").unwrap();
 }
 
+/// The newest NDK's compiler for 64-bit ARM, or nothing where no NDK is installed.
+pub(crate) fn ndk_env(sdk: &Path) -> Vec<(String, String)> {
+    let mut env_owned: Vec<(String, String)> = Vec::new();
+    let ndk_host = if cfg!(target_os = "macos") {
+        "darwin-x86_64"
+    } else {
+        "linux-x86_64"
+    };
+    let mut ndks: Vec<PathBuf> = fs::read_dir(sdk.join("ndk"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| {
+            e.path()
+                .join("toolchains/llvm/prebuilt")
+                .join(ndk_host)
+                .join("bin")
+        })
+        .filter(|p| p.join("aarch64-linux-android29-clang").is_file())
+        .collect();
+    ndks.sort();
+    if let Some(ndk_bin) = ndks.pop() {
+        env_owned.push((
+            "CC_aarch64_linux_android".into(),
+            ndk_bin
+                .join("aarch64-linux-android29-clang")
+                .display()
+                .to_string(),
+        ));
+        env_owned.push((
+            "AR_aarch64_linux_android".into(),
+            ndk_bin.join("llvm-ar").display().to_string(),
+        ));
+    }
+    env_owned
+}
+
 #[test]
 fn kotlin_android_sdk_imports_and_sibling_files_compile_and_dex() {
     if !crate::test_compiler(Language::Kotlin) {
@@ -147,38 +184,7 @@ val exactApp = exactExport(::AndroidApp, "deviceInfo")
 
     let plans = simple_string_plans(&["deviceInfo"]);
     let work = dir.path().join("work");
-    let mut env_owned: Vec<(String, String)> = Vec::new();
-    let ndk_host = if cfg!(target_os = "macos") {
-        "darwin-x86_64"
-    } else {
-        "linux-x86_64"
-    };
-    let mut ndks: Vec<PathBuf> = fs::read_dir(sdk.join("ndk"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| {
-            e.path()
-                .join("toolchains/llvm/prebuilt")
-                .join(ndk_host)
-                .join("bin")
-        })
-        .filter(|p| p.join("aarch64-linux-android29-clang").is_file())
-        .collect();
-    ndks.sort();
-    if let Some(ndk_bin) = ndks.pop() {
-        env_owned.push((
-            "CC_aarch64_linux_android".into(),
-            ndk_bin
-                .join("aarch64-linux-android29-clang")
-                .display()
-                .to_string(),
-        ));
-        env_owned.push((
-            "AR_aarch64_linux_android".into(),
-            ndk_bin.join("llvm-ar").display().to_string(),
-        ));
-    }
+    let env_owned = ndk_env(&sdk);
     let env_refs: Vec<(&str, &str)> = env_owned
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))

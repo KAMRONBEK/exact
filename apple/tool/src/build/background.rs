@@ -282,6 +282,7 @@ pub(super) fn emit_hooks(
     app_modules: bool,
     ibex_http: bool,
     library_http: bool,
+    library_sockets: bool,
     app_code_loaded: bool,
     delivery_plan: Option<&str>,
     library_services: bool,
@@ -387,24 +388,12 @@ pub(super) fn emit_hooks(
         } else {
             "30_000"
         };
-        let call_expr = if library_http {
-            "      var httpHooks = ExactAppleHttpHooks(\n\
-             \x20       open: openLibraryHTTP, start: startLibraryHTTP, read_next: readNextLibraryHTTP,\n\
-             \x20       push_body: pushBodyLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n\
-             \x20     return exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n\
-             \x20       withUnsafePointer(to: &httpHooks) { httpPtr in\n\
-             \x20         exact_library_background_run(\n\
-             \x20           p, pLen, libs, n, nLen, a, aLen, budgetMs, cancel.pointer, folders, nil, 0,\n\
-             \x20           httpPtr, ctx, write)\n\
-             \x20       }\n\
-             \x20     }"
-        } else {
-            "      return exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n\
-             \x20       exact_library_background_run(\n\
-             \x20         p, pLen, libs, n, nLen, a, aLen, budgetMs, cancel.pointer, folders, nil, 0,\n\
-             \x20         nil, ctx, write)\n\
-             \x20     }"
-        };
+        let call_expr = crate::build::emit_library_background_run_call(
+            library_http,
+            library_sockets,
+            "p, pLen, libs, n, nLen, a, aLen, budgetMs, cancel.pointer, folders, nil, 0",
+            "ctx, write",
+        );
         format!(
             "  let compiledHandlers: Set<String> = [{names}]\n\
              \x20 if compiledHandlers.contains(handlerName) {{\n\

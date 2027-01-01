@@ -48,8 +48,10 @@ internal object LibrarySocketsNative {
     external fun release(poolCtx: Long)
 }
 
+internal fun createLibrarySocketsFactory(): Any? = LibrarySocketsFactory()
+
 internal fun installLibrarySockets(handle: Long, context: Context) {
-    LibrarySocketsNative.install(handle, LibrarySocketsFactory())
+    LibrarySocketsNative.install(handle, createLibrarySocketsFactory() as LibrarySocketsFactory)
 }
 
 internal typealias LibrarySocketsEvent =
@@ -88,11 +90,14 @@ internal class NioLibrarySocketsPool(
     private val poolCtx: Long,
     private val onEvent: LibrarySocketsEvent,
     private val onRelease: LibrarySocketsRelease,
-    private val sslContextProvider: () -> SSLContext = { SSLContext.getDefault() },
+    // Android 10 fails a handshake that resumes a TLS session of a request to the same server, so the
+    // sockets do not share the default context, which keeps the sessions of requests.
+    sslContextProvider: () -> SSLContext = { SSLContext.getInstance("TLS").apply { init(null, null, null) } },
     private val connectTimeoutMs: Long = 30_000L,
     private val closeTimeoutMs: Long = 5_000L,
     private val proxySelectorProvider: () -> ProxySelector? = { ProxySelector.getDefault() },
 ) : LibrarySocketsPool {
+    private val sslContext by lazy(sslContextProvider)
     companion object {
         private const val EV_OPENED = 1
         private const val EV_MESSAGE = 2
@@ -620,7 +625,7 @@ internal class NioLibrarySocketsPool(
     private fun onTunnelReady(conn: Conn) {
         conn.proxyTunnelReady = true
         if (conn.isTls) {
-            val engine = sslContextProvider().createSSLEngine(conn.host, conn.port)
+            val engine = sslContext.createSSLEngine(conn.host, conn.port)
             engine.useClientMode = true
             val params = engine.sslParameters
             params.endpointIdentificationAlgorithm = "HTTPS"

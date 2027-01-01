@@ -647,7 +647,11 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
       send(token, req) {
         const checked = validateHttpRequest(req, allowHttp);
         if (checked.error) {
-          replies.give(token, { ok: false, reason: checked.error });
+          replies.give(token, {
+            ok: false,
+            errorKind: checked.errorKind ?? NET_ERR_INVALID_INPUT,
+            reason: checked.error,
+          });
           return;
         }
         const key = httpKey(token);
@@ -678,6 +682,7 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
               entry.closed = true;
               replies.give(token, {
                 ok: false,
+                errorKind: classifyWebError(err, entry.timedOut, false),
                 reason: entry.timedOut ? 'The request timed out.' : String(err?.message ?? err),
               });
             }

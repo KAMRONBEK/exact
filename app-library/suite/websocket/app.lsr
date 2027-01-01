@@ -1,11 +1,76 @@
-// Laser S gap stub for `websocket` (LLP 1279 D1, step 5).
+// Typed Laser S suite program for `websocket` (LLP 1279 step 6d).
 use exact_app
 use exact_types
+use text
 
 const EXACT_SOURCES = "wsOp"
 
 record App:
-	_unused: u32
+	live_sock: u64
+	denied_sock: u64
+	wait_call: u64
+	op: u32
+	_pad: u32
+	proto: u8[+]
 
 fn wsOp(edit app: App, call: u64, op: u8[]):
-	exact_fail(call, "E_UNSUPPORTED", "websocket gap in Laser S")
+	let rt = call_rt(call)
+	app.wait_call = call_id(call)
+	if op == "open":
+		app.op = 1
+		app.live_sock = ws_connect(rt, EXACT_SESSION, "wss://chat.example.test/live", "chat.v1", 1, 0)
+		return
+	if op == "exchange":
+		app.op = 2
+		let _ = ws_send_text(rt, app.live_sock, "ping-from-app")
+		ws_read(rt, app.live_sock, 1)
+		return
+	if op == "close":
+		app.op = 3
+		ws_close(rt, app.live_sock, 4001, "done")
+		return
+	app.op = 4
+	app.denied_sock = ws_connect(rt, EXACT_SESSION, "wss://evil.example.test/nope", "", 2, 0)
+
+fn on_ws(edit app: App, rt: u64, sock_id: u64, ev: WsEvent, tag: u64, ctx: u64):
+	if ev.kind == WS_EV_OPEN:
+		if sock_id == app.live_sock and app.op == 1:
+			app.proto = bytes_copy(ev.handle)
+			ws_read(rt, sock_id, 1)
+		return
+	if ev.kind == WS_EV_MESSAGE:
+		if sock_id != app.live_sock or app.wait_call == 0: return
+		let wait = call_by_id(rt, app.wait_call)
+		app.wait_call = 0
+		if wait == 0: return
+		let payload = bytes_copy(ev.handle)
+		if app.op == 1:
+			var msg: u8[+]
+			msg.add_all(app.proto)
+			msg.add(':')
+			msg.add_all(payload)
+			answer_wsOp(wait, msg)
+			return
+		if app.op == 2:
+			answer_wsOp(wait, payload)
+		return
+	if ev.kind == WS_EV_CLOSED:
+		if sock_id != app.live_sock or app.op != 3 or app.wait_call == 0: return
+		let wait = call_by_id(rt, app.wait_call)
+		app.wait_call = 0
+		if wait == 0: return
+		var msg: u8[+]
+		msg.add_all("closed:")
+		msg.add_number(ev.code)
+		msg.add(':')
+		msg.add_all(bytes_copy(ev.handle))
+		answer_wsOp(wait, msg)
+		return
+	if ev.kind == WS_EV_FAILED:
+		let wait = call_by_id(rt, app.wait_call)
+		app.wait_call = 0
+		if wait == 0: return
+		if sock_id == app.denied_sock and app.op == 4:
+			answer_wsOp(wait, "denied")
+		else:
+			exact_fail(wait, "E_SOCKET", bytes_copy(ev.handle))

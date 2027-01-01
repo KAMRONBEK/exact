@@ -510,7 +510,7 @@ mod tests {
                     .unwrap();
             assert!(pkg_jar.is_file());
 
-            // Also compile all 31 packages to Kotlin/Wasm klib when kotlinc-js is present.
+            // Also compile all packages to Kotlin/Wasm klib when kotlinc-js is present.
             if crate::kotlin::check_kotlin_wasm_tools().is_ok() {
                 let sdk_klib =
                     crate::kotlin::ensure_exact_app_wasm_klib(root, &work, &tools).unwrap();

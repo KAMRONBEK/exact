@@ -7,6 +7,7 @@ mod c;
 pub mod capabilities;
 mod cargo_toml;
 pub mod code_config;
+mod code_text;
 pub use apple::{apple_target, apple_triple, xcrun_sdk_path, AppleTarget};
 pub use code_config::drawing_only_module;
 pub mod codegen;

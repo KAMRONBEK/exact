@@ -75,6 +75,7 @@ private object ProbeNative {
     @JvmStatic external fun pmDroppedCount(): Int
     @JvmStatic external fun pmHandlesMask(): Int
     @JvmStatic external fun bgRunHttpCount(): Int
+    @JvmStatic external fun bgRunSocketsCount(): Int
     @JvmStatic external fun bgRunStartedCount(): Int
     @JvmStatic external fun bgTriggerCount(): Int
     @JvmStatic external fun bgSetRunDelayMs(ms: Int)
@@ -799,10 +800,11 @@ object LibraryServicesTest {
     private fun testBackgroundServicePassesHttpFactoryAndCancelsOnStopJob(root: File) {
         val beforeLive = ProbeNative.bgLiveCount()
         val beforeHttp = ProbeNative.bgRunHttpCount()
+        val beforeSockets = ProbeNative.bgRunSocketsCount()
         val svc = LibraryBackgroundService()
         svc.appContext = FakeAppContext(File(root, "bg-svc-live").apply { mkdirs() })
         try {
-            // 1. Normal completion delivers non-null httpFactory, folders, and host without reschedule.
+            // 1. Normal completion delivers non-null httpFactory, socketsFactory, folders, and host without reschedule.
             ProbeNative.bgSetRunDelayMs(0)
             val extras = PersistableBundle().apply { putString("source", "sync") }
             val p1 = JobParameters(7, extras)
@@ -816,6 +818,10 @@ object LibraryServicesTest {
             check(
                 ProbeNative.bgRunHttpCount() == beforeHttp + 1,
                 "LibraryBackgroundService must pass non-null httpFactory to runBackground",
+            )
+            check(
+                ProbeNative.bgRunSocketsCount() == beforeSockets + 1,
+                "LibraryBackgroundService must pass non-null socketsFactory to runBackground",
             )
             check(ProbeNative.bgLiveCount() == beforeLive, "completed job leaked native BgCancelHandle")
 
@@ -841,6 +847,10 @@ object LibraryServicesTest {
             check(
                 ProbeNative.bgRunHttpCount() == beforeHttp + 2,
                 "second background job must also pass non-null httpFactory",
+            )
+            check(
+                ProbeNative.bgRunSocketsCount() == beforeSockets + 2,
+                "second background job must also pass non-null socketsFactory",
             )
             check(ProbeNative.bgLiveCount() == beforeLive, "cancelled job leaked native BgCancelHandle")
             check(ProbeNative.bgUafCount() == 0, "BgCancelHandle UAF during stop")

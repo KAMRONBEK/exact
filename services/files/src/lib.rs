@@ -665,7 +665,8 @@ impl HostFileService {
         let seq = self
             .next_tmp
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = parent.join(format!(".exact-tmp-{}-{seq}", std::process::id()));
+        let inst = self as *const Self as usize;
+        let tmp = parent.join(format!(".exact-tmp-{}-{inst:x}-{seq}", std::process::id()));
         if let Err(e) = fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, &path)) {
             let _ = fs::remove_file(&tmp);
             return Err(FileError::new("E_IO", format!("write `{rel_path}`: {e}")));
@@ -922,5 +923,42 @@ mod tests {
         );
         planner.rollback_add(&other, &entries);
         assert!(!planner.applied.contains_key(&other));
+    }
+
+    #[test]
+    fn private_write_across_distinct_service_instances_does_not_collide() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folders = AppFolders {
+            data: tmp.path().join("data"),
+            caches: tmp.path().join("caches"),
+            temp: tmp.path().join("temp"),
+            shared: None,
+            assets: None,
+        };
+        let barrier = Arc::new(std::sync::Barrier::new(6));
+        let mut threads = Vec::new();
+        for idx in 0..6u8 {
+            let folders = folders.clone();
+            let barrier = barrier.clone();
+            threads.push(std::thread::spawn(move || {
+                let svc = HostFileService::new(
+                    folders,
+                    Arc::new(DirAssetBackend::new(None)),
+                    Arc::new(UnsupportedPicker::new("none")),
+                    |_| {},
+                );
+                let name = format!("lang-{idx}.txt");
+                let payload = vec![b'a' + idx; 4096];
+                barrier.wait();
+                for _ in 0..25 {
+                    svc.private_write(&name, &payload).unwrap();
+                    let got = svc.private_read(&name).unwrap().unwrap();
+                    assert_eq!(got, payload, "lang-{idx} observed clobbered bytes");
+                }
+            }));
+        }
+        for t in threads {
+            t.join().unwrap();
+        }
     }
 }

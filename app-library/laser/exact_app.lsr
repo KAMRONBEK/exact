@@ -2,14 +2,182 @@
 // Uses explicit state inside `record App:` and tagged callbacks without threads.
 use text
 
-const PV_NUM: u8 = 0
-const PV_BOOL: u8 = 1
-const PV_TEXT: u8 = 2
-const PV_UNIT: u8 = 3
-const PV_NONE: u8 = 4
-const PV_SOME: u8 = 5
-const PV_LIST: u8 = 6
-const PV_RECORD: u8 = 7
+// BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15)
+const EXACT_LIBRARY_VERSION: u32 = 1
+const EXACT_SESSION: u64 = 0
+const EXACT_EXPORT_SOURCE: u8 = 1
+const EXACT_EXPORT_FUNCTION: u8 = 2
+const EXACT_OPENED: u8 = 1
+const EXACT_CALL: u8 = 2
+const EXACT_DROPPED: u8 = 3
+const EXACT_REPLY: u8 = 4
+const EXACT_REPLY_FAILED: u8 = 5
+const EXACT_KEPT: u8 = 6
+const EXACT_CLOCK: u8 = 20
+const EXACT_TIMER_FIRED: u8 = 21
+const EXACT_LIFE: u8 = 22
+const EXACT_LIFE_TASK_RESULT: u8 = 23
+const EXACT_SECRET_RESULT: u8 = 24
+const EXACT_FILE_RESULT: u8 = 25
+const EXACT_FILE_CHANGED: u8 = 26
+const EXACT_BG_RESULT: u8 = 27
+const EXACT_PACKAGE_RESULT: u8 = 60
+const EXACT_PACKAGE_EVENT: u8 = 61
+const EXACT_PLATFORM_MAIN_RESULT: u8 = 62
+const EXACT_STREAM_DEMAND: u8 = 63
+const EXACT_HTTP_HEAD: u8 = 30
+const EXACT_HTTP_CHUNK: u8 = 31
+const EXACT_HTTP_BODY_WANT: u8 = 32
+const EXACT_HTTP_FAILED: u8 = 33
+const EXACT_HTTP_FILE_DONE: u8 = 34
+const EXACT_TRANSFER_RESULT: u8 = 35
+const EXACT_TRANSFER_EVENT: u8 = 36
+const EXACT_HTTP_PROGRESS: u8 = 37
+const EXACT_WS_OPENED: u8 = 40
+const EXACT_WS_MESSAGE: u8 = 41
+const EXACT_WS_SENT: u8 = 42
+const EXACT_WS_CLOSED: u8 = 43
+const EXACT_WS_FAILED: u8 = 44
+const EXACT_ANSWER: u8 = 1
+const EXACT_FAIL: u8 = 2
+const EXACT_SEND: u8 = 3
+const EXACT_KEEP: u8 = 4
+const EXACT_RELEASE: u8 = 5
+const EXACT_AGAIN: u8 = 6
+const EXACT_REOPEN: u8 = 7
+const EXACT_ANSWER_VIEW: u8 = 8
+const EXACT_ANSWER_HANDLE: u8 = 9
+const EXACT_TIMER_SET: u8 = 20
+const EXACT_TIMER_CLEAR: u8 = 21
+const EXACT_LIFE_BEGIN_TASK: u8 = 22
+const EXACT_LIFE_END_TASK: u8 = 23
+const EXACT_SECRET: u8 = 24
+const EXACT_FILE: u8 = 25
+const EXACT_BG: u8 = 27
+const EXACT_PACKAGE_CALL: u8 = 60
+const EXACT_PACKAGE_SUBSCRIBE: u8 = 61
+const EXACT_PACKAGE_UNSUBSCRIBE: u8 = 62
+const EXACT_PLATFORM_MAIN: u8 = 63
+const EXACT_STREAM_OPEN: u8 = 64
+const EXACT_STREAM_EMIT: u8 = 65
+const EXACT_STREAM_EMIT_VIEW: u8 = 66
+const EXACT_STREAM_EMIT_HANDLE: u8 = 67
+const EXACT_STREAM_END: u8 = 68
+const EXACT_REFRESH: u8 = 69
+const EXACT_HTTP_OPEN: u8 = 30
+const EXACT_HTTP_READ: u8 = 31
+const EXACT_HTTP_BODY_CHUNK: u8 = 32
+const EXACT_HTTP_CANCEL: u8 = 33
+const EXACT_TRANSFER: u8 = 34
+const EXACT_WS_CONNECT: u8 = 40
+const EXACT_WS_SEND: u8 = 41
+const EXACT_WS_READ: u8 = 42
+const EXACT_WS_CLOSE: u8 = 43
+const EXACT_NUMBER: u8 = 0
+const EXACT_BOOL: u8 = 1
+const EXACT_TEXT: u8 = 2
+const EXACT_UNIT: u8 = 3
+const EXACT_NONE: u8 = 4
+const EXACT_SOME: u8 = 5
+const EXACT_LIST: u8 = 6
+const EXACT_RECORD: u8 = 7
+const EXACT_LIFE_FOREGROUND: u8 = 1
+const EXACT_LIFE_BACKGROUND: u8 = 2
+const EXACT_LIFE_MEMORY_WARNING: u8 = 3
+const EXACT_LIFE_TASK_EXPIRING: u8 = 4
+const EXACT_SECRET_READ: u8 = 1
+const EXACT_SECRET_WRITE: u8 = 2
+const EXACT_SECRET_DELETE: u8 = 3
+const EXACT_SECRET_KEY_MAKE: u8 = 4
+const EXACT_SECRET_KEY_PUBLIC: u8 = 5
+const EXACT_SECRET_KEY_SIGN: u8 = 6
+const EXACT_SECRET_KEY_DECRYPT: u8 = 7
+const EXACT_SECRET_KEY_AGREE: u8 = 8
+const EXACT_SECRET_KEY_DELETE: u8 = 9
+const EXACT_SECRET_AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: u8 = 0
+const EXACT_SECRET_AFTER_FIRST_UNLOCK: u8 = 1
+const EXACT_SECRET_WHEN_UNLOCKED_THIS_DEVICE_ONLY: u8 = 2
+const EXACT_SECRET_WHEN_UNLOCKED: u8 = 3
+const EXACT_SECRET_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY: u8 = 4
+const EXACT_SECRET_UNLOCK_NONE: u8 = 0
+const EXACT_SECRET_UNLOCK_USER_PRESENCE: u8 = 1
+const EXACT_SECRET_UNLOCK_BIOMETRY_ANY: u8 = 2
+const EXACT_SECRET_UNLOCK_BIOMETRY_CURRENT_SET: u8 = 3
+const EXACT_SECRET_UNLOCK_DEVICE_PASSCODE: u8 = 4
+const EXACT_FILE_DIRS: u8 = 1
+const EXACT_FILE_ASSET: u8 = 2
+const EXACT_FILE_PICK: u8 = 3
+const EXACT_FILE_OPEN_PICKED: u8 = 4
+const EXACT_FILE_CLOSE_PICKED: u8 = 5
+const EXACT_FILE_WATCH_START: u8 = 6
+const EXACT_FILE_WATCH_STOP: u8 = 7
+const EXACT_FILE_PRIVATE_READ: u8 = 8
+const EXACT_FILE_PRIVATE_WRITE: u8 = 9
+const EXACT_FILE_PRIVATE_REMOVE: u8 = 10
+const EXACT_FILE_PRIVATE_LIST: u8 = 11
+const EXACT_FILE_CHANGE_CREATED: u8 = 1
+const EXACT_FILE_CHANGE_MODIFIED: u8 = 2
+const EXACT_FILE_CHANGE_REMOVED: u8 = 3
+const EXACT_FILE_CHANGE_RENAMED: u8 = 4
+const EXACT_FILE_CHANGE_RESCAN: u8 = 5
+const EXACT_BG_AVAILABILITY: u8 = 1
+const EXACT_BG_REGISTER: u8 = 2
+const EXACT_BG_REQUEST: u8 = 3
+const EXACT_BG_UNREGISTER: u8 = 4
+const EXACT_PKG_EVENT_ITEM: u8 = 1
+const EXACT_PKG_EVENT_END: u8 = 2
+const EXACT_PKG_EVENT_ERROR: u8 = 3
+const EXACT_PLATFORM_HOSTLESS: u8 = 0
+const EXACT_PLATFORM_IOS: u8 = 1
+const EXACT_PLATFORM_MACOS: u8 = 2
+const EXACT_PLATFORM_ANDROID: u8 = 3
+const EXACT_PLATFORM_WINDOWS: u8 = 4
+const EXACT_PLATFORM_LINUX: u8 = 5
+const EXACT_PLATFORM_WEB: u8 = 6
+const EXACT_PLATFORM_WATCHOS: u8 = 7
+const EXACT_STREAM_LATEST: u8 = 1
+const EXACT_STREAM_EVERY: u8 = 2
+const EXACT_HTTP_BODY_NONE: u8 = 0
+const EXACT_HTTP_BODY_BYTES: u8 = 1
+const EXACT_HTTP_BODY_STREAM: u8 = 2
+const EXACT_HTTP_BODY_FILE: u8 = 3
+const EXACT_HTTP_RESPONSE_STREAM: u8 = 0
+const EXACT_HTTP_RESPONSE_FILE: u8 = 1
+const EXACT_TRANSFER_START_DOWNLOAD: u8 = 1
+const EXACT_TRANSFER_START_UPLOAD: u8 = 2
+const EXACT_TRANSFER_LIST: u8 = 3
+const EXACT_TRANSFER_CANCEL: u8 = 4
+const EXACT_TRANSFER_STATUS: u8 = 5
+const EXACT_TRANSFER_FORGET: u8 = 6
+const EXACT_NET_ERR_OTHER: u8 = 0
+const EXACT_NET_ERR_TIMEOUT: u8 = 1
+const EXACT_NET_ERR_NO_CONNECTION: u8 = 2
+const EXACT_NET_ERR_NAME_NOT_FOUND: u8 = 3
+const EXACT_NET_ERR_TLS: u8 = 4
+const EXACT_NET_ERR_REFUSED_BY_GRANT: u8 = 5
+const EXACT_NET_ERR_CANCELLED: u8 = 6
+const EXACT_NET_ERR_HTTP_STATUS: u8 = 7
+const EXACT_NET_ERR_INVALID_INPUT: u8 = 8
+const EXACT_NET_ERR_PROTOCOL: u8 = 9
+const EXACT_NET_ERR_UNSENT: u8 = 10
+const EXACT_TRANSFER_EVENT_PROGRESS: u8 = 1
+const EXACT_TRANSFER_EVENT_COMPLETED: u8 = 2
+const EXACT_TRANSFER_EVENT_FAILED: u8 = 3
+const EXACT_TRANSFER_EVENT_CANCELLED: u8 = 4
+const EXACT_WS_TEXT: u8 = 1
+const EXACT_WS_BINARY: u8 = 2
+const EXACT_WS_PING: u8 = 3
+const EXACT_WS_PONG: u8 = 4
+// END GENERATED
+
+const PV_NUM: u8 = EXACT_NUMBER
+const PV_BOOL: u8 = EXACT_BOOL
+const PV_TEXT: u8 = EXACT_TEXT
+const PV_UNIT: u8 = EXACT_UNIT
+const PV_NONE: u8 = EXACT_NONE
+const PV_SOME: u8 = EXACT_SOME
+const PV_LIST: u8 = EXACT_LIST
+const PV_RECORD: u8 = EXACT_RECORD
 
 sum ExactErr: Failed, Value, Table, Json
 
@@ -42,6 +210,7 @@ extern fn exact_lsr_reply_header_len(rep: u64, name: u8[]) -> u32
 extern fn exact_lsr_reply_header_copy(rep: u64, name: u8[], edit dst: u8[])
 extern fn exact_lsr_reply_error_len(rep: u64) -> u32
 extern fn exact_lsr_reply_error_copy(rep: u64, edit dst: u8[])
+extern fn exact_lsr_reply_error_kind(rep: u64) -> u32
 
 extern fn exact_lsr_table_open(table_h: u64, schema_id: u64, stride: u32, need_null_mask: bool) -> u32
 extern fn exact_lsr_table_retain(table_h: u64) -> u64
@@ -73,6 +242,7 @@ extern fn exact_lsr_res_copy(res_h: u64, edit dst: u8[])
 extern fn exact_lsr_res_free(res_h: u64)
 extern fn exact_lsr_last_err_len() -> u32
 extern fn exact_lsr_last_err_copy(edit dst: u8[])
+extern fn exact_lsr_direct_ret_str(data: u8[]) -> i32
 
 fn exact_last_error() -> u8[+]:
 	let n = exact_lsr_last_err_len()
@@ -175,6 +345,9 @@ fn reply_error(rep: HttpReply) -> u8[+]:
 		out.add_many(n, 0)
 		exact_lsr_reply_error_copy(rep.handle, edit out[0..<n])
 	return out
+
+fn reply_error_kind(rep: HttpReply) -> u32:
+	return exact_lsr_reply_error_kind(rep.handle)
 
 fn slab_str(view_h: u64, row: u32, stride: u32, offset: u32) -> u8[+]:
 	let n = exact_lsr_slab_str_len(view_h, row, stride, offset)
@@ -339,3 +512,876 @@ fn json_encode_pv(type_id: u32, pv: u8[]) -> u8[+] or ExactErr:
 	exact_lsr_res_free(h)
 	if not ok: return ExactErr.Json
 	return out
+
+// --- Services, streaming HTTP, transfers, WebSockets, sockets, packages, platform, streams, refresh ---
+extern fn exact_lsr_call_rt(call: u64) -> u64
+extern fn exact_lsr_call_id(call: u64) -> u64
+extern fn exact_lsr_call_by_id(rt: u64, call_id: u64) -> u64
+extern fn exact_lsr_bytes_len(h: u64) -> u32
+extern fn exact_lsr_bytes_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_headers_find_len(h: u64, name: u8[]) -> u32
+extern fn exact_lsr_headers_find_copy(h: u64, name: u8[], edit dst: u8[])
+
+extern fn exact_lsr_timer_set(call: u64, ms: u64, tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_timer_set_session(rt: u64, ms: u64, tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_timer_clear(rt: u64, tid: u64)
+extern fn exact_lsr_now_ms(rt: u64) -> f64
+extern fn exact_lsr_mono_ns(rt: u64) -> u64
+extern fn exact_lsr_random_bytes(rt: u64, edit dst: u8[])
+
+extern fn exact_lsr_svc_data_len(h: u64) -> u32
+extern fn exact_lsr_svc_data_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_svc_meta_len(h: u64) -> u32
+extern fn exact_lsr_svc_meta_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_svc_meta_bool(h: u64) -> bool
+extern fn exact_lsr_svc_meta_is_none(h: u64) -> bool
+extern fn exact_lsr_svc_meta_first_str_len(h: u64) -> u32
+extern fn exact_lsr_svc_meta_first_str_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_svc_code_len(h: u64) -> u32
+extern fn exact_lsr_svc_code_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_svc_msg_len(h: u64) -> u32
+extern fn exact_lsr_svc_msg_copy(h: u64, edit dst: u8[])
+
+extern fn exact_lsr_life_state(rt: u64) -> u32
+extern fn exact_lsr_life_on_event(rt: u64, tag: u64, ctx: u64)
+extern fn exact_lsr_life_begin_task(call: u64, name: u8[], tag: u64, ctx: u64)
+extern fn exact_lsr_life_end_task(rt: u64, task_id: u64)
+
+extern fn exact_lsr_secret_send(call: u64, action: u32, key: u8[], data: u8[], has_data: bool, tag: u64, ctx: u64)
+extern fn exact_lsr_secret_send_opts(call: u64, action: u32, key: u8[], data: u8[], has_data: bool, accessible: u32, unlock: u32, prompt: u8[], access_group: u8[], tag: u64, ctx: u64)
+
+extern fn exact_lsr_file_send(call: u64, action: u32, path: u8[], data: u8[], has_data: bool, tag: u64, ctx: u64)
+extern fn exact_lsr_file_on_change(rt: u64, tag: u64, ctx: u64)
+extern fn exact_lsr_file_watch_start(call: u64, path: u8[], recursive: bool, tag: u64, ctx: u64)
+extern fn exact_lsr_file_watch_id(h: u64) -> u64
+extern fn exact_lsr_file_watch_stop(rt: u64, watch_id: u64)
+extern fn exact_lsr_file_pick(call: u64, directory: bool, multiple: bool, writable: bool, types_csv: u8[], tag: u64, ctx: u64)
+extern fn exact_lsr_file_pick_count(h: u64) -> u32
+extern fn exact_lsr_file_pick_field_len(h: u64, idx: u32, field: u32) -> u32
+extern fn exact_lsr_file_pick_field_copy(h: u64, idx: u32, field: u32, edit dst: u8[])
+extern fn exact_lsr_file_pick_is_dir(h: u64, idx: u32) -> bool
+extern fn exact_lsr_file_open_picked(call: u64, token: u8[], writable: bool, tag: u64, ctx: u64)
+extern fn exact_lsr_file_picked_lease_id(h: u64) -> u64
+extern fn exact_lsr_file_picked_path_len(h: u64) -> u32
+extern fn exact_lsr_file_picked_path_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_file_picked_has_fd(h: u64) -> bool
+extern fn exact_lsr_file_picked_fd(h: u64) -> i32
+extern fn exact_lsr_file_close_picked(rt: u64, lease_id: u64)
+extern fn exact_lsr_file_dirs_len(h: u64, field: u32) -> u32
+extern fn exact_lsr_file_dirs_copy(h: u64, field: u32, edit dst: u8[])
+
+extern fn exact_lsr_bg_send(call: u64, action: u32, id: u8[], tag: u64, ctx: u64)
+extern fn exact_lsr_bg_register(call: u64, id: u8[], kind: u8[], handler: u8[], has_earliest: bool, earliest_ms: f64, requires_network: bool, requires_charging: bool, tag: u64, ctx: u64)
+extern fn exact_lsr_bg_request(call: u64, id: u8[], has_earliest: bool, earliest_ms: f64, requires_network: bool, requires_charging: bool, tag: u64, ctx: u64)
+extern fn exact_lsr_bg_avail_len(h: u64, field: u32) -> u32
+extern fn exact_lsr_bg_avail_copy(h: u64, field: u32, edit dst: u8[])
+
+extern fn exact_lsr_http_open(rt: u64, call_id: u64, req: u64, body_kind: u32, body_file: u8[], file_start: u64, has_file_len: bool, file_len: u64, resp_kind: u32, save_file: u8[], report_progress: bool, tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_http_open_ext(rt: u64, call_id: u64, req: u64, body_kind: u32, has_stream_len: bool, stream_len: u64, body_file: u8[], file_start: u64, has_file_len: bool, file_len: u64, resp_kind: u32, save_file: u8[], report_progress: bool, tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_http_read(rt: u64, req_id: u64)
+extern fn exact_lsr_http_body_chunk(rt: u64, req_id: u64, data: u8[], has_data: bool, eof: bool)
+extern fn exact_lsr_http_cancel(rt: u64, req_id: u64)
+
+extern fn exact_lsr_transfer_new(id: u8[], url: u8[], path: u8[]) -> u64
+extern fn exact_lsr_transfer_method(req: u64, method: u8[])
+extern fn exact_lsr_transfer_header(req: u64, name: u8[], val: u8[])
+extern fn exact_lsr_transfer_user_initiated(req: u64, title: u8[], body: u8[])
+extern fn exact_lsr_transfer_start_req(call: u64, req: u64, is_upload: bool, tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_transfer_start_download(call: u64, id: u8[], url: u8[], path: u8[], tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_transfer_start_upload(call: u64, id: u8[], url: u8[], path: u8[], tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_transfer_op(call: u64, op: u32, id: u8[], tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_transfer_on_event(rt: u64, tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_transfer_off_event(rt: u64, sub_id: u64)
+extern fn exact_lsr_transfer_reply_code_len(h: u64) -> u32
+extern fn exact_lsr_transfer_reply_code_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_transfer_reply_msg_len(h: u64) -> u32
+extern fn exact_lsr_transfer_reply_msg_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_transfer_decode_info(rt: u64, rep_h: u64) -> u64
+extern fn exact_lsr_transfer_decode_opt_info(rt: u64, rep_h: u64) -> u64
+extern fn exact_lsr_transfer_list_count(rep_h: u64) -> u32
+extern fn exact_lsr_transfer_list_get(rt: u64, rep_h: u64, idx: u32) -> u64
+extern fn exact_lsr_transfer_info_str_len(info_h: u64, field: u32) -> u32
+extern fn exact_lsr_transfer_info_str_copy(info_h: u64, field: u32, edit dst: u8[])
+extern fn exact_lsr_transfer_info_bytes_done(info_h: u64) -> u64
+extern fn exact_lsr_transfer_info_has_total(info_h: u64) -> bool
+extern fn exact_lsr_transfer_info_bytes_total(info_h: u64) -> u64
+extern fn exact_lsr_transfer_info_has_status(info_h: u64) -> bool
+extern fn exact_lsr_transfer_info_status(info_h: u64) -> u32
+extern fn exact_lsr_transfer_info_has_error(info_h: u64) -> bool
+extern fn exact_lsr_transfer_info_has_body_b64(info_h: u64) -> bool
+extern fn exact_lsr_transfer_info_header_len(info_h: u64, name: u8[]) -> u32
+extern fn exact_lsr_transfer_info_header_copy(info_h: u64, name: u8[], edit dst: u8[])
+extern fn exact_lsr_transfer_opt_state_len(rt: u64, rep_h: u64) -> u32
+extern fn exact_lsr_transfer_opt_state_copy(rt: u64, rep_h: u64, edit dst: u8[])
+extern fn exact_lsr_transfer_ev_id_len(h: u64) -> u32
+extern fn exact_lsr_transfer_ev_id_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_transfer_ev_bytes_done(h: u64) -> u64
+extern fn exact_lsr_transfer_ev_has_total(h: u64) -> bool
+extern fn exact_lsr_transfer_ev_bytes_total(h: u64) -> u64
+extern fn exact_lsr_transfer_ev_has_status(h: u64) -> bool
+extern fn exact_lsr_transfer_ev_status(h: u64) -> u32
+extern fn exact_lsr_transfer_ev_has_error(h: u64) -> bool
+extern fn exact_lsr_transfer_ev_error_len(h: u64) -> u32
+extern fn exact_lsr_transfer_ev_error_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_transfer_ev_has_body_b64(h: u64) -> bool
+extern fn exact_lsr_transfer_ev_body_b64_len(h: u64) -> u32
+extern fn exact_lsr_transfer_ev_body_b64_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_transfer_ev_header_len(h: u64, name: u8[]) -> u32
+extern fn exact_lsr_transfer_ev_header_copy(h: u64, name: u8[], edit dst: u8[])
+
+extern fn exact_lsr_ws_new(url: u8[]) -> u64
+extern fn exact_lsr_ws_header(req: u64, name: u8[], val: u8[])
+extern fn exact_lsr_ws_protocol(req: u64, proto: u8[])
+extern fn exact_lsr_ws_connect_req(rt: u64, call_id: u64, req: u64, tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_ws_connect(rt: u64, call_id: u64, url: u8[], proto: u8[], tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_ws_send(rt: u64, sid: u64, kind: u32, data: u8[]) -> u64
+extern fn exact_lsr_ws_read(rt: u64, sid: u64, credits: u32)
+extern fn exact_lsr_ws_close(rt: u64, sid: u64, code: u32, reason: u8[])
+extern fn exact_lsr_ws_drop(rt: u64, sid: u64)
+extern fn exact_lsr_ws_open_header_len(h: u64, name: u8[]) -> u32
+extern fn exact_lsr_ws_open_header_copy(h: u64, name: u8[], edit dst: u8[])
+extern fn exact_lsr_ws_sent_seq(h: u64) -> u64
+extern fn exact_lsr_ws_closed_clean(h: u64) -> bool
+
+extern fn exact_lsr_net_error_kind_name_len(kind: u32) -> u32
+extern fn exact_lsr_net_error_kind_name_copy(kind: u32, edit dst: u8[])
+extern fn exact_lsr_http_error_code_len(kind: u32) -> u32
+extern fn exact_lsr_http_error_code_copy(kind: u32, edit dst: u8[])
+extern fn exact_lsr_ws_error_code_len(kind: u32) -> u32
+extern fn exact_lsr_ws_error_code_copy(kind: u32, edit dst: u8[])
+extern fn exact_lsr_ws_error_has_status(h: u64) -> bool
+extern fn exact_lsr_ws_error_status(h: u64) -> u32
+extern fn exact_lsr_ws_error_header_len(h: u64, name: u8[]) -> u32
+extern fn exact_lsr_ws_error_header_copy(h: u64, name: u8[], edit dst: u8[])
+extern fn exact_lsr_transfer_error_kind(h: u64) -> u32
+extern fn exact_lsr_transfer_error_code_len(h: u64) -> u32
+extern fn exact_lsr_transfer_error_code_copy(h: u64, edit dst: u8[])
+
+extern fn exact_lsr_pkg_call(call: u64, pkg: u8[], op: u8[], args: u8[], view: u8[], has_view: bool, tag: u64, ctx: u64)
+extern fn exact_lsr_pkg_subscribe(call: u64, pkg: u8[], ev: u8[], args: u8[], view: u8[], has_view: bool, tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_pkg_unsubscribe(rt: u64, sub_id: u64)
+extern fn exact_lsr_pkg_value_len(h: u64) -> u32
+extern fn exact_lsr_pkg_value_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_pkg_code_len(h: u64) -> u32
+extern fn exact_lsr_pkg_code_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_pkg_msg_len(h: u64) -> u32
+extern fn exact_lsr_pkg_msg_copy(h: u64, edit dst: u8[])
+extern fn exact_lsr_pkg_resolve_bytes_len(rt: u64, rep_h: u64, text: u8[]) -> u32
+extern fn exact_lsr_pkg_resolve_bytes_copy(rt: u64, rep_h: u64, text: u8[], edit dst: u8[])
+
+extern fn exact_lsr_platform_main_thread(call: u64, tag: u64, ctx: u64)
+
+extern fn exact_lsr_stream_open(call: u64, mode: u32, cap: u32)
+extern fn exact_lsr_stream_on_demand(call: u64, tag: u64, ctx: u64)
+extern fn exact_lsr_stream_emit_raw(call: u64, pv: u8[])
+extern fn exact_lsr_stream_emit_table(call: u64, table_h: u64)
+extern fn exact_lsr_stream_emit_bytes(call: u64, data: u8[])
+extern fn exact_lsr_stream_end(call: u64)
+extern fn exact_lsr_refresh(rt: u64, source: u8[])
+extern fn exact_lsr_refresh_many(rt: u64, sources_csv: u8[])
+extern fn exact_lsr_refresh_all(rt: u64)
+extern fn exact_lsr_refresher_new(rt: u64) -> u64
+extern fn exact_lsr_refresher_clone(r: u64) -> u64
+extern fn exact_lsr_refresher_free(r: u64)
+extern fn exact_lsr_refresher_refresh(r: u64, source: u8[])
+extern fn exact_lsr_refresher_refresh_many(r: u64, sources_csv: u8[])
+extern fn exact_lsr_refresher_refresh_all(r: u64)
+extern fn exact_lsr_refresher_wake(r: u64)
+extern fn exact_lsr_on_wake(rt: u64, tag: u64, ctx: u64) -> u64
+extern fn exact_lsr_off_wake(rt: u64, sub_id: u64)
+
+const HTTP_EV_HEAD: u32 = 1
+const HTTP_EV_CHUNK: u32 = 2
+const HTTP_EV_BODY_WANT: u32 = 3
+const HTTP_EV_PROGRESS: u32 = 4
+const HTTP_EV_FILE_DONE: u32 = 5
+const HTTP_EV_FAILED: u32 = 6
+
+const WS_EV_OPEN: u32 = 1
+const WS_EV_MESSAGE: u32 = 2
+const WS_EV_SENT: u32 = 3
+const WS_EV_CLOSED: u32 = 4
+const WS_EV_FAILED: u32 = 5
+
+record SvcReply:
+	handle: u64
+	task_id: u64
+	remaining_ms: u64
+	ok: bool
+	has_data: bool
+	has_remaining_ms: bool
+	_: u8[5]
+
+record HttpStreamEvent:
+	handle: u64
+	a: u64
+	b: u64
+	kind: u32
+	flags: u32
+
+record TransferEvent:
+	handle: u64
+	kind: u32
+	ok: bool
+	_: u8[3]
+
+record WsEvent:
+	handle: u64
+	kind: u32
+	code: u32
+
+record PkgReply:
+	handle: u64
+	rt: u64
+	event_kind: u32
+	ok: bool
+	_: u8[3]
+
+record PlatformHandles:
+	android_application: u64
+	android_activity: u64
+	java_vm: u64
+	class_loader: u64
+	ios_window_scene: u64
+	ios_window: u64
+	ios_view_controller: u64
+	macos_window: u64
+	windows_hwnd: u64
+	linux_gtk_window: u64
+	platform_kind: u32
+	_: u8[4]
+
+fn call_rt(call: u64) -> u64:
+	return exact_lsr_call_rt(call)
+
+fn call_id(call: u64) -> u64:
+	return exact_lsr_call_id(call)
+
+fn call_by_id(rt: u64, id: u64) -> u64:
+	return exact_lsr_call_by_id(rt, id)
+
+fn bytes_copy(h: u64) -> u8[+]:
+	let n = exact_lsr_bytes_len(h)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_bytes_copy(h, edit out[0..<n])
+	return out
+
+fn http_stream_header(ev: HttpStreamEvent, name: u8[]) -> u8[+]:
+	let n = exact_lsr_headers_find_len(ev.handle, name)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_headers_find_copy(ev.handle, name, edit out[0..<n])
+	return out
+
+fn timer_set(call: u64, ms: u64, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_timer_set(call, ms, tag, ctx)
+
+fn timer_set_session(rt: u64, ms: u64, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_timer_set_session(rt, ms, tag, ctx)
+
+fn timer_clear(rt: u64, tid: u64):
+	exact_lsr_timer_clear(rt, tid)
+
+fn clock_now_ms(rt: u64) -> f64:
+	return exact_lsr_now_ms(rt)
+
+fn clock_mono_ns(rt: u64) -> u64:
+	return exact_lsr_mono_ns(rt)
+
+fn random_bytes(rt: u64, n: u32) -> u8[+]:
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_random_bytes(rt, edit out[0..<n])
+	return out
+
+fn svc_data(rep: SvcReply) -> u8[+]:
+	let n = exact_lsr_svc_data_len(rep.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_svc_data_copy(rep.handle, edit out[0..<n])
+	return out
+
+fn svc_meta(rep: SvcReply) -> u8[+]:
+	let n = exact_lsr_svc_meta_len(rep.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_svc_meta_copy(rep.handle, edit out[0..<n])
+	return out
+
+fn svc_meta_bool(rep: SvcReply) -> bool:
+	return exact_lsr_svc_meta_bool(rep.handle)
+
+fn svc_meta_is_none(rep: SvcReply) -> bool:
+	return exact_lsr_svc_meta_is_none(rep.handle)
+
+fn svc_meta_first_str(rep: SvcReply) -> u8[+]:
+	let n = exact_lsr_svc_meta_first_str_len(rep.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_svc_meta_first_str_copy(rep.handle, edit out[0..<n])
+	return out
+
+fn svc_code(rep: SvcReply) -> u8[+]:
+	let n = exact_lsr_svc_code_len(rep.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_svc_code_copy(rep.handle, edit out[0..<n])
+	return out
+
+fn svc_message(rep: SvcReply) -> u8[+]:
+	let n = exact_lsr_svc_msg_len(rep.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_svc_msg_copy(rep.handle, edit out[0..<n])
+	return out
+
+fn life_state(rt: u64) -> u32:
+	return exact_lsr_life_state(rt)
+
+fn life_on_event(rt: u64, tag: u64, ctx: u64):
+	exact_lsr_life_on_event(rt, tag, ctx)
+
+fn life_begin_task(call: u64, name: u8[], tag: u64, ctx: u64):
+	exact_lsr_life_begin_task(call, name, tag, ctx)
+
+fn life_end_task(rt: u64, task_id: u64):
+	exact_lsr_life_end_task(rt, task_id)
+
+fn secret_read(call: u64, key: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send(call, u32(EXACT_SECRET_READ), key, "", false, tag, ctx)
+
+fn secret_write(call: u64, key: u8[], data: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send(call, u32(EXACT_SECRET_WRITE), key, data, true, tag, ctx)
+
+fn secret_delete(call: u64, key: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send(call, u32(EXACT_SECRET_DELETE), key, "", false, tag, ctx)
+
+fn secret_key_make(call: u64, key: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send(call, u32(EXACT_SECRET_KEY_MAKE), key, "", false, tag, ctx)
+
+fn secret_key_public(call: u64, key: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send(call, u32(EXACT_SECRET_KEY_PUBLIC), key, "", false, tag, ctx)
+
+fn secret_key_sign(call: u64, key: u8[], data: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send(call, u32(EXACT_SECRET_KEY_SIGN), key, data, true, tag, ctx)
+
+fn secret_key_decrypt(call: u64, key: u8[], data: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send(call, u32(EXACT_SECRET_KEY_DECRYPT), key, data, true, tag, ctx)
+
+fn secret_key_agree(call: u64, key: u8[], peer_pub: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send(call, u32(EXACT_SECRET_KEY_AGREE), key, peer_pub, true, tag, ctx)
+
+fn secret_key_delete(call: u64, key: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send(call, u32(EXACT_SECRET_KEY_DELETE), key, "", false, tag, ctx)
+
+fn secret_read_opts(call: u64, key: u8[], acc: u32, unlock: u32, prompt: u8[], group: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send_opts(call, u32(EXACT_SECRET_READ), key, "", false, acc, unlock, prompt, group, tag, ctx)
+
+fn secret_write_opts(call: u64, key: u8[], data: u8[], acc: u32, unlock: u32, prompt: u8[], group: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send_opts(call, u32(EXACT_SECRET_WRITE), key, data, true, acc, unlock, prompt, group, tag, ctx)
+
+fn secret_delete_opts(call: u64, key: u8[], acc: u32, unlock: u32, prompt: u8[], group: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send_opts(call, u32(EXACT_SECRET_DELETE), key, "", false, acc, unlock, prompt, group, tag, ctx)
+
+fn secret_key_make_opts(call: u64, key: u8[], acc: u32, unlock: u32, prompt: u8[], group: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send_opts(call, u32(EXACT_SECRET_KEY_MAKE), key, "", false, acc, unlock, prompt, group, tag, ctx)
+
+fn secret_key_public_opts(call: u64, key: u8[], acc: u32, unlock: u32, prompt: u8[], group: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send_opts(call, u32(EXACT_SECRET_KEY_PUBLIC), key, "", false, acc, unlock, prompt, group, tag, ctx)
+
+fn secret_key_sign_opts(call: u64, key: u8[], data: u8[], acc: u32, unlock: u32, prompt: u8[], group: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send_opts(call, u32(EXACT_SECRET_KEY_SIGN), key, data, true, acc, unlock, prompt, group, tag, ctx)
+
+fn secret_key_decrypt_opts(call: u64, key: u8[], data: u8[], acc: u32, unlock: u32, prompt: u8[], group: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send_opts(call, u32(EXACT_SECRET_KEY_DECRYPT), key, data, true, acc, unlock, prompt, group, tag, ctx)
+
+fn secret_key_agree_opts(call: u64, key: u8[], peer_pub: u8[], acc: u32, unlock: u32, prompt: u8[], group: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send_opts(call, u32(EXACT_SECRET_KEY_AGREE), key, peer_pub, true, acc, unlock, prompt, group, tag, ctx)
+
+fn secret_key_delete_opts(call: u64, key: u8[], acc: u32, unlock: u32, prompt: u8[], group: u8[], tag: u64, ctx: u64):
+	exact_lsr_secret_send_opts(call, u32(EXACT_SECRET_KEY_DELETE), key, "", false, acc, unlock, prompt, group, tag, ctx)
+
+fn file_dirs(call: u64, tag: u64, ctx: u64):
+	exact_lsr_file_send(call, u32(EXACT_FILE_DIRS), "", "", false, tag, ctx)
+
+fn file_asset(call: u64, path: u8[], tag: u64, ctx: u64):
+	exact_lsr_file_send(call, u32(EXACT_FILE_ASSET), path, "", false, tag, ctx)
+
+fn file_private_read(call: u64, path: u8[], tag: u64, ctx: u64):
+	exact_lsr_file_send(call, u32(EXACT_FILE_PRIVATE_READ), path, "", false, tag, ctx)
+
+fn file_private_write(call: u64, path: u8[], data: u8[], tag: u64, ctx: u64):
+	exact_lsr_file_send(call, u32(EXACT_FILE_PRIVATE_WRITE), path, data, true, tag, ctx)
+
+fn file_private_remove(call: u64, path: u8[], tag: u64, ctx: u64):
+	exact_lsr_file_send(call, u32(EXACT_FILE_PRIVATE_REMOVE), path, "", false, tag, ctx)
+
+fn file_private_list(call: u64, dir: u8[], tag: u64, ctx: u64):
+	exact_lsr_file_send(call, u32(EXACT_FILE_PRIVATE_LIST), dir, "", false, tag, ctx)
+
+fn file_dirs_field(rep: SvcReply, field: u32) -> u8[+]:
+	let n = exact_lsr_file_dirs_len(rep.handle, field)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_file_dirs_copy(rep.handle, field, edit out[0..<n])
+	return out
+
+fn file_on_change(rt: u64, tag: u64, ctx: u64):
+	exact_lsr_file_on_change(rt, tag, ctx)
+
+fn file_watch_start(call: u64, path: u8[], recursive: bool, tag: u64, ctx: u64):
+	exact_lsr_file_watch_start(call, path, recursive, tag, ctx)
+
+fn file_watch_id(rep: SvcReply) -> u64:
+	return exact_lsr_file_watch_id(rep.handle)
+
+fn file_watch_stop(rt: u64, watch_id: u64):
+	exact_lsr_file_watch_stop(rt, watch_id)
+
+fn file_pick(call: u64, directory: bool, multiple: bool, writable: bool, types_csv: u8[], tag: u64, ctx: u64):
+	exact_lsr_file_pick(call, directory, multiple, writable, types_csv, tag, ctx)
+
+fn file_pick_count(rep: SvcReply) -> u32:
+	return exact_lsr_file_pick_count(rep.handle)
+
+fn file_pick_field(rep: SvcReply, idx: u32, field: u32) -> u8[+]:
+	let n = exact_lsr_file_pick_field_len(rep.handle, idx, field)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_file_pick_field_copy(rep.handle, idx, field, edit out[0..<n])
+	return out
+
+fn file_pick_is_dir(rep: SvcReply, idx: u32) -> bool:
+	return exact_lsr_file_pick_is_dir(rep.handle, idx)
+
+fn file_open_picked(call: u64, token: u8[], writable: bool, tag: u64, ctx: u64):
+	exact_lsr_file_open_picked(call, token, writable, tag, ctx)
+
+fn file_picked_lease_id(rep: SvcReply) -> u64:
+	return exact_lsr_file_picked_lease_id(rep.handle)
+
+fn file_picked_path(rep: SvcReply) -> u8[+]:
+	let n = exact_lsr_file_picked_path_len(rep.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_file_picked_path_copy(rep.handle, edit out[0..<n])
+	return out
+
+fn file_picked_has_fd(rep: SvcReply) -> bool:
+	return exact_lsr_file_picked_has_fd(rep.handle)
+
+fn file_picked_fd(rep: SvcReply) -> i32:
+	return exact_lsr_file_picked_fd(rep.handle)
+
+fn file_close_picked(rt: u64, lease_id: u64):
+	exact_lsr_file_close_picked(rt, lease_id)
+
+fn bg_availability(call: u64, tag: u64, ctx: u64):
+	exact_lsr_bg_send(call, u32(EXACT_BG_AVAILABILITY), "", tag, ctx)
+
+fn bg_register(call: u64, id: u8[], kind: u8[], handler: u8[], has_earliest: bool, earliest_ms: f64, req_net: bool, req_chg: bool, tag: u64, ctx: u64):
+	exact_lsr_bg_register(call, id, kind, handler, has_earliest, earliest_ms, req_net, req_chg, tag, ctx)
+
+fn bg_request(call: u64, id: u8[], has_earliest: bool, earliest_ms: f64, req_net: bool, req_chg: bool, tag: u64, ctx: u64):
+	exact_lsr_bg_request(call, id, has_earliest, earliest_ms, req_net, req_chg, tag, ctx)
+
+fn bg_unregister(call: u64, id: u8[], tag: u64, ctx: u64):
+	exact_lsr_bg_send(call, u32(EXACT_BG_UNREGISTER), id, tag, ctx)
+
+fn bg_avail_lifetime(rep: SvcReply) -> u8[+]:
+	let n = exact_lsr_bg_avail_len(rep.handle, 0)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_bg_avail_copy(rep.handle, 0, edit out[0..<n])
+	return out
+
+fn bg_avail_reason(rep: SvcReply) -> u8[+]:
+	let n = exact_lsr_bg_avail_len(rep.handle, 1)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_bg_avail_copy(rep.handle, 1, edit out[0..<n])
+	return out
+
+fn http_open_stream(r: HttpReq, rt: u64, cid: u64, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_http_open(rt, cid, r.handle, u32(EXACT_HTTP_BODY_NONE), "", 0, false, 0, u32(EXACT_HTTP_RESPONSE_STREAM), "", false, tag, ctx)
+
+fn http_open_progress(r: HttpReq, rt: u64, cid: u64, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_http_open(rt, cid, r.handle, u32(EXACT_HTTP_BODY_NONE), "", 0, false, 0, u32(EXACT_HTTP_RESPONSE_STREAM), "", true, tag, ctx)
+
+fn http_open_body_stream(r: HttpReq, rt: u64, cid: u64, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_http_open(rt, cid, r.handle, u32(EXACT_HTTP_BODY_STREAM), "", 0, false, 0, u32(EXACT_HTTP_RESPONSE_STREAM), "", false, tag, ctx)
+
+fn http_open_body_stream_len(r: HttpReq, rt: u64, cid: u64, length: u64, report_progress: bool, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_http_open_ext(rt, cid, r.handle, u32(EXACT_HTTP_BODY_STREAM), true, length, "", 0, false, 0, u32(EXACT_HTTP_RESPONSE_STREAM), "", report_progress, tag, ctx)
+
+fn http_open_body_file(r: HttpReq, rt: u64, cid: u64, path: u8[], tag: u64, ctx: u64) -> u64:
+	return exact_lsr_http_open(rt, cid, r.handle, u32(EXACT_HTTP_BODY_FILE), path, 0, false, 0, u32(EXACT_HTTP_RESPONSE_STREAM), "", false, tag, ctx)
+
+fn http_open_body_file_range(r: HttpReq, rt: u64, cid: u64, path: u8[], start: u64, length: u64, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_http_open(rt, cid, r.handle, u32(EXACT_HTTP_BODY_FILE), path, start, true, length, u32(EXACT_HTTP_RESPONSE_STREAM), "", false, tag, ctx)
+
+fn http_open_save_file(r: HttpReq, rt: u64, cid: u64, save_path: u8[], tag: u64, ctx: u64) -> u64:
+	return exact_lsr_http_open(rt, cid, r.handle, u32(EXACT_HTTP_BODY_NONE), "", 0, false, 0, u32(EXACT_HTTP_RESPONSE_FILE), save_path, false, tag, ctx)
+
+fn http_open_save_file_progress(r: HttpReq, rt: u64, cid: u64, save_path: u8[], tag: u64, ctx: u64) -> u64:
+	return exact_lsr_http_open(rt, cid, r.handle, u32(EXACT_HTTP_BODY_NONE), "", 0, false, 0, u32(EXACT_HTTP_RESPONSE_FILE), save_path, true, tag, ctx)
+
+fn http_progress_is_upload(ev: HttpStreamEvent) -> bool:
+	return (ev.flags & 1) != 0
+
+fn http_progress_has_total(ev: HttpStreamEvent) -> bool:
+	return (ev.flags & 2) != 0
+
+fn http_read(rt: u64, req_id: u64):
+	exact_lsr_http_read(rt, req_id)
+
+fn http_body_chunk(rt: u64, req_id: u64, data: u8[], eof: bool):
+	exact_lsr_http_body_chunk(rt, req_id, data, true, eof)
+
+fn http_cancel(rt: u64, req_id: u64):
+	exact_lsr_http_cancel(rt, req_id)
+
+fn transfer_new(id: u8[], url: u8[], path: u8[]) -> u64:
+	return exact_lsr_transfer_new(id, url, path)
+
+fn transfer_method(req: u64, method: u8[]):
+	exact_lsr_transfer_method(req, method)
+
+fn transfer_header(req: u64, name: u8[], val: u8[]):
+	exact_lsr_transfer_header(req, name, val)
+
+// Asks Android 14 and later for a user-initiated data transfer job with a progress notification.
+// An empty body shows the title alone. Other systems ignore it.
+fn transfer_user_initiated(req: u64, title: u8[], body: u8[]):
+	exact_lsr_transfer_user_initiated(req, title, body)
+
+fn transfer_start_download_req(call: u64, req: u64, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_transfer_start_req(call, req, false, tag, ctx)
+
+fn transfer_start_upload_req(call: u64, req: u64, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_transfer_start_req(call, req, true, tag, ctx)
+
+fn transfer_start_download(call: u64, id: u8[], url: u8[], path: u8[], tag: u64, ctx: u64) -> u64:
+	return exact_lsr_transfer_start_download(call, id, url, path, tag, ctx)
+
+fn transfer_start_upload(call: u64, id: u8[], url: u8[], path: u8[], tag: u64, ctx: u64) -> u64:
+	return exact_lsr_transfer_start_upload(call, id, url, path, tag, ctx)
+
+fn transfer_status(call: u64, id: u8[], tag: u64, ctx: u64) -> u64:
+	return exact_lsr_transfer_op(call, u32(EXACT_TRANSFER_STATUS), id, tag, ctx)
+
+fn transfer_cancel(call: u64, id: u8[], tag: u64, ctx: u64) -> u64:
+	return exact_lsr_transfer_op(call, u32(EXACT_TRANSFER_CANCEL), id, tag, ctx)
+
+fn transfer_forget(call: u64, id: u8[], tag: u64, ctx: u64) -> u64:
+	return exact_lsr_transfer_op(call, u32(EXACT_TRANSFER_FORGET), id, tag, ctx)
+
+fn transfer_list(call: u64, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_transfer_op(call, u32(EXACT_TRANSFER_LIST), "", tag, ctx)
+
+fn transfer_on_event(rt: u64, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_transfer_on_event(rt, tag, ctx)
+
+fn transfer_off_event(rt: u64, sub_id: u64):
+	exact_lsr_transfer_off_event(rt, sub_id)
+
+fn transfer_reply_code(ev: TransferEvent) -> u8[+]:
+	let n = exact_lsr_transfer_reply_code_len(ev.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_transfer_reply_code_copy(ev.handle, edit out[0..<n])
+	return out
+
+fn transfer_reply_message(ev: TransferEvent) -> u8[+]:
+	let n = exact_lsr_transfer_reply_msg_len(ev.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_transfer_reply_msg_copy(ev.handle, edit out[0..<n])
+	return out
+
+fn transfer_decode_info(rt: u64, ev: TransferEvent) -> u64:
+	return exact_lsr_transfer_decode_info(rt, ev.handle)
+
+fn transfer_decode_opt_info(rt: u64, ev: TransferEvent) -> u64:
+	return exact_lsr_transfer_decode_opt_info(rt, ev.handle)
+
+fn transfer_list_count(ev: TransferEvent) -> u32:
+	return exact_lsr_transfer_list_count(ev.handle)
+
+fn transfer_list_get(rt: u64, ev: TransferEvent, idx: u32) -> u64:
+	return exact_lsr_transfer_list_get(rt, ev.handle, idx)
+
+fn transfer_info_str_(info_h: u64, field: u32) -> u8[+]:
+	let n = exact_lsr_transfer_info_str_len(info_h, field)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_transfer_info_str_copy(info_h, field, edit out[0..<n])
+	return out
+
+fn transfer_info_id(info_h: u64) -> u8[+]: return transfer_info_str_(info_h, 0)
+fn transfer_info_direction(info_h: u64) -> u8[+]: return transfer_info_str_(info_h, 1)
+fn transfer_info_url(info_h: u64) -> u8[+]: return transfer_info_str_(info_h, 2)
+fn transfer_info_file_path(info_h: u64) -> u8[+]: return transfer_info_str_(info_h, 3)
+fn transfer_info_state(info_h: u64) -> u8[+]: return transfer_info_str_(info_h, 4)
+fn transfer_info_error(info_h: u64) -> u8[+]: return transfer_info_str_(info_h, 5)
+fn transfer_info_body_b64(info_h: u64) -> u8[+]: return transfer_info_str_(info_h, 6)
+fn transfer_info_bytes_done(info_h: u64) -> u64: return exact_lsr_transfer_info_bytes_done(info_h)
+fn transfer_info_has_total(info_h: u64) -> bool: return exact_lsr_transfer_info_has_total(info_h)
+fn transfer_info_bytes_total(info_h: u64) -> u64: return exact_lsr_transfer_info_bytes_total(info_h)
+fn transfer_info_has_status(info_h: u64) -> bool: return exact_lsr_transfer_info_has_status(info_h)
+fn transfer_info_status(info_h: u64) -> u32: return exact_lsr_transfer_info_status(info_h)
+fn transfer_info_has_error(info_h: u64) -> bool: return exact_lsr_transfer_info_has_error(info_h)
+fn transfer_info_has_body_b64(info_h: u64) -> bool: return exact_lsr_transfer_info_has_body_b64(info_h)
+
+fn transfer_info_header(info_h: u64, name: u8[]) -> u8[+]:
+	let n = exact_lsr_transfer_info_header_len(info_h, name)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_transfer_info_header_copy(info_h, name, edit out[0..<n])
+	return out
+
+fn transfer_opt_state(rt: u64, ev: TransferEvent) -> u8[+]:
+	let n = exact_lsr_transfer_opt_state_len(rt, ev.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_transfer_opt_state_copy(rt, ev.handle, edit out[0..<n])
+	return out
+
+fn transfer_ev_id(ev: TransferEvent) -> u8[+]:
+	let n = exact_lsr_transfer_ev_id_len(ev.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_transfer_ev_id_copy(ev.handle, edit out[0..<n])
+	return out
+
+fn transfer_ev_bytes_done(ev: TransferEvent) -> u64: return exact_lsr_transfer_ev_bytes_done(ev.handle)
+fn transfer_ev_has_total(ev: TransferEvent) -> bool: return exact_lsr_transfer_ev_has_total(ev.handle)
+fn transfer_ev_bytes_total(ev: TransferEvent) -> u64: return exact_lsr_transfer_ev_bytes_total(ev.handle)
+fn transfer_ev_has_status(ev: TransferEvent) -> bool: return exact_lsr_transfer_ev_has_status(ev.handle)
+fn transfer_ev_status(ev: TransferEvent) -> u32: return exact_lsr_transfer_ev_status(ev.handle)
+fn transfer_ev_has_error(ev: TransferEvent) -> bool: return exact_lsr_transfer_ev_has_error(ev.handle)
+fn transfer_ev_has_body_b64(ev: TransferEvent) -> bool: return exact_lsr_transfer_ev_has_body_b64(ev.handle)
+
+fn transfer_ev_error(ev: TransferEvent) -> u8[+]:
+	let n = exact_lsr_transfer_ev_error_len(ev.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_transfer_ev_error_copy(ev.handle, edit out[0..<n])
+	return out
+
+fn transfer_ev_body_b64(ev: TransferEvent) -> u8[+]:
+	let n = exact_lsr_transfer_ev_body_b64_len(ev.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_transfer_ev_body_b64_copy(ev.handle, edit out[0..<n])
+	return out
+
+fn transfer_ev_header(ev: TransferEvent, name: u8[]) -> u8[+]:
+	let n = exact_lsr_transfer_ev_header_len(ev.handle, name)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_transfer_ev_header_copy(ev.handle, name, edit out[0..<n])
+	return out
+
+fn ws_new(url: u8[]) -> u64: return exact_lsr_ws_new(url)
+fn ws_header(req: u64, name: u8[], val: u8[]): exact_lsr_ws_header(req, name, val)
+fn ws_protocol(req: u64, proto: u8[]): exact_lsr_ws_protocol(req, proto)
+fn ws_connect_req(rt: u64, cid: u64, req: u64, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_ws_connect_req(rt, cid, req, tag, ctx)
+
+fn ws_connect(rt: u64, cid: u64, url: u8[], proto: u8[], tag: u64, ctx: u64) -> u64:
+	return exact_lsr_ws_connect(rt, cid, url, proto, tag, ctx)
+
+fn ws_send_text(rt: u64, sid: u64, text: u8[]) -> u64:
+	return exact_lsr_ws_send(rt, sid, u32(EXACT_WS_TEXT), text)
+
+fn ws_send_binary(rt: u64, sid: u64, data: u8[]) -> u64:
+	return exact_lsr_ws_send(rt, sid, u32(EXACT_WS_BINARY), data)
+
+fn ws_send_ping(rt: u64, sid: u64, data: u8[]) -> u64:
+	return exact_lsr_ws_send(rt, sid, u32(EXACT_WS_PING), data)
+
+fn ws_send_pong(rt: u64, sid: u64, data: u8[]) -> u64:
+	return exact_lsr_ws_send(rt, sid, u32(EXACT_WS_PONG), data)
+
+fn ws_read(rt: u64, sid: u64, credits: u32): exact_lsr_ws_read(rt, sid, credits)
+fn ws_close(rt: u64, sid: u64, code: u32, reason: u8[]): exact_lsr_ws_close(rt, sid, code, reason)
+fn ws_sent_seq(ev: WsEvent) -> u64: return exact_lsr_ws_sent_seq(ev.handle)
+fn ws_closed_clean(ev: WsEvent) -> bool: return exact_lsr_ws_closed_clean(ev.handle)
+
+fn ws_open_header(ev: WsEvent, name: u8[]) -> u8[+]:
+	let n = exact_lsr_ws_open_header_len(ev.handle, name)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_ws_open_header_copy(ev.handle, name, edit out[0..<n])
+	return out
+
+fn net_error_kind_name(kind: u32) -> u8[+]:
+	let n = exact_lsr_net_error_kind_name_len(kind)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_net_error_kind_name_copy(kind, edit out[0..<n])
+	return out
+
+fn http_error_code(kind: u32) -> u8[+]:
+	let n = exact_lsr_http_error_code_len(kind)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_http_error_code_copy(kind, edit out[0..<n])
+	return out
+
+fn ws_error_code(kind: u32) -> u8[+]:
+	let n = exact_lsr_ws_error_code_len(kind)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_ws_error_code_copy(kind, edit out[0..<n])
+	return out
+
+fn ws_error_has_status(ev: WsEvent) -> bool:
+	return exact_lsr_ws_error_has_status(ev.handle)
+
+fn ws_error_status(ev: WsEvent) -> u32:
+	return exact_lsr_ws_error_status(ev.handle)
+
+fn ws_error_header(ev: WsEvent, name: u8[]) -> u8[+]:
+	let n = exact_lsr_ws_error_header_len(ev.handle, name)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_ws_error_header_copy(ev.handle, name, edit out[0..<n])
+	return out
+
+fn transfer_error_kind(ev: TransferEvent) -> u32:
+	return exact_lsr_transfer_error_kind(ev.handle)
+
+fn transfer_error_code(ev: TransferEvent) -> u8[+]:
+	let n = exact_lsr_transfer_error_code_len(ev.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_transfer_error_code_copy(ev.handle, edit out[0..<n])
+	return out
+
+fn ws_drop(rt: u64, sid: u64):
+	exact_lsr_ws_drop(rt, sid)
+
+fn pkg_call(call: u64, pkg: u8[], op: u8[], args: u8[], view: u8[], has_view: bool, tag: u64, ctx: u64):
+	exact_lsr_pkg_call(call, pkg, op, args, view, has_view, tag, ctx)
+
+fn pkg_subscribe(call: u64, pkg: u8[], ev: u8[], args: u8[], view: u8[], has_view: bool, tag: u64, ctx: u64) -> u64:
+	return exact_lsr_pkg_subscribe(call, pkg, ev, args, view, has_view, tag, ctx)
+
+fn pkg_unsubscribe(rt: u64, sub_id: u64):
+	exact_lsr_pkg_unsubscribe(rt, sub_id)
+
+fn pkg_reply_value(rep: PkgReply) -> u8[+]:
+	let n = exact_lsr_pkg_value_len(rep.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_pkg_value_copy(rep.handle, edit out[0..<n])
+	return out
+
+fn pkg_reply_code(rep: PkgReply) -> u8[+]:
+	let n = exact_lsr_pkg_code_len(rep.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_pkg_code_copy(rep.handle, edit out[0..<n])
+	return out
+
+fn pkg_reply_message(rep: PkgReply) -> u8[+]:
+	let n = exact_lsr_pkg_msg_len(rep.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_pkg_msg_copy(rep.handle, edit out[0..<n])
+	return out
+
+fn pkg_resolve_bytes(rep: PkgReply, text: u8[]) -> u8[+]:
+	let n = exact_lsr_pkg_resolve_bytes_len(rep.rt, rep.handle, text)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_pkg_resolve_bytes_copy(rep.rt, rep.handle, text, edit out[0..<n])
+	return out
+
+fn platform_main_thread(call: u64, tag: u64, ctx: u64):
+	exact_lsr_platform_main_thread(call, tag, ctx)
+
+fn platform_kind_label(kind: u32) -> u8[+]:
+	if kind == u32(EXACT_PLATFORM_HOSTLESS): return str("hostless")
+	if kind == u32(EXACT_PLATFORM_IOS): return str("ios")
+	if kind == u32(EXACT_PLATFORM_MACOS): return str("macos")
+	if kind == u32(EXACT_PLATFORM_ANDROID): return str("android")
+	if kind == u32(EXACT_PLATFORM_WINDOWS): return str("windows")
+	if kind == u32(EXACT_PLATFORM_LINUX): return str("linux")
+	if kind == u32(EXACT_PLATFORM_WEB): return str("web")
+	if kind == u32(EXACT_PLATFORM_WATCHOS): return str("watchos")
+	return str("unknown")
+
+fn stream_open_latest(call: u64):
+	exact_lsr_stream_open(call, u32(EXACT_STREAM_LATEST), 1)
+
+fn stream_open_every(call: u64, cap: u32):
+	exact_lsr_stream_open(call, u32(EXACT_STREAM_EVERY), cap)
+
+fn stream_on_demand(call: u64, tag: u64, ctx: u64):
+	exact_lsr_stream_on_demand(call, tag, ctx)
+
+fn stream_emit_raw(call: u64, pv: u8[]):
+	exact_lsr_stream_emit_raw(call, pv)
+
+fn stream_emit_f64(call: u64, v: f64):
+	var b: u8[+]
+	pv_w_f64(edit b, v)
+	exact_lsr_stream_emit_raw(call, b)
+
+fn stream_emit_table_handle(call: u64, table_h: u64):
+	exact_lsr_stream_emit_table(call, table_h)
+
+fn stream_emit_bytes(call: u64, data: u8[]):
+	exact_lsr_stream_emit_bytes(call, data)
+
+fn stream_end(call: u64):
+	exact_lsr_stream_end(call)
+
+fn refresh(rt: u64, source: u8[]): exact_lsr_refresh(rt, source)
+fn refresh_many(rt: u64, sources_csv: u8[]): exact_lsr_refresh_many(rt, sources_csv)
+fn refresh_all(rt: u64): exact_lsr_refresh_all(rt)
+fn refresher_new(rt: u64) -> u64: return exact_lsr_refresher_new(rt)
+fn refresher_clone(r: u64) -> u64: return exact_lsr_refresher_clone(r)
+fn refresher_free(r: u64): exact_lsr_refresher_free(r)
+fn refresher_refresh(r: u64, source: u8[]): exact_lsr_refresher_refresh(r, source)
+fn refresher_refresh_many(r: u64, sources_csv: u8[]): exact_lsr_refresher_refresh_many(r, sources_csv)
+fn refresher_refresh_all(r: u64): exact_lsr_refresher_refresh_all(r)
+fn refresher_wake(r: u64): exact_lsr_refresher_wake(r)
+fn on_wake_register(rt: u64, tag: u64, ctx: u64) -> u64: return exact_lsr_on_wake(rt, tag, ctx)
+fn on_wake_remove(rt: u64, sub_id: u64): exact_lsr_off_wake(rt, sub_id)

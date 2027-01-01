@@ -152,11 +152,11 @@ fn waits(answered: &Receiver<Answer>) -> bool {
     )
 }
 
-fn ok(status: u16, body: &str) -> Result<Reply, String> {
+fn ok(status: u16, body: &str) -> Result<Reply, exact_library_carrier::ReplyFailure> {
     ok_with(status, &[], body)
 }
 
-fn ok_with(status: u16, headers: &[(&str, &str)], body: &str) -> Result<Reply, String> {
+fn ok_with(status: u16, headers: &[(&str, &str)], body: &str) -> Result<Reply, exact_library_carrier::ReplyFailure> {
     Ok(Reply {
         status,
         headers: headers

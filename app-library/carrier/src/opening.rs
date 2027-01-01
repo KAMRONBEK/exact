@@ -4,8 +4,8 @@ use crate::{
     service_ops::{
         ServiceError, ServiceOp, ServiceReply, ServiceWork, StreamEvent, StreamKind, StreamSample,
     },
-    Activity, AnswerValue, Asked, Failure, Library, Message, Reply, Request, Services, Table,
-    Token, Waker,
+    Activity, AnswerValue, Asked, Failure, Library, Message, Reply, ReplyFailure, Request,
+    Services, Table, Token, Waker,
 };
 use exact_library_abi::{pkg_event, Batch, Bytes};
 use std::{
@@ -324,7 +324,7 @@ impl<S: Services> Worker<S> {
         Ok(())
     }
 
-    fn reply(&mut self, token: Token, reply: Result<Reply, String>) {
+    fn reply(&mut self, token: Token, reply: Result<Reply, ReplyFailure>) {
         let Some(opening) = &mut self.opening else {
             return;
         };
@@ -351,13 +351,10 @@ impl<S: Services> Worker<S> {
                                 &mut opening.last_handle,
                             );
                         }
-                        Err(reason) => {
+                        Err(ReplyFailure { kind, reason }) => {
                             opening.events.http_stream(
                                 token.request,
-                                HttpStreamEvent::Failed {
-                                    kind: exact_library_abi::net_error_kind::OTHER,
-                                    reason,
-                                },
+                                HttpStreamEvent::Failed { kind, reason },
                                 &mut opening.last_handle,
                             );
                         }
@@ -1103,7 +1100,7 @@ impl Opening {
             let call = self.calls.get_mut(&id).expect("a checked call");
             if call.dropped {
                 let reason = "nobody waits for this call any more".to_owned();
-                return self.events.reply(number, Err(reason), 0);
+                return self.events.reply(number, Err(reason.into()), 0);
             }
             call.wrote |= request.writes();
         }

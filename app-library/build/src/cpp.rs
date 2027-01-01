@@ -195,6 +195,11 @@ impl Package<'_> {
         fs::create_dir_all(&types_dir).map_err(|e| format!("{}: {e}", types_dir.display()))?;
         let header = cpp_types_source(self.app, plans)?;
         write_changed(&types_dir.join("exact_types.hpp"), &header)?;
+        let used = crate::codegen_packages::used_packages(self.app, Some(plans));
+        let pkg_c = crate::codegen_packages::render_packages_c(&used)?;
+        let pkg_cpp = crate::codegen_packages::render_packages_cpp(&used)?;
+        write_changed(&types_dir.join("exact_packages.h"), &pkg_c)?;
+        write_changed(&types_dir.join("exact_packages.hpp"), &pkg_cpp)?;
         Ok(types_dir)
     }
 

@@ -126,6 +126,7 @@ fn only_the_tasks_of_an_app_with_http_get_a_transport() {
                 http,
                 false,
                 false,
+                false,
                 None,
                 false,
             );
@@ -172,6 +173,7 @@ fn a_wake_installs_its_transport_and_expiry_cancels_it() {
         &std::collections::BTreeSet::new(),
         false,
         true,
+        false,
         false,
         false,
         None,
@@ -583,6 +585,7 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
         false,
         false,
         true,
+        true,
         false,
         Some("hello.plan"),
         true,
@@ -596,14 +599,17 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
         "legacy exact_library_background_call must be deleted: {hook}"
     );
     assert!(
-        hook.contains("exact_library_background_run("),
-        "compiled task & press must use unified exact_library_background_run: {hook}"
+        hook.contains("exact_library_background_run(")
+            && hook.contains("makeLibraryHttpHooks()")
+            && hook.contains("makeLibraryTransferHooks()")
+            && hook.contains("makeLibrarySocketsHooks()"),
+        "compiled task & press must wire HTTP, transfers, and WebSockets via exact_library_background_run: {hook}"
     );
     assert!(
         hook.contains("DeliveryHost.activePlan() ?? (try? loadBundledPlan())"),
         "delivery-enabled hook must load active delivered plan: {hook}"
     );
-    // P9: without delivery, no DeliveryHost reference is emitted.
+    // P9: without delivery or sockets, neither DeliveryHost nor LibrarySockets is referenced.
     let mut plain_hook = String::new();
     emit_hooks(
         &mut plain_hook,
@@ -614,12 +620,13 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
         false,
         true,
         false,
+        false,
         None,
         true,
     );
     assert!(
-        !plain_hook.contains("DeliveryHost"),
-        "plain hook must not mention DeliveryHost (P9): {plain_hook}"
+        !plain_hook.contains("DeliveryHost") && !plain_hook.contains("makeLibrarySocketsHooks"),
+        "plain hook must not mention DeliveryHost or sockets (P9): {plain_hook}"
     );
 
     // Real signed OTA update test: install Contract v2 into a delivery store, then read the
@@ -878,14 +885,12 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
 import Foundation
 
 struct ExactAppleFolders { let tag: Int = 1 }
-struct ExactAppleHttpHooks {
-  let open: Any
-  let start: Any
-  let read_next: Any
-  let push_body: Any
-  let cancel: Any
-  let close: Any
-}
+struct ExactLibraryHttpHooks { let tag: Int = 2 }
+struct ExactLibraryTransferHooks { let tag: Int = 3 }
+struct ExactLibrarySocketsHooks { let tag: Int = 4 }
+func makeLibraryHttpHooks() -> ExactLibraryHttpHooks { ExactLibraryHttpHooks() }
+func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { ExactLibraryTransferHooks() }
+func makeLibrarySocketsHooks() -> ExactLibrarySocketsHooks { ExactLibrarySocketsHooks() }
 final class ExactLibraryServicesHost {
   func runOnMainAbortable<T>(_ body: () -> T) -> T? { body() }
 }
@@ -917,17 +922,6 @@ enum DeliveryHost {
 func loadBundledPlan() throws -> Data { Data([0x11, 0x22]) }
 func exact_app_libraries() -> UnsafeRawPointer? { UnsafeRawPointer(bitPattern: 4) }
 
-func openLibraryHTTP(
-  _: UnsafeMutableRawPointer?,
-  _: (@convention(c) (UnsafeMutableRawPointer?, UInt64, Bool, UInt16, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int) -> Void)?,
-  _: (@convention(c) (UnsafeMutableRawPointer?) -> Void)?
-) -> UnsafeMutableRawPointer? { nil }
-func startLibraryHTTP(_: UnsafeMutableRawPointer?, _: UInt64, _: UnsafePointer<UInt8>?, _: Int, _: UnsafePointer<UInt8>?, _: Int, _: UInt8, _: UInt64) {}
-func readNextLibraryHTTP(_: UnsafeMutableRawPointer?, _: UInt64) {}
-func pushBodyLibraryHTTP(_: UnsafeMutableRawPointer?, _: UInt64, _: UnsafePointer<UInt8>?, _: Int, _: Bool) {}
-func cancelLibraryHTTP(_: UnsafeMutableRawPointer?, _: UInt64) {}
-func closeLibraryHTTP(_: UnsafeMutableRawPointer?) {}
-
 func exact_library_background_run(
   _ plan: UnsafePointer<UInt8>?, _ planLen: Int, _: UnsafeRawPointer?,
   _ name: UnsafePointer<UInt8>?, _ nameLen: Int,
@@ -935,13 +929,15 @@ func exact_library_background_run(
   _ timeoutMs: UInt64, _ cancelPtr: UnsafeMutableRawPointer?,
   _ folders: UnsafePointer<ExactAppleFolders>?,
   _: UnsafePointer<UInt8>?, _: Int,
-  _ httpHooks: UnsafePointer<ExactAppleHttpHooks>?,
+  _ httpHooks: UnsafeRawPointer?,
+  _ transferHooks: UnsafeRawPointer?,
+  _ socketsHooks: UnsafeRawPointer?,
   _ ctx: UnsafeMutableRawPointer?,
   _ write: (@convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void)?
 ) -> Int32 {
   let p = Data(bytes: plan!, count: planLen).map { String(format: "%02x", $0) }.joined()
   let h = String(decoding: UnsafeBufferPointer(start: name!, count: nameLen), as: UTF8.self)
-  rec.events.append("run:\(h):\(p):budget=\(timeoutMs):http=\(httpHooks != nil):folders=\(folders != nil):cancel=\(cancelPtr != nil):args=\(argsLen)")
+  rec.events.append("run:\(h):\(p):budget=\(timeoutMs):http=\(httpHooks != nil):transfers=\(transferHooks != nil):sockets=\(socketsHooks != nil):folders=\(folders != nil):cancel=\(cancelPtr != nil):args=\(argsLen)")
   rec.duringCall()
   rec.nextReply.withUnsafeBufferPointer { buf in write?(ctx, buf.baseAddress, buf.count) }
   return 0
@@ -961,10 +957,10 @@ func exact_library_background_run(
     rec.activePlanData = nil
     let o4 = refreshTask.run(context: ExactBackgroundWakeContext(moduleTask: "vehicle"))
     let want = [
-      "run:refreshVehicle:aabb:budget=30000:http=true:folders=true:cancel=true:args=5",
-      "run:drainOutbox:aabb:budget=600000:http=true:folders=true:cancel=true:args=5",
-      "run:answer:aabb:budget=30000:http=true:folders=true:cancel=true:args=5",
-      "run:refreshVehicle:1122:budget=30000:http=true:folders=true:cancel=true:args=5",
+      "run:refreshVehicle:aabb:budget=30000:http=true:transfers=true:sockets=true:folders=true:cancel=true:args=5",
+      "run:drainOutbox:aabb:budget=600000:http=true:transfers=true:sockets=true:folders=true:cancel=true:args=5",
+      "run:answer:aabb:budget=30000:http=true:transfers=true:sockets=true:folders=true:cancel=true:args=5",
+      "run:refreshVehicle:1122:budget=30000:http=true:transfers=true:sockets=true:folders=true:cancel=true:args=5",
     ]
     if o1 != .done || o2 != .done || o3 != .done || o4 != .done || rec.events != want {
       fail("events \(rec.events) vs \(want)")
@@ -1039,16 +1035,26 @@ func exact_library_background_run(
             1,
         );
         let seed_flat_budget = host.replacen("? 600_000 : 30_000", "? 30_000 : 30_000", 1);
+        let seed_no_transfers = hook_src.replacen(
+            "{ runWithTransfers(UnsafeRawPointer($0)) }",
+            "{ _ in runWithTransfers(nil) }",
+            1,
+        );
+        let seed_no_sockets = hook_src.replacen("UnsafeRawPointer(socketsPtr)", "nil", 1);
         assert_ne!(seed_no_cancel, hook_src);
         assert_ne!(seed_no_delivery, hook_src);
         assert_ne!(seed_ignore_auth, host);
         assert_ne!(seed_flat_budget, host);
+        assert_ne!(seed_no_transfers, hook_src);
+        assert_ne!(seed_no_sockets, hook_src);
         std::thread::scope(|s| {
             let base = s.spawn(|| run_probe(&hook_src, &host));
             let s1 = s.spawn(|| run_probe(&seed_no_cancel, &host));
             let s2 = s.spawn(|| run_probe(&seed_no_delivery, &host));
             let s3 = s.spawn(|| run_probe(&hook_src, &seed_ignore_auth));
             let s4 = s.spawn(|| run_probe(&hook_src, &seed_flat_budget));
+            let s5 = s.spawn(|| run_probe(&seed_no_transfers, &host));
+            let s6 = s.spawn(|| run_probe(&seed_no_sockets, &host));
             base.join().unwrap().expect("unified Swift probe must pass");
             let e1 = s1.join().unwrap().expect_err("no-cancel seed must fail");
             assert!(e1.contains("expiration must trigger cancel"), "{e1}");
@@ -1058,6 +1064,10 @@ func exact_library_background_run(
             assert!(e3.contains("expired call must return retry"), "{e3}");
             let e4 = s4.join().unwrap().expect_err("flat-budget seed must fail");
             assert!(e4.contains("600000"), "{e4}");
+            let e5 = s5.join().unwrap().expect_err("no-transfers seed must fail");
+            assert!(e5.contains("transfers=false"), "{e5}");
+            let e6 = s6.join().unwrap().expect_err("no-sockets seed must fail");
+            assert!(e6.contains("sockets=false"), "{e6}");
         });
     }
 }
@@ -1128,8 +1138,15 @@ fn compiled_background_and_press_hook_typechecks_against_ios_simulator_sdk_with_
     .expect("build ExactModules and ExactBackgroundAdapter");
 
     let presses = [("fast".to_owned(), "answer".to_owned())];
-    for library_http in [false, true] {
-        let bridge = dir.path().join(format!("Bridge_http_{library_http}.h"));
+    for (library_http, library_transfers, library_sockets) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (false, false, true),
+        (true, true, true),
+    ] {
+        let tag = format!("h{library_http}_t{library_transfers}_s{library_sockets}");
+        let bridge = dir.path().join(format!("Bridge_{tag}.h"));
         let mut header = format!(
             "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\
              const void *exact_app_libraries(void);\n{}",
@@ -1137,6 +1154,9 @@ fn compiled_background_and_press_hook_typechecks_against_ios_simulator_sdk_with_
         );
         if library_http {
             header.push_str(crate::build::LIBRARY_HTTP_HEADER);
+        }
+        if library_sockets {
+            header.push_str(crate::build::LIBRARY_SOCKETS_HEADER);
         }
         fs::write(&bridge, &header).unwrap();
 
@@ -1146,7 +1166,7 @@ fn compiled_background_and_press_hook_typechecks_against_ios_simulator_sdk_with_
              func loadBundledPlan() throws -> Data { Data() }\n\
              @inline(__always) func exactLibraryAppGroupId() -> String? { nil }\n",
         );
-        if library_http {
+        if library_http && !library_transfers {
             swift.push_str(crate::build::LIBRARY_TRANSFERS_STUB);
         }
         emit_hooks(
@@ -1157,11 +1177,12 @@ fn compiled_background_and_press_hook_typechecks_against_ios_simulator_sdk_with_
             false,
             false,
             library_http,
+            library_sockets,
             false,
             None,
             true,
         );
-        let file = dir.path().join(format!("Links_http_{library_http}.swift"));
+        let file = dir.path().join(format!("Links_{tag}.swift"));
         fs::write(&file, &swift).unwrap();
 
         let mut cmd = std::process::Command::new("xcrun");
@@ -1191,11 +1212,17 @@ fn compiled_background_and_press_hook_typechecks_against_ios_simulator_sdk_with_
             cmd.arg(root().join("apple/native-views/LibraryHttp.swift"));
             cmd.arg(root().join("apple/transport/RequestProof.swift"));
         }
+        if library_transfers {
+            cmd.arg(root().join("apple/native-views/LibraryHttpTransfers.swift"));
+        }
+        if library_sockets {
+            cmd.arg(root().join("apple/native-views/LibrarySockets.swift"));
+        }
         let out = cmd.arg(&file).output().expect("invoke xcrun swiftc");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.success() && !stderr.contains("warning:"),
-            "compiled background+press hook (library_http={library_http}) failed iOS Simulator Swift typecheck:\n{stderr}"
+            "compiled background+press hook ({tag}) failed iOS Simulator Swift typecheck:\n{stderr}"
         );
     }
 }

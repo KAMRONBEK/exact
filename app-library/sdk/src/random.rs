@@ -121,7 +121,7 @@ pub fn random_array<const N: usize>() -> [u8; N] {
 mod tests {
     use super::ChaChaRng;
 
-    /// `app-library/build/src/random_tests.rs` holds Swift and Kotlin to the same bytes.
+    /// `app-library/build/src/random_tests.rs` holds C, Swift and Kotlin to the same bytes.
     #[test]
     fn a_seed_gives_the_bytes_that_every_language_gives() {
         let mut rng = ChaChaRng::default();

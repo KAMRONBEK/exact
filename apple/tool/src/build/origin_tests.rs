@@ -1262,6 +1262,19 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let target = catalogue::target(true);
         let typography = crate::selection::typography(&plan);
         let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
+        let services = exact_library_build::ServicesNeed {
+            timers: true,
+            life: true,
+            secrets: true,
+            files: true,
+            background: true,
+            packages: true,
+            platform: true,
+            streams: true,
+            refresh: true,
+            sockets: true,
+            ..Default::default()
+        };
         let hooks = swift_hooks::SwiftHooks {
             hover_pointer: bound,
             link_moves: bound,
@@ -1271,6 +1284,8 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             control_events: bound,
             access_disabled: bound,
             images: bound,
+            app_code: true,
+            app_services: services,
             ..Default::default()
         };
         let account = delivery::AccountArchive {
@@ -1308,6 +1323,10 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 args.iter().any(|s| s.contains("exact_hover_pointer")),
                 bound
             );
+            assert_eq!(services.cfgs().count(), 10);
+            for flag in services.cfgs() {
+                assert!(args.iter().any(|s| s.contains(flag)), "{flag}");
+            }
             // Without this choice the engine keeps every resolver, also that of `aria-actions`.
             assert!(!args.iter().any(|s| s.contains("exact_core_product")));
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();

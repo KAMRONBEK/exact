@@ -3357,6 +3357,7 @@ dependencies = [
  "exact-plan",
  "exact-slab",
  "libc",
+ "libloading",
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",

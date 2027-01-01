@@ -2,13 +2,21 @@
 //! device package declarations in `modules/registry/declarations/*.json`, emitting code ONLY for
 //! packages that the app uses (LLP 1279 step 5c, P9, P11).
 
+#[path = "codegen_packages_langs.rs"]
+mod langs;
+#[path = "codegen_packages_script.rs"]
+mod script;
+
+pub use langs::{render_packages_cpp, render_packages_zig, render_zig_packages_c};
+pub use script::{
+    render_blood_package_host_methods, render_blood_packages_c, render_laser_packages_c,
+    render_packages_blood, render_packages_laser,
+};
+
+use crate::code_text::{compiled_code, CodeText};
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
-use crate::services::{
-    collect_alien_sources, collect_c_sources, collect_manifest_extra_sources, collect_rust_sources,
-    collect_sibling_sources, strip_alien_comments_and_strings, strip_comments_and_strings_for,
-};
-use crate::{detect_all, Language};
+use crate::Language;
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -27,6 +35,7 @@ macro_rules! package_declarations {
 
 /// Every shipped `@exact/*` package declaration (`(@exact/<slug>, <slug>, json)`).
 pub const PACKAGE_DECLARATIONS: &[(&str, &str, &str)] = package_declarations![
+    "age-range",
     "app-icon",
     "auth-session",
     "background",
@@ -159,87 +168,36 @@ pub fn used_packages(app: &Path, plans: Option<&ContractPlans>) -> BTreeSet<Stri
     used
 }
 
-/// Scans compiled source files (`app.rs`, `app.c`, `app.cpp` and the files beside them) for references
-/// to `exact_packages::<mod>` or `exact_pkg_<mod>_<op>`, returning `(package_id, op_or_stream_names)`
-/// where an empty `BTreeSet` means the whole package module was referenced.
+/// Among the names found in a package: the code may use any of its operations.
+const WHOLE_PACKAGE: &str = "*";
+
+/// Scans compiled source files (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`
+/// and the files beside them) for references to generated package bindings, returning
+/// `(package_id, op_or_stream_names)` where an empty `BTreeSet` means the whole package module
+/// was referenced.
 pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let Ok(entries) = detect_all(app) else {
-        return out;
-    };
-    let mut rust_code = String::new();
-    let mut c_code = String::new();
-    let mut alien_code = String::new();
-    let mut swift_code = String::new();
-    let mut kotlin_code = String::new();
-    let mut has_rust = false;
-    let mut has_c = false;
-    let mut has_alien = false;
-    let mut has_swift = false;
-    let mut has_kotlin = false;
-    for (lang, path) in entries {
-        if let Ok(raw) = fs::read_to_string(&path) {
-            match lang {
-                Language::Rust => {
-                    has_rust = true;
-                    rust_code.push('\n');
-                    rust_code.push_str(&strip_comments_and_strings_for(&raw, true));
-                }
-                Language::C | Language::Cpp => {
-                    has_c = true;
-                    c_code.push('\n');
-                    c_code.push_str(&strip_comments_and_strings_for(&raw, false));
-                }
-                Language::Alien => {
-                    has_alien = true;
-                    alien_code.push('\n');
-                    alien_code.push_str(&strip_alien_comments_and_strings(&raw));
-                }
-                Language::Swift => {
-                    has_swift = true;
-                    swift_code.push('\n');
-                    swift_code.push_str(&strip_comments_and_strings_for(&raw, true));
-                }
-                Language::Kotlin => {
-                    has_kotlin = true;
-                    kotlin_code.push('\n');
-                    kotlin_code.push_str(&strip_comments_and_strings_for(&raw, true));
-                }
-                _ => {}
+    for CodeText { language, text } in compiled_code(app) {
+        match language {
+            Language::Rust => scan_rust_exact_packages(&text, &mut out),
+            Language::C | Language::Cpp => {
+                scan_c_exact_packages(&text, &mut out);
+                langs::scan_cpp_exact_packages(&text, &mut out);
             }
+            Language::Zig => langs::scan_zig_exact_packages(&text, &mut out),
+            Language::Laser => langs::scan_prefixed_packages(&text, "pkg_", &mut out),
+            Language::Blood => langs::scan_prefixed_packages(&text, "exact_packages.", &mut out),
+            Language::Alien => {
+                crate::codegen_alien_packages::scan_alien_exact_packages(&text, &mut out);
+            }
+            Language::Swift => scan_swift_exact_packages(&text, &mut out),
+            Language::Kotlin => scan_kotlin_exact_packages(&text, &mut out),
         }
     }
-    if has_rust {
-        collect_rust_sources(app, app, &mut rust_code);
-    }
-    if has_c {
-        collect_c_sources(app, app, &mut c_code);
-    }
-    if has_alien {
-        collect_alien_sources(app, &mut alien_code);
-    }
-    if has_swift {
-        collect_sibling_sources(app, "swift", "app.swift", &mut swift_code);
-        collect_manifest_extra_sources(app, "swift", &mut swift_code);
-    }
-    if has_kotlin {
-        collect_sibling_sources(app, "kt", "app.kt", &mut kotlin_code);
-        collect_manifest_extra_sources(app, "kotlin", &mut kotlin_code);
-    }
-    if !rust_code.is_empty() {
-        scan_rust_exact_packages(&rust_code, &mut out);
-    }
-    if !c_code.is_empty() {
-        scan_c_exact_packages(&c_code, &mut out);
-    }
-    if !alien_code.is_empty() {
-        crate::codegen_alien_packages::scan_alien_exact_packages(&alien_code, &mut out);
-    }
-    if !swift_code.is_empty() {
-        scan_swift_exact_packages(&swift_code, &mut out);
-    }
-    if !kotlin_code.is_empty() {
-        scan_kotlin_exact_packages(&kotlin_code, &mut out);
+    for names in out.values_mut() {
+        if names.contains(WHOLE_PACKAGE) {
+            names.clear();
+        }
     }
     out
 }
@@ -1228,163 +1186,5 @@ pub(crate) fn prepare_rust_crate(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generates_every_shipped_package_in_rust_and_c_and_only_used_ones() {
-        let empty = BTreeSet::new();
-        let empty_rs = render_packages_rust(&empty).unwrap();
-        assert!(
-            !empty_rs.contains("pub mod "),
-            "P9: empty used set emits zero modules"
-        );
-        let empty_c = render_packages_c(&empty).unwrap();
-        assert!(
-            !empty_c.contains("exact_pkg_"),
-            "P9: empty used set emits zero C wrappers"
-        );
-
-        let only_loc: BTreeSet<String> = ["@exact/location".to_owned()].into_iter().collect();
-        let loc_rs = render_packages_rust(&only_loc).unwrap();
-        assert!(loc_rs.contains("pub mod location"));
-        assert!(loc_rs.contains("pub async fn get_current_position"));
-        assert!(loc_rs.contains("pub async fn current"));
-        assert!(
-            !loc_rs.contains("pub mod device"),
-            "P9: unused packages omitted"
-        );
-
-        let all: BTreeSet<String> = PACKAGE_DECLARATIONS
-            .iter()
-            .map(|&(pkg, _, _)| pkg.to_owned())
-            .collect();
-        let all_rs = render_packages_rust(&all).unwrap();
-        assert!(all_rs.contains("pub mod bluetooth"));
-        assert!(all_rs.contains("pub mod clipboard"));
-        assert!(all_rs.contains("pub fn network_changes"));
-        let all_c = render_packages_c(&all).unwrap();
-        assert!(all_c.contains("exact_pkg_location_get_current_position"));
-        assert!(all_c.contains("exact_pkg_bluetooth_scan"));
-
-        // Verify the generated Rust crate for ALL 31 packages compiles cleanly with zero errors.
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let pkg_dir = tmp.path().join("packages");
-        fs::create_dir_all(pkg_dir.join("src")).unwrap();
-        let sdk_toml = toml::Value::try_from(root.join("app-library/sdk")).unwrap();
-        fs::write(
-            pkg_dir.join("Cargo.toml"),
-            format!(
-                "[package]\nname = \"exact-packages\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
-                 [dependencies]\nexact-app = {{ path = {sdk_toml} }}\n\n[workspace]\n"
-            ),
-        )
-        .unwrap();
-        fs::write(pkg_dir.join("src/lib.rs"), &all_rs).unwrap();
-        let status = std::process::Command::new("cargo")
-            .current_dir(root)
-            .args(["check", "--offline", "--quiet", "--manifest-path"])
-            .arg(pkg_dir.join("Cargo.toml"))
-            .arg("--target-dir")
-            .arg(tmp.path().join("target"))
-            .env("CARGO_ENCODED_RUSTFLAGS", "")
-            .status()
-            .unwrap();
-        assert!(
-            status.success(),
-            "generated exact-packages for all 31 packages failed to compile"
-        );
-
-        // Verify the generated C header for ALL 31 packages passes clang -std=c11 -Werror.
-        let c_header = tmp.path().join("exact_packages.h");
-        fs::write(&c_header, &all_c).unwrap();
-        let c_probe = tmp.path().join("probe.c");
-        fs::write(&c_probe, "#include \"exact_packages.h\"\n").unwrap();
-        let c_status = std::process::Command::new("clang")
-            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
-            .arg("-I")
-            .arg(tmp.path())
-            .arg("-I")
-            .arg(root.join("app-library/abi/include"))
-            .arg("-I")
-            .arg(root.join("app-library/c"))
-            .arg(&c_probe)
-            .status()
-            .unwrap();
-        assert!(
-            c_status.success(),
-            "generated exact_packages.h for all 31 packages failed clang"
-        );
-    }
-
-    #[test]
-    fn scans_rust_and_c_package_references() {
-        let mut refs = BTreeMap::new();
-        scan_rust_exact_packages(
-            "use exact_packages::location::current;\nlet x = exact_packages::device::get_info().await?;",
-            &mut refs,
-        );
-        assert!(refs["@exact/location"].contains("getCurrentPosition"));
-        assert!(refs["@exact/device"].contains("getInfo"));
-
-        let mut crefs = BTreeMap::new();
-        scan_c_exact_packages(
-            "exact_pkg_local_auth_can_authenticate(call, cb, NULL, ud);",
-            &mut crefs,
-        );
-        assert!(crefs["@exact/local-auth"].contains("canAuthenticate"));
-    }
-
-    #[test]
-    fn generates_activation_operations_in_rust_and_c() {
-        let pkgs: BTreeSet<String> = [
-            "@exact/clipboard",
-            "@exact/photos",
-            "@exact/local-auth",
-            "@exact/notifications",
-            "@exact/passkeys",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-        let rs = render_packages_rust(&pkgs).unwrap();
-        assert!(
-            rs.contains("pub async fn read_text"),
-            "clipboard::read_text must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn pick_media"),
-            "photos::pick_media must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn authenticate"),
-            "local_auth::authenticate must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn request_notification_permission"),
-            "notifications::request_notification_permission must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn create") && rs.contains("pub async fn get"),
-            "passkeys::create/get must be generated for Rust"
-        );
-        let c = render_packages_c(&pkgs).unwrap();
-        assert!(
-            c.contains("exact_pkg_clipboard_read_text"),
-            "clipboard read_text must be generated for C"
-        );
-        assert!(
-            c.contains("exact_pkg_photos_pick_media"),
-            "photos pick_media must be generated for C"
-        );
-        assert!(
-            c.contains("exact_pkg_local_auth_authenticate"),
-            "local_auth authenticate must be generated for C"
-        );
-    }
-}
+#[path = "codegen_packages_tests.rs"]
+mod tests;

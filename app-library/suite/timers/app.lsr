@@ -1,17 +1,47 @@
-// Laser S gap program for `timers` (LLP 1279 step 5).
+// Typed Laser S suite program for `timers` (LLP 1279 step 6d).
 use exact_app
 use exact_types
+use text
 
 const EXACT_SOURCES = "waitFor, raceTimeout, checkClock"
 
+const TAG_WAIT: u64 = 1
+const TAG_RACE: u64 = 2
+const TAG_CLOCK: u64 = 3
+
 record App:
-	_unused: u32
+	start_wall_ms: f64
+	start_mono_ns: u64
 
 fn waitFor(edit app: App, call: u64, ms: f64):
-	answer_waitFor(call, "unsupported")
+	let d: u64 = u64(whole(ms)) if ms > 0.0 else 0
+	let _ = timer_set(call, d, TAG_WAIT, d)
 
 fn raceTimeout(edit app: App, call: u64):
-	answer_raceTimeout(call, "unsupported")
+	let cancel_id = timer_set(call, 5000, 0, 0)
+	let _ = timer_set(call, 50, TAG_RACE, cancel_id)
 
 fn checkClock(edit app: App, call: u64):
-	answer_checkClock(call, "unsupported")
+	let rt = call_rt(call)
+	app.start_wall_ms = clock_now_ms(rt)
+	app.start_mono_ns = clock_mono_ns(rt)
+	let _ = timer_set(call, 10, TAG_CLOCK, 0)
+
+fn on_timer(edit app: App, call: u64, tid: u64, tag: u64, ctx: u64):
+	if tag == TAG_WAIT:
+		var out: u8[+]
+		out.add_all("slept:")
+		out.add_number(ctx)
+		answer_waitFor(call, out)
+		return
+	if tag == TAG_RACE:
+		timer_clear(call_rt(call), ctx)
+		answer_raceTimeout(call, "timed-out")
+		return
+	if tag == TAG_CLOCK:
+		let now_ns = clock_mono_ns(call_rt(call))
+		let elapsed_ms = (now_ns - app.start_mono_ns) / 1000000
+		if app.start_wall_ms > 1600000000000.0 and elapsed_ms >= 9:
+			answer_checkClock(call, "clock-ok")
+		else:
+			answer_checkClock(call, "clock-bad")

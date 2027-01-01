@@ -220,6 +220,12 @@ impl<H: Services> Services for ServiceBundle<H> {
             } => {
                 if let Some(b) = &mut self.timers {
                     b.set(opening, call, timer_id, delay);
+                } else {
+                    // A timer has no reply that could carry an error, and its code waits forever.
+                    eprintln!(
+                        "exact: compiled app code set a timer, but the build found no use of \
+                         timers in its source files and left them out"
+                    );
                 }
             }
             ServiceOp::TimerClear { opening, timer_id } => {

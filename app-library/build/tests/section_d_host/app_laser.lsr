@@ -1,0 +1,320 @@
+// Laser S host behavioral test covering every Section D capability on a real Carrier.
+use exact_app
+use exact_types
+use text
+
+const EXACT_SOURCES = "probeLife, probeFiles, probeProgress, probeTransfer, probeWs, probeSecretsBg, probeStream, probeRefresh, probePlatform, probeMainStop, probeDropStop, probeSendKind, probePackage"
+
+extern fn sec_d_spawn_bg_refresh(refresher: u64)
+
+record App:
+	life_call: u64
+	life_count: u32
+	life_bg: bool
+	life_mem: bool
+	file_call: u64
+	watch_id: u64
+	file_mod_path: u8[+]
+	pick_tok: u8[+]
+	pick_name: u8[+]
+	open_lease: u64
+	open_path: u8[+]
+	open_fd: i32
+	dir_data: u8[+]
+	prog_status: u32
+	prog_up: bool
+	prog_done: u64
+	prog_total: u64
+	prog_body: u8[+]
+	xfer_call: u64
+	xfer_info: u8[+]
+	xfer_ev1_ok: bool
+	xfer_ev2: u8[+]
+	ws_call: u64
+	ws_proto: u8[+]
+	ws_hdr: u8[+]
+	sec_dec: u8[+]
+	wake_call: u64
+
+fn probeLife(edit app: App, call: u64):
+	app.life_call = call_id(call)
+	life_on_event(call_rt(call), 1, 0)
+
+fn on_life(edit app: App, rt: u64, kind: u32, task_id: u64, tag: u64, ctx: u64):
+	if kind == u32(EXACT_LIFE_BACKGROUND): app.life_bg = true
+	if kind == u32(EXACT_LIFE_MEMORY_WARNING): app.life_mem = true
+	app.life_count = app.life_count + 1
+	if app.life_count == 2:
+		let c = call_by_id(rt, app.life_call)
+		if c != 0:
+			if app.life_bg and app.life_mem: answer_probeLife(c, "life:bg:mem")
+			else: answer_probeLife(c, "life:bad")
+
+fn probeFiles(edit app: App, call: u64):
+	app.file_call = call_id(call)
+	file_on_change(call_rt(call), 1, 0)
+	file_watch_start(call, "docs", true, 10, 0)
+
+fn on_file_change(edit app: App, rt: u64, watch_id: u64, change_kind: u32, path: u8[], tag: u64, ctx: u64):
+	if change_kind == u32(EXACT_FILE_CHANGE_MODIFIED):
+		app.file_mod_path = str(path)
+	file_watch_stop(rt, app.watch_id)
+	let c = call_by_id(rt, app.file_call)
+	if c != 0:
+		file_pick(c, false, true, true, "image/png", 11, 0)
+
+fn probeProgress(edit app: App, call: u64):
+	let _ = http_open_body_stream_len(http_post("https://api.test/up"), call_rt(call), call_id(call), 11, true, 1, 0)
+
+fn on_http_stream(edit app: App, call: u64, req_id: u64, ev: HttpStreamEvent, tag: u64, ctx: u64):
+	if ev.kind == HTTP_EV_BODY_WANT:
+		var raw: u8[+]
+		raw.add(0)
+		raw.add(255)
+		raw.add(254)
+		raw.add(127)
+		http_body_chunk(call_rt(call), req_id, raw, true)
+	else if ev.kind == HTTP_EV_PROGRESS:
+		app.prog_up = http_progress_is_upload(ev)
+		app.prog_done = ev.a
+		app.prog_total = ev.b
+	else if ev.kind == HTTP_EV_HEAD:
+		app.prog_status = ev.flags
+	else if ev.kind == HTTP_EV_CHUNK:
+		app.prog_body.add_all(bytes_copy(ev.handle))
+		if ev.flags != 0 and call != 0:
+			var out: u8[+]
+			out.add_all("prog:")
+			if app.prog_up:
+				out.add_all("up:")
+			else:
+				out.add_all("dn:")
+			out.add_number(app.prog_done)
+			out.add('/')
+			out.add_number(app.prog_total)
+			out.add(':')
+			out.add_number(app.prog_status)
+			out.add(':')
+			out.add_all(app.prog_body)
+			answer_probeProgress(call, out)
+
+fn probeTransfer(edit app: App, call: u64):
+	app.xfer_call = call_id(call)
+	let _ = transfer_on_event(call_rt(call), 1, 0)
+	let req = transfer_new("up-1", "https://api.test/bgup", "/tmp/in.bin")
+	transfer_method(req, "POST")
+	transfer_header(req, "X-Up", "tok")
+	let _ = transfer_start_upload_req(call, req, 20, 0)
+
+fn on_transfer(edit app: App, call: u64, tag: u64, ctx: u64, ev: TransferEvent):
+	if ev.kind == 0 and tag == 20:
+		let ih = transfer_decode_info(call_rt(call), ev)
+		var b: u8[+]
+		b.add_all(transfer_info_id(ih))
+		b.add(':')
+		b.add_all(transfer_info_direction(ih))
+		b.add(':')
+		b.add_all(transfer_info_state(ih))
+		b.add(':')
+		b.add_all(transfer_info_header(ih, "x-info"))
+		app.xfer_info = take(edit b)
+	else if ev.kind == u32(EXACT_TRANSFER_EVENT_PROGRESS):
+		app.xfer_ev1_ok = (not transfer_ev_has_status(ev)) and (transfer_ev_status(ev) == 0)
+	else if ev.kind == u32(EXACT_TRANSFER_EVENT_COMPLETED):
+		var b: u8[+]
+		b.add_number(transfer_ev_status(ev))
+		b.add(':')
+		b.add_all(transfer_ev_header(ev, "x-srv"))
+		b.add(':')
+		b.add_all(transfer_ev_body_b64(ev))
+		app.xfer_ev2 = take(edit b)
+		let c = call_by_id(call, app.xfer_call)
+		if c != 0:
+			let _ = transfer_forget(c, "up-1", 21, 0)
+	else if ev.kind == 0 and tag == 21:
+		var out: u8[+]
+		out.add_all("xfer:")
+		out.add_all(app.xfer_info)
+		if app.xfer_ev1_ok:
+			out.add_all(":nostatus=0:")
+		else:
+			out.add_all(":nostatus=BAD:")
+		out.add_all(app.xfer_ev2)
+		out.add_all(":forgot")
+		answer_probeTransfer(call, out)
+
+fn probeWs(edit app: App, call: u64):
+	app.ws_call = call_id(call)
+	let req = ws_new("wss://chat.test/live")
+	ws_header(req, "X-Ws", "h1")
+	ws_protocol(req, "chat.v2")
+	ws_protocol(req, "chat.v1")
+	let _ = ws_connect_req(call_rt(call), call_id(call), req, 1, 0)
+
+fn on_ws(edit app: App, rt: u64, sock_id: u64, ev: WsEvent, tag: u64, ctx: u64):
+	if ev.kind == WS_EV_OPEN:
+		app.ws_proto = bytes_copy(ev.handle)
+		app.ws_hdr = ws_open_header(ev, "x-server-tag")
+		var raw: u8[+]
+		raw.add(0)
+		raw.add(255)
+		raw.add(254)
+		raw.add(127)
+		let _ = ws_send_binary(rt, sock_id, raw)
+		let _ = ws_send_ping(rt, sock_id, "p1")
+		let _ = ws_send_pong(rt, sock_id, "p2")
+		ws_read(rt, sock_id, 1)
+	else if ev.kind == WS_EV_CLOSED:
+		let c = call_by_id(rt, app.ws_call)
+		if c != 0:
+			var out: u8[+]
+			out.add_all("ws:")
+			out.add_all(app.ws_proto)
+			out.add(':')
+			out.add_all(app.ws_hdr)
+			if ws_closed_clean(ev):
+				out.add_all(":clean")
+			else:
+				out.add_all(":dirty")
+			answer_probeWs(c, out)
+
+fn probeSecretsBg(edit app: App, call: u64):
+	secret_write_opts(call, "k1", "v1", u32(EXACT_SECRET_WHEN_UNLOCKED_THIS_DEVICE_ONLY), u32(EXACT_SECRET_UNLOCK_USER_PRESENCE), "auth-now", "grp.shared", 30, 0)
+
+fn on_service(edit app: App, call: u64, tag: u64, ctx: u64, rep: SvcReply):
+	if tag == 10:
+		app.watch_id = file_watch_id(rep)
+	else if tag == 11:
+		app.pick_tok = file_pick_field(rep, 0, 0)
+		app.pick_name = file_pick_field(rep, 0, 1)
+		file_open_picked(call, app.pick_tok, true, 12, 0)
+	else if tag == 12:
+		app.open_lease = file_picked_lease_id(rep)
+		app.open_path = file_picked_path(rep)
+		app.open_fd = file_picked_fd(rep)
+		file_close_picked(call_rt(call), app.open_lease)
+		file_dirs(call, 13, 0)
+	else if tag == 13:
+		app.dir_data = file_dirs_field(rep, 0)
+		file_asset(call, "hi.txt", 14, 0)
+	else if tag == 14:
+		var out: u8[+]
+		out.add_all("files:mod:")
+		out.add_all(app.file_mod_path)
+		out.add(':')
+		out.add_all(app.pick_tok)
+		out.add(':')
+		out.add_all(app.pick_name)
+		out.add(':')
+		out.add_number(app.open_lease)
+		out.add(':')
+		out.add_all(app.open_path)
+		out.add(':')
+		out.add_number(app.open_fd)
+		out.add(':')
+		out.add_all(app.dir_data)
+		out.add(':')
+		out.add_all(svc_data(rep))
+		answer_probeFiles(call, out)
+	else if tag == 30:
+		secret_delete_opts(call, "k1", u32(EXACT_SECRET_WHEN_UNLOCKED_THIS_DEVICE_ONLY), u32(EXACT_SECRET_UNLOCK_USER_PRESENCE), "auth-now", "grp.shared", 31, 0)
+	else if tag == 31:
+		secret_key_make_opts(call, "ek1", u32(EXACT_SECRET_WHEN_UNLOCKED_THIS_DEVICE_ONLY), u32(EXACT_SECRET_UNLOCK_USER_PRESENCE), "auth-now", "grp.shared", 32, 0)
+	else if tag == 32:
+		var ct: u8[+]
+		ct.add(1)
+		ct.add(2)
+		ct.add(3)
+		secret_key_decrypt_opts(call, "ek1", ct, u32(EXACT_SECRET_WHEN_UNLOCKED_THIS_DEVICE_ONLY), u32(EXACT_SECRET_UNLOCK_USER_PRESENCE), "auth-now", "grp.shared", 33, 0)
+	else if tag == 33:
+		app.sec_dec = svc_data(rep)
+		bg_request(call, "sync-1", true, 500.0, true, false, 34, 0)
+	else if tag == 34:
+		bg_availability(call, 35, 0)
+	else if tag == 35:
+		var out: u8[+]
+		out.add_all("secbg:")
+		out.add_all(app.sec_dec)
+		out.add(':')
+		out.add_all(bg_avail_lifetime(rep))
+		out.add(':')
+		out.add_all(bg_avail_reason(rep))
+		answer_probeSecretsBg(call, out)
+
+fn probeStream(edit app: App, call: u64):
+	stream_open_every(call, 2)
+	stream_on_demand(call, 1, 0)
+
+fn on_stream_demand(edit app: App, call: u64, credits: u32, tag: u64, ctx: u64):
+	if credits == 3:
+		var raw: u8[+]
+		raw.add(1)
+		raw.add(0)
+		raw.add(255)
+		stream_emit_bytes(call, raw)
+		stream_end(call)
+
+fn probeRefresh(edit app: App, call: u64):
+	let rt = call_rt(call)
+	app.wake_call = call_id(call)
+	let _ = on_wake_register(rt, 1, 0)
+	refresh_many(rt, "probeLife,probeFiles")
+	sec_d_spawn_bg_refresh(refresher_new(rt))
+
+fn on_wake(edit app: App, rt: u64, tag: u64, ctx: u64):
+	let c = call_by_id(rt, app.wake_call)
+	if c != 0:
+		app.wake_call = 0
+		answer_probeRefresh(c, "woken")
+
+fn probePlatform(edit app: App, call: u64):
+	platform_main_thread(call, 1, 0)
+
+fn probeMainStop(edit app: App, call: u64):
+	platform_main_thread(call, 2, 0)
+
+fn probeDropStop(edit app: App, call: u64):
+	let _ = timer_set(call, 3600000, 99, 0)
+
+fn on_drop(edit app: App, tag: u64, ctx: u64):
+	assert tag != 99
+
+fn probeSendKind(edit app: App, call: u64):
+	http_get("https://api.test/slow").send(call, 1, 0)
+
+fn on_http(edit app: App, call: u64, tag: u64, ctx: u64, reply: HttpReply):
+	var out: u8[+]
+	out.add_all("send:")
+	out.add_number(reply_error_kind(reply))
+	out.add(':')
+	out.add_all(reply_error(reply))
+	answer_probeSendKind(call, out)
+
+fn on_main(handles: PlatformHandles, tag: u64, ctx: u64) -> u64:
+	assert tag != 2
+	return u64(handles.platform_kind) + handles.android_application + handles.android_activity + handles.java_vm + handles.class_loader + handles.ios_window_scene + handles.ios_window + handles.ios_view_controller + handles.macos_window + handles.windows_hwnd + handles.linux_gtk_window
+
+fn on_platform(edit app: App, call: u64, tag: u64, ctx: u64, result: u64, ok: bool):
+	if tag == 2:
+		answer_probeMainStop(call, "main:answered" if ok else "main:stopped")
+		return
+	var out: u8[+]
+	out.add_all("plat:")
+	out.add_number(result)
+	answer_probePlatform(call, out)
+
+fn probePackage(edit app: App, call: u64):
+	var a: u8[+]
+	pv_w_list(edit a, 1)
+	pv_w_str(edit a, "@0")
+	pkg_call(call, "@test/raw", "echo", a, "bin-in", true, 1, 0)
+
+fn on_package(edit app: App, call: u64, tag: u64, ctx: u64, rep: PkgReply):
+	let raw = pkg_reply_value(rep)
+	var pos: PvPos = PvPos(at: 0)
+	let tok = pv_r_str(raw, edit pos) else: return
+	let bytes = pkg_resolve_bytes(rep, tok)
+	var out: u8[+]
+	out.add_all("pkg:")
+	out.add_all(bytes)
+	answer_probePackage(call, out)

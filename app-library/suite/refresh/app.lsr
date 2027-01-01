@@ -1,17 +1,40 @@
-// Laser S gap program for `refresh` (LLP 1279 step 5c).
+// Typed Laser S suite program for `refresh` (LLP 1279 step 6d).
 use exact_app
 use exact_types
+use text
 
 const EXACT_SOURCES = "readCounter, bumpOne, bumpAll"
 
+const TAG_REFRESH_ALL: u64 = 1
+
 record App:
-	_unused: u32
+	n: u64
+
+fn app_init(edit app: App):
+	app.n = 1
 
 fn readCounter(edit app: App, call: u64):
-	answer_readCounter(call, "count:1")
+	var out: u8[+]
+	out.add_all("count:")
+	out.add_number(app.n)
+	answer_readCounter(call, out)
 
 fn bumpOne(edit app: App, call: u64):
-	answer_bumpOne(call, "bumped:2")
+	app.n += 1
+	refresh(call_rt(call), "readCounter")
+	var out: u8[+]
+	out.add_all("bumped:")
+	out.add_number(app.n)
+	answer_bumpOne(call, out)
 
 fn bumpAll(edit app: App, call: u64):
-	answer_bumpAll(call, "bumped-all:3")
+	app.n += 1
+	let _ = timer_set(call, 5, TAG_REFRESH_ALL, 0)
+
+fn on_timer(edit app: App, call: u64, tid: u64, tag: u64, ctx: u64):
+	if tag != TAG_REFRESH_ALL: return
+	refresh_all(call_rt(call))
+	var out: u8[+]
+	out.add_all("bumped-all:")
+	out.add_number(app.n)
+	answer_bumpAll(call, out)

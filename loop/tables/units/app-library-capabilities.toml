@@ -10,10 +10,17 @@ paths = [
     "app-library/CAPABILITIES.md",
     "app-library/abi/src/constants.rs",
     "app-library/abi/include/exact_library.h",
+    "app-library/blood/exact_app.blood",
+    "app-library/blood/exact_net.blood",
+    "app-library/cpp/exact_services.hpp",
+    "app-library/cpp/exact_streams.hpp",
+    "app-library/cpp/exact_ws.hpp",
+    "app-library/laser/exact_app.lsr",
     "app-library/web/abi.mjs",
     "app-library/web/direct.mjs",
     "app-library/web/direct_pool.mjs",
     "app-library/kotlin/src/common/Abi.kt",
+    "app-library/zig/exact_app.zig",
     "tools/browser/app.schema.json",
 ]
 reason = "The app-code capability table generates ABI constants, the capabilities matrix, and host/language refusals, and verifies every named host test exists (LLP 1279.000 D1, P15)."

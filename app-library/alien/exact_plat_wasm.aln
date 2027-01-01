@@ -11,7 +11,7 @@
           plat-memcpy-big plat-read-view-into plat-read-view-str
           plat-main-ctx-new plat-main-closure-bytes plat-main-ctx-kind
           plat-main-ctx-rc plat-main-ctx-res-str plat-main-ctx-release
-          plat-main-ctx-cancel plat-main-write-res)
+          plat-main-ctx-cancel plat-main-write-res plat-fd-close)
 
   (extern-c wasm-read "read" ((handle u64) (from u32) (len u32) (into c-ptr)) -> i32)
 
@@ -133,5 +133,7 @@
     (let ((_ ctx)) 0))
   (def plat-main-ctx-cancel ((ctx int)) -> i64 !ffi
     (let ((_ ctx)) 0))
+  (def plat-fd-close ((fd i64)) -> i64 !ffi
+    (let ((_ fd)) 0))
   (def plat-main-write-res ((ctx int) (s str)) -> i64 !ffi
     (let ((_ ctx) (__ s)) -1)))

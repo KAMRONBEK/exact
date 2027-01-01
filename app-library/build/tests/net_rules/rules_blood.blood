@@ -1,0 +1,223 @@
+// Blood 0.0.28 rules program answering `app-library/fixtures/net_rules.rs` (LLP 1279 step 6d).
+namespace main
+
+pub extern service RulesExtra {
+    fn pkg_send(call: u64, tag: u64, ctx: u64) = "rules_bld_pkg_send"
+}
+
+pub struct RulesApp {
+    pub kept_sock: u64
+    pub open_call_id: u64
+    pub read_call_id: u64
+    pub err_call_id: u64
+}
+
+fn answer_str(call: exact.Call, s: str) needs { exact.Host } {
+    let b = std.bytes.Bytes.new()
+    exact.pv_w_str(mut b, s)
+    exact.answer_raw(call, b.view_of())
+}
+
+@export("exact_library_rules_blood")
+pub fn exact_library_rules_blood(platform: u64) -> u64 {
+    provide { exact.Host } { exact.Host.library_entry(platform) }
+}
+
+@export("exact_blood_entry_open")
+pub fn exact_blood_entry_open(rt_h: u64) -> u64 {
+    let _ = rt_h
+    match std.hot.try_box_new_shared(RulesApp { kept_sock: 0, open_call_id: 0, read_call_id: 0, err_call_id: 0 }) {
+        .Ok(h) => h,
+        .Err(_) => 0,
+    }
+}
+
+@export("exact_blood_entry_close")
+pub fn exact_blood_entry_close(h: u64) {
+    if h != 0 { let _ = std.hot.try_box_drop<RulesApp>(h) }
+}
+
+@export("exact_blood_entry_dispatch")
+pub fn exact_blood_entry_dispatch(
+    box_h: u64, call_h: u64, src_bytes: [u8], data: [u8], views: [u64]
+) -> bool {
+    let _ = (data, views)
+    let src = try { std.text.from_utf8_slice(src_bytes)? } catch { _ => return false }
+    let matched = false
+    provide { exact.Host, RulesExtra } {
+        let _ = std.hot.try_with_box_mut<RulesApp, ()>(box_h, |mut app: RulesApp| {
+            let call = exact.Call { raw: call_h }
+            let rt = exact.call_rt(call)
+            if src == "rules open and keep" {
+                app.open_call_id = exact.call_id(call)
+                let _ = exact.ws_connect(rt, exact.call_id(call), "wss://chat.test/live", "", 1, 0)
+                matched = true
+            } else if src == "rules read kept" {
+                app.read_call_id = exact.call_id(call)
+                exact.ws_read(rt, app.kept_sock, 1)
+                matched = true
+            } else if src == "rules package bytes" {
+                RulesExtra.pkg_send(call_h, 1, 0)
+                matched = true
+            } else if src == "rules http error" {
+                let _ = exact.http_open_stream(
+                    exact.http_get("https://api.test/"), rt, exact.call_id(call), 1, 0
+                )
+                matched = true
+            } else if src == "rules socket error" {
+                app.err_call_id = exact.call_id(call)
+                let _ = exact.ws_connect(rt, exact.call_id(call), "wss://chat.test/live", "", 2, 0)
+                matched = true
+            } else if src == "rules transfer error" {
+                let _ = exact.transfer_list(call, 1, 0)
+                matched = true
+            } else if src == "rules transfer notice" {
+                let req = exact.transfer_new("photos", "https://api.test/photos", "photos.zip")
+                exact.transfer_user_initiated(req, "Sending photos", "42 pictures")
+                let _ = exact.transfer_start_upload_req(call, req, 1, 0)
+                matched = true
+            }
+        })
+    }
+    matched
+}
+
+@export("exact_blood_entry_http")
+pub fn exact_blood_entry_http(box_h: u64, call_h: u64, tag: u64, ctx: u64, rep_h: u64, status: u32, ok: bool) {
+    let _ = (box_h, call_h, tag, ctx, rep_h, status, ok)
+}
+@export("exact_blood_entry_drop")
+pub fn exact_blood_entry_drop(box_h: u64, tag: u64, ctx: u64) {
+    let _ = (box_h, tag, ctx)
+}
+@export("exact_blood_entry_timer")
+pub fn exact_blood_entry_timer(box_h: u64, call_h: u64, tid: u64, tag: u64, ctx: u64) {
+    let _ = (box_h, tid, tag, ctx)
+    provide { exact.Host } {
+        if call_h != 0 { answer_str(exact.Call { raw: call_h }, "slept") }
+    }
+}
+@export("exact_blood_entry_life")
+pub fn exact_blood_entry_life(box_h: u64, rt_h: u64, kind: u32, task_id: u64, tag: u64, ctx: u64) {
+    let _ = (box_h, rt_h, kind, task_id, tag, ctx)
+}
+@export("exact_blood_entry_service")
+pub fn exact_blood_entry_service(
+    box_h: u64, call_h: u64, tag: u64, ctx: u64, rep_h: u64,
+    task_id: u64, remaining_ms: u64, ok: bool, has_data: bool, has_remaining_ms: bool
+) {
+    let _ = (box_h, call_h, tag, ctx, rep_h, task_id, remaining_ms, ok, has_data, has_remaining_ms)
+}
+
+fn rule_kind_str(kind: u32) -> str needs { exact.Host } {
+    if kind == exact.EXACT_NET_ERR_HTTP_STATUS.to_u32() { return "http status" }
+    if kind == exact.EXACT_NET_ERR_REFUSED_BY_GRANT.to_u32() { return "refused by grant" }
+    exact.net_error_kind_name(kind)
+}
+
+@export("exact_blood_entry_http_stream")
+pub fn exact_blood_entry_http_stream(
+    box_h: u64, call_h: u64, req_id: u64, kind: u32, flags: u32,
+    handle: u64, a: u64, b: u64, tag: u64, ctx: u64
+) {
+    let _ = (box_h, req_id, handle, a, b, tag, ctx)
+    provide { exact.Host } {
+        if kind == exact.HTTP_EV_FAILED && call_h != 0 {
+            let code = exact.http_error_code(flags)
+            let kn = rule_kind_str(flags)
+            answer_str(exact.Call { raw: call_h }, "${code} ${kn}")
+        }
+    }
+}
+
+@export("exact_blood_entry_transfer")
+pub fn exact_blood_entry_transfer(
+    box_h: u64, call_h: u64, tag: u64, ctx: u64, kind: u32, handle: u64, ok: bool
+) {
+    let _ = (box_h, tag, ctx)
+    if kind != 0 || call_h == 0 { return }
+    provide { exact.Host } {
+        let ev = exact.TransferEvent { raw: handle, kind: kind, ok: ok }
+        let call = exact.Call { raw: call_h }
+        if ok {
+            answer_str(call, "ok")
+        } else {
+            let code = exact.transfer_error_code(ev)
+            let kn = rule_kind_str(exact.transfer_error_kind(ev))
+            answer_str(call, "${code} ${kn}")
+        }
+    }
+}
+
+@export("exact_blood_entry_ws")
+pub fn exact_blood_entry_ws(
+    box_h: u64, rt_h: u64, sock_id: u64, kind: u32, code: u32,
+    handle: u64, tag: u64, ctx: u64
+) {
+    let _ = ctx
+    provide { exact.Host } {
+        let _ = std.hot.try_with_box_mut<RulesApp, ()>(box_h, |mut app: RulesApp| {
+            if kind == exact.WS_EV_OPEN && tag == 1 {
+                app.kept_sock = sock_id
+                let c = exact.call_by_id(rt_h, app.open_call_id)
+                if c.raw != 0 {
+                    let _ = exact.timer_set(c, 3600000, 1, 0)
+                }
+            } else if kind == exact.WS_EV_MESSAGE {
+                let c = exact.call_by_id(rt_h, app.read_call_id)
+                app.read_call_id = 0
+                if c.raw != 0 {
+                    answer_str(c, exact.bytes_str(handle))
+                }
+            } else if kind == exact.WS_EV_FAILED && tag == 2 {
+                let c = exact.call_by_id(rt_h, app.err_call_id)
+                app.err_call_id = 0
+                if c.raw != 0 {
+                    let ev = exact.WsEvent { raw: handle, kind: kind, code: code }
+                    let ec = exact.ws_error_code(code)
+                    let kn = rule_kind_str(code)
+                    let st = exact.ws_error_status(ev)
+                    let hdr = exact.ws_error_header(ev, "x-reason")
+                    if !hdr.is_empty() {
+                        answer_str(c, "${ec} ${kn} ${st} ${hdr}")
+                    } else {
+                        answer_str(c, "${ec} ${kn} ${st}")
+                    }
+                }
+            }
+        })
+    }
+}
+
+@export("exact_blood_entry_package")
+pub fn exact_blood_entry_package(
+    box_h: u64, rt_h: u64, call_h: u64, tag: u64, ctx: u64,
+    ev_kind: u32, rep_h: u64, ok: bool
+) {
+    let _ = (box_h, tag, ctx)
+    if call_h == 0 { return }
+    provide { exact.Host } {
+        let call = exact.Call { raw: call_h }
+        let rep = exact.PkgReply { raw: rep_h, rt: rt_h, event_kind: ev_kind, ok: ok }
+        if !ok {
+            exact.fail(call, exact.pkg_reply_code(rep), exact.pkg_reply_message(rep))
+            return
+        }
+        let raw = exact.pkg_reply_value(rep)
+        let p = exact.PvPos { at: 0 }
+        let tok = try { exact.pv_r_str(raw.view_of(), mut p)? } catch { _ => {
+            exact.fail(call, "E_DECODE", "expected string")
+            return
+        }}
+        let bytes = exact.pkg_resolve_bytes(rep, tok)
+        let out = try { std.text.from_utf8_slice(bytes.view_of())? } catch { _ => "" }
+        answer_str(call, out)
+    }
+}
+
+@export("exact_blood_entry_platform")
+pub fn exact_blood_entry_platform(
+    box_h: u64, call_h: u64, tag: u64, ctx: u64, result: u64, ok: bool
+) {
+    let _ = (box_h, call_h, tag, ctx, result, ok)
+}

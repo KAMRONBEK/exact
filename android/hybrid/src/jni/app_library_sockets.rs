@@ -486,17 +486,20 @@ impl Drop for JniSocketsClient {
     }
 }
 
-session_jni!(Java_exact_android_LibrarySocketsNative_install(
-    env, session: &mut Session, factory: JObject,
-) -> (), fallback(()) {
+/// Reads a Kotlin `LibrarySocketsFactory` so that an open window and a headless background job
+/// share one WebSocket transport (`P11`).
+pub(crate) unsafe fn factory_from_jni(
+    env: JNIEnv,
+    factory: JObject,
+) -> Result<Arc<exact_library_session::sockets::MakeSocketClient>, String> {
     if factory.is_null() {
-        return throw_refusal(env, "provide an Android LibrarySocketsFactory");
+        return Err("provide an Android LibrarySocketsFactory".into());
     }
     let mut vm: JavaVM = ptr::null();
     let get_vm: extern "C" fn(JNIEnv, *mut JavaVM) -> JInt =
         std::mem::transmute(env_fn(env, FN_GET_JAVA_VM));
     if get_vm(env, &mut vm) != JNI_OK || vm.is_null() {
-        return throw_refusal(env, "could not read JavaVM for LibrarySocketsFactory");
+        return Err("could not read JavaVM for LibrarySocketsFactory".into());
     }
     let Some(open_method) = get_method(
         env,
@@ -504,7 +507,7 @@ session_jni!(Java_exact_android_LibrarySocketsNative_install(
         b"open\0",
         b"(J)Lexact/android/LibrarySocketsPool;\0",
     ) else {
-        return throw_refusal(env, "LibrarySocketsFactory is missing open(long)");
+        return Err("LibrarySocketsFactory is missing open(long)".into());
     };
     let factory_ref = new_global_ref(env, factory);
     if factory_ref.is_null() || exception_pending(env) {
@@ -514,14 +517,23 @@ session_jni!(Java_exact_android_LibrarySocketsNative_install(
         if !factory_ref.is_null() {
             delete_global_ref(env, factory_ref);
         }
-        return throw_refusal(env, "could not retain LibrarySocketsFactory");
+        return Err("could not retain LibrarySocketsFactory".into());
     }
     let factory = Arc::new(JniSocketsFactory {
         vm,
         factory_ref,
         open_method,
     });
-    session.install_library_sockets(Arc::new(move || factory.open_client()));
+    Ok(Arc::new(move || factory.open_client()))
+}
+
+session_jni!(Java_exact_android_LibrarySocketsNative_install(
+    env, session: &mut Session, factory: JObject,
+) -> (), fallback(()) {
+    match factory_from_jni(env, factory) {
+        Ok(make_ws) => session.install_library_sockets(make_ws),
+        Err(why) => throw_refusal(env, &why),
+    }
 });
 
 #[no_mangle]

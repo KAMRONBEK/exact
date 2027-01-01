@@ -72,6 +72,8 @@ mod jni;
 mod jni_measure;
 #[cfg(any(test, exact_app_secrets))]
 mod kept_secrets;
+#[cfg(exact_app_library)]
+pub(crate) mod library_factory;
 #[cfg(all(exact_app_library, exact_app_http))]
 pub mod library_http;
 #[cfg(any(

@@ -25,8 +25,8 @@ fn alien_target(triple: &str) -> &'static str {
     match triple {
         "aarch64-apple-darwin" => "aarch64-apple-darwin",
         "x86_64-apple-darwin" => "x86_64-apple-darwin",
-        "aarch64-unknown-linux-gnu" => "aarch64-unknown-linux-gnu",
-        "x86_64-unknown-linux-gnu" => "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu" => "aarch64-linux",
+        "x86_64-unknown-linux-gnu" => "x86-64-linux",
         other => panic!("unsupported host triple for alien_net_rules: {other}"),
     }
 }

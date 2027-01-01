@@ -1,11 +1,75 @@
-// Laser S gap stub for `http_transfer` (LLP 1279 D1, step 5).
+// Typed Laser S suite program for `http_transfer` (LLP 1279 step 6d).
 use exact_app
 use exact_types
+use text
 
 const EXACT_SOURCES = "transferOp"
 
+const TAG_EVENT: u64 = 1
+const TAG_START: u64 = 2
+const TAG_STATUS: u64 = 3
+const TAG_CANCEL_START: u64 = 4
+const TAG_CANCEL_DONE: u64 = 5
+const TAG_FOUND_READ: u64 = 6
+
 record App:
-	_unused: u32
+	wait_start_call: u64
+	found_state: u8[+]
+
+fn app_init(edit app: App, rt: u64):
+	let _ = transfer_on_event(rt, TAG_EVENT, 0)
 
 fn transferOp(edit app: App, call: u64, op: u8[]):
-	exact_fail(call, "E_UNSUPPORTED", "http_transfer gap in Laser S")
+	if op == "start":
+		app.wait_start_call = call_id(call)
+		let _ = transfer_start_download(call, "bg-1", "https://api.example.test/archive.bin", "archive.bin", TAG_START, 0)
+		return
+	if op == "find":
+		let _ = transfer_status(call, "bg-1", TAG_STATUS, 0)
+		return
+	let _ = transfer_start_download(call, "bg-2", "https://api.example.test/slow.bin", "slow.bin", TAG_CANCEL_START, 0)
+
+fn on_transfer(edit app: App, call: u64, tag: u64, ctx: u64, ev: TransferEvent):
+	if ev.kind != 0:
+		if app.wait_start_call != 0 and ev.kind == u32(EXACT_TRANSFER_EVENT_COMPLETED) and transfer_ev_id(ev) == "bg-1":
+			let wait = call_by_id(call, app.wait_start_call)
+			app.wait_start_call = 0
+			if wait == 0: return
+			var msg: u8[+]
+			msg.add_all(transfer_ev_id(ev))
+			msg.add(':')
+			msg.add_number(transfer_ev_status(ev))
+			msg.add(':')
+			msg.add_number(transfer_ev_bytes_done(ev))
+			answer_transferOp(wait, msg)
+		return
+	if not ev.ok:
+		if tag == TAG_START: app.wait_start_call = 0
+		exact_fail(call, transfer_reply_code(ev), transfer_reply_message(ev))
+		return
+	if tag == TAG_STATUS:
+		var st = transfer_opt_state(call_rt(call), ev)
+		if st.len == 0:
+			exact_fail(call, "E_MISSING", "missing")
+			return
+		app.found_state = take(edit st)
+		file_private_read(call, "archive.bin", TAG_FOUND_READ, 0)
+		return
+	if tag == TAG_CANCEL_START:
+		let _ = transfer_cancel(call, "bg-2", TAG_CANCEL_DONE, 0)
+		return
+	if tag == TAG_CANCEL_DONE:
+		answer_transferOp(call, "cancelled")
+
+fn on_service(edit app: App, call: u64, tag: u64, ctx: u64, reply: SvcReply):
+	if tag != TAG_FOUND_READ: return
+	if not reply.ok:
+		exact_fail(call, svc_code(reply), svc_message(reply))
+		return
+	var msg: u8[+]
+	msg.add_all("found:")
+	msg.add_all(app.found_state)
+	msg.add(':')
+	if reply.has_data:
+		msg.add_all(svc_data(reply))
+	answer_transferOp(call, msg)

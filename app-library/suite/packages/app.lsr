@@ -1,14 +1,76 @@
-// Laser S gap program for `packages` (LLP 1279 step 5c).
+// Typed Laser S suite program for `packages` (LLP 1279 step 6d).
 use exact_app
 use exact_types
+use exact_packages
+use text
 
 const EXACT_SOURCES = "probePackages, probeRefusal"
 
+const TAG_INFO: u64 = 1
+const TAG_NET: u64 = 2
+const TAG_REFUSAL: u64 = 3
+
 record App:
-	_unused: u32
+	cpus: i64
+	rev: i64
+	done_calls: u32
+	finished: u32
+	os: u8[+]
+	conn: u8[+]
 
 fn probePackages(edit app: App, call: u64):
-	answer_probePackages(call, "unsupported")
+	app.done_calls = 0
+	app.finished = 0
+	pkg_device_get_info(call, TAG_INFO, 0)
+	pkg_device_get_network(call, TAG_NET, 0)
 
 fn probeRefusal(edit app: App, call: u64):
-	answer_probeRefusal(call, "unsupported")
+	pkg_device_get_network(call, TAG_REFUSAL, 0)
+
+fn maybe_finish(edit app: App, call: u64):
+	if app.finished != 0 or app.done_calls < 2: return
+	app.finished = 1
+	var out: u8[+]
+	out.add_all(app.os)
+	out.add(':')
+	out.add_number(app.cpus)
+	out.add(':')
+	out.add_all(app.conn)
+	out.add(':')
+	out.add_number(app.rev)
+	answer_probePackages(call, out)
+
+fn on_package(edit app: App, call: u64, tag: u64, ctx: u64, reply: PkgReply):
+	if tag == TAG_REFUSAL:
+		if reply.ok:
+			answer_probeRefusal(call, "unexpected-ok")
+			return
+		var out: u8[+]
+		out.add_all("refused:")
+		out.add_all(pkg_reply_code(reply))
+		answer_probeRefusal(call, out)
+		return
+	if app.finished != 0: return
+	if not reply.ok:
+		app.finished = 1
+		exact_fail(call, pkg_reply_code(reply), pkg_reply_message(reply))
+		return
+	if tag == TAG_INFO:
+		let info = DeviceInfo_decode(reply) else:
+			app.finished = 1
+			exact_fail(call, "E_DECODE", "failed to decode getInfo")
+			return
+		app.os = copy(info.os)
+		app.cpus = whole(info.logical_cpus)
+		app.done_calls += 1
+		maybe_finish(edit app, call)
+		return
+	if tag == TAG_NET:
+		let net = NetworkState_decode(reply) else:
+			app.finished = 1
+			exact_fail(call, "E_DECODE", "failed to decode getNetwork")
+			return
+		app.conn = copy(net.connection)
+		app.rev = whole(net.revision)
+		app.done_calls += 1
+		maybe_finish(edit app, call)

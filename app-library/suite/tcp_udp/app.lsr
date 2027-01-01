@@ -1,11 +1,97 @@
-// Laser S gap stub for `tcp_udp` (LLP 1279 D1, step 5).
+// Typed Laser S suite program for `tcp_udp` (LLP 1279 step 6d).
+// Uses an author C worker (`tcp_udp_worker.c`) on a background OS thread with `refresher_wake`
+// so blocking socket I/O never stalls the turn thread.
 use exact_app
 use exact_types
 
 const EXACT_SOURCES = "netOp"
+const TAG_WAKE: u64 = 1
+const TAG_DROP: u64 = 2
+
+extern fn tcp_udp_supported() -> bool
+extern fn tcp_udp_start_lsr(waker: u64, is_udp: bool, msg: u8[]) -> u64
+extern fn tcp_udp_ready(job: u64) -> bool
+extern fn tcp_udp_ok(job: u64) -> bool
+extern fn tcp_udp_result_len(job: u64) -> u32
+extern fn tcp_udp_result_copy_lsr(job: u64, edit dst: u8[])
+extern fn tcp_udp_free(job: u64)
+
+record PendingJob:
+	call_id: u64
+	job: u64
+	is_udp: bool
 
 record App:
-	_unused: u32
+	wake_sub: u64
+	pending: PendingJob[+]
+
+fn app_init(edit app: App, rt: u64):
+	app.wake_sub = on_wake_register(rt, TAG_WAKE, 0)
 
 fn netOp(edit app: App, call: u64, op: u8[]):
-	exact_fail(call, "E_UNSUPPORTED", "tcp_udp gap in Laser S")
+	let rt = call_rt(call)
+	if op == "life":
+		if life_state(rt) == u32(EXACT_LIFE_BACKGROUND):
+			answer_netOp(call, "background")
+		else:
+			answer_netOp(call, "foreground")
+		return
+	if not tcp_udp_supported():
+		exact_fail(call, "E_UNSUPPORTED", "raw TCP/UDP unsupported on this target")
+		return
+	let is_udp = op == "udp"
+	if not is_udp and op != "tcp":
+		exact_fail(call, "E_BAD_OP", op)
+		return
+	let waker = refresher_new(rt)
+	var job: u64 = 0
+	if is_udp:
+		job = tcp_udp_start_lsr(waker, true, "hello-udp")
+	else:
+		job = tcp_udp_start_lsr(waker, false, "hello-tcp")
+	if job == 0:
+		exact_fail(call, "E_NET", "worker start failed")
+		return
+	let cid = call_id(call)
+	exact_on_drop(call, TAG_DROP, cid)
+	app.pending.add(PendingJob(call_id: cid, job: job, is_udp: is_udp))
+
+fn on_wake(edit app: App, rt: u64, tag: u64, ctx: u64):
+	if tag != TAG_WAKE: return
+	var remain: PendingJob[+]
+	var i: u32 = 0
+	while i < app.pending.len:
+		let p = app.pending[i]
+		if tcp_udp_ready(p.job):
+			let call = call_by_id(rt, p.call_id)
+			if call != 0:
+				if tcp_udp_ok(p.job):
+					let n = tcp_udp_result_len(p.job)
+					var out: u8[+]
+					if n > 0:
+						out.add_many(n, 0)
+						tcp_udp_result_copy_lsr(p.job, edit out[0..<n])
+					answer_netOp(call, out)
+				else:
+					if p.is_udp:
+						exact_fail(call, "E_NET", "udp echo failed")
+					else:
+						exact_fail(call, "E_NET", "tcp echo failed")
+			tcp_udp_free(p.job)
+		else:
+			remain.add(p)
+		i = i + 1
+	app.pending = take(edit remain)
+
+fn on_drop(edit app: App, tag: u64, ctx: u64):
+	if tag != TAG_DROP: return
+	var remain: PendingJob[+]
+	var i: u32 = 0
+	while i < app.pending.len:
+		let p = app.pending[i]
+		if p.call_id == ctx:
+			tcp_udp_free(p.job)
+		else:
+			remain.add(p)
+		i = i + 1
+	app.pending = take(edit remain)

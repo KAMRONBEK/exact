@@ -16,6 +16,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(__wasm__) && !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 #define EXACT_ALIEN_HIDDEN_ __attribute__((visibility("hidden")))
 
@@ -162,6 +165,14 @@ typedef struct {
     char *res_bytes;
     uint64_t res_len;
 } exact_alien_main_ctx_;
+
+EXACT_ALIEN_HIDDEN_ void exact_alien_fd_close(int32_t fd) {
+#if !defined(__wasm__) && !defined(_WIN32)
+    (void)close(fd);
+#else
+    (void)fd;
+#endif
+}
 
 EXACT_ALIEN_HIDDEN_ void exact_alien_main_ctx_release(void *raw) {
     if (!raw) return;

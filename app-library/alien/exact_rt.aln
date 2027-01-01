@@ -67,7 +67,7 @@
     Rt-scopes Rt-calls Rt-joins Rt-races Rt-streams Rt-uploads
     Rt-timers Rt-svc-waiters Rt-ws-map Rt-life-waiters Rt-life-subs
     Rt-transfer-waiters Rt-transfer-subs Rt-watches Rt-kept-exact Rt-keep-waiters
-    Rt-pkg-subs Rt-main-waiters Rt-screen-streams
+    Rt-pkg-subs Rt-main-waiters Rt-screen-streams Rt-grants
     Rt-runq Rt-turn-views Rt-work Rt-spilled Rt-work-bufs Rt-work-slabs
     Rt-with-after-failure Rt-with-user-app Rt-with-turn-seq Rt-with-next-id
     Rt-with-clock Rt-with-life-state Rt-with-scopes Rt-with-calls Rt-with-joins
@@ -75,7 +75,7 @@
     Rt-with-timers Rt-with-svc-waiters Rt-with-ws-map Rt-with-life-waiters
     Rt-with-life-subs Rt-with-transfer-waiters Rt-with-transfer-subs
     Rt-with-watches Rt-with-kept-exact Rt-with-keep-waiters
-    Rt-with-pkg-subs Rt-with-main-waiters Rt-with-screen-streams
+    Rt-with-pkg-subs Rt-with-main-waiters Rt-with-screen-streams Rt-with-grants
     Rt-with-runq Rt-with-turn-views Rt-with-work Rt-with-spilled Rt-with-work-bufs Rt-with-work-slabs
     make-init-rt rt-load rt-save alloc-id
     call-source-name push-work push-simple-work finish-call-fail-direct
@@ -315,6 +315,7 @@
     (pkg-subs (map i64 PkgSubSt))
     (main-waiters (map i64 MainWaiter))
     (screen-streams (map i64 ScreenStreamSt))
+    (grants (map i64 bool)) ; requests whose reply hands something over, until that reply
     (runq (list RunItem))
     (turn-views (map i64 InView))
     (work (list WorkRec))
@@ -339,7 +340,7 @@
                (make-map) (make-map) (make-map) (make-map) (make-map)
                (make-map) (make-map) (make-map) (make-map) (make-map)
                (make-map) (make-map) (make-map) (make-map) (make-map)
-               (make-map) (make-map) (make-map)
+               (make-map) (make-map) (make-map) (make-map)
                nil (make-map) nil nil nil nil)))
 
   ;; --- Boxed ffi-handle helpers ---

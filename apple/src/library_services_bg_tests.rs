@@ -168,7 +168,7 @@ fn windowless_background_and_press_handlers_have_services_budget_expiration_and_
             Duration::from_secs(3),
             None,
             &config,
-            None,
+            AppleBackgroundNet::default(),
         )
         .unwrap()
         .unwrap();
@@ -200,7 +200,7 @@ fn windowless_background_and_press_handlers_have_services_budget_expiration_and_
             Duration::from_secs(3),
             None,
             &config,
-            None,
+            AppleBackgroundNet::default(),
         )
         .unwrap()
         .unwrap();
@@ -239,7 +239,7 @@ fn windowless_background_and_press_handlers_have_services_budget_expiration_and_
                 Duration::from_secs(if expires { 10 } else { 1 }),
                 expires.then_some(cancel),
                 &config,
-                None,
+                AppleBackgroundNet::default(),
             )
             .unwrap();
             assert!(outcome.is_err(), "{handler} must stop, expires={expires}");
@@ -303,7 +303,7 @@ fn windowless_background_and_press_handlers_have_services_budget_expiration_and_
             Duration::from_secs(2),
             None,
             &config,
-            None,
+            AppleBackgroundNet::default(),
         )
         .unwrap();
         assert!(
@@ -325,7 +325,7 @@ fn windowless_background_and_press_handlers_have_services_budget_expiration_and_
             Duration::from_secs(2),
             None,
             &config,
-            None,
+            AppleBackgroundNet::default(),
         )
         .unwrap();
         assert!(res.is_err(), "seeded missing file must fail {handler}");
@@ -342,7 +342,7 @@ fn windowless_background_and_press_handlers_have_services_budget_expiration_and_
             Duration::from_secs(2),
             Some(pre_cancelled),
             &config,
-            None,
+            AppleBackgroundNet::default(),
         )
         .unwrap()
         .is_err(),
@@ -357,7 +357,7 @@ fn windowless_background_and_press_handlers_have_services_budget_expiration_and_
             Duration::ZERO,
             None,
             &config,
-            None,
+            AppleBackgroundNet::default(),
         )
         .unwrap()
         .is_err(),

@@ -9,12 +9,11 @@ use super::{
 };
 use crate::app_library::AppLibraries;
 use crate::library_services::{
-    run_android_background_task, AndroidBackgroundHooks, AndroidPlatformMainHook,
-    AndroidServiceConfig, LifePusher, PreparedAndroidServices,
+    AndroidBackgroundHooks, AndroidPlatformMainHook, AndroidServiceConfig, LifePusher,
 };
 use crate::Session;
 use exact_library_session::{
-    abi, background::BackgroundCancel, LifeEvent, MainClosure, NoNetwork, ServiceError,
+    abi, background::BackgroundCancel, LifeEvent, MainClosure, ServiceError,
 };
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
@@ -866,9 +865,10 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_bgCancelFree(
 type AppEntry = unsafe extern "C" fn() -> *const AppLibraries;
 
 /// Opens `libexact_app_code.so` headlessly (no Activity, no JS engine), composes full Android
-/// services (timers, files/assets, Keystore secrets/keys, and pooled HTTP when `net.fetch` is
-/// granted), runs `source`, honors cancellation on `JobService.onStopJob`, and returns `0` on
-/// success, `1` on retryable failure, `2` on invalid input.
+/// services and network (timers, files/assets, Keystore secrets/keys, pooled HTTP with file
+/// folder and background transfers, and WebSockets via the same factory as an open window), runs
+/// `source`, honors cancellation on `JobService.onStopJob`, and returns `0` on success, `1` on
+/// retryable failure, `2` on invalid input (`P9`, `P11`).
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
@@ -883,6 +883,7 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     caches_dir: JString,
     temp_dir: JString,
     http_factory: JObject,
+    sockets_factory: JObject,
 ) -> JInt {
     if source.is_null() || class_loader.is_null() || host.is_null() {
         return 2;
@@ -950,65 +951,53 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     let Ok((library, grants_owned)) = (&*app).open_source(&*platform_ptr, &source_str) else {
         return 2;
     };
-    let Ok(prepared) = PreparedAndroidServices::new(&grants_owned, &config) else {
-        return 2;
-    };
     let cancel = if cancel_handle == 0 {
         None
     } else {
         Some((&*(cancel_handle as usize as *const BackgroundCancel)).clone())
     };
     let budget = Duration::from_millis(timeout_ms.max(0) as u64);
-    let _ = http_factory;
+    let _ = (http_factory, sockets_factory);
     #[cfg(exact_app_http)]
-    let outcome = if !http_factory.is_null() {
-        let Ok(http) = super::app_library_http::factory_from_jni(env, http_factory) else {
+    let http = if !http_factory.is_null() {
+        let Ok(h) = super::app_library_http::factory_from_jni(env, http_factory) else {
             return 1;
         };
-        let transfers = (http.make_transfers)(&grants_owned);
-        match exact_library_session::network::Network::new_with_options(
-            &grants_owned,
-            http.make_client,
-            http.data_dir.map(|dir| dir.join("private")),
-            transfers,
-        ) {
-            Ok((make_http, _closes)) => run_android_background_task(
-                library,
-                move |replies| {
-                    let base = make_http(replies.clone());
-                    prepared.compose(base, replies)
-                },
-                None,
-                &source_str,
-                &[],
-                budget,
-                cancel,
-            ),
-            Err(_) => return 1,
-        }
+        Some(crate::library_factory::AndroidHttpInstall {
+            make_client: h.make_client,
+            data_dir: h.data_dir,
+            make_transfers: Some(h.make_transfers),
+        })
     } else {
-        run_android_background_task(
-            library,
-            move |replies| prepared.compose(NoNetwork(replies.clone()), replies),
-            None,
-            &source_str,
-            &[],
-            budget,
-            cancel,
-        )
+        None
     };
-    #[cfg(not(exact_app_http))]
-    let outcome = run_android_background_task(
+    #[cfg(exact_app_sockets)]
+    let sockets = if !sockets_factory.is_null() {
+        let Ok(s) = super::app_library_sockets::factory_from_jni(env, sockets_factory) else {
+            return 1;
+        };
+        Some(s)
+    } else {
+        None
+    };
+    let net = crate::library_factory::AndroidBackgroundNet {
+        #[cfg(exact_app_http)]
+        http,
+        #[cfg(exact_app_sockets)]
+        sockets,
+    };
+    match crate::library_factory::run_android_background_with_factory(
         library,
-        move |replies| prepared.compose(NoNetwork(replies.clone()), replies),
+        &grants_owned,
+        &config,
+        net,
         None,
         &source_str,
         &[],
         budget,
         cancel,
-    );
-    match outcome {
-        Ok(_) => 0,
-        Err(_) => 1,
+    ) {
+        Ok(Ok(_)) => 0,
+        Ok(Err(_)) | Err(_) => 1,
     }
 }

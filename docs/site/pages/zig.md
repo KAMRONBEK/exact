@@ -213,6 +213,7 @@ pub fn notes(_: *App, call: *exact.Call) void {
 - `exact.http.get`, `post`, `put`, `patch`, `del`, and `request(method, url)` build requests with `.header(k, v)`, `.bearer(token)`, `.body(bytes)`, `.jsonBody(val)`, `.timeoutMs(ms)`, and `.noTimeout()`.
 - `req.send(call, ctx, onReply, onDrop)` ties a request to `call`. If the caller drops `call`, Exact cancels in-flight requests and runs `onDrop` and any `call.onDrop(ctx, cb)` cleanup hooks.
 - `req.spawn(call.runtime(), ctx, onReply, onDrop)` starts session-owned work that outlives the calling source and stops when the library closes.
+- When `reply.ok` is false, `reply.err_msg` says why and `reply.err_kind` is an `exact.net.ErrorKind`, such as `.timeout`.
 - `reply.jsonDecode(T, alloc)` and `exact.json.encode(alloc, val)` implement strict RFC 8259 JSON with Contract defaults, duplicate-key refusal, and RFC 6901 error paths (`E_JSON`).
 
 ## Sibling files, modules, and flags
@@ -238,7 +239,7 @@ Host keys (`macos`, `ios`, `watchos`, `android`, `linux`, `windows`, `web`) appe
 
 ## Call Zig from TypeScript
 
-Export synchronous direct functions with `pub const exact_direct = .{"total"};`. They accept `f64`, `bool`, `[]const u8`, `exact.Rows(types.Record)`, and `exact.Table(types.Record)`, and return `f64`, `bool`, `exact.Table(types.Record)`, a flat record, or an error union `!T`. Returning `exact.Table(types.Record)` hands the table to Exact without copying on native hosts (`drop_view`):
+Export synchronous direct functions with `pub const exact_direct = .{ "total", "ping", "greet" };`. They accept `f64`, `bool`, `[]const u8`, `exact.Rows(types.Record)`, and `exact.Table(types.Record)`, and return `void`, `f64`, `bool`, `[]const u8`, `exact.Table(types.Record)`, a flat record, or an error union `!T`. Returning `exact.Table(types.Record)` hands the table to Exact without copying on native hosts (`drop_view`), and returning `[]const u8` validates UTF-8 and hands Exact an owned byte view released via `drop_view`:
 
 ```zig app.zig
 const exact = @import("exact_app");
@@ -260,6 +261,163 @@ pub fn total(orders: exact.Rows(types.Order), least: f64) types.Total {
 ```
 
 Returning an error from `!T` throws a JavaScript error in `app.ts`.
+
+## Services, sockets, packages, and streams
+
+`@import("exact_app")` exposes host services, streaming HTTP, background transfers, WebSockets, platform main-thread handles, streams, and resource refresh over `exact_services.h` and `exact_net.h`. Import `@import("exact_packages")` for typed bindings generated only for the device packages your code references:
+
+- **Timers, clock, and randomness:** `exact.timers.set(call, ms, ctx, onFired, onDrop)`, `exact.timers.clear(rt, id)`, `exact.nowMs(rt)`, `exact.monoNs(rt)`, and `exact.randomBytes(buf)` follow `clock +N` in `exact test` and `exact test web`.
+- **App life:** `exact.life.state(rt)`, `exact.life.onEvent(rt, ctx, cb, onDrop)`, `exact.life.beginBackgroundTask(call, name, ctx, cb, onDrop)`, and `exact.life.endBackgroundTask(rt, id)`.
+- **Secrets and hardware keys:** `exact.secrets.{read, write, delete, keyMake, keyPublic, keySign, keyDecrypt, keyAgree, keyDelete}` and `exact.secrets.send` (with `exact.secrets.Options` for accessibility, unlock policy, prompt, and access group) require `secret.keep <key>` in `grants` and are refused on the web.
+- **Files and background work:** `exact.files.{dirs, decodeDirs, asset, pick, decodePicked, openPicked, decodeOpenPicked, closePicked, onChange, watchStart, watchStop, privateRead, privateWrite, privateRemove, privateList}` and `exact.background.{availability, decodeAvailability, register, request, unregister}`.
+- **Streaming HTTP, transfers, and WebSockets:** `req.open(rt, call_id, opts, cbs, ctx)` (supporting `stream_len`, `report_progress`, file bodies, and `save_file_path`) with `exact.http.{read, bodyChunk, cancel}`, `exact.transfers.{startDownload, startDownloadWith, startUpload, startUploadWith, list, status, cancel, forget, onEvent, decodeInfo, decodeOptInfo}` (including custom method, headers, response headers, and `body_b64`), and `exact.ws.{connect, sendText, sendBinary, sendPing, sendPong, read, close, drop}` (with handshake headers, multi-protocol negotiation, structured `ErrorKind` including `unsent`, and refused-handshake status and headers). On Android 14 and later, `notice_title` in the options of a transfer runs the transfer as a [user-initiated job](https://developer.android.com/develop/background-work/background-tasks/uidt) with that notification; other systems ignore it.
+- **Packages, platform handles, streams, and refresh:** `@import("exact_packages")` calls typed package operations (plus raw `exact.packages.{call, subscribe, unsubscribe, resolveBytes}`), `exact.platform.mainThread(call, ctx, onRun, onDone, onDrop)` runs synchronous main-thread work and then calls exactly one of `onDone` and `onDrop`, which frees `ctx`, `exact.stream.{openLatest, openEvery, onDemand, emit, emitBytes, end}` pushes values to Contract resources, and `exact.refresh` / `exact.refreshMany` / `exact.refreshAll` / `exact.Refresher` / `exact.onWake` wake resources from the turn thread or another thread.
+
+### Call lifetimes, sockets, and threads
+
+- **How waits end with a call:** When a caller drops a call, Exact cancels its call-bound HTTP requests, timers, service calls, package calls, and main-thread requests and invokes their `on_drop` callback once so per-call allocations can be freed cleanly.
+- **Opened sockets outlive their call:** A WebSocket connecting on a `call_id` closes automatically if that call is dropped before `on_open`. Once opened, the socket moves to `exact.SESSION` and stays open until your code calls `exact.ws.close` or `exact.ws.drop`, or the library closes.
+- **Threads:** `App` state and all `exact.*` runtime functions belong to the turn thread. `exact.platform.mainThread`'s `onRun` callback executes on the host's main thread (use atomics or a per-call context and avoid mutating turn-thread `App` fields there). If the call ends while `onRun` runs, `onDrop` follows it on the main thread, so let `onDrop` use `ctx` only. From a `std.Thread` (such as blocking `std.net` TCP/UDP I/O), hold an `exact.Refresher` to call `refresh`, `refreshMany`, `refreshAll`, or `wake` (delivered to `exact.onWake` on the turn thread) and retain `exact.Table(T)` handles before moving them across threads.
+
+This example writes a private file and secret, wakes a resource after a timer, and streams ticks to Contract:
+
+```json app.json
+{
+  "name": "Vault",
+  "app": { "id": "com.example.vault", "name": "Vault" },
+  "grants": ["secret.keep api.token"]
+}
+```
+
+```contract app.contract
+component App:
+  state run = false
+  resource saved = status() as shape string else empty()
+  resource tick = ticks() when run as shape number
+  mutation wrote as shape string
+  action save:
+    send wrote = store("tok-42")
+    run = true
+  view:
+    column:
+      text saved testId="saved"
+      text `${tick}` testId="tick"
+      button "Save" press=save testId="save"
+```
+
+```zig app.zig
+const std = @import("std");
+const exact = @import("exact_app");
+
+pub const exact_sources = .{ "status", "store", "ticks" };
+
+const ReadCtx = struct {
+    note: [64]u8 = undefined,
+    note_len: usize = 0,
+
+    fn onDrop(ud: ?*anyopaque) void {
+        const self: *ReadCtx = @ptrCast(@alignCast(ud orelse return));
+        exact.allocator.destroy(self);
+    }
+
+    fn onSecret(call: *exact.Call, rep: exact.SvcReply, ud: ?*anyopaque) void {
+        const self: *ReadCtx = @ptrCast(@alignCast(ud orelse return));
+        defer exact.allocator.destroy(self);
+        if (!rep.ok) {
+            call.fail(rep.code, rep.message);
+            return;
+        }
+        const tok: []const u8 = if (rep.has_data) rep.data else "none";
+        const msg = std.fmt.allocPrint(
+            call.turnAllocator(),
+            "{s}:{s}",
+            .{ self.note[0..self.note_len], tok },
+        ) catch return;
+        call.answer(msg);
+    }
+
+    fn onFile(call: *exact.Call, rep: exact.SvcReply, ud: ?*anyopaque) void {
+        const self: *ReadCtx = @ptrCast(@alignCast(ud orelse return));
+        if (!rep.ok) {
+            exact.allocator.destroy(self);
+            call.fail(rep.code, rep.message);
+            return;
+        }
+        const note: []const u8 = if (rep.metaBool() and rep.has_data) rep.data else "none";
+        const n = @min(note.len, self.note.len);
+        @memcpy(self.note[0..n], note[0..n]);
+        self.note_len = n;
+        exact.secrets.read(call, "api.token", self, onSecret, onDrop);
+    }
+};
+
+const StoreCtx = struct {
+    token: [64]u8 = undefined,
+    token_len: usize = 0,
+
+    fn onDrop(ud: ?*anyopaque) void {
+        const self: *StoreCtx = @ptrCast(@alignCast(ud orelse return));
+        exact.allocator.destroy(self);
+    }
+
+    fn onTimer(maybe_call: ?*exact.Call, _: u64, _: ?*anyopaque) void {
+        const call = maybe_call orelse return;
+        exact.refresh(call.runtime(), "status");
+        call.answer("ok");
+    }
+
+    fn onSecretWrote(call: *exact.Call, rep: exact.SvcReply, _: ?*anyopaque) void {
+        if (!rep.ok) {
+            call.fail(rep.code, rep.message);
+            return;
+        }
+        _ = exact.timers.set(call, 10, null, onTimer, null);
+    }
+
+    fn onFileWrote(call: *exact.Call, rep: exact.SvcReply, ud: ?*anyopaque) void {
+        const self: *StoreCtx = @ptrCast(@alignCast(ud orelse return));
+        defer exact.allocator.destroy(self);
+        if (!rep.ok) {
+            call.fail(rep.code, rep.message);
+            return;
+        }
+        exact.secrets.write(call, "api.token", self.token[0..self.token_len], null, onSecretWrote, null);
+    }
+};
+
+pub const App = struct {
+    pub fn status(_: *App, call: *exact.Call) void {
+        const ctx = exact.allocator.create(ReadCtx) catch return;
+        ctx.* = .{};
+        exact.files.privateRead(call, "note.txt", ctx, ReadCtx.onFile, ReadCtx.onDrop);
+    }
+
+    pub fn store(_: *App, call: *exact.Call, token: []const u8) void {
+        const ctx = exact.allocator.create(StoreCtx) catch return;
+        ctx.* = .{};
+        const n = @min(token.len, ctx.token.len);
+        @memcpy(ctx.token[0..n], token[0..n]);
+        ctx.token_len = n;
+        exact.files.privateWrite(call, "note.txt", "ready", ctx, StoreCtx.onFileWrote, StoreCtx.onDrop);
+    }
+
+    pub fn ticks(_: *App, call: *exact.Call) void {
+        exact.stream.openEvery(call, 8);
+        exact.stream.emit(call, @as(f64, 1.0));
+        exact.stream.emit(call, @as(f64, 2.0));
+        exact.stream.end(call);
+    }
+};
+```
+
+```contract-test app.test.contract
+test "stores a file and secret, refreshes, and streams":
+  expect text "saved" == "none:none"
+  tap "save"
+  clock +20
+  expect text "saved" == "ready:tok-42"
+  expect text "tick" == "2"
+```
 
 ## Where it runs
 

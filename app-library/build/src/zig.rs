@@ -189,8 +189,16 @@ fn resolve_zig_libraries(
     })
 }
 
+struct ZigGenPaths {
+    gen_dir: PathBuf,
+    types_path: PathBuf,
+    entry_path: PathBuf,
+    packages_zig_path: PathBuf,
+    packages_c_path: Option<PathBuf>,
+}
+
 impl Package<'_> {
-    fn prepare_zig_gen(&self, out_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
+    fn prepare_zig_gen(&self, out_dir: &Path) -> Result<ZigGenPaths, String> {
         let plans = self.plans.ok_or_else(|| {
             "app.zig requires compiled Contract plans for exact_types.zig.".to_owned()
         })?;
@@ -201,7 +209,114 @@ impl Package<'_> {
         let entry_path = gen_dir.join("exact_entry.zig");
         write_changed(&types_path, &types_zig)?;
         write_changed(&entry_path, &entry_zig)?;
-        Ok((types_path, entry_path))
+
+        let used = crate::codegen_packages::used_packages(self.app, Some(plans));
+        let pkg_zig = crate::codegen_packages::render_packages_zig(&used)?;
+        let packages_zig_path = gen_dir.join("exact_packages.zig");
+        write_changed(&packages_zig_path, &pkg_zig)?;
+        let packages_c_path = if used.is_empty() {
+            None
+        } else {
+            let pkg_h = crate::codegen_packages::render_packages_c(&used)?;
+            let pkg_c = crate::codegen_packages::render_zig_packages_c(&used)?;
+            write_changed(&gen_dir.join("exact_packages.h"), &pkg_h)?;
+            let p = gen_dir.join("exact_zig_pkgs.c");
+            write_changed(&p, &pkg_c)?;
+            Some(p)
+        };
+        Ok(ZigGenPaths {
+            gen_dir,
+            types_path,
+            entry_path,
+            packages_zig_path,
+            packages_c_path,
+        })
+    }
+
+    fn compile_zig_c_bridge(
+        &self,
+        zig: &Path,
+        out_dir: &Path,
+        gen: &ZigGenPaths,
+        release: bool,
+        cache_dir: &Path,
+    ) -> Result<Vec<PathBuf>, String> {
+        let obj_dir = out_dir.join("bridge_obj");
+        fs::create_dir_all(&obj_dir).map_err(|e| format!("{}: {e}", obj_dir.display()))?;
+        let abi_inc = self.root.join("app-library/abi/include");
+        let c_inc = self.root.join("app-library/c");
+        let bridge_c = self.root.join("app-library/zig/exact_zig_bridge.c");
+        let mut sources = vec![("exact_zig_bridge", bridge_c)];
+        if let Some(ref pk_c) = gen.packages_c_path {
+            sources.push(("exact_zig_pkgs", pk_c.clone()));
+        }
+
+        let is_wasm = self.target.starts_with("wasm32");
+        let is_msvc = self.target.contains("windows-msvc");
+        let mut objs = Vec::with_capacity(sources.len());
+
+        for (stem, src) in sources {
+            let obj = obj_dir.join(if is_msvc {
+                format!("{stem}.obj")
+            } else {
+                format!("{stem}.o")
+            });
+            if is_wasm {
+                let mut cc = Command::new(zig);
+                cc.args([
+                    "cc",
+                    "-target",
+                    "wasm32-freestanding",
+                    "-std=c11",
+                    "-c",
+                    if release { "-Oz" } else { "-O0" },
+                ])
+                .env("ZIG_LOCAL_CACHE_DIR", cache_dir.join("local"))
+                .env("ZIG_GLOBAL_CACHE_DIR", cache_dir.join("global"))
+                .arg("-I")
+                .arg(&gen.gen_dir)
+                .arg("-I")
+                .arg(&abi_inc)
+                .arg("-I")
+                .arg(&c_inc)
+                .arg("-o")
+                .arg(&obj)
+                .arg(&src);
+                run(cc, "compile Zig wasm C bridge")?;
+            } else if is_msvc {
+                let cl_tool = crate::c::find_msvc_tool(self.target, "cl.exe")?;
+                let mut fo = std::ffi::OsString::from("/Fo");
+                fo.push(crate::c::msvc_path(&obj));
+                let mut cl = cl_tool.to_command();
+                cl.args(["/nologo", "/std:c11", "/c", "/MT", "/Gy"])
+                    .arg(if release { "/O2" } else { "/Od" })
+                    .arg("/I")
+                    .arg(crate::c::msvc_path(&gen.gen_dir))
+                    .arg("/I")
+                    .arg(crate::c::msvc_path(&abi_inc))
+                    .arg("/I")
+                    .arg(crate::c::msvc_path(&c_inc))
+                    .arg(&fo)
+                    .arg(crate::c::msvc_path(&src));
+                run(cl, "compile Zig MSVC C bridge")?;
+            } else {
+                let (mut cc, _) = crate::c::c_compiler(self.target, self.env, out_dir)?;
+                cc.arg(if release { "-O2" } else { "-O0" })
+                    .arg("-c")
+                    .arg("-I")
+                    .arg(&gen.gen_dir)
+                    .arg("-I")
+                    .arg(&abi_inc)
+                    .arg("-I")
+                    .arg(&c_inc)
+                    .arg("-o")
+                    .arg(&obj)
+                    .arg(&src);
+                run(cc, "compile Zig C bridge")?;
+            }
+            objs.push(obj);
+        }
+        Ok(objs)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -214,8 +329,7 @@ impl Package<'_> {
         pic: bool,
         strip: bool,
         link_libc: bool,
-        entry_path: &Path,
-        types_path: &Path,
+        gen: &ZigGenPaths,
         source: &Path,
         cfg: &code_config::CodeConfig,
         deps: &ResolvedZigDeps,
@@ -264,7 +378,7 @@ impl Package<'_> {
         cmd.args(["--dep", "exact_app", "--dep", "exact_types", "--dep", "app"])
             .arg(format!(
                 "-Mroot={}",
-                crate::c::msvc_path(entry_path).display()
+                crate::c::msvc_path(&gen.entry_path).display()
             ));
 
         // 2. `exact_app` = app-library/zig/exact_app.zig
@@ -275,18 +389,32 @@ impl Package<'_> {
         push_mod_flags(&mut cmd, false);
         cmd.args(["--dep", "exact_app"]).arg(format!(
             "-Mexact_types={}",
-            crate::c::msvc_path(types_path).display()
+            crate::c::msvc_path(&gen.types_path).display()
         ));
 
-        // 4. `app` = app.zig
+        // 4. `exact_packages` = exact_packages.zig
+        push_mod_flags(&mut cmd, false);
+        cmd.args(["--dep", "exact_app"]).arg(format!(
+            "-Mexact_packages={}",
+            crate::c::msvc_path(&gen.packages_zig_path).display()
+        ));
+
+        // 5. `app` = app.zig
         push_mod_flags(&mut cmd, true);
-        cmd.args(["--dep", "exact_app", "--dep", "exact_types"]);
+        cmd.args([
+            "--dep",
+            "exact_app",
+            "--dep",
+            "exact_types",
+            "--dep",
+            "exact_packages",
+        ]);
         for (name, _) in &deps.named_modules {
             cmd.args(["--dep", name]);
         }
         cmd.arg(format!("-Mapp={}", crate::c::msvc_path(source).display()));
 
-        // 5. Named Zig modules from `code.zig.libraries`
+        // 6. Named Zig modules from `code.zig.libraries`
         for (name, path) in &deps.named_modules {
             push_mod_flags(&mut cmd, true);
             cmd.arg(format!("-M{name}={}", crate::c::msvc_path(path).display()));
@@ -301,7 +429,7 @@ impl Package<'_> {
         let cache_dir = self.work.join("zig/cache");
         fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
         fs::create_dir_all(&cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
-        let (types_path, entry_path) = self.prepare_zig_gen(&out_dir)?;
+        let gen = self.prepare_zig_gen(&out_dir)?;
         let cfg = code_config::load(self.app, "zig", self.target)?;
         let deps = resolve_zig_libraries(&cfg, self.target)?;
         let source = source
@@ -315,8 +443,7 @@ impl Package<'_> {
             false,
             false,
             false,
-            &entry_path,
-            &types_path,
+            &gen,
             &source,
             &cfg,
             &deps,
@@ -324,6 +451,33 @@ impl Package<'_> {
         );
         cmd.arg("-fno-emit-bin");
         run(cmd, "check app.zig")
+    }
+
+    /// Names the NDK's C library in the form `zig libc` prints, because Zig ships none for Android.
+    fn android_libc(&self, ztarget: &str, out_dir: &Path) -> Result<PathBuf, String> {
+        let (cc, _) = crate::c::c_compiler(self.target, self.env, out_dir)?;
+        let cc = PathBuf::from(cc.get_program());
+        let usr = cc
+            .parent()
+            .and_then(Path::parent)
+            .map(|ndk| ndk.join("sysroot/usr"))
+            .filter(|usr| usr.join("include").join(ztarget).is_dir())
+            .ok_or_else(|| {
+                format!(
+                    "app.zig needs the Android NDK's C library, which is not beside {}",
+                    cc.display()
+                )
+            })?;
+        let path = out_dir.join("libc.txt");
+        let text = format!(
+            "include_dir={}\nsys_include_dir={}\ncrt_dir={}\n\
+             msvc_lib_dir=\nkernel32_lib_dir=\ngcc_dir=\n",
+            usr.join("include").display(),
+            usr.join("include").join(ztarget).display(),
+            usr.join("lib").join(ztarget).display(),
+        );
+        fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(path)
     }
 
     pub(crate) fn build_zig(&self, source: &Path, release: bool) -> Result<Built, String> {
@@ -336,7 +490,8 @@ impl Package<'_> {
         fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
         fs::create_dir_all(&cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
 
-        let (types_path, entry_path) = self.prepare_zig_gen(&out_dir)?;
+        let gen = self.prepare_zig_gen(&out_dir)?;
+        let bridge_objs = self.compile_zig_c_bridge(&zig, &out_dir, &gen, release, &cache_dir)?;
         let cfg = code_config::load(self.app, "zig", self.target)?;
         let deps = resolve_zig_libraries(&cfg, self.target)?;
         let source = source
@@ -344,8 +499,7 @@ impl Package<'_> {
             .map_err(|e| format!("{}: {e}", source.display()))?;
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
-        let needs_repack = self.crate_type == CrateType::StaticLib
-            && (!deps.archives.is_empty() || self.target.contains("-apple-"));
+        let needs_repack = self.crate_type == CrateType::StaticLib;
         let raw_out = if needs_repack {
             out_dir.join(if self.target.contains("windows-msvc") {
                 "exact_app_zig_only.lib"
@@ -365,9 +519,8 @@ impl Package<'_> {
         let pic = !is_wasm && (self.target.contains("android") || self.target.contains("linux"));
         // Link libc on Linux static libraries as well as cdylibs so Zig's `std.Thread.spawn` uses
         // the host process's pthread runtime instead of raw `clone()` + Zig CRT0 TLS.
-        let link_libc = !is_wasm
-            && (self.crate_type == CrateType::Cdylib
-                || (self.target.contains("-linux-") && !self.target.contains("android")));
+        let link_libc =
+            !is_wasm && (self.crate_type == CrateType::Cdylib || self.target.contains("-linux-"));
         let mut cmd = self.configure_zig_cmd(
             &zig,
             subcmd,
@@ -376,20 +529,29 @@ impl Package<'_> {
             pic,
             is_wasm && release,
             link_libc,
-            &entry_path,
-            &types_path,
+            &gen,
             &source,
             &cfg,
             &deps,
             &cache_dir,
         );
+        if self.target.contains("-linux-android") {
+            cmd.arg("--libc")
+                .arg(self.android_libc(&ztarget, &out_dir)?);
+        }
         if is_wasm {
             cmd.args(["-fno-entry", "-rdynamic"]);
+            for obj in &bridge_objs {
+                cmd.arg(obj);
+            }
             for arc in &deps.archives {
                 cmd.arg(arc);
             }
         } else if self.crate_type == CrateType::Cdylib {
             cmd.arg("-dynamic");
+            for obj in &bridge_objs {
+                cmd.arg(obj);
+            }
             for arc in &deps.archives {
                 cmd.arg(arc);
             }
@@ -410,6 +572,9 @@ impl Package<'_> {
                 ar.arg("/nologo")
                     .arg(&lib_out)
                     .arg(crate::c::msvc_path(&raw_out));
+                for obj in &bridge_objs {
+                    ar.arg(crate::c::msvc_path(obj));
+                }
                 for arc in &deps.archives {
                     ar.arg(crate::c::msvc_path(arc));
                 }
@@ -422,6 +587,7 @@ impl Package<'_> {
                 let _ = fs::remove_dir_all(&extract);
                 fs::create_dir_all(&extract).map_err(|e| format!("{}: {e}", extract.display()))?;
                 let mut to_extract = vec![raw_out.clone()];
+                to_extract.extend(bridge_objs.iter().cloned());
                 if !self.target.contains("-apple-") {
                     to_extract.extend(deps.archives.iter().cloned());
                 }

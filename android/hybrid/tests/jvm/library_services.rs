@@ -636,6 +636,7 @@ static atomic_int pm_had_app = 0;
 static atomic_int pm_had_act = 0;
 static atomic_int pm_had_loader = 0;
 static atomic_int bg_run_http = 0;
+static atomic_int bg_run_sockets = 0;
 static atomic_int bg_run_started = 0;
 static atomic_int bg_trigger_count = 0;
 static atomic_int bg_run_delay_ms = 0;
@@ -691,6 +692,9 @@ JNIEXPORT void JNICALL Java_exact_android_LibraryServicesNative_dropMainClosure(
 }
 JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_bgRunHttpCount(JNIEnv *e, jclass c) {
     (void)e; (void)c; return atomic_load(&bg_run_http);
+}
+JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_bgRunSocketsCount(JNIEnv *e, jclass c) {
+    (void)e; (void)c; return atomic_load(&bg_run_sockets);
 }
 JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_bgRunStartedCount(JNIEnv *e, jclass c) {
     (void)e; (void)c; return atomic_load(&bg_run_started);
@@ -748,7 +752,8 @@ JNIEXPORT void JNICALL Java_exact_android_LibraryServicesNative_bgCancelFree(
 JNIEXPORT jint JNICALL Java_exact_android_LibraryServicesNative_runBackground(
     JNIEnv *e, jclass c,
     jstring source, jobject classLoader, jlong timeoutMs, jlong cancelHandle,
-    jobject host, jstring dataDir, jstring cachesDir, jstring tempDir, jobject httpFactory
+    jobject host, jstring dataDir, jstring cachesDir, jstring tempDir,
+    jobject httpFactory, jobject socketsFactory
 ) {
     (void)e; (void)c;
     if (!source || !classLoader || timeoutMs <= 0 || cancelHandle == 0 || !host || !dataDir || !cachesDir || !tempDir) {
@@ -756,6 +761,9 @@ JNIEXPORT jint JNICALL Java_exact_android_LibraryServicesNative_runBackground(
     }
     if (httpFactory != NULL) {
         atomic_fetch_add(&bg_run_http, 1);
+    }
+    if (socketsFactory != NULL) {
+        atomic_fetch_add(&bg_run_sockets, 1);
     }
     Handle *h = (Handle *)(uintptr_t)cancelHandle;
     atomic_fetch_add(&bg_run_started, 1);
@@ -798,7 +806,8 @@ JNIEXPORT jint JNICALL Java_exact_android_LibraryServicesNative_runBackground(
         "package exact.android\n\
          internal object Native { fun ensureLoaded() {} }\n\
          internal fun bindKotlinAndroidContext(context: android.content.Context) {}\n\
-         internal fun createLibraryHttpFactory(context: android.content.Context): Any? = Object()\n",
+         internal fun createLibraryHttpFactory(context: android.content.Context): Any? = Object()\n\
+         internal fun createLibrarySocketsFactory(): Any? = Object()\n",
     )
     .unwrap();
     let jar = stage.0.join("library-services.jar");

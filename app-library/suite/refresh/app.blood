@@ -1,24 +1,36 @@
-// Blood gap program for `refresh` (LLP 1279 step 5c).
+// Typed Blood 0.0.28 suite program for `refresh` (LLP 1279 step 6d).
 namespace app
 
 pub const EXACT_SOURCES: str = "readCounter, bumpOne, bumpAll"
 
+const TAG_REFRESH_ALL: u64 = 1
+
 pub struct App {
-    pub unused: u32
+    pub n: u64
 }
 
 pub fn app_init() -> App {
-    App { unused: 0 }
+    App { n: 1 }
 }
 
 pub fn readCounter(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_readCounter(call, "count:1")
+    exact_types.answer_readCounter(call, "count:${app.n}")
 }
 
 pub fn bumpOne(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_bumpOne(call, "bumped:2")
+    app.n = app.n + 1
+    exact.refresh(exact.call_rt(call), "readCounter")
+    exact_types.answer_bumpOne(call, "bumped:${app.n}")
 }
 
 pub fn bumpAll(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_bumpAll(call, "bumped-all:3")
+    app.n = app.n + 1
+    let _ = exact.timer_set(call, 5, TAG_REFRESH_ALL, 0)
+}
+
+pub fn on_timer(mut app: App, call: exact.Call, tid: u64, tag: u64, ctx: u64) needs { exact.Host } {
+    let _ = (tid, ctx)
+    if tag != TAG_REFRESH_ALL { return }
+    exact.refresh_all(exact.call_rt(call))
+    exact_types.answer_bumpAll(call, "bumped-all:${app.n}")
 }

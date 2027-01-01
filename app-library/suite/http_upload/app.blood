@@ -1,16 +1,112 @@
-// Blood gap stub for `http_upload` (LLP 1279 D1, step 5).
+// Typed Blood 0.0.28 suite program for `http_upload` (LLP 1279 step 6d).
 namespace app
 
 pub const EXACT_SOURCES: str = "uploadOp"
 
+const TAG_STREAM: u64 = 1
+const TAG_FILE_WROTE: u64 = 2
+const TAG_FILE_UP: u64 = 3
+const TAG_RANGE_UP: u64 = 4
+const TAG_DOWNLOAD: u64 = 5
+const TAG_SAVED_READ: u64 = 6
+
 pub struct App {
-    pub unused: u32
+    pub saved_bytes: u64
+    pub status: u32
+    pub sent_parts: u32
+    pub body: str
 }
 
 pub fn app_init() -> App {
-    App { unused: 0 }
+    App { saved_bytes: 0, status: 0, sent_parts: 0, body: "" }
 }
 
 pub fn uploadOp(mut app: App, call: exact.Call, op: str) needs { exact.Host } {
-    exact.fail(call, "E_UNSUPPORTED", "http_upload gap in Blood")
+    let rt = exact.call_rt(call)
+    let cid = exact.call_id(call)
+    app.status = 0
+    app.sent_parts = 0
+    app.body = ""
+    if op == "stream" {
+        let _ = exact.http_open_body_stream(
+            exact.http_post("https://api.example.test/stream-up"), rt, cid, TAG_STREAM, 0
+        )
+        return
+    }
+    if op == "file" {
+        exact.file_private_write_str(call, "up.txt", "{\"v\":123456}", TAG_FILE_WROTE, 0)
+        return
+    }
+    if op == "range" {
+        let _ = exact.http_open_body_file_range(
+            exact.http_put("https://api.example.test/range-up"), rt, cid, "up.txt", 5, 6, TAG_RANGE_UP, 0
+        )
+        return
+    }
+    if op == "download" {
+        let _ = exact.http_open_save_file(
+            exact.http_get("https://api.example.test/download"), rt, cid, "saved.txt", TAG_DOWNLOAD, 0
+        )
+        return
+    }
+    exact.fail(call, "E_BAD_OP", op)
+}
+
+pub fn on_service(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.SvcReply) needs { exact.Host } {
+    let _ = ctx
+    if !reply.ok {
+        exact.fail(call, exact.svc_code(reply), exact.svc_message(reply))
+        return
+    }
+    if tag == TAG_FILE_WROTE {
+        let _ = exact.http_open_body_file(
+            exact.http_put("https://api.example.test/file-up"), exact.call_rt(call), exact.call_id(call), "up.txt", TAG_FILE_UP, 0
+        )
+        return
+    }
+    if tag == TAG_SAVED_READ {
+        let data = if exact.svc_meta_bool(reply) && reply.has_data { exact.svc_data_str(reply) } else { "" }
+        exact_types.answer_uploadOp(call, "${app.saved_bytes}:${data}")
+    }
+}
+
+pub fn on_http_stream(mut app: App, call: exact.Call, req_id: u64, ev: exact.HttpStreamEvent, tag: u64, ctx: u64) needs { exact.Host } {
+    let _ = (tag, ctx)
+    if ev.kind == exact.HTTP_EV_HEAD {
+        app.status = ev.flags
+        return
+    }
+    if ev.kind == exact.HTTP_EV_BODY_WANT {
+        let rt = exact.call_rt(call)
+        if app.sent_parts == 0 {
+            app.sent_parts = 1
+            exact.http_body_chunk_str(rt, req_id, "{\"part\":\"A-", false)
+            return
+        }
+        if app.sent_parts == 1 {
+            app.sent_parts = 2
+            exact.http_body_chunk_str(rt, req_id, "B\"}", true)
+        }
+        return
+    }
+    if ev.kind == exact.HTTP_EV_CHUNK {
+        let chunk = exact.bytes_str(ev.raw)
+        app.body = "${app.body}${chunk}"
+        if ev.flags != 0 {
+            let b = app.body.clone()
+            app.body = ""
+            exact_types.answer_uploadOp(call, "${app.status}:${b}")
+        } else {
+            exact.http_read(exact.call_rt(call), req_id)
+        }
+        return
+    }
+    if ev.kind == exact.HTTP_EV_FILE_DONE {
+        app.saved_bytes = ev.a
+        exact.file_private_read(call, "saved.txt", TAG_SAVED_READ, 0)
+        return
+    }
+    if ev.kind == exact.HTTP_EV_FAILED {
+        exact.fail(call, "E_HTTP", exact.bytes_str(ev.raw))
+    }
 }

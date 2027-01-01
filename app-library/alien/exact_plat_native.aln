@@ -10,7 +10,7 @@
           plat-memcpy-big plat-read-view-into plat-read-view-str
           plat-main-ctx-new plat-main-closure-bytes plat-main-ctx-kind
           plat-main-ctx-rc plat-main-ctx-res-str plat-main-ctx-release
-          plat-main-ctx-cancel plat-main-write-res)
+          plat-main-ctx-cancel plat-main-write-res plat-fd-close)
 
   (extern-c c-slab-alloc "exact_alien_slab_alloc" ((n u64)) -> u64)
   (extern-c c-slab-ptr "exact_alien_slab_ptr" ((h u64)) -> c-ptr)
@@ -30,6 +30,8 @@
   (extern-c c-main-ctx-release "exact_alien_main_ctx_release" ((ctx c-ptr)) -> void)
   (extern-c c-main-ctx-cancel "exact_alien_main_ctx_cancel" ((ctx c-ptr)) -> void)
   (extern-c c-main-write-res "exact_alien_main_write_res" ((ctx c-ptr) (ptr c-ptr) (len u64)) -> i32)
+
+  (extern-c c-fd-close "exact_alien_fd_close" ((fd i32)) -> void)
 
   (def plat-is-wasm () -> bool nil)
   (def plat-ptr-size () -> i64 8)
@@ -150,6 +152,10 @@
 
   (def plat-main-ctx-cancel ((ctx int)) -> i64 !ffi
     (if (not (= ctx 0)) (c-main-ctx-cancel ctx) nil)
+    0)
+
+  (def plat-fd-close ((fd i64)) -> i64 !ffi
+    (if (>= fd 0) (c-fd-close fd) nil)
     0)
 
   (def plat-main-write-res ((ctx int) (s str)) -> i64 !ffi

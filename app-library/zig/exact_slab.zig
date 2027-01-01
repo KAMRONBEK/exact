@@ -114,6 +114,7 @@ pub fn writeValue(w: *ValWriter, val: anytype) !void {
                 return;
             }
             if (p.size == .slice) {
+                if (p.child == u8) return w.textVal(val);
                 try w.listHeader(@intCast(val.len));
                 for (val) |item| try writeValue(w, item);
                 return;
@@ -281,7 +282,7 @@ pub fn readValue(comptime T: type, alloc: std.mem.Allocator, r: *ValReader) !T {
 }
 
 // --- IBSL v1 zero-copy reader & builder ---
-pub const SlabHeader = struct {
+pub const SlabHeader = extern struct {
     row_count: usize,
     rows_offset: usize,
     pool_offset: usize,
@@ -397,52 +398,6 @@ pub fn Rows(comptime T: type) type {
     };
 }
 
-pub const SlabBuf = struct {
-    refs: std.atomic.Value(usize),
-    bytes: []align(8) u8,
-    header: SlabHeader,
-    alloc: std.mem.Allocator,
-
-    pub fn create(alloc: std.mem.Allocator, total: usize, header: SlabHeader) !*SlabBuf {
-        const buf = try alloc.create(SlabBuf);
-        errdefer alloc.destroy(buf);
-        const raw = try alloc.alignedAlloc(u8, .@"8", total);
-        buf.* = .{
-            .refs = std.atomic.Value(usize).init(1),
-            .bytes = raw,
-            .header = header,
-            .alloc = alloc,
-        };
-        return buf;
-    }
-
-    pub fn fromBytes(alloc: std.mem.Allocator, raw: []const u8, meta: TableMeta) !*SlabBuf {
-        const hdr = try openHeader(raw, meta);
-        const buf = try create(alloc, raw.len, hdr);
-        @memcpy(buf.bytes, raw);
-        return buf;
-    }
-
-    pub fn retain(self: *SlabBuf) *SlabBuf {
-        _ = self.refs.fetchAdd(1, .monotonic);
-        return self;
-    }
-
-    pub fn release(self: *SlabBuf) void {
-        if (self.refs.fetchSub(1, .acq_rel) == 1) {
-            const alloc = self.alloc;
-            alloc.free(self.bytes);
-            alloc.destroy(self);
-        }
-    }
-};
-
-pub fn dropView(handle: u64) callconv(.c) void {
-    if (handle == 0) return;
-    const buf: *SlabBuf = @ptrFromInt(@as(usize, @intCast(handle)));
-    buf.release();
-}
-
 pub fn SlabBuilder(comptime T: type) type {
     const meta = T.exact_table_meta;
     return struct {
@@ -543,8 +498,9 @@ pub fn SlabBuilder(comptime T: type) type {
             }
         }
 
-        pub fn finishBuf(self: *Self, out_alloc: std.mem.Allocator) !*SlabBuf {
-            defer self.deinit();
+        pub const Layout = struct { total: usize, header: SlabHeader };
+
+        pub fn layout(self: *const Self) !Layout {
             if (self.row_count > std.math.maxInt(u32) or self.pool.items.len > std.math.maxInt(u32)) {
                 return error.TableTooLarge;
             }
@@ -557,37 +513,41 @@ pub fn SlabBuilder(comptime T: type) type {
             if (pool_len > SLAB_MAX_BYTES - pool_off) return error.TableTooLarge;
             const total = align8(pool_off + pool_len);
             if (total > SLAB_MAX_BYTES) return error.TableTooLarge;
-            const flags: u32 = (if (self.ascii_only) SLAB_FLAG_ASCII_ONLY else 0) |
-                (if (meta.has_null_mask) SLAB_FLAG_HAS_NULL_MASK else 0);
-            const hdr = SlabHeader{
+            return .{ .total = total, .header = .{
                 .row_count = self.row_count,
                 .rows_offset = rows_off,
                 .pool_offset = pool_off,
                 .pool_end = pool_off + pool_len,
-                .flags = flags,
-            };
-            const buf = try SlabBuf.create(out_alloc, total, hdr);
-            const out = buf.bytes;
-            @memset(out, 0);
+                .flags = (if (self.ascii_only) SLAB_FLAG_ASCII_ONLY else 0) |
+                    (if (meta.has_null_mask) SLAB_FLAG_HAS_NULL_MASK else 0),
+            } };
+        }
+
+        /// Writes the table into `out`, which holds `layout().total` bytes.
+        pub fn writeInto(self: *const Self, hdr: SlabHeader, out: []u8) void {
+            const rows_off = hdr.rows_offset;
+            const pool_off = hdr.pool_offset;
+            const pool_len = self.pool.items.len;
+            @memset(out[0..rows_off], 0);
+            @memset(out[hdr.pool_end..], 0);
             std.mem.writeInt(u32, out[0..4], SLAB_MAGIC, .little);
             std.mem.writeInt(u32, out[4..8], SLAB_VERSION, .little);
             std.mem.writeInt(u64, out[8..16], meta.schema_id, .little);
             std.mem.writeInt(u64, out[16..24], 1, .little);
             std.mem.writeInt(u32, out[24..28], @intCast(self.row_count), .little);
             std.mem.writeInt(u32, out[28..32], @intCast(meta.stride), .little);
-            std.mem.writeInt(u32, out[32..36], flags, .little);
+            std.mem.writeInt(u32, out[32..36], hdr.flags, .little);
             std.mem.writeInt(u32, out[36..40], SLAB_HEADER_BYTES, .little);
             std.mem.writeInt(u32, out[40..44], @intCast(rows_off), .little);
             std.mem.writeInt(u32, out[44..48], @intCast(pool_off), .little);
             std.mem.writeInt(u32, out[48..52], @intCast(pool_len), .little);
-            std.mem.writeInt(u64, out[56..64], @intCast(total), .little);
+            std.mem.writeInt(u64, out[56..64], @intCast(out.len), .little);
             for (0..self.row_count) |r| {
                 const off = SLAB_HEADER_BYTES + r * SLAB_DIR_ENTRY_BYTES + 8;
                 std.mem.writeInt(u64, out[off..][0..8], 1, .little);
             }
-            @memcpy(out[rows_off .. rows_off + self.rows.items.len], self.rows.items);
-            @memcpy(out[pool_off .. pool_off + pool_len], self.pool.items);
-            return buf;
+            @memcpy(out[rows_off..pool_off], self.rows.items);
+            @memcpy(out[pool_off..hdr.pool_end], self.pool.items);
         }
     };
 }

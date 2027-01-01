@@ -1,7 +1,11 @@
-// Blood gap program for `streams` (LLP 1279 step 5c).
+// Typed Blood 0.0.28 suite program for `streams` (LLP 1279 step 6d).
 namespace app
 
 pub const EXACT_SOURCES: str = "prices, ticks, tableStream, bytesStream, countTo, silent"
+
+const TAG_PRICES: u64 = 1
+const TAG_ROWS: u64 = 2
+const TAG_BYTES: u64 = 3
 
 pub struct App {
     pub unused: u32
@@ -11,31 +15,83 @@ pub fn app_init() -> App {
     App { unused: 0 }
 }
 
+fn emit_price(call: exact.Call, amount: f64, ccy: str) needs { exact.Host } {
+    let b = std.bytes.Bytes.new()
+    exact_types.pv_w_Price(exact_types.Price { amount: amount, currency: ccy.clone() }, mut b)
+    exact.stream_emit_raw(call, b.view_of())
+}
+
 pub fn prices(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_prices(call, exact_types.Price { amount: 0.0, currency: "unsupported" })
+    exact.stream_open_latest(call)
+    emit_price(call, 10.0, "USD")
+    let _ = exact.timer_set(call, 5, TAG_PRICES, 0)
 }
 
 pub fn ticks(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_ticks(call, 0.0)
+    exact.stream_open_every(call, 16)
+    let i: u32 = 1
+    while i <= 5 {
+        exact.stream_emit_f64(call, i.to_f64())
+        i = i + 1
+    }
+    exact.stream_end(call)
 }
 
 pub fn tableStream(mut app: App, call: exact.Call) needs { exact.Host } {
+    exact.stream_open_latest(call)
     let b = exact_types.RowBuilder_new()
-    let t = try { exact_types.RowBuilder_finish(b)? } catch {
-        e => { exact.fail(call, e.code, e.message); return }
-    }
-    exact_types.answer_tableStream(call, t)
-    exact_types.RowTable_release(t)
+    try {
+        exact_types.RowBuilder_push(mut b, exact_types.Row { id: 1.0, label: "alpha" })?
+        let tbl = exact_types.RowBuilder_finish(b)?
+        exact.stream_emit_table_handle(call, tbl.handle)
+        exact_types.RowTable_release(tbl)
+    } catch { _ => return }
+    let _ = exact.timer_set(call, 5, TAG_ROWS, 0)
 }
 
 pub fn bytesStream(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_bytesStream(call, "unsupported")
+    exact.stream_open_latest(call)
+    exact.stream_emit_bytes_str(call, "first")
+    let _ = exact.timer_set(call, 5, TAG_BYTES, 0)
 }
 
 pub fn countTo(mut app: App, call: exact.Call, id: str) needs { exact.Host } {
-    exact_types.answer_countTo(call, 0.0)
+    exact.stream_open_every(call, 16)
+    let n = id.len() + 2
+    let i: u64 = 1
+    while i <= n {
+        exact.stream_emit_f64(call, i.to_f64())
+        i = i + 1
+    }
+    exact.stream_end(call)
 }
 
 pub fn silent(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_silent(call, 0.0)
+    exact.stream_open_latest(call)
+    exact.stream_end(call)
+}
+
+pub fn on_timer(mut app: App, call: exact.Call, tid: u64, tag: u64, ctx: u64) needs { exact.Host } {
+    let _ = (tid, ctx)
+    if tag == TAG_PRICES {
+        emit_price(call, 20.0, "USD")
+        emit_price(call, 30.0, "USD")
+        return
+    }
+    if tag == TAG_ROWS {
+        let b = exact_types.RowBuilder_new()
+        try {
+            exact_types.RowBuilder_push(mut b, exact_types.Row { id: 1.0, label: "alpha" })?
+            exact_types.RowBuilder_push(mut b, exact_types.Row { id: 2.0, label: "beta" })?
+            let tbl = exact_types.RowBuilder_finish(b)?
+            exact.stream_emit_table_handle(call, tbl.handle)
+            exact_types.RowTable_release(tbl)
+        } catch { _ => return }
+        exact.stream_end(call)
+        return
+    }
+    if tag == TAG_BYTES {
+        exact.stream_emit_bytes_str(call, "stream-bytes-ok")
+        exact.stream_end(call)
+    }
 }

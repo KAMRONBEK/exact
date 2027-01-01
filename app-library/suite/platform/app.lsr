@@ -1,11 +1,32 @@
-// Laser S gap program for `platform` (LLP 1279 step 5c).
+// Typed Laser S suite program for `platform` (LLP 1279 step 6d).
 use exact_app
 use exact_types
+use text
 
 const EXACT_SOURCES = "probePlatform"
+
+const TAG_MAIN: u64 = 1
 
 record App:
 	_unused: u32
 
 fn probePlatform(edit app: App, call: u64):
-	answer_probePlatform(call, "unsupported")
+	platform_main_thread(call, TAG_MAIN, 42)
+
+// Runs on the host's main thread without access to App state.
+fn on_main(handles: PlatformHandles, tag: u64, ctx: u64) -> u64:
+	return u64(handles.platform_kind) * 1000 + ctx + tag - tag
+
+fn on_platform(edit app: App, call: u64, tag: u64, ctx: u64, result: u64, ok: bool):
+	if tag != TAG_MAIN: return
+	if not ok:
+		exact_fail(call, "E_UNSUPPORTED", "platform main_thread failed")
+		return
+	let platform_kind = u32(result / 1000)
+	let echoed_ctx = result % 1000
+	var out: u8[+]
+	out.add_all("platform:")
+	out.add_all(platform_kind_label(platform_kind))
+	out.add(':')
+	out.add_number(echoed_ctx)
+	answer_probePlatform(call, out)

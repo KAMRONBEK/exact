@@ -3,7 +3,7 @@
 
 use super::{
     assert_all_tests_passed, assert_seeded_mistakes_caught, check_suite_layout, exact, lang_file,
-    repo_root, run_cell, stage_cell, suite_root, SHARED_FILES, SUITE_LANGUAGES,
+    manifest_extra_files, run_cell, stage_cell, suite_root, SHARED_FILES, SUITE_LANGUAGES,
 };
 use exact_library_build::capabilities;
 use std::fs;
@@ -22,6 +22,9 @@ fn seeded_suite_completeness_refuses_missing_and_orphan_programs() {
             for &lang in SUITE_LANGUAGES {
                 let file = lang_file(lang);
                 fs::copy(src.join(file), dst.join(file)).unwrap();
+            }
+            for extra in manifest_extra_files(&src, None) {
+                fs::copy(src.join(&extra), dst.join(&extra)).unwrap();
             }
         }
         tmp
@@ -93,6 +96,66 @@ fn seeded_mistakes_fail_each_service_and_socket_suite_row() {
         ("websocket", "c", "\"ping-from-app\"", "\"wrong-from-app\""),
         ("tcp_udp", "rust", "b\"hello-tcp\"", "b\"wrong-tcp\""),
         ("tcp_udp", "c", "\"hello-tcp\"", "\"wrong-tcp\""),
+        ("timers", "cpp", "\"timed-out\"", "\"finished\""),
+        ("timers", "zig", "\"timed-out\"", "\"finished\""),
+        ("timers", "laser", "\"timed-out\"", "\"finished\""),
+        ("timers", "blood", "\"timed-out\"", "\"finished\""),
+        ("life", "cpp", "\"life-ok\"", "\"life-bad\""),
+        ("life", "zig", "\"life-ok\"", "\"life-bad\""),
+        ("life", "laser", "\"life-ok\"", "\"life-bad\""),
+        ("life", "blood", "\"life-ok\"", "\"life-bad\""),
+        ("secrets", "cpp", "\"keys-ok\"", "\"keys-bad\""),
+        ("secrets", "zig", "\"keys-ok\"", "\"keys-bad\""),
+        ("secrets", "laser", "\"keys-ok\"", "\"keys-bad\""),
+        ("secrets", "blood", "\"keys-ok\"", "\"keys-bad\""),
+        ("files", "cpp", "\"from-files\"", "\"wrong-data\""),
+        ("files", "zig", "\"from-files\"", "\"wrong-data\""),
+        ("files", "laser", "\"from-files\"", "\"wrong-data\""),
+        ("files", "blood", "\"from-files\"", "\"wrong-data\""),
+        ("background", "cpp", "\"bg-done\"", "\"bg-wrong\""),
+        ("background", "zig", "\"bg-done\"", "\"bg-wrong\""),
+        ("background", "laser", "\"bg-done\"", "\"bg-wrong\""),
+        ("background", "blood", "\"bg-done\"", "\"bg-wrong\""),
+        ("http_stream", "cpp", "\":eof\"", "\":bad\""),
+        ("http_stream", "zig", ":eof", ":bad"),
+        ("http_stream", "laser", "\":eof\"", "\":bad\""),
+        ("http_stream", "blood", ":eof", ":bad"),
+        ("http_upload", "cpp", "A-", "X-"),
+        ("http_upload", "zig", "A-", "X-"),
+        ("http_upload", "laser", "A-", "X-"),
+        ("http_upload", "blood", "A-", "X-"),
+        ("http_transfer", "cpp", "found:", "wrong:"),
+        ("http_transfer", "zig", "found:", "wrong:"),
+        ("http_transfer", "laser", "found:", "wrong:"),
+        ("http_transfer", "blood", "found:", "wrong:"),
+        (
+            "websocket",
+            "cpp",
+            "\"ping-from-app\"",
+            "\"wrong-from-app\"",
+        ),
+        (
+            "websocket",
+            "zig",
+            "\"ping-from-app\"",
+            "\"wrong-from-app\"",
+        ),
+        (
+            "websocket",
+            "laser",
+            "\"ping-from-app\"",
+            "\"wrong-from-app\"",
+        ),
+        (
+            "websocket",
+            "blood",
+            "\"ping-from-app\"",
+            "\"wrong-from-app\"",
+        ),
+        ("tcp_udp", "cpp", "\"hello-tcp\"", "\"wrong-tcp\""),
+        ("tcp_udp", "zig", "\"hello-tcp\"", "\"wrong-tcp\""),
+        ("tcp_udp", "laser", "\"hello-tcp\"", "\"wrong-tcp\""),
+        ("tcp_udp", "blood", "\"hello-tcp\"", "\"wrong-tcp\""),
     ];
     assert_seeded_mistakes_caught(cases);
 }
@@ -227,4 +290,46 @@ impl TokioApp {
     .unwrap();
     let env = exact(&["test"], dir.path());
     assert_all_tests_passed(&env, "tokio_tcp_udp_with_cargo_toml");
+}
+
+/// The C++ compiler reads a source's stream from the type of its method, so the method may be in a
+/// namespace or an included file, and may name the stream's type by another name.
+#[test]
+fn cpp_streams_are_found_however_the_method_is_written() {
+    let staged = || {
+        let dir = stage_cell("streams", "cpp");
+        let code = fs::read_to_string(dir.path().join("app.cpp")).unwrap();
+        let export = code.find("\nEXACT_EXPORT(").unwrap() + 1;
+        let (app, export) = (code[..export].to_owned(), code[export..].to_owned());
+        (dir, app, export)
+    };
+    let passes = |dir: &tempfile::TempDir, label: &str| {
+        assert_all_tests_passed(&run_cell(dir.path(), "hostless"), label);
+    };
+
+    let (dir, app, export) = staged();
+    let named = app.replacen(
+        "struct StreamsApp",
+        "namespace feed {\nstruct StreamsApp",
+        1,
+    );
+    let named = format!("{named}}}\nusing feed::StreamsApp;\n{export}");
+    fs::write(dir.path().join("app.cpp"), named).unwrap();
+    passes(&dir, "in a namespace");
+
+    let (dir, app, export) = staged();
+    fs::create_dir(dir.path().join("feed")).unwrap();
+    fs::write(dir.path().join("feed/streams_app.hpp"), app).unwrap();
+    let code = format!("#include \"feed/streams_app.hpp\"\n{export}");
+    fs::write(dir.path().join("app.cpp"), code).unwrap();
+    passes(&dir, "in an included file");
+
+    let (dir, app, export) = staged();
+    let alias = "template <class T> using Out = exact::EveryStream<T>;\n\nstruct StreamsApp";
+    let renamed = app
+        .replace("exact::EveryStream<double> out", "Out<double> out")
+        .replacen("struct StreamsApp", alias, 1);
+    assert_ne!(renamed, app);
+    fs::write(dir.path().join("app.cpp"), renamed + &export).unwrap();
+    passes(&dir, "under another name");
 }

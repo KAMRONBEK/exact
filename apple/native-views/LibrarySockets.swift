@@ -1242,8 +1242,8 @@ func closeLibrarySockets(_ poolPtr: UnsafeMutableRawPointer?) {
   Unmanaged<LibrarySocketsPool>.fromOpaque(poolPtr).takeRetainedValue().closePool()
 }
 
-func installLibrarySockets(_ worker: UnsafeMutableRawPointer) -> Bool {
-  var hooks = ExactLibrarySocketsHooks(
+func makeLibrarySocketsHooks() -> ExactLibrarySocketsHooks {
+  ExactLibrarySocketsHooks(
     open: openLibrarySockets,
     connect: connectLibrarySocket,
     send: sendLibrarySocket,
@@ -1252,6 +1252,10 @@ func installLibrarySockets(_ worker: UnsafeMutableRawPointer) -> Bool {
     drop_socket: dropLibrarySocket,
     close_pool: closeLibrarySockets
   )
+}
+
+func installLibrarySockets(_ worker: UnsafeMutableRawPointer) -> Bool {
+  var hooks = makeLibrarySocketsHooks()
   return withUnsafePointer(to: &hooks) { ptr in
     exact_library_sockets_install(worker, ptr)
   }

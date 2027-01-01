@@ -523,6 +523,26 @@ static inline int64_t exact_ref_dec_(volatile int64_t *p) {
 #endif
 }
 
+static inline void exact_flag_set_(volatile int32_t *p, int32_t v) {
+#if defined(__wasm__)
+    *p = v;
+#elif defined(_MSC_VER) && !defined(__clang__)
+    _InterlockedExchange((volatile long *)p, (long)v);
+#else
+    __atomic_store_n(p, v, __ATOMIC_RELEASE);
+#endif
+}
+
+static inline int32_t exact_flag_get_(const volatile int32_t *p) {
+#if defined(__wasm__)
+    return *p;
+#elif defined(_MSC_VER) && !defined(__clang__)
+    return (int32_t)_InterlockedCompareExchange((volatile long *)p, 0L, 0L);
+#else
+    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+#endif
+}
+
 typedef struct exact_slab_buf_ {
     volatile int64_t refs;
     size_t length;

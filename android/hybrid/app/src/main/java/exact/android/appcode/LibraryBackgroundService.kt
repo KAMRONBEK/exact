@@ -63,6 +63,7 @@ class LibraryBackgroundService : JobService() {
                         host.files.cachesDir(),
                         host.files.tempDir(),
                         createLibraryHttpFactory(applicationContext),
+                        createLibrarySocketsFactory(),
                     )
                     Log.i("ExactLibBg", "ExactBg: completed source=$source jobId=$jobId rc=$rc")
                     needsReschedule = rc != 0

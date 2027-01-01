@@ -1,14 +1,30 @@
-// Laser S gap program for `life` (LLP 1279 step 5).
+// Typed Laser S suite program for `life` (LLP 1279 step 6d).
 use exact_app
 use exact_types
 
 const EXACT_SOURCES = "lifeStatus, probeBgTask"
 
+const TAG_BG: u64 = 1
+
 record App:
 	_unused: u32
 
 fn lifeStatus(edit app: App, call: u64):
-	answer_lifeStatus(call, "unsupported")
+	if life_state(call_rt(call)) == u32(EXACT_LIFE_BACKGROUND):
+		answer_lifeStatus(call, "background")
+	else:
+		answer_lifeStatus(call, "foreground")
 
 fn probeBgTask(edit app: App, call: u64):
-	answer_probeBgTask(call, "unsupported")
+	life_begin_task(call, "flush", TAG_BG, 0)
+
+fn on_service(edit app: App, call: u64, tag: u64, ctx: u64, reply: SvcReply):
+	if tag != TAG_BG: return
+	if reply.ok and reply.task_id > 0:
+		life_end_task(call_rt(call), reply.task_id)
+		answer_probeBgTask(call, "life-ok")
+		return
+	if not reply.ok and svc_code(reply) == "E_UNSUPPORTED":
+		answer_probeBgTask(call, "life-ok")
+		return
+	exact_fail(call, svc_code(reply), svc_message(reply))

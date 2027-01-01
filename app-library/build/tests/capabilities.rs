@@ -68,6 +68,42 @@ fn generated_abi_files_and_matrix_are_current() {
     );
 
     check_or_bless(
+        &root.join("app-library/zig/exact_abi.zig"),
+        &capabilities::render_zig_abi(),
+        "app-library/zig/exact_abi.zig",
+    );
+
+    let laser_path = root.join("app-library/laser/exact_app.lsr");
+    let laser_cur = fs::read_to_string(&laser_path).unwrap();
+    let laser_expected = capabilities::replace_generated_block(
+        &laser_cur,
+        "// BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15)",
+        "// END GENERATED",
+        &capabilities::render_laser_abi_constants(),
+    )
+    .expect("exact_app.lsr generated block markers");
+    check_or_bless(
+        &laser_path,
+        &laser_expected,
+        "app-library/laser/exact_app.lsr",
+    );
+
+    let blood_path = root.join("app-library/blood/exact_app.blood");
+    let blood_cur = fs::read_to_string(&blood_path).unwrap();
+    let blood_expected = capabilities::replace_generated_block(
+        &blood_cur,
+        "// BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15)",
+        "// END GENERATED",
+        &capabilities::render_blood_abi_constants(),
+    )
+    .expect("exact_app.blood generated block markers");
+    check_or_bless(
+        &blood_path,
+        &blood_expected,
+        "app-library/blood/exact_app.blood",
+    );
+
+    check_or_bless(
         &root.join("app-library/alien/exact_abi.aln"),
         &capabilities::render_alien_abi(),
         "app-library/alien/exact_abi.aln",

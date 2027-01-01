@@ -9,7 +9,7 @@ use crate::{
         ClockSample, FileChangeEvent, LifeEvent, PackageEvent, ServiceReply, ServiceWork,
         StreamKind,
     },
-    Reply, Request, Table, Timeout,
+    Reply, ReplyFailure, Request, Table, Timeout,
 };
 use exact_library_abi::{self as abi, event, stream_kind, work};
 use exact_plan::Value;
@@ -101,7 +101,7 @@ impl Events {
         self.whole(id);
     }
 
-    pub fn reply(&mut self, request: u64, reply: Result<Reply, String>, handle: u64) {
+    pub fn reply(&mut self, request: u64, reply: Result<Reply, ReplyFailure>, handle: u64) {
         match reply {
             Ok(Reply {
                 status,
@@ -119,10 +119,11 @@ impl Events {
                 }
                 self.view(handle, body);
             }
-            Err(reason) => {
-                self.begin(event::REPLY_FAILED, 2);
+            Err(ReplyFailure { kind, reason }) => {
+                self.begin(event::REPLY_FAILED, 3);
                 self.whole(request);
                 self.text(&reason);
+                self.whole(u64::from(kind));
             }
         }
     }

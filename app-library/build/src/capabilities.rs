@@ -281,6 +281,70 @@ pub fn render_kotlin_abi() -> String {
     out
 }
 
+/// Renders `app-library/zig/exact_abi.zig` from `capabilities.toml` (P15).
+pub fn render_zig_abi() -> String {
+    let mut out = String::from(
+        "//! Generated from app-library/tables/capabilities.toml (P15). Edit the table, never this file.\n\n",
+    );
+    writeln!(out, "pub const LIBRARY_VERSION: u32 = {ABI_VERSION};").unwrap();
+    writeln!(out, "pub const SESSION: u64 = {ABI_SESSION};").unwrap();
+    for lim in ABI_WASM_LIMITS {
+        writeln!(
+            out,
+            "pub const WASM_LIMIT_{}: usize = {};",
+            lim.name, lim.value
+        )
+        .unwrap();
+    }
+    for (prefix, rows) in [
+        ("EXPORT", ABI_EXPORTS),
+        ("EVENT", ABI_EVENTS),
+        ("WORK", ABI_WORK),
+        ("TAG", ABI_VALUE_TAGS),
+    ]
+    .into_iter()
+    .chain(ABI_SUB_ENUMS.iter().map(|g| (g.js_prefix, g.items)))
+    {
+        out.push('\n');
+        for c in rows {
+            writeln!(out, "pub const {prefix}_{}: u8 = {};", c.name, c.value).unwrap();
+        }
+    }
+    out
+}
+
+/// Renders the delimited generated constants block for `app-library/laser/exact_app.lsr` (P15).
+pub fn render_laser_abi_constants() -> String {
+    let mut out = String::new();
+    writeln!(out, "const EXACT_LIBRARY_VERSION: u32 = {ABI_VERSION}").unwrap();
+    writeln!(out, "const EXACT_SESSION: u64 = {ABI_SESSION}").unwrap();
+    for rows in [ABI_EXPORTS, ABI_EVENTS, ABI_WORK, ABI_VALUE_TAGS]
+        .into_iter()
+        .chain(ABI_SUB_ENUMS.iter().map(|g| g.items))
+    {
+        for c in rows {
+            writeln!(out, "const {}: u8 = {}", c.c_name, c.value).unwrap();
+        }
+    }
+    out
+}
+
+/// Renders the delimited generated constants block for `app-library/blood/exact_app.blood` (P15).
+pub fn render_blood_abi_constants() -> String {
+    let mut out = String::new();
+    writeln!(out, "pub const EXACT_LIBRARY_VERSION: u32 = {ABI_VERSION}").unwrap();
+    writeln!(out, "pub const EXACT_SESSION: u64 = {ABI_SESSION}").unwrap();
+    for rows in [ABI_EXPORTS, ABI_EVENTS, ABI_WORK, ABI_VALUE_TAGS]
+        .into_iter()
+        .chain(ABI_SUB_ENUMS.iter().map(|g| g.items))
+    {
+        for c in rows {
+            writeln!(out, "pub const {}: u8 = {}", c.c_name, c.value).unwrap();
+        }
+    }
+    out
+}
+
 /// Renders `app-library/alien/exact_abi.aln`.
 pub fn render_alien_abi() -> String {
     let mut exports = vec!["ABI_VERSION".to_owned(), "ABI_SESSION".to_owned()];

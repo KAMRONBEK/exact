@@ -64,6 +64,7 @@ import {
   FILE_PRIVATE_LIST,
   STREAM_LATEST,
   STREAM_EVERY,
+  NET_ERR_OTHER,
 } from './abi.mjs';
 
 const UTF8_DECODE = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -832,9 +833,10 @@ export class Events {
       }
       this.addView(handle, asBytes(reply.body));
     } else {
-      this.begin(EVENT_REPLY_FAILED, 2);
+      this.begin(EVENT_REPLY_FAILED, 3);
       this.writer.number(request);
       this.writer.text(String(reply.reason));
+      this.writer.number(reply.errorKind ?? NET_ERR_OTHER);
     }
   }
 

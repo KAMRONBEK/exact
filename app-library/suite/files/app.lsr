@@ -1,11 +1,54 @@
-// Laser S gap program for `files` (LLP 1279 step 5).
+// Typed Laser S suite program for `files` (LLP 1279 step 6d).
 use exact_app
 use exact_types
 
 const EXACT_SOURCES = "fileOp"
 
+const OP_WRITE: u64 = 1
+const OP_READ: u64 = 2
+const OP_LIST: u64 = 3
+const OP_REMOVE: u64 = 4
+
 record App:
 	_unused: u32
 
 fn fileOp(edit app: App, call: u64, op: u8[]):
-	answer_fileOp(call, "unsupported")
+	if op == "write":
+		file_private_write(call, "notes/hello.txt", "from-files", OP_WRITE, 0)
+		return
+	if op == "read":
+		file_private_read(call, "notes/hello.txt", OP_READ, 0)
+		return
+	if op == "list":
+		file_private_list(call, "notes", OP_LIST, 0)
+		return
+	file_private_remove(call, "notes/hello.txt", OP_REMOVE, 0)
+
+fn on_service(edit app: App, call: u64, tag: u64, ctx: u64, reply: SvcReply):
+	if not reply.ok:
+		exact_fail(call, svc_code(reply), svc_message(reply))
+		return
+	if tag == OP_WRITE:
+		answer_fileOp(call, "wrote")
+		return
+	if tag == OP_READ:
+		if svc_meta_bool(reply) and reply.has_data:
+			answer_fileOp(call, svc_data(reply))
+		else:
+			answer_fileOp(call, "missing")
+		return
+	if tag == OP_LIST:
+		let meta = svc_meta(reply)
+		var p = PvPos(at: 0)
+		let n = pv_r_list(meta, edit p) else:
+			answer_fileOp(call, "")
+			return
+		if n > 0:
+			let first = pv_r_str(meta, edit p) else:
+				answer_fileOp(call, "")
+				return
+			answer_fileOp(call, first)
+		else:
+			answer_fileOp(call, "")
+		return
+	answer_fileOp(call, "removed")

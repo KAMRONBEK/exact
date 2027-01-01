@@ -766,6 +766,20 @@ fn audit_platform_fields(
         c_structs.insert("exact_platform_handles".into(), ph);
     }
 
+    // The options and callback tables of C's calls, and the answers that Alien hands on undecoded.
+    for name in [
+        "exact_http_open_opts",
+        "exact_http_stream_cbs",
+        "exact_ws_cbs",
+        "exact_transfer_opts",
+        "exact_transfer_reply",
+        "exact_transfer_info",
+        "exact_file_dirs_info",
+        "exact_bg_availability_info",
+    ] {
+        c_structs.remove(name);
+    }
+
     for (c_name, fields) in &c_structs {
         for field in fields {
             let kebab = field.replace('_', "-");
@@ -774,10 +788,18 @@ fn audit_platform_fields(
                 ("exact_http_progress", _) => has_field("HttpProgress", &kebab),
                 ("exact_ws_error", "header_count") => has_field("AppError", "headers"),
                 ("exact_ws_error", _) => has_field("AppError", &kebab),
+                ("exact_transfer_event", "headers" | "header_count") => {
+                    has_field("TransferEv", "response-headers")
+                }
+                ("exact_transfer_event", "has_body_b64") => has_field("TransferEv", "has-body"),
+                ("exact_transfer_event", "body_b64") => has_field("TransferEv", "response-body"),
+                ("exact_transfer_event", _) => has_field("TransferEv", &kebab),
                 ("exact_clock_sample", _) => has_field("Clock", &kebab),
                 ("exact_svc_reply", "task_id") => has_field("LifeTask", "id"),
                 ("exact_svc_reply", "has_remaining_ms") => has_field("LifeTask", "has-remaining"),
                 ("exact_svc_reply", "remaining_ms") => has_field("LifeTask", "remaining-ms"),
+                // Says what to give back when nobody takes the reply; Alien's runtime does that.
+                ("exact_svc_reply", "grant") => true,
                 ("exact_svc_reply", _) => has_field("SvcReply", &kebab),
                 ("exact_pkg_reply", "view_count") => has_field("PkgReply", "views"),
                 ("exact_pkg_reply", _) => has_field("PkgReply", &kebab),

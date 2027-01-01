@@ -1,4 +1,6 @@
 use super::*;
+use crate::code_text::strip_comments_and_strings;
+use std::fs;
 
 #[test]
 fn services_need_is_empty_when_compiled_code_uses_no_service() {
@@ -328,13 +330,95 @@ fn services_need_detects_transfers_ignores_non_src_dirs_and_handles_c_comments()
 
     // Triple-quoted strings and Rust `cr#"..."#` strings are stripped.
     assert!(
-        !strip_comments_and_strings_for("let s = cr#\"http::get(\"x\")\"#;", true)
+        !strip_comments_and_strings("let s = cr#\"http::get(\"x\")\"#;", Language::Rust)
             .contains("http::get")
     );
     assert!(
-        !strip_comments_and_strings_for("let s = \"\"\"http::get(\"x\")\"\"\";", true)
+        !strip_comments_and_strings("let s = \"\"\"http::get(\"x\")\"\"\";", Language::Rust)
             .contains("http::get")
     );
+}
+
+#[test]
+fn services_need_detects_cpp_zig_laser_and_blood_including_sibling_files() {
+    let empty = serde_json::json!({});
+
+    // C++20: detects timers, secrets, transfers, sockets, packages without false positives.
+    let cpp = tempfile::tempdir().unwrap();
+    fs::write(
+        cpp.path().join("app.cpp"),
+        "// exact::secrets::read(\"x\")\nexact::Task<void> go() { co_await exact::sleep(1); auto s = co_await exact::socket::connect(\"wss://a.test\"); auto d = co_await exact::packages::device::get_info(); }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(cpp.path(), &empty),
+        ServicesNeed {
+            timers: true,
+            sockets: true,
+            packages: true,
+            ..Default::default()
+        }
+    );
+
+    // Zig: detects sibling .zig file, secrets, files, background transfers.
+    let zig = tempfile::tempdir().unwrap();
+    fs::write(zig.path().join("app.zig"), "pub const App = struct {};\n").unwrap();
+    fs::write(
+        zig.path().join("helper.zig"),
+        "// exact.timers.sleep\nfn f() void { exact.secrets.read(call, \"k\", null, cb, null); exact.transfers.list(call, null, cb, null); }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(zig.path(), &empty),
+        ServicesNeed {
+            secrets: true,
+            transfers: true,
+            ..Default::default()
+        }
+    );
+    let err_net = check_service_grants(zig.path(), &empty, Some(Host::Ios)).unwrap_err();
+    assert!(err_net.contains("net.fetch"), "{err_net}");
+    let with_net = serde_json::json!({ "grants": ["net.fetch https://a.test"] });
+    let err_sec = check_service_grants(zig.path(), &with_net, Some(Host::Ios)).unwrap_err();
+    assert!(err_sec.contains("secret.keep"), "{err_sec}");
+
+    // Laser S: detects files, background, ws, and packages in sibling .lsr files.
+    let lsr = tempfile::tempdir().unwrap();
+    fs::write(lsr.path().join("app.lsr"), "use exact_app\n").unwrap();
+    fs::write(
+        lsr.path().join("worker.lsr"),
+        "fn go(call: u64):\n\tfile_private_read(call, \"a\", 1, 0)\n\tbg_register(call, \"sync\", 0, \"tick\", 0, false, false, 1, 0)\n\tws_connect(call, \"wss://a.test\", 1, 0)\n\tpkg_device_get_info(call, 1, 0)\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(lsr.path(), &empty),
+        ServicesNeed {
+            files: true,
+            background: true,
+            sockets: true,
+            packages: true,
+            ..Default::default()
+        }
+    );
+
+    // Blood: detects timers, life, http, and packages.
+    let bld = tempfile::tempdir().unwrap();
+    fs::write(
+        bld.path().join("app.blood"),
+        "fn go(call: exact.Call) { exact.timer_set(call, 1, 1, 0); exact.life_state(call); exact.http_open_stream(call, \"GET\", \"https://a.test\", 1, 0); exact_packages.device_get_info(call, 1, 0); }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(bld.path(), &empty),
+        ServicesNeed {
+            timers: true,
+            life: true,
+            packages: true,
+            ..Default::default()
+        }
+    );
+    let err = check_service_grants(bld.path(), &empty, Some(Host::Ios)).unwrap_err();
+    assert!(err.contains("net.fetch"), "{err}");
 }
 
 #[test]
@@ -437,4 +521,168 @@ class App {
         web_tcp_err.to_lowercase().contains("tcp") || web_tcp_err.to_lowercase().contains("web"),
         "expected web tcp refusal: {web_tcp_err}"
     );
+}
+
+fn need_of(file: &str, code: &str) -> ServicesNeed {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join(file), code).unwrap();
+    services_need(app.path(), &serde_json::json!({}))
+}
+
+#[test]
+fn a_service_is_found_however_the_code_names_it() {
+    type Service = fn(ServicesNeed) -> bool;
+    let timers: Service = |need| need.timers;
+    let secrets: Service = |need| need.secrets;
+    let cases: &[(&str, &str, Service)] = &[
+        ("app.cpp", "co_await exact::sleep_ms(50);", timers),
+        ("app.cpp", "co_await exact::timeout_ms(50, work());", timers),
+        ("app.cpp", "auto t = exact::Instant::now();", timers),
+        ("app.cpp", "using namespace exact;\nauto t = sleep_ms(5);", timers),
+        ("app.cpp", "namespace s = exact::secrets;\ns::read(\"k\");", secrets),
+        ("app.cpp", "auto s = R\"(she said \"hi)\";\nexact::secrets::read(\"k\");", secrets),
+        ("app.lsr", "use exact_app\nfn f(rt: u64) -> u64:\n\treturn clock_now_ms(rt)", timers),
+        ("app.lsr", "use exact_app as ex\nfn f(call: u64):\n\tex_secret_read(call, \"k\", 1, 0)", secrets),
+        ("app.blood", "fn f(rt: exact.Runtime) -> u64 { exact.clock_now_ms(rt) }", timers),
+        ("app.zig", "const secrets = @import(\"exact_app\").secrets;", secrets),
+        ("app.zig", "const ex = @import(\"exact_app\");\nconst s = ex.secrets;", secrets),
+        ("app.zig", "const exact = @import(\"exact_app\");\nconst s = \n    \\\\He is 6'1\" tall\n;\nfn f() void { exact.secrets.read(); }", secrets),
+    ];
+    for (file, code, found) in cases {
+        assert!(found(need_of(file, code)), "{file}: {code}");
+    }
+}
+
+#[test]
+fn an_app_s_own_functions_are_no_services() {
+    for (file, code) in [
+        (
+            "app.rs",
+            "fn transfer_list() {}\nfn f() { transfer_list(); ws_send(); timer_set(1); }",
+        ),
+        (
+            "app.swift",
+            "func http_get(_ n: Int) {}\nfunc f() { http_get(1); secret_read() }",
+        ),
+        (
+            "app.c",
+            "void transfer_cancel(int id);\nvoid f(void) { transfer_cancel(1); life_state(); }",
+        ),
+        ("app.blood", "fn f() { app.http_get(1); secret_word() }"),
+        (
+            "app.lsr",
+            "use exact_app\nfn secret_word() -> u32:\n\treturn 1",
+        ),
+    ] {
+        assert_eq!(need_of(file, code), ServicesNeed::default(), "{file}");
+        let app = tempfile::tempdir().unwrap();
+        fs::write(app.path().join(file), code).unwrap();
+        check_service_grants(app.path(), &serde_json::json!({}), None).unwrap();
+    }
+}
+
+#[test]
+fn files_that_the_code_includes_are_read_and_others_are_not() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |path: &str, code: &str| {
+        let path = app.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, code).unwrap();
+    };
+    let need = || services_need(app.path(), &serde_json::json!({}));
+    write(
+        "net/store.hpp",
+        "inline auto f() { return exact::secrets::read(\"k\"); }",
+    );
+    write(
+        "server/tool.zig",
+        "const exact = @import(\"exact_app\");\nconst f = exact.files;",
+    );
+    write(
+        "lib/store.zig",
+        "const exact = @import(\"exact_app\");\nconst l = exact.life;",
+    );
+    write("wait/mod.rs", "mod inner;");
+    write(
+        "wait/inner.rs",
+        "pub async fn f() { exact_app::sleep(D).await }",
+    );
+    write("app.cpp", "");
+    write("app.zig", "");
+    write("app.rs", "");
+    assert_eq!(need(), ServicesNeed::default());
+    write("app.cpp", "#include \"net/store.hpp\"");
+    write("app.zig", "const store = @import(\"lib/store.zig\");");
+    write("app.rs", "pub(crate) mod wait;");
+    let found = need();
+    assert!(found.secrets && found.life && found.timers, "{found:?}");
+    assert!(!found.files, "{found:?}");
+}
+
+#[test]
+fn packages_are_found_through_a_name_of_the_app_s_own() {
+    for (file, code) in [
+        (
+            "app.zig",
+            "const device = @import(\"exact_packages\").device;",
+        ),
+        (
+            "app.zig",
+            "const p = @import(\"exact_packages\");\nconst d = p.device;",
+        ),
+        (
+            "app.cpp",
+            "namespace pk = exact::packages;\npk::device::get_info();",
+        ),
+        (
+            "app.cpp",
+            "using namespace exact::packages;\ndevice::get_info();",
+        ),
+        (
+            "app.lsr",
+            "use exact_packages as pk\nfn f(call: u64):\n\tpk_pkg_device_get_info(call, 1, 0)",
+        ),
+    ] {
+        let app = tempfile::tempdir().unwrap();
+        fs::write(app.path().join(file), code).unwrap();
+        let found = crate::codegen_packages::scan_compiled_package_refs(app.path());
+        assert!(found.contains_key("@exact/device"), "{file}: {code}");
+    }
+}
+
+/// Every name that the C++ and Zig kits offer directly is a service, or listed here as none.
+#[test]
+fn no_part_of_the_cpp_and_zig_kits_is_unknown() {
+    let zig = include_str!("../../zig/exact_app.zig");
+    for line in zig.lines() {
+        let Some((name, _)) = line
+            .strip_prefix("pub const ")
+            .and_then(|rest| rest.split_once(" = "))
+            .filter(|(_, full)| full.starts_with("services.") || full.starts_with("net."))
+        else {
+            continue;
+        };
+        let is_type = name.starts_with(char::is_uppercase) && name != "Refresher";
+        if is_type || name == "offWake" {
+            continue;
+        }
+        let code = format!("const exact = @import(\"exact_app\");\nconst x = exact.{name};");
+        assert_ne!(need_of("app.zig", &code), ServicesNeed::default(), "{name}");
+    }
+    let cpp = [
+        include_str!("../../cpp/exact_services.hpp"),
+        include_str!("../../cpp/exact_streams.hpp"),
+        include_str!("../../cpp/exact_ws.hpp"),
+    ];
+    for line in cpp.iter().flat_map(|kit| kit.lines()) {
+        let Some(name) = line.strip_prefix("namespace ") else {
+            continue;
+        };
+        let name = name.trim_end_matches(" {");
+        if name == "exact" || name.contains("detail") || matches!(name, "keys" | "private_files") {
+            continue;
+        }
+        let code = format!("auto x = exact::{name}::f();");
+        assert_ne!(need_of("app.cpp", &code), ServicesNeed::default(), "{name}");
+    }
 }

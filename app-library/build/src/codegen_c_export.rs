@@ -534,7 +534,7 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
              {body}\
                  static const exact_direct_fn exact_c_direct_fns_arr_[] = {{ {ptrs} }}; \\\n    \
                  static void *exact_c_open_(const exact_host *host) {{ \\\n        \
-                     exact_hooks_ h_ = {{ 0, NULL, NULL, NULL }}; \\\n        \
+                     exact_hooks_ h_ = {{ 0, NULL, NULL, NULL, NULL }}; \\\n        \
                      return exact_rt_open_(host, h_); \\\n    \
                  }} \\\n    \
                  EXACT_EMIT_LIBRARY_C_(exact_c_open_, exact_rt_turn_, exact_rt_release_, exact_rt_close_, \\\n        \
@@ -663,7 +663,7 @@ fn emit_source_export_macro(
                  return false; \\\n    \
              }} \\\n    \
              static void *exact_c_open_(const exact_host *host_) {{ \\\n        \
-                 exact_hooks_ h_ = {{ sizeof(APP_TY), exact_c_app_open_, exact_c_app_close_, exact_c_dispatch_ }}; \\\n        \
+                 exact_hooks_ h_ = {{ sizeof(APP_TY), exact_c_app_open_, exact_c_app_close_, exact_c_dispatch_, NULL }}; \\\n        \
                  return exact_rt_open_(host_, h_); \\\n    \
              }} \\\n    \
              EXACT_EMIT_LIBRARY_C_(exact_c_open_, exact_rt_turn_, exact_rt_release_, exact_rt_close_, \\\n        \

@@ -1373,8 +1373,8 @@ func closeLibraryHTTP(_ poolPtr: UnsafeMutableRawPointer?) {
   Unmanaged<LibraryHttpPool>.fromOpaque(poolPtr).takeRetainedValue().close()
 }
 
-func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool {
-  var httpHooks = ExactLibraryHttpHooks(
+func makeLibraryHttpHooks() -> ExactLibraryHttpHooks {
+  ExactLibraryHttpHooks(
     open: openLibraryHTTP,
     start: startLibraryHTTP,
     read_next: readNextLibraryHTTP,
@@ -1382,6 +1382,10 @@ func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool {
     cancel: cancelLibraryHTTP,
     close: closeLibraryHTTP
   )
+}
+
+func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool {
+  var httpHooks = makeLibraryHttpHooks()
   let dataDir =
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
     .first?.path ?? NSTemporaryDirectory()

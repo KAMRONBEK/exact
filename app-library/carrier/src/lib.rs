@@ -183,6 +183,23 @@ pub struct Reply {
     pub body: Table,
 }
 
+/// Why an HTTP request that wanted a whole reply got none.
+#[derive(Clone, Debug)]
+pub struct ReplyFailure {
+    /// One of `abi::net_error_kind`.
+    pub kind: u8,
+    pub reason: String,
+}
+
+impl<T: Into<String>> From<T> for ReplyFailure {
+    fn from(reason: T) -> Self {
+        Self {
+            kind: abi::net_error_kind::OTHER,
+            reason: reason.into(),
+        }
+    }
+}
+
 /// How long Exact waits for one HTTP request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Timeout {
@@ -258,7 +275,7 @@ pub trait Services: Send {
 pub(crate) enum Message {
     Ask(Asked),
     Drop(u64),
-    Reply(Token, Result<Reply, String>),
+    Reply(Token, Result<Reply, ReplyFailure>),
     HttpStream(Token, HttpStreamEvent),
     TransferEvent(Option<u64>, TransferEventWire),
     WsEvent(u64, u64, WsEventWire),
@@ -344,7 +361,7 @@ pub struct Replies {
 
 impl Replies {
     /// A reply that nobody waits for any more is dropped.
-    pub fn give(&self, token: Token, reply: Result<Reply, String>) {
+    pub fn give(&self, token: Token, reply: Result<Reply, ReplyFailure>) {
         self.send(Message::Reply(token, reply));
     }
 

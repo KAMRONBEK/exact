@@ -1,7 +1,12 @@
-// Blood gap program for `files` (LLP 1279 step 5).
+// Typed Blood 0.0.28 suite program for `files` (LLP 1279 step 6d).
 namespace app
 
 pub const EXACT_SOURCES: str = "fileOp"
+
+const OP_WRITE: u64 = 1
+const OP_READ: u64 = 2
+const OP_LIST: u64 = 3
+const OP_REMOVE: u64 = 4
 
 pub struct App {
     pub unused: u32
@@ -12,6 +17,48 @@ pub fn app_init() -> App {
 }
 
 pub fn fileOp(mut app: App, call: exact.Call, op: str) needs { exact.Host } {
-    let _ = op
-    exact_types.answer_fileOp(call, "unsupported")
+    if op == "write" {
+        exact.file_private_write_str(call, "notes/hello.txt", "from-files", OP_WRITE, 0)
+        return
+    }
+    if op == "read" {
+        exact.file_private_read(call, "notes/hello.txt", OP_READ, 0)
+        return
+    }
+    if op == "list" {
+        exact.file_private_list(call, "notes", OP_LIST, 0)
+        return
+    }
+    exact.file_private_remove(call, "notes/hello.txt", OP_REMOVE, 0)
+}
+
+pub fn on_service(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.SvcReply) needs { exact.Host } {
+    let _ = ctx
+    if !reply.ok {
+        exact.fail(call, exact.svc_code(reply), exact.svc_message(reply))
+        return
+    }
+    if tag == OP_WRITE {
+        exact_types.answer_fileOp(call, "wrote")
+        return
+    }
+    if tag == OP_READ {
+        if exact.svc_meta_bool(reply) && reply.has_data {
+            exact_types.answer_fileOp(call, exact.svc_data_str(reply))
+        } else {
+            exact_types.answer_fileOp(call, "missing")
+        }
+        return
+    }
+    if tag == OP_LIST {
+        let meta = exact.svc_meta(reply)
+        let first = try {
+            let p = exact.PvPos { at: 0 }
+            let n = exact.pv_r_list(meta.view_of(), mut p)?
+            if n > 0 { exact.pv_r_str(meta.view_of(), mut p)? } else { "" }
+        } catch { _ => "" }
+        exact_types.answer_fileOp(call, first)
+        return
+    }
+    exact_types.answer_fileOp(call, "removed")
 }

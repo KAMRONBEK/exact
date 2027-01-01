@@ -41,18 +41,9 @@ static void on_avail(exact_call *call, const exact_svc_reply *rep, void *ud) {
     ctx->lifetime_len = lt.len < sizeof(ctx->lifetime) ? lt.len : sizeof(ctx->lifetime) - 1u;
     if (ctx->lifetime_len) memcpy(ctx->lifetime, lt.data, ctx->lifetime_len);
 
-    exact_buf extra;
-    exact_buf_init(&extra);
-    exact_val_w_list(&extra, 5u);
-    exact_val_w_cstr(&extra, "refresh");
-    exact_val_w_cstr(&extra, "bgTick");
-    exact_val_w_some(&extra);
-    exact_val_w_f64(&extra, 5000.0);
-    exact_val_w_bool(&extra, true);
-    exact_val_w_bool(&extra, false);
-    exact_bg_send(call, EXACT_BG_REGISTER, "sync",
-        extra.data, extra.len, on_registered, free_ctx, ctx);
-    exact_buf_free(&extra);
+    exact_bg_register(
+        call, "sync", "refresh", "bgTick", true, 5000.0, true, false,
+        on_registered, free_ctx, ctx);
 }
 
 static void scheduleWork(BgApp *app, exact_call *call) {

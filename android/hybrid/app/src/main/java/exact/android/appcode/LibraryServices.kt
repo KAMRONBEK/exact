@@ -137,6 +137,7 @@ internal object LibraryServicesNative {
         cachesDir: String,
         tempDir: String,
         httpFactory: Any?,
+        socketsFactory: Any?,
     ): Int
 }
 

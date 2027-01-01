@@ -993,16 +993,7 @@ fn emit_exports(out: &mut String, ir: &AppIr, export: &ExportDecl) {
         .filter(|s| s.exported && !s.active && s.in_whole_plan)
         .collect();
     for s in &pruned_sources {
-        let method = cpp_ident(&s.name);
-        let ret_ty = if let Some(tbl) = &s.ret_table {
-            format!("exact::Table<{}>", cpp_ident(&tbl.name))
-        } else {
-            s.ret
-                .as_ref()
-                .map(cpp_type)
-                .unwrap_or_else(|| "exact::Unit".into())
-        };
-        let param_tys: Vec<String> = s
+        let params: Vec<String> = s
             .params
             .iter()
             .map(|p| match &p.kind {
@@ -1011,11 +1002,15 @@ fn emit_exports(out: &mut String, ir: &AppIr, export: &ExportDecl) {
                     format!("exact::Table<{}>", cpp_ident(record))
                 }
             })
+            .enumerate()
+            .map(|(idx, ty)| format!("std::optional<{ty}> a{idx};"))
             .collect();
         let _ = writeln!(
             out,
-            "        if (false) {{ exact::Task<{ret_ty}> (APP_TY::*chk_)({}) = &APP_TY::{method}; (void)chk_; }} \\",
-            param_tys.join(", ")
+            "        if (false) {{ {} exact::detail::check_source<{}>({}); }} \\",
+            params.join(" "),
+            source_ret_type(s),
+            source_call(s, |idx| format!("std::move(*a{idx})")),
         );
     }
     out.push_str("        return false; \\\n    } \\\n");
@@ -1034,7 +1029,7 @@ fn emit_exports(out: &mut String, ir: &AppIr, export: &ExportDecl) {
         out,
         "    {src_array} \\\n\
          \x20   static void *exact_cpp_open_(const exact_host *host) {{ \\\n\
-         \x20       exact_hooks_ h{{ sizeof(exact::detail::CppRtState), &exact::detail::cpp_app_open<APP_TY>, &exact::detail::cpp_app_close, &exact_cpp_dispatch_ }}; \\\n\
+         \x20       exact_hooks_ h{{ sizeof(exact::detail::CppRtState), &exact::detail::cpp_app_open<APP_TY>, &exact::detail::cpp_app_close, &exact_cpp_dispatch_, &exact::detail::cpp_post_events }}; \\\n\
          \x20       return exact::detail::guarded_open(host, h); \\\n\
          \x20   }} \\\n\
          \x20   static int32_t exact_cpp_turn_(void *p, const exact_batch *e, exact_batch *w) {{ return exact::detail::guarded_turn(p, e, w); }} \\\n\
@@ -1059,15 +1054,6 @@ fn emit_exports(out: &mut String, ir: &AppIr, export: &ExportDecl) {
 fn emit_source_dispatch_arm(out: &mut String, s: &SourceIr) {
     let sl = c_str_lit(&s.name);
     let sn = s.name.len();
-    let method = cpp_ident(&s.name);
-    let ret_ty = if let Some(tbl) = &s.ret_table {
-        format!("exact::Table<{}>", cpp_ident(&tbl.name))
-    } else {
-        s.ret
-            .as_ref()
-            .map(cpp_type)
-            .unwrap_or_else(|| "exact::Unit".into())
-    };
     let _ = writeln!(
         out,
         "        if (source.len == {sn}u && memcmp(source.data, {sl}, {sn}u) == 0) {{ \\\n\
@@ -1078,7 +1064,6 @@ fn emit_source_dispatch_arm(out: &mut String, s: &SourceIr) {
         s.scalar_count, s.table_count
     );
     let mut table_i = 0usize;
-    let mut call_args = Vec::with_capacity(s.params.len());
     for (idx, p) in s.params.iter().enumerate() {
         match &p.kind {
             SourceParamKind::Value(ty) => {
@@ -1090,7 +1075,6 @@ fn emit_source_dispatch_arm(out: &mut String, s: &SourceIr) {
                      \x20               exact_fail(call, \"E_ARGUMENTS\", \"invalid argument\"); return true; \\\n\
                      \x20           }} \\"
                 );
-                call_args.push(format!("std::move(a{idx})"));
             }
             SourceParamKind::Table { record, .. } => {
                 let rty = cpp_ident(record);
@@ -1099,18 +1083,34 @@ fn emit_source_dispatch_arm(out: &mut String, s: &SourceIr) {
                     "            exact::Table<{rty}> a{idx}(exact_table_ref_from_view_(call->rt, views[{table_i}u])); \\"
                 );
                 table_i += 1;
-                call_args.push(format!("std::move(a{idx})"));
             }
         }
     }
     let _ = writeln!(
         out,
-        "            exact::Task<{ret_ty}> task = app->{method}({}); \\\n\
-         \x20           exact::detail::run_call_task<{ret_ty}>(call, std::move(task)); \\\n\
+        "            exact::detail::run_source<{}>(call, {}); \\\n\
          \x20           return true; \\\n\
          \x20       }} \\",
-        call_args.join(", ")
+        source_ret_type(s),
+        source_call(s, |idx| format!("std::move(a{idx})")),
     );
+}
+
+/// The Contract's type of a source's answer.
+fn source_ret_type(s: &SourceIr) -> String {
+    match (&s.ret_table, &s.ret) {
+        (Some(table), _) => format!("exact::Table<{}>", cpp_ident(&table.name)),
+        (None, Some(ret)) => cpp_type(ret),
+        (None, None) => "exact::Unit".into(),
+    }
+}
+
+/// A call of the source's method that C++ can also try with a stream as its last argument.
+fn source_call(s: &SourceIr, arg: impl Fn(usize) -> String) -> String {
+    let method = cpp_ident(&s.name);
+    let args: String = (0..s.params.len()).map(|idx| arg(idx) + ", ").collect();
+    let call = format!("app->{method}({args}std::forward<decltype(out)>(out)...)");
+    format!("[&](auto &&...out) -> decltype({call}) {{ return {call}; }}")
 }
 
 fn emit_direct_macro(out: &mut String, ir: &AppIr, has_sources: bool) {
@@ -1183,7 +1183,7 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, has_sources: bool) {
     if !has_sources {
         out.push_str(
             "    static void *exact_cpp_direct_open_(const exact_host *host) { \\\n\
-             \x20       exact_hooks_ h{ 0, nullptr, nullptr, nullptr }; \\\n\
+             \x20       exact_hooks_ h{ 0, nullptr, nullptr, nullptr, nullptr }; \\\n\
              \x20       return exact::detail::guarded_open(host, h); \\\n\
              \x20   } \\\n\
              \x20   static int32_t exact_cpp_direct_turn_(void *p, const exact_batch *e, exact_batch *w) { return exact::detail::guarded_turn(p, e, w); } \\\n\
@@ -1200,12 +1200,21 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, has_sources: bool) {
 
 fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     let cfn = cpp_ident(&f.name);
+    let is_unit = matches!(f.ret, DirectReturnIr::Unit);
     let _ = writeln!(
         out,
         "    static int32_t exact_cpp_direct_{cfn}_(const exact_direct_arg *args, void *out) noexcept {{ \\"
     );
-    out.push_str("        if (!out) return EXACT_ERR_INVALID; \\\n");
-    out.push_str("        (void)args; \\\n");
+    if is_unit {
+        out.push_str("        (void)out; \\\n");
+    } else {
+        out.push_str("        if (!out) return EXACT_ERR_INVALID; \\\n");
+    }
+    if f.params.is_empty() {
+        out.push_str("        (void)args; \\\n");
+    } else {
+        out.push_str("        if (!args) return EXACT_ERR_INVALID; \\\n");
+    }
     let mut call_args = Vec::with_capacity(f.params.len());
     for (i, p) in f.params.iter().enumerate() {
         match p {
@@ -1252,6 +1261,10 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     }
     let write_ret = |val_expr: &str| -> String {
         match &f.ret {
+            DirectReturnIr::Unit => format!("(void)({val_expr});"),
+            DirectReturnIr::String => format!(
+                "auto rv_ = ({val_expr}); exact_view view_{{}}; exact_str sv_{{ rv_.data(), rv_.size() }}; if (!exact_str_into_direct_view_(sv_, &view_)) return EXACT_ERR_UTF8; memcpy(out, &view_, sizeof(exact_view));"
+            ),
             DirectReturnIr::Number => format!(
                 "double rv_ = ({val_expr}); if (!exact_is_finite_(rv_)) return EXACT_ERR_INVALID; memcpy(out, &rv_, 8u);"
             ),
@@ -1270,12 +1283,16 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                     "exact::Table<{rty}> rv_ = ({val_expr}); exact_view view_{{}}; if (!rv_.into_direct_view(&view_)) return EXACT_ERR_TABLE; memcpy(out, &view_, sizeof(exact_view));"
                 )
             }
-            DirectReturnIr::Unit | DirectReturnIr::String => {
-                unreachable!("direct unit/string return not yet enabled for C++")
-            }
         }
     };
-    let invoke = if f.fallible {
+    let invoke = if is_unit && f.fallible {
+        format!(
+            "auto res_ = {cfn}({}); if (!res_) return EXACT_ERR_INVALID;",
+            call_args.join(", ")
+        )
+    } else if is_unit {
+        format!("{cfn}({});", call_args.join(", "))
+    } else if f.fallible {
         format!(
             "auto res_ = {cfn}({}); if (!res_) return EXACT_ERR_INVALID; {}",
             call_args.join(", "),

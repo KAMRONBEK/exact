@@ -100,25 +100,29 @@ fn read_laser_commit(repo_dir: &Path) -> Option<String> {
     None
 }
 
-/// Renders combined generated Laser S sources for caching digests.
-pub fn laser_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
-    let g = render_laser_all(app, plans)?;
-    Ok(format!(
-        "{}\n// --- ENTRY ---\n{}\n// --- BRIDGE ---\n{}",
-        g.types_lsr, g.entry_lsr, g.bridge_c
-    ))
-}
-
 fn render_laser_all(
     app: &Path,
     plans: &ContractPlans,
-) -> Result<codegen_laser::GeneratedLaser, String> {
+) -> Result<(codegen_laser::GeneratedLaser, BTreeSet<String>), String> {
     let lsr_path = app.join(Language::Laser.file_name());
     let text = fs::read_to_string(&lsr_path).map_err(|e| format!("{}: {e}", lsr_path.display()))?;
     let decl = direct_laser::parse_laser_export_header(&text)?;
     let hooks = direct_laser::scan_laser_hooks(&text);
     let direct_surface = direct::inspect_lang(app, Language::Laser)?;
-    codegen_laser::generate_laser_files(plans, &decl, &direct_surface, hooks)
+    let used_pkgs = crate::codegen_packages::used_packages(app, Some(plans));
+    let pkgs_c = crate::codegen_packages::render_laser_packages_c(&used_pkgs)?;
+    let gen = codegen_laser::generate_laser_files(plans, &decl, &direct_surface, hooks, &pkgs_c)?;
+    Ok((gen, used_pkgs))
+}
+
+/// Renders combined generated Laser S sources for caching digests.
+pub fn laser_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
+    let (g, used_pkgs) = render_laser_all(app, plans)?;
+    let pkgs_lsr = crate::codegen_packages::render_packages_laser(&used_pkgs)?;
+    Ok(format!(
+        "{}\n// --- PACKAGES ---\n{}\n// --- ENTRY ---\n{}\n// --- BRIDGE ---\n{}",
+        g.types_lsr, pkgs_lsr, g.entry_lsr, g.bridge_c
+    ))
 }
 
 fn find_python() -> Result<PathBuf, String> {
@@ -209,13 +213,19 @@ impl Package<'_> {
             "app.lsr requires compiled Contract plans for exact_types.lsr.".to_owned()
         })?;
         fs::create_dir_all(stage_dir).map_err(|e| format!("{}: {e}", stage_dir.display()))?;
-        let gen = render_laser_all(self.app, plans)?;
+        let (gen, used_pkgs) = render_laser_all(self.app, plans)?;
 
         let sdk_lsr = self.root.join("app-library/laser/exact_app.lsr");
         let sdk_text =
             fs::read_to_string(&sdk_lsr).map_err(|e| format!("{}: {e}", sdk_lsr.display()))?;
         write_changed(&stage_dir.join("exact_app.lsr"), &sdk_text)?;
         write_changed(&stage_dir.join("exact_types.lsr"), &gen.types_lsr)?;
+        if !used_pkgs.is_empty() {
+            let pkgs_h = crate::codegen_packages::render_packages_c(&used_pkgs)?;
+            write_changed(&stage_dir.join("exact_packages.h"), &pkgs_h)?;
+        }
+        let pkgs_lsr = crate::codegen_packages::render_packages_laser(&used_pkgs)?;
+        write_changed(&stage_dir.join("exact_packages.lsr"), &pkgs_lsr)?;
         let entry_lsr = stage_dir.join("exact_entry.lsr");
         write_changed(&entry_lsr, &gen.entry_lsr)?;
         let bridge_c = stage_dir.join("exact_laser_bridge.c");

@@ -3,14 +3,182 @@
 // typed effects (`needs { exact.Host }`), and tagged callbacks (`on_http`, `on_drop`).
 namespace exact
 
-pub const PV_NUM: u8 = 0
-pub const PV_BOOL: u8 = 1
-pub const PV_TEXT: u8 = 2
-pub const PV_UNIT: u8 = 3
-pub const PV_NONE: u8 = 4
-pub const PV_SOME: u8 = 5
-pub const PV_LIST: u8 = 6
-pub const PV_RECORD: u8 = 7
+// BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15)
+pub const EXACT_LIBRARY_VERSION: u32 = 1
+pub const EXACT_SESSION: u64 = 0
+pub const EXACT_EXPORT_SOURCE: u8 = 1
+pub const EXACT_EXPORT_FUNCTION: u8 = 2
+pub const EXACT_OPENED: u8 = 1
+pub const EXACT_CALL: u8 = 2
+pub const EXACT_DROPPED: u8 = 3
+pub const EXACT_REPLY: u8 = 4
+pub const EXACT_REPLY_FAILED: u8 = 5
+pub const EXACT_KEPT: u8 = 6
+pub const EXACT_CLOCK: u8 = 20
+pub const EXACT_TIMER_FIRED: u8 = 21
+pub const EXACT_LIFE: u8 = 22
+pub const EXACT_LIFE_TASK_RESULT: u8 = 23
+pub const EXACT_SECRET_RESULT: u8 = 24
+pub const EXACT_FILE_RESULT: u8 = 25
+pub const EXACT_FILE_CHANGED: u8 = 26
+pub const EXACT_BG_RESULT: u8 = 27
+pub const EXACT_PACKAGE_RESULT: u8 = 60
+pub const EXACT_PACKAGE_EVENT: u8 = 61
+pub const EXACT_PLATFORM_MAIN_RESULT: u8 = 62
+pub const EXACT_STREAM_DEMAND: u8 = 63
+pub const EXACT_HTTP_HEAD: u8 = 30
+pub const EXACT_HTTP_CHUNK: u8 = 31
+pub const EXACT_HTTP_BODY_WANT: u8 = 32
+pub const EXACT_HTTP_FAILED: u8 = 33
+pub const EXACT_HTTP_FILE_DONE: u8 = 34
+pub const EXACT_TRANSFER_RESULT: u8 = 35
+pub const EXACT_TRANSFER_EVENT: u8 = 36
+pub const EXACT_HTTP_PROGRESS: u8 = 37
+pub const EXACT_WS_OPENED: u8 = 40
+pub const EXACT_WS_MESSAGE: u8 = 41
+pub const EXACT_WS_SENT: u8 = 42
+pub const EXACT_WS_CLOSED: u8 = 43
+pub const EXACT_WS_FAILED: u8 = 44
+pub const EXACT_ANSWER: u8 = 1
+pub const EXACT_FAIL: u8 = 2
+pub const EXACT_SEND: u8 = 3
+pub const EXACT_KEEP: u8 = 4
+pub const EXACT_RELEASE: u8 = 5
+pub const EXACT_AGAIN: u8 = 6
+pub const EXACT_REOPEN: u8 = 7
+pub const EXACT_ANSWER_VIEW: u8 = 8
+pub const EXACT_ANSWER_HANDLE: u8 = 9
+pub const EXACT_TIMER_SET: u8 = 20
+pub const EXACT_TIMER_CLEAR: u8 = 21
+pub const EXACT_LIFE_BEGIN_TASK: u8 = 22
+pub const EXACT_LIFE_END_TASK: u8 = 23
+pub const EXACT_SECRET: u8 = 24
+pub const EXACT_FILE: u8 = 25
+pub const EXACT_BG: u8 = 27
+pub const EXACT_PACKAGE_CALL: u8 = 60
+pub const EXACT_PACKAGE_SUBSCRIBE: u8 = 61
+pub const EXACT_PACKAGE_UNSUBSCRIBE: u8 = 62
+pub const EXACT_PLATFORM_MAIN: u8 = 63
+pub const EXACT_STREAM_OPEN: u8 = 64
+pub const EXACT_STREAM_EMIT: u8 = 65
+pub const EXACT_STREAM_EMIT_VIEW: u8 = 66
+pub const EXACT_STREAM_EMIT_HANDLE: u8 = 67
+pub const EXACT_STREAM_END: u8 = 68
+pub const EXACT_REFRESH: u8 = 69
+pub const EXACT_HTTP_OPEN: u8 = 30
+pub const EXACT_HTTP_READ: u8 = 31
+pub const EXACT_HTTP_BODY_CHUNK: u8 = 32
+pub const EXACT_HTTP_CANCEL: u8 = 33
+pub const EXACT_TRANSFER: u8 = 34
+pub const EXACT_WS_CONNECT: u8 = 40
+pub const EXACT_WS_SEND: u8 = 41
+pub const EXACT_WS_READ: u8 = 42
+pub const EXACT_WS_CLOSE: u8 = 43
+pub const EXACT_NUMBER: u8 = 0
+pub const EXACT_BOOL: u8 = 1
+pub const EXACT_TEXT: u8 = 2
+pub const EXACT_UNIT: u8 = 3
+pub const EXACT_NONE: u8 = 4
+pub const EXACT_SOME: u8 = 5
+pub const EXACT_LIST: u8 = 6
+pub const EXACT_RECORD: u8 = 7
+pub const EXACT_LIFE_FOREGROUND: u8 = 1
+pub const EXACT_LIFE_BACKGROUND: u8 = 2
+pub const EXACT_LIFE_MEMORY_WARNING: u8 = 3
+pub const EXACT_LIFE_TASK_EXPIRING: u8 = 4
+pub const EXACT_SECRET_READ: u8 = 1
+pub const EXACT_SECRET_WRITE: u8 = 2
+pub const EXACT_SECRET_DELETE: u8 = 3
+pub const EXACT_SECRET_KEY_MAKE: u8 = 4
+pub const EXACT_SECRET_KEY_PUBLIC: u8 = 5
+pub const EXACT_SECRET_KEY_SIGN: u8 = 6
+pub const EXACT_SECRET_KEY_DECRYPT: u8 = 7
+pub const EXACT_SECRET_KEY_AGREE: u8 = 8
+pub const EXACT_SECRET_KEY_DELETE: u8 = 9
+pub const EXACT_SECRET_AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: u8 = 0
+pub const EXACT_SECRET_AFTER_FIRST_UNLOCK: u8 = 1
+pub const EXACT_SECRET_WHEN_UNLOCKED_THIS_DEVICE_ONLY: u8 = 2
+pub const EXACT_SECRET_WHEN_UNLOCKED: u8 = 3
+pub const EXACT_SECRET_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY: u8 = 4
+pub const EXACT_SECRET_UNLOCK_NONE: u8 = 0
+pub const EXACT_SECRET_UNLOCK_USER_PRESENCE: u8 = 1
+pub const EXACT_SECRET_UNLOCK_BIOMETRY_ANY: u8 = 2
+pub const EXACT_SECRET_UNLOCK_BIOMETRY_CURRENT_SET: u8 = 3
+pub const EXACT_SECRET_UNLOCK_DEVICE_PASSCODE: u8 = 4
+pub const EXACT_FILE_DIRS: u8 = 1
+pub const EXACT_FILE_ASSET: u8 = 2
+pub const EXACT_FILE_PICK: u8 = 3
+pub const EXACT_FILE_OPEN_PICKED: u8 = 4
+pub const EXACT_FILE_CLOSE_PICKED: u8 = 5
+pub const EXACT_FILE_WATCH_START: u8 = 6
+pub const EXACT_FILE_WATCH_STOP: u8 = 7
+pub const EXACT_FILE_PRIVATE_READ: u8 = 8
+pub const EXACT_FILE_PRIVATE_WRITE: u8 = 9
+pub const EXACT_FILE_PRIVATE_REMOVE: u8 = 10
+pub const EXACT_FILE_PRIVATE_LIST: u8 = 11
+pub const EXACT_FILE_CHANGE_CREATED: u8 = 1
+pub const EXACT_FILE_CHANGE_MODIFIED: u8 = 2
+pub const EXACT_FILE_CHANGE_REMOVED: u8 = 3
+pub const EXACT_FILE_CHANGE_RENAMED: u8 = 4
+pub const EXACT_FILE_CHANGE_RESCAN: u8 = 5
+pub const EXACT_BG_AVAILABILITY: u8 = 1
+pub const EXACT_BG_REGISTER: u8 = 2
+pub const EXACT_BG_REQUEST: u8 = 3
+pub const EXACT_BG_UNREGISTER: u8 = 4
+pub const EXACT_PKG_EVENT_ITEM: u8 = 1
+pub const EXACT_PKG_EVENT_END: u8 = 2
+pub const EXACT_PKG_EVENT_ERROR: u8 = 3
+pub const EXACT_PLATFORM_HOSTLESS: u8 = 0
+pub const EXACT_PLATFORM_IOS: u8 = 1
+pub const EXACT_PLATFORM_MACOS: u8 = 2
+pub const EXACT_PLATFORM_ANDROID: u8 = 3
+pub const EXACT_PLATFORM_WINDOWS: u8 = 4
+pub const EXACT_PLATFORM_LINUX: u8 = 5
+pub const EXACT_PLATFORM_WEB: u8 = 6
+pub const EXACT_PLATFORM_WATCHOS: u8 = 7
+pub const EXACT_STREAM_LATEST: u8 = 1
+pub const EXACT_STREAM_EVERY: u8 = 2
+pub const EXACT_HTTP_BODY_NONE: u8 = 0
+pub const EXACT_HTTP_BODY_BYTES: u8 = 1
+pub const EXACT_HTTP_BODY_STREAM: u8 = 2
+pub const EXACT_HTTP_BODY_FILE: u8 = 3
+pub const EXACT_HTTP_RESPONSE_STREAM: u8 = 0
+pub const EXACT_HTTP_RESPONSE_FILE: u8 = 1
+pub const EXACT_TRANSFER_START_DOWNLOAD: u8 = 1
+pub const EXACT_TRANSFER_START_UPLOAD: u8 = 2
+pub const EXACT_TRANSFER_LIST: u8 = 3
+pub const EXACT_TRANSFER_CANCEL: u8 = 4
+pub const EXACT_TRANSFER_STATUS: u8 = 5
+pub const EXACT_TRANSFER_FORGET: u8 = 6
+pub const EXACT_NET_ERR_OTHER: u8 = 0
+pub const EXACT_NET_ERR_TIMEOUT: u8 = 1
+pub const EXACT_NET_ERR_NO_CONNECTION: u8 = 2
+pub const EXACT_NET_ERR_NAME_NOT_FOUND: u8 = 3
+pub const EXACT_NET_ERR_TLS: u8 = 4
+pub const EXACT_NET_ERR_REFUSED_BY_GRANT: u8 = 5
+pub const EXACT_NET_ERR_CANCELLED: u8 = 6
+pub const EXACT_NET_ERR_HTTP_STATUS: u8 = 7
+pub const EXACT_NET_ERR_INVALID_INPUT: u8 = 8
+pub const EXACT_NET_ERR_PROTOCOL: u8 = 9
+pub const EXACT_NET_ERR_UNSENT: u8 = 10
+pub const EXACT_TRANSFER_EVENT_PROGRESS: u8 = 1
+pub const EXACT_TRANSFER_EVENT_COMPLETED: u8 = 2
+pub const EXACT_TRANSFER_EVENT_FAILED: u8 = 3
+pub const EXACT_TRANSFER_EVENT_CANCELLED: u8 = 4
+pub const EXACT_WS_TEXT: u8 = 1
+pub const EXACT_WS_BINARY: u8 = 2
+pub const EXACT_WS_PING: u8 = 3
+pub const EXACT_WS_PONG: u8 = 4
+// END GENERATED
+
+pub const PV_NUM: u8 = EXACT_NUMBER
+pub const PV_BOOL: u8 = EXACT_BOOL
+pub const PV_TEXT: u8 = EXACT_TEXT
+pub const PV_UNIT: u8 = EXACT_UNIT
+pub const PV_NONE: u8 = EXACT_NONE
+pub const PV_SOME: u8 = EXACT_SOME
+pub const PV_LIST: u8 = EXACT_LIST
+pub const PV_RECORD: u8 = EXACT_RECORD
 
 pub struct Error {
     pub code: str
@@ -46,6 +214,7 @@ pub extern service Host {
     fn reply_header_copy(rep: u64, name: [u8], mut dst: [u8]) = "exact_bld_reply_header_copy"
     fn reply_error_len(rep: u64) -> u32 = "exact_bld_reply_error_len"
     fn reply_error_copy(rep: u64, mut dst: [u8]) = "exact_bld_reply_error_copy"
+    fn reply_error_kind(rep: u64) -> u32 = "exact_bld_reply_error_kind"
 
     fn table_open(table_h: u64, schema_id: u64, stride: u32, need_null_mask: bool) -> u32 = "exact_bld_table_open"
     fn table_retain(table_h: u64) -> u64 = "exact_bld_table_retain"
@@ -75,6 +244,183 @@ pub extern service Host {
     fn res_len(res_h: u64) -> u32 = "exact_bld_res_len"
     fn res_copy(res_h: u64, mut dst: [u8]) = "exact_bld_res_copy"
     fn res_free(res_h: u64) = "exact_bld_res_free"
+
+    fn call_rt(call: u64) -> u64 = "exact_bld_call_rt"
+    fn call_id(call: u64) -> u64 = "exact_bld_call_id"
+    fn call_by_id(rt: u64, id: u64) -> u64 = "exact_bld_call_by_id"
+    fn bytes_len(h: u64) -> u32 = "exact_bld_bytes_len"
+    fn bytes_copy(h: u64, mut dst: [u8]) = "exact_bld_bytes_copy"
+    fn headers_find_len(h: u64, name: [u8]) -> u32 = "exact_bld_headers_find_len"
+    fn headers_find_copy(h: u64, name: [u8], mut dst: [u8]) = "exact_bld_headers_find_copy"
+
+    fn timer_set(call: u64, ms: u64, tag: u64, ctx: u64) -> u64 = "exact_bld_timer_set"
+    fn timer_set_session(rt: u64, ms: u64, tag: u64, ctx: u64) -> u64 = "exact_bld_timer_set_session"
+    fn timer_clear(rt: u64, tid: u64) = "exact_bld_timer_clear"
+    fn now_ms(rt: u64) -> f64 = "exact_bld_now_ms"
+    fn mono_ns(rt: u64) -> u64 = "exact_bld_mono_ns"
+    fn random_bytes(rt: u64, mut dst: [u8]) = "exact_bld_random_bytes"
+
+    fn svc_data_len(h: u64) -> u32 = "exact_bld_svc_data_len"
+    fn svc_data_copy(h: u64, mut dst: [u8]) = "exact_bld_svc_data_copy"
+    fn svc_meta_len(h: u64) -> u32 = "exact_bld_svc_meta_len"
+    fn svc_meta_copy(h: u64, mut dst: [u8]) = "exact_bld_svc_meta_copy"
+    fn svc_meta_bool(h: u64) -> bool = "exact_bld_svc_meta_bool"
+    fn svc_meta_is_none(h: u64) -> bool = "exact_bld_svc_meta_is_none"
+    fn svc_meta_first_str_len(h: u64) -> u32 = "exact_bld_svc_meta_first_str_len"
+    fn svc_meta_first_str_copy(h: u64, mut dst: [u8]) = "exact_bld_svc_meta_first_str_copy"
+    fn svc_code_len(h: u64) -> u32 = "exact_bld_svc_code_len"
+    fn svc_code_copy(h: u64, mut dst: [u8]) = "exact_bld_svc_code_copy"
+    fn svc_msg_len(h: u64) -> u32 = "exact_bld_svc_msg_len"
+    fn svc_msg_copy(h: u64, mut dst: [u8]) = "exact_bld_svc_msg_copy"
+
+    fn life_state(rt: u64) -> u32 = "exact_bld_life_state"
+    fn life_on_event(rt: u64, tag: u64, ctx: u64) = "exact_bld_life_on_event"
+    fn life_begin_task(call: u64, name: [u8], tag: u64, ctx: u64) = "exact_bld_life_begin_task"
+    fn life_end_task(rt: u64, task_id: u64) = "exact_bld_life_end_task"
+
+    fn secret_send(call: u64, action: u32, key: [u8], data: [u8], has_data: bool, tag: u64, ctx: u64) = "exact_bld_secret_send"
+    fn secret_send_opts(call: u64, action: u32, key: [u8], data: [u8], has_data: bool, accessible: u32, unlock: u32, prompt: [u8], access_group: [u8], tag: u64, ctx: u64) = "exact_bld_secret_send_opts"
+
+    fn file_send(call: u64, action: u32, path: [u8], data: [u8], has_data: bool, tag: u64, ctx: u64) = "exact_bld_file_send"
+    fn file_dirs_len(h: u64, field: u32) -> u32 = "exact_bld_file_dirs_len"
+    fn file_dirs_copy(h: u64, field: u32, mut dst: [u8]) = "exact_bld_file_dirs_copy"
+    fn file_on_change(rt: u64, tag: u64, ctx: u64) = "exact_bld_file_on_change"
+    fn file_watch_start(call: u64, path: [u8], recursive: bool, tag: u64, ctx: u64) = "exact_bld_file_watch_start"
+    fn file_watch_id(h: u64) -> u64 = "exact_bld_file_watch_id"
+    fn file_watch_stop(rt: u64, watch_id: u64) = "exact_bld_file_watch_stop"
+    fn file_pick(call: u64, directory: bool, multiple: bool, writable: bool, types_csv: [u8], tag: u64, ctx: u64) = "exact_bld_file_pick"
+    fn file_pick_count(h: u64) -> u32 = "exact_bld_file_pick_count"
+    fn file_pick_field_len(h: u64, idx: u32, field: u32) -> u32 = "exact_bld_file_pick_field_len"
+    fn file_pick_field_copy(h: u64, idx: u32, field: u32, mut dst: [u8]) = "exact_bld_file_pick_field_copy"
+    fn file_pick_is_dir(h: u64, idx: u32) -> bool = "exact_bld_file_pick_is_dir"
+    fn file_open_picked(call: u64, tok: [u8], writable: bool, tag: u64, ctx: u64) = "exact_bld_file_open_picked"
+    fn file_picked_lease_id(h: u64) -> u64 = "exact_bld_file_picked_lease_id"
+    fn file_picked_path_len(h: u64) -> u32 = "exact_bld_file_picked_path_len"
+    fn file_picked_path_copy(h: u64, mut dst: [u8]) = "exact_bld_file_picked_path_copy"
+    fn file_picked_has_fd(h: u64) -> bool = "exact_bld_file_picked_has_fd"
+    fn file_picked_fd(h: u64) -> i32 = "exact_bld_file_picked_fd"
+    fn file_close_picked(rt: u64, lease_id: u64) = "exact_bld_file_close_picked"
+
+    fn bg_send(call: u64, action: u32, id: [u8], tag: u64, ctx: u64) = "exact_bld_bg_send"
+    fn bg_register(call: u64, id: [u8], kind: [u8], handler: [u8], has_earliest: bool, earliest_ms: f64, req_net: bool, req_chg: bool, tag: u64, ctx: u64) = "exact_bld_bg_register"
+    fn bg_request(call: u64, id: [u8], has_earliest: bool, earliest_ms: f64, req_net: bool, req_chg: bool, tag: u64, ctx: u64) = "exact_bld_bg_request"
+    fn bg_avail_len(h: u64, field: u32) -> u32 = "exact_bld_bg_avail_len"
+    fn bg_avail_copy(h: u64, field: u32, mut dst: [u8]) = "exact_bld_bg_avail_copy"
+
+    fn http_open(rt: u64, call_id: u64, req: u64, body_kind: u32, body_file: [u8], file_start: u64, has_file_len: bool, file_len: u64, resp_kind: u32, save_file: [u8], report_progress: bool, tag: u64, ctx: u64) -> u64 = "exact_bld_http_open"
+    fn http_open_ext(rt: u64, call_id: u64, req: u64, body_kind: u32, has_stream_len: bool, stream_len: u64, body_file: [u8], file_start: u64, has_file_len: bool, file_len: u64, resp_kind: u32, save_file: [u8], report_progress: bool, tag: u64, ctx: u64) -> u64 = "exact_bld_http_open_ext"
+    fn http_read(rt: u64, req_id: u64) = "exact_bld_http_read"
+    fn http_body_chunk(rt: u64, req_id: u64, data: [u8], has_data: bool, eof: bool) = "exact_bld_http_body_chunk"
+    fn http_cancel(rt: u64, req_id: u64) = "exact_bld_http_cancel"
+
+    fn transfer_new(id: [u8], url: [u8], path: [u8]) -> u64 = "exact_bld_transfer_new"
+    fn transfer_method(req: u64, method: [u8]) = "exact_bld_transfer_method"
+    fn transfer_header(req: u64, name: [u8], val: [u8]) = "exact_bld_transfer_header"
+    fn transfer_user_initiated(req: u64, title: [u8], body: [u8]) = "exact_bld_transfer_user_initiated"
+    fn transfer_start_req(call: u64, req: u64, is_upload: bool, tag: u64, ctx: u64) -> u64 = "exact_bld_transfer_start_req"
+    fn transfer_start_download(call: u64, id: [u8], url: [u8], path: [u8], tag: u64, ctx: u64) -> u64 = "exact_bld_transfer_start_download"
+    fn transfer_start_upload(call: u64, id: [u8], url: [u8], path: [u8], tag: u64, ctx: u64) -> u64 = "exact_bld_transfer_start_upload"
+    fn transfer_op(call: u64, op: u32, id: [u8], tag: u64, ctx: u64) -> u64 = "exact_bld_transfer_op"
+    fn transfer_on_event(rt: u64, tag: u64, ctx: u64) -> u64 = "exact_bld_transfer_on_event"
+    fn transfer_off_event(rt: u64, sub_id: u64) = "exact_bld_transfer_off_event"
+    fn transfer_reply_code_len(h: u64) -> u32 = "exact_bld_transfer_reply_code_len"
+    fn transfer_reply_code_copy(h: u64, mut dst: [u8]) = "exact_bld_transfer_reply_code_copy"
+    fn transfer_reply_msg_len(h: u64) -> u32 = "exact_bld_transfer_reply_msg_len"
+    fn transfer_reply_msg_copy(h: u64, mut dst: [u8]) = "exact_bld_transfer_reply_msg_copy"
+    fn transfer_decode_info(rt: u64, rep_h: u64) -> u64 = "exact_bld_transfer_decode_info"
+    fn transfer_decode_opt_info(rt: u64, rep_h: u64) -> u64 = "exact_bld_transfer_decode_opt_info"
+    fn transfer_list_count(rep_h: u64) -> u32 = "exact_bld_transfer_list_count"
+    fn transfer_list_get(rt: u64, rep_h: u64, idx: u32) -> u64 = "exact_bld_transfer_list_get"
+    fn transfer_info_str_len(info_h: u64, field: u32) -> u32 = "exact_bld_transfer_info_str_len"
+    fn transfer_info_str_copy(info_h: u64, field: u32, mut dst: [u8]) = "exact_bld_transfer_info_str_copy"
+    fn transfer_info_bytes_done(info_h: u64) -> u64 = "exact_bld_transfer_info_bytes_done"
+    fn transfer_info_has_total(info_h: u64) -> bool = "exact_bld_transfer_info_has_total"
+    fn transfer_info_bytes_total(info_h: u64) -> u64 = "exact_bld_transfer_info_bytes_total"
+    fn transfer_info_has_status(info_h: u64) -> bool = "exact_bld_transfer_info_has_status"
+    fn transfer_info_status(info_h: u64) -> u32 = "exact_bld_transfer_info_status"
+    fn transfer_info_has_error(info_h: u64) -> bool = "exact_bld_transfer_info_has_error"
+    fn transfer_info_has_body_b64(info_h: u64) -> bool = "exact_bld_transfer_info_has_body_b64"
+    fn transfer_info_header_len(info_h: u64, name: [u8]) -> u32 = "exact_bld_transfer_info_header_len"
+    fn transfer_info_header_copy(info_h: u64, name: [u8], mut dst: [u8]) = "exact_bld_transfer_info_header_copy"
+    fn transfer_opt_state_len(rt: u64, rep_h: u64) -> u32 = "exact_bld_transfer_opt_state_len"
+    fn transfer_opt_state_copy(rt: u64, rep_h: u64, mut dst: [u8]) = "exact_bld_transfer_opt_state_copy"
+    fn transfer_ev_id_len(h: u64) -> u32 = "exact_bld_transfer_ev_id_len"
+    fn transfer_ev_id_copy(h: u64, mut dst: [u8]) = "exact_bld_transfer_ev_id_copy"
+    fn transfer_ev_bytes_done(h: u64) -> u64 = "exact_bld_transfer_ev_bytes_done"
+    fn transfer_ev_has_total(h: u64) -> bool = "exact_bld_transfer_ev_has_total"
+    fn transfer_ev_bytes_total(h: u64) -> u64 = "exact_bld_transfer_ev_bytes_total"
+    fn transfer_ev_has_status(h: u64) -> bool = "exact_bld_transfer_ev_has_status"
+    fn transfer_ev_status(h: u64) -> u32 = "exact_bld_transfer_ev_status"
+    fn transfer_ev_has_error(h: u64) -> bool = "exact_bld_transfer_ev_has_error"
+    fn transfer_ev_error_len(h: u64) -> u32 = "exact_bld_transfer_ev_error_len"
+    fn transfer_ev_error_copy(h: u64, mut dst: [u8]) = "exact_bld_transfer_ev_error_copy"
+    fn transfer_ev_has_body_b64(h: u64) -> bool = "exact_bld_transfer_ev_has_body_b64"
+    fn transfer_ev_body_b64_len(h: u64) -> u32 = "exact_bld_transfer_ev_body_b64_len"
+    fn transfer_ev_body_b64_copy(h: u64, mut dst: [u8]) = "exact_bld_transfer_ev_body_b64_copy"
+    fn transfer_ev_header_len(h: u64, name: [u8]) -> u32 = "exact_bld_transfer_ev_header_len"
+    fn transfer_ev_header_copy(h: u64, name: [u8], mut dst: [u8]) = "exact_bld_transfer_ev_header_copy"
+
+    fn ws_new(url: [u8]) -> u64 = "exact_bld_ws_new"
+    fn ws_header(req: u64, name: [u8], val: [u8]) = "exact_bld_ws_header"
+    fn ws_protocol(req: u64, proto: [u8]) = "exact_bld_ws_protocol"
+    fn ws_connect_req(rt: u64, call_id: u64, req: u64, tag: u64, ctx: u64) -> u64 = "exact_bld_ws_connect_req"
+    fn ws_connect(rt: u64, call_id: u64, url: [u8], proto: [u8], tag: u64, ctx: u64) -> u64 = "exact_bld_ws_connect"
+    fn ws_send(rt: u64, sid: u64, kind: u32, data: [u8]) -> u64 = "exact_bld_ws_send"
+    fn ws_read(rt: u64, sid: u64, credits: u32) = "exact_bld_ws_read"
+    fn ws_close(rt: u64, sid: u64, code: u32, reason: [u8]) = "exact_bld_ws_close"
+    fn ws_drop(rt: u64, sid: u64) = "exact_bld_ws_drop"
+    fn ws_open_header_len(h: u64, name: [u8]) -> u32 = "exact_bld_ws_open_header_len"
+    fn ws_open_header_copy(h: u64, name: [u8], mut dst: [u8]) = "exact_bld_ws_open_header_copy"
+    fn ws_sent_seq(h: u64) -> u64 = "exact_bld_ws_sent_seq"
+    fn ws_closed_clean(h: u64) -> bool = "exact_bld_ws_closed_clean"
+    fn net_error_kind_name_len(kind: u32) -> u32 = "exact_bld_net_error_kind_name_len"
+    fn net_error_kind_name_copy(kind: u32, mut dst: [u8]) = "exact_bld_net_error_kind_name_copy"
+    fn http_error_code_len(kind: u32) -> u32 = "exact_bld_http_error_code_len"
+    fn http_error_code_copy(kind: u32, mut dst: [u8]) = "exact_bld_http_error_code_copy"
+    fn ws_error_code_len(kind: u32) -> u32 = "exact_bld_ws_error_code_len"
+    fn ws_error_code_copy(kind: u32, mut dst: [u8]) = "exact_bld_ws_error_code_copy"
+    fn ws_error_has_status(h: u64) -> bool = "exact_bld_ws_error_has_status"
+    fn ws_error_status(h: u64) -> u32 = "exact_bld_ws_error_status"
+    fn ws_error_header_len(h: u64, name: [u8]) -> u32 = "exact_bld_ws_error_header_len"
+    fn ws_error_header_copy(h: u64, name: [u8], mut dst: [u8]) = "exact_bld_ws_error_header_copy"
+    fn transfer_error_kind(h: u64) -> u32 = "exact_bld_transfer_error_kind"
+    fn transfer_error_code_len(h: u64) -> u32 = "exact_bld_transfer_error_code_len"
+    fn transfer_error_code_copy(h: u64, mut dst: [u8]) = "exact_bld_transfer_error_code_copy"
+
+    fn pkg_call(call: u64, pkg: [u8], op: [u8], args: [u8], view: [u8], has_view: bool, tag: u64, ctx: u64) = "exact_bld_pkg_call"
+    fn pkg_subscribe(call: u64, pkg: [u8], ev: [u8], args: [u8], view: [u8], has_view: bool, tag: u64, ctx: u64) -> u64 = "exact_bld_pkg_subscribe"
+    fn pkg_unsubscribe(rt: u64, sub_id: u64) = "exact_bld_pkg_unsubscribe"
+    fn pkg_value_len(h: u64) -> u32 = "exact_bld_pkg_value_len"
+    fn pkg_value_copy(h: u64, mut dst: [u8]) = "exact_bld_pkg_value_copy"
+    fn pkg_code_len(h: u64) -> u32 = "exact_bld_pkg_code_len"
+    fn pkg_code_copy(h: u64, mut dst: [u8]) = "exact_bld_pkg_code_copy"
+    fn pkg_msg_len(h: u64) -> u32 = "exact_bld_pkg_msg_len"
+    fn pkg_msg_copy(h: u64, mut dst: [u8]) = "exact_bld_pkg_msg_copy"
+    fn pkg_resolve_bytes_len(rt: u64, rep_h: u64, text: [u8]) -> u32 = "exact_bld_pkg_resolve_bytes_len"
+    fn pkg_resolve_bytes_copy(rt: u64, rep_h: u64, text: [u8], mut dst: [u8]) = "exact_bld_pkg_resolve_bytes_copy"
+
+    fn platform_main_thread(call: u64, tag: u64, ctx: u64) = "exact_bld_platform_main_thread"
+
+    fn stream_open(call: u64, mode: u32, cap: u32) = "exact_bld_stream_open"
+    fn stream_on_demand(call: u64, tag: u64, ctx: u64) = "exact_bld_stream_on_demand"
+    fn stream_emit_raw(call: u64, pv: [u8]) = "exact_bld_stream_emit_raw"
+    fn stream_emit_table(call: u64, table_h: u64) = "exact_bld_stream_emit_table"
+    fn stream_emit_bytes(call: u64, data: [u8]) = "exact_bld_stream_emit_bytes"
+    fn stream_end(call: u64) = "exact_bld_stream_end"
+    fn refresh(rt: u64, source: [u8]) = "exact_bld_refresh"
+    fn refresh_many(rt: u64, sources_csv: [u8]) = "exact_bld_refresh_many"
+    fn refresh_all(rt: u64) = "exact_bld_refresh_all"
+    fn refresher_new(rt: u64) -> u64 = "exact_bld_refresher_new"
+    fn refresher_clone(r: u64) -> u64 = "exact_bld_refresher_clone"
+    fn refresher_free(r: u64) = "exact_bld_refresher_free"
+    fn refresher_refresh(r: u64, source: [u8]) = "exact_bld_refresher_refresh"
+    fn refresher_refresh_many(r: u64, sources_csv: [u8]) = "exact_bld_refresher_refresh_many"
+    fn refresher_refresh_all(r: u64) = "exact_bld_refresher_refresh_all"
+    fn refresher_wake(r: u64) = "exact_bld_refresher_wake"
+    fn on_wake(rt: u64, tag: u64, ctx: u64) -> u64 = "exact_bld_on_wake"
+    fn off_wake(rt: u64, sub_id: u64) = "exact_bld_off_wake"
+    fn direct_ret_str(data: [u8]) -> i32 = "exact_bld_direct_ret_str"
+    // EXACT_PACKAGE_HOST_METHODS
 }
 
 fn str_bytes(s: str) -> Vec<u8> {
@@ -88,6 +434,11 @@ pub struct Call {
 
 pub fn answer_raw(call: Call, pv: [u8]) needs { Host } {
     Host.answer_raw(call.raw, pv)
+}
+
+pub fn direct_ret_str(s: str) -> i32 needs { Host } {
+    let b = str_bytes(s)
+    Host.direct_ret_str(b.view_of())
 }
 
 pub fn fail(call: Call, code: str, message: str) needs { Host } {
@@ -211,6 +562,10 @@ pub fn reply_error(rep: HttpReply) -> str needs { Host } {
     let b = std.bytes.Bytes.zeroed(n)
     Host.reply_error_copy(rep.raw, mut b.slice_mut(0, n))
     b.into_str_lossy()
+}
+
+pub fn reply_error_kind(rep: HttpReply) -> u32 needs { Host } {
+    Host.reply_error_kind(rep.raw)
 }
 
 pub fn slab_str(view_h: u64, row: u32, stride: u32, offset: u32) -> str needs { Host } {
@@ -429,3 +784,468 @@ pub fn json_encode_pv(type_id: u32, pv: [u8]) -> str needs { Host } fails { Erro
     }
     text
 }
+
+// --- Services, streaming HTTP, transfers, WebSockets, sockets, packages, platform, streams, refresh ---
+pub const HTTP_EV_HEAD: u32 = 1
+pub const HTTP_EV_CHUNK: u32 = 2
+pub const HTTP_EV_BODY_WANT: u32 = 3
+pub const HTTP_EV_PROGRESS: u32 = 4
+pub const HTTP_EV_FILE_DONE: u32 = 5
+pub const HTTP_EV_FAILED: u32 = 6
+
+pub const WS_EV_OPEN: u32 = 1
+pub const WS_EV_MESSAGE: u32 = 2
+pub const WS_EV_SENT: u32 = 3
+pub const WS_EV_CLOSED: u32 = 4
+pub const WS_EV_FAILED: u32 = 5
+
+@derive(Copy)
+pub struct SvcReply {
+    pub raw: u64
+    pub task_id: u64
+    pub remaining_ms: u64
+    pub ok: bool
+    pub has_data: bool
+    pub has_remaining_ms: bool
+}
+
+@derive(Copy)
+pub struct HttpStreamEvent {
+    pub raw: u64
+    pub a: u64
+    pub b: u64
+    pub kind: u32
+    pub flags: u32
+}
+
+@derive(Copy)
+pub struct TransferEvent {
+    pub raw: u64
+    pub kind: u32
+    pub ok: bool
+}
+
+@derive(Copy)
+pub struct WsEvent {
+    pub raw: u64
+    pub kind: u32
+    pub code: u32
+}
+
+@derive(Copy)
+pub struct PkgReply {
+    pub raw: u64
+    pub rt: u64
+    pub event_kind: u32
+    pub ok: bool
+}
+
+@derive(Copy)
+pub struct PlatformHandles {
+    pub platform_kind: u32
+    pub android_application: u64
+    pub android_activity: u64
+    pub java_vm: u64
+    pub class_loader: u64
+    pub ios_window_scene: u64
+    pub ios_window: u64
+    pub ios_view_controller: u64
+    pub macos_window: u64
+    pub windows_hwnd: u64
+    pub linux_gtk_window: u64
+}
+
+pub fn call_rt(call: Call) -> u64 needs { Host } { Host.call_rt(call.raw) }
+pub fn call_id(call: Call) -> u64 needs { Host } { Host.call_id(call.raw) }
+pub fn call_by_id(rt: u64, id: u64) -> Call needs { Host } { Call { raw: Host.call_by_id(rt, id) } }
+
+pub fn bytes_bytes(h: u64) -> std.bytes.Bytes needs { Host } {
+    let n: u64 = Host.bytes_len(h).to_u64()
+    if n == 0 { return std.bytes.Bytes.new() }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.bytes_copy(h, mut b.slice_mut(0, n))
+    b
+}
+
+pub fn bytes_str(h: u64) -> str needs { Host } {
+    bytes_bytes(h).into_str_lossy()
+}
+
+pub fn timer_set(call: Call, ms: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
+    Host.timer_set(call.raw, ms, tag, ctx)
+}
+pub fn timer_set_session(rt: u64, ms: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
+    Host.timer_set_session(rt, ms, tag, ctx)
+}
+pub fn timer_clear(rt: u64, tid: u64) needs { Host } { Host.timer_clear(rt, tid) }
+pub fn clock_now_ms(rt: u64) -> f64 needs { Host } { Host.now_ms(rt) }
+pub fn clock_mono_ns(rt: u64) -> u64 needs { Host } { Host.mono_ns(rt) }
+pub fn random_bytes(rt: u64, n: u64) -> std.bytes.Bytes needs { Host } {
+    if n == 0 { return std.bytes.Bytes.new() }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.random_bytes(rt, mut b.slice_mut(0, n))
+    b
+}
+
+pub fn svc_data(rep: SvcReply) -> std.bytes.Bytes needs { Host } {
+    let n: u64 = Host.svc_data_len(rep.raw).to_u64()
+    if n == 0 { return std.bytes.Bytes.new() }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.svc_data_copy(rep.raw, mut b.slice_mut(0, n))
+    b
+}
+pub fn svc_data_str(rep: SvcReply) -> str needs { Host } { svc_data(rep).into_str_lossy() }
+pub fn svc_meta(rep: SvcReply) -> std.bytes.Bytes needs { Host } {
+    let n: u64 = Host.svc_meta_len(rep.raw).to_u64()
+    if n == 0 { return std.bytes.Bytes.new() }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.svc_meta_copy(rep.raw, mut b.slice_mut(0, n))
+    b
+}
+pub fn svc_meta_bool(rep: SvcReply) -> bool needs { Host } { Host.svc_meta_bool(rep.raw) }
+pub fn svc_meta_is_none(rep: SvcReply) -> bool needs { Host } { Host.svc_meta_is_none(rep.raw) }
+pub fn svc_meta_first_str(rep: SvcReply) -> str needs { Host } {
+    let n: u64 = Host.svc_meta_first_str_len(rep.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.svc_meta_first_str_copy(rep.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn svc_code(rep: SvcReply) -> str needs { Host } {
+    let n: u64 = Host.svc_code_len(rep.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.svc_code_copy(rep.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn svc_message(rep: SvcReply) -> str needs { Host } {
+    let n: u64 = Host.svc_msg_len(rep.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.svc_msg_copy(rep.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn life_state(rt: u64) -> u32 needs { Host } { Host.life_state(rt) }
+pub fn life_on_event(rt: u64, tag: u64, ctx: u64) needs { Host } { Host.life_on_event(rt, tag, ctx) }
+pub fn life_begin_task(call: Call, name: str, tag: u64, ctx: u64) needs { Host } {
+    let nb = str_bytes(name)
+    Host.life_begin_task(call.raw, nb.view_of(), tag, ctx)
+}
+pub fn life_end_task(rt: u64, task_id: u64) needs { Host } { Host.life_end_task(rt, task_id) }
+
+pub fn secret_read(call: Call, key: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let empty: Vec<u8> = []
+    Host.secret_send(call.raw, EXACT_SECRET_READ.to_u32(), kb.view_of(), empty.view_of(), false, tag, ctx)
+}
+pub fn secret_write(call: Call, key: str, data: [u8], tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    Host.secret_send(call.raw, EXACT_SECRET_WRITE.to_u32(), kb.view_of(), data, true, tag, ctx)
+}
+pub fn secret_write_str(call: Call, key: str, data: str, tag: u64, ctx: u64) needs { Host } {
+    let db = str_bytes(data)
+    secret_write(call, key, db.view_of(), tag, ctx)
+}
+pub fn secret_delete(call: Call, key: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let empty: Vec<u8> = []
+    Host.secret_send(call.raw, EXACT_SECRET_DELETE.to_u32(), kb.view_of(), empty.view_of(), false, tag, ctx)
+}
+pub fn secret_key_make(call: Call, key: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let empty: Vec<u8> = []
+    Host.secret_send(call.raw, EXACT_SECRET_KEY_MAKE.to_u32(), kb.view_of(), empty.view_of(), false, tag, ctx)
+}
+pub fn secret_key_public(call: Call, key: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let empty: Vec<u8> = []
+    Host.secret_send(call.raw, EXACT_SECRET_KEY_PUBLIC.to_u32(), kb.view_of(), empty.view_of(), false, tag, ctx)
+}
+pub fn secret_key_sign(call: Call, key: str, data: [u8], tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    Host.secret_send(call.raw, EXACT_SECRET_KEY_SIGN.to_u32(), kb.view_of(), data, true, tag, ctx)
+}
+pub fn secret_key_decrypt(call: Call, key: str, data: [u8], tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    Host.secret_send(call.raw, EXACT_SECRET_KEY_DECRYPT.to_u32(), kb.view_of(), data, true, tag, ctx)
+}
+pub fn secret_key_agree(call: Call, key: str, peer_pub: [u8], tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    Host.secret_send(call.raw, EXACT_SECRET_KEY_AGREE.to_u32(), kb.view_of(), peer_pub, true, tag, ctx)
+}
+pub fn secret_key_delete(call: Call, key: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let empty: Vec<u8> = []
+    Host.secret_send(call.raw, EXACT_SECRET_KEY_DELETE.to_u32(), kb.view_of(), empty.view_of(), false, tag, ctx)
+}
+
+pub fn secret_read_opts(call: Call, key: str, acc: u32, unlock: u32, prompt: str, group: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let pr = str_bytes(prompt)
+    let ag = str_bytes(group)
+    let empty: Vec<u8> = []
+    Host.secret_send_opts(call.raw, EXACT_SECRET_READ.to_u32(), kb.view_of(), empty.view_of(), false, acc, unlock, pr.view_of(), ag.view_of(), tag, ctx)
+}
+pub fn secret_write_opts(call: Call, key: str, data: [u8], acc: u32, unlock: u32, prompt: str, group: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let pr = str_bytes(prompt)
+    let ag = str_bytes(group)
+    Host.secret_send_opts(call.raw, EXACT_SECRET_WRITE.to_u32(), kb.view_of(), data, true, acc, unlock, pr.view_of(), ag.view_of(), tag, ctx)
+}
+pub fn secret_delete_opts(call: Call, key: str, acc: u32, unlock: u32, prompt: str, group: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let pr = str_bytes(prompt)
+    let ag = str_bytes(group)
+    let empty: Vec<u8> = []
+    Host.secret_send_opts(call.raw, EXACT_SECRET_DELETE.to_u32(), kb.view_of(), empty.view_of(), false, acc, unlock, pr.view_of(), ag.view_of(), tag, ctx)
+}
+pub fn secret_key_make_opts(call: Call, key: str, acc: u32, unlock: u32, prompt: str, group: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let pr = str_bytes(prompt)
+    let ag = str_bytes(group)
+    let empty: Vec<u8> = []
+    Host.secret_send_opts(call.raw, EXACT_SECRET_KEY_MAKE.to_u32(), kb.view_of(), empty.view_of(), false, acc, unlock, pr.view_of(), ag.view_of(), tag, ctx)
+}
+pub fn secret_key_public_opts(call: Call, key: str, acc: u32, unlock: u32, prompt: str, group: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let pr = str_bytes(prompt)
+    let ag = str_bytes(group)
+    let empty: Vec<u8> = []
+    Host.secret_send_opts(call.raw, EXACT_SECRET_KEY_PUBLIC.to_u32(), kb.view_of(), empty.view_of(), false, acc, unlock, pr.view_of(), ag.view_of(), tag, ctx)
+}
+pub fn secret_key_sign_opts(call: Call, key: str, data: [u8], acc: u32, unlock: u32, prompt: str, group: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let pr = str_bytes(prompt)
+    let ag = str_bytes(group)
+    Host.secret_send_opts(call.raw, EXACT_SECRET_KEY_SIGN.to_u32(), kb.view_of(), data, true, acc, unlock, pr.view_of(), ag.view_of(), tag, ctx)
+}
+pub fn secret_key_decrypt_opts(call: Call, key: str, data: [u8], acc: u32, unlock: u32, prompt: str, group: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let pr = str_bytes(prompt)
+    let ag = str_bytes(group)
+    Host.secret_send_opts(call.raw, EXACT_SECRET_KEY_DECRYPT.to_u32(), kb.view_of(), data, true, acc, unlock, pr.view_of(), ag.view_of(), tag, ctx)
+}
+pub fn secret_key_agree_opts(call: Call, key: str, peer_pub: [u8], acc: u32, unlock: u32, prompt: str, group: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let pr = str_bytes(prompt)
+    let ag = str_bytes(group)
+    Host.secret_send_opts(call.raw, EXACT_SECRET_KEY_AGREE.to_u32(), kb.view_of(), peer_pub, true, acc, unlock, pr.view_of(), ag.view_of(), tag, ctx)
+}
+pub fn secret_key_delete_opts(call: Call, key: str, acc: u32, unlock: u32, prompt: str, group: str, tag: u64, ctx: u64) needs { Host } {
+    let kb = str_bytes(key)
+    let pr = str_bytes(prompt)
+    let ag = str_bytes(group)
+    let empty: Vec<u8> = []
+    Host.secret_send_opts(call.raw, EXACT_SECRET_KEY_DELETE.to_u32(), kb.view_of(), empty.view_of(), false, acc, unlock, pr.view_of(), ag.view_of(), tag, ctx)
+}
+
+pub fn file_dirs(call: Call, tag: u64, ctx: u64) needs { Host } {
+    let empty: Vec<u8> = []
+    Host.file_send(call.raw, EXACT_FILE_DIRS.to_u32(), empty.view_of(), empty.view_of(), false, tag, ctx)
+}
+pub fn file_dirs_field(rep: SvcReply, field: u32) -> str needs { Host } {
+    let n: u64 = Host.file_dirs_len(rep.raw, field).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.file_dirs_copy(rep.raw, field, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn file_asset(call: Call, path: str, tag: u64, ctx: u64) needs { Host } {
+    let pb = str_bytes(path)
+    let empty: Vec<u8> = []
+    Host.file_send(call.raw, EXACT_FILE_ASSET.to_u32(), pb.view_of(), empty.view_of(), false, tag, ctx)
+}
+pub fn file_private_read(call: Call, path: str, tag: u64, ctx: u64) needs { Host } {
+    let pb = str_bytes(path)
+    let empty: Vec<u8> = []
+    Host.file_send(call.raw, EXACT_FILE_PRIVATE_READ.to_u32(), pb.view_of(), empty.view_of(), false, tag, ctx)
+}
+pub fn file_private_write(call: Call, path: str, data: [u8], tag: u64, ctx: u64) needs { Host } {
+    let pb = str_bytes(path)
+    Host.file_send(call.raw, EXACT_FILE_PRIVATE_WRITE.to_u32(), pb.view_of(), data, true, tag, ctx)
+}
+pub fn file_private_write_str(call: Call, path: str, data: str, tag: u64, ctx: u64) needs { Host } {
+    let db = str_bytes(data)
+    file_private_write(call, path, db.view_of(), tag, ctx)
+}
+pub fn file_private_remove(call: Call, path: str, tag: u64, ctx: u64) needs { Host } {
+    let pb = str_bytes(path)
+    let empty: Vec<u8> = []
+    Host.file_send(call.raw, EXACT_FILE_PRIVATE_REMOVE.to_u32(), pb.view_of(), empty.view_of(), false, tag, ctx)
+}
+pub fn file_private_list(call: Call, dir: str, tag: u64, ctx: u64) needs { Host } {
+    let pb = str_bytes(dir)
+    let empty: Vec<u8> = []
+    Host.file_send(call.raw, EXACT_FILE_PRIVATE_LIST.to_u32(), pb.view_of(), empty.view_of(), false, tag, ctx)
+}
+pub fn file_on_change(rt: u64, tag: u64, ctx: u64) needs { Host } {
+    Host.file_on_change(rt, tag, ctx)
+}
+pub fn file_watch_start(call: Call, path: str, recursive: bool, tag: u64, ctx: u64) needs { Host } {
+    let pb = str_bytes(path)
+    Host.file_watch_start(call.raw, pb.view_of(), recursive, tag, ctx)
+}
+pub fn file_watch_id(rep: SvcReply) -> u64 needs { Host } { Host.file_watch_id(rep.raw) }
+pub fn file_watch_stop(rt: u64, watch_id: u64) needs { Host } { Host.file_watch_stop(rt, watch_id) }
+pub fn file_pick(call: Call, directory: bool, multiple: bool, writable: bool, types_csv: str, tag: u64, ctx: u64) needs { Host } {
+    let tb = str_bytes(types_csv)
+    Host.file_pick(call.raw, directory, multiple, writable, tb.view_of(), tag, ctx)
+}
+pub fn file_pick_count(rep: SvcReply) -> u32 needs { Host } { Host.file_pick_count(rep.raw) }
+pub fn file_pick_field(rep: SvcReply, idx: u32, field: u32) -> str needs { Host } {
+    let n: u64 = Host.file_pick_field_len(rep.raw, idx, field).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.file_pick_field_copy(rep.raw, idx, field, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn file_pick_is_dir(rep: SvcReply, idx: u32) -> bool needs { Host } {
+    Host.file_pick_is_dir(rep.raw, idx)
+}
+pub fn file_open_picked(call: Call, token: str, writable: bool, tag: u64, ctx: u64) needs { Host } {
+    let tb = str_bytes(token)
+    Host.file_open_picked(call.raw, tb.view_of(), writable, tag, ctx)
+}
+pub fn file_picked_lease_id(rep: SvcReply) -> u64 needs { Host } { Host.file_picked_lease_id(rep.raw) }
+pub fn file_picked_path(rep: SvcReply) -> str needs { Host } {
+    let n: u64 = Host.file_picked_path_len(rep.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.file_picked_path_copy(rep.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn file_picked_has_fd(rep: SvcReply) -> bool needs { Host } { Host.file_picked_has_fd(rep.raw) }
+pub fn file_picked_fd(rep: SvcReply) -> i32 needs { Host } { Host.file_picked_fd(rep.raw) }
+pub fn file_close_picked(rt: u64, lease_id: u64) needs { Host } { Host.file_close_picked(rt, lease_id) }
+
+pub fn bg_availability(call: Call, tag: u64, ctx: u64) needs { Host } {
+    let empty: Vec<u8> = []
+    Host.bg_send(call.raw, EXACT_BG_AVAILABILITY.to_u32(), empty.view_of(), tag, ctx)
+}
+pub fn bg_register(call: Call, id: str, kind: str, handler: str, has_earliest: bool, earliest_ms: f64, req_net: bool, req_chg: bool, tag: u64, ctx: u64) needs { Host } {
+    let ib = str_bytes(id)
+    let kb = str_bytes(kind)
+    let hb = str_bytes(handler)
+    Host.bg_register(call.raw, ib.view_of(), kb.view_of(), hb.view_of(), has_earliest, earliest_ms, req_net, req_chg, tag, ctx)
+}
+pub fn bg_request(call: Call, id: str, has_earliest: bool, earliest_ms: f64, req_net: bool, req_chg: bool, tag: u64, ctx: u64) needs { Host } {
+    let ib = str_bytes(id)
+    Host.bg_request(call.raw, ib.view_of(), has_earliest, earliest_ms, req_net, req_chg, tag, ctx)
+}
+pub fn bg_unregister(call: Call, id: str, tag: u64, ctx: u64) needs { Host } {
+    let ib = str_bytes(id)
+    Host.bg_send(call.raw, EXACT_BG_UNREGISTER.to_u32(), ib.view_of(), tag, ctx)
+}
+pub fn bg_avail_lifetime(rep: SvcReply) -> str needs { Host } {
+    let n: u64 = Host.bg_avail_len(rep.raw, 0).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.bg_avail_copy(rep.raw, 0, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn bg_avail_reason(rep: SvcReply) -> str needs { Host } {
+    let n: u64 = Host.bg_avail_len(rep.raw, 1).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.bg_avail_copy(rep.raw, 1, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+
+pub fn pkg_call(call: Call, pkg: str, op: str, args: [u8], view: [u8], has_view: bool, tag: u64, ctx: u64) needs { Host } {
+    let pb = str_bytes(pkg)
+    let ob = str_bytes(op)
+    Host.pkg_call(call.raw, pb.view_of(), ob.view_of(), args, view, has_view, tag, ctx)
+}
+pub fn pkg_subscribe(call: Call, pkg: str, ev: str, args: [u8], view: [u8], has_view: bool, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let pb = str_bytes(pkg)
+    let eb = str_bytes(ev)
+    Host.pkg_subscribe(call.raw, pb.view_of(), eb.view_of(), args, view, has_view, tag, ctx)
+}
+pub fn pkg_unsubscribe(rt: u64, sub_id: u64) needs { Host } { Host.pkg_unsubscribe(rt, sub_id) }
+pub fn pkg_reply_value(rep: PkgReply) -> std.bytes.Bytes needs { Host } {
+    let n: u64 = Host.pkg_value_len(rep.raw).to_u64()
+    if n == 0 { return std.bytes.Bytes.new() }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.pkg_value_copy(rep.raw, mut b.slice_mut(0, n))
+    b
+}
+pub fn pkg_reply_code(rep: PkgReply) -> str needs { Host } {
+    let n: u64 = Host.pkg_code_len(rep.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.pkg_code_copy(rep.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn pkg_reply_message(rep: PkgReply) -> str needs { Host } {
+    let n: u64 = Host.pkg_msg_len(rep.raw).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.pkg_msg_copy(rep.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn pkg_resolve_bytes(rep: PkgReply, text: str) -> std.bytes.Bytes needs { Host } {
+    let tb = str_bytes(text)
+    let n: u64 = Host.pkg_resolve_bytes_len(rep.rt, rep.raw, tb.view_of()).to_u64()
+    if n == 0 { return std.bytes.Bytes.new() }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.pkg_resolve_bytes_copy(rep.rt, rep.raw, tb.view_of(), mut b.slice_mut(0, n))
+    b
+}
+
+pub fn platform_main_thread(call: Call, tag: u64, ctx: u64) needs { Host } {
+    Host.platform_main_thread(call.raw, tag, ctx)
+}
+pub fn platform_kind_label(kind: u32) -> str {
+    if kind == EXACT_PLATFORM_HOSTLESS.to_u32() { return "hostless" }
+    if kind == EXACT_PLATFORM_IOS.to_u32() { return "ios" }
+    if kind == EXACT_PLATFORM_MACOS.to_u32() { return "macos" }
+    if kind == EXACT_PLATFORM_ANDROID.to_u32() { return "android" }
+    if kind == EXACT_PLATFORM_WINDOWS.to_u32() { return "windows" }
+    if kind == EXACT_PLATFORM_LINUX.to_u32() { return "linux" }
+    if kind == EXACT_PLATFORM_WEB.to_u32() { return "web" }
+    if kind == EXACT_PLATFORM_WATCHOS.to_u32() { return "watchos" }
+    "unknown"
+}
+
+pub fn stream_open_latest(call: Call) needs { Host } { Host.stream_open(call.raw, EXACT_STREAM_LATEST.to_u32(), 1) }
+pub fn stream_open_every(call: Call, cap: u32) needs { Host } { Host.stream_open(call.raw, EXACT_STREAM_EVERY.to_u32(), cap) }
+pub fn stream_on_demand(call: Call, tag: u64, ctx: u64) needs { Host } { Host.stream_on_demand(call.raw, tag, ctx) }
+pub fn stream_emit_raw(call: Call, pv: [u8]) needs { Host } { Host.stream_emit_raw(call.raw, pv) }
+pub fn stream_emit_f64(call: Call, v: f64) needs { Host } {
+    let b = std.bytes.Bytes.new()
+    pv_w_f64(mut b, v)
+    Host.stream_emit_raw(call.raw, b.view_of())
+}
+pub fn stream_emit_table_handle(call: Call, table_h: u64) needs { Host } { Host.stream_emit_table(call.raw, table_h) }
+pub fn stream_emit_bytes(call: Call, data: [u8]) needs { Host } { Host.stream_emit_bytes(call.raw, data) }
+pub fn stream_emit_bytes_str(call: Call, data: str) needs { Host } {
+    let db = str_bytes(data)
+    Host.stream_emit_bytes(call.raw, db.view_of())
+}
+pub fn stream_end(call: Call) needs { Host } { Host.stream_end(call.raw) }
+
+pub fn refresh(rt: u64, source: str) needs { Host } {
+    let sb = str_bytes(source)
+    Host.refresh(rt, sb.view_of())
+}
+pub fn refresh_many(rt: u64, sources_csv: str) needs { Host } {
+    let sb = str_bytes(sources_csv)
+    Host.refresh_many(rt, sb.view_of())
+}
+pub fn refresh_all(rt: u64) needs { Host } { Host.refresh_all(rt) }
+pub fn refresher_new(rt: u64) -> u64 needs { Host } { Host.refresher_new(rt) }
+pub fn refresher_clone(r: u64) -> u64 needs { Host } { Host.refresher_clone(r) }
+pub fn refresher_free(r: u64) needs { Host } { Host.refresher_free(r) }
+pub fn refresher_refresh(r: u64, source: str) needs { Host } {
+    let sb = str_bytes(source)
+    Host.refresher_refresh(r, sb.view_of())
+}
+pub fn refresher_refresh_many(r: u64, sources_csv: str) needs { Host } {
+    let sb = str_bytes(sources_csv)
+    Host.refresher_refresh_many(r, sb.view_of())
+}
+pub fn refresher_refresh_all(r: u64) needs { Host } { Host.refresher_refresh_all(r) }
+pub fn refresher_wake(r: u64) needs { Host } { Host.refresher_wake(r) }
+pub fn on_wake_register(rt: u64, tag: u64, ctx: u64) -> u64 needs { Host } { Host.on_wake(rt, tag, ctx) }
+pub fn on_wake_remove(rt: u64, sub_id: u64) needs { Host } { Host.off_wake(rt, sub_id) }

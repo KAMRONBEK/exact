@@ -16,6 +16,19 @@ pub(crate) struct LaserHooks {
     pub has_on_http: bool,
     pub has_on_drop: bool,
     pub has_app_init: bool,
+    pub has_app_init_rt: bool,
+    pub has_on_timer: bool,
+    pub has_on_life: bool,
+    pub has_on_service: bool,
+    pub has_on_file_change: bool,
+    pub has_on_http_stream: bool,
+    pub has_on_transfer: bool,
+    pub has_on_ws: bool,
+    pub has_on_package: bool,
+    pub has_on_main: bool,
+    pub has_on_platform: bool,
+    pub has_on_stream_demand: bool,
+    pub has_on_wake: bool,
 }
 
 /// Scans `app.lsr` for optional lifecycle/callback functions at column 0.
@@ -28,8 +41,39 @@ pub(crate) fn scan_laser_hooks(text: &str) -> LaserHooks {
             h.has_on_http = true;
         } else if l.starts_with("fn on_drop(") {
             h.has_on_drop = true;
-        } else if l.starts_with("fn app_init(") {
+        } else if let Some(rest) = l.strip_prefix("fn app_init(") {
             h.has_app_init = true;
+            if rest
+                .split(')')
+                .next()
+                .is_some_and(|args| args.contains(','))
+            {
+                h.has_app_init_rt = true;
+            }
+        } else if l.starts_with("fn on_timer(") {
+            h.has_on_timer = true;
+        } else if l.starts_with("fn on_life(") {
+            h.has_on_life = true;
+        } else if l.starts_with("fn on_service(") {
+            h.has_on_service = true;
+        } else if l.starts_with("fn on_file_change(") {
+            h.has_on_file_change = true;
+        } else if l.starts_with("fn on_http_stream(") {
+            h.has_on_http_stream = true;
+        } else if l.starts_with("fn on_transfer(") {
+            h.has_on_transfer = true;
+        } else if l.starts_with("fn on_ws(") {
+            h.has_on_ws = true;
+        } else if l.starts_with("fn on_package(") {
+            h.has_on_package = true;
+        } else if l.starts_with("fn on_main(") {
+            h.has_on_main = true;
+        } else if l.starts_with("fn on_platform(") {
+            h.has_on_platform = true;
+        } else if l.starts_with("fn on_stream_demand(") {
+            h.has_on_stream_demand = true;
+        } else if l.starts_with("fn on_wake(") {
+            h.has_on_wake = true;
         }
     }
     h
@@ -231,8 +275,14 @@ fn find_laser_fn_signature(src: &str, fn_name: &str) -> Option<(String, String)>
         let close = after.find(')')?;
         let params = after[..close].trim().to_owned();
         let rest = after[close + 1..].trim();
-        let rest = rest.strip_prefix("->")?.trim();
-        let ret = rest.strip_suffix(':')?.trim().to_owned();
+        let body = rest.strip_suffix(':')?.trim();
+        let ret = if let Some(after_arrow) = body.strip_prefix("->") {
+            after_arrow.trim().to_owned()
+        } else if body.is_empty() || body.starts_with("or ") {
+            body.to_owned()
+        } else {
+            continue;
+        };
         return Some((params, ret));
     }
     None
@@ -320,6 +370,18 @@ fn parse_laser_return(
     shapes: &ContractShapes,
 ) -> Result<(DirectReturn, bool), String> {
     let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok((DirectReturn::Unit, false));
+    }
+    if let Some(err_ty) = trimmed.strip_prefix("or ") {
+        if err_ty.trim() != "ExactErr" {
+            return Err(sig_err(
+                fn_name,
+                &format!("fallible direct functions must return `or ExactErr`, not `{trimmed}`"),
+            ));
+        }
+        return Ok((DirectReturn::Unit, true));
+    }
     let (inner, fallible) = if let Some((ok_ty, err_ty)) = trimmed.split_once(" or ") {
         if err_ty.trim() != "ExactErr" {
             return Err(sig_err(
@@ -338,6 +400,9 @@ fn parse_laser_return(
     }
     if inner == "bool" {
         return Ok((DirectReturn::Bool, fallible));
+    }
+    if inner == "u8[+]" || inner == "u8[]" {
+        return Ok((DirectReturn::String, fallible));
     }
     if let Some(rec_name) = inner.strip_suffix("Table") {
         if let Some(unit_field) = shapes.unit_fields.get(rec_name) {
@@ -370,7 +435,7 @@ fn parse_laser_return(
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported return type `{raw}` (expected `f64`, `bool`, `<Record>Table`, a flat numeric/bool Contract record, or `<T> or ExactErr`)"
+            "unsupported return type `{raw}` (expected unit, `f64`, `bool`, `u8[+]`/`u8[]`, `<Record>Table`, a flat numeric/bool Contract record, or `<T> or ExactErr`)"
         ),
     ))
 }

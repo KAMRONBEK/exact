@@ -15,8 +15,8 @@
 #![cfg(unix)]
 
 use exact_library_build::{
-    c_types_source, codegen::ContractPlans, cpp_types_source, find_blood, find_laser, find_zig,
-    host_target, CrateType, Language, Package,
+    c_types_source, codegen::ContractPlans, cpp_types_source, find_laser, find_zig, host_target,
+    CrateType, Language, Package,
 };
 use std::{
     fs,
@@ -774,6 +774,7 @@ fn zig_zero_copy_tables_pass_under_asan() {
         .arg(root.join("app-library/abi/include"))
         .arg("-I")
         .arg(root.join("app-library/c"))
+        .arg(root.join("app-library/zig/exact_zig_bridge.c"))
         .arg(&ll_asan)
         .arg(&drv)
         .args(["-lpthread", "-o"])

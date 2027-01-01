@@ -1,16 +1,119 @@
-// Blood gap stub for `tcp_udp` (LLP 1279 D1, step 5).
+// Typed Blood 0.0.28 suite program for `tcp_udp` (LLP 1279 step 6d).
+// Uses an author C worker (`tcp_udp_worker.c`) on a background OS thread with `refresher_wake`
+// so blocking socket I/O never stalls the turn thread.
 namespace app
 
 pub const EXACT_SOURCES: str = "netOp"
+const TAG_WAKE: u64 = 1
+const TAG_DROP: u64 = 2
+
+pub extern service TcpUdpWorker {
+    fn supported() -> bool = "tcp_udp_supported"
+    fn start(waker: u64, is_udp: bool, msg: [u8]) -> u64 = "tcp_udp_start_bld"
+    fn ready(job: u64) -> bool = "tcp_udp_ready"
+    fn ok(job: u64) -> bool = "tcp_udp_ok"
+    fn result_len(job: u64) -> u32 = "tcp_udp_result_len"
+    fn result_copy(job: u64, mut dst: [u8]) = "tcp_udp_result_copy_bld"
+    fn free_job(job: u64) = "tcp_udp_free"
+}
+
+@derive(Copy)
+pub struct PendingJob {
+    pub call_id: u64
+    pub job: u64
+    pub is_udp: bool
+}
 
 pub struct App {
-    pub unused: u32
+    pub wake_sub: u64
+    pub pending: Vec<PendingJob>
 }
 
-pub fn app_init() -> App {
-    App { unused: 0 }
+pub fn app_init(rt: u64) -> App needs { exact.Host } {
+    let sub = exact.on_wake_register(rt, TAG_WAKE, 0)
+    App { wake_sub: sub, pending: [] }
 }
 
-pub fn netOp(mut app: App, call: exact.Call, op: str) needs { exact.Host } {
-    exact.fail(call, "E_UNSUPPORTED", "tcp_udp gap in Blood")
+pub fn netOp(mut app: App, call: exact.Call, op: str) needs { exact.Host, TcpUdpWorker } {
+    let rt = exact.call_rt(call)
+    if op == "life" {
+        if exact.life_state(rt) == exact.EXACT_LIFE_BACKGROUND.to_u32() {
+            exact_types.answer_netOp(call, "background")
+        } else {
+            exact_types.answer_netOp(call, "foreground")
+        }
+        return
+    }
+    if !TcpUdpWorker.supported() {
+        exact.fail(call, "E_UNSUPPORTED", "raw TCP/UDP unsupported on this target")
+        return
+    }
+    let is_udp = op == "udp"
+    if !is_udp && op != "tcp" {
+        exact.fail(call, "E_BAD_OP", op)
+        return
+    }
+    let waker = exact.refresher_new(rt)
+    let payload = if is_udp { "hello-udp" } else { "hello-tcp" }
+    let pb = std.bytes.of_str(payload)
+    let job = TcpUdpWorker.start(waker, is_udp, pb.view_of())
+    if job == 0 {
+        exact.fail(call, "E_NET", "worker start failed")
+        return
+    }
+    let cid = exact.call_id(call)
+    exact.on_drop(call, TAG_DROP, cid)
+    app.pending.push(PendingJob { call_id: cid, job: job, is_udp: is_udp })
+}
+
+pub fn on_wake(mut app: App, rt: u64, tag: u64, ctx: u64) needs { exact.Host, TcpUdpWorker } {
+    let _ = ctx
+    if tag != TAG_WAKE { return }
+    let remain: Vec<PendingJob> = []
+    let n = app.pending.len()
+    let i: u64 = 0
+    while i < n {
+        let p = app.pending[i]
+        if TcpUdpWorker.ready(p.job) {
+            let call = exact.call_by_id(rt, p.call_id)
+            if call.raw != 0 {
+                if TcpUdpWorker.ok(p.job) {
+                    let rlen: u64 = TcpUdpWorker.result_len(p.job).to_u64()
+                    let out = if rlen > 0 {
+                        let b = std.bytes.Bytes.zeroed(rlen)
+                        TcpUdpWorker.result_copy(p.job, mut b.slice_mut(0, rlen))
+                        b.into_str_lossy()
+                    } else {
+                        ""
+                    }
+                    exact_types.answer_netOp(call, out)
+                } else {
+                    let msg = if p.is_udp { "udp echo failed" } else { "tcp echo failed" }
+                    exact.fail(call, "E_NET", msg)
+                }
+            }
+            TcpUdpWorker.free_job(p.job)
+        } else {
+            remain.push(p)
+        }
+        i = i + 1
+    }
+    app.pending = move remain
+}
+
+pub fn on_drop(mut app: App, tag: u64, ctx: u64) needs { exact.Host, TcpUdpWorker } {
+    if tag != TAG_DROP { return }
+    let remain: Vec<PendingJob> = []
+    let n = app.pending.len()
+    let i: u64 = 0
+    while i < n {
+        let p = app.pending[i]
+        if p.call_id == ctx {
+            TcpUdpWorker.free_job(p.job)
+        } else {
+            remain.push(p)
+        }
+        i = i + 1
+    }
+    app.pending = move remain
 }

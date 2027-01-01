@@ -1,20 +1,86 @@
-// Blood gap program for `packages` (LLP 1279 step 5c).
+// Typed Blood 0.0.28 suite program for `packages` (LLP 1279 step 6d).
 namespace app
 
 pub const EXACT_SOURCES: str = "probePackages, probeRefusal"
 
+const TAG_INFO: u64 = 1
+const TAG_NET: u64 = 2
+const TAG_REFUSAL: u64 = 3
+
 pub struct App {
-    pub unused: u32
+    pub cpus: i64
+    pub rev: i64
+    pub done_calls: u32
+    pub finished: bool
+    pub os: str
+    pub conn: str
 }
 
 pub fn app_init() -> App {
-    App { unused: 0 }
+    App { cpus: 0, rev: 0, done_calls: 0, finished: false, os: "", conn: "" }
 }
 
 pub fn probePackages(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_probePackages(call, "unsupported")
+    app.done_calls = 0
+    app.finished = false
+    exact_packages.device_get_info(call, TAG_INFO, 0)
+    exact_packages.device_get_network(call, TAG_NET, 0)
 }
 
 pub fn probeRefusal(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_probeRefusal(call, "unsupported")
+    exact_packages.device_get_network(call, TAG_REFUSAL, 0)
+}
+
+fn maybe_finish(mut app: App, call: exact.Call) needs { exact.Host } {
+    if app.finished || app.done_calls < 2 { return }
+    app.finished = true
+    exact_types.answer_probePackages(call, "${app.os}:${app.cpus}:${app.conn}:${app.rev}")
+}
+
+pub fn on_package(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.PkgReply) needs { exact.Host } {
+    let _ = ctx
+    if tag == TAG_REFUSAL {
+        if reply.ok {
+            exact_types.answer_probeRefusal(call, "unexpected-ok")
+            return
+        }
+        let code = exact.pkg_reply_code(reply)
+        exact_types.answer_probeRefusal(call, "refused:${code}")
+        return
+    }
+    if app.finished { return }
+    if !reply.ok {
+        app.finished = true
+        exact.fail(call, exact.pkg_reply_code(reply), exact.pkg_reply_message(reply))
+        return
+    }
+    if tag == TAG_INFO {
+        try {
+            let info = exact_packages.DeviceInfo_decode(reply)?
+            app.os = info.os
+            app.cpus = info.logical_cpus.to_i64()
+            app.done_calls = app.done_calls + 1
+            maybe_finish(mut app, call)
+        } catch {
+            e => {
+                app.finished = true
+                exact.fail(call, "E_DECODE", e.message)
+            }
+        }
+        return
+    }
+    if tag == TAG_NET {
+        try {
+            let net = exact_packages.NetworkState_decode(reply)?
+            app.conn = net.connection
+            app.rev = net.revision.to_i64()
+            app.done_calls = app.done_calls + 1
+            maybe_finish(mut app, call)
+        } catch {
+            e => {
+                app.finished = true
+                exact.fail(call, "E_DECODE", e.message)
+            }
+        }
+    }
 }

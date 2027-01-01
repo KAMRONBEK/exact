@@ -1,4 +1,4 @@
-//! Swift and Kotlin draw the bytes that `app-library/sdk/src/random.rs` draws from one seed.
+//! C, Swift and Kotlin draw the bytes that `app-library/sdk/src/random.rs` draws from one seed.
 
 use super::*;
 
@@ -19,6 +19,47 @@ fn root() -> &'static Path {
         .ancestors()
         .nth(2)
         .unwrap()
+}
+
+/// C++, Zig, Laser S and Blood draw through this header too.
+#[test]
+fn c_draws_the_same_bytes_from_a_seed() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.c");
+    std::fs::write(
+        &main,
+        r#"#include "exact_app.h"
+#include <stdio.h>
+static void hex(const uint8_t *b, int n, const char *end) {
+    for (int i = 0; i < n; i++) printf("%02x", b[i]);
+    printf("%s", end);
+}
+int main(void) {
+    exact_rng_ rng = { 0 };
+    uint8_t first[70], second[8];
+    exact_rng_reseed_(&rng, (const uint32_t[8]){ 1, 2, 3, 4, 5, 6, 7, 0xfffffff8u });
+    exact_rng_fill_(&rng, first, sizeof(first));
+    exact_rng_reseed_(&rng, (const uint32_t[8]){ 9, 9, 9, 9, 9, 9, 9, 9 });
+    exact_rng_fill_(&rng, second, sizeof(second));
+    hex(first, 8, " ");
+    hex(first + 62, 8, " ");
+    hex(second, 8, "");
+}
+"#,
+    )
+    .unwrap();
+    let bin = dir.path().join("random");
+    let mut clang = std::process::Command::new("clang");
+    clang
+        .arg("-I")
+        .arg(root().join("app-library/abi/include"))
+        .arg("-I")
+        .arg(root().join("app-library/c"))
+        .arg(&main)
+        .arg("-o")
+        .arg(&bin);
+    output(clang);
+    assert_eq!(output(std::process::Command::new(bin)), EXPECTED);
 }
 
 #[test]

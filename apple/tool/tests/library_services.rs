@@ -102,10 +102,12 @@ int32_t exact_library_background_run(
     const uint8_t *plan, size_t plan_len, const void *l,
     const uint8_t *s, size_t s_len, const uint8_t *a, size_t a_len,
     uint64_t ms, void *c, const void *f, const uint8_t *ag, size_t ag_len,
-    const void *http, void *ctx, void (*write)(void *, const uint8_t *, size_t)
+    const void *http, const void *transfers, const void *sockets,
+    void *ctx, void (*write)(void *, const uint8_t *, size_t)
 ) {
     (void)plan; (void)plan_len; (void)l; (void)s; (void)s_len; (void)a; (void)a_len;
-    (void)ms; (void)c; (void)f; (void)ag; (void)ag_len; (void)http; (void)ctx; (void)write;
+    (void)ms; (void)c; (void)f; (void)ag; (void)ag_len;
+    (void)http; (void)transfers; (void)sockets; (void)ctx; (void)write;
     return 0;
 }
 "#,

@@ -6,10 +6,16 @@
 use core::ffi::c_void;
 use exact_app::__private::{Answer, Answering, App, RawTable as Table, Value};
 use exact_app::Error;
+#[cfg(exact_app_sockets)]
+use exact_apple_session::library_services::bridge::ExactLibrarySocketsHooks;
+#[cfg(exact_app_http)]
+use exact_apple_session::library_services::bridge::{
+    ExactLibraryHttpHooks, ExactLibraryTransferHooks,
+};
 use exact_apple_session::library_services::{
-    bridge::{ExactAppleFolders, ExactAppleHttpHooks},
-    exact_library_background_cancel_free, exact_library_background_cancel_new,
-    exact_library_background_cancel_trigger, exact_library_background_run,
+    bridge::ExactAppleFolders, exact_library_background_cancel_free,
+    exact_library_background_cancel_new, exact_library_background_cancel_trigger,
+    exact_library_background_run,
 };
 use exact_library_session::{abi, AppLibraries};
 use std::cell::RefCell;
@@ -130,6 +136,8 @@ fn compiled_library_answers_background_task_and_live_activity_press_without_ibex
             std::ptr::null(),
             0,
             std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
             (&mut reply as *mut Vec<u8>).cast(),
             Some(capture_reply),
         )
@@ -163,6 +171,8 @@ fn compiled_library_answers_background_task_and_live_activity_press_without_ibex
             std::ptr::null(),
             0,
             std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
             (&mut reply as *mut Vec<u8>).cast(),
             Some(capture_reply),
         )
@@ -189,6 +199,8 @@ fn compiled_library_answers_background_task_and_live_activity_press_without_ibex
             std::ptr::null(),
             std::ptr::null(),
             0,
+            std::ptr::null(),
+            std::ptr::null(),
             std::ptr::null(),
             (&mut reply as *mut Vec<u8>).cast(),
             Some(capture_reply),
@@ -220,6 +232,8 @@ fn compiled_library_answers_background_task_and_live_activity_press_without_ibex
                     std::ptr::null(),
                     std::ptr::null(),
                     0,
+                    std::ptr::null(),
+                    std::ptr::null(),
                     std::ptr::null(),
                     (&mut reply as *mut Vec<u8>).cast(),
                     Some(capture_reply),
@@ -279,6 +293,8 @@ fn compiled_library_answers_background_task_and_live_activity_press_without_ibex
                 std::ptr::null(),
                 0,
                 std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
                 (&mut reply as *mut Vec<u8>).cast(),
                 Some(capture_reply),
             )
@@ -336,6 +352,8 @@ fn compiled_library_answers_background_task_and_live_activity_press_without_ibex
                     std::ptr::null(),
                     std::ptr::null(),
                     0,
+                    std::ptr::null(),
+                    std::ptr::null(),
                     std::ptr::null(),
                     (&mut reply as *mut Vec<u8>).cast(),
                     Some(capture_reply),
@@ -450,7 +468,7 @@ fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
     .encode();
     let entries: &'static [abi::Entry] = &[http_press_entry as abi::Entry];
     let libraries = AppLibraries::linked(entries, "net.fetch https://api.example.test");
-    let http_hooks = ExactAppleHttpHooks {
+    let http_hooks = ExactLibraryHttpHooks {
         open: open_pool,
         start: start_hop,
         read_next,
@@ -481,7 +499,9 @@ fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
             std::ptr::null(),
             std::ptr::null(),
             0,
-            &http_hooks,
+            (&http_hooks as *const ExactLibraryHttpHooks).cast(),
+            std::ptr::null(),
+            std::ptr::null(),
             (&mut reply as *mut Vec<u8>).cast(),
             Some(capture_reply),
         )
@@ -517,7 +537,9 @@ fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
             std::ptr::null(),
             std::ptr::null(),
             0,
-            &http_hooks,
+            (&http_hooks as *const ExactLibraryHttpHooks).cast(),
+            std::ptr::null(),
+            std::ptr::null(),
             (&mut reply as *mut Vec<u8>).cast(),
             Some(capture_reply),
         )
@@ -525,5 +547,567 @@ fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
     assert_eq!(
         rc, 1,
         "ungranted HTTP origin in compiled Live Activity press must be refused"
+    );
+}
+
+#[cfg(all(exact_app_http, exact_app_sockets))]
+#[test]
+fn windowless_background_run_supports_file_root_transfers_and_websockets_with_seeded_faults() {
+    type OnHttpEvent = unsafe extern "C" fn(*mut c_void, u64, u8, u16, *const u8, usize, u64);
+    type OnTransferUpdate = unsafe extern "C" fn(*mut c_void, *const u8, usize);
+    type TransferOut = unsafe extern "C" fn(*mut c_void, bool, *const u8, usize);
+    type OnWsEvent =
+        unsafe extern "C" fn(*mut c_void, u64, u8, u64, u16, *const u8, usize, *const u8, usize);
+    type Release = unsafe extern "C" fn(*mut c_void);
+
+    const HTTP_HEAD: u8 = 1;
+    const HTTP_FILE_DONE: u8 = 4;
+    const HTTP_FAILED: u8 = 5;
+    const DEST_FILE: u8 = 1;
+
+    const WS_OPENED: u8 = 1;
+    const WS_MESSAGE: u8 = 2;
+    const WS_SENT: u8 = 3;
+    const WS_CLOSED: u8 = 4;
+    const WS_TEXT: u64 = 1;
+
+    #[derive(Default)]
+    struct NetBgApp;
+
+    impl App for NetBgApp {
+        fn call(self: Rc<Self>, source: &str, _args: Vec<Value>, _: Vec<Table>) -> Answering {
+            let source = source.to_owned();
+            Box::pin(async move {
+                match source.as_str() {
+                    "saveFile" => {
+                        let saved = exact_app::http::get("https://api.example.test/file")
+                            .save_to_file("saved/bg.txt")
+                            .await?;
+                        Ok(Answer::Value(Value::Text(format!(
+                            "saved:{}",
+                            saved.bytes_written
+                        ))))
+                    }
+                    "bgTransfer" => {
+                        let info = exact_app::http::background_download(
+                            "https://api.example.test/archive.bin",
+                            "archive.bin",
+                        )
+                        .id("bg-winless")
+                        .start()
+                        .await?;
+                        let list = exact_app::http::background_transfers().await?;
+                        let found = exact_app::http::background_transfer("bg-winless")
+                            .await?
+                            .ok_or_else(|| Error::code("E_MISSING", "missing bg-winless"))?;
+                        Ok(Answer::Value(Value::Text(format!(
+                            "{}:{}:{}",
+                            info.id,
+                            list.len(),
+                            found.file_path
+                        ))))
+                    }
+                    "bgSocket" => {
+                        let sock = exact_app::socket::connect("wss://chat.example.test/live")
+                            .protocol("chat.v1")
+                            .await?;
+                        let proto = sock.protocol().to_owned();
+                        sock.send_text("hi-bg").await?;
+                        let msg = match sock.recv().await? {
+                            Some(exact_app::socket::Message::Text(t)) => t,
+                            other => {
+                                return Err(Error::code("E_MSG", format!("unexpected: {other:?}")))
+                            }
+                        };
+                        let closed = sock.close(4001, "done").await?;
+                        Ok(Answer::Value(Value::Text(format!(
+                            "{proto}:{msg}:{}:{}",
+                            closed.code, closed.reason
+                        ))))
+                    }
+                    "bgSocketDenied" => {
+                        let _ = exact_app::socket::connect("wss://evil.example.test/nope").await?;
+                        Ok(Answer::Value(Value::Text("unexpected".into())))
+                    }
+                    _ => Err(Error::code("E_UNKNOWN", source)),
+                }
+            })
+        }
+    }
+
+    unsafe extern "C" fn net_bg_entry(_: *const abi::Platform) -> *const abi::Library {
+        Box::leak(Box::new(exact_app::__private::library::<NetBgApp>(
+            exact_app::__private::exports(&[
+                "saveFile",
+                "bgTransfer",
+                "bgSocket",
+                "bgSocketDenied",
+            ]),
+            &[],
+        )))
+    }
+
+    // HTTP stub pool writing DEST_FILE only when resolved to an absolute path.
+    struct HttpPool {
+        ctx: *mut c_void,
+        deliver: OnHttpEvent,
+        done: Release,
+    }
+    unsafe extern "C" fn open_http(
+        ctx: *mut c_void,
+        deliver: OnHttpEvent,
+        done: Release,
+    ) -> *mut c_void {
+        Box::into_raw(Box::new(HttpPool { ctx, deliver, done })).cast()
+    }
+    unsafe extern "C" fn start_http(
+        pool: *mut c_void,
+        id: u64,
+        _head: *const u8,
+        _head_len: usize,
+        _body_kind: u8,
+        _body: *const u8,
+        _body_len: usize,
+        _body_start: u64,
+        _body_size: i64,
+        dest_kind: u8,
+        dest: *const u8,
+        dest_len: usize,
+        _timeout_kind: u8,
+        _timeout_ms: u64,
+    ) {
+        let p = &*(pool as *const HttpPool);
+        if dest_kind != DEST_FILE || dest.is_null() || dest_len == 0 {
+            let msg = b"expected DEST_FILE";
+            (p.deliver)(p.ctx, id, HTTP_FAILED, 0, msg.as_ptr(), msg.len(), 0);
+            return;
+        }
+        let path_str = String::from_utf8_lossy(std::slice::from_raw_parts(dest, dest_len));
+        let path = std::path::Path::new(path_str.as_ref());
+        if !path.is_absolute() {
+            let msg = b"relative path without file_root";
+            (p.deliver)(p.ctx, id, HTTP_FAILED, 0, msg.as_ptr(), msg.len(), 0);
+            return;
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let payload = b"saved-body";
+        if std::fs::write(path, payload).is_err() {
+            let msg = b"write failed";
+            (p.deliver)(p.ctx, id, HTTP_FAILED, 0, msg.as_ptr(), msg.len(), 0);
+            return;
+        }
+        (p.deliver)(p.ctx, id, HTTP_HEAD, 200, std::ptr::null(), 0, 0);
+        (p.deliver)(
+            p.ctx,
+            id,
+            HTTP_FILE_DONE,
+            0,
+            std::ptr::null(),
+            0,
+            payload.len() as u64,
+        );
+    }
+    unsafe extern "C" fn read_next_http(_: *mut c_void, _: u64) {}
+    unsafe extern "C" fn push_body_http(_: *mut c_void, _: u64, _: *const u8, _: usize, _: bool) {}
+    unsafe extern "C" fn cancel_http(_: *mut c_void, _: u64) {}
+    unsafe extern "C" fn close_http(pool: *mut c_void) {
+        let p = Box::from_raw(pool as *mut HttpPool);
+        (p.done)(p.ctx);
+    }
+
+    // Background transfer stub storing started records in memory and verifying `store_dir`.
+    struct TransferMgr {
+        ctx: *mut c_void,
+        release: Release,
+        store_dir: String,
+        records: std::sync::Mutex<Vec<serde_json::Value>>,
+    }
+    unsafe extern "C" fn open_transfers(
+        _id: *const u8,
+        _id_len: usize,
+        dir: *const u8,
+        dir_len: usize,
+        ctx: *mut c_void,
+        _on_update: OnTransferUpdate,
+        release: Release,
+    ) -> *mut c_void {
+        let store_dir = if dir.is_null() || dir_len == 0 {
+            String::new()
+        } else {
+            String::from_utf8_lossy(std::slice::from_raw_parts(dir, dir_len)).into_owned()
+        };
+        Box::into_raw(Box::new(TransferMgr {
+            ctx,
+            release,
+            store_dir,
+            records: std::sync::Mutex::default(),
+        }))
+        .cast()
+    }
+    fn read_wire_str(buf: &[u8], at: &mut usize) -> String {
+        let n = u32::from_le_bytes(buf[*at..*at + 4].try_into().unwrap()) as usize;
+        *at += 4;
+        let s = String::from_utf8_lossy(&buf[*at..*at + n]).into_owned();
+        *at += n;
+        s
+    }
+    unsafe extern "C" fn start_transfer(
+        mgr: *mut c_void,
+        spec: *const u8,
+        spec_len: usize,
+        out_ctx: *mut c_void,
+        out_cb: TransferOut,
+    ) {
+        let m = &*(mgr as *const TransferMgr);
+        if !m.store_dir.ends_with("exact-transfers") {
+            let msg = b"missing exact-transfers store dir";
+            out_cb(out_ctx, false, msg.as_ptr(), msg.len());
+            return;
+        }
+        let buf = std::slice::from_raw_parts(spec, spec_len);
+        let mut at = 0;
+        let id = read_wire_str(buf, &mut at);
+        let direction = read_wire_str(buf, &mut at);
+        let _method = read_wire_str(buf, &mut at);
+        let url = read_wire_str(buf, &mut at);
+        let file_path = read_wire_str(buf, &mut at);
+        let rec = serde_json::json!({
+            "id": id,
+            "direction": direction,
+            "url": url,
+            "filePath": file_path,
+            "state": "completed",
+            "bytesDone": 42,
+            "bytesTotal": 42,
+            "status": 200,
+            "responseHeaders": [],
+        });
+        m.records.lock().unwrap().push(rec.clone());
+        let bytes = serde_json::to_vec(&rec).unwrap();
+        out_cb(out_ctx, true, bytes.as_ptr(), bytes.len());
+    }
+    unsafe extern "C" fn list_transfers(
+        mgr: *mut c_void,
+        out_ctx: *mut c_void,
+        out_cb: TransferOut,
+    ) {
+        let m = &*(mgr as *const TransferMgr);
+        let bytes = serde_json::to_vec(&*m.records.lock().unwrap()).unwrap();
+        out_cb(out_ctx, true, bytes.as_ptr(), bytes.len());
+    }
+    unsafe extern "C" fn status_transfer(
+        mgr: *mut c_void,
+        id: *const u8,
+        id_len: usize,
+        out_ctx: *mut c_void,
+        out_cb: TransferOut,
+    ) {
+        let m = &*(mgr as *const TransferMgr);
+        let want = String::from_utf8_lossy(std::slice::from_raw_parts(id, id_len));
+        let found = m
+            .records
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"].as_str() == Some(want.as_ref()))
+            .cloned();
+        match found {
+            Some(rec) => {
+                let bytes = serde_json::to_vec(&rec).unwrap();
+                out_cb(out_ctx, true, bytes.as_ptr(), bytes.len());
+            }
+            None => out_cb(out_ctx, true, std::ptr::null(), 0),
+        }
+    }
+    unsafe extern "C" fn cancel_transfer(_: *mut c_void, _: *const u8, _: usize) -> bool {
+        true
+    }
+    unsafe extern "C" fn forget_transfer(_: *mut c_void, _: *const u8, _: usize) -> bool {
+        true
+    }
+    unsafe extern "C" fn close_transfers(mgr: *mut c_void) {
+        let m = Box::from_raw(mgr as *mut TransferMgr);
+        (m.release)(m.ctx);
+    }
+
+    // WebSocket stub pool echoing text messages back once read credits arrive.
+    struct WsPool {
+        ctx: *mut c_void,
+        on_event: OnWsEvent,
+        release: Release,
+        queued: std::sync::Mutex<std::collections::BTreeMap<u64, Vec<u8>>>,
+    }
+    unsafe extern "C" fn open_ws(
+        ctx: *mut c_void,
+        on_event: OnWsEvent,
+        release: Release,
+    ) -> *mut c_void {
+        Box::into_raw(Box::new(WsPool {
+            ctx,
+            on_event,
+            release,
+            queued: std::sync::Mutex::default(),
+        }))
+        .cast()
+    }
+    unsafe extern "C" fn connect_ws(pool: *mut c_void, id: u64, _spec: *const u8, _len: usize) {
+        let p = &*(pool as *const WsPool);
+        let proto = b"chat.v1";
+        (p.on_event)(
+            p.ctx,
+            id,
+            WS_OPENED,
+            0,
+            0,
+            proto.as_ptr(),
+            proto.len(),
+            std::ptr::null(),
+            0,
+        );
+    }
+    unsafe extern "C" fn send_ws(
+        pool: *mut c_void,
+        id: u64,
+        seq: u64,
+        _kind: u8,
+        payload: *const u8,
+        len: usize,
+    ) {
+        let p = &*(pool as *const WsPool);
+        let msg = if payload.is_null() || len == 0 {
+            Vec::new()
+        } else {
+            let mut v = b"echo:".to_vec();
+            v.extend_from_slice(std::slice::from_raw_parts(payload, len));
+            v
+        };
+        p.queued.lock().unwrap().insert(id, msg);
+        (p.on_event)(
+            p.ctx,
+            id,
+            WS_SENT,
+            seq,
+            1,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+        );
+    }
+    unsafe extern "C" fn read_ws(pool: *mut c_void, id: u64, _credits: u32) {
+        let p = &*(pool as *const WsPool);
+        if let Some(msg) = p.queued.lock().unwrap().remove(&id) {
+            (p.on_event)(
+                p.ctx,
+                id,
+                WS_MESSAGE,
+                WS_TEXT,
+                0,
+                msg.as_ptr(),
+                msg.len(),
+                std::ptr::null(),
+                0,
+            );
+        }
+    }
+    unsafe extern "C" fn close_ws_socket(
+        pool: *mut c_void,
+        id: u64,
+        code: u16,
+        reason: *const u8,
+        reason_len: usize,
+    ) {
+        let p = &*(pool as *const WsPool);
+        (p.on_event)(
+            p.ctx,
+            id,
+            WS_CLOSED,
+            1,
+            code,
+            reason,
+            reason_len,
+            std::ptr::null(),
+            0,
+        );
+    }
+    unsafe extern "C" fn drop_ws_socket(_: *mut c_void, _: u64) {}
+    unsafe extern "C" fn close_ws_pool(pool: *mut c_void) {
+        let p = Box::from_raw(pool as *mut WsPool);
+        (p.release)(p.ctx);
+    }
+
+    let plan = contract::compile(
+        r#"component App:
+  resource a = saveFile() as shape string else empty()
+  resource b = bgTransfer() as shape string else empty()
+  resource c = bgSocket() as shape string else empty()
+  view:
+    column:
+      text a
+      text b
+      text c
+"#,
+    )
+    .unwrap()
+    .encode();
+
+    let entries: &'static [abi::Entry] = &[net_bg_entry as abi::Entry];
+    let libraries = AppLibraries::linked(
+        entries,
+        "net.fetch https://api.example.test\nnet.websocket wss://chat.example.test",
+    );
+    let http_hooks = ExactLibraryHttpHooks {
+        open: open_http,
+        start: start_http,
+        read_next: read_next_http,
+        push_body: push_body_http,
+        cancel: cancel_http,
+        close: close_http,
+    };
+    let transfer_hooks = ExactLibraryTransferHooks {
+        open: open_transfers,
+        start: start_transfer,
+        list: list_transfers,
+        status: status_transfer,
+        cancel: cancel_transfer,
+        forget: forget_transfer,
+        close: close_transfers,
+    };
+    let sockets_hooks = ExactLibrarySocketsHooks {
+        open: open_ws,
+        connect: connect_ws,
+        send: send_ws,
+        read: read_ws,
+        close_socket: close_ws_socket,
+        drop_socket: drop_ws_socket,
+        close_pool: close_ws_pool,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let caches = dir.path().join("caches");
+    let temp = dir.path().join("temp");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&caches).unwrap();
+    std::fs::create_dir_all(&temp).unwrap();
+    let d = data.to_string_lossy().into_owned();
+    let c = caches.to_string_lossy().into_owned();
+    let t = temp.to_string_lossy().into_owned();
+    let folders = ExactAppleFolders {
+        data: d.as_ptr(),
+        data_len: d.len(),
+        caches: c.as_ptr(),
+        caches_len: c.len(),
+        temp: t.as_ptr(),
+        temp_len: t.len(),
+        shared: std::ptr::null(),
+        shared_len: 0,
+        assets: std::ptr::null(),
+        assets_len: 0,
+    };
+    let empty_args = exact_plan::Value::list(Vec::new()).to_bytes();
+
+    let run_one = |libs: &AppLibraries,
+                   source: &str,
+                   use_folders: bool,
+                   use_transfers: bool,
+                   use_sockets: bool|
+     -> (i32, Vec<u8>) {
+        let mut reply = Vec::new();
+        let rc = unsafe {
+            exact_library_background_run(
+                plan.as_ptr(),
+                plan.len(),
+                libs,
+                source.as_ptr(),
+                source.len(),
+                empty_args.as_ptr(),
+                empty_args.len(),
+                5_000,
+                std::ptr::null_mut(),
+                if use_folders {
+                    &folders
+                } else {
+                    std::ptr::null()
+                },
+                std::ptr::null(),
+                0,
+                (&http_hooks as *const ExactLibraryHttpHooks).cast(),
+                if use_transfers {
+                    (&transfer_hooks as *const ExactLibraryTransferHooks).cast()
+                } else {
+                    std::ptr::null()
+                },
+                if use_sockets {
+                    (&sockets_hooks as *const ExactLibrarySocketsHooks).cast()
+                } else {
+                    std::ptr::null()
+                },
+                (&mut reply as *mut Vec<u8>).cast(),
+                Some(capture_reply),
+            )
+        };
+        (rc, reply)
+    };
+
+    // 1. Relative save_to_file resolves into folders.data/private and writes on disk.
+    let (rc, reply) = run_one(&libraries, "saveFile", true, true, true);
+    assert_eq!(rc, 0, "windowless save_to_file must succeed");
+    assert_eq!(
+        exact_plan::Value::from_bytes(&reply).unwrap(),
+        exact_plan::Value::from("saved:10")
+    );
+    assert_eq!(
+        std::fs::read_to_string(data.join("private/saved/bg.txt")).unwrap(),
+        "saved-body"
+    );
+
+    // 2. Background transfer starts, lists, and resolves under folders.data/private.
+    let (rc, reply) = run_one(&libraries, "bgTransfer", true, true, true);
+    assert_eq!(rc, 0, "windowless background transfer must succeed");
+    let expected_path = data
+        .join("private/archive.bin")
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(
+        exact_plan::Value::from_bytes(&reply).unwrap(),
+        exact_plan::Value::from(format!("bg-winless:1:{expected_path}"))
+    );
+
+    // 3. Granted WebSocket connects, sends, receives, and closes cleanly.
+    let (rc, reply) = run_one(&libraries, "bgSocket", true, true, true);
+    assert_eq!(rc, 0, "windowless WebSocket must succeed");
+    assert_eq!(
+        exact_plan::Value::from_bytes(&reply).unwrap(),
+        exact_plan::Value::from("chat.v1:echo:hi-bg:4001:done")
+    );
+
+    // 4. Ungranted WebSocket origin is refused.
+    let (rc, _) = run_one(&libraries, "bgSocketDenied", true, true, true);
+    assert_eq!(rc, 1, "ungranted WebSocket origin must be refused");
+
+    // 5. W1 seeded failures: omitting folders (file_root), transfer_hooks, or sockets_hooks fails.
+    let (rc, _) = run_one(&libraries, "saveFile", false, true, true);
+    assert_eq!(
+        rc, 1,
+        "seeded missing file_root must fail relative save_to_file"
+    );
+    let (rc, _) = run_one(&libraries, "bgTransfer", true, false, true);
+    assert_eq!(
+        rc, 1,
+        "seeded missing transfer_hooks must fail background_download"
+    );
+    let (rc, _) = run_one(&libraries, "bgSocket", true, true, false);
+    assert_eq!(
+        rc, 1,
+        "seeded missing sockets_hooks must fail WebSocket connect"
+    );
+    let no_ws_grants = AppLibraries::linked(entries, "net.fetch https://api.example.test");
+    let (rc, _) = run_one(&no_ws_grants, "bgSocket", true, true, true);
+    assert_eq!(
+        rc, 1,
+        "seeded missing net.websocket grant must fail WebSocket connect"
     );
 }

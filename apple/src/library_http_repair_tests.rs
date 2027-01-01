@@ -1002,6 +1002,40 @@ fn item_7_transfers_host_handles_cold_wake_and_warm_attach() {
 }
 
 #[test]
+fn a_window_starts_a_transfer_while_one_of_a_closed_window_runs() {
+    let hooks = load_swift_hooks();
+    let tmp = tempfile::tempdir().unwrap();
+    let id = format!("exact.test.reopen.{}", std::process::id());
+    let dir = tmp.path().to_str().unwrap();
+    let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let url = format!("http://{}/", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let request = read_http_request(&mut BufReader::new(stream.try_clone().unwrap()));
+            if request.is_some_and(|(_, path, ..)| path != "/held") {
+                let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+                stream.write_all(reply).unwrap();
+            } else {
+                held.push(stream);
+            }
+        }
+    });
+    let ok = unsafe {
+        (hooks.test_bg_session_reopen)(
+            id.as_ptr(),
+            id.len(),
+            dir.as_ptr(),
+            dir.len(),
+            url.as_ptr(),
+            url.len(),
+        )
+    };
+    assert!(ok, "a later transfer did not finish");
+}
+
+#[test]
 fn item_22_300_open_http_streams_do_not_block_301st_request() {
     let _alone = crate::MANY_CONNECTIONS
         .lock()

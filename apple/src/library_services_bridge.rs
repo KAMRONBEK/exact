@@ -7,7 +7,7 @@
 use super::{AppleBackgroundHooks, AppleLifeHooks, ApplePlatformMainHook, AppleServiceConfig};
 use exact_library_session::{abi, LifeEvent, MainClosure, Replies, ServiceError};
 use std::ffi::c_void;
-#[cfg(any(test, all(exact_app_library, exact_app_files)))]
+#[cfg(any(test, all(exact_app_library, any(exact_app_http, exact_app_files))))]
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 
@@ -103,36 +103,10 @@ pub struct ExactAppleFolders {
     pub assets_len: usize,
 }
 
-/// Optional pooled HTTP callbacks passed to headless background runs when `exact_app_http` is set.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ExactAppleHttpHooks {
-    pub open: unsafe extern "C" fn(
-        *mut c_void,
-        unsafe extern "C" fn(*mut c_void, u64, u8, u16, *const u8, usize, u64),
-        unsafe extern "C" fn(*mut c_void),
-    ) -> *mut c_void,
-    pub start: unsafe extern "C" fn(
-        *mut c_void,
-        u64,
-        *const u8,
-        usize,
-        u8,
-        *const u8,
-        usize,
-        u64,
-        i64,
-        u8,
-        *const u8,
-        usize,
-        u8,
-        u64,
-    ),
-    pub read_next: unsafe extern "C" fn(*mut c_void, u64),
-    pub push_body: unsafe extern "C" fn(*mut c_void, u64, *const u8, usize, bool),
-    pub cancel: unsafe extern "C" fn(*mut c_void, u64),
-    pub close: unsafe extern "C" fn(*mut c_void),
-}
+#[cfg(all(exact_app_library, exact_app_http))]
+pub use crate::library_http::{ExactLibraryHttpHooks, ExactLibraryTransferHooks};
+#[cfg(all(exact_app_library, exact_app_sockets))]
+pub use crate::library_sockets::ExactLibrarySocketsHooks;
 
 struct SwiftServicesHost {
     raw: *mut c_void,
@@ -178,6 +152,12 @@ unsafe fn slice_to_string(ptr: *const u8, len: usize) -> Option<String> {
     }
     let bytes = std::slice::from_raw_parts(ptr, len);
     String::from_utf8(bytes.to_vec()).ok()
+}
+
+#[cfg(all(exact_app_library, any(exact_app_http, exact_app_files)))]
+pub(crate) unsafe fn data_dir_from_c(raw: *const ExactAppleFolders) -> Option<PathBuf> {
+    let f = raw.as_ref()?;
+    slice_to_string(f.data, f.data_len).map(PathBuf::from)
 }
 
 #[cfg(any(test, all(exact_app_library, exact_app_files)))]

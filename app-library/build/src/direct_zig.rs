@@ -315,6 +315,12 @@ fn parse_zig_return(
     } else {
         (compact.as_str(), false)
     };
+    if inner == "void" {
+        return Ok((DirectReturn::Unit, fallible));
+    }
+    if matches!(inner, "[]constu8" | "[]u8" | "[:0]constu8" | "[:0]u8") {
+        return Ok((DirectReturn::String, fallible));
+    }
     if inner == "f64" {
         return Ok((DirectReturn::Number, fallible));
     }

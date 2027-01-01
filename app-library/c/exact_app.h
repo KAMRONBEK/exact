@@ -318,6 +318,7 @@ typedef struct {
     size_t header_count;
     exact_bytes body;
     exact_str error;
+    int error_kind; /* `EXACT_NET_ERR_*` when `ok` is false */
     exact_runtime *rt;
 } exact_http_reply;
 
@@ -355,6 +356,7 @@ typedef struct exact_pending_req_ {
 typedef struct exact_work_item_ {
     uint64_t call_id;
     uint64_t req_id;
+    uint64_t ws_seq;
     uint8_t kind;
     exact_buf record;
     exact_buf suffix;
@@ -381,11 +383,21 @@ typedef struct exact_u64_node_ {
     struct exact_u64_node_ *next;
 } exact_u64_node_;
 
-typedef struct {
+typedef struct exact_str_node_ {
+    char *text;
+    struct exact_str_node_ *next;
+} exact_str_node_;
+
+typedef struct exact_shared_ {
     exact_host host;
+    size_t refs;
     bool turning;
+    bool closed;
+    bool wake_pending;
+    bool pending_refresh_all;
     exact_held_ *held_list;
     exact_u64_node_ *free_handles;
+    exact_str_node_ *pending_refreshes;
     exact_lock_t_ mu;
     exact_cond_t_ cv;
 } exact_shared_;
@@ -416,11 +428,18 @@ typedef struct {
     void (*app_open)(void *app, exact_runtime *rt);
     void (*app_close)(void *app);
     exact_dispatch_fn_ dispatch;
+    void (*post_events)(void *app, exact_runtime *rt);
 } exact_hooks_;
 
 struct exact_svc_state_;
+struct exact_net_state_;
 
 struct exact_runtime {
+    /* While a call is dropped or the library closes, C++ leaves the waiting coroutines asleep:
+     * their frames are destroyed right after, and must not run on. */
+    bool closing;
+    bool dropping;
+    uint64_t dropping_call;
     exact_shared_ *shared;
     exact_hooks_ hooks;
     exact_event_cb on_event;
@@ -432,6 +451,7 @@ struct exact_runtime {
     exact_call *calls;
     exact_pending_req_ *reqs;
     struct exact_svc_state_ *svc;
+    struct exact_net_state_ *net;
     exact_work_item_ *work_head;
     exact_work_item_ *work_tail;
     exact_arena_node_ *arena;
@@ -765,6 +785,7 @@ static inline void *exact_rt_open_(const exact_host *host, exact_hooks_ hooks) {
     exact_shared_ *sh = (exact_shared_ *)calloc(1, sizeof(exact_shared_));
     if (!rt || !sh) { free(rt); free(sh); return NULL; }
     sh->host = *host;
+    sh->refs = 1u;
     exact_lock_init_(&sh->mu);
     exact_cond_init_(&sh->cv);
     rt->shared = sh;
@@ -807,9 +828,20 @@ static inline void exact_work_free_(exact_work_item_ *d) {
     free(d);
 }
 
+static inline bool exact_f64_to_u64_(double v, uint64_t *out) {
+    if (!exact_is_finite_(v) || v < 0.0 || v >= 9007199254740992.0) return false;
+    uint64_t u = (uint64_t)v;
+    if ((double)u != v) return false;
+    *out = u;
+    return true;
+}
+
 #include "exact_services.h"
+#include "exact_net.h"
 
 static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
+    rt->dropping = true;
+    rt->dropping_call = call_id;
     for (exact_work_item_ **p = &rt->work_head; *p; ) {
         if ((*p)->call_id == call_id) {
             exact_work_item_ *d = *p;
@@ -822,27 +854,24 @@ static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
     rt->work_tail = NULL;
     for (exact_work_item_ *w = rt->work_head; w; w = w->next) rt->work_tail = w;
 
-    for (exact_pending_req_ **p = &rt->reqs; *p; ) {
-        if ((*p)->call_id == call_id) {
-            exact_pending_req_ *d = *p;
-            *p = d->next;
-            if (d->on_drop) d->on_drop(d->userdata);
-            free(d);
-        } else {
-            p = &(*p)->next;
+    for (;;) {
+        exact_pending_req_ *hit = NULL;
+        for (exact_pending_req_ **p = &rt->reqs; *p; p = &(*p)->next) {
+            if ((*p)->call_id == call_id) {
+                hit = *p;
+                *p = hit->next;
+                break;
+            }
         }
+        if (!hit) break;
+        if (hit->on_drop) hit->on_drop(hit->userdata);
+        free(hit);
     }
     exact_svc_drop_call_(rt, call_id);
+    exact_net_drop_call_(rt, call_id);
     exact_call *c = exact_call_find_(rt, call_id);
     if (c) exact_call_unlink_(rt, c, true);
-}
-
-static inline bool exact_f64_to_u64_(double v, uint64_t *out) {
-    if (!exact_is_finite_(v) || v < 0.0 || v >= 9007199254740992.0) return false;
-    uint64_t u = (uint64_t)v;
-    if ((double)u != v) return false;
-    *out = u;
-    return true;
+    rt->dropping = false;
 }
 
 static inline int32_t exact_turn_bad_(exact_runtime *rt) {
@@ -983,6 +1012,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                     rep.header_count = hcount;
                     rep.body = body;
                     rep.error = exact_str_lit("");
+                    rep.error_kind = 0;
                     rep.rt = rt;
                     if (hit->on_reply) hit->on_reply(call, &rep, hit->userdata);
                 } else if (hit->on_drop) {
@@ -990,12 +1020,12 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                 }
                 free(hit);
             }
-        } else if (kind == EXACT_REPLY_FAILED && fields == 3u) {
-            double req_f = 0.0;
+        } else if (kind == EXACT_REPLY_FAILED && fields == 4u) {
+            double req_f = 0.0, why_f = 0.0;
             uint64_t req_id = 0;
             exact_str why = { NULL, 0 };
             if (!exact_val_r_f64(&r, &req_f) || !exact_f64_to_u64_(req_f, &req_id)
-                || !exact_val_r_str(&r, &why)) {
+                || !exact_val_r_str(&r, &why) || !exact_val_r_f64(&r, &why_f)) {
                 return exact_turn_bad_(rt);
             }
             exact_pending_req_ *hit = NULL;
@@ -1010,6 +1040,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                     memset(&rep, 0, sizeof(rep));
                     rep.ok = false;
                     rep.error = why;
+                    rep.error_kind = (int)why_f;
                     rep.rt = rt;
                     if (hit->on_reply) hit->on_reply(call, &rep, hit->userdata);
                 } else if (hit->on_drop) {
@@ -1036,6 +1067,9 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
         } else {
             size_t ev_start = r.pos;
             int handled = exact_svc_handle_event_(rt, events, kind, fields, &r);
+            if (handled == 0) {
+                handled = exact_net_handle_event_(rt, events, kind, fields, &r);
+            }
             if (handled < 0) return exact_turn_bad_(rt);
             if (handled == 0) {
                 for (uint32_t f = 1u; f < fields; f++) {
@@ -1050,6 +1084,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
     }
 
     exact_svc_drain_pending_(rt);
+    if (rt->hooks.post_events) rt->hooks.post_events(rt->app, rt);
 
     /* Emit work records. On wasm32, split across turns under EXACT_WASM_RECORDS / EXACT_WASM_BYTES
      * while reserving room for pending auto-keeps; native hosts impose no batch limit. */
@@ -1085,6 +1120,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
             + (item->kind == 0u && item->has_body ? 10u : 0u);
         size_t extra_body = item->has_body ? item->body_len : 0u;
         exact_svc_item_extra_(item, &extra_rec, &extra_body);
+        exact_net_item_extra_(item, &extra_rec, &extra_body);
         size_t projected = rt->out_records.len + extra_rec + body_bytes + extra_body
             + keep_byte_reserve + 64u;
         if (emitted >= work_room || projected > max_bytes) {
@@ -1110,7 +1146,9 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                         }
                         free(hit);
                     }
-                } else if (!exact_svc_refuse_wasm_(rt, item) && item->call_id != EXACT_SESSION) {
+                } else if (!exact_svc_refuse_wasm_(rt, item)
+                    && !exact_net_refuse_wasm_(rt, item)
+                    && item->call_id != EXACT_SESSION) {
                     exact_val_w_list(&rt->out_records, 4u);
                     exact_val_w_f64(&rt->out_records, (double)EXACT_FAIL);
                     exact_val_w_f64(&rt->out_records, (double)item->call_id);
@@ -1158,6 +1196,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
             item->held_table = NULL;
         } else {
             exact_svc_emit_work_item_(rt, item, &view_cap, &body_bytes);
+            exact_net_emit_work_item_(rt, item, &view_cap, &body_bytes);
         }
         emitted++;
         exact_work_free_(item);
@@ -1236,7 +1275,10 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
 
     exact_lock_acquire_(&rt->shared->mu);
     rt->shared->turning = false;
-    bool late_free = rt->shared->free_handles != NULL;
+    bool late_free = rt->shared->free_handles != NULL
+        || rt->shared->wake_pending
+        || rt->shared->pending_refresh_all
+        || rt->shared->pending_refreshes != NULL;
     exact_lock_release_(&rt->shared->mu);
     if (late_free && !more && !did_reopen && emitted < max_records) {
         exact_val_w_list(&rt->out_records, 1u);
@@ -1259,9 +1301,34 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
     return 0;
 }
 
+static inline void exact_shared_release_(exact_shared_ *sh) {
+    if (!sh) return;
+    exact_lock_acquire_(&sh->mu);
+    size_t left = --sh->refs;
+    exact_lock_release_(&sh->mu);
+    if (left > 0u) return;
+    while (sh->free_handles) {
+        exact_u64_node_ *f = sh->free_handles;
+        sh->free_handles = f->next;
+        free(f);
+    }
+    while (sh->pending_refreshes) {
+        exact_str_node_ *n = sh->pending_refreshes;
+        sh->pending_refreshes = n->next;
+        free(n->text);
+        free(n);
+    }
+#ifndef __wasm__
+    exact_cond_destroy_(&sh->cv);
+    exact_lock_destroy_(&sh->mu);
+#endif
+    free(sh);
+}
+
 static inline void exact_rt_close_(void *raw) {
     exact_runtime *rt = (exact_runtime *)raw;
     if (!rt) return;
+    rt->closing = true;
     while (rt->reqs) {
         exact_pending_req_ *p = rt->reqs;
         rt->reqs = p->next;
@@ -1269,6 +1336,7 @@ static inline void exact_rt_close_(void *raw) {
         free(p);
     }
     exact_svc_close_(rt);
+    exact_net_close_(rt);
     while (rt->calls) exact_call_unlink_(rt, rt->calls, true);
     while (rt->work_head) {
         exact_work_item_ *w = rt->work_head;
@@ -1283,10 +1351,20 @@ static inline void exact_rt_close_(void *raw) {
 #ifndef __wasm__
     exact_lock_acquire_(&sh->mu);
     while (sh->held_list != NULL) exact_cond_wait_(&sh->cv, &sh->mu);
+    sh->closed = true;
+    sh->wake_pending = false;
+    sh->pending_refresh_all = false;
+    exact_str_node_ *stale_ref = sh->pending_refreshes;
+    sh->pending_refreshes = NULL;
     exact_lock_release_(&sh->mu);
-    exact_cond_destroy_(&sh->cv);
-    exact_lock_destroy_(&sh->mu);
+    while (stale_ref) {
+        exact_str_node_ *n = stale_ref;
+        stale_ref = n->next;
+        free(n->text);
+        free(n);
+    }
 #else
+    sh->closed = true;
     while (sh->held_list) {
         exact_held_ *h = sh->held_list;
         sh->held_list = h->next;
@@ -1294,12 +1372,7 @@ static inline void exact_rt_close_(void *raw) {
         free(h);
     }
 #endif
-    while (sh->free_handles) {
-        exact_u64_node_ *f = sh->free_handles;
-        sh->free_handles = f->next;
-        free(f);
-    }
-    free(sh);
+    exact_shared_release_(sh);
     free(rt);
 }
 
@@ -1404,7 +1477,5 @@ static inline void exact_rt_close_(void *raw) {
 
 #define EXACT_EMIT_LIBRARY_C_(OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
     EXACT_EMIT_LIBRARY_NAMED_(exact_library_c, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS)
-
-#include "exact_net.h"
 
 #endif

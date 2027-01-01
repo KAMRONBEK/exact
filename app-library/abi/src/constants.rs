@@ -30,7 +30,7 @@ pub mod event {
     pub const DROPPED: u8 = 3;
     /// request, status, headers (list of [name, value]), place of the body
     pub const REPLY: u8 = 4;
-    /// request, reason
+    /// request, reason, EXACT_NET_ERR_* kind
     pub const REPLY_FAILED: u8 = 5;
     /// handle, whether Exact keeps it
     pub const KEPT: u8 = 6;

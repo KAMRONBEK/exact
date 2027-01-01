@@ -1,16 +1,90 @@
-// Blood gap stub for `http_transfer` (LLP 1279 D1, step 5).
+// Typed Blood 0.0.28 suite program for `http_transfer` (LLP 1279 step 6d).
 namespace app
 
 pub const EXACT_SOURCES: str = "transferOp"
 
+const TAG_EVENT: u64 = 1
+const TAG_START: u64 = 2
+const TAG_STATUS: u64 = 3
+const TAG_CANCEL_START: u64 = 4
+const TAG_CANCEL_DONE: u64 = 5
+const TAG_FOUND_READ: u64 = 6
+
 pub struct App {
-    pub unused: u32
+    pub wait_start_call: u64
+    pub found_state: str
 }
 
-pub fn app_init() -> App {
-    App { unused: 0 }
+pub fn app_init(rt: u64) -> App needs { exact.Host } {
+    let _ = exact.transfer_on_event(rt, TAG_EVENT, 0)
+    App { wait_start_call: 0, found_state: "" }
 }
 
 pub fn transferOp(mut app: App, call: exact.Call, op: str) needs { exact.Host } {
-    exact.fail(call, "E_UNSUPPORTED", "http_transfer gap in Blood")
+    if op == "start" {
+        app.wait_start_call = exact.call_id(call)
+        let _ = exact.transfer_start_download(
+            call, "bg-1", "https://api.example.test/archive.bin", "archive.bin", TAG_START, 0
+        )
+        return
+    }
+    if op == "find" {
+        let _ = exact.transfer_status(call, "bg-1", TAG_STATUS, 0)
+        return
+    }
+    let _ = exact.transfer_start_download(
+        call, "bg-2", "https://api.example.test/slow.bin", "slow.bin", TAG_CANCEL_START, 0
+    )
+}
+
+pub fn on_transfer(mut app: App, call: exact.Call, tag: u64, ctx: u64, ev: exact.TransferEvent) needs { exact.Host } {
+    let _ = ctx
+    if ev.kind != 0 {
+        if app.wait_start_call != 0
+            && ev.kind == exact.EXACT_TRANSFER_EVENT_COMPLETED.to_u32()
+            && exact.transfer_ev_id(ev) == "bg-1"
+        {
+            let wait = exact.call_by_id(call.raw, app.wait_start_call)
+            app.wait_start_call = 0
+            if wait.raw == 0 { return }
+            let id = exact.transfer_ev_id(ev)
+            let st = exact.transfer_ev_status(ev)
+            let done = exact.transfer_ev_bytes_done(ev)
+            exact_types.answer_transferOp(wait, "${id}:${st}:${done}")
+        }
+        return
+    }
+    if !ev.ok {
+        if tag == TAG_START { app.wait_start_call = 0 }
+        exact.fail(call, exact.transfer_reply_code(ev), exact.transfer_reply_message(ev))
+        return
+    }
+    if tag == TAG_STATUS {
+        let st = exact.transfer_opt_state(exact.call_rt(call), ev)
+        if st.is_empty() {
+            exact.fail(call, "E_MISSING", "missing")
+            return
+        }
+        app.found_state = st
+        exact.file_private_read(call, "archive.bin", TAG_FOUND_READ, 0)
+        return
+    }
+    if tag == TAG_CANCEL_START {
+        let _ = exact.transfer_cancel(call, "bg-2", TAG_CANCEL_DONE, 0)
+        return
+    }
+    if tag == TAG_CANCEL_DONE {
+        exact_types.answer_transferOp(call, "cancelled")
+    }
+}
+
+pub fn on_service(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.SvcReply) needs { exact.Host } {
+    let _ = ctx
+    if tag != TAG_FOUND_READ { return }
+    if !reply.ok {
+        exact.fail(call, exact.svc_code(reply), exact.svc_message(reply))
+        return
+    }
+    let data = if reply.has_data { exact.svc_data_str(reply) } else { "" }
+    exact_types.answer_transferOp(call, "found:${app.found_state}:${data}")
 }
