@@ -122,7 +122,7 @@ struct KeptPart {
 }
 
 /// What says of a group which of the things in it that cuts.
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 struct Around(bool, [f32; 4], Corners);
 
 impl KeptTexts {
@@ -387,14 +387,14 @@ impl<'a> Instances<'a> {
         }
         let page = self.kept.pages;
         let groups = &self.page.groups;
-        let around = outward(groups, text.group as usize);
-        let around =
-            around.map(|at| Around(groups[at].scrolls, groups[at].clip, groups[at].corners));
-        let around: Vec<_> = around.collect();
+        let around = || {
+            outward(groups, text.group as usize)
+                .map(|at| Around(groups[at].scrolls, groups[at].clip, groups[at].corners))
+        };
         let known = self.kept.texts.remove(&text.letters.number);
-        let mut known = match known.filter(|known| known.around == around) {
+        let mut known = match known.filter(|known| around().eq(known.around.iter().copied())) {
             Some(known) => known,
-            None => KeptText::of(text, groups, around, atlas, masks)?,
+            None => KeptText::of(text, groups, around().collect(), atlas, masks)?,
         };
         known.page = page;
         for part in &mut known.parts {

@@ -238,6 +238,26 @@ fn a_kept_text_has_the_instances_of_its_letters() {
             .iter_mut()
             .for_each(|it| it.group += u32::from(it.group > 0));
         made(&page);
+        // The same chain with a second copy of its last group, then without it.
+        for group in [1, 0] {
+            for text in &mut page.texts {
+                if text.group <= 1 {
+                    text.group = group;
+                }
+            }
+            made(&page);
+        }
+        for group in &mut page.groups[2..] {
+            group.scrolls = !group.scrolls;
+        }
+        made(&page);
+        for group in &mut page.groups[2..] {
+            group.corners = Corners {
+                x: [40.; 4],
+                y: [40.; 4],
+            };
+        }
+        made(&page);
         // One that cuts elsewhere.
         for group in &mut page.groups[2..] {
             group.clip = dice.edges();
