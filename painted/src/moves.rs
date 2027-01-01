@@ -1,5 +1,5 @@
-//! Which boxes are elsewhere than the layout puts them.
-use exact_scene::{motion::anim_flag, KeyframeAnim, Snapshot, Transform};
+//! Which boxes are elsewhere than the layout puts them, and how their corners curve.
+use exact_scene::{motion::anim_flag, KeyframeAnim, Paint, Snapshot, Transform};
 
 /// Whether the row of a box that stays in its place says only how its corners curve.
 pub fn stays(row: &Transform) -> bool {
@@ -30,4 +30,25 @@ pub(crate) fn moved(row: &Transform) -> bool {
     #[cfg(exact_box_transforms)]
     let moved = moved || row.has_list != 0;
     moved
+}
+
+/// The paint with negative radii if the corners are continuous.
+pub(crate) fn curved(s: &Snapshot, mut paint: Paint) -> Paint {
+    let radii = [
+        &mut paint.top_left_x,
+        &mut paint.top_left_y,
+        &mut paint.top_right_x,
+        &mut paint.top_right_y,
+        &mut paint.bottom_right_x,
+        &mut paint.bottom_right_y,
+        &mut paint.bottom_left_x,
+        &mut paint.bottom_left_y,
+    ];
+    if radii.iter().any(|radius| **radius > 0.) {
+        let row = s.row::<Transform>(paint.node);
+        if row.is_some_and(|(row, _)| row.continuous != 0) {
+            radii.into_iter().for_each(|radius| *radius = -*radius);
+        }
+    }
+    paint
 }

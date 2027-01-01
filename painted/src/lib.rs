@@ -16,7 +16,7 @@ use inset::{has_insets, inset};
 use line_inks::{line_inks, stroke};
 pub use line_inks::{LineInk, Stroke};
 #[cfg(exact_native)]
-use moves::{moved, plays};
+use moves::{curved, moved, plays};
 #[cfg(exact_native)]
 pub use moves::{movers, stays};
 use pictures::{ink_of, picture};
@@ -628,7 +628,7 @@ impl Accum<'_> {
                 decor.stroke = stroke;
             }
         }
-        let paint = s.row::<Paint>(node).map(|(r, _)| *r);
+        let paint = s.row::<Paint>(node).map(|(r, _)| curved(s, *r));
         let paint = match self.part.materials.filter(|_| self.part.top == Some(node)) {
             None => material(s, node, paint),
             Some(all) => {
@@ -668,6 +668,11 @@ impl Accum<'_> {
             faded,
         });
     }
+}
+
+#[cfg(not(exact_native))]
+fn curved(_: &Snapshot, paint: Paint) -> Paint {
+    paint
 }
 
 fn patterns(s: &Snapshot, node: u32) -> u32 {

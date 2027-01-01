@@ -1386,7 +1386,7 @@ impl Tiles {
 fn cuts_alike(groups: &[Group], window: &[Placed], group: usize) -> bool {
     let whole = |edges: [f32; 4]| edges.iter().all(|edge| edge.fract() == 0.);
     let Placed { clip, round, .. } = window[group];
-    let Corners { x, y } = groups[round].corners;
+    let Corners { x, y } = groups[round].corners.round();
     let radius = x.into_iter().fold(0., f32::max);
     whole(clip)
         && (round == 0 || whole(window[round].edges) && window[round].next == 0)

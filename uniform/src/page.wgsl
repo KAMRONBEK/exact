@@ -68,9 +68,16 @@ struct Span {
     y: array<f32, 6>,
 }
 
+// How far from each corner its curve goes along a side. A negative radius is that of a continuous
+// corner, whose curve is longer than its circle.
+fn reaches(radii: vec4f) -> vec4f {
+    return max(radii, radii * -1.5);
+}
+
 // `edges` without the rows that rounded corners are in.
 fn between_corners(edges: vec4f, ry: vec4f) -> vec4f {
-    return edges + vec4f(0.0, max(ry.x, ry.y), 0.0, -max(ry.z, ry.w));
+    let y = reaches(ry);
+    return edges + vec4f(0.0, max(y.x, y.y), 0.0, -max(y.z, y.w));
 }
 
 // Of one axis: where the hull starts, and so on. The corners at either end reach in by `corners`.
@@ -113,6 +120,8 @@ fn span(quad: Quad) -> Span {
         // Only `fs_main` draws it.
         limit = out.hull.xyxy;
     }
+    rx = reaches(rx);
+    ry = reaches(ry);
     out.x = stops(box.xz, max(rx.xy, rx.wz), limit.xz, out.hull.xz);
     out.y = stops(box.yw, max(ry.xw, ry.yz), limit.yw, out.hull.yw);
     return out;
@@ -219,11 +228,21 @@ fn box_coverage(centre: vec2f, box: vec4f) -> f32 {
     return part.x * part.y;
 }
 
-// How far a side stands in, `reach` past the centre of a corner's curve toward its end.
-fn inset(reach: f32, across: f32, along: f32) -> f32 {
-    if reach <= 0.0 || along <= 0.0 { return 0.0; }
-    let part = min(reach / along, 1.0);
-    return across * (1.0 - sqrt(1.0 - part * part));
+// How far a side of this length stands in, `reach` past the centre of a corner's curve toward its end.
+fn inset(reach: f32, across: f32, along: f32, side: f32) -> f32 {
+    let radius = abs(along);
+    if radius == 0.0 { return 0.0; }
+    let part = min(reach / radius, 1.0);
+    var by = 0.0;
+    if part > 0.0 { by = 1.0 - sqrt(1.0 - part * part); }
+    if along < 0.0 {
+        // Core Animation's continuous corner stands in further, by at most 1.7 % of its radius. This is
+        // within 0.2 % of it. Less of it is left on a side shorter than three radii, and none on one of two.
+        let at = clamp((0.55 - part) / 1.05, 0.0, 1.0);
+        let rest = 1.0 - at;
+        by += 0.4756 * at * at * rest * rest * rest * clamp(side / radius - 2.0, 0.0, 1.0);
+    }
+    return abs(across) * by;
 }
 
 // The covered part of the pixel by Gauss's four-point rule over y. Each sample's extent in x
@@ -236,10 +255,14 @@ fn strips(centre: vec2f, box: vec4f, rx: vec4f, ry: vec4f) -> f32 {
     var at = array<f32, 4>(0.069431844, 0.330009478, 0.669990522, 0.930568156);
     var weight = array<f32, 4>(0.173927423, 0.326072577, 0.326072577, 0.173927423);
     var area = 0.0;
+    let side = box.w - box.y;
+    let along = abs(ry);
     for (var i = 0u; i < 4u; i++) {
         let y = top + height * at[i];
-        let left = box.x + max(inset(box.y + ry.x - y, rx.x, ry.x), inset(y - box.w + ry.w, rx.w, ry.w));
-        let right = box.z - max(inset(box.y + ry.y - y, rx.y, ry.y), inset(y - box.w + ry.z, rx.z, ry.z));
+        let left = box.x + max(
+            inset(box.y + along.x - y, rx.x, ry.x, side), inset(y - box.w + along.w, rx.w, ry.w, side));
+        let right = box.z - max(
+            inset(box.y + along.y - y, rx.y, ry.y, side), inset(y - box.w + along.z, rx.z, ry.z, side));
         area += weight[i] * clamp(min(centre.x + 0.5, right) - max(centre.x - 0.5, left), 0.0, 1.0);
     }
     return area * height;
@@ -255,11 +278,14 @@ fn stretched(cell: vec2<u32>, stretch: vec4<u32>) -> vec2<u32> {
 
 fn coverage(centre: vec2f, box: vec4f, rx: vec4f, ry: vec4f) -> f32 {
     // From each corner's centre of curvature toward the corner, to the pixel's far side.
-    let x = vec4f(box.x + rx.x - centre.x, centre.x - box.z + rx.y,
-                  centre.x - box.z + rx.z, box.x + rx.w - centre.x) + 0.5;
-    let y = vec4f(box.y + ry.x - centre.y, box.y + ry.y - centre.y,
-                  centre.y - box.w + ry.z, centre.y - box.w + ry.w) + 0.5;
-    let near = (x > vec4f(0.0)) & (y > vec4f(0.0)) & (rx > vec4f(0.0)) & (ry > vec4f(0.0));
+    let wide = abs(rx);
+    let high = abs(ry);
+    let x = vec4f(box.x + wide.x - centre.x, centre.x - box.z + wide.y,
+                  centre.x - box.z + wide.z, box.x + wide.w - centre.x) + 0.5;
+    let y = vec4f(box.y + high.x - centre.y, box.y + high.y - centre.y,
+                  centre.y - box.w + high.z, centre.y - box.w + high.w) + 0.5;
+    let near = (x > wide - reaches(rx)) & (y > high - reaches(ry))
+        & (wide > vec4f(0.0)) & (high > vec4f(0.0));
     if !any(near) { return box_coverage(centre, box); }
     // The curve's normal, from the gradient of its ellipse: strips cross the side it faces.
     let across = select(vec4f(1.0), rx, near);

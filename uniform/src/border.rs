@@ -72,7 +72,8 @@ impl Border {
 
     /// How far a corner reaches into the box.
     fn reach(&self, corner: usize) -> [f32; 2] {
-        let radii = [self.outer.corners.x, self.outer.corners.y];
+        let Corners { x, y } = self.outer.corners.round();
+        let radii = [x, y];
         [0, 1].map(|axis| {
             let edge = axis + 2 * ENDS[corner][axis];
             let width = (self.inner.edges[edge] - self.outer.edges[edge]).abs();
@@ -204,28 +205,24 @@ impl Border {
     /// The bits of the edges and radii of both boxes from a device pixel. With a corner, they are those
     /// of a box that has only that one.
     fn moved(&self, from: [i32; 2], corner: Option<usize>) -> [[u32; 12]; 2] {
-        [self.outer, self.inner].map(
-            |Shape {
-                 mut edges,
-                 mut corners,
-             }| {
-                for (i, edge) in edges.iter_mut().enumerate() {
-                    *edge -= from[i % 2] as f32;
+        [self.outer, self.inner].map(|Shape { mut edges, corners }| {
+            let mut corners = corners.round();
+            for (i, edge) in edges.iter_mut().enumerate() {
+                *edge -= from[i % 2] as f32;
+            }
+            if let Some(corner) = corner {
+                for axis in [0, 1] {
+                    let end = ENDS[corner][axis];
+                    let [near, far] = [axis + 2 * end, axis + 2 - 2 * end];
+                    edges[far] = edges[near] + if end == 0 { FAR } else { -FAR };
                 }
-                if let Some(corner) = corner {
-                    for axis in [0, 1] {
-                        let end = ENDS[corner][axis];
-                        let [near, far] = [axis + 2 * end, axis + 2 - 2 * end];
-                        edges[far] = edges[near] + if end == 0 { FAR } else { -FAR };
-                    }
-                    for radii in [&mut corners.x, &mut corners.y] {
-                        *radii = std::array::from_fn(|i| if i == corner { radii[i] } else { 0. });
-                    }
+                for radii in [&mut corners.x, &mut corners.y] {
+                    *radii = std::array::from_fn(|i| if i == corner { radii[i] } else { 0. });
                 }
-                let mut parts = edges.into_iter().chain(corners.x).chain(corners.y);
-                std::array::from_fn(|_| parts.next().map_or(0, f32::to_bits))
-            },
-        )
+            }
+            let mut parts = edges.into_iter().chain(corners.x).chain(corners.y);
+            std::array::from_fn(|_| parts.next().map_or(0, f32::to_bits))
+        })
     }
 }
 

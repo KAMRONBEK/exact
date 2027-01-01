@@ -172,6 +172,7 @@ impl Blurred {
 
 /// A shape with its edges moved out by `spread`, and its corners as CSS has them.
 fn spread(shape: Shape, by: f32) -> Shape {
+    let Corners { x, y } = shape.corners.round();
     let corner = |radius: f32| match radius {
         radius if by <= 0. => (radius + by).max(0.),
         // A sharp corner stays sharp, and one that is nearly so stays nearly so.
@@ -185,8 +186,8 @@ fn spread(shape: Shape, by: f32) -> Shape {
     Shape {
         edges: [left - by, top - by, right + by, bottom + by],
         corners: Corners {
-            x: shape.corners.x.map(corner),
-            y: shape.corners.y.map(corner),
+            x: x.map(corner),
+            y: y.map(corner),
         },
     }
 }
@@ -209,8 +210,8 @@ impl Shadow {
         let deviation = deviation / cell;
         let reach = (deviation * REACH).ceil() + 1.;
         let edges = caster.edges.map(|edge| f64::from(edge) / cell);
-        let x = caster.corners.x.map(|radius| f64::from(radius) / cell);
-        let y = caster.corners.y.map(|radius| f64::from(radius) / cell);
+        let Corners { x, y } = caster.corners.round();
+        let [x, y] = [x, y].map(|radii| radii.map(|radius| f64::from(radius) / cell));
         let first = [edges[0], edges[1]].map(|edge| edge.floor() - reach);
         // From each end, the cells that a corner or the end itself changes.
         let ends = [

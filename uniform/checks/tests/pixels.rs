@@ -15,7 +15,7 @@ mod layers;
 #[path = "../../../painted/tests/support/mod.rs"]
 mod support;
 
-use area::Seen;
+use area::{Seen, bulge};
 use device::{Pages, Screen, Step, Window};
 use exact_painted::{Part, Read, read_part};
 use exact_scene::{
@@ -130,6 +130,12 @@ const OWN: &[Own] = &[
         name: "washes",
         page: "washes",
         size: [200, 304],
+        moved: &[],
+    },
+    Own {
+        name: "curve",
+        page: "curve",
+        size: [200, 148],
         moved: &[],
     },
     fade("fade", &[]),
@@ -503,6 +509,20 @@ fn every_pixel_holds_its_covered_area() {
             [first, ..] => Err(format!("differs from the covered area first at {first:?}")),
         }
     });
+}
+
+/// How far Core Animation's continuous corner stands in from a side, measured from a `CALayer` with a
+/// radius of 400 pixels at every twentieth of it along the other side, less what a circle does.
+#[test]
+fn a_continuous_corner_is_core_animations() {
+    let measured = [
+        0.0007, 0.0018, 0.0039, 0.0059, 0.0086, 0.0112, 0.0141, 0.0160, 0.0171, 0.0172, 0.0161,
+        0.0137, 0.0109, 0.0088, 0.0071, 0.0059, 0.0047, 0.0036, 0.0026, 0.0016, 0.0007, 0.0001,
+    ];
+    for (nth, measured) in measured.into_iter().enumerate() {
+        let at = 0.45 + nth as f64 * 0.05;
+        assert!((bulge(at) - measured).abs() < 0.002, "{at} {measured}");
+    }
 }
 
 /// exact2 is the oracle for what is drawn where. Its edges are not compared: its rasterizer
@@ -1405,6 +1425,17 @@ fn seeded_shadow_a_pixel_low_is_refused() {
 fn seeded_opacity_is_refused() {
     refused("fade", |_| (), |page| page.fades[0].opacity += 9);
     refused("fade", |_| (), |page| page.fades.clear());
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_continuous_corner_as_a_circle_is_refused() {
+    let round = |page: &mut Page| {
+        for quad in &mut page.quads {
+            quad.outer.corners = quad.outer.corners.round();
+        }
+    };
+    refused("curve", |_| (), round);
 }
 
 #[test]

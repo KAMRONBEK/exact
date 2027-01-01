@@ -109,7 +109,8 @@ fn rows<'a>(
     let rounds =
         std::iter::successors(Some(placed[group].round), |round| Some(placed[*round].next));
     rounds.take_while(|round| *round != 0).map(|round| {
-        let ([left, top, right, bottom], y) = (placed[round].edges, groups[round].corners.y);
+        let [left, top, right, bottom] = placed[round].edges;
+        let y = groups[round].corners.reaches().y;
         [left, top + y[0].max(y[1]), right, bottom - y[2].max(y[3])]
     })
 }
@@ -166,7 +167,7 @@ impl Cross {
                 _ => limit[i].min(rows[i]),
             })
         });
-        let Corners { x: rx, y: ry } = shape.corners;
+        let Corners { x: rx, y: ry } = shape.corners.reaches();
         let axis = |axis: usize, corners: [f32; 2]| {
             let [from, to] = [axis, axis + 2].map(|i| shape.edges[i] + offset[axis]);
             let start = from

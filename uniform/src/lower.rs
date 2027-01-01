@@ -29,11 +29,30 @@ pub enum Scheme {
 pub(crate) const INK: [u32; 2] = [0x000000ff, 0xffffffff];
 
 /// The horizontal and vertical radii of a box's corners, each in the order top-left,
-/// top-right, bottom-right, bottom-left.
+/// top-right, bottom-right, bottom-left. Those of continuous corners are negative.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Corners {
     pub x: [f32; 4],
     pub y: [f32; 4],
+}
+
+impl Corners {
+    /// The same with circles or ellipses, which continuous corners stand in from by at most 1.7 % of the radius.
+    pub fn round(self) -> Self {
+        Self {
+            x: self.x.map(f32::abs),
+            y: self.y.map(f32::abs),
+        }
+    }
+
+    /// How far from each corner its curve goes along the sides, as `page.wgsl` has it.
+    pub(crate) fn reaches(self) -> Self {
+        let reach = |radius: f32| radius.max(radius * -1.5);
+        Self {
+            x: self.x.map(reach),
+            y: self.y.map(reach),
+        }
+    }
 }
 
 /// A box with rounded corners: its left, top, right and bottom edges in device pixels.
@@ -500,7 +519,7 @@ impl Shape {
                 p.bottom_left_y,
             ],
         };
-        let (rx, ry) = (corners.x, corners.y);
+        let Corners { x: rx, y: ry } = corners.round();
         let fit = [
             (w, rx[0] + rx[1]),
             (w, rx[3] + rx[2]),
@@ -523,7 +542,7 @@ impl Shape {
     /// the width beside it (CSS Backgrounds 3 §5.2).
     fn inset(self, [top, right, bottom, left]: [f32; 4]) -> Self {
         let less = |radii: [f32; 4], widths: [f32; 4]| {
-            std::array::from_fn(|i| (radii[i] - widths[i]).max(0.))
+            std::array::from_fn(|i| (radii[i].abs() - widths[i]).max(0.).copysign(radii[i]))
         };
         let [l, t, r, b] = self.edges;
         let (l, t) = (l + left, t + top);

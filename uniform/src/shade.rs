@@ -274,10 +274,8 @@ fn holds(outer: &Shape, inner: &Shape) -> bool {
     let sides = [[0, 1], [2, 1], [2, 3], [0, 3]];
     let corner = |(i, side): (usize, &[usize; 2])| {
         let [x, y] = side.map(by);
-        let ([rx, ry], [own_x, own_y]) = (
-            [outer.corners.x[i], outer.corners.y[i]],
-            [inner.corners.x[i], inner.corners.y[i]],
-        );
+        let (around, own) = (outer.corners.reaches(), inner.corners.round());
+        let ([rx, ry], [own_x, own_y]) = ([around.x[i], around.y[i]], [own.x[i], own.y[i]]);
         x >= rx || y >= ry || (own_x + x >= rx && own_y + y >= ry)
     };
     (0..4).all(|i| by(i) >= 0.) && sides.iter().enumerate().all(corner)

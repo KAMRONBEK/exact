@@ -248,7 +248,7 @@ impl Outline {
                 [[left, bottom], [1., 0.], [0., -1.]],
             ];
             for (i, [at, back, on]) in ends.into_iter().enumerate() {
-                let radii = [corners.x[i], corners.y[i]];
+                let radii = [corners.x[i].abs(), corners.y[i].abs()];
                 let point = |along: [f32; 2], part: f32| {
                     let [x, y] = [0, 1].map(|axis| at[axis] + along[axis] * radii[axis] * part);
                     (x, y)

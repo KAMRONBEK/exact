@@ -379,6 +379,7 @@ pub(crate) fn cuts(Group { clip, corners, .. }: &Group, edges: [f32; 4]) -> bool
         0 | 1 => edges[i] < clip[i] + by,
         _ => edges[i] > clip[i] - by,
     };
+    let corners = corners.reaches();
     // Each corner's side in x and in y, in the order of the edges.
     let sides = [[0, 1], [2, 1], [2, 3], [0, 3]];
     (0..4).any(|i| out(i, 0.))

@@ -1,7 +1,7 @@
 //! What of the last frame a frame shows again, if only moved (LLP 1172.023.007 D17). A scroll changes
 //! few of the pixels of a screen. The others are copied, which takes a GPU less than to draw them.
 use crate::{
-    lower::{Group, Placed, base, placed_in},
+    lower::{Corners, Group, Placed, base, placed_in},
     render::Renderer,
     tiles::Tiles,
 };
@@ -273,7 +273,7 @@ impl Same {
     }
 
     fn corners(&mut self, group: &Group, [left, top, right, bottom]: [f32; 4]) {
-        let [x, y] = [group.corners.x, group.corners.y];
+        let Corners { x, y } = group.corners.reaches();
         for corner in [
             [left, top, left + x[0], top + y[0]],
             [right - x[1], top, right, top + y[1]],

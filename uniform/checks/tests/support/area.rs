@@ -8,18 +8,46 @@ use exact_uniform_text::{Mask, rasterize};
 /// Rows a pixel is cut into. Across a row the area is exact.
 const ROWS: u32 = 256;
 
-/// How far the box's side stands in at height `y`, given the corners above and below it.
-fn inset(y: f64, [top, bottom]: [f64; 2], above: [f32; 2], below: [f32; 2]) -> f64 {
-    let curve = |reach: f64, [rx, ry]: [f32; 2]| {
-        let (rx, ry) = (f64::from(rx), f64::from(ry));
-        let part = if reach > 0. && ry > 0. {
-            (reach / ry).min(1.)
-        } else {
-            0.
-        };
-        rx * (1. - (1. - part * part).sqrt())
+/// How far a continuous corner stands in from its circle, `at` radii from the corner along a side. All in
+/// parts of the radius. Nothing starts before 0.45 of them or after 1.5.
+pub fn bulge(at: f64) -> f64 {
+    let at = ((at - 0.45) / 1.05).clamp(0., 1.);
+    0.4756 * at.powi(2) * (1. - at).powi(3)
+}
+
+/// How far a box's side stands in at height `y`, given the corners above and below it and how large it is.
+fn inset(
+    y: f64,
+    [top, bottom]: [f64; 2],
+    [above, below]: [[f32; 2]; 2],
+    [width, height]: [f64; 2],
+) -> f64 {
+    let curve = |from: f64, radii: [f32; 2]| {
+        let [rx, ry] = radii.map(|radius| f64::from(radius).abs());
+        if rx == 0. || ry == 0. {
+            return 0.;
+        }
+        let circle = |at: f64| 1. - (1. - (1. - at).clamp(0., 1.).powi(2)).sqrt();
+        if radii[1] > 0. {
+            return rx * circle(from / ry);
+        }
+        // Each half of the corner stands in from its own side.
+        let half = |at: f64, side: f64| circle(at) + bulge(at) * (side - 2.).clamp(0., 1.);
+        let at = from / ry;
+        if at > 1. - 0.5f64.sqrt() {
+            return rx * half(at, height / ry);
+        }
+        let (mut near, mut far) = (0.29, 1.5);
+        for _ in 0..40 {
+            let middle = (near + far) / 2.;
+            match half(middle, width / rx) > at {
+                true => near = middle,
+                false => far = middle,
+            }
+        }
+        rx * near
     };
-    curve(top + f64::from(above[1]) - y, above).max(curve(y - bottom + f64::from(below[1]), below))
+    curve(y - top, above).max(curve(bottom - y, below))
 }
 
 pub fn covered(shape: &Shape, moved: [f64; 2], x: u32, y: u32) -> f64 {
@@ -32,16 +60,20 @@ pub fn covered(shape: &Shape, moved: [f64; 2], x: u32, y: u32) -> f64 {
     if end <= start || to <= left || from >= right {
         return 0.;
     }
-    let most = |radii: [f32; 4]| f64::from(radii.into_iter().fold(0., f32::max));
+    let most = |radii: [f32; 4]| {
+        let reaches = radii.map(|radius| f64::from(radius.max(radius * -1.5)));
+        reaches.into_iter().fold(0., f64::max)
+    };
     let (wide, tall) = (most(rx), most(ry));
     if (from >= left + wide && to <= right - wide) || (start >= top + tall && end <= bottom - tall)
     {
         return (to.min(right) - from.max(left)) * (end - start);
     }
     let ends = |at: f64| {
-        let left = left + inset(at, [top, bottom], corner(0), corner(3));
-        let right = right - inset(at, [top, bottom], corner(1), corner(2));
-        [left, right]
+        let size = [right - left, bottom - top];
+        let inset = |corners| inset(at, [top, bottom], corners, size);
+        let (from, to) = (inset([0, 3].map(corner)), inset([1, 2].map(corner)));
+        [left + from, right - to]
     };
     // A side stands in the most at the top or the bottom of a pixel.
     if [start, end]

@@ -134,10 +134,9 @@ fn length(x: f64, y: f64) -> f64 {
 
 /// A box in parts that meet at whole pixels. No corner is cut.
 fn parts(shape: Shape) -> Vec<Shape> {
-    let Shape {
-        edges,
-        corners: Corners { x, y },
-    } = shape;
+    let Shape { edges, corners } = shape;
+    // With three radii of a side, a part has all of a continuous corner.
+    let [x, y] = [corners.x, corners.y].map(|radii| radii.map(|radius| radius.max(radius * -3.)));
     let cuts = |from: f32, to: f32, radii: [[f32; 2]; 2]| {
         let [near, far] = radii.map(|[one, other]| one.max(other));
         let cut = |nth: u32| from.floor() + nth as f32 * PART;

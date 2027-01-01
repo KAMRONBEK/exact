@@ -336,7 +336,9 @@ impl Image {
             && self.enlarged.or(next.enlarged).is_none()
             && near.clone().all(|(a, b)| (a - b).abs() < 0.01);
         let (a, b) = (&self.shape, &next.shape);
-        let larger = |a: [f32; 4], b: [f32; 4]| std::array::from_fn(|i| a[i].max(b[i]));
+        let larger = |a: [f32; 4], b: [f32; 4]| {
+            std::array::from_fn(|i| if a[i].abs() > b[i].abs() { a[i] } else { b[i] })
+        };
         is_part.then(|| Self {
             shape: Shape {
                 edges: std::array::from_fn(|i| match i {
@@ -392,7 +394,7 @@ impl Image {
         }
         let eighths = |radii| small(radii).map(|radius| (radius * 8.) as u16);
         let Corners { x, y } = match under {
-            Some(_) => sharp.shape.corners,
+            Some(_) => sharp.shape.corners.round(),
             None => Corners::default(),
         };
         let from = start.map(|start| start - (far * cell) as f32);

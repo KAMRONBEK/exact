@@ -1,0 +1,11 @@
+component Curve:
+  view:
+    column width=200 padding=8 gap=8 background-color="#ffffff":
+      row gap=8:
+        box width=90 height=84 border-radius=24 corner-shape="-exact-continuous" background-color="#0a62d6"
+        column width=74.5 height=72 border-radius=26.5 corner-shape="squircle" border-width=6 border-style="solid" border-color="#1c3d5a" background-color="#f4f1ec" overflow="hidden":
+          box width=90 height=40 flex-shrink=0 background-color="#ffb000"
+      row gap=8:
+        box width=60 height=40 border-radius=20 corner-shape="squircle" background-color="#2f6f9f"
+        box width=62 height=40 border-radius=16 corner-shape="squircle" background-color="#d64550"
+        box width=46 height=40 border-radius="24px 6px" corner-shape="squircle" background-color="#2e7d4f"
