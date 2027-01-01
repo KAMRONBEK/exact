@@ -16,6 +16,10 @@ pub struct Json<I: Iterator<Item = u8>> {
     #[cfg(test)]
     pub seed_input_sized_token: bool,
 }
+fn plain(b: u8) -> bool {
+    (32..=127).contains(&b) && b != b'"' && b != b'\\'
+}
+
 impl<I: Iterator<Item = u8>> Json<I> {
     pub fn new(input: I, token_limit: usize) -> Self {
         Self {
@@ -93,10 +97,16 @@ impl<I: Iterator<Item = u8>> Json<I> {
     /// an earlier byte comes first, as when every character was a piece.
     pub fn string<F: FnMut(&str) -> Result<(), CoreFault>>(
         &mut self,
-        mut emit: F,
+        emit: F,
     ) -> Result<(), CoreFault> {
         self.expect(b'"')?;
-        let mut left = self.token_limit - 1;
+        self.string_tail(self.token_limit - 1, emit)
+    }
+    fn string_tail<F: FnMut(&str) -> Result<(), CoreFault>>(
+        &mut self,
+        mut left: usize,
+        mut emit: F,
+    ) -> Result<(), CoreFault> {
         let mut run = [0u8; 64];
         let mut held = 0;
         let flush = |emit: &mut F, run: &[u8], held: &mut usize| -> Result<(), CoreFault> {
@@ -114,7 +124,7 @@ impl<I: Iterator<Item = u8>> Json<I> {
                     return Err(e);
                 }
             };
-            if (32..=127).contains(&first) && first != b'"' && first != b'\\' {
+            if plain(first) {
                 run[held] = first;
                 held += 1;
                 if held == run.len() {
@@ -158,10 +168,25 @@ impl<I: Iterator<Item = u8>> Json<I> {
     }
     /// Which of `names` the member name at the cursor is; a name longer than `max` is none.
     pub fn name(&mut self, names: &[&str], max: usize) -> Result<Option<usize>, CoreFault> {
+        self.expect(b'"')?;
+        let mut left = self.token_limit - 1;
         let mut short = [0u8; 64];
+        let mut len = 0;
+        // Plain ASCII names can be compared in the buffer that reads them. An
+        // escape or a multibyte character continues with the same token budget.
+        if max <= short.len() {
+            while len < max && self.peek().is_some_and(plain) {
+                short[len] = self.token_byte(&mut left)?;
+                len += 1;
+            }
+            if self.peek() == Some(b'"') {
+                self.token_byte(&mut left)?;
+                return Ok(names.iter().position(|n| n.as_bytes() == &short[..len]));
+            }
+        }
         let mut name = String::new();
-        let (mut len, mut fits) = (0, true);
-        let result = self.string(|part| {
+        let mut fits = true;
+        let result = self.string_tail(left, |part| {
             fits &= part.len() <= max - len;
             if !fits {
                 return Ok(());

@@ -13,6 +13,20 @@ cargo test --release -p exact-engine-cost -- --ignored --exact tests::seeded_qua
 
 The last command above must fail.
 
+To check the shipping engine on an Apple silicon Mac, run the deciding table from the repository root.
+
+```sh
+cargo test -p exact-apple-tool --lib the_shipping_engine_keeps_its_deciding_bounds -- --ignored --nocapture
+```
+
+For example, to measure opening 10,000 notes, find the `WHOLE` reading with
+`"n":10000` and the `open+list-reply` phase. Compare `core.total` with the
+`open` bound in `engine/core-cost/tests/deciding.rs`. The phases separate
+reading and mounting the rows from laying them out and publishing the scene.
+`WHOLE-CONSECUTIVE` reports the mean across repeated opens. The corresponding
+Rows readings are `DECIDING` and `CONSECUTIVE`. A `DECIDED` line names a
+failed check.
+
 Never run measured commands concurrently: the counter covers this process. An unavailable `proc_pid_rusage` v4 instruction counter refuses with its fix.
 
 - `src/counter.rs` and `src/resident.rs` provide the `measured` bracket and resident allocator (also included by `layout/block/tests/bounded_runs.rs`).

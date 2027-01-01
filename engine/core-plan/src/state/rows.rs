@@ -802,6 +802,7 @@ impl Rows {
                 }
             }
         }
+        let mut direct = 0..0;
         for (address, write) in writes {
             let Some((id, &idx)) =
                 owner(&self.path, address).and_then(|(id, _)| Some((id, self.at.get(id)?)))
@@ -812,20 +813,25 @@ impl Rows {
             if kept.nested.iter().any(|n| n.owns(address)) {
                 let at = inner.entry(id).or_default();
                 at.insert(address.clone(), write.clone());
+            } else if writes.len() == 1
+                && !subject_changed
+                && !all_readers_dirty
+                && dirty.is_empty()
+                && inner.is_empty()
+                && program.hook.is_none()
+            {
+                // A lone write already located the only row that needs to render.
+                direct = idx..idx + 1;
             } else {
                 dirty.insert(id);
             }
         }
         // Which occurrences render again, move or go is decided before any nested region
         // turns, so that a nested region of an occurrence rebuilt or removed is not placed.
-        let mut render: Vec<(Keyed, usize)> = Vec::new();
-        // The occurrences whose nested regions alone a change reaches, as they stay.
-        let mut staying: BTreeMap<Rc<str>, (Keyed, usize)> = BTreeMap::new();
-        let mut schedule = |keyed: Keyed, index, render_row| {
-            if render_row {
-                render.push((keyed, index));
-            } else if inner.contains_key(&*keyed.identity) {
-                staying.insert(keyed.identity.clone(), (keyed, index));
+        let mut pending = Vec::new();
+        let mut schedule = |keyed: Keyed, index, render_row: bool| {
+            if render_row || inner.contains_key(&*keyed.identity) {
+                pending.push(((keyed, index), !render_row));
             }
         };
         let (mut first, mut order_edits) = (Vec::new(), Vec::new());
@@ -891,16 +897,18 @@ impl Rows {
                 }
             }
             if !whole {
-                let mut ids = exact_core::small_set(dirty.iter().chain(inner.keys()).copied());
+                // An indexed change and a direct write both render the row. A nested
+                // write only turns the inner region unless the row already renders.
                 for index in items.keys().copied() {
-                    ids.insert(&self.kept.get(index).ok_or(CoreFault::StaleBase)?.identity);
+                    dirty.insert(&self.kept.get(index).ok_or(CoreFault::StaleBase)?.identity);
                 }
-                for id in ids {
+                for &id in &dirty {
                     let index = self.position(id);
-                    let kept = &self.kept[index];
-                    let item = items.get(&index);
-                    let keyed = kept.with_item(item);
-                    schedule(keyed, index, item.is_some() || dirty.contains(id));
+                    schedule(self.kept[index].with_item(items.get(&index)), index, true);
+                }
+                for &id in inner.keys().filter(|id| !dirty.contains(**id)) {
+                    let index = self.position(id);
+                    schedule(self.kept[index].keyed(), index, false);
                 }
             }
         } else {
@@ -924,7 +932,10 @@ impl Rows {
                     &mut patch,
                 );
                 let run_patch = patch.runs.as_ref().expect("runs patch");
-                for id in dirty.iter().chain(inner.keys()) {
+                for id in dirty
+                    .iter()
+                    .chain(inner.keys().filter(|id| !dirty.contains(**id)))
+                {
                     if items.keyed.iter().any(|(_, k)| &*k.identity == *id) {
                         continue;
                     }
@@ -941,7 +952,6 @@ impl Rows {
                             .is_none_or(|old| !equivalent(&old.item, &keyed.item));
                     schedule(keyed, index, changed);
                 }
-                render.small_sort_by_key(|&(_, idx)| idx);
                 turn.table_work().count(|c| c.rows_visited += kept.1.take());
             } else {
                 let same = items.len == self.kept.len()
@@ -989,6 +999,7 @@ impl Rows {
                 }
             }
         }
+        pending.small_sort_by_key(|((_, index), _)| *index);
         let mut before_append = None;
         if let Some(hook) = program.hook {
             // Only an append preserves every kept window's document position.
@@ -999,7 +1010,10 @@ impl Rows {
                 before_append = Some(hook);
             }
             let mut under = Vec::new();
-            for (keyed, index) in &render {
+            let render = pending
+                .iter()
+                .filter_map(|(row, nested_only)| (!nested_only).then_some(row));
+            for (keyed, index) in render.clone() {
                 let old = self.get_at(*index, &keyed.identity);
                 for &id in old.into_iter().flat_map(|k| &k.slots) {
                     subtree(turn, id, &mut under);
@@ -1008,7 +1022,7 @@ impl Rows {
             let mut hook = hook.borrow();
             hook.released(&under);
             hook.retiring(&patch.dropped);
-            let replaced = render.iter().map(|(keyed, _)| &*keyed.identity);
+            let replaced = render.map(|(keyed, _)| &*keyed.identity);
             let dropped = patch.kept.iter().map(|(id, _)| &**id);
             let bytes = replaced
                 .chain(dropped)
@@ -1017,15 +1031,11 @@ impl Rows {
                 .sum();
             hook.release_outer(bytes);
         }
-        // Without a window hook observing releases, visit the whole group in place
-        // order directly. Its identities would only be looked up and sorted back.
-        let mut pending: Vec<_> = render
-            .into_iter()
-            .map(|row| (row, false))
-            .chain(staying.into_values().map(|row| (row, true)))
-            .collect();
-        pending.small_sort_by_key(|((_, index), _)| *index);
-        let group = if whole { self.kept.as_slice() } else { &[] };
+        // Without a window hook observing releases, a whole group can also
+        // render directly in place order.
+        if whole {
+            direct = 0..self.kept.len();
+        }
         let mut empty_guard = if whole && program.enclosing.is_empty() {
             crate::links::forest(program.program)
                 .ok()
@@ -1033,10 +1043,8 @@ impl Rows {
         } else {
             None
         };
-        let ordered = group
-            .iter()
-            .enumerate()
-            .map(|(index, kept)| ((kept.keyed(), index), false))
+        let ordered = direct
+            .map(|index| ((self.kept[index].keyed(), index), false))
             .chain(pending);
         // Inserted occurrences are placed in index order among the order edits; changed
         // ones are updated in place by slot.
@@ -1203,7 +1211,11 @@ impl Rows {
             }
         }
         edits.extend(moves.map(|(_, e)| e));
-        edits.extend(updated);
+        if edits.is_empty() {
+            edits = updated;
+        } else {
+            edits.extend(updated);
+        }
         self.charged(&mut patch, &inserted)?;
         if edits.is_empty() && patch.order.is_none() && patch.runs.is_none() {
             return Ok(Some(patch));

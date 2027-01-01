@@ -391,6 +391,13 @@ span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
+Appending a row and inserting one before the last row both follow the
+last child at each level. The rendered position before that row is the
+tree's rendered length less the row's width, including when a marker
+has width zero. An insertion can reuse a block's location for the write
+when the order owns the block and every directory fork leading to it.
+Shared blocks still go through copy on write.
+
 In a keyed list among siblings, check the common prefix and suffix
 against their items, reads and local writes. A root rendered by sites
 can keep a suffix at new positions if the plan never loads an index.
@@ -1955,6 +1962,12 @@ Check both transitions and the next selection change
 A keyed region whose rows are children of a node inside an occurrence is kept the same way, with the frames that enclose it from the outermost, its context, the slot of that node and the number of the node's children before the rows. Its cells are its own, not its occurrence's: a change it alone reads, or a local write under its site, turns it inside its rebuilt frames, and only an occurrence whose own reads change renders whole, keeping its nested regions afresh. The node can hold other content beside the rows, such as an error line shown by an `if`, and the region can stand in a condition itself. That content belongs to the occurrence, so the number of children before the rows changes only when the occurrence renders. A node keeps the first region it renders; a later one renders with the occurrence, because the first one's length moves it. A tab panel's gate reads a kept region in place of its node's children, so a plan with panels keeps a region only where it is the node's only content. A list's section finds its rows by their place in its card, so it builds the nearby rows alone where they are the card's only content, and all of them otherwise. A render counts the content before the rows and the rows against one string limit. One level is kept.
 
 The root keeps the rows of its lists too where other content stands among them, as in an app without routes whose list has an error line above it, or in the page of a route. Its content renders as sites: the node's children, each with the cells it reads, and an `if` or a component around them. A list is one site. A press in a row turns that list and no other site. A change to the content renders the sites that read it, and a list whose site stands keeps its rows at their new place. The root keeps each of its lists, since a site records how many rows stand before the next.
+
+When a local write alone reaches one kept row and no list window needs
+to observe the release of its children, render the row at the position
+found while resolving the write. When several rows change, visit them
+in document order. A row that renders again takes care of its nested
+regions in the same visit.
 
 A keyed loop directly over a resource keeps its rows at any length when the engine can prove that the key and row depend only on the item, its index and constants. The reply decoder has already found the changed positions. In Notes a reply that changes one title visits one kept row, runs eight bindings and compares four keys, even at five rows. The scrolling column stretches each button to the width of the list, so a longer title needs one measurement and changes only the text node.
 

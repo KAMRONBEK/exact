@@ -9,6 +9,21 @@ use exact_core::{
 };
 
 #[test]
+fn member_names_keep_one_budget_across_plain_and_escaped_bytes() {
+    for (wire, name, expected) in [
+        (r#""title""#, "title", Some(0)),
+        (r#""ti\u0074le""#, "title", Some(0)),
+        (r#""cafÉ""#, "cafÉ", Some(0)),
+        (r#""titlex""#, "title", None),
+        (r#""title\u0020""#, "title", None),
+    ] {
+        let read = |limit| Json::new(wire.bytes(), limit).name(&[name], name.len());
+        assert_eq!(read(wire.len() - 1), Err(CoreFault::BudgetExceeded));
+        assert_eq!(read(wire.len()), Ok(expected));
+    }
+}
+
+#[test]
 fn oversized_token_scratch_capacity_has_a_fixed_bound() {
     let old = KeyedCollection::empty(
         1,

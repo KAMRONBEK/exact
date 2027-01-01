@@ -49,9 +49,9 @@ fn orphan() -> ! {
 /// blocks hold at least `MIN` entries is at most eight blocks deep.
 #[derive(Default, Copy, Clone)]
 struct Path {
-    blocks: [(u64, usize); LEVELS],
+    blocks: [(u64, usize, Option<usize>); LEVELS],
     depth: usize,
-    before: Counts,
+    before: u32,
 }
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Target {
@@ -500,7 +500,7 @@ impl CountedOrderTree {
             },
             Repr::Tree(t) => {
                 let mut blocks = [0; LEVELS];
-                blocks[0] = t[0].block_index(t[0].root);
+                blocks[0] = t[0].block_index(t[0].root).0;
                 OrderCursor {
                     kind: CursorKind::Tree(TreeCursor {
                         tree: &t[0],
@@ -532,7 +532,8 @@ impl BTree {
         #[cfg(not(debug_assertions))]
         Default::default()
     }
-    fn block_index(&self, id: u64) -> usize {
+    #[inline]
+    fn block_index(&self, id: u64) -> (usize, bool) {
         #[cfg(debug_assertions)]
         {
             let mut work = self.work.get();
@@ -542,10 +543,10 @@ impl BTree {
         self.storage.index(id)
     }
     fn block(&self, id: u64) -> Ref<'_, Block> {
-        self.storage.block(self.block_index(id))
+        self.storage.block(self.block_index(id).0)
     }
     fn edit(&mut self, id: u64) -> Result<RefMut<'_, Block>, CoreFault> {
-        self.storage.edit(id, false)
+        self.storage.edit(id, false, None)
     }
     fn locate(
         &self,
@@ -598,23 +599,35 @@ impl BTree {
     fn path_to(&self, mut n: u32) -> Option<Path> {
         let mut path = Path::default();
         let mut id = self.root;
+        // Both an append and an insertion before a trailing marker descend to the last row.
+        let last = self.len().checked_sub(1) == Some(n);
         loop {
-            let block = self.block(id);
-            let mut taken = None;
-            for (i, e) in block.entries.iter().enumerate() {
-                if n < e.counts.logical_count {
-                    taken = Some((i, e.target));
-                    break;
-                }
-                n -= e.counts.logical_count;
-                path.before.add(e.counts);
-            }
-            let (i, target) = taken?;
-            *path.blocks.get_mut(path.depth)? = (id, i);
+            let (index, owned) = self.block_index(id);
+            let block = self.storage.block(index);
+            let i = if last {
+                block.entries.len().checked_sub(1)?
+            } else {
+                block.entries.iter().position(|e| {
+                    if n < e.counts.logical_count {
+                        return true;
+                    }
+                    n -= e.counts.logical_count;
+                    path.before += e.counts.rendered_count;
+                    false
+                })?
+            };
+            let entry = block.entries[i];
+            // Installing a locator can add a fork, but never moves an owned block.
+            *path.blocks.get_mut(path.depth)? = (id, i, owned.then_some(index));
             path.depth += 1;
-            match target {
+            match entry.target {
                 Target::Child(child) => id = child,
-                Target::Row(_) => return Some(path),
+                Target::Row(_) => {
+                    if last {
+                        path.before = self.rendered_len() - entry.counts.rendered_count;
+                    }
+                    return Some(path);
+                }
             }
         }
     }
@@ -811,14 +824,14 @@ impl BTree {
             return Err(CoreFault::OutOfBounds);
         }
         let end = index == self.len();
-        let (path, leaf, pos) = if single {
-            (Path::default(), self.root, index as usize)
+        let (path, leaf, pos, owned) = if single {
+            (Path::default(), self.root, index as usize, None)
         } else {
             let path = self
                 .path_to(index - u32::from(end))
                 .ok_or(CoreFault::OutOfBounds)?;
-            let (leaf, pos) = path.blocks[path.depth - 1];
-            (path, leaf, pos + usize::from(end))
+            let (leaf, pos, owned) = path.blocks[path.depth - 1];
+            (path, leaf, pos + usize::from(end), owned)
         };
         let counts = Counts {
             logical_count: 1,
@@ -827,7 +840,7 @@ impl BTree {
         if placed_by_locator && !self.storage.locate_new(handle.slot, leaf)? {
             return Err(CoreFault::StaleBase);
         }
-        let mut block = self.storage.edit(leaf, true)?;
+        let mut block = self.storage.edit(leaf, true, owned)?;
         if block.entries.len() == FANOUT {
             block.entries.try_reserve_exact(1)?;
         } else {
@@ -854,15 +867,15 @@ impl BTree {
         // No block splits, so each block above the leaf counts the row under the child it
         // already holds, as rebalancing recounts it, and no entry changes its block.
         let above = path.blocks.iter().take(path.depth.saturating_sub(1));
-        for &(block, i) in above.rev() {
-            let mut block = self.edit(block)?;
+        for &(block, i, owned) in above.rev() {
+            let mut block = self.storage.edit(block, false, owned)?;
             let entry = block.entries.get_mut(i).ok_or(CoreFault::StaleBase)?;
             entry.counts.add(counts);
         }
         let rendered = if single || end {
             self.rendered_len() - suffix
         } else {
-            path.before.rendered_count
+            path.before
         };
         self.counts.add(counts);
         Ok(rendered)
@@ -937,7 +950,7 @@ impl TreeCursor<'_> {
                     return Some(h);
                 }
                 Target::Child(id) => {
-                    self.blocks[self.depth] = self.tree.block_index(id);
+                    self.blocks[self.depth] = self.tree.block_index(id).0;
                     self.positions[self.depth] = 0;
                     self.depth += 1;
                 }
@@ -995,6 +1008,34 @@ fn skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length() {
             assert_eq!(cursor.nth(gap), expected.nth(gap));
             assert_eq!(cursor.len(), expected.len());
         }
+    }
+}
+
+#[test]
+fn inserting_before_the_last_row_counts_only_the_rendered_prefix() {
+    for last_width in [0, 3] {
+        let mut order = CountedOrderTree::default();
+        let last = SlotId::initial(0);
+        order.insert_in_turn(0, last, last_width).unwrap();
+        let mut before = 0;
+        for i in 1..=1024 {
+            let width = i % 3;
+            assert_eq!(
+                order.insert_in_turn(i - 1, SlotId::initial(i), width),
+                Ok(before)
+            );
+            before += width;
+        }
+        let snapshot = order.try_clone().unwrap();
+        assert_eq!(
+            order.insert_in_turn(1024, SlotId::initial(1025), 2),
+            Ok(before)
+        );
+        assert_eq!(snapshot.rank_rendered(last), Ok(before));
+        assert_eq!(snapshot.len(), 1025);
+        before += 2;
+        assert_eq!(order.rank_rendered(last), Ok(before));
+        assert_eq!(order.rendered_len(), before + last_width);
     }
 }
 

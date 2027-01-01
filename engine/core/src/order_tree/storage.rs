@@ -309,11 +309,22 @@ impl Arena {
         Ok(new)
     }
 
-    fn leaf(&self, mut index: usize, key: u64) -> usize {
-        while let Node::Fork { bit, children } = self[index].node {
+    fn leaf(&self, index: usize, key: u64) -> usize {
+        self.lookup(index, key).0
+    }
+
+    /// The block can be edited in place only if this order owns every link to it.
+    #[inline]
+    fn lookup(&self, mut index: usize, key: u64) -> (usize, bool) {
+        let mut owned = true;
+        loop {
+            let slot = &self[index];
+            owned &= slot.owners.get() == 1;
+            let Node::Fork { bit, children } = slot.node else {
+                return (index, owned);
+            };
             index = children[usize::from(key & bit != 0)];
         }
-        index
     }
 
     /// The leaf `key` leads to, as [`Arena::leaf`] finds it, and how many forks the way
@@ -504,8 +515,9 @@ impl Storage {
         self.arena.get().pages.bytes()
     }
 
-    pub(super) fn index(&self, key: u64) -> usize {
-        self.arena.get().leaf(self.root, key)
+    #[inline]
+    pub(super) fn index(&self, key: u64) -> (usize, bool) {
+        self.arena.get().lookup(self.root, key)
     }
     pub(super) fn block(&self, index: usize) -> Ref<'_, Block> {
         Ref::map(self.arena.get(), |arena| {
@@ -520,14 +532,21 @@ impl Storage {
         &mut self,
         key: u64,
         for_insert: bool,
+        owned: Option<usize>,
     ) -> Result<RefMut<'_, Block>, CoreFault> {
         let mut arena = self.arena.borrow_mut();
-        let link = arena.path(&mut self.root, key, 0)?;
-        let index = link.get(self.root, &arena);
-        let next = arena.unique(index, for_insert)?;
-        if next != index {
-            link.set(&mut self.root, &mut arena, next);
-        }
+        let next = if let Some(index) = owned {
+            debug_assert_eq!(arena.lookup(self.root, key), (index, true));
+            index
+        } else {
+            let link = arena.path(&mut self.root, key, 0)?;
+            let index = link.get(self.root, &arena);
+            let next = arena.unique(index, for_insert)?;
+            if next != index {
+                link.set(&mut self.root, &mut arena, next);
+            }
+            next
+        };
         Ok(RefMut::map(arena, |a| match &mut a[next].node {
             Node::Block(k, block) if *k == key => block,
             _ => unreachable!(),

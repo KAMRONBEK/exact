@@ -114,7 +114,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
         let clock_wake = matches!(cause, Cause::Event(Event::Clock { .. }));
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
-        if verdict == Verdict::Accepted && !self.kept_mutations.busy {
+        if DATA
+            && !self.plan.kept_mutations.is_empty()
+            && verdict == Verdict::Accepted
+            && !self.kept_mutations.busy
+        {
             if matches!(&cause, Cause::Event(Event::Press { .. })) {
                 self.retry_kept_read();
             }

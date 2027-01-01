@@ -1468,6 +1468,11 @@ fn report_axis_changes_with_overflow_at_fixed_bounds() {
             )
         })
         .unwrap();
+    let port = session.scroll_port(id).unwrap();
+    assert_eq!(
+        session.scroll_travel(id),
+        Some((port.horizontal_maximum, port.maximum))
+    );
     let mut row = session.layout.row(id).unwrap().clone();
     row.interior = Some(Box::new([LayoutInterior::Scroll(ScrollBounds {
         width: 200 * 64,

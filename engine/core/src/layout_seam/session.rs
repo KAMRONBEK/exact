@@ -585,6 +585,10 @@ impl CoreSession {
         s.layout_links.text = TextSource::custom(measurer);
         s
     }
+    /// The horizontal and vertical travel when the driver measured this scrollport.
+    pub fn scroll_travel(&self, id: SlotId) -> Option<(f64, f64)> {
+        Some(self.layout.row(id).ok()?.scroll_bounds()?.travel())
+    }
     /// The layout driver reported scrollport bounds on flush. A scroll reads only the settled row.
     pub fn scroll_port(&self, id: SlotId) -> Option<ScrollPort> {
         let output = self.layout.output(id)?;

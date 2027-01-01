@@ -580,13 +580,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         }
         let core = session.core();
-        core.computed_style(id).is_some_and(|style| {
-            let travel = core
-                .layout_extended(id)
-                .and_then(|e| e.scroll())
-                .map_or((0., 0.), |s| s.travel());
-            style.report_across(travel)
-        })
+        core.computed_style(id)
+            .is_some_and(|style| style.report_across(core.scroll_travel(id).unwrap_or_default()))
     }
 
     /// Whether `node` is the scroll that shows a row and hides its Delete.
@@ -918,22 +913,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         let core = session.core();
-        let layout = core.layout_output(id).ok_or(Verdict::AppRefused)?;
-        let extended = core.layout_extended(id);
-        let port = layout.scroll_port(extended);
         let style = core.computed_style(id).ok_or(Verdict::AppRefused)?;
-        let horizontal = style.report_across((port.horizontal_maximum, port.maximum));
+        let travel = core.scroll_travel(id);
+        let horizontal = style.report_across(travel.unwrap_or_default());
         // A host reports its adjusted range. For a command or an offset alone,
         // use the reachable overflow and end padding in the published document.
         let maximum = if let Some(maximum) = native_maximum {
             maximum
-        } else if extended.and_then(|e| e.scroll()).is_some() {
+        } else if let Some((across, down)) = travel {
             if horizontal {
-                port.horizontal_maximum
+                across
             } else {
-                port.maximum
+                down
             }
         } else {
+            let port = core.scroll_port(id).ok_or(Verdict::AppRefused)?;
             let (client, side) = if horizontal {
                 (port.width, 1)
             } else {
@@ -948,7 +942,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         #[cfg(exact_engine_development)]
         let bottom = self.authored_test().then(|| {
-            Self::authored_bottom(session, id, if horizontal { port.maximum } else { maximum })
+            let down = if horizontal {
+                travel.unwrap_or_default().1
+            } else {
+                maximum
+            };
+            Self::authored_bottom(session, id, down)
         });
         #[cfg(exact_engine_development)]
         let maximum = match bottom {
