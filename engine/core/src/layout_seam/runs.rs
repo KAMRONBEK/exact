@@ -119,6 +119,9 @@ struct Runs {
     list: Vec<OwnedTextRun>,
     #[cfg(exact_run_room)]
     rooms: Vec<(SlotId, [i32; 2])>,
+    /// The paragraph goes from right to left.
+    #[cfg(exact_run_room)]
+    turned: bool,
 }
 
 /// The box that a percentage reads is not known yet, so it counts as nothing.
@@ -141,6 +144,17 @@ pub fn run_room(kind: LayoutKind, style: &ComputedStyle) -> [[i32; 2]; 2] {
         crate::style_ir::Direction::Rtl => [right, left],
         _ => [left, right],
     }
+}
+
+/// Whether the first letter goes from right to left. Signs and digits go with the letters around
+/// them.
+#[cfg(exact_run_room)]
+fn reads_left(text: &str) -> Option<bool> {
+    let letter = text.chars().find(|c| c.is_alphabetic())?;
+    Some(
+        matches!(letter, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}'
+        | '\u{FE70}'..='\u{FEFC}' | '\u{10800}'..='\u{10FFF}' | '\u{1E800}'..='\u{1EFFF}'),
+    )
 }
 
 #[cfg(exact_run_room)]
@@ -173,9 +187,26 @@ impl Runs {
             self.list[first].size = points(room_units(style.height));
         }
         let [before, after] = run_room(kind, style).map(|[border, padding]| border + padding);
+        // The first of several texts is at the start side of the element only if they read in its
+        // direction. One text can have one direction for the rooms of all elements around it.
+        let own = style.direction == crate::style_ir::Direction::Rtl;
+        let reads = |i: usize| reads_left(&self.list[i].text) == Some(own);
+        let turned = match first == last || (reads(first) && reads(last)) {
+            true => own,
+            false => self.turned,
+        };
         for (i, side, units) in [(first, 0, before), (last, 1, after)] {
             self.rooms[i].1[side] += if places_room() { units } else { 0 };
-            self.list[i].room[side] += points(units);
+            if units == 0 {
+                continue;
+            }
+            let run = &mut self.list[i];
+            if run.room == [0.; 2] {
+                run.turned = turned;
+            } else if run.turned != turned {
+                run.turned = self.turned;
+            }
+            run.room[side] += points(units);
         }
     }
 }
@@ -541,6 +572,10 @@ impl LayoutSeam {
         }
         let para_ink = ink(&prow.style.get());
         let mut runs = Runs::default();
+        #[cfg(exact_run_room)]
+        {
+            runs.turned = prow.style.get().direction == crate::style_ir::Direction::Rtl;
+        }
         if prow.first.is_some() && !prow.formatted_time {
             self.collect_descendant_runs(para, para_ink, &mut runs)?;
         }
