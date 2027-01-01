@@ -888,8 +888,26 @@ component App:
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "links and runs an iOS widget extension probe with compiled app.rs and HTTP on an iOS simulator"]
+#[ignore = "runs Rust and Kotlin widget refreshes with HTTP on a fresh iOS simulator"]
 fn phone_widget_extension_runs_compiled_app_code_with_http() -> Result<()> {
+    let simulator =
+        crate::simulator::Simulator::fresh_named(&format!("phone-widget-{}", std::process::id()))?;
+    for language in [
+        exact_library_build::Language::Rust,
+        exact_library_build::Language::Kotlin,
+    ] {
+        if exact_library_build::test_compiler(language) {
+            run_phone_widget(&simulator, language)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn run_phone_widget(
+    simulator: &crate::simulator::Simulator,
+    language: exact_library_build::Language,
+) -> Result<()> {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
@@ -953,10 +971,31 @@ component NextTrains:
         text d.headsign
 "#,
     )?;
-    fs::write(
-        dir.join("app.rs"),
-        format!(
-            r#"use exact_app::{{http, Error}};
+    if language == exact_library_build::Language::Kotlin {
+        fs::write(
+            dir.join("app.kt"),
+            format!(
+                r#"import exact.app.*
+import exact.types.*
+
+class Trains {{
+    suspend fun nextTrains(now: Double): List<SnapshotTimelineEntry> {{
+        val note = Http.get("http://127.0.0.1:{port}/status").send().body.decodeToString()
+        val departure = WidgetDeparture(id = "t1", headsign = "San Jose", at = now + 600000.0)
+        val props = NextTrainsProps(station = "Palo Alto ($note)", departures = listOf(departure))
+        return listOf(SnapshotTimelineEntry(date = now, props = props))
+    }}
+}}
+
+val exactApp = exactExport(::Trains, "nextTrains")
+"#
+            ),
+        )?;
+    } else {
+        fs::write(
+            dir.join("app.rs"),
+            format!(
+                r#"use exact_app::{{http, Error}};
 use exact_types::{{NextTrainsProps, SnapshotTimelineEntry, WidgetDeparture}};
 
 exact_app::export!(App: nextTrains);
@@ -982,9 +1021,9 @@ impl App {{
     }}
 }}
 "#
-        ),
-    )?;
-
+            ),
+        )?;
+    }
     let manifest = contract::Manifest::read(dir)?;
     let entries = entries(dir, &manifest)?;
     let refreshes = library_refreshes(dir, &entries, app_code::Host::Ios)?;
@@ -1081,7 +1120,6 @@ impl App {{
     assert!(syms.contains("exact_widget_library_refresh_http"));
     assert!(!syms.contains("exact_ibex_carrier"));
 
-    let simulator = crate::simulator::Simulator::named_for_automation("phone-widget-app-code")?;
     let output = simulator.run_probe(&probe)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(

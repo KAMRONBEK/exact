@@ -132,12 +132,15 @@ pub(super) fn build(
             .admit_data_actor(
                 true,
                 options.dev
-                    || matches!(options.target, Some("android" | "linux" | "macos" | "web")),
+                    || matches!(
+                        options.target,
+                        Some("android" | "ios" | "linux" | "macos" | "web")
+                    ),
             )
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }
     let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
-    if actor && options.target == Some("macos") && !options.dev {
+    if actor && matches!(options.target, Some("ios" | "macos")) && !options.dev {
         crate::Manifest::admit_release_sockets(module, Vec::new())
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }

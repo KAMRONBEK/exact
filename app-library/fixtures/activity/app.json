@@ -1,0 +1,14 @@
+{
+  "app": { "id": "dev.exact.swiftactivity", "name": "SwiftActivity" },
+  "packages": ["@exact/background"],
+  "permissions": {
+    "android.permission.ACCESS_NETWORK_STATE": "Checks the connection before refreshing scores.",
+    "android.permission.RECEIVE_BOOT_COMPLETED": "Restores score refreshes after a restart."
+  },
+  "grants": ["background.sync"],
+  "background_tasks": [{ "id": "refresh", "kind": "refresh", "handler": "refreshScore" }],
+  "live_activities": [{
+    "kind": "score", "component": "ScoreActivity", "state": "Score",
+    "preview": { "points": 3 }, "press": "answer"
+  }]
+}

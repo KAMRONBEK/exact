@@ -632,7 +632,6 @@ fn watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts() {
     let with_pkg = plan(app, &entry).unwrap();
     assert!(with_pkg.app_code);
 
-    // app.kt is refused on watchOS.
     fs::remove_file(app.join("app.rs")).unwrap();
     fs::write(
         app.join("app.kt"),
@@ -648,13 +647,7 @@ fn watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts() {
         .to_string(),
     )
     .unwrap();
-    let errors = compile(app, &entry).err().unwrap();
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.message.contains("watchOS cannot build app.kt")),
-        "{errors:?}"
-    );
+    assert!(plan(app, &entry).unwrap().app_code);
 }
 
 #[cfg(target_os = "macos")]

@@ -503,3 +503,144 @@ impl WorldApp {
 
     sim.finish()
 }
+
+#[path = "../../../app-library/fixtures/combined/cases.rs"]
+mod combined;
+
+#[path = "../../../app-library/fixtures/combined/pixel.rs"]
+mod pixel;
+#[path = "../../../app-library/fixtures/combined/updates.rs"]
+mod updates;
+
+#[path = "support/ui.rs"]
+mod ui;
+
+#[test]
+#[ignore = "builds and runs Swift and Kotlin releases in a fresh iOS simulator"]
+fn compiled_releases_run_with_collections_actors_delivery_and_activity_handlers() -> Result<()> {
+    use exact_library_build::Language;
+    let mut apps = Vec::new();
+    for (lang, ext) in [(Language::Swift, "swift"), (Language::Kotlin, "kt")] {
+        if !exact_library_build::test_compiler(lang) {
+            continue;
+        }
+        for name in ["delivery", "query", "actor", "collection", "activity"] {
+            let tmp = tempfile::tempdir()?;
+            let app = tmp.path();
+            let tag = lang.id();
+            let expected = match name {
+                "collection" => {
+                    combined::collection(app, ext);
+                    "note:tea".to_owned()
+                }
+                "query" => {
+                    combined::query(app, ext);
+                    format!("{tag}:ios:1:42")
+                }
+                "delivery" => {
+                    updates::prepare(app, ext, "ios-simulator");
+                    format!("{tag}:ios:1:10")
+                }
+                "activity" => {
+                    if lang != Language::Swift {
+                        continue;
+                    }
+                    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../app-library/fixtures/activity");
+                    for file in ["app.json", "app.contract", "app.swift"] {
+                        fs::copy(dir.join(file), app.join(file))?;
+                    }
+                    "score:ready".to_owned()
+                }
+                _ => {
+                    combined::score(app, ext, None);
+                    format!("{tag}:ios:1:10")
+                }
+            };
+            eprintln!("{tag} {name}");
+            let product = build::build_path(
+                Options {
+                    simulator: true,
+                    development: false,
+                    reference: false,
+                },
+                &format!("{tag}-combine-{name}"),
+                &app.join("app.contract"),
+                true,
+            )?;
+            if name == "activity" {
+                let plist = fs::read_to_string(product.bundle.join("Info.plist"))?;
+                assert!(
+                    plist.contains("dev.exact.swiftactivity.refresh")
+                        && plist.contains("NSSupportsLiveActivities")
+                );
+                http_symbols::check_js_engine(&product, false)?;
+            }
+            if name == "delivery" {
+                updates::check(
+                    app,
+                    ext,
+                    &product.bundle,
+                    "hello.plan",
+                    exact_delivery::IOS_APP_CODE,
+                );
+            }
+            apps.push((name, product, expected, tmp, tag));
+        }
+    }
+    let pid = std::process::id();
+    let mut sim = SimGuard(Some(Simulator::fresh_named(&format!(
+        "compiled-combinations-{pid}"
+    ))?));
+    for (name, product, expected, _tmp, tag) in apps {
+        let device = sim.get();
+        device.install(&product)?;
+        if name == "actor" {
+            let test = format!("testScore{pid}");
+            let source = format!(
+                r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func {test}() {{
+    let app = XCUIApplication(bundleIdentifier: "{}")
+    app.launch()
+    defer {{ app.terminate() }}
+    XCTAssertTrue(app.staticTexts["status-1"].waitForExistence(timeout: 30))
+    XCTAssertEqual(app.staticTexts["status-1"].label, "{expected}")
+    app.buttons["bump"].tap()
+    XCTAssertTrue(app.staticTexts["status-2"].waitForExistence(timeout: 30))
+    XCTAssertEqual(app.staticTexts["status-2"].label, "{tag}:ios:2:30")
+  }}
+}}
+"#,
+                product.identifier
+            );
+            ui::run_xctest(device, &test, &source)?;
+            continue;
+        }
+        let file = format!("{tag}-combine-{name}.json");
+        let launch = device.start(
+            &product,
+            &["--tree", &file, "--main-stall-probe", &expected],
+        )?;
+        let tree = device.tree(&product, &file, launch)?;
+        if name == "collection" {
+            assert_eq!(tree["firstRowText"], expected, "{tree}");
+        } else {
+            let session = &tree["sessions"][0];
+            assert_eq!(session["refusal"], "", "{tree}");
+            let nodes = session["nodes"].as_array().unwrap();
+            assert!(nodes.iter().any(|n| n["text"] == expected), "{tree}");
+            if name == "query" {
+                assert!(nodes.iter().any(|n| n["class"] == "SurfaceView"), "{tree}");
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !pixel::blue_surface(&fs::read(
+                    device.screenshot(&format!("{tag}-{pid}.png"))?,
+                )?) {
+                    assert!(Instant::now() < deadline, "shader missing");
+                }
+            }
+        }
+        device.stop(launch)?;
+    }
+    sim.finish()
+}

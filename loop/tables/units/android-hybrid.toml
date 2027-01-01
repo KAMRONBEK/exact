@@ -8,6 +8,7 @@ gate = true
 package = "exact-android"
 
 paths = [
+  "app-library/fixtures/combined",
     "android/hybrid",
     "tools/browser/cargo.rs",
     "js/ts-build/src/exact-actor.mjs",

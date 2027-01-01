@@ -1,3 +1,3 @@
-test "app.swift and the app's Watch module answer in the same session":
+test "Compiled code and the app's Watch module answer in the same session":
   expect text "label" == "Pulse"
   expect text "bpm" == "93"

@@ -155,7 +155,21 @@ fn rows(lang: &str) -> impl Iterator<Item = &'static str> {
         .chain((lang == "rs").then_some("supplement"))
         .chain((lang == "rs").then_some("shared"))
         .chain((lang == "rs").then_some("providers"))
-        .chain((lang == "swift").then_some("modules"))
+        .chain(matches!(lang, "swift" | "kt").then_some("modules"))
+        .chain(
+            (lang == "kt")
+                .then_some([
+                    "resource",
+                    "action",
+                    "concurrent",
+                    "http",
+                    "tables",
+                    "keep_table",
+                    "large_table",
+                ])
+                .into_iter()
+                .flatten(),
+        )
 }
 
 fn suite_app(dir: &Path, row: &str, ext: &str, port: u16) -> contract::Manifest {
@@ -171,6 +185,10 @@ fn suite_app(dir: &Path, row: &str, ext: &str, port: u16) -> contract::Manifest 
     };
     fs::create_dir_all(dir).unwrap();
     let mut json: Value = serde_json::from_str(&read("app.json")).unwrap();
+    let ordinary = matches!(row, "resource" | "action" | "concurrent" | "http");
+    if ordinary {
+        json.as_object_mut().unwrap().remove("auth");
+    }
     json["watch"] = json!({"component":"App","source":"watch.contract"});
     let code = format!("app.{ext}");
     fs::write(dir.join("app.json"), json.to_string()).unwrap();
@@ -178,11 +196,41 @@ fn suite_app(dir: &Path, row: &str, ext: &str, port: u16) -> contract::Manifest 
     if row == "tcp_udp" {
         fs::copy(suite.join("tcp_udp_worker.c"), dir.join("tcp_udp_worker.c")).unwrap();
     }
+    if row == "tcp_udp" && ext == "kt" {
+        fs::copy(
+            root().join("app-library/kotlin/fixture/src/SocketsApple.kt"),
+            dir.join("SocketsApple.kt"),
+        )
+        .unwrap();
+    }
     if row == "modules" {
         copy_dir_all(&suite.join("modules"), &dir.join("modules")).unwrap();
     }
     let mut contract = read("app.contract").replace("testId=", "aria-label=");
-    if read("app.test.contract").contains("expect no failures") {
+    if ordinary {
+        // These suite screens include phone account controls. Watch exercises
+        // the same calls and failure states without an account session.
+        contract = contract
+            .lines()
+            .filter(|line| {
+                ![
+                    "resource account",
+                    "resource member",
+                    "text account.",
+                    "text member ",
+                    "action sign",
+                    "send entered",
+                    "send left",
+                    "press=sign",
+                    "mutation entered",
+                    "mutation left",
+                ]
+                .iter()
+                .any(|s| line.contains(s))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    } else if read("app.test.contract").contains("expect no failures") {
         // Surface each resource or mutation failure in the same frame as its value.
         let mut checks = String::new();
         for line in contract.lines() {
@@ -329,6 +377,7 @@ fn build_row(work: &Path, bundle: &Path, row: &str, lang: &str, port: u16) {
     fs::write(bundle.join(format!("{label}.plan")), product.plan.encode()).unwrap();
     let selected = product.services;
     let linked = match row {
+        "resource" | "action" | "tables" | "keep_table" | "large_table" => product.app_code,
         "shared" => !selected.packages && product.plan.modules.is_empty(),
         "modules" => {
             product.app_code
@@ -342,7 +391,7 @@ fn build_row(work: &Path, bundle: &Path, row: &str, lang: &str, port: u16) {
         "secrets" => selected.secrets,
         "files" => selected.files,
         "background" => selected.background,
-        "http_stream" | "http_upload" => product.app_http,
+        "http" | "concurrent" | "http_stream" | "http_upload" => product.app_http,
         "http_transfer" => product.app_http && selected.transfers,
         "websocket" => selected.sockets,
         "tcp_udp" => selected.life,
@@ -366,7 +415,7 @@ fn build_row(work: &Path, bundle: &Path, row: &str, lang: &str, port: u16) {
     fs::copy(built.library, &library).unwrap();
 }
 
-const LANGS: &[&str] = &["rs", "c", "cpp", "swift", "zig", "lsr", "blood"];
+const LANGS: &[&str] = &["rs", "c", "cpp", "swift", "zig", "lsr", "blood", "kt"];
 
 #[test]
 #[ignore = "runs all compiled service programs in one watchOS Simulator"]
@@ -443,6 +492,38 @@ fn run_programs(work: &Path, bundle: &Path, port: u16) {
         for row in rows(lang) {
             let label = format!("{lang}-{row}");
             let script = fs::read_to_string(row_path(row).join("app.test.contract")).unwrap();
+            let script = match row {
+                "resource" | "action" => script.split_once("test \"cancels").unwrap().0,
+                "concurrent" => {
+                    r#"expect text "fast" == "fast:0"
+tap "fan-out"
+server fan-pending
+tap "bump"
+expect text "fast" == "fast:1"
+expect text "fan" == "none"
+server fan-release
+expect text "fan" == "50:p0:p1:p2"
+tap "refuse-slow"
+expect tree has "slow-failed"
+expect text "err-code" == "E_REFUSED""#
+                }
+                "http" => {
+                    r#"tap "toggle"
+expect text "profile" == "ada"
+tap "save-ok"
+expect text "saved" == "201:v1:stored"
+tap "save-denied"
+expect tree has "save-failed"
+tap "toggle"
+expect text "profile" == ""
+tap "toggle"
+server profile-pending
+tap "toggle"
+server profile-cancelled
+expect text "profile" == """#
+                }
+                _ => &script,
+            };
             programs.push(json!({"label":label,"script":script,"port":port}));
         }
     }

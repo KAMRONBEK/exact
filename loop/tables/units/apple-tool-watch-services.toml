@@ -26,4 +26,4 @@ paths = [
     "services",
     "tools/browser/app.schema.json",
 ]
-reason = "One Watch Simulator runs the compiled service programs in seven languages and exercises every linked package. Release links cover the package providers together, an entry with no services and shared code with a phone-only call."
+reason = "One Watch Simulator runs the compiled service programs in all eight languages and exercises every linked package. Release links cover the package providers together, an entry with no services and shared code with a phone-only call."

@@ -61,7 +61,9 @@ extern void exact_kn_invoke_main(
     void *ios_view_controller,
     void *macos_window,
     void *windows_hwnd,
-    void *linux_gtk_window
+    void *linux_gtk_window,
+    void *watchos_application,
+    void *watchos_device
 );
 extern void exact_kn_drop_main(void *kt_session, int64_t closure_id);
 
@@ -270,7 +272,9 @@ static void kn_main_run(void *user_data, const exact_platform_handles *handles) 
             handles->ios_view_controller,
             handles->macos_window,
             handles->windows_hwnd,
-            handles->linux_gtk_window
+            handles->linux_gtk_window,
+            handles->watchos_application,
+            handles->watchos_device
         );
     } else {
         exact_kn_drop_main(s->kt_session, cid);

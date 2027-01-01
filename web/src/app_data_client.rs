@@ -80,6 +80,14 @@ impl Client {
         crate::events::compact_script(&source)
             .replace("/*sources*/", &list(&self.sources))
             .replace("/*sockets*/", &list(&self.sockets))
+            .replace(
+                "/*bind*/",
+                if plan.facts.app_module.links_wasm() {
+                    ".then(m=>{m['exact:host']?.($wasmHost);return m})"
+                } else {
+                    ""
+                },
+            )
             .replace("/*loader*/", loader)
             .replace("/*load*/", load)
     }

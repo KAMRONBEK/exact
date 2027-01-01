@@ -26,6 +26,7 @@ readings_ms = [2345, 2375, 2596, 2665, 2692]
 gate = true
 package = "exact-macos"
 paths = [
+  "app-library/fixtures/combined",
     "modules/packages/login-item/tests/notes",
     "modules/packages/notifications/swift/MacReminderTap.swift",
     "modules/packages/notifications/tests/rooms",

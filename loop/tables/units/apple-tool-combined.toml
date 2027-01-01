@@ -1,0 +1,15 @@
+check = "env EXACT_REQUIRE_ALL_LANGS=1 cargo test -p exact-apple-tool --test app_code_combine -- --ignored --exact compiled_releases_run_with_collections_actors_delivery_and_activity_handlers --nocapture && env EXACT_REQUIRE_ALL_LANGS=1 cargo test -p exact-apple-tool --lib -- --ignored --exact build::widgets::declared::tests::phone_widget_extension_runs_compiled_app_code_with_http --nocapture"
+
+builds = "Build the Swift and Kotlin releases on a fresh iOS simulator."
+exclusive = ["simulator", "cache:apple-session"]
+prebuilt = ["cache:apple-simulator"]
+simulator_slots = 1
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-apple-tool"
+paths = ["apple", "app-library", "delivery", "services", "modules/packages/background"]
+requires = ["xcrun --find simctl", "xcrun --find lldb"]
+
+reason = "Run compiled sources beside collections, an actor, a live Rust query and a shader. Apply a signed screen change and reject a changed library."

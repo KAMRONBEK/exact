@@ -87,6 +87,76 @@ fn write_files(dir: &Path, files: &BTreeMap<String, String>, required: &[&str]) 
     }
 }
 
+#[allow(dead_code)]
+#[path = "../../app-library/fixtures/combined/cases.rs"]
+mod combined;
+
+#[test]
+fn compiled_device_calls_share_a_screen_with_live_queries() {
+    let fixture = repo_root().join("app-library/fixtures/combined");
+    for (lang, ext) in [(Language::Swift, "swift"), (Language::Kotlin, "kt")] {
+        if !exact_library_build::test_compiler(lang) {
+            continue;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path();
+        combined::query(app, ext);
+        let script = fs::read_to_string(fixture.join("app.test.contract"))
+            .unwrap()
+            .replace("LANG", lang.id())
+            .replace("1:10", "1:42")
+            .replace("2:30", "2:43");
+        fs::write(app.join("app.test.contract"), &script).unwrap();
+        assert_all_tests_passed(&exact(&["test"], app), lang.file_name());
+        let data = app.join("data/src/lib.rs");
+        let code = fs::read_to_string(&data).unwrap();
+        fs::write(data, code.replace("41.0", "40.0")).unwrap();
+        let wrong = exact(&["test"], app);
+        assert_ne!(wrong.exit_code, 0);
+        assert!(
+            wrong.result["tests"][0]["failures"]
+                .to_string()
+                .contains("41"),
+            "{}",
+            wrong.result
+        );
+    }
+}
+
+#[test]
+fn swift_and_kotlin_device_calls_run_beside_a_session_actor() {
+    let fixture = repo_root().join("app-library/fixtures/combined");
+    for lang in [Language::Swift, Language::Kotlin] {
+        if !exact_library_build::test_compiler(lang) {
+            continue;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path();
+        for name in ["app.json", "app.contract", "app.ts", lang.file_name()] {
+            fs::copy(fixture.join(name), app.join(name)).unwrap();
+        }
+        let script = fs::read_to_string(fixture.join("app.test.contract"))
+            .unwrap()
+            .replace("LANG", lang.id());
+        let path = app.join("app.test.contract");
+        fs::write(&path, &script).unwrap();
+        assert_all_tests_passed(&exact(&["test"], app), lang.file_name());
+
+        // A fresh realm per call would lose the first score.
+        let ts = app.join("app.ts");
+        let code = fs::read_to_string(&ts).unwrap();
+        fs::write(ts, code.replace("total +=", "total =")).unwrap();
+        let wrong = exact(&["test"], app);
+        assert_ne!(wrong.exit_code, 0);
+        let failures = &wrong.result["tests"][0]["failures"];
+        assert!(
+            failures.as_array().is_some_and(|f| !f.is_empty()),
+            "{}",
+            wrong.result
+        );
+    }
+}
+
 #[test]
 fn swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web() {
     let suite_root = repo_root().join("app-library/suite");

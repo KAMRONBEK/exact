@@ -120,11 +120,10 @@ generated bindings for `@exact/location` and `@exact/clipboard`, with
 
 #### One Apple actor per session between navigation resets
 
-The owner waiver of 2026-12-23 covers standalone macOS builds, including
-Mac App Store releases, and standalone iOS development builds. An iOS
-release needs a run on a physical iPhone first. Both hosts refuse
+A standalone app can use a session actor on macOS, including Mac App Store
+releases, and in direct, App Drop and App Store builds on iOS. Both hosts refuse
 `delivery.json` because updates do not bind the source list or WebSocket
-transport linked into the binary. Mac releases refuse grants that allow
+transport linked into the binary. Both hosts refuse release grants that allow
 cleartext WebSockets. Run `cargo test -p exact-cli --test all seeded_data_actor`
 to check these product boundaries.
 
@@ -138,7 +137,7 @@ calls between realms, and no app has asked for one.
 
 The first call creates a realm on the session worker. Its key combines the
 session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
-generation. In a macOS account app or an iOS account development build, each window owns one worker
+generation. In a macOS or iOS account app, each window owns one worker
 with its own realm, reply queue and readers. Closing a window drops its worker.
 A login change drops every worker. A navigation reset retires only that
 window’s actor. Check with `account_readers_follow_their_window_and_login`.
@@ -236,8 +235,7 @@ that thread free for other calls of the actor. `exact open` and `exact verify`
 refuse the declaration: they restore a session by replaying its journal, which
 does not record what the module kept.
 
-On the web, on Linux, in standalone macOS apps, standalone iOS
-development apps and in
+On the web, on Linux, in standalone macOS and iOS apps and in
 `exact test`, a resource can read successive answers from an actor's async iterator
 (LLP 1209.001 D1). The wider wire protocol below remains unmeasured.
 LLP 1209.001 D1 specifies the supported operations and

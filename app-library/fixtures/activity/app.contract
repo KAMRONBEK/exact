@@ -1,0 +1,46 @@
+use registerSync from "@exact/background"
+
+type Handle = { id: string }
+type Facts = { linked: bool }
+type Score = { points: number }
+component App:
+  resource facts = exactActivities() as shape Facts
+  resource refreshed = refreshScore() as shape bool
+  resource added = answer("game", "add", "3") as shape bool
+  mutation started as shape Handle
+  mutation scheduled as shape bool
+  action start:
+    send started = startActivity("score", Score(points=3))
+  action schedule:
+    send scheduled = registerSync(taskId="refresh", minIntervalMs=21600000)
+  view:
+    column padding=24 gap=12:
+      if facts.linked && refreshed && added:
+        text "score:ready" testId="ready"
+      button "Show score" press=start
+      button "Schedule refresh" press=schedule
+      if scheduled is Ok:
+        text "Refresh scheduled"
+
+component ScoreActivity:
+  props:
+    points: number
+  view:
+    view slot="lockScreen":
+      button name="add" value="3":
+        text `Confirm ${points} points`
+    view slot="compactLeading":
+      text "Score"
+    view slot="compactTrailing":
+      text `${points}`
+    view slot="minimal":
+      text `${points}`
+    view slot="expanded":
+      view slot="leading":
+        text "Score"
+      view slot="trailing":
+        text `${points}`
+      view slot="center":
+        text "Game"
+      view slot="bottom":
+        text `${points} points`

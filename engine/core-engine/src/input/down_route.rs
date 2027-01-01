@@ -51,7 +51,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(not(exact_native))]
             let opened = reader
                 .get(slot)
-                .is_some_and(|row| point_reads::top_layer(&row).contains(&true));
+                .is_some_and(|row| carried::top_layer(&row).contains(&true));
             opened || self.view.is_active_modal_slot(&reader, slot)
         });
         Listeners {

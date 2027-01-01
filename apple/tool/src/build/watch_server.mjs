@@ -7,6 +7,11 @@ const replies = new Map([
   ["/download", ["GET", "", 200, "saved-payload"]],
   ["/archive.bin", ["GET", "", 200, "archive-bytes"]],
 ]);
+const pending = new Map();
+const fan = Promise.withResolvers();
+const profile = Promise.withResolvers();
+const cancelled = Promise.withResolvers();
+let firstProfile = true;
 let parts;
 let whole = false;
 const server = Bun.serve({
@@ -17,6 +22,41 @@ const server = Bun.serve({
     const path = new URL(request.url).pathname;
     if (path === "/live" && request.headers.get("sec-websocket-protocol") === "chat.v1") {
       if (server.upgrade(request, { headers: { "Sec-WebSocket-Protocol": "chat.v1" } })) return;
+    }
+    if (path.startsWith("/fan/") && request.method === "GET") {
+      const [, , group, index] = path.split("/");
+      if (Number(group) !== (index < 17 ? 0 : index < 34 ? 1 : 2)) return new Response("bad group");
+      return new Promise(resolve => {
+        pending.set(index, () => resolve(new Response("p" + group)));
+        if (pending.size === 50) fan.resolve();
+      });
+    }
+    if (path === "/fan-pending") {
+      await fan.promise;
+      return new Response("ok");
+    }
+    if (path === "/fan-release") {
+      for (const reply of [...pending.values()].reverse()) reply();
+      pending.clear();
+      return new Response("ok");
+    }
+    if (path === "/items" && request.method === "POST" && request.headers.get("x-client") === "suite"
+        && await request.text() === '"tea"') {
+      return new Response("stored", {status: 201, headers: {"X-Tag": "v1"}});
+    }
+    if (path === "/profile" && request.method === "GET") {
+      if (firstProfile) {
+        firstProfile = false;
+        return new Response("ada", {headers: {"Cache-Control": "no-store"}});
+      }
+      request.signal.addEventListener("abort", () => cancelled.resolve());
+      profile.resolve();
+      await cancelled.promise;
+      return new Response("late");
+    }
+    if (path === "/profile-pending" || path === "/profile-cancelled") {
+      await (path === "/profile-pending" ? profile : cancelled).promise;
+      return new Response("ok");
     }
     if (path === "/stream") {
       whole = !whole;

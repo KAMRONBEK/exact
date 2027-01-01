@@ -1,0 +1,6 @@
+test "compiled device reads share a screen with the session score":
+  answer call "getInfo" with {"os":"mock-os","arch":"arm64","logicalCpus":8}
+  expect text "status-1" == "LANG:mock-os:1:10"
+  tap "bump"
+  expect text "status-2" == "LANG:mock-os:2:30"
+  expect no failures

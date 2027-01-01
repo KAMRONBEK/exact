@@ -165,6 +165,11 @@ exact-service-secrets = { path = "../../services/secrets" }
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+exact-delivery = { path = "../../delivery" }
+exact-trust = { path = "../../trust" }
+ring = "0.17"
+rustix = { version = "1", features = ["fs"] }
+png = "0.18"
 exact-scene = { path = "../../scene", features = ["choice_keys"] }
 exact-kept = { path = "../../engine/kept" }
 exact-kept-store = { path = "../../engine/kept/store" }

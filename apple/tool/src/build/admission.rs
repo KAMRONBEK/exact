@@ -145,7 +145,7 @@ pub(super) fn admit(
         let shares =
             standalone || (app && !gpu && origin.as_ref().is_some_and(|o| o.account.is_some()));
         manifest
-            .admit_data_actor(shares, development)
+            .admit_data_actor(shares, true)
             .map_err(|why| Failure::finding(why, &fix))?;
         own.config.data_actor = manifest.data_actor();
         own.config.event_streams = (streams::rows(

@@ -1,0 +1,12 @@
+check = "env EXACT_REQUIRE_ALL_LANGS=1 cargo test -p exact-macos --test app_code_combine -- --ignored --exact compiled_releases_run_with_collections_actors_and_signed_updates --nocapture"
+builds = "Build the Swift and Kotlin releases in private Mac app bundles."
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-macos"
+
+paths = ["host/macos", "apple", "app-library", "delivery"]
+requires = ["xcrun --find swiftc"]
+
+reason = "Run compiled sources beside collections, an actor, a live Rust query and a shader. Apply a signed screen change and reject a changed library."

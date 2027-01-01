@@ -298,6 +298,8 @@ pub(crate) fn ensure_exact_app_native_klib(
     sources.push(kotlin_root.join("src/native/Platform.kt"));
     if kn_target.starts_with("ios_") {
         sources.push(kotlin_root.join("src/native/HandlesIos.kt"));
+    } else if kn_target.starts_with("watchos_") {
+        sources.push(kotlin_root.join("src/native/HandlesWatchos.kt"));
     } else if kn_target.starts_with("macos_") {
         sources.push(kotlin_root.join("src/native/HandlesMacos.kt"));
     } else if kn_target.starts_with("linux_") {
@@ -703,6 +705,8 @@ fn apple_kn_link_flags(target: &str) -> Vec<String> {
     if target.contains("-apple-ios") {
         flags.push("-framework".into());
         flags.push("UIKit".into());
+    } else if target.contains("-apple-watchos") {
+        flags.extend(["-framework".into(), "WatchKit".into()]);
     } else if target.contains("-apple-darwin") {
         flags.push("-framework".into());
         flags.push("AppKit".into());

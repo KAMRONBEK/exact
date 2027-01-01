@@ -1111,3 +1111,69 @@ fn windowless_background_run_supports_file_root_transfers_and_websockets_with_se
         "seeded missing net.websocket grant must fail WebSocket connect"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn swift_answers_background_refresh_and_activity_press() {
+    use exact_plan::Value;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let fixture = root.join("app-library/fixtures/activity");
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for file in ["app.swift", "app.contract", "app.json"] {
+        std::fs::copy(fixture.join(file), app.join(file)).unwrap();
+    }
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let plans = contract::app_code_plans(app, Some(&plan), None).unwrap();
+    let built = exact_library_build::build_host_libraries(app, root, Some(&plans))
+        .unwrap()
+        .remove(0);
+    // The linked entry may be opened again. Keep its image mapped for the process.
+    let entry = unsafe {
+        let image = libloading::Library::new(built.library).unwrap();
+        let entry = *image
+            .get::<abi::Entry>(built.language.entry_symbol().as_bytes())
+            .unwrap();
+        std::mem::forget(image);
+        entry
+    };
+    let libraries = AppLibraries::linked(Box::leak(Box::new([entry])), "");
+    let plan = plan.encode();
+    for (source, args, expected) in [
+        ("refreshScore", vec![], true),
+        ("answer", vec!["game", "add", "3"], true),
+        ("answer", vec!["game", "add", "4"], false),
+    ] {
+        let args = Value::list(args.into_iter().map(Value::from).collect()).to_bytes();
+        let mut reply = Vec::new();
+        let rc = unsafe {
+            exact_library_background_run(
+                plan.as_ptr(),
+                plan.len(),
+                &libraries,
+                source.as_ptr(),
+                source.len(),
+                args.as_ptr(),
+                args.len(),
+                5_000,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                (&mut reply as *mut Vec<u8>).cast(),
+                Some(capture_reply),
+            )
+        };
+        assert_eq!(rc, 0, "{source}");
+        assert_eq!(
+            Value::from_bytes(&reply).unwrap(),
+            Value::Bool(expected),
+            "{source}"
+        );
+    }
+}

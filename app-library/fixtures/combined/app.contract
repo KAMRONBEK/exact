@@ -1,0 +1,11 @@
+component App:
+  state step = 1
+  resource badge = badge(step) as shape string
+  resource score = nextScore(step) as shape number
+  action bump:
+    step = step + 1
+  view:
+    column padding=24 gap=12:
+      if current(badge) && current(score):
+        text `${badge}:${score}` testId=`status-${step}`
+      button "Bump" press=bump testId="bump"

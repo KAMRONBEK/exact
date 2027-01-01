@@ -334,7 +334,7 @@ outside the engine makes it pleasant to use. The engine contains nothing about a
 | [Swift](../docs/site/pages/swift.md) | macOS 14+, iOS 16+, watchOS 26+, widgets, Android, Linux, Windows (`app.swift`). Swift 6.4.4 outside Apple platforms | WebAssembly SDK 6.4.4 with the Swift runtime | An install |
 | Go 1.26 | macOS, iPhone, Android | Plain, 1.8 MB for an empty library | Interpreted, not tried |
 | C# (.NET 10 Native AOT) | macOS, iPhone, Android, which [its maker calls experimental](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) | Not tried | An install |
-| [Kotlin](../docs/site/pages/kotlin.md) | Android on ART. Kotlin/Native 2.5.0 on macOS, iOS, Linux and Windows (`app.kt`). Watch bindings remain open as of 2026-12-31 | [Kotlin/Wasm](https://kotlinlang.org/docs/wasm-faq.html) with garbage collection | An install |
+| [Kotlin](../docs/site/pages/kotlin.md) | Android on ART. Kotlin/Native 2.5.0 on macOS, iOS, watchOS 26+, Linux and Windows (`app.kt`) | [Kotlin/Wasm](https://kotlinlang.org/docs/wasm-faq.html) with garbage collection | An install |
 
 - **Go and C# wait until someone wants to write an app in them.** Each needs a package, the suite on every host and upkeep, and brings a large runtime.
 - **Swift and Kotlin are for every host,** and not only for their own.

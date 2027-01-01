@@ -148,6 +148,7 @@ pub(crate) struct HostlessLibraries {
     services: Arc<TestServices>,
     libraries: Libraries<LibraryCall>,
     scripts: Option<Scripts>,
+    pub(crate) queries: Option<Box<Hostless>>,
     next_request: u64,
     epoch: ActorEpoch,
     now_ms: f64,
@@ -252,6 +253,7 @@ impl HostlessLibraries {
             services,
             libraries,
             scripts,
+            queries: None,
             // Disjoint from `Scripts`'s 1.. request ids so both share `State::held_replies`.
             next_request: 1u64 << 32,
             epoch: ActorEpoch::default(),
@@ -282,6 +284,11 @@ impl HostlessLibraries {
         }
         if let Some(scripts) = &mut self.scripts {
             scripts.ask(issued, asked);
+        } else if let Some(worker) = &mut self.queries {
+            let cap = (asked.key, issued.capability.ticket);
+            for ((key, _), reply) in worker.ask(asked.key, cap, issued, asked.source, asked.args) {
+                (self.hear)(Heard::Answered(Answered { key, reply }));
+            }
         } else {
             let reply = crate::carried::failed(
                 &asked.source,
@@ -574,7 +581,7 @@ impl HostlessLibraries {
     /// Whether any compiled turn, incoming hop/socket work, or unparked call is still actively
     /// running.
     pub fn busy(&self) -> bool {
-        if self.libraries.is_busy() {
+        if self.libraries.is_busy() || self.queries.as_ref().is_some_and(|q| q.pending()) {
             return true;
         }
         if self
@@ -622,6 +629,19 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
             host.reset("the account changed");
         }
 
+        if let Some(worker) = &mut host.queries {
+            worker.begin_pump(true);
+            for ((key, _), reply) in worker.receive(Duration::ZERO, |(_, ticket)| {
+                !restarted && state.live(*ticket)
+            }) {
+                (host.hear)(Heard::Answered(Answered { key, reply }));
+                moved = true;
+            }
+            if worker.take_woken() {
+                (host.hear)(Heard::Woke);
+            }
+            worker.arm(false);
+        }
         host.now_ms = state.now_ms();
         host.libraries
             .retain(|call| !restarted && state.live(call.issued.capability.ticket));

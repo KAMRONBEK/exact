@@ -1399,7 +1399,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::measures Rust, C, and Kotlin/Wasm in real Chrome"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
@@ -1500,7 +1500,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::many_calls_at_once_can_each_send_several_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::many calls at once can each send several requests"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
@@ -1601,7 +1601,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a reply runs only the one call that waits for it"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
@@ -1714,7 +1714,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a dropped call sends no more of its requests"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
@@ -1928,7 +1928,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_table_is_direct_read_only_bytebuffer_and_all_best_variants_agree", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::Table.readRange and Kept.readRange copy only the requested range", "app-library/web/tests/carrier.test.mjs::a library hands over a table (copied once) and passes one through without copying"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
@@ -2029,7 +2029,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a table that is kept twice stays until both are released"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
@@ -2134,7 +2134,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
@@ -2239,7 +2239,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2340,7 +2340,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2449,7 +2449,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2558,7 +2558,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2663,7 +2663,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2768,7 +2768,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
@@ -2877,7 +2877,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
@@ -2990,7 +2990,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
@@ -3099,7 +3099,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
@@ -3204,7 +3204,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/kotlin_phone_check_emulator.rs::kotlin_standalone_release_phone_check_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
@@ -3293,8 +3293,8 @@ windows = { status = "refused", sentence = "Windows does not support Contract co
 
 [capability.cells.swift]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside Contract collections on macOS." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside Contract collections on iOS." }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build"] }
 web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
@@ -3303,10 +3303,10 @@ windows = { status = "refused", sentence = "Windows does not support Contract co
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
-ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
-android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside Contract collections on Android." }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_with_delivery_device_and_collection"] }
 web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 windows = { status = "refused", sentence = "Windows does not support Contract collections." }
@@ -3394,21 +3394,21 @@ windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::
 
 [capability.cells.swift]
 hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
-macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside canvases and worlds on macOS." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside canvases and worlds on iOS." }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
-android = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside canvases and surfaces on Android." }
-web = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside canvases and shaders on the web." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_with_delivery_device_and_collection"] }
+web = { status = "works", tests = ["web/tests/app-code-combined.test.mjs::Swift and Kotlin run with a module, canvas, signed updates and a session actor in Chrome"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
-macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
-ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
-android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside canvases and surfaces on Android." }
-web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside canvases and shaders on the web." }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_with_delivery_device_and_collection"] }
+web = { status = "works", tests = ["web/tests/app-code-combined.test.mjs::Swift and Kotlin run with a module, canvas, signed updates and a session actor in Chrome"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
@@ -3421,7 +3421,7 @@ suite = false
 
 [[capability.limit]]
 name = "Compiled code stays pinned by digest"
-reason = "Updates cannot replace native machine code (LLP 1172.014 E7); any update that changes compiled code, its exported types, or its network grants is refused by its digest until a new binary ships."
+reason = "Updates cannot replace native machine code (LLP 1172.014 E7); on a native host, an update that changes compiled code, its exported types, or its network grants is refused by its digest until a new binary ships. On the web the WebAssembly is part of the signed release, and a changed file is refused by its digest."
 
 [[capability.limit]]
 name = "Windows, watchOS, and hostless"
@@ -3499,21 +3499,21 @@ windows = { status = "refused", sentence = "Windows does not support delivery.js
 
 [capability.cells.swift]
 hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
-macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift with delivery.json signed updates on macOS." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift with delivery.json signed updates on iOS." }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
-android = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift with delivery.json signed updates on Android." }
-web = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift with delivery.json signed updates on the web." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_with_delivery_device_and_collection"] }
+web = { status = "works", tests = ["web/tests/app-code-combined.test.mjs::Swift and Kotlin run with a module, canvas, signed updates and a session actor in Chrome"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 windows = { status = "refused", sentence = "Windows does not support delivery.json signed updates." }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
-macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
-ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
-android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt with delivery.json signed updates on Android." }
-web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt with delivery.json signed updates on the web." }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_with_delivery_device_and_collection"] }
+web = { status = "works", tests = ["web/tests/app-code-combined.test.mjs::Swift and Kotlin run with a module, canvas, signed updates and a session actor in Chrome"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 windows = { status = "refused", sentence = "Windows does not support delivery.json signed updates." }
 
@@ -3601,7 +3601,7 @@ windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskS
 [capability.cells.swift]
 hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
 macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift with background_tasks and live activity press handlers on iOS." }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers", "apple/tests/library_background.rs::swift_answers_background_refresh_and_activity_press"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
 android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
 web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
@@ -3610,9 +3610,9 @@ windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskS
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
-macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
 android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
 web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
 linux = { status = "refused", sentence = "Linux does not declare iOS BGTaskScheduler background_tasks." }
@@ -3700,44 +3700,44 @@ linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_langu
 windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::multi_language_compiled_apps_combine_on_windows_and_refuse_laser"] }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules and Rust query crates." }
-macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules and host.macos.store on macOS." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules and Rust query crates on iOS." }
+hostless = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::compiled_device_calls_share_a_screen_with_live_queries"] }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
-android = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside native modules and Rust query crates on Android." }
-web = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside web modules app-sources." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_with_delivery_device_and_collection"] }
+web = { status = "works", tests = ["web/tests/app-code-combined.test.mjs::Swift and Kotlin run with a module, canvas, signed updates and a session actor in Chrome"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
-hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin lane verifies app.kt beside modules and Rust query crates in hostless exact test." }
-macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
-ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
-android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside native modules and Rust query crates on Android." }
-web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside web modules app-sources." }
+hostless = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::compiled_device_calls_share_a_screen_with_live_queries"] }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_with_delivery_device_and_collection"] }
+web = { status = "works", tests = ["web/tests/app-code-combined.test.mjs::Swift and Kotlin run with a module, canvas, signed updates and a session actor in Chrome"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "data_actor"
 name = "Data actor beside app code"
-summary = "Run a TypeScript dataActor in app.ts beside compiled app code, including direct exact:app calls and session-reset cleanup."
+summary = "Keep state in app.ts across calls beside compiled app code. Reset the actor on a change of login."
 grant = "none"
 suite = false
 
 [[capability.limit]]
 name = "Host support for dataActor"
-reason = "dataActor is supported on hostless exact test, macOS, iOS, Linux, the web, and standalone Android APKs built from source. On Android, app.ts cannot import exact:app or exact:table beside it. Windows and watchOS do not offer it."
+reason = "Session actors run in exact test, on the web, on macOS, iOS and Linux, and in standalone Android APKs built from source. Android actors can share a screen with compiled sources but cannot import exact:app or exact:table. Windows and watchOS do not offer them."
 
 [capability.cells.ts]
 hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_data_actor_in_app_ts_beside_app_rs_and_direct_functions"] }
 macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::macos_builds_and_runs_app_rs_with_collections_data_actor_delivery_and_store"] }
 ios = { status = "works", tests = ["apple/tool/tests/http_carrier.rs::actor_reads_before_eof_and_cancels_a_silent_response"] }
 watchos = { status = "refused", sentence = "The watch entry cannot run app.ts or dataActor." }
-android = { status = "works", tests = ["android/hybrid/tests/data_actor.rs::listed_exports_share_one_store_until_reset", "android/hybrid/tests/data_actor.rs::retained_http_reads_obey_grants_and_reset", "android/hybrid/tests/data_actor.rs::actor_sources_share_one_module_call"] }
+android = { status = "works", tests = ["android/hybrid/tests/data_actor.rs::listed_exports_share_one_store_until_reset", "android/hybrid/tests/data_actor.rs::retained_http_reads_obey_grants_and_reset", "android/hybrid/tests/data_actor.rs::actor_sources_share_one_module_call", "android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome"] }
-linux = { status = "works", tests = ["host/linux/src/data_actor/tests.rs::the_listed_sources_share_one_client_until_a_reset"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests.rs::the_listed_sources_share_one_client_until_a_reset", "host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.rust]
@@ -3745,9 +3745,9 @@ hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_d
 macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::macos_builds_and_runs_app_rs_with_collections_data_actor_delivery_and_store"] }
 ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::ios_simulator_combines_app_rs_with_collections_background_data_actor_delivery_and_worlds"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "gap", date = "2027-01-01", reason = "No test runs app.rs beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes", "web/tests/app-code-browser.test.mjs::app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome"] }
-linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::the_client_ends_once_while_compiled_code_is_still_at_work", "host/linux/src/data_actor/tests/app_code.rs::compiled_streams_and_the_window_reach_app_rs_beside_the_client"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::the_client_ends_once_while_compiled_code_is_still_at_work", "host/linux/src/data_actor/tests/app_code.rs::compiled_streams_and_the_window_reach_app_rs_beside_the_client", "host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.c]
@@ -3755,9 +3755,9 @@ hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_d
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::app_rs_combines_with_store_and_delivery_and_refuses_store_overlap"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::check_ios_allows_combined_features_and_checks_source_ownership"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "gap", date = "2027-01-01", reason = "No test runs app.c beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
-linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.c beside dataActor on Linux." }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.cpp]
@@ -3765,9 +3765,9 @@ hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::hostless_d
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "gap", date = "2027-01-01", reason = "No test runs app.cpp beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.cpp beside dataActor on Linux." }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.zig]
@@ -3775,9 +3775,9 @@ hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::hostless_d
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "gap", date = "2027-01-01", reason = "No test runs app.zig beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.zig beside dataActor on Linux." }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.laser]
@@ -3785,9 +3785,9 @@ hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::hostless_d
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "gap", date = "2027-01-01", reason = "No test runs app.lsr beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_share_an_android_actor"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.lsr beside dataActor on Linux." }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
@@ -3797,27 +3797,27 @@ ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::mult
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.blood beside dataActor on Linux." }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside dataActor in app.ts." }
-macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside dataActor in app.ts on macOS." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside dataActor in app.ts on iOS." }
+hostless = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_device_calls_run_beside_a_session_actor"] }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "gap", date = "2027-01-01", reason = "No test runs app.swift beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
-web = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside dataActor in app.ts on the web." }
-linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.swift beside dataActor on Linux." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_with_delivery_device_and_collection"] }
+web = { status = "works", tests = ["web/tests/app-code-combined.test.mjs::Swift and Kotlin run with a module, canvas, signed updates and a session actor in Chrome"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.kotlin]
-hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin lane verifies app.kt beside dataActor in app.ts in hostless exact test." }
-macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
-ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
-android = { status = "gap", date = "2027-01-01", reason = "No test runs app.kt beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
-web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside dataActor in app.ts on the web." }
-linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.kt beside dataActor on Linux." }
+hostless = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_device_calls_run_beside_a_session_actor"] }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_and_signed_updates"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::compiled_releases_run_with_collections_actors_delivery_and_activity_handlers"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
+android = { status = "works", tests = ["android/hybrid/tests/phone_check_emulator.rs::compiled_apps_with_delivery_device_and_collection"] }
+web = { status = "works", tests = ["web/tests/app-code-combined.test.mjs::Swift and Kotlin run with a module, canvas, signed updates and a session actor in Chrome"] }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::a_library_of_each_language_answers_beside_the_client", "cli/src/ops/linux/tests/actor.rs::an_actor_and_compiled_sources_share_the_linux_release_presenter"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [[capability]]
@@ -3907,17 +3907,17 @@ macos = { status = "refused", sentence = "render=build static HTML rendering is 
 ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
-web = { status = "gap", date = "2026-12-31", reason = "Swift lane adds native build-time evaluation for app.swift on render=build web pages." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render", "web/src/app_data_code_languages_tests.rs::client_routes_leave_compiled_answers_in_wasm"] }
 linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 windows = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
-macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
-ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+macos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
-web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane adds native build-time evaluation for app.kt on render=build web pages." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render", "web/src/app_data_code_languages_tests.rs::client_routes_leave_compiled_answers_in_wasm"] }
 linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 windows = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 
@@ -4016,7 +4016,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
@@ -4121,7 +4121,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_platform_main_thread_borrows_android_handles_on_main_thread"] }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
@@ -4222,7 +4222,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
@@ -4323,7 +4323,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }

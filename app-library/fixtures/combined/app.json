@@ -1,0 +1,8 @@
+{
+  "app": { "id": "dev.exact.combined", "name": "Combined" },
+  "packages": ["@exact/device"],
+  "permissions": {
+    "android.permission.ACCESS_NETWORK_STATE": "Allows the device provider to read network state."
+  },
+  "dataActor": { "scope": "session-reset", "sources": ["nextScore"] }
+}

@@ -803,7 +803,7 @@ On Linux, requests use a pooled `libsoup-3.0` client (loaded dynamically only wh
 
 ### Widgets and Apple Watch
 
-A Watch entry can call sources in `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood` or `app.swift`. A `watchos.ts` entry takes over all local calls. The Watch app links the services the compiled code uses. It runs resources, mutations, streams and refreshes in its own session.
+A Watch entry can call sources in `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift` or [`app.kt`](kotlin.md#where-it-runs). A `watchos.ts` entry takes over all local calls. The Watch app links the services the compiled code uses. It runs resources, mutations, streams and refreshes in its own session.
 
 To call WatchKit from Swift, use `Platform.mainThread`. The application and device are borrowed for the duration of the closure.
 
@@ -844,9 +844,9 @@ WidgetKit enforces its own operating-system limits on every widget extension:
 
 ### Answers fixed at build time
 
-For web pages rendered at build time (`render=build` or `web.url_states`), Exact compiles `app.rs` for the build machine and calls its sources during the build. It refuses a source that sends an HTTP request, keeps state between calls, or names a clock such as `SystemTime::now()`. It cannot notice code that asks the system in another way, for example through a crate that reads a file or the time: the page would keep the build machine's answer. Render such a page on the client.
+Only `render=build` and `web.url_states` ask Exact to fix an answer on the build machine. All eight compiled languages use the same libraries as `exact test`. A `render=client` route runs its sources in the browser, even with fixed arguments.
 
-Everywhere else, `app.rs` runs on the person's own device, also when its answers never change.
+Use a source whose answer depends only on its arguments. Exact blocks HTTP, repeats calls to catch changing answers and scans the source for common clock reads such as `SystemTime::now()`. These checks help find mistakes. They cannot prove purity. A dependency that reads the time or a local file could give every visitor the build machine’s answer.
 
 ### Combining `app.rs` with other Exact features
 
@@ -857,7 +857,7 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 - **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library. An installed app refuses an update when the compiled source text, exported types, grants or dependencies differ from those it was built with. A changed comment is enough, so publish updates for an installed version from the commit that version was built from.
 - **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers run through the single windowless runner with arguments, reply bytes, the active plan (including delivered updates when `delivery.json` is present), all app services the app uses (timers, secrets, files, and `net.fetch` HTTP), iOS's task budget, and cancellation when `expirationHandler` runs or authorization is lost.
 - **Modules:** Combine `app.rs` with native `modules/`, `rust.module.package` query crates, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
-- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`. On Android, `app.ts` cannot import `exact:app` or `exact:table` in an app with `dataActor`, so remove the import or `dataActor`. In an [account app](sign-in.md#keep-records-per-account) on iOS or macOS, export a source from `app.rs` and call it from Contract instead of importing either module in `app.ts`. The macOS check and build refuse the import (and require `dataActor` for `app.ts`). `exact check ios` accepts it, with or without `dataActor`, but calls through `app.ts` fail in the built app.
+- **Data actors:** Use `dataActor` in `app.ts` beside compiled app code (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`. On Android, `app.ts` cannot import `exact:app` or `exact:table` in an app with `dataActor`, so remove the import or `dataActor`. In an [account app](sign-in.md#keep-records-per-account) on iOS or macOS, export a source from the compiled code and call it from Contract instead of importing either module in `app.ts`. The macOS check and build refuse the import (and require `dataActor` for `app.ts`). `exact check ios` accepts it, with or without `dataActor`, but calls through `app.ts` fail in the built app.
 - **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app.
 
 ### Publishing to app stores

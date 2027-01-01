@@ -209,7 +209,7 @@ Add the grant `clipboard.write` to `app.json`. On Linux, `exact check` refuses `
 
 The windows of a Mac or iPad app with an [account collection](sign-in.md#keep-records-per-account) share one sign-in and the account's records. A record that one window saves appears in the others.
 
-In a macOS build or an iOS development build with `dataActor`, each window keeps its own TypeScript module state. To [follow a chat reply](typescript.md#read-a-reply-as-it-arrives), put the `answer(question)` resource on the conversation page. Two windows can ask different questions at once. Closing one stops just its reply.
+In a macOS or iOS app with `dataActor`, each window keeps its own TypeScript module state. To [follow a chat reply](typescript.md#read-a-reply-as-it-arrives), put the `answer(question)` resource on the conversation page. Two windows can ask different questions at once. Closing one stops just its reply.
 
 - Two windows can show the same record. Change it with [`set`](data.md#change-records), which changes only the fields that you name. `put` replaces the whole record, so it can undo what another window saved.
 - When a person signs out in one window, every window drops the account's records and returns to `/`. The same happens when another account signs in, or when the server ends the login. Text that a window has not saved is lost, and so is a write that has not finished.

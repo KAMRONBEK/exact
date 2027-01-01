@@ -159,8 +159,8 @@ r.addEventListener('exact-retire',$clientEnd);
 const $clientCode=()=>$appModP??=/*load*/.catch(e=>{$appModP=null;throw e;});
 // The other sources. They have no timers and no sockets.
 /*trusted{*/let $page;
-function $pageSources(){return $page??=$clientCode().then(app=>app.create({signal:new AbortController().signal})).catch(e=>{$page=null;throw e;});}
-/*}else{*/const $pageSources=()=>$clientCode().then(app=>app.create({}));
+function $pageSources(){return $page??=$clientCode().then(app=>app.create({signal:new AbortController().signal}))/*bind*/.catch(e=>{$page=null;throw e;});}
+/*}else{*/const $pageSources=()=>$clientCode().then(app=>app.create({}))/*bind*/;
 /*}trusted*/async function /*loader*/(name,reading){
   return $clientSources.has(name)?{[name]:(...args)=>($client??=$clientOpen()).call(name,args,reading)}:$pageSources();
 }

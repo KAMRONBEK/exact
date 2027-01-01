@@ -411,7 +411,15 @@ fn collection<D: Door + 'static>(
     } else {
         let (plan, map) = (prepared.plan(), &prepared.compiled.map);
         let (faults, tell) = (begun.test_faults.as_ref(), begun.tell.clone());
-        match build.carrier(app, plan, map, faults, begun.compile_mode, tell)? {
+        match build.carrier(
+            app,
+            plan,
+            map,
+            faults,
+            begun.compile_mode,
+            tell,
+            &carriers.process,
+        )? {
             Some(inline) => Some(inline),
             None => {
                 let starts = (carriers.process)(app)?;

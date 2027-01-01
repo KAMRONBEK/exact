@@ -4866,7 +4866,7 @@ The function goes on after the page has the value. When it returns, the resource
 keeps the last one. It fails if it throws, or returns before the first `yield`.
 When the resource closes or its arguments change, its streams close too.
 
-In a macOS app with or without a device collection or an iOS development app without collections, the
+In a macOS app with or without a device collection or an iOS app without collections, the
 reader can share TypeScript state with other calls. For the example above,
 add `dataActor` to `app.json` and list the functions that share the state.
 

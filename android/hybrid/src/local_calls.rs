@@ -441,7 +441,9 @@ impl Session {
                     continue;
                 };
                 #[cfg(exact_rust_sources)]
-                if exact_core_plan::app_source_names(plan).any(|name| name == call.source) {
+                if exact_core_plan::app_source_names(self.engine.plan())
+                    .any(|name| name == call.source)
+                {
                     self.source_calls.pending.push(call);
                     continue;
                 }

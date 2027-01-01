@@ -383,7 +383,7 @@ pub fn compile(
             let langs = app_code::detect_all_for(app, app_code::Host::Watchos)?;
             let Some(&(lang, _)) = langs.first() else {
                 return Err(
-                    "To answer locally on Apple Watch, export the watch sources from watchos.ts or compiled app code (app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift)."
+                    "To answer locally on Apple Watch, export the watch sources from watchos.ts or compiled app code (app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, app.swift, or app.kt)."
                         .into(),
                 );
             };

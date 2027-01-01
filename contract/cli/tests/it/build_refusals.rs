@@ -636,10 +636,7 @@ echo '{"Err":{"code":"contract-ts-admission","message":"'$why'"}}'
     };
     manifest(actor);
     let errors = diagnostics(&build(&[]), 1);
-    assert!(
-        errors[0]["message"].as_str().unwrap().contains("dataActor"),
-        "{errors:?}"
-    );
+    assert_eq!(errors[0]["message"], "confined", "{errors:?}");
     assert!(!app.0.join("app.ibc").exists());
     let run = |flags: &[&str]| build(&[&["--dev"][..], flags].concat());
     for (field, plain, mapped) in [(actor, "confined", "actor"), ("", "shared", "shared")] {

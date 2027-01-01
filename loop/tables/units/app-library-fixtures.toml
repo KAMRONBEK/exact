@@ -3,6 +3,6 @@ measured_ms = 164
 budget_ms = 400
 readings_ms = [158, 164, 162, 152, 153]
 gate = true
-paths = ["app-library"]
+paths = ["app-library", "delivery/tests/common/mod.rs"]
 package = "exact-library-fixtures"
 reason = "The small app library compiles in Rust and in C, without warnings in C."

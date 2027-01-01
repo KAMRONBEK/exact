@@ -435,6 +435,7 @@ fn detect_all_allows_multiple_compiled_files_and_refuses_duplicate_sources() {
     .unwrap();
     let hosts = [
         Host::Macos,
+        Host::Watchos,
         Host::Ios,
         Host::Android,
         Host::Web,
@@ -460,9 +461,6 @@ fn detect_all_allows_multiple_compiled_files_and_refuses_duplicate_sources() {
             Language::Kotlin
         );
     }
-    assert!(detect_all_for(dir.path(), Host::Watchos)
-        .unwrap_err()
-        .contains("app.kt"));
     let swift = dir.path().join("app.swift");
     fs::write(
         &swift,

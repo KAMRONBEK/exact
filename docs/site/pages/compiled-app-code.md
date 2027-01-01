@@ -24,7 +24,7 @@ Each compiled language uses a fixed file name beside `app.contract`:
 | [Laser S](laser-s.md) | `app.lsr` | macOS, iOS, watchOS, widgets, Android, Web, Linux, `exact test` | Refused: Windows |
 | [Blood](blood.md) | `app.blood` | macOS, iOS, watchOS, widgets, Web, Linux, Windows, `exact test` | Refused: Android |
 | [Swift](swift.md) | `app.swift` | macOS 14.0+, iOS 16.0+, watchOS 26.0+, widgets, Android, Web, Linux, Windows, `exact test` | None |
-| [Kotlin](kotlin.md) | `app.kt` | macOS, iOS, Android (API 29+), Web (Wasm-GC), Linux, Windows (x64), `exact test` | Not yet: watchOS, Windows Arm |
+| [Kotlin](kotlin.md) | `app.kt` | macOS, iOS, watchOS 26.0+, iPhone widgets, Android (API 29+), Web (Wasm-GC), Linux, Windows (x64), `exact test` | Windows Arm |
 
 - **Apple minimum versions for `app.swift`:** requires macOS 14.0+, iOS 16.0+,
   or watchOS 26.0+. `exact check` refuses lower `host.macos.minimumOS` or
@@ -32,7 +32,8 @@ Each compiled language uses a fixed file name beside `app.contract`:
 - **Apple Watch and widgets:** `app.rs`, `app.c`, `app.cpp`, `app.zig`,
   `app.lsr`, `app.blood`, and `app.swift` link into Apple Watch apps and into
   iPhone, Apple Watch, and Mac widget extensions when a `watch` entry or
-  `widgets` `refresh` source calls them.
+  `widgets` `refresh` source calls them. A Watch entry or an iPhone widget refresh can
+  also call [Kotlin sources](kotlin.md#where-it-runs).
 - **Android ABIs:** `app.kt` runs on ART on Android API 29+.
 - **Host refusals:** `exact check <host>` stops when an app includes a language
   that host does not support (for example, `check.finding` on Android for
@@ -235,15 +236,15 @@ runs its WebAssembly build in Chrome. See
   dependencies. Over-the-air updates can replace Contract screens and `app.ts`
   while keeping the installed compiled library; changing compiled code requires
   a new binary release.
-- **Build-time web rendering:** pure sources in `app.rs`, `app.c`, `app.cpp`,
-  `app.zig`, `app.lsr`, and `app.blood` evaluate at build time for
-  `render=build` and `web.url_states` routes. An app that contains `app.kt`
-  or `app.swift` cannot evaluate any compiled source at build time, including pure sources in
-  its other compiled files, and `app.ts` sources that call direct `"exact:app"`
-  functions cannot run on build-time routes; render routes that read those
-  sources with `render=client`. For request rendering, `render_compiled` refuses
-  apps with resources backed by compiled code. In an app with compiled code,
-  `prepare_public` cannot prepare even an `app.ts` source. See the
+- For **build-time web rendering**, use pure compiled sources on
+  `render=build` routes and in `web.url_states`. The build calls them through
+  the same local library as `exact test`. A TypeScript source that imports a
+  direct function from `exact:app` needs the runtime bridge. Use
+  `render=client` for that route.
+- For **request rendering**, `render_compiled` cannot run a compiled source
+  on the server. The public resolver needs a single answer from a known
+  `app.ts` source. A module shared with WebAssembly does not identify those
+  exports separately, so `prepare_public` refuses them. See the
   [static web reference](../../@main/web/REFERENCE.md#refusals).
 - **Table and WebAssembly limits:** native IBSL v1 tables support up to 64
   columns per row and 4 GiB per table (2 GiB for `app.kt` on Android and

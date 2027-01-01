@@ -1,0 +1,14 @@
+tool_build = "cargo build --locked -p exact-cli --bin exact"
+check = "env EXACT_REQUIRE_ALL_LANGS=1 cargo test -p exact-android --test phone_check_emulator -- --ignored --test-threads=1 compiled_apps_ --nocapture"
+
+builds = "Build release APKs and run the compiled sources on fresh Android emulators."
+exclusive = ["android-emulator", "build-directory", "build:android-tool-apk"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-android"
+paths = ["android/hybrid", "android/tool", "app-library", "delivery", "cli", "services", "modules/packages/background", "tools/browser/cargo.rs"]
+requires = ["command -v adb", "command -v java"]
+
+reason = "Run compiled sources beside collections, an actor, a live Rust query and a shader. Apply a signed screen change and reject a changed library."

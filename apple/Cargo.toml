@@ -180,6 +180,7 @@ core-foundation-sys = "0.8.7"
 exact-plan-analysis = { path = "../plan/analysis" }
 
 [dev-dependencies]
+libloading = "0.8"
 exact-apple-tool = { path = "tool" }
 exact-macos = { path = "../host/macos" }
 base64 = "0.23"

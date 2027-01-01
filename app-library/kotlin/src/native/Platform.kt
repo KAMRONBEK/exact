@@ -66,15 +66,6 @@ fun exactKnInitOps(opsPtr: COpaquePointer?) {
     val _ = installedOps.compareAndSet(null, ops)
 }
 
-internal class NativeRawHandles(
-    val iosWindowScene: COpaquePointer?,
-    val iosWindow: COpaquePointer?,
-    val iosViewController: COpaquePointer?,
-    val macosWindow: COpaquePointer?,
-    val windowsHwnd: COpaquePointer?,
-    val linuxGtkWindow: COpaquePointer?,
-)
-
 /**
  * Borrowed host handles lent strictly for the synchronous duration of [Platform.mainThread].
  * Do not retain or copy out any handle past the closure returning.
@@ -87,6 +78,8 @@ class PlatformHandles internal constructor(
     val rawMacOSWindow: COpaquePointer?,
     val rawWindowsHWND: COpaquePointer?,
     val rawLinuxGtkWindow: COpaquePointer?,
+    val rawWatchOSApplication: COpaquePointer?,
+    val rawWatchOSDevice: COpaquePointer?,
 )
 
 /** Runs native platform closures on the host's main/UI thread (LLP 1279 step 5c). */
@@ -100,20 +93,10 @@ object Platform {
             ctx.runtime.services.platformMain(
                 callId = ctx.callId,
                 onCancel = { cancelled.store(true) },
-            ) { kindCode, rawObj, _, _ ->
+            ) { _, rawObj, _, _ ->
                 if (!cancelled.compareAndSet(false, true)) return@platformMain
-                val raw = rawObj as? NativeRawHandles
-                val handles = PlatformHandles(
-                    kind = PlatformKind.fromWire(kindCode),
-                    rawIOSWindowScene = raw?.iosWindowScene,
-                    rawIOSWindow = raw?.iosWindow,
-                    rawIOSViewController = raw?.iosViewController,
-                    rawMacOSWindow = raw?.macosWindow,
-                    rawWindowsHWND = raw?.windowsHwnd,
-                    rawLinuxGtkWindow = raw?.linuxGtkWindow,
-                )
                 val outcome = try {
-                    Result.success(body(handles))
+                    Result.success(body(rawObj as PlatformHandles))
                 } catch (t: Throwable) {
                     Result.failure(
                         when (t) {
@@ -1249,19 +1232,9 @@ class NativeSession internal constructor(internal val session: OpenSession) {
         session.close()
     }
 
-    internal fun invokeMain(
-        closureId: Long,
-        platformKind: Int,
-        iosScene: COpaquePointer?,
-        iosWindow: COpaquePointer?,
-        iosVc: COpaquePointer?,
-        macosWindow: COpaquePointer?,
-        windowsHwnd: COpaquePointer?,
-        linuxGtk: COpaquePointer?,
-    ) {
+    internal fun invokeMain(closureId: Long, handles: PlatformHandles) {
         val fn = session.runtime.services.takeMainClosure(closureId) ?: return
-        val raw = NativeRawHandles(iosScene, iosWindow, iosVc, macosWindow, windowsHwnd, linuxGtk)
-        fn(platformKind, raw, null, null)
+        fn(handles.kind.wire, handles, null, null)
     }
 
     internal fun dropMain(closureId: Long) {
@@ -1329,19 +1302,23 @@ fun exactKnInvokeMain(
     macosWindow: COpaquePointer?,
     windowsHwnd: COpaquePointer?,
     linuxGtk: COpaquePointer?,
+    watchApp: COpaquePointer?,
+    watchDevice: COpaquePointer?,
 ) {
     if (ktSession == null) return
     val session = ktSession.asStableRef<NativeSession>().get()
-    session.invokeMain(
-        closureId,
-        platformKind,
+    val handles = PlatformHandles(
+        PlatformKind.fromWire(platformKind),
         iosScene,
         iosWindow,
         iosVc,
         macosWindow,
         windowsHwnd,
         linuxGtk,
+        watchApp,
+        watchDevice,
     )
+    session.invokeMain(closureId, handles)
 }
 
 fun exactKnDropMain(ktSession: COpaquePointer?, closureId: Long) {

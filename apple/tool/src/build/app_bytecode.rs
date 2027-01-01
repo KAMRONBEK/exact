@@ -158,6 +158,9 @@ pub(super) fn resolve_for_host(
             direct_surface.as_ref(),
         )?;
         admit_kept(store, &bytes, &reserved).map_err(|why| format!("app.ts: {why}"))?;
+        if target == "ios" && !development && !actor.is_empty() {
+            admit_release_sockets(&dir.join("app.ts"), &bytes)?;
+        }
         if map.collection_source().is_some() && !actor.is_empty() {
             admit_account_actor(&bytes)?;
         }

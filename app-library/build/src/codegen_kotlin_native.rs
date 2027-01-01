@@ -73,7 +73,9 @@ pub fn render_kotlin_native_entry_kt(ir: &AppIr) -> String {
          \x20   macosWindow: COpaquePointer?,\n\
          \x20   windowsHwnd: COpaquePointer?,\n\
          \x20   linuxGtk: COpaquePointer?,\n\
-         ) = exactKnInvokeMain(ktSession, closureId, platformKind, iosScene, iosWindow, iosVc, macosWindow, windowsHwnd, linuxGtk)\n\n\
+         \x20   watchApp: COpaquePointer?,\n\
+         \x20   watchDevice: COpaquePointer?,\n\
+         ) = exactKnInvokeMain(ktSession, closureId, platformKind, iosScene, iosWindow, iosVc, macosWindow, windowsHwnd, linuxGtk, watchApp, watchDevice)\n\n\
          @CName(\"exact_kn_drop_main\")\n\
          fun _exactKnDropMain(ktSession: COpaquePointer?, closureId: Long) = exactKnDropMain(ktSession, closureId)\n\n",
     );

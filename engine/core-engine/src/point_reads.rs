@@ -13,13 +13,6 @@ use std::rc::Rc;
 #[cfg(not(any(exact_native, exact_core_product)))]
 pub(super) const DRAWS_POSES: bool = cfg!(feature = "placed-boxes");
 
-/// Whether an element is a dialog, and whether it is a popover.
-pub(super) fn top_layer(row: &TextNode) -> [bool; 2] {
-    let tag = row.properties.string(StringProperty::SemanticTag);
-    let popover = carried::owned_text(&row.properties, PropId::Popover);
-    [tag.is_some_and(|tag| tag == "dialog"), popover.is_some()]
-}
-
 impl<const SELECT: u32> PublicationState<SELECT> {
     /// The place of a layer among those that the host shows, and its corner in the window.
     fn shown_layer(&self, node: &exact_scene::Node) -> Option<(usize, [f64; 2])> {
@@ -33,7 +26,7 @@ impl<const SELECT: u32> PublicationState<SELECT> {
     pub(super) fn stand(&self, node: &exact_scene::Node, row: &TextNode) -> Stand {
         match self.shown_layer(node) {
             Some((_, at)) => Stand::Host(at),
-            None if top_layer(row).contains(&true) => Stand::Layout,
+            None if carried::top_layer(row).contains(&true) => Stand::Layout,
             None => Stand::Parent,
         }
     }
@@ -157,7 +150,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         open: &[String],
         shown: Option<usize>,
     ) -> Option<Option<Layer>> {
-        let [dialog, popover] = top_layer(row);
+        let [dialog, popover] = carried::top_layer(row);
         if !dialog && !popover {
             // The sheet of a route is under every dialog.
             return Some(shown.map(|opened| Layer {

@@ -28,10 +28,10 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | TCP and UDP sockets | Use standard-library TCP and UDP clients and servers (and author-chosen async runtimes such as tokio) from compiled app code alongside blocking, channels, wake, and life events. | `none` | **OS sandbox:** Raw TCP and UDP sockets run directly through the language standard library under the host OS sandbox rather than Exact's HTTP carrier. **Refused on the web:** Browsers do not expose raw TCP or UDP sockets to web pages. |
 | Collections beside app code | Declare Contract collections beside app code, reading rows and writing updates through the engine. | `none` | **Static web, Windows, and watchOS:** Static web, Windows, and Apple Watch entries do not offer Contract collections for any app language. |
 | Canvas and drawings | Combine app code with 2D/3D canvases, Rust worlds, surfaces, shaders, and host drawings. | `none` | **Host drawing models:** macOS uses worlds and surfaces rather than 2D export_draw!; Linux uses surfaces and host.linux.drawing rather than prebuilt game worlds; watchOS has no custom canvas surfaces. |
-| Signed updates | Ship signed over-the-air updates for Contract and app.ts while pinning installed compiled app code by digest. | `none` | **Compiled code stays pinned by digest:** Updates cannot replace native machine code (LLP 1172.014 E7); any update that changes compiled code, its exported types, or its network grants is refused by its digest until a new binary ships. **Windows, watchOS, and hostless:** Windows, Apple Watch entries, and hostless exact test do not use delivery.json signed updates. |
+| Signed updates | Ship signed over-the-air updates for Contract and app.ts while pinning installed compiled app code by digest. | `none` | **Compiled code stays pinned by digest:** Updates cannot replace native machine code (LLP 1172.014 E7); on a native host, an update that changes compiled code, its exported types, or its network grants is refused by its digest until a new binary ships. On the web the WebAssembly is part of the signed release, and a changed file is refused by its digest. **Windows, watchOS, and hostless:** Windows, Apple Watch entries, and hostless exact test do not use delivery.json signed updates. |
 | Background tasks and live activities | Run declared background_tasks and live activity press handlers in compiled app code without linking a JavaScript engine. | `none` | **iOS BGTaskScheduler:** Declared background_tasks and Live Activity press handlers use iOS BGTaskScheduler and ActivityKit; other hosts do not declare background_tasks. |
 | Modules and Rust query crates | Combine app code with native modules, rust.module.package query crates, host.macos.store, and web modules app-sources. | `none` | **Single owner per source:** Each Contract source is answered by exactly one owner (compiled app code, app.ts, a Rust query crate, or host.macos.store); overlapping source names are refused. |
-| Data actor beside app code | Run a TypeScript dataActor in app.ts beside compiled app code, including direct exact:app calls and session-reset cleanup. | `none` | **Host support for dataActor:** dataActor is supported on hostless exact test, macOS, iOS, Linux, the web, and standalone Android APKs built from source. On Android, app.ts cannot import exact:app or exact:table beside it. Windows and watchOS do not offer it. |
+| Data actor beside app code | Keep state in app.ts across calls beside compiled app code. Reset the actor on a change of login. | `none` | **Host support for dataActor:** Session actors run in exact test, on the web, on macOS, iOS and Linux, and in standalone Android APKs built from source. Android actors can share a screen with compiled sources but cannot import exact:app or exact:table. Windows and watchOS do not offer them. |
 | Build-time web rendering | Evaluate pure compiled app code sources natively for render=build and web.url_states pages while keeping impure sources live on render=client routes. | `none` | **Purity on build-time routes:** Build-time HTML rendering requires deterministic pure sources with no HTTP, clock, or cross-call state; impure sources run on render=client routes. |
 | Device packages and package events | Call every shipped device package operation and receive package events, several at once, through generated typed bindings. | `package grants declared in app.json` | **Browser user activation on the web:** Each package operation runs through the same host provider, permission checks, and target refusals as app.ts; native hosts run activation-declared operations whenever compiled code calls them, while the web requires browser transient user activation inside a press-started action. |
 | Platform handles on the main thread | Run a closure on the host main thread with borrowed OS handles (Activity/Application/JavaVM on Android, UIWindowScene/UIWindow/UIViewController on iOS, NSWindow on macOS, HWND on Windows, GtkWindow on Linux). | `none` | **Closure-scoped lifetime:** Handles are borrowed strictly for the duration of the main-thread closure (enforced by Rust lifetimes and Swift ~Copyable, and documented for C) so a closed screen or destroyed Activity cannot dangle. **Native hosts only:** Web pages have no native UI handles and refuse exact_app::platform::main_thread at runtime with E_UNSUPPORTED. |
@@ -62,11 +62,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-
-**Gaps**
-
-- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 ### Answer an action
 
@@ -80,11 +76,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-
-**Gaps**
-
-- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 ### Several calls waiting
 
@@ -98,7 +90,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 **Gaps**
 
@@ -109,7 +101,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts on the web cannot call fetch without modules app-sources or dataActor.
 - `app.ts` on Linux (2026-12-30): Linux runs app.ts calls one at a time on one worker thread.
 - `app.ts` on Windows (2026-12-30): Windows runs app.ts calls one at a time on one worker thread.
-- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
 
 ### Send HTTP
 
@@ -123,7 +114,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 **Gaps**
 
@@ -134,7 +125,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts on the web requires modules app-sources or dataActor to send HTTP.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts on Linux can send exact:http only from a sent mutation, not from a resource.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts on Windows can send exact:http only from a sent mutation, not from a resource.
-- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
 
 ### Direct functions
 
@@ -162,11 +152,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-
-**Gaps**
-
-- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 ### Keep a table past a turn
 
@@ -180,7 +166,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 **Gaps**
 
@@ -192,7 +178,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts forbids top-level mutable state on the web outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts keeps no state between calls on Linux outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts keeps no state between calls on Windows outside dataActor.
-- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
 
 ### Tables larger than 16 MiB
 
@@ -206,11 +191,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
-
-**Gaps**
-
-- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 
 ### Timers, clock, and random
 
@@ -224,7 +205,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 **Gaps**
 
@@ -248,7 +229,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 **Gaps**
 
@@ -272,7 +253,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 
 **Gaps**
 
@@ -295,7 +276,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 **Gaps**
 
@@ -319,7 +300,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 
 **Gaps**
 
@@ -342,7 +323,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 **Gaps**
 
@@ -366,7 +347,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 **Gaps**
 
@@ -390,7 +371,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 
 **Gaps**
 
@@ -413,7 +394,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 **Gaps**
 
@@ -437,7 +418,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 
 **Gaps**
 
@@ -459,16 +440,13 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
 | Laser S (`app.lsr`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Refused | Works | Refused |
-| Swift (`app.swift`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Works | Refused | Works | Refused |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Gap (2026-12-30) | Refused | Works | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
 
 **Gaps**
 
 - `app.ts` on macOS (2026-12-30): Origin collections on macOS cannot run app.ts yet; use app.rs or app.c.
 - `app.ts` on iOS (2026-12-30): Origin collections on iOS cannot run app.ts yet; use app.rs or app.c.
-- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside Contract collections on macOS.
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside Contract collections on iOS.
-- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt beside Contract collections on Android.
 
 ### Canvas and drawings
 
@@ -481,17 +459,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Refused | Works | Works | Refused | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Refused | Works | Works | Refused | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works |
-| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Works | Works |
-
-**Gaps**
-
-- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside canvases and worlds on macOS.
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside canvases and worlds on iOS.
-- `app.swift` on Android (2026-12-31): Swift lane verifies app.swift beside canvases and surfaces on Android.
-- `app.swift` on Web (2026-12-31): Swift lane verifies app.swift beside canvases and shaders on the web.
-- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt beside canvases and surfaces on Android.
-- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside canvases and shaders on the web.
+| Swift (`app.swift`) | Refused | Works | Works | Refused | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Works | Works | Works | Works |
 
 ### Signed updates
 
@@ -504,17 +473,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
 | Laser S (`app.lsr`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Refused | Works | Works | Refused | Refused | Works | Works | Refused |
-| Swift (`app.swift`) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Works | Refused |
-| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Works | Refused |
-
-**Gaps**
-
-- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift with delivery.json signed updates on macOS.
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift with delivery.json signed updates on iOS.
-- `app.swift` on Android (2026-12-31): Swift lane verifies app.swift with delivery.json signed updates on Android.
-- `app.swift` on Web (2026-12-31): Swift lane verifies app.swift with delivery.json signed updates on the web.
-- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt with delivery.json signed updates on Android.
-- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt with delivery.json signed updates on the web.
+| Swift (`app.swift`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
+| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
 
 ### Background tasks and live activities
 
@@ -527,12 +487,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 | Laser S (`app.lsr`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 | Blood (`app.blood`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
-| Swift (`app.swift`) | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Refused | Refused | Refused | Refused |
-
-**Gaps**
-
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift with background_tasks and live activity press handlers on iOS.
+| Swift (`app.swift`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 
 ### Modules and Rust query crates
 
@@ -545,56 +501,22 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works |
-| Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Works | Works |
-
-**Gaps**
-
-- `app.swift` on exact test (2026-12-30): Swift lane verifies app.swift beside modules and Rust query crates.
-- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside modules and host.macos.store on macOS.
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside modules and Rust query crates on iOS.
-- `app.swift` on Android (2026-12-31): Swift lane verifies app.swift beside native modules and Rust query crates on Android.
-- `app.swift` on Web (2026-12-31): Swift lane verifies app.swift beside web modules app-sources.
-- `app.kt` on exact test (2026-12-31): Kotlin lane verifies app.kt beside modules and Rust query crates in hostless exact test.
-- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt beside native modules and Rust query crates on Android.
-- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside web modules app-sources.
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 ### Data actor beside app code
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
-| Rust (`app.rs`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Works | Refused |
-| C (`app.c`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
-| C++ (`app.cpp`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
-| Zig (`app.zig`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
-| Laser S (`app.lsr`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Gap (2027-01-01) | Refused |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2027-01-01) | Gap (2026-12-31) | Gap (2027-01-01) | Refused |
-| Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Gap (2027-01-01) | Gap (2026-12-30) | Gap (2027-01-01) | Refused |
-
-**Gaps**
-
-- `app.rs` on Android (2027-01-01): No test runs app.rs beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
-- `app.c` on Android (2027-01-01): No test runs app.c beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
-- `app.c` on Linux (2027-01-01): No test runs app.c beside dataActor on Linux.
-- `app.cpp` on Android (2027-01-01): No test runs app.cpp beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
-- `app.cpp` on Linux (2027-01-01): No test runs app.cpp beside dataActor on Linux.
-- `app.zig` on Android (2027-01-01): No test runs app.zig beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
-- `app.zig` on Linux (2027-01-01): No test runs app.zig beside dataActor on Linux.
-- `app.lsr` on Android (2027-01-01): No test runs app.lsr beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
-- `app.lsr` on Linux (2027-01-01): No test runs app.lsr beside dataActor on Linux.
-- `app.blood` on Linux (2027-01-01): No test runs app.blood beside dataActor on Linux.
-- `app.swift` on exact test (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts.
-- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts on macOS.
-- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts on iOS.
-- `app.swift` on Android (2027-01-01): No test runs app.swift beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
-- `app.swift` on Web (2026-12-31): Swift lane verifies app.swift beside dataActor in app.ts on the web.
-- `app.swift` on Linux (2027-01-01): No test runs app.swift beside dataActor on Linux.
-- `app.kt` on exact test (2026-12-31): Kotlin lane verifies app.kt beside dataActor in app.ts in hostless exact test.
-- `app.kt` on Android (2027-01-01): No test runs app.kt beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
-- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside dataActor in app.ts on the web.
-- `app.kt` on Linux (2027-01-01): No test runs app.kt beside dataActor on Linux.
+| Rust (`app.rs`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| C (`app.c`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| C++ (`app.cpp`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Zig (`app.zig`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Laser S (`app.lsr`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Works | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
 
 ### Build-time web rendering
 
@@ -607,13 +529,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 | Laser S (`app.lsr`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 | Blood (`app.blood`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
-| Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Gap (2026-12-31) | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
-
-**Gaps**
-
-- `app.swift` on Web (2026-12-31): Swift lane adds native build-time evaluation for app.swift on render=build web pages.
-- `app.kt` on Web (2026-12-30): Kotlin lane adds native build-time evaluation for app.kt on render=build web pages.
+| Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 
 ### Device packages and package events
 
@@ -627,7 +544,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 ### Platform handles on the main thread
 
@@ -641,7 +558,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 
 ### Streams to a screen
 
@@ -655,7 +572,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 **Gaps**
 
@@ -679,7 +596,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Kotlin (`app.kt`) | Works | Works | Works | Works | Works | Works | Works | Works |
 
 **Gaps**
 

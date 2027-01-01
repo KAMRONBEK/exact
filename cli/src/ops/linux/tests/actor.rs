@@ -98,6 +98,25 @@ fn program(app: &api::App, plan: &exact_plan::Plan) -> (Vec<&'static str>, Strin
 }
 
 #[test]
+fn an_actor_and_compiled_sources_share_the_linux_release_presenter() {
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app-library/suite/resource");
+    let contract = greeted(APP).replace("greeting()", "greet(\"hi\")");
+    for ext in ["rs", "c", "cpp", "zig", "lsr", "blood", "swift", "kt"] {
+        let dir = app(&contract, NOTES, json!({}));
+        let file = format!("app.{ext}");
+        std::fs::copy(suite.join(&file), dir.path().join(&file)).unwrap();
+        let (app, plan) = built(dir.path(), false).unwrap_or_else(|why| panic!("{file}: {why}"));
+        assert_eq!(app.provider(&plan), api::Provider::ScriptActor);
+        assert_eq!(app.app_code.as_ref().unwrap().sources, ["greet"]);
+        let package = api::encode(&app, &plan).unwrap();
+        api::script::decode_actor(&package).unwrap();
+        let (features, entry) = program(&app, &plan);
+        assert_eq!(features, ["desktop-script-app-code", "script-actor"]);
+        assert_eq!(entry, "exact_linux::desktop::script::actor::run()");
+    }
+}
+
+#[test]
 fn the_client_and_app_rs_each_answer_their_own_sources() {
     let sizing = r#"import { size } from "exact:app";
 let total = 0;

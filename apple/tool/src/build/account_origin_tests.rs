@@ -1006,10 +1006,7 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
         })
         .map_err(|error| error.to_string())
     };
-    assert!(build(Options::release(true))
-        .err()
-        .unwrap()
-        .contains("dataActor"));
+    build(Options::release(true)).unwrap();
     let plain = build(Options::development(true)).unwrap();
     fs::write(
         app.path().join("app.ts"),

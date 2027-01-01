@@ -436,7 +436,7 @@ impl CapabilityResolver for Resolver {
                             };
                         }
                         let Some(owner) = owner else {
-                            let why = "Run exact:fetch in a Linux app, a standalone Android app or a standalone Apple development app";
+                            let why = "Run exact:fetch in a Linux app, a standalone Android app or a standalone Apple app";
                             return post(Event::Complete(Err(CarrierError::InvalidInput(
                                 why.into(),
                             ))));

@@ -1,6 +1,6 @@
 # Write app logic in Kotlin
 
-Write Kotlin `suspend` methods and synchronous direct functions in `app.kt`. Contract calls them by name. Exact compiles Kotlin to Android DEX, WebAssembly in the browser, and native code on iOS, macOS, Linux and Windows (x64). A native app without `app.ts` ships no JavaScript engine.
+Write Kotlin `suspend` methods and synchronous direct functions in `app.kt`. Contract calls them by name. Exact compiles Kotlin to Android DEX, WebAssembly in the browser, and native code on iOS, watchOS, macOS, Linux and Windows (x64). A native app without `app.ts` ships no JavaScript engine.
 
 Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. An app can combine `app.kt` with `app.ts` and other [compiled languages](compiled-app-code.md). On Windows, Kotlin cannot be in one app with Swift or Blood. Each source or direct function belongs to one file.
 
@@ -529,7 +529,7 @@ val density = Platform.mainThread { handles ->
 }
 ```
 
-With Kotlin/Native, import `exact.app.*` to use the same closure with `windowScene`, `window` and `viewController` on iOS, `window` on macOS, `gtkWindow` on Linux or `hwnd` on Windows. Each handle is nullable. Use it only while the closure runs.
+With Kotlin/Native, import `exact.app.*` to use the same closure with `windowScene`, `window` and `viewController` on iOS, `application` and `device` on watchOS, `window` on macOS, `gtkWindow` on Linux or `hwnd` on Windows. Each handle is nullable. Use it only while the closure runs.
 
 ## Stream values to a screen and wake resources
 
@@ -697,6 +697,8 @@ Set `EXACT_JAVA_HOME` or `JAVA_HOME` to a JDK 17 or later. The examples use JDK 
 
 **Android and the browser.** Android runs DEX on ART with access to Android APIs, Maven libraries and compiler plugins. The browser runs Kotlin/Wasm with garbage collection. Its import check allows the Kotlin runtime and Exact imports. A page has no JVM, native UI handles, raw TCP or UDP sockets, system secret store or closed-tab background work. Use HTTP and WebSockets while the tab is open. Static pages have no Contract collections. Keep each WebAssembly turn within 16 MiB.
 
+**Web pages rendered at build time.** For `render=build` and `web.url_states`, Exact runs Kotlin on the build machine as it does for `exact test`. Use only answers determined by the arguments. The [checks for changing answers](rust.md#answers-fixed-at-build-time) catch common clock reads such as `Clock.System.now()` but can miss a read inside a dependency. Use `render=client` to read the visitor’s clock in WebAssembly.
+
 **Native toolchain.** From the same release download the Kotlin/Native 2.5.0 archive for the build machine. Check the archive against the release checksum and point `EXACT_KOTLIN_NATIVE_HOME` to the unpacked folder containing `bin/konanc`. Kotlin/Native keeps target dependencies under `KONAN_DATA_DIR` or its default cache. Populate that cache before building offline.
 
 | Build machine | Archive |
@@ -731,6 +733,10 @@ Set `EXACT_JAVA_HOME` or `JAVA_HOME` to a JDK 17 or later. The examples use JDK 
 
 **Windows.** Kotlin/Native targets Windows x64 only (not Windows Arm). Use the x64 toolchain and its MinGW dependencies. The same release library took 1.55 MB. A warm edit took 29.79 s. The desktop compiler starts a fresh JVM per build even when the library caches are warm. Kotlin/Native links with the C runtime of MinGW, so on Windows `app.kt` cannot share an app with `app.swift` or `app.blood`, which use Microsoft's. Windows has no Contract collections.
 
-**Testing.** `exact test` uses a JVM on Mac and Linux and Kotlin/Native on Windows. A JVM cannot load code that imports UIKit or another native SDK. Exercise those calls on the target. `exact test web` uses the browser. watchOS support remains open as of 2026-12-31 because the kit lacks Watch bindings and a verified watchOS build.
+**iPhone widgets.** Set a widget’s `refresh` to a source exported by `app.kt`. For a source called `nextTrains`, implement `suspend fun nextTrains(now: Double): List<SnapshotTimelineEntry>`. Import the generated timeline entry and props from `exact.types`. Grant `net.fetch` for any origin the refresh reads.
+
+**Apple Watch.** A Watch Contract can call the sources in `app.kt`. Inside `Platform.mainThread`, the handles give you the current `WKApplication` and `WKInterfaceDevice`. Exact links the [Kotlin/Native targets](https://kotlinlang.org/docs/native-target-support.html) with 64-bit pointers, `watchosSimulatorArm64` (tier 2) and `watchosDeviceArm64` (tier 3). The tier 2 `watchosArm64` target uses 32-bit pointers and cannot link to the 64-bit host.
+
+**Testing.** `exact test` uses a JVM on Mac and Linux and Kotlin/Native on Windows. A JVM cannot load code that imports UIKit or another native SDK. Exercise those calls on the target. `exact test web` uses the browser. For `render=build` and `web.url_states`, the build calls pure sources through the same local library as `exact test`. Keep time, mutable state and device calls on client routes.
 
 Sizes are decimal MB, excluding the host. Times are the median of three one-line development rebuilds with warm caches, excluding launch. See the [capability table](../../@main/app-library/CAPABILITIES.md) and [compiled-code limits](rust.md#platform-and-packaging-limits).

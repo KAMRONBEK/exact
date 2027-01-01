@@ -170,7 +170,11 @@ extension Program {
       let step = label + " " + line
       report(step)
       if quoted.count == 3, quoted[0] == "test ", quoted[2] == ":" { continue }
-      if line == "expect no failures" {
+      if line.hasPrefix("server ") {
+        let url = URL(string: "http://127.0.0.1:\(port)/\(line.dropFirst(7))")!
+        let (body, _) = try await URLSession.shared.data(from: url)
+        guard body == Data("ok".utf8) else { throw WatchRefusal(step) }
+      } else if line == "expect no failures" {
         if let failure = screen.model.failure ?? screen.failedSource {
           throw WatchRefusal(step + " failed: " + failure)
         }

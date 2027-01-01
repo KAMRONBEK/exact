@@ -68,10 +68,10 @@ export async function publishedPage(app, site, browser, {env = process.env, flag
 }
 
 /** Gives the check a temporary app directory and a browser to run it in. */
-export async function withBrowserApp(name, check) {
+export async function withBrowserApp(name, check, options) {
   const app = mkdtempSync(join(tmpdir(), 'exact-' + name + '-'));
   try {
-    const browser = await suiteBrowser();
+    const browser = await suiteBrowser('chromium', options);
     try { await check(app, browser); }
     finally { await browser.close(); }
   } finally {

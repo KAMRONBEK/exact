@@ -1,4 +1,4 @@
-//! macOS build-and-run combination tests for compiled app code (`app.rs`) alongside collections,
+//! macOS build-and-run combination tests for compiled app code alongside collections,
 //! `dataActor` + direct functions, `delivery.json` signed updates, `host.macos.store`, and
 //! `rust.module.package` (LLP 1279).
 #![cfg(target_os = "macos")]
@@ -438,33 +438,7 @@ impl StoreCombo {
 "#,
         )
         .unwrap();
-        fs::write(
-            app.join("store.rs"),
-            r#"use exact_engine_api::Reply;
-use exact_plan::Value;
-use std::path::PathBuf;
-
-pub struct Store;
-
-impl Store {
-    pub fn open(_root: PathBuf) -> Result<Self, String> {
-        Ok(Self)
-    }
-
-    pub fn call(&mut self, source: &str, _args: &[u8]) -> Reply {
-        if source == "fromStore" {
-            Reply::Called(Ok(Value::from("store:yes").to_bytes()))
-        } else {
-            Reply::Called(Err(exact_engine_api::CallFailure::new(
-                exact_engine_api::CallFailureKind::Unavailable,
-                format!("unknown {source}"),
-            )))
-        }
-    }
-}
-"#,
-        )
-        .unwrap();
+        write_store(app);
         let out = build_folder();
         let product = build_app(
             app,
@@ -819,6 +793,187 @@ export async function* heading(room: string) {
     let texts = probe_texts(&probe);
     for text in ["room-general-1", "room-general-2"] {
         assert!(texts.iter().any(|t| t == text), "{probe}");
+    }
+}
+
+#[path = "../../../app-library/fixtures/combined/cases.rs"]
+mod combined;
+
+#[path = "../../../app-library/fixtures/combined/pixel.rs"]
+mod pixel;
+#[path = "../../../app-library/fixtures/combined/updates.rs"]
+mod updates;
+
+fn write_store(app: &Path) {
+    fs::write(
+        app.join("store.rs"),
+        r#"use exact_engine_api::Reply;
+use exact_plan::Value;
+use std::path::PathBuf;
+
+pub struct Store;
+
+impl Store {
+    pub fn open(_root: PathBuf) -> Result<Self, String> {
+        Ok(Self)
+    }
+
+    pub fn call(&mut self, source: &str, _args: &[u8]) -> Reply {
+        if source == "fromStore" {
+            Reply::Called(Ok(Value::from("store:yes").to_bytes()))
+        } else {
+            Reply::Called(Err(exact_engine_api::CallFailure::new(
+                exact_engine_api::CallFailureKind::Unavailable,
+                format!("unknown {source}"),
+            )))
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+}
+
+fn add_canvas_capture(app: &Path) {
+    let json = app.join("app.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
+    config["grants"] = serde_json::json!(["fs.write app:/data/score.png"]);
+    fs::write(json, config.to_string()).unwrap();
+    let file = app.join("app.contract");
+    let contract = fs::read_to_string(&file)
+        .unwrap()
+        .replace(
+            "  action bump:\n    step = step + 1",
+            r#"  state picture = ""
+  resource fx = exactSurface("score") as shape ShaderState
+  action bump:
+    captureScreenshot("score", "app:/data/score.png")
+  action saved(e: FrameCapture):
+    picture = e.error == "" ? e.path : e.message"#,
+        )
+        .replace("current(score):", "current(score) && fx.ready:")
+        .replace(
+            "canvas surface=",
+            r#"if picture != "":
+        text picture testId="shot"
+      canvas id="score" capture=saved surface="#,
+        );
+    fs::write(file, contract).unwrap();
+}
+
+#[test]
+#[ignore = "builds and launches Swift and Kotlin AppKit releases"]
+fn compiled_releases_run_with_collections_actors_and_signed_updates() {
+    use exact_library_build::Language;
+    let out = tempfile::tempdir().unwrap();
+    let languages = [(Language::Kotlin, "kt"), (Language::Swift, "swift")]
+        .into_iter()
+        .filter(|(lang, _)| exact_library_build::test_compiler(*lang))
+        .collect::<Vec<_>>();
+    for name in ["query", "delivery", "store", "actor", "collection"] {
+        for &(lang, ext) in &languages {
+            eprintln!("{} {name}", lang.id());
+            let dir = tempfile::tempdir().unwrap();
+            let app = dir.path();
+            let tag = lang.id();
+            let expected = match name {
+                "collection" => {
+                    combined::collection(app, ext);
+                    "note:tea".to_owned()
+                }
+                "query" => {
+                    combined::query(app, ext);
+                    add_canvas_capture(app);
+                    format!("{tag}:macos:1:42")
+                }
+                "delivery" => {
+                    updates::prepare(app, ext, "macos-arm64");
+                    format!("{tag}:macos:1:10")
+                }
+                "store" => {
+                    combined::score(app, ext, None);
+                    fs::remove_file(app.join("app.ts")).unwrap();
+                    let json = app.join("app.json");
+                    let mut config: serde_json::Value =
+                        serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
+                    config.as_object_mut().unwrap().remove("dataActor");
+                    config["host"] = serde_json::json!({"macos": {"store": true, "storeSources": ["fromStore"]}});
+                    fs::write(json, config.to_string()).unwrap();
+                    let contract = fs::read_to_string(app.join("app.contract")).unwrap();
+                    fs::write(
+                        app.join("app.contract"),
+                        contract.replace(
+                            "nextScore(step) as shape number",
+                            "fromStore() as shape string",
+                        ),
+                    )
+                    .unwrap();
+                    write_store(app);
+                    format!("{tag}:macos:1:store:yes")
+                }
+                _ => {
+                    combined::score(app, ext, None);
+                    format!("{tag}:macos:2:30")
+                }
+            };
+            let product = build_app(
+                app,
+                &MacosBuildOptions {
+                    release: true,
+                    unsigned: true,
+                    out_dir: Some(out.path().to_owned()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let store = app.join("store");
+            let mut args = vec!["--exact-origin-dir", store.to_str().unwrap()];
+            let window = app.join("window.png");
+            if name == "query" {
+                // Keep the offscreen window drawable. The release app reads its own canvas
+                // with captureScreenshot, since the window snapshot omits Metal pixels.
+                args.extend(["--exact-snapshot-png", window.to_str().unwrap()]);
+            }
+            let script = match name {
+                "query" => "wait-for:status-1:12000;press:bump;wait-for:shot:12000",
+                "collection" => "wait-for:stored:30000",
+                "actor" => "wait-for:status-1:30000;press:bump;wait-for:status-2:30000",
+                _ => "wait-for:status-1:30000",
+            };
+            let probe = run_probe(
+                &product.executable,
+                &app.join("probe.json"),
+                Some(script),
+                &args,
+            );
+            assert!(probe_texts(&probe).contains(&expected), "{name}: {probe}");
+            if name == "query" {
+                assert!(
+                    probe_texts(&probe).contains(&"app:/data/score.png".to_owned()),
+                    "{probe}"
+                );
+                assert!(
+                    pixel::blue_surface(
+                        &fs::read(
+                            app.join(
+                                "Library/Application Support/dev.exact.combined/data/score.png"
+                            )
+                        )
+                        .unwrap()
+                    ),
+                    "shader missing"
+                );
+            }
+            if name == "delivery" {
+                updates::check(
+                    app,
+                    ext,
+                    &product.bundle.join("Contents/Resources"),
+                    "plan.bin",
+                    exact_delivery::MAC_APP_CODE,
+                );
+            }
+        }
     }
 }
 
