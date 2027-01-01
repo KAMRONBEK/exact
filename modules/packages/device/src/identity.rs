@@ -2,6 +2,8 @@ pub const PACKAGE_ID: &str = "@exact/device";
 pub const CORE: &str = "core";
 pub const CHANGES: &str = "networkChanges";
 pub const CALLS: &[&str] = &["getInfo", "getNetwork", CHANGES];
+/// The core Swift provider builds on watchOS. Exit diagnostics need MetricKit.
+pub const WATCHOS: (&str, &[&str]) = (PACKAGE_ID, CALLS);
 /// How earlier processes ended. Its slice needs no permission and no network monitor.
 pub const EXITS: &str = "exits";
 pub const EXIT_REASONS: &str = "exitReasons";

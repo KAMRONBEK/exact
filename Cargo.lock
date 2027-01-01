@@ -2058,6 +2058,7 @@ dependencies = [
  "exact-op",
  "exact-origin-state",
  "exact-partition-writer",
+ "exact-pkg-auth-session",
  "exact-pkg-background",
  "exact-pkg-clipboard",
  "exact-pkg-contacts",

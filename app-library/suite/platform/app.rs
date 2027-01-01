@@ -16,7 +16,10 @@ impl PlatformApp {
                 platform::PlatformKind::Windows => "windows",
                 platform::PlatformKind::Linux => "linux",
                 platform::PlatformKind::Web => "web",
-                platform::PlatformKind::Watchos => "watchos",
+                platform::PlatformKind::Watchos => {
+                    assert!(p.watchos_application().is_some() && p.watchos_device().is_some());
+                    "watchos"
+                }
             };
             let _ = p.ios_window();
             let _ = p.android_activity();

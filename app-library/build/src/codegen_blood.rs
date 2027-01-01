@@ -1230,7 +1230,7 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: &BloodHooks) -> St
              \x20   platform_kind: u32, android_application: u64, android_activity: u64,\n\
              \x20   java_vm: u64, class_loader: u64, ios_window_scene: u64, ios_window: u64,\n\
              \x20   ios_view_controller: u64, macos_window: u64, windows_hwnd: u64,\n\
-             \x20   linux_gtk_window: u64, tag: u64, ctx: u64\n\
+             \x20   linux_gtk_window: u64, watchos_application: u64, watchos_device: u64, tag: u64, ctx: u64\n\
              ) -> u64 {{\n\
              \x20   provide {{ {provide_list} }} {{"
         );
@@ -1248,11 +1248,13 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: &BloodHooks) -> St
                  \x20           macos_window: macos_window,\n\
                  \x20           windows_hwnd: windows_hwnd,\n\
                  \x20           linux_gtk_window: linux_gtk_window,\n\
+                 \x20           watchos_application: watchos_application,\n\
+                 \x20           watchos_device: watchos_device,\n\
                  \x20       }, tag, ctx)\n",
             );
         } else {
             out.push_str(
-                "        let _ = (android_application, android_activity, java_vm, class_loader, ios_window_scene, ios_window, ios_view_controller, macos_window, windows_hwnd, linux_gtk_window, tag, ctx)\n\
+                "        let _ = (android_application, android_activity, java_vm, class_loader, ios_window_scene, ios_window, ios_view_controller, macos_window, windows_hwnd, linux_gtk_window, watchos_application, watchos_device, tag, ctx)\n\
                  \x20       platform_kind.to_u64()\n",
             );
         }

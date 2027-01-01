@@ -1,0 +1,4 @@
+{
+  "app": { "id": "dev.exact.suite.watch", "name": "WatchSupplement" },
+  "grants": ["background.sync"]
+}

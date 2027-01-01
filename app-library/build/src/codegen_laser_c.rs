@@ -149,9 +149,9 @@ pub(super) fn render_bridge_c(
              static uint64_t exact_lsr_dispatch_on_main_(\n\
              \x20   uint32_t pk, uint64_t a_app, uint64_t a_act, uint64_t jvm, uint64_t cl,\n\
              \x20   uint64_t i_scene, uint64_t i_win, uint64_t i_vc, uint64_t m_win,\n\
-             \x20   uint64_t w_hwnd, uint64_t l_gtk, uint64_t tag, uint64_t ctx\n\
+             \x20   uint64_t w_hwnd, uint64_t l_gtk, uint64_t w_app, uint64_t w_device, uint64_t tag, uint64_t ctx\n\
              ) {\n\
-             \x20   return DOOR(exact_laser_on_main)(pk, a_app, a_act, jvm, cl, i_scene, i_win, i_vc, m_win, w_hwnd, l_gtk, tag, ctx);\n\
+             \x20   return DOOR(exact_laser_on_main)(pk, a_app, a_act, jvm, cl, i_scene, i_win, i_vc, m_win, w_hwnd, l_gtk, w_app, w_device, tag, ctx);\n\
              }\n\
              static void exact_lsr_dispatch_platform_(\n\
              \x20   void *app_state, uint64_t call_h, uint64_t tag, uint64_t ctx,\n\
@@ -277,8 +277,8 @@ pub(super) fn render_bridge_c(
              static void exact_lsr_dispatch_file_change_(void *a, uint64_t b, uint64_t c, uint32_t d, const uint8_t *e, uint32_t f, uint64_t g, uint64_t h) {\n\
              \x20   (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h;\n\
              }\n\
-             static uint64_t exact_lsr_dispatch_on_main_(uint32_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t k, uint64_t l, uint64_t m) {\n\
-             \x20   (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m;\n\
+             static uint64_t exact_lsr_dispatch_on_main_(uint32_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t k, uint64_t l, uint64_t m, uint64_t w, uint64_t v) {\n\
+             \x20   (void)w; (void)v; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m;\n\
              \x20   return (uint64_t)a;\n\
              }\n\
              static void exact_lsr_dispatch_platform_(void *a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, bool f) {\n\

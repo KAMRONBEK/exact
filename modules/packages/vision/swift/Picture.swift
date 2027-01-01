@@ -1,34 +1,42 @@
+import CoreGraphics
 @_spi(Camera) import ExactAppModules
 import ExactModules
-import Vision
+import Foundation
+import ImageIO
+
+#if !os(watchOS)
+  import Vision
+#endif
 
 struct Picture {
   let image: CGImage
   var width: Double { Double(image.width) }
   var height: Double { Double(image.height) }
 
-  func perform(_ request: VNRequest) throws {
-    #if targetEnvironment(simulator)
-      // The simulator cannot create the default inference context.
-      if #available(iOS 17, *) {
-        for (stage, devices) in try request.supportedComputeStageDevices {
-          for device in devices {
-            if case .cpu = device { request.setComputeDevice(device, for: stage) }
+  #if !os(watchOS)
+    func perform(_ request: VNRequest) throws {
+      #if targetEnvironment(simulator)
+        // The simulator cannot create the default inference context.
+        if #available(iOS 17, *) {
+          for (stage, devices) in try request.supportedComputeStageDevices {
+            for device in devices {
+              if case .cpu = device { request.setComputeDevice(device, for: stage) }
+            }
           }
+        } else {
+          request.usesCPUOnly = true
         }
-      } else {
-        request.usesCPUOnly = true
-      }
-    #endif
-    try VNImageRequestHandler(cgImage: image).perform([request])
-  }
+      #endif
+      try VNImageRequestHandler(cgImage: image).perform([request])
+    }
 
-  func box(_ rect: CGRect) -> VisionBox {
-    VisionBox(
-      x: rect.minX * width, y: (1 - rect.maxY) * height,
-      width: rect.width * width, height: rect.height * height)
-  }
+    func box(_ rect: CGRect) -> VisionBox {
+      VisionBox(
+        x: rect.minX * width, y: (1 - rect.maxY) * height,
+        width: rect.width * width, height: rect.height * height)
+    }
 
+  #endif
   static func decode(_ bytes: Data, side: Int) throws -> CGImage {
     let options: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,

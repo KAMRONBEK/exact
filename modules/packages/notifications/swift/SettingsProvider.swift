@@ -18,9 +18,14 @@ extension ExactNotificationsModule {
       #endif
       @unknown default: "unknown"
       }
+    #if os(watchOS)
+      let badge = "notSupported"
+    #else
+      let badge = setting(settings.badgeSetting)
+    #endif
     return NotificationSettings(
       authorizationStatus: status, alertSetting: setting(settings.alertSetting),
-      badgeSetting: setting(settings.badgeSetting))
+      badgeSetting: badge)
   }
 }
 

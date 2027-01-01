@@ -402,7 +402,7 @@ pub const App = struct {
             @intFromPtr(h.ios_view_controller) +
             @intFromPtr(h.macos_window) +
             @intFromPtr(h.windows_hwnd) +
-            @intFromPtr(h.linux_gtk_window);
+            @intFromPtr(h.linux_gtk_window) + @intFromPtr(h.watchos_application) + @intFromPtr(h.watchos_device);
         self.plat_sum.store(sum, .release);
     }
     fn onMainDone(call: *exact.Call, _: exact.SvcReply, ud: ?*anyopaque) void {

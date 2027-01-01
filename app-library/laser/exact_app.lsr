@@ -748,6 +748,8 @@ record PlatformHandles:
 	macos_window: u64
 	windows_hwnd: u64
 	linux_gtk_window: u64
+	watchos_application: u64
+	watchos_device: u64
 	platform_kind: u32
 	_: u8[4]
 

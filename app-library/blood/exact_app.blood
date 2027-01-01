@@ -853,6 +853,8 @@ pub struct PlatformHandles {
     pub macos_window: u64
     pub windows_hwnd: u64
     pub linux_gtk_window: u64
+    pub watchos_application: u64
+    pub watchos_device: u64
 }
 
 pub fn call_rt(call: Call) -> u64 needs { Host } { Host.call_rt(call.raw) }

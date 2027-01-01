@@ -59,7 +59,11 @@ pub(super) fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
+    if host == Some("watchos") {
+        // Every Watch package operation goes through the linked Swift provider.
+        carry_package_calls(&mut file, sources.selected.as_deref_mut());
+    } else if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host
+    {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         } else {

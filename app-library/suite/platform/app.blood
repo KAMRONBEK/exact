@@ -19,6 +19,11 @@ pub fn probePlatform(mut app: App, call: exact.Call) needs { exact.Host } {
 
 // Runs on the host's main thread without access to App state.
 pub fn on_main(handles: exact.PlatformHandles, tag: u64, ctx: u64) -> u64 {
+    if handles.platform_kind == exact.EXACT_PLATFORM_WATCHOS.to_u32() {
+        if handles.watchos_application == 0 || handles.watchos_device == 0 {
+            return 0
+        }
+    }
     handles.platform_kind.to_u64() * 1000 + ctx + tag - tag
 }
 

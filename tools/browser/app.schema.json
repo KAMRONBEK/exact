@@ -2842,8 +2842,19 @@
         },
         "watchos": {
           "type": "object",
-          "description": "The watchos host's settings.",
+          "description": "Apple Watch settings.",
+          "additionalProperties": false,
           "properties": {
+            "frameworks": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+              },
+              "description": "Extra Apple system frameworks to link into the Watch app, such as HealthKit and CoreMotion.",
+              "x-ios-impact": "native-binary"
+            },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },

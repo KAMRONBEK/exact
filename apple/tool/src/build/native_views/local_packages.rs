@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn swift_bindings(
+pub(in crate::build) fn swift_bindings(
     schema: &exact_module_schema::ModuleSchema,
     sources: &[PathBuf],
     bindings: &mut String,
@@ -23,6 +23,30 @@ pub(super) fn swift_bindings(
     Ok(())
 }
 
+pub(in crate::build) fn apple_provider(
+    app: &Path,
+    target: Target,
+    plan: &Plan,
+    id: &str,
+) -> Result<local::AppleProvider, local::AppleAccessError> {
+    let schemas = (
+        exact_pkg_media::schema,
+        exact_pkg_notifications::schema,
+        exact_pkg_in_app_browser::schema,
+        exact_pkg_clipboard::schema,
+        exact_pkg_contacts::schema,
+        exact_pkg_device::schema,
+        exact_pkg_local_auth::schema,
+        exact_pkg_local_network::schema,
+        exact_pkg_location::schema,
+        exact_pkg_sign_in::schema,
+        exact_pkg_passkeys::schema,
+        exact_pkg_photos::schema,
+        exact_pkg_background::schema,
+    );
+    local::apple_provider(app, target, plan, id, &root(), schemas)
+}
+
 pub(super) fn resolve_packages(
     plan: &Plan,
     app: &Path,
@@ -43,22 +67,7 @@ pub(super) fn resolve_packages(
         .filter_map(|n| exact_core_link::reader::illustration(plan, &n).map(|pair| pair.0))
         .collect();
     for id in ids {
-        let schemas = (
-            exact_pkg_media::schema,
-            exact_pkg_notifications::schema,
-            exact_pkg_in_app_browser::schema,
-            exact_pkg_clipboard::schema,
-            exact_pkg_contacts::schema,
-            exact_pkg_device::schema,
-            exact_pkg_local_auth::schema,
-            exact_pkg_local_network::schema,
-            exact_pkg_location::schema,
-            exact_pkg_sign_in::schema,
-            exact_pkg_passkeys::schema,
-            exact_pkg_photos::schema,
-            exact_pkg_background::schema,
-        );
-        let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
+        let mut provider = apple_provider(app, target, plan, id)?;
         let mut schema = provider.schema.clone();
         if schema.package_id == local::media::PACKAGE_ID {
             for view in &mut schema.views {
@@ -115,26 +124,7 @@ pub(super) fn resolve_packages(
             return Err(format!("Swift target {module} belongs to both {first} and {id}").into());
         }
         let access = provider.access;
-        if schema.package_id == local::SIGN_IN {
-            let base = if schema.slice("google").is_some() {
-                let manifest = contract::Manifest::read(app)?;
-                let (server, ios) = local::google_clients(&manifest.json)?;
-                writeln!(
-                    bindings,
-                    "let googleServerClient = {server:?}\nlet googleIosClient = {ios:?}"
-                )
-                .unwrap();
-                "GoogleSignInModule"
-            } else {
-                "ExactModule"
-            };
-            let name = if schema.slice("apple").is_some() {
-                "SignInBase"
-            } else {
-                &provider_type
-            };
-            writeln!(bindings, "typealias {name} = {base}").unwrap();
-        }
+        sign_in_bindings(app, &schema, &provider_type, &mut bindings)?;
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
         for name in &access.names {
             if target == Target::Ios
@@ -447,4 +437,33 @@ pub(super) fn resolve_packages(
     }
     result.reminder_paths |= result.push_notifications();
     Ok(result)
+}
+
+pub(in crate::build) fn sign_in_bindings(
+    app: &Path,
+    schema: &exact_module_schema::ModuleSchema,
+    provider_type: &str,
+    bindings: &mut String,
+) -> Result<(), String> {
+    if schema.package_id == local::SIGN_IN {
+        let base = if schema.slice("google").is_some() {
+            let manifest = contract::Manifest::read(app).map_err(|e| e.to_string())?;
+            let (server, ios) = local::google_clients(&manifest.json)?;
+            writeln!(
+                bindings,
+                "let googleServerClient = {server:?}\nlet googleIosClient = {ios:?}"
+            )
+            .unwrap();
+            "GoogleSignInModule"
+        } else {
+            "ExactModule"
+        };
+        let name = if schema.slice("apple").is_some() {
+            "SignInBase"
+        } else {
+            provider_type
+        };
+        writeln!(bindings, "typealias {name} = {base}").unwrap();
+    }
+    Ok(())
 }

@@ -1,7 +1,14 @@
 import CoreBluetooth
 import ExactAppModules
 import ExactModules
-import UIKit
+
+#if os(watchOS)
+  import WatchKit
+  private typealias Application = WKApplication
+#else
+  import UIKit
+  private typealias Application = UIApplication
+#endif
 
 final class ExactBluetoothModule: ExactModule {
   private let radio: CoreRadio
@@ -16,8 +23,8 @@ final class ExactBluetoothModule: ExactModule {
     super.init(context: context)
     let center = NotificationCenter.default
     for (name, hidden) in [
-      (UIApplication.didEnterBackgroundNotification, true),
-      (UIApplication.willEnterForegroundNotification, false),
+      (Application.didEnterBackgroundNotification, true),
+      (Application.willEnterForegroundNotification, false),
     ] {
       observers.append(
         center.addObserver(forName: name, object: nil, queue: nil) { _ in

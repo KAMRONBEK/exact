@@ -11,7 +11,9 @@ final class PlatformApp {
       case .windows: return "windows"
       case .linux: return "linux"
       case .web: return "web"
-      case .watchos: return "watchos"
+      case .watchos:
+        precondition(p.rawWatchOSApplication != nil && p.rawWatchOSDevice != nil)
+        return "watchos"
       }
     }
     return "platform:\(kindName):42"

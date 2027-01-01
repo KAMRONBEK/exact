@@ -592,7 +592,13 @@ pub fn grants(manifest: &serde_json::Value) -> Result<String, String> {
     let lines = manifest["grants"].as_array().into_iter().flatten();
     let lines: Vec<_> = lines.filter_map(|line| line.as_str()).collect();
     for line in &lines {
-        if capability(line).starts_with("net.") {
+        if let Some(service) = line.strip_prefix("net.dns-sd ") {
+            if !exact_grants::is_service_type(service) {
+                return Err(
+                    "app.json: write a Bonjour type such as net.dns-sd _speaker._tcp.".into(),
+                );
+            }
+        } else if capability(line).starts_with("net.") {
             let words: Vec<_> = line.split_whitespace().collect();
             if words[1..] == [exact_grants::LOCAL_NETWORK, exact_grants::DEVELOPMENT] {
                 return Err(format!(

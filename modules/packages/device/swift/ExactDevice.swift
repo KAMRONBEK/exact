@@ -90,6 +90,8 @@ public final class ExactDeviceSession: ExactDeviceCoreSlice {
       let osName = "ios"
     #elseif os(macOS)
       let osName = "macos"
+    #elseif os(watchOS)
+      let osName = "watchos"
     #elseif os(tvOS)
       let osName = "tvos"
     #else

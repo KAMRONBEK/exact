@@ -178,7 +178,7 @@ struct SecDApp {
                 + reinterpret_cast<uintptr_t>(p.ios_view_controller())
                 + reinterpret_cast<uintptr_t>(p.macos_window())
                 + reinterpret_cast<uintptr_t>(p.windows_hwnd())
-                + reinterpret_cast<uintptr_t>(p.linux_gtk_window());
+                + reinterpret_cast<uintptr_t>(p.linux_gtk_window()) + reinterpret_cast<uintptr_t>(p.watchos_application()) + reinterpret_cast<uintptr_t>(p.watchos_device());
         });
         co_return "plat:" + std::to_string(sum);
     }

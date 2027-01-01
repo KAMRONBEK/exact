@@ -8,6 +8,9 @@ gate = true
 package = "exact-module-schema"
 
 paths = [
+  "modules/packages/auth-session/src",
+  "modules/packages/notifications/src",
+  "modules/packages/sign-in/src",
   "apple/image-pipeline/ExactAppFiles.swift",
   "apple/keyboard/PadInputs.swift",
   "web/src/pad-names.js",

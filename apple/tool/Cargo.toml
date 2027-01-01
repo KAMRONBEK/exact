@@ -15,6 +15,7 @@ exact-shader-build = { path = "../../toolchain/shader" }
 exact-auth-oauth = { path = "../../auth/oauth" }
 exact-library-build = { path = "../../app-library/build" }
 exact-pkg-contacts = { path = "../../modules/packages/contacts" }
+exact-pkg-auth-session = { path = "../../modules/packages/auth-session" }
 exact-pkg-device = { path = "../../modules/packages/device" }
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
 exact-pkg-local-auth = { path = "../../modules/packages/local-auth" }

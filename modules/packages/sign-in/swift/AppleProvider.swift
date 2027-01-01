@@ -28,25 +28,32 @@ final class ExactSignInModule: SignInBase {
     context call: CallContext, args: ExactSignIn_SignInWithAppleArgs
   ) async throws -> SignInCredential {
     try requireEntitlement()
-    var task: Task<Void, Never>?
-    return try await context.present(call, waitForDismissal: { await task?.value }) {
-      presenter, reply in
-      #if os(macOS)
-        let window = presenter
-      #else
-        guard let window = presenter.viewIfLoaded?.window else {
-          throw ModuleCallError.cancelled(requestId: call.requestId)
-        }
-      #endif
-      task = Task { [session] in
-        do {
-          reply.send(try await session.signInWithApple(context: call, args: args, window: window))
-        } catch {
-          reply.fail(error)
-        }
-      }
-      return { task?.cancel() }
-    }
+    #if os(watchOS)
+      return try await session.signInWithApple(context: call, args: args)
+    #else
+      var task: Task<Void, Never>?
+      return try await context.present(
+        call, waitForDismissal: { await task?.value },
+        start: {
+          presenter, reply in
+          #if os(macOS)
+            let window = presenter
+          #else
+            guard let window = presenter.viewIfLoaded?.window else {
+              throw ModuleCallError.cancelled(requestId: call.requestId)
+            }
+          #endif
+          task = Task { [session] in
+            do {
+              reply.send(
+                try await session.signInWithApple(context: call, args: args, window: window))
+            } catch {
+              reply.fail(error)
+            }
+          }
+          return { task?.cancel() }
+        })
+    #endif
   }
 
   func getAppleCredentialState(

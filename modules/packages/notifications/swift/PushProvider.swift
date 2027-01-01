@@ -1,7 +1,23 @@
 import ExactAppModules
 import ExactModules
-import UIKit
 import UserNotifications
+
+#if os(watchOS)
+  import WatchKit
+
+  private let registrationResult = Notification.Name("ExactWatchRegistration")
+
+  @MainActor public func exactWatchRegistration(_ result: Result<Data, Error>) {
+    let environment = Bundle.main.object(forInfoDictionaryKey: "ExactWatchAPNs") as? String
+    NotificationCenter.default.post(
+      name: registrationResult, object: result.map { ($0, environment ?? "production") })
+  }
+
+  @MainActor private var application: WKApplication { WKApplication.shared() }
+#else
+  import UIKit
+  @MainActor private var application: UIApplication { UIApplication.shared }
+#endif
 
 @MainActor
 private final class Registration {
@@ -27,9 +43,19 @@ private final class Registration {
         do { try await Task.sleep(for: .seconds(30)) } catch { return }
         self?.finish(.failure(URLError(.timedOut)))
       }
-      UIApplication.shared.registerForRemoteNotifications()
+      #if os(watchOS)
+        NotificationCenter.default.addObserver(
+          self, selector: #selector(registered), name: registrationResult, object: nil)
+      #endif
+      application.registerForRemoteNotifications()
     }
   }
+
+  #if os(watchOS)
+    @objc private func registered(_ note: Notification) {
+      answer(note.object as? Result<(Data, String), Error>)
+    }
+  #endif
 
   func answer(_ result: Result<(Data, String), Error>?) {
     guard let result else { return cancel() }
@@ -49,6 +75,9 @@ private final class Registration {
   }
 
   private func finish(_ result: Result<PushSubscription, Error>) {
+    #if os(watchOS)
+      NotificationCenter.default.removeObserver(self, name: registrationResult, object: nil)
+    #endif
     timeout?.cancel()
     timeout = nil
     pending?.resume(with: result)
@@ -73,7 +102,7 @@ extension ExactNotificationsModule {
     context call: CallContext, args: ExactNotifications_PushSubscriptionArgs
   ) async throws -> PushSubscription? {
     // APNs supplies the current token only through the registration callback.
-    guard UIApplication.shared.isRegisteredForRemoteNotifications else { return nil }
+    guard application.isRegisteredForRemoteNotifications else { return nil }
     return try await token(ask: false)
   }
 
@@ -93,6 +122,6 @@ extension ExactNotificationsModule {
     context call: CallContext, args: ExactNotifications_UnsubscribePushArgs
   ) async throws {
     pushReply?(nil)
-    UIApplication.shared.unregisterForRemoteNotifications()
+    application.unregisterForRemoteNotifications()
   }
 }

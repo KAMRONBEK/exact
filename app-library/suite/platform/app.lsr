@@ -15,6 +15,8 @@ fn probePlatform(edit app: App, call: u64):
 
 // Runs on the host's main thread without access to App state.
 fn on_main(handles: PlatformHandles, tag: u64, ctx: u64) -> u64:
+	if handles.platform_kind == u32(EXACT_PLATFORM_WATCHOS):
+		if handles.watchos_application == 0 or handles.watchos_device == 0: return 0
 	return u64(handles.platform_kind) * 1000 + ctx + tag - tag
 
 fn on_platform(edit app: App, call: u64, tag: u64, ctx: u64, result: u64, ok: bool):

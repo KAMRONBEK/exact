@@ -606,6 +606,11 @@ impl Pending<Ticket> {
         #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
         {
             let plan = engine.plan();
+            let missing = if cfg!(target_os = "watchos") {
+                "E_UNSUPPORTED"
+            } else {
+                "E_UNAVAILABLE"
+            };
             for req in self.compiled_inbox.drain(..) {
                 match req {
                     crate::library_services::CompiledPackageRequest::Call {
@@ -624,7 +629,7 @@ impl Pending<Ticket> {
                                 && plan.str(m.declared) == operation
                         }) else {
                             reply(Err((
-                                "E_UNAVAILABLE".into(),
+                                missing.into(),
                                 format!("package {package}.{operation} is not linked in this app"),
                             )));
                             continue;
@@ -688,7 +693,7 @@ impl Pending<Ticket> {
                                 && plan.str(m.declared) == event
                         }) else {
                             on_event(Err(Some((
-                                "E_UNAVAILABLE".into(),
+                                missing.into(),
                                 format!(
                                     "package event {package}.{event} is not linked in this app"
                                 ),

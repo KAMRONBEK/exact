@@ -531,7 +531,7 @@ pub(super) fn signing_inputs(
         if !inputs.contains_key(&path) && bundle.join(&path).is_dir() {
             let mut extension = derive(app, manifest);
             if path == watch::path(bundle) {
-                watch::sign_health(&bundle.join(&path), &mut extension)?;
+                watch::sign_modules(&bundle.join(&path), &mut extension)?;
             }
             if share_reads_secrets && path == Path::new(share_target::EXTENSION) {
                 extension.read_keychain_of(app);

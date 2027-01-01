@@ -415,6 +415,7 @@ mod packages;
 #[path = "local_sharing.rs"]
 mod sharing;
 use packages::resolve_packages;
+pub(in crate::build) use packages::{apple_provider, sign_in_bindings, swift_bindings};
 
 /// The app links one defining image for shared SDK types. A package is its own
 /// Swift target, so names of app authors' private helpers and files can repeat.

@@ -981,29 +981,35 @@ private func systemConnectProxy(forHost host: String, isTLS: Bool) -> ProxyConfi
   if lowerHost == "localhost" || lowerHost == "127.0.0.1" || lowerHost == "::1" {
     return nil
   }
-  guard let dict = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] else {
+  #if os(watchOS)
+    // watchOS does not expose CFNetwork's system proxy dictionary.
     return nil
-  }
-  if let exceptions = dict["ExceptionsList"] as? [String] {
-    for pat in exceptions {
-      let p = pat.lowercased()
-      if p == lowerHost || (p.hasPrefix("*.") && lowerHost.hasSuffix(String(p.dropFirst()))) {
-        return nil
+  #else
+    guard let dict = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any]
+    else {
+      return nil
+    }
+    if let exceptions = dict["ExceptionsList"] as? [String] {
+      for pat in exceptions {
+        let p = pat.lowercased()
+        if p == lowerHost || (p.hasPrefix("*.") && lowerHost.hasSuffix(String(p.dropFirst()))) {
+          return nil
+        }
       }
     }
-  }
-  let enabledKey = isTLS ? "HTTPSEnable" : "HTTPEnable"
-  let hostKey = isTLS ? "HTTPSProxy" : "HTTPProxy"
-  let portKey = isTLS ? "HTTPSPort" : "HTTPPort"
-  guard (dict[enabledKey] as? NSNumber)?.intValue == 1,
-    let pHost = dict[hostKey] as? String, !pHost.isEmpty,
-    let pPortNum = (dict[portKey] as? NSNumber)?.uint16Value,
-    let pPort = NWEndpoint.Port(rawValue: pPortNum)
-  else {
-    return nil
-  }
-  return ProxyConfiguration(
-    httpCONNECTProxy: .hostPort(host: NWEndpoint.Host(pHost), port: pPort))
+    let enabledKey = isTLS ? "HTTPSEnable" : "HTTPEnable"
+    let hostKey = isTLS ? "HTTPSProxy" : "HTTPProxy"
+    let portKey = isTLS ? "HTTPSPort" : "HTTPPort"
+    guard (dict[enabledKey] as? NSNumber)?.intValue == 1,
+      let pHost = dict[hostKey] as? String, !pHost.isEmpty,
+      let pPortNum = (dict[portKey] as? NSNumber)?.uint16Value,
+      let pPort = NWEndpoint.Port(rawValue: pPortNum)
+    else {
+      return nil
+    }
+    return ProxyConfiguration(
+      httpCONNECTProxy: .hostPort(host: NWEndpoint.Host(pHost), port: pPort))
+  #endif
 }
 
 private func randomBytes(_ count: Int) -> Data {

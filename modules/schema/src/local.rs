@@ -38,6 +38,12 @@ pub mod photos;
 pub mod test_permission;
 
 mod apple;
+#[path = "../../packages/auth-session/src/watchos.rs"]
+pub mod auth_session;
+#[path = "../../packages/notifications/src/watchos.rs"]
+mod notifications;
+#[path = "../../packages/sign-in/src/watchos.rs"]
+mod sign_in;
 pub use apple::{
     alarm_countdown, apple_access, apple_provider, check_ios_background, icloud_container,
     ios_background_audio, ios_calls_requested, ios_entitlements, ios_remote_notification,
@@ -870,7 +876,8 @@ const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
 pub fn provider_interface(id: &str) -> &str {
     match id.strip_prefix("local/") {
         Some(
-            name @ (media::PACKAGE_ID
+            name @ (auth_session::PACKAGE_ID
+            | media::PACKAGE_ID
             | NOTIFICATIONS
             | MAPS
             | webview::PACKAGE_ID

@@ -18,7 +18,10 @@ static void run_on_main(void *ud, const exact_platform_handles *handles) {
     MainCtx *ctx = (MainCtx *)ud;
     if (handles) {
         ctx->kind = handles->platform_kind;
-        ctx->value = 42;
+        if (ctx->kind != EXACT_PLATFORM_WATCHOS ||
+            (handles->watchos_application && handles->watchos_device)) {
+            ctx->value = 42;
+        }
     }
     release_main(ctx);
 }

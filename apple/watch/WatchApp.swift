@@ -3,6 +3,10 @@ import SwiftUI
 import UIKit
 import WatchKit
 
+#if WATCH_PUSH
+  import WatchExactNotifications
+#endif
+
 @MainActor
 private final class WatchModel: ObservableObject {
   @Published private(set) var frame: WatchFrame?
@@ -13,6 +17,9 @@ private final class WatchModel: ObservableObject {
   #endif
   private var turn: Task<Bool, Never>?
   private var wake: Task<Void, Never>?
+  #if WATCH_APP_STREAMS
+    private var streamFrame: Task<Void, Never>?
+  #endif
   private var cues = WatchCues { cue in
     let haptic: WKHapticType =
       switch cue {
@@ -102,6 +109,16 @@ private final class WatchModel: ObservableObject {
     #if WATCH_MODULES
       modules.run(due.requests) { [weak self] reply in
         await self?.enqueue { driver in try await driver.reply(reply) }.value ?? false
+      }
+    #endif
+    #if WATCH_APP_STREAMS
+      // watchOS has no CADisplayLink. Keep one deadline even if samples keep arriving.
+      if due.hasLatest && streamFrame == nil {
+        streamFrame = Task { [weak self] in
+          try? await Task.sleep(for: .milliseconds(16))
+          self?.streamFrame = nil
+          self?.post(.streamFrame)
+        }
       }
     #endif
     cues.add(due.haptics)
@@ -222,11 +239,49 @@ private struct WatchContent: View {
   }
 }
 
-#if WATCH_APP_SERVICES
-  final class WatchAppDelegate: NSObject, WKApplicationDelegate, ExactWatchServicesDelegate {
-    private let lock = NSLock()
-    private weak var servicesHost: ExactLibraryServicesHost?
+#if WATCH_APP_SERVICES || WATCH_APP_TRANSFERS || WATCH_PUSH
+  final class WatchAppDelegate: NSObject, WKApplicationDelegate {
+    #if WATCH_PUSH
+      func didRegisterForRemoteNotifications(withDeviceToken token: Data) {
+        exactWatchRegistration(.success(token))
+      }
 
+      func didFailToRegisterForRemoteNotificationsWithError(_ error: Error) {
+        exactWatchRegistration(.failure(error))
+      }
+    #endif
+
+    func handle(_ backgroundTasks: Set<WKRefreshBackgroundTask>) {
+      for task in backgroundTasks {
+        #if WATCH_APP_TRANSFERS
+          if let transfer = task as? WKURLSessionRefreshBackgroundTask {
+            transfer.expirationHandler = exactHandleLibraryTransferEvents(
+              WKApplication.shared(), identifier: transfer.sessionIdentifier
+            ) {
+              transfer.expirationHandler = nil
+              transfer.setTaskCompletedWithSnapshot(false)
+            }
+            continue
+          }
+        #endif
+        #if WATCH_APP_BACKGROUND
+          ExactLibraryServicesHost.handleWatchBackgroundTasks(
+            [task], invoke: exactWatchRunBackground)
+        #else
+          task.setTaskCompletedWithSnapshot(false)
+        #endif
+      }
+    }
+
+    #if WATCH_APP_SERVICES
+      private let lock = NSLock()
+      private weak var servicesHost: ExactLibraryServicesHost?
+    #endif
+  }
+#endif
+
+#if WATCH_APP_SERVICES
+  extension WatchAppDelegate: ExactWatchServicesDelegate {
     func attachServicesHost(_ host: ExactLibraryServicesHost) {
       lock.withLock { servicesHost = host }
     }
@@ -243,23 +298,12 @@ private struct WatchContent: View {
       lock.withLock { servicesHost }?.deliverLifeEvent(2, taskId: 0)
     }
 
-    func handle(_ backgroundTasks: Set<WKRefreshBackgroundTask>) {
-      #if WATCH_APP_BACKGROUND
-        ExactLibraryServicesHost.handleWatchBackgroundTasks(backgroundTasks) { source, cancel in
-          exactWatchRunBackground(source: source, cancel: cancel)
-        }
-      #else
-        for task in backgroundTasks {
-          task.setTaskCompletedWithSnapshot(false)
-        }
-      #endif
-    }
   }
 #endif
 
 @main
 struct WatchApp: App {
-  #if WATCH_APP_SERVICES
+  #if WATCH_APP_SERVICES || WATCH_APP_TRANSFERS || WATCH_PUSH
     @WKApplicationDelegateAdaptor(WatchAppDelegate.self) private var delegate
   #endif
 

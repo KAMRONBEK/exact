@@ -35,9 +35,7 @@ final class ExpireBox: @unchecked Sendable {
   deinit { if let raw = take() { cb(raw, false, 0) } }
 }
 
-/// Platform hook pair for iOS `UIApplication.beginBackgroundTask(withName:expirationHandler:)`,
-/// shared between live UIKit and host unit tests so expiration grace wait and pre-registration
-/// races are tested on the exact same state machine.
+/// Live UIKit and tests share the expiration and registration state machine.
 struct IosBgDriver: @unchecked Sendable {
   let begin: (String, @escaping @Sendable () -> Void) -> (rawId: Int, remainingSeconds: Double)?
   let remainingSeconds: @Sendable () -> Double
@@ -246,7 +244,6 @@ final class MainClosureBox: @unchecked Sendable {
   }
 #endif
 
-/// Persisted schedule state for one watchOS background task (B.7).
 struct WatchBgTaskEntry: Codable, Equatable {
   let source: String
   let intervalSec: Double
@@ -258,8 +255,7 @@ struct WatchBgTaskEntry: Codable, Equatable {
   }
 }
 
-/// Pure watchOS background refresh scheduler managing watchOS's single pending
-/// `WKApplicationRefreshBackgroundTask` slot across repeating, one-shot, and unregistered tasks.
+/// All watch tasks share one pending `WKApplicationRefreshBackgroundTask`.
 struct WatchBackgroundPlanner {
   var tasks: [String: WatchBgTaskEntry] = [:]
 
@@ -352,7 +348,6 @@ struct WatchLifeFilter {
   }
 }
 
-/// Per-session Apple services owner for compiled app code (P12).
 public final class ExactLibraryServicesHost: @unchecked Sendable {
   private let lock = NSLock()
   private let lifeLock = NSLock()
@@ -524,6 +519,14 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
           withExtendedLifetime(window) {
             let h0 = window.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }
             box.run(kind: 2, h0, nil, nil, nil)
+          }
+        #elseif os(watchOS)
+          let app = WKApplication.shared()
+          let device = WKInterfaceDevice.current()
+          withExtendedLifetime((app, device)) {
+            box.run(
+              kind: 7, Unmanaged.passUnretained(app).toOpaque(),
+              Unmanaged.passUnretained(device).toOpaque(), nil, nil)
           }
         #else
           box.run(kind: 0, nil, nil, nil, nil)

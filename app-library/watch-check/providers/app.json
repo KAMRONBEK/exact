@@ -1,0 +1,26 @@
+{
+  "app": {"id":"dev.exact.providers", "name":"Providers"},
+  "packages": [
+    "@exact/device", "@exact/location", "@exact/bluetooth", "@exact/local-network",
+    "@exact/local-auth", "@exact/notifications", "@exact/media", "@exact/vision",
+    "@exact/passkeys", "@exact/sign-in", "@exact/calls", "@exact/auth-session"
+  ],
+  "grants": [
+    "geolocation", "device.bluetooth", "local-auth", "net.dns-sd _speaker._tcp",
+    "notifications.deliver", "notifications.push", "media.microphone", "fs.read app:/tmp",
+    "passkeys", "signin.apple", "signin.google", "device.calls-push", "app.launch", "auth.callback providers:/done"
+  ],
+  "config": {
+    "@exact/sign-in": {
+      "apple.clientId": "dev.exact.providers.watchkitapp",
+      "google.iosClientId": "ios.apps.googleusercontent.com",
+      "google.serverClientId": "server.apps.googleusercontent.com"
+    }
+  },
+  "apple": {"permissions": {
+    "NSLocationWhenInUseUsageDescription": "Show the location of nearby speakers.",
+    "NSBluetoothAlwaysUsageDescription": "Find Bluetooth speakers.",
+    "NSLocalNetworkUsageDescription": "Find speakers on the network.",
+    "NSMicrophoneUsageDescription": "Record a voice note."
+  }}
+}

@@ -1,0 +1,8 @@
+component App:
+  mutation answer as shape string
+  action paste:
+    send answer = phonePaste()
+  view:
+    column:
+      text match answer { case some(v) => v, case none => "" } testId="answer"
+      button "Paste" press=paste testId="paste"

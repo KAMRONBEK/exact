@@ -1,0 +1,12 @@
+component App:
+  resource ready = observe() as shape string
+  mutation result as shape string
+  action read:
+    send result = events()
+  action run:
+    send result = syncNow()
+  view:
+    column:
+      text ready testId="ready"
+      text match result { case some(v) => v, case none => "" } testId="result"
+      button "Events" press=read testId="events"

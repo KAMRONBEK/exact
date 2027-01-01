@@ -932,6 +932,10 @@ call from a button. The stream keeps its last sample in memory while the app sle
 It sends nothing to the phone. To [show live heart rate on both screens](../../modules/AUTHORING.md#show-apple-watch-heart-rate-on-iphone),
 install `watch-workout` and `watch-pulse` and leave out `watch.sync`.
 
+Use `host.watchos.frameworks` to link additional system frameworks into the Watch app.
+List each name once, for example `"host": {"watchos": {"frameworks": ["HealthKit", "CoreMotion"]}}`.
+The phone has its own list in `host.ios.frameworks`.
+
 For a HealthKit provider, declare `requires device.health-read`
 and include that grant in `grants` with `apple.permissions.NSHealthShareUsageDescription`.
 Writing workouts also needs `device.health-write` and `NSHealthUpdateUsageDescription`.

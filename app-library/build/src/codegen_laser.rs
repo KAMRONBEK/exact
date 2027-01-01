@@ -1063,10 +1063,10 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
             out.push_str("\tpass\n\n");
         }
 
-        out.push_str("pub fn exact_laser_on_main(pk: u32, a_app: u64, a_act: u64, jvm: u64, cl: u64, i_scene: u64, i_win: u64, i_vc: u64, m_win: u64, w_hwnd: u64, l_gtk: u64, tag: u64, ctx: u64) -> u64:\n");
+        out.push_str("pub fn exact_laser_on_main(pk: u32, a_app: u64, a_act: u64, jvm: u64, cl: u64, i_scene: u64, i_win: u64, i_vc: u64, m_win: u64, w_hwnd: u64, l_gtk: u64, w_app: u64, w_device: u64, tag: u64, ctx: u64) -> u64:\n");
         if hooks.has_on_main {
             out.push_str(
-                "\tlet h = PlatformHandles(android_application: a_app, android_activity: a_act, java_vm: jvm, class_loader: cl, ios_window_scene: i_scene, ios_window: i_win, ios_view_controller: i_vc, macos_window: m_win, windows_hwnd: w_hwnd, linux_gtk_window: l_gtk, platform_kind: pk)\n\
+                "\tlet h = PlatformHandles(android_application: a_app, android_activity: a_act, java_vm: jvm, class_loader: cl, ios_window_scene: i_scene, ios_window: i_win, ios_view_controller: i_vc, macos_window: m_win, windows_hwnd: w_hwnd, linux_gtk_window: l_gtk, watchos_application: w_app, watchos_device: w_device, platform_kind: pk)\n\
                  \treturn on_main(h, tag, ctx)\n\n",
             );
         } else {

@@ -1,0 +1,7 @@
+use readText, ClipboardText from "@exact/clipboard"
+component App:
+  mutation pasted as shape ClipboardText
+  action paste:
+    send pasted = readText()
+  view:
+    button "Paste" press=paste

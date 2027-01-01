@@ -11,6 +11,8 @@ const MainCtx = struct {
     fn onRun(ud: ?*anyopaque, handles: *const exact.PlatformHandles) void {
         const self: *MainCtx = @ptrCast(@alignCast(ud orelse return));
         self.kind = handles.kind();
+        if (self.kind == .watchos and
+            (handles.watchos_application == null or handles.watchos_device == null)) return;
         self.value = 42;
     }
 

@@ -33,7 +33,7 @@ static uint64_t exact_bld_dispatch_on_main_(
     uint32_t platform_kind, uint64_t android_application, uint64_t android_activity,
     uint64_t java_vm, uint64_t class_loader, uint64_t ios_window_scene,
     uint64_t ios_window, uint64_t ios_view_controller, uint64_t macos_window,
-    uint64_t windows_hwnd, uint64_t linux_gtk_window, uint64_t tag, uint64_t ctx);
+    uint64_t windows_hwnd, uint64_t linux_gtk_window, uint64_t watch_app, uint64_t watch_device, uint64_t tag, uint64_t ctx);
 static void exact_bld_dispatch_platform_(
     exact_bld_app_box_ *box, uint64_t call_h, uint64_t tag, uint64_t ctx,
     uint64_t result, bool ok);
@@ -846,6 +846,8 @@ static void exact_bld_main_run_(void *ud, const exact_platform_handles *handles)
             (uint64_t)(uintptr_t)handles->macos_window,
             (uint64_t)(uintptr_t)handles->windows_hwnd,
             (uint64_t)(uintptr_t)handles->linux_gtk_window,
+            (uint64_t)(uintptr_t)handles->watchos_application,
+            (uint64_t)(uintptr_t)handles->watchos_device,
             m->tag, m->ctx);
 #if !defined(__wasm__)
         m->stopped = exact_blood_last_trap_code() != 0;

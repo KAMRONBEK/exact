@@ -153,6 +153,18 @@ impl<'a> Platform<'a> {
         Handle::from_ptr(self.raw.macos_window)
     }
 
+    /// The watch app's shared `WKApplication`.
+    #[inline]
+    pub fn watchos_application(&self) -> Option<Handle<'a>> {
+        Handle::from_ptr(self.raw.watchos_application)
+    }
+
+    /// The current `WKInterfaceDevice` on watchOS.
+    #[inline]
+    pub fn watchos_device(&self) -> Option<Handle<'a>> {
+        Handle::from_ptr(self.raw.watchos_device)
+    }
+
     /// Windows `HWND` showing the screen (null on other hosts or when absent).
     #[inline]
     pub fn windows_hwnd(&self) -> Option<Handle<'a>> {
