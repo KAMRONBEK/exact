@@ -13,6 +13,40 @@ pub(crate) use crate::census_tests::{record_visit, PublicationWork};
 
 type ActionSite = (exact_plan::ActionsId, Option<usize>);
 
+/// Where an item of the plan went, as a bit for each of [`Classes::NAMES`]. There is one of these
+/// for each binding and handler of an app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Classes(u8);
+
+impl Classes {
+    /// In the order of their names.
+    const NAMES: [&'static str; 3] = ["build", "markup", "script"];
+
+    fn insert(&mut self, class: &str) {
+        let at = Self::NAMES.iter().position(|name| *name == class);
+        self.0 |= 1 << at.expect("a class of the census");
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    pub(crate) fn contains(self, class: &str) -> bool {
+        self.iter().any(|name| name == class)
+    }
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = &'static str> {
+        (Self::NAMES.into_iter().enumerate())
+            .filter_map(move |(at, name)| (self.0 >> at & 1 == 1).then_some(name))
+    }
+}
+
+impl serde::Serialize for Classes {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_seq(self.iter())
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Census {
     /// Settings for the optional request renderer.
@@ -165,6 +199,9 @@ pub(crate) struct Census {
     pub edit_only: bool,
     /// The build only checks the app, so the release decides which routes load separately.
     pub check_only: bool,
+    /// The plan is not the one that this build publishes: it still has the arms that the published
+    /// one leaves out. Only what the app gets wrong is of interest, not how its scripts split.
+    pub(crate) unpublished: bool,
     /// `exact dev` serves the preview origin, or a check leaves the need for one to the build.
     pub dev_previews: bool,
     pub jobs: crate::CheckJobs,
@@ -187,9 +224,9 @@ pub(crate) struct Census {
     pub(crate) scripted: BTreeSet<usize>,
     pub(crate) expected: BTreeSet<String>,
     pub emitted_handlers: usize,
-    pub emitted: BTreeMap<String, BTreeSet<&'static str>>,
+    pub emitted: BTreeMap<String, Classes>,
     /// The handler records of the document being projected; `emitted` holds every document's.
-    pub document_handlers: BTreeMap<String, BTreeSet<&'static str>>,
+    pub document_handlers: BTreeMap<String, Classes>,
     #[cfg(test)]
     pub omit: Option<String>,
     #[cfg(test)]
@@ -218,8 +255,8 @@ pub(crate) struct WorkerCensusDelta {
     route_selectors: BTreeMap<(String, String), usize>,
     image_requests: BTreeSet<(String, usize)>,
     refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
-    emitted: BTreeMap<String, BTreeSet<&'static str>>,
-    document_handlers: BTreeMap<String, BTreeSet<&'static str>>,
+    emitted: BTreeMap<String, Classes>,
+    document_handlers: BTreeMap<String, Classes>,
     row_tables: BTreeSet<u32>,
     covered: BTreeSet<usize>,
     shared_buttons: BTreeSet<usize>,
@@ -402,7 +439,7 @@ impl Census {
         if !self.sites.is_empty() {
             for &id in styles.keys() {
                 if let Some(slot) = self.sites.get_mut(id) {
-                    site_patches.push((id, std::mem::take(&mut slot.patch)));
+                    site_patches.push((id, slot.take_patch()));
                 }
             }
         }
@@ -501,13 +538,13 @@ impl Census {
             for (id, patch) in other.site_patches {
                 if let Some(site) = self.sites.get_mut(id) {
                     if patch.button_layout.is_some() {
-                        site.patch.button_layout = patch.button_layout;
+                        site.patch().button_layout = patch.button_layout;
                     }
                     if patch.tuple.is_some() {
-                        site.patch.tuple = patch.tuple;
+                        site.patch().tuple = patch.tuple;
                     }
                     if patch.tokens.is_some() {
-                        site.patch.tokens = patch.tokens;
+                        site.patch().tokens = patch.tokens;
                     }
                 }
             }
@@ -1021,7 +1058,7 @@ impl Census {
     fn failures(&self) -> Vec<String> {
         let unsettled = |key: &&String| {
             self.emitted.get(*key).is_none_or(|c| {
-                c.len() != 1 && !(self.mixed && c.iter().eq(["markup", "script"].iter()))
+                c.iter().count() != 1 && !(self.mixed && c.iter().eq(["markup", "script"]))
             })
         };
         self.expected.iter().filter(unsettled).cloned().collect()

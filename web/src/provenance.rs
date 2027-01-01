@@ -289,7 +289,9 @@ pub(crate) fn site_css(id: exact_kernel_style::StyleId) -> bool {
 #[derive(Clone, Default)]
 pub(crate) struct Site {
     source: Option<Arc<Source>>,
-    pub patch: Patch,
+    /// What the emission chose for a site of the inspector. Each worker has a copy of the whole
+    /// table, and most of them leave this empty.
+    patch: Option<Box<Patch>>,
 }
 
 enum Source {
@@ -313,6 +315,20 @@ pub(crate) struct Patch {
 }
 
 impl Site {
+    pub fn patch(&mut self) -> &mut Patch {
+        self.patch.get_or_insert_default()
+    }
+
+    pub fn take_patch(&mut self) -> Patch {
+        self.patch
+            .take()
+            .map_or_else(Patch::default, |patch| *patch)
+    }
+
+    pub fn tuple(&self) -> Option<&str> {
+        self.patch.as_ref()?.tuple.as_deref()
+    }
+
     fn node(&self) -> Option<&Node> {
         match self.source.as_deref()? {
             Source::Node(node) => Some(node),
@@ -338,15 +354,18 @@ impl Serialize for Site {
             return document.serialize(serializer);
         }
         let node = self.node();
-        if node.is_none() && self.patch.tokens.is_none() {
+        let (button_layout, tokens) = match &self.patch {
+            Some(patch) => (patch.button_layout, patch.tokens.as_deref()),
+            None => (None, None),
+        };
+        if node.is_none() && tokens.is_none() {
             return serializer.serialize_none();
         }
         let mut row = serializer.serialize_map(None)?;
-        if let Some(layout) = self.patch.button_layout {
+        if let Some(layout) = button_layout {
             row.serialize_entry("button_layout", &layout)?;
         }
-        let mut site =
-            serde_json::json!({"tokens":self.patch.tokens.as_deref().unwrap_or_default()});
+        let mut site = serde_json::json!({"tokens":tokens.unwrap_or_default()});
         if let Some(node) = node {
             row.serialize_entry("file", &node.at.path)?;
             row.serialize_entry("origins", &node.origins)?;
@@ -364,7 +383,7 @@ impl Serialize for Site {
         if let Some(node) = node.filter(|n| !n.style_css.is_null()) {
             row.serialize_entry("style_css", &node.style_css)?;
         }
-        if let Some(tuple) = &self.patch.tuple {
+        if let Some(tuple) = self.tuple() {
             row.serialize_entry("tuple", tuple)?;
         }
         row.end()

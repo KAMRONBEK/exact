@@ -141,3 +141,101 @@ fn a_view_that_a_route_might_show_is_refused_at_its_line() {
         assert_eq!(range.line as usize, line.unwrap() + 1, "{finding:?}");
     }
 }
+
+/// A branch that a literal argument omits is checked on every page, in the routes' order and with
+/// its own place, although the check keeps no page. `Mark` is reached only from that branch and
+/// `Both` from the published view too. The menu has a script in the head of each published page.
+#[test]
+fn omitted_branches_report_their_own_places() {
+    const MISSING: &str = "aria-labelledby=\"missing\"";
+    let source = |branch: &str, mark: &str, both: &str| {
+        let mut source = String::from("routes nav:\n  home \"/\" Home\n");
+        for i in 0..20 {
+            source += &format!("  page{i} \"/page/{i}\" Page{i}\n");
+        }
+        source += "component App:\n  view:\n    column:\n      button \"Sort\" popovertarget=\"sort\"\n      column id=\"sort\" role=\"menu\" popover=\"auto\":\n        button \"Name\" role=\"menuitem\"\n      main:\n        outlet\ncomponent Home:\n  view:\n    link \"Start\" href=\"/page/0\"\n";
+        for i in 0..20 {
+            source += &format!("component Page{i}:\n  state count = 0\n  action more:\n    count = count + 1\n  view:\n    column:\n      button `{i}: ${{count}}` press=more\n      Both(loading=false, press=more)\n      Item(loading=false, press=more)\n");
+        }
+        source
+            + &format!(
+                r#"component Item(loading: bool, press: action):
+  provide:
+    busy = loading
+  view:
+    column:
+      if loading:
+        text "branch" {branch}
+        Mark(press=press)
+        Both(loading=true, press=press)
+      button "Press" press=press
+component Mark(press: action):
+  view:
+    column:
+      text "mark" {mark}
+      button "Mark" press=press
+component Both(loading: bool, press: action):
+  provide:
+    both = loading
+  view:
+    column:
+      if loading:
+        text "both" {both}
+      button "Both" press=press
+"#
+            )
+    };
+    for development in [true, false] {
+        let places = |source: &str| {
+            let (_temp, mut request) = crate::regressions_tests::fixture(source);
+            request.development = development;
+            let result = crate::build(&request);
+            let places: Vec<_> = (result.findings.iter())
+                .map(|d| {
+                    assert!(d.message.contains("\"missing\""), "{d:?}");
+                    d.range.as_ref().expect("a place in the source").line
+                })
+                .collect();
+            assert_eq!(result.exit_code != 0, !places.is_empty());
+            places
+        };
+        assert!(places(&source("", "", "")).is_empty());
+        for (at, text) in ["\"branch\"", "\"mark\"", "\"both\""]
+            .into_iter()
+            .enumerate()
+        {
+            let mut seeds = [""; 3];
+            seeds[at] = MISSING;
+            let source = source(seeds[0], seeds[1], seeds[2]);
+            let line = source.lines().position(|l| l.contains(text)).unwrap() + 1;
+            let found = places(&source);
+            assert!(!found.is_empty(), "{text}, development {development}");
+            assert!(
+                found.iter().all(|at| *at as usize == line),
+                "{text}: {found:?}"
+            );
+        }
+        let all = source(MISSING, MISSING, MISSING);
+        let found: std::collections::BTreeSet<_> = places(&all).into_iter().collect();
+        assert_eq!(found.len(), 3, "development {development}: {found:?}");
+    }
+}
+
+/// Each worker holds what it found out about the whole plan, so a check of a large plan starts at
+/// most four. Publishing it, or checking a small one, starts as many as it may.
+#[test]
+fn a_check_of_a_large_plan_starts_at_most_four_workers() {
+    let (_temp, mut request) = fixture(&site(32, false));
+    request.development = true;
+    let workers = [(true, true), (true, false), (false, true)].map(|(check_only, large)| {
+        let mut census = crate::census::Census::default();
+        census.check_only = check_only;
+        let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
+        work.available_threads = Some(8);
+        work.large_plan = large;
+        crate::prepare_recorded(&request, &mut census).unwrap();
+        let threads = census.publication_work.projection_threads.borrow();
+        threads.len()
+    });
+    assert_eq!(workers, [4, 8, 8]);
+}

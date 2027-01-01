@@ -100,6 +100,8 @@ pub(crate) struct PublicationWork {
     /// Seed: disable ActivationCache to verify byte-identical cached vs uncached parity.
     pub(crate) disable_activation_cache: bool,
     pub(crate) available_threads: Option<usize>,
+    /// Choose the workers as for a plan over `LARGE_PLAN` nodes.
+    pub(crate) large_plan: bool,
     pub(crate) projection_threads:
         std::cell::RefCell<std::collections::HashSet<std::thread::ThreadId>>,
     /// Seed: the data split admits a read whose request reads only local state.
@@ -183,7 +185,7 @@ fn every_admitted_plan_accounts_for_every_item() {
                 admitted += 1;
                 println!("admitted: {name}");
                 for classes in census.emitted.values() {
-                    for class in classes {
+                    for class in classes.iter() {
                         *kinds.entry(class.to_string()).or_default() += 1;
                     }
                 }

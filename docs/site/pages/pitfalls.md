@@ -606,7 +606,13 @@ EXACT_FRAMING_CENSUS=progress exact dev web --once --no-interactive 2> progress.
 grep '"boundary":"web_publish"' progress.txt
 ```
 
-If a constant removes a branch, the publisher first checks the full plan for errors. Those `web_prepare` lines have `"check_only":1`. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
+If a constant removes a branch, the publisher first checks the full plan for errors. Those `web_prepare` lines have `"check_only":1`. To see the memory of both steps, run this.
+
+```sh
+grep -E '"phase":"web_prepare"|"ended":"web_views"' progress.txt
+```
+
+In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. Compare `peak_rss_mib` on the two `web_views` lines: the second is higher only if publishing needs more than the check did. The check keeps its pages if the app uses `client_shell`, live replies or server-driven screens. In a release it also keeps them if the build splits a page into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
 
 Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.
 

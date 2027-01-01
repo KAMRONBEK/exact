@@ -9,11 +9,11 @@
 //! cache hits. Route workers share one cache. A worker that needs a script another one is
 //! computing waits for it.
 
-use crate::census::Census;
+use crate::census::{Census, Classes};
 use crate::plan::{Facts, Plan};
 use crate::projection::{styles::LayoutDefaults, Page};
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -40,6 +40,7 @@ pub(crate) struct ActivationInput {
 }
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
+#[derive(Default)]
 struct ActivationOutput {
     activation: Arc<String>,
     activation_view: Option<Range<usize>>,
@@ -58,8 +59,8 @@ struct ActivationOutput {
     ink_order: &'static str,
     route_selectors: BTreeMap<(String, String), usize>,
     mode_css: BTreeMap<(String, usize), String>,
-    emitted: BTreeMap<String, BTreeSet<&'static str>>,
-    document_handlers: BTreeMap<String, BTreeSet<&'static str>>,
+    emitted: BTreeMap<String, Classes>,
+    document_handlers: BTreeMap<String, Classes>,
     emitted_handlers: usize,
     local_insets: u32,
     row_tables: BTreeSet<u32>,
@@ -125,6 +126,8 @@ fn script_flags(facts: &Facts) -> ScriptFlags<&Cell<bool>> {
 pub(crate) struct ActivationCache {
     /// `None` while a worker computes the script.
     entries: HashMap<ActivationInput, Option<Arc<ActivationOutput>>>,
+    /// In a check, the finished scripts from the oldest on and the bytes of their text.
+    bounded: Option<(VecDeque<ActivationInput>, usize)>,
     #[cfg(test)]
     pub(crate) hits: usize,
     #[cfg(test)]
@@ -155,9 +158,7 @@ impl Drop for Claim<'_> {
             {
                 cache.misses += 1;
             }
-            cache
-                .entries
-                .insert(self.key.clone(), Some(Arc::new(output)));
+            cache.keep(&self.key, output);
         } else {
             cache.entries.remove(&self.key);
         }
@@ -165,7 +166,23 @@ impl Drop for Claim<'_> {
     }
 }
 
+/// The most text that a check keeps for documents that can repeat a script. A document past it
+/// prints its script again, with the same findings.
+const CHECK_BYTES: usize = 64 << 20;
+
 impl SharedActivationCache {
+    /// A cache for a check, which keeps no document that could hold the scripts as well.
+    pub(crate) fn for_check() -> Arc<Self> {
+        let state = ActivationCache {
+            bounded: Some(Default::default()),
+            ..Default::default()
+        };
+        Arc::new(Self {
+            state: state.into(),
+            ..Default::default()
+        })
+    }
+
     /// A panic leaves the table whole: it is only held to look up or replace an entry.
     pub(crate) fn lock(&self) -> MutexGuard<'_, ActivationCache> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -174,7 +191,11 @@ impl SharedActivationCache {
     /// Release cached activation payloads once all route projections have completed,
     /// before `cache_session` / `tx_lazy` / `region_tx` allocate their own copies.
     pub(crate) fn clear_entries(&self) {
-        self.lock().entries.clear();
+        let mut cache = self.lock();
+        cache.entries.clear();
+        if let Some(bounded) = &mut cache.bounded {
+            *bounded = Default::default();
+        }
     }
 
     /// The output for `key`, or the right to compute it.
@@ -205,6 +226,20 @@ impl SharedActivationCache {
 }
 
 impl ActivationCache {
+    fn keep(&mut self, key: &ActivationInput, output: ActivationOutput) {
+        if let Some((order, bytes)) = &mut self.bounded {
+            order.push_back(key.clone());
+            *bytes += output.activation.len();
+            while *bytes > CHECK_BYTES && order.len() > 1 {
+                let oldest = order.pop_front().expect("more than one script");
+                if let Some(Some(old)) = self.entries.remove(&oldest) {
+                    *bytes -= old.activation.len();
+                }
+            }
+        }
+        self.entries.insert(key.clone(), Some(Arc::new(output)));
+    }
+
     /// Whether `resource::script` can be safely memoized for this build mode.
     pub(crate) fn eligible(plan: &Plan, census: &Census) -> bool {
         census.paint.is_none()
@@ -285,7 +320,22 @@ impl ActivationCache {
         let materials = plan.facts.materials.take();
         let part_rules = plan.facts.part_rules.take();
         let layout_defaults = std::mem::take(&mut census.layout_defaults);
-        crate::resource::script(plan, page, census)?;
+        // The entry holds what this script adds, not what earlier documents emitted.
+        let emitted = std::mem::take(&mut census.emitted);
+        #[cfg(test)]
+        if census.publication_work.count_publication_handlers {
+            census.emitted.clone_from(&emitted);
+        }
+        let printed = crate::resource::script(plan, page, census);
+        let own = std::mem::replace(&mut census.emitted, emitted);
+        for (key, classes) in &own {
+            census
+                .emitted
+                .entry(key.clone())
+                .or_default()
+                .extend(*classes);
+        }
+        printed?;
         if census.refusals.is_empty() {
             claim.output = Some(ActivationOutput {
                 activation: Arc::clone(&page.activation),
@@ -304,7 +354,7 @@ impl ActivationCache {
                 ink_order: census.ink_order,
                 route_selectors: census.route_selectors.clone(),
                 mode_css: census.mode_css.clone(),
-                emitted: census.emitted.clone(),
+                emitted: own,
                 document_handlers: census.document_handlers.clone(),
                 emitted_handlers: census
                     .emitted_handlers
@@ -365,9 +415,9 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
     ] {
         for (k, set) in src {
             if let Some(s) = dst.get_mut(k) {
-                s.extend(set.iter().copied());
+                s.extend(*set);
             } else {
-                dst.insert(k.clone(), set.clone());
+                dst.insert(k.clone(), *set);
             }
         }
     }

@@ -3,6 +3,45 @@
 use super::*;
 use crate::diagnostic;
 
+#[derive(Clone, Debug)]
+pub struct Build {
+    pub app: PathBuf,
+    pub out: PathBuf,
+    pub development: bool,
+    /// The id of an existing mount element. The fragment never emits that id.
+    pub fragment: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct Prepared {
+    pub(crate) server: Option<Box<request::Server>>,
+    pub(crate) regions: Option<serde_json::Value>,
+    pub(crate) head_policies: Option<serde_json::Value>,
+    pub(crate) previews: Option<Box<preview::Deployment>>,
+    pub(crate) permissions_policy: Option<String>,
+    pub(crate) local_workers: bool,
+    pub(crate) reader_policies: Option<(serde_json::Value, Option<String>, bool)>,
+    /// Authored statuses of a publication without a route table, which would carry them.
+    pub(crate) statuses: BTreeMap<String, u16>,
+    pub(crate) files: BTreeMap<String, Vec<u8>>,
+    /// The encoded plan that `files` were emitted from.
+    pub(crate) plan: Vec<u8>,
+    pub(crate) assets: assets::Cache,
+    pub(crate) inputs_sha256: String,
+    pub(crate) app_data_wasm_sha256: Option<String>,
+    pub(crate) app_source_maps: Option<app_data::esm::PrivateMaps>,
+    pub(crate) closure: serde_json::Value,
+    pub(crate) control_needs: BTreeMap<String, control::Needs>,
+    pub(crate) static_route_reasons: BTreeMap<String, native_route::Reason>,
+    pub(crate) route_loading: Option<route_loading::Loading>,
+    pub(crate) long_list_hints: BTreeMap<String, list_hint::Hint>,
+    pub(crate) warnings: Vec<Diagnostic>,
+    pub(crate) layout_warnings: Vec<String>,
+    pub(crate) receipt: Option<build_record::Receipt>,
+    pub(crate) enumerated_urls: Vec<String>,
+    pub(crate) lowering_witness: Option<witness::LoweringWitness>,
+}
+
 /// Publication choices for comparing the deferred and full session paths.
 #[derive(Clone, Copy)]
 pub enum ColdEntries {
@@ -11,6 +50,9 @@ pub enum ColdEntries {
     /// Exercise the deferred emitter independently of the production admission rule.
     CompareDeferred,
 }
+
+/// A plan with more nodes than this returns freed memory to the system between its parts.
+pub(crate) const LARGE_PLAN: usize = 16_384;
 
 pub(crate) fn finish_edit(
     start: Option<std::time::Instant>,
@@ -147,7 +189,7 @@ pub(crate) fn prepare_for(
     };
     let publishes = !options.development && !census.check_only;
     let full = original.as_deref().or_else(|| source.1.unpruned());
-    let large = !check_only && full.unwrap_or(source).0.nodes.len() > 16_384;
+    let large = !check_only && full.unwrap_or(source).0.nodes.len() > LARGE_PLAN;
     if let Some(unpruned) = full.or_else(|| publishes.then(settles)?) {
         // Checking the omitted arms can itself project the entire site.
         if large {
@@ -159,6 +201,7 @@ pub(crate) fn prepare_for(
         let mut check = |unpruned| {
             let mut census = census::Census::default();
             census.check_only = true;
+            census.unpublished = true;
             census.dev_previews = true;
             census.jobs = jobs.clone();
             // Files that the last build published need no new check.
@@ -330,6 +373,7 @@ fn reset_for_retry(
     census.lang = previous.lang;
     census.edit_scheme = previous.edit_scheme;
     census.check_only = previous.check_only;
+    census.unpublished = previous.unpublished;
     census.dev_previews = previous.dev_previews;
     census.jobs = previous.jobs;
     census.offline = previous.offline;

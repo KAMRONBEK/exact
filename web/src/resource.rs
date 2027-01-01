@@ -804,12 +804,12 @@ impl<'a> NodeContext<'a> {
             let brings_style = census.development && census.data_regions;
             if census.inspector.is_none() || brings_style {
                 if editable_button {
-                    site.patch.button_layout = Some(layout);
+                    site.patch().button_layout = Some(layout);
                 }
                 if let Some(tuple) = folded.filter(|_| !tokens.is_empty() && retained_modes) {
-                    site.patch.tuple = Some(crate::mode::words(plan, tuple).join(" "));
+                    site.patch().tuple = Some(crate::mode::words(plan, tuple).join(" "));
                 }
-                site.patch.tokens = Some(tokens.into_iter().collect());
+                site.patch().tokens = Some(tokens.into_iter().collect());
                 let mut parts = Vec::new();
                 let mut paint_parts = paint_parts.into_iter().peekable();
                 for (index, part) in styles.iter().enumerate() {

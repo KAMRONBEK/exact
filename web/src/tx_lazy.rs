@@ -351,7 +351,8 @@ fn candidate(plan: &Plan, census: &Census, file: &str, html: &[u8]) -> Option<Ca
     analyze_document(plan, file, html, repeated, boot)
 }
 
-fn eligible_plan(plan: &Plan, options: &crate::Build, census: &Census) -> bool {
+/// Whether a document of this release can start its script at the first input.
+pub(crate) fn eligible_plan(plan: &Plan, options: &crate::Build, census: &Census) -> bool {
     !options.development
         && options.fragment.is_none()
         && census.embed.is_none()

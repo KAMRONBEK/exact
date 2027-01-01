@@ -431,3 +431,40 @@ fn cache_hits_share_the_original_script_until_a_route_edits_it() {
     assert_ne!(first.activation, second.activation);
     assert!(Arc::ptr_eq(&first.activation, &project().activation));
 }
+
+/// A check keeps the newest scripts within its limit, and a script that a worker is computing
+/// again stays claimed while older ones leave.
+#[test]
+fn a_check_keeps_a_bounded_amount_of_script() {
+    let compiled = contract::compile(&guide(1)).unwrap();
+    let plan = Plan::new(&compiled);
+    let key = |n: usize| {
+        let mut key = ActivationCache::key(&plan, &mut Page::default(), &mut Census::default());
+        key.fragment_mode = Some(n.to_string());
+        key
+    };
+    let cache = SharedActivationCache::for_check();
+    let keep = |n| {
+        let mut claim = cache.output(key(n)).err().expect("a script not kept");
+        claim.output = Some(ActivationOutput {
+            activation: Arc::new("x".repeat(CHECK_BYTES / 2)),
+            ..Default::default()
+        });
+    };
+    (0..3).for_each(keep);
+    assert!(cache.output(key(1)).is_ok() && cache.output(key(2)).is_ok());
+    let again = cache.output(key(0)).err().expect("the oldest script left");
+    (3..5).for_each(keep);
+    assert!(matches!(cache.lock().entries.get(&key(0)), Some(None)));
+    assert_eq!(cache.lock().entries.len(), 3);
+    drop(again);
+
+    cache.clear_entries();
+    let (order, bytes) = cache.lock().bounded.clone().unwrap();
+    assert_eq!((order.len(), bytes), (0, 0));
+    (0..2).for_each(keep);
+    assert!(
+        cache.output(key(0)).is_ok(),
+        "a cleared cache has its whole limit"
+    );
+}

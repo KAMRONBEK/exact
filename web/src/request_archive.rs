@@ -241,7 +241,7 @@ impl Server {
             selections, inspector, inspector_documents, styles, root_height, local_insets,
             sides, unreachable_destructive, mounted_shadows, literal_window, css_sheet_used,
             inline_ground, mode_css, ink_order, mode_children, edit_mode_css, edit_sheets,
-            paired_documents, edit_only, check_only, dev_previews, jobs, outer_fit,
+            paired_documents, edit_only, check_only, unpublished, dev_previews, jobs, outer_fit,
             keep_omitted_style_reader, edit_environment, shadow_edit, paint, edit_scripts,
             asset_cache, app_bundle, app_code, dev_site, scripted, expected, emitted_handlers,
             emitted, document_handlers

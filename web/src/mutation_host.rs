@@ -209,7 +209,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         runtime.push_str(include_str!("host-mode-stamp-end.js"));
         runtime.push_str(include_str!("host-mode-trace.js"));
         let tuple = pick(
-            census.sites.iter().any(|s| s.patch.tuple.is_some()),
+            census.sites.iter().any(|s| s.tuple().is_some()),
             "hostSites[node.dataset.site].tuple??",
         );
         let _ = writeln!(runtime, "    const node=nodes[row.node], tuple={tuple}(node.closest('[data-exact-mode]')??r.host)?.dataset.exactMode;");
@@ -593,6 +593,14 @@ pub(super) fn install_inspector(
 }
 
 impl Inspector {
+    /// For a check, which shows no page: the sites record no styles and no table is written.
+    pub(crate) fn unread() -> Self {
+        Self {
+            declarations: String::new(),
+            asset: None,
+        }
+    }
+
     pub(crate) fn publish(
         self,
         files: &mut BTreeMap<String, Vec<u8>>,
