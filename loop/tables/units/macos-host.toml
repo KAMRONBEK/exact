@@ -36,6 +36,7 @@ paths = [
     "docs/site/pages/platforms/macos.md",
     "web/tests/fixtures/video-part/assets/numbers.mp4",
     "apple/account-origin/swift",
+    "apple/border/BorderPatterns.swift",
     "apple/glass/Availability.swift",
     "apple/haptics/HapticCommands.swift",
     "apple/preview/PreviewDisplay.swift",

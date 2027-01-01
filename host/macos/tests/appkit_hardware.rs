@@ -1041,3 +1041,52 @@ mod paste;
 mod reorder;
 mod slices;
 mod wheel;
+
+#[test]
+#[ignore = "renders border patterns in a release AppKit window"]
+fn border_patterns_on_appkit() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.contract"), r##"
+component App:
+  state phase = 0
+  action advance():
+    phase = phase + 1
+  view:
+    main(width="100%", height="100%", background-color="#ffffff"):
+      column(padding=24, gap=20, align-items="flex-start"):
+        row(testId="ring", width=300, height=60, border-width=2, border-style=(phase == 0 ? "dashed" : phase == 1 ? "dotted" : "solid"), border-color="#111111", border-radius=12)
+        column(testId="line", width=(phase == 0 ? 300 : 380), border-bottom-width=2, border-bottom-style="dashed", border-bottom-color="#111111", height=10)
+        row(testId="seed", width=300, height=60, border-width=2, border-style="solid", border-color="#111111", border-radius=12)
+        text "Link" testId="link" role="link" press=advance width=300 height=60 border-width=2 border-style="dashed" border-color="#111111" border-radius=12
+        text "Label" testId="label" width=300 height=60 border-width=2 border-style=(phase == 0 ? "solid" : phase == 1 ? "dashed" : "solid") border-color="#111111" border-radius=12 background-color="-exact-platform-color(macos systemYellowColor, #ffffff)"
+        button(testId="next", press=advance):
+          text "Next"
+"##).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-border-patterns"),
+        "Borders",
+        include_str!("BorderPixels.swift"),
+        false,
+    );
+}
+
+#[test]
+fn macos_only_patterned_borders_link_the_stroke_painter() {
+    let config = exact_macos::MacosAppConfig::defaults_for("Borders");
+    for style in ["solid", "dashed", "dotted"] {
+        let plan = contract::compile(&format!(
+            r##"component App:
+  view:
+    row width=300 height=60 border-width=2 border-style="{style}" border-color="#111111"
+"##
+        ))
+        .unwrap();
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let (_, swift) = exact_macos::build::emit_links(&selected);
+        assert_eq!(
+            swift.contains(include_str!("../../../apple/border/BorderPatterns.swift")),
+            style != "solid"
+        );
+    }
+}

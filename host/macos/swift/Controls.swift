@@ -316,7 +316,8 @@ class SceneBoxView: SceneLayerNode {
     }
     let bgColor = macBackground(self, p, dark: dark)
     let border = MacBoxBorder(p: p, dark: dark)
-    if border.uniform {
+    let patterns = macBorderPatterns(self as NSView)
+    if border.uniform && patterns == 0 {
       MacBoxBorder.clear(&borderLayers)
       let clampedR = min(border.maxRadius, min(bounds.width, bounds.height) * 0.5)
       let width = uniformWidth(p, dark, scale, in: bounds)
@@ -350,7 +351,7 @@ class SceneBoxView: SceneLayerNode {
     } else {
       fillLayer = nil
     }
-    border.draw(on: layer, bounds: bounds, scale: scale, layers: &borderLayers)
+    border.draw(on: layer, bounds: bounds, scale: scale, layers: &borderLayers, patterns: patterns)
     painted = (dark, scale, clips, -1, p, headerFace)
   }
 
@@ -391,7 +392,17 @@ class SceneBoxView: SceneLayerNode {
       }
       layer?.contentsScale = scale
       fillLayer?.contentsScale = scale
-      for sub in borderLayers { sub.contentsScale = scale }
+      let patterned = !borderLayers.isEmpty && macBorderPatterns(self as NSView) != 0
+      for sub in borderLayers {
+        sub.contentsScale = scale
+        if patterned {
+          sub.mask?.contentsScale = scale
+          if let stroke = sub.sublayers?.first {
+            stroke.contentsScale = scale
+            stroke.mask?.contentsScale = scale
+          }
+        }
+      }
       clipMaskLayer?.contentsScale = scale
     }
   }

@@ -38,6 +38,10 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
       == (p.bottom_left_x, p.bottom_left_y, p.bottom_right_x, p.bottom_right_y)
 }
 
+typealias BorderStroke = (Int, CAShapeLayer, CAShapeLayer) -> Void
+@inline(__always) func macBorderPatterns<T>(_: T) -> UInt32 { 0 }
+@inline(__always) private func macStroke<T>(_: UInt32, _: T, _: CGSize) -> BorderStroke? { nil }
+
 @MainActor struct MacBoxBorder: Equatable {
   private(set) var widths: SIMD4<Float>
   let x, y: SIMD4<Float>
@@ -158,15 +162,20 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
     return result
   }
 
-  func draw(on layer: CALayer, bounds: CGRect, scale: CGFloat, layers borderLayers: inout [CALayer])
-  {
+  func draw(
+    on layer: CALayer, bounds: CGRect, scale: CGFloat, layers borderLayers: inout [CALayer],
+    patterns: UInt32 = 0
+  ) {
     var edges = self
     edges.widths = rasterWidths(in: bounds, scale: scale)
-    edges.drawEdges(on: layer, bounds: bounds, scale: scale, layers: &borderLayers)
+    edges.drawEdges(
+      on: layer, bounds: bounds, scale: scale, layers: &borderLayers,
+      stroke: macStroke(patterns, edges, bounds.size))
   }
 
   private func drawEdges(
-    on layer: CALayer, bounds: CGRect, scale: CGFloat, layers borderLayers: inout [CALayer]
+    on layer: CALayer, bounds: CGRect, scale: CGFloat, layers borderLayers: inout [CALayer],
+    stroke: BorderStroke?
   ) {
     let (w, h, t, rt, b, l) = (bounds.width, bounds.height, top, right, bottom, left)
     guard w > 0, h > 0, let first = (0..<4).first(where: { widths[$0] > 0 }) else {
@@ -174,7 +183,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
     }
 
     // Fast path 2: square per-side borders (e.g. `border-bottom: 1px solid #e5e5ea`, dividers, tabs).
-    if !anyRadius {
+    if !anyRadius && stroke == nil {
       let (topH, botH) = (min(t, max(0, h - b)), min(b, max(0, h - t)))
       let (leftW, rightW, midH) = (
         min(l, max(0, w - rt)), min(rt, max(0, w - l)), max(0, h - topH - botH)
@@ -215,7 +224,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
       ring.addPath(path(in: inset, inner: true))
     }
     let rgba = colors[first]
-    if (0..<4).allSatisfy({ widths[$0] == 0 || colors[$0] == rgba }) {
+    if stroke == nil, (0..<4).allSatisfy({ widths[$0] == 0 || colors[$0] == rgba }) {
       guard (rgba & 255) != 0 else { return Self.clear(&borderLayers) }
       let edge: CAShapeLayer
       if borderLayers.count == 1, let reused = borderLayers[0] as? CAShapeLayer, reused.mask == nil
@@ -274,6 +283,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
         clip, clip, scale, g
       )
       edge.mask = wedgeMask
+      stroke?(side, edge, wedgeMask)
       layer.addSublayer(edge)
       borderLayers.append(edge)
     }
@@ -331,7 +341,8 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
       self.mask = nil
     }
     guard !maskOnly else { return }
-    if border.uniform {
+    let patterns = macBorderPatterns(view)
+    if border.uniform && patterns == 0 {
       MacBoxBorder.clear(&layers)
       uniformWidth = MacBoxBorder.rasterWidth(
         border.top, border.colors[0], scale, min(bounds.width, bounds.height))
@@ -344,7 +355,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
         MacBoxBorder.fitCurve(layer, curve)
       }
     } else {
-      border.draw(on: layer, bounds: bounds, scale: scale, layers: &layers)
+      border.draw(on: layer, bounds: bounds, scale: scale, layers: &layers, patterns: patterns)
     }
   }
 }
@@ -359,7 +370,7 @@ extension MacBorderSurface {
       watchBackground(self, paint)
     #endif
     let border = paint.map { MacBoxBorder(p: $0, dark: dark) }
-    let uniform = border?.uniform ?? true
+    let uniform = (border?.uniform ?? true) && macBorderPatterns(self as NSView) == 0
     var radius = border.map { $0.sameRadius ? $0.maxRadius : 0 } ?? 0
     if clampRadius { radius = min(radius, min(bounds.width, bounds.height) * 0.5) }
     let width = uniform ? (border?.top ?? 0) : 0

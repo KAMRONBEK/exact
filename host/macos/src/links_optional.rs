@@ -840,6 +840,10 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, s
         active, "void", "scroll_active", "void *, bool" => "let setAppScrollActive";
     }
     swift_sources!(swift; selected.scroll && !active => ["@inline(__always) func setAppScrollActive(_ session: UnsafeMutableRawPointer, _ active: Bool) {}\n"]);
+    swift_sources!(swift; selected.border_patterns && !selected.uniform => [
+        include_str!("../../../apple/border/BorderPatterns.swift"),
+        include_str!("../swift/PatternedEdges.swift")
+    ]);
     swift_sources!(swift; selected.text_shadow && selected.native_hints && !selected.uniform => [
         if selected.box_shadow { "" } else { exact_scene::SHADOW_SWIFT },
         include_str!("../swift/TextShadow.swift")

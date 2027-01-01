@@ -1,4 +1,4 @@
-import UIKit
+import QuartzCore
 
 // Fit whole runs around a closed outline or finish both ends of a straight edge in ink.
 private func intervals(_ length: CGFloat, _ width: CGFloat, dotted: Bool, closed: Bool)
@@ -32,7 +32,7 @@ private func joinAt(_ j: BorderJoins, _ i: Int) -> BorderJoin {
   i == 0 ? j.0 : (i == 1 ? j.1 : (i == 2 ? j.2 : j.3))
 }
 
-private func midline(_ p: ExactScenePaint, _ size: CGSize, _ widths: [CGFloat], _ radii: Radii)
+@MainActor private func midline(_ size: CGSize, _ widths: [CGFloat], _ radii: Radii)
   -> (path: CGPath, length: CGFloat, joins: BorderJoins)?
 {
   guard radii.contains(where: { $0.0 > 0 && $0.1 > 0 }) else { return nil }
@@ -41,7 +41,12 @@ private func midline(_ p: ExactScenePaint, _ size: CGSize, _ widths: [CGFloat], 
   let mid = CGRect(
     x: widths[3] / 2, y: widths[0] / 2, width: max(0, w - dx / 2), height: max(0, h - dy / 2))
   let scale = radiusScale(radii, w, h)
-  let inner = insetRadii(radii, p, scale)
+  let inner = radii.indices.map { i in
+    (
+      max(0, radii[i].0 * scale - widths[i == 0 || i == 3 ? 3 : 1]),
+      max(0, radii[i].1 * scale - widths[i < 2 ? 0 : 2])
+    )
+  }
   let (insideW, insideH) = (max(0, w - dx), max(0, h - dy))
   let fit = radiusScale(inner, insideW, insideH)
   let corners = radii.indices.map { i -> (CGFloat, CGFloat) in
@@ -91,11 +96,17 @@ func borderPatternsHook(_ host: SessionView, _ p: ExactScenePaint) -> UInt32 {
 
 @MainActor
 func borderStrokeHook(
-  _: SessionView, _ p: ExactScenePaint, _ patterns: UInt32, _ size: CGSize,
+  _: SessionView, _: ExactScenePaint, _ patterns: UInt32, _ size: CGSize,
   _ widths: [CGFloat], _ radii: Radii
 ) -> BorderStroke? {
+  patternStroke(patterns, size, widths, radii)
+}
+
+@MainActor func patternStroke(
+  _ patterns: UInt32, _ size: CGSize, _ widths: [CGFloat], _ radii: Radii
+) -> BorderStroke? {
   guard patterns != 0 else { return nil }
-  let outline = midline(p, size, widths, radii)
+  let outline = midline(size, widths, radii)
   let single = outline == nil && widths.reduce(0) { $0 + ($1 > 0 ? 1 : 0) } == 1
   var lastInterval: (length: CGFloat, width: CGFloat, dotted: Bool, pattern: [NSNumber]?)?
   return { i, edge, clip in

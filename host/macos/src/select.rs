@@ -787,6 +787,7 @@ selection_flags! {
             && (exact_core_link::plan_uses_accent_color(plan) || exact_core_link::app_accent(plan).is_some())),
         text_shadow: true [hint] from exact_core_link::plan_uses_alpha_shadow(plan),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
+        border_patterns: true from exact_core_link::plan_uses_border_patterns(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         platform_gradient: true derived(base.gradient && base.archive_plan.platform_paint
             && exact_core_plan::uses_platform_gradient(plan, "macos")),
