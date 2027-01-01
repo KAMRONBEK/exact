@@ -1,0 +1,21 @@
+component App:
+  state said = ""
+  action act:
+    showPopover("card", source="here")
+  action told(e: ToggleEvent):
+    said = said + " " + e.newState
+  action mark:
+    said = said + " mark"
+  view:
+    column align-items="flex-start":
+      row id="here":
+        button "First" popovertarget="card" testId="First" width=60 height=40
+        button "Second" popovertarget="card" testId="Second" width=60 height=40
+        button "Hide" popovertarget="card" popovertargetaction="hide" testId="Hide" width=60 height=40
+        button "Act" press=act testId="Act" width=60 height=40
+        button "Show" popovertarget="card" popovertargetaction="show" testId="Show" width=60 height=40
+        button "Toggle" popovertarget="card" popovertargetaction="toggle" testId="Toggle" width=60 height=40
+      button "Mark" press=mark
+      text `Said${said}` testId="said"
+      column id="card" popover="auto" toggle=told width=120 height=60:
+        button "Inner" popovertarget="card" testId="Inner" width=60 height=40

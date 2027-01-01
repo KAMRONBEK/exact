@@ -1,6 +1,6 @@
 //! Popovers that the actions of a collection's window open and close (LLP 1231.000).
 use super::*;
-use crate::host::popovers::{note_presser, Page, Pressed, Step, Told};
+use crate::host::popovers::{note_presser, Page, Step, Told};
 
 #[derive(Default)]
 pub(super) struct Popovers {
@@ -82,19 +82,6 @@ impl Display {
         let manual = |id| self.companion.panel(id).is_some_and(|p| p.manual);
         // GTK knows what had the focus.
         self.menus.show(binding, None, manual)
-    }
-
-    /// Whether the button of `menu` has left its open popover alone or closed it.
-    pub(super) fn press_popover(&mut self, menu: &Binding) -> bool {
-        match page!(self).pressed(menu) {
-            Some(Pressed::Leave) => true,
-            Some(Pressed::Close(depth)) => {
-                self.menus.dismiss_branch(depth);
-                self.dirty = true;
-                true
-            }
-            None => false,
-        }
     }
 
     /// Post `toggle` for each popover that opened or closed since the last call.

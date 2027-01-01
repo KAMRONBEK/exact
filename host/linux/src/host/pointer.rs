@@ -747,6 +747,12 @@ impl<
         self.stale |= before != self.painted_focus();
     }
 
+    /// Move the focus as a press on this button does, without pressing it.
+    #[cfg(feature = "status-item")]
+    pub fn focus_by_press(&mut self, button: u32) {
+        self.aim(Some(button));
+    }
+
     /// Press `node` as a click or a tap does. A field is not pressed: with no keyboard to
     /// type on, the system's keyboard is put up for it.
     fn activate(

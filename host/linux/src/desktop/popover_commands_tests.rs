@@ -1,5 +1,8 @@
 //! Popovers that actions open and close, in a real window with a real pointer and keyboard.
-use super::layers::tests::{in_window, labelled, Hand};
+use super::layers::{
+    panels_tests::expands,
+    tests::{in_window, labelled, Hand},
+};
 use super::*;
 use gtk4::prelude::GtkWindowExt;
 use std::time::Duration;
@@ -350,6 +353,148 @@ async fn mix_actions_and_buttons() {
 fn popovers_of_actions_and_of_buttons_share_one_stack() {
     let name = "popovers_of_actions_and_of_buttons_share_one_stack";
     run(name, MIXED, mix_actions_and_buttons());
+}
+
+/// The cases that Chromium and the Windows host run too, for one kind of popover.
+const BUTTONS: &str = include_str!("../../tests/popover-buttons/app.contract");
+
+fn buttons(kind: &str) -> String {
+    match kind {
+        "menu" => BUTTONS.replace("popover=\"auto\"", "popover=\"auto\" role=\"menu\""),
+        kind => BUTTONS.replace("\"auto\"", &format!("\"{kind}\"")),
+    }
+}
+
+/// Click a button, and wait until the app has answered the click. A press of `Mark` follows it to
+/// the app without the pointer, which would close what it is outside of.
+async fn click_and_mark(hand: &Hand, name: &str) {
+    let button = |name| {
+        let label = labelled(hand.0.upcast_ref(), name).unwrap();
+        label.ancestor(Button::static_type()).unwrap()
+    };
+    let pressed = button(name).downcast::<Button>().unwrap();
+    let heard = Rc::new(Cell::new(false));
+    let hears = heard.clone();
+    let watch = pressed.connect_clicked(move |_| hears.set(true));
+    hand.click("1", name).await;
+    hand.eventually(|_| heard.get()).await;
+    pressed.disconnect(watch);
+    native::press(&button("Mark"));
+}
+
+async fn press_the_buttons(kind: &'static str) {
+    let hand = Hand::opened("First").await;
+    let mut told = String::new();
+    let cases = include_str!("../../tests/popover-buttons/cases.tsv").lines();
+    for case in cases.filter(|line| !line.starts_with('#')) {
+        let [kinds, presses, heard] = case.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{case}");
+        };
+        if !kinds.split(' ').any(|k| k == kind) {
+            continue;
+        }
+        println!("{kind}: {presses}");
+        let mut open = false;
+        for (name, event) in presses.split(' ').zip(heard.split(' ')) {
+            if event == "-" {
+                click_and_mark(&hand, name).await;
+                told.push_str(" mark");
+            } else {
+                hand.click("1", name).await;
+                told = format!("{told} {event}");
+                open = event == "open";
+            }
+            says(&hand, &told).await;
+            let shown = labelled(hand.0.upcast_ref(), "Inner").is_some();
+            assert_eq!(shown, open, "{presses}, {name}");
+            // Each button that can open it says whether it is open.
+            for button in ["First", "Second", "Show", "Toggle"] {
+                let says = labelled(hand.0.upcast_ref(), button).unwrap();
+                let button = says.ancestor(Button::static_type()).unwrap();
+                let state = gtk4::AccessibleState::Expanded;
+                assert!(gtk4::test_accessible_has_state(&button, state));
+                let expanded = expands(button.upcast_ref());
+                assert_eq!(expanded, open, "{presses}, {name}: {button:?}");
+            }
+            // The button that closed it keeps the focus. Only a closing from inside moves it.
+            if event == "closed" && name != "Inner" {
+                hand.focused(name).await;
+            }
+        }
+        if open {
+            hand.click("1", "Hide").await;
+            told.push_str(" closed");
+            says(&hand, &told).await;
+        }
+    }
+    assert!(!told.is_empty());
+    hand.0.close();
+}
+
+/// A manual panel stays open beside the menu that its button closes.
+const INSIDE: &str = r#"component App:
+  state said = ""
+  action told(e: ToggleEvent):
+    said = said + " " + e.newState
+  view:
+    column width=600 height=400 align-items="flex-start":
+      row gap=8:
+        button "Tools" popovertarget="tools"
+        button "Menu" popovertarget="menu"
+      text "There" anchor-name="--there"
+      text `Said${said}`
+      column id="tools" popover="manual" position-anchor="--there" position-area="right span-bottom" padding=8:
+        button "Inside" popovertarget="menu"
+      column id="menu" popover="auto" role="menu" toggle=told width=120 position-area="right span-bottom":
+        button "Item" role="menuitem"
+"#;
+
+async fn close_a_menu_from_a_panel() {
+    let hand = Hand::opened("Tools").await;
+    hand.click("1", "Tools").await;
+    hand.shows("Inside").await;
+    hand.click("1", "Menu").await;
+    hand.focused("Item").await;
+    says(&hand, " open").await;
+    hand.click("1", "Inside").await;
+    says(&hand, " open closed").await;
+    gone(&hand, "Item").await;
+    hand.focused("Inside").await;
+    // With the focus in the menu, Escape gives it back to the button that opened the menu.
+    hand.click("1", "Menu").await;
+    hand.focused("Item").await;
+    hand.key("Escape").await;
+    gone(&hand, "Item").await;
+    hand.focused("Menu").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_button_in_a_panel_that_closes_a_menu_keeps_the_focus() {
+    let name = "a_button_in_a_panel_that_closes_a_menu_keeps_the_focus";
+    run(name, INSIDE, close_a_menu_from_a_panel());
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_button_toggles_an_automatic_panel_that_another_opened() {
+    let name = "a_button_toggles_an_automatic_panel_that_another_opened";
+    run(name, &buttons("auto"), press_the_buttons("auto"));
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_button_toggles_a_manual_panel_that_another_opened() {
+    let name = "a_button_toggles_a_manual_panel_that_another_opened";
+    run(name, &buttons("manual"), press_the_buttons("manual"));
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_button_toggles_a_menu_that_another_opened() {
+    let name = "a_button_toggles_a_menu_that_another_opened";
+    run(name, &buttons("menu"), press_the_buttons("menu"));
 }
 
 /// The page that the window shows next already has what `toggle` changed, whatever opened or

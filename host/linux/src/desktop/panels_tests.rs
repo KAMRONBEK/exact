@@ -201,7 +201,7 @@ fn shade(hand: &Hand, widget: &Widget) -> u8 {
     pixel[1]
 }
 
-fn expands(widget: &Widget) -> bool {
+pub(in crate::desktop) fn expands(widget: &Widget) -> bool {
     use gtk4::ffi;
     use gtk4::glib::translate::{from_glib_full, ToGlibPtr};
     let accessible: &gtk4::Accessible = widget.upcast_ref();

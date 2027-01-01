@@ -32,6 +32,8 @@ pub(crate) struct Closed {
     pub serial: u64,
     /// The node and the generation of the row that the person picked.
     pub picked: Option<(u32, u32)>,
+    /// The button whose press closed the menu and did nothing else.
+    pub button: Option<u32>,
 }
 
 /// Give the window the menu to show now.
@@ -103,13 +105,15 @@ pub(super) unsafe fn show(
     if moved {
         return None;
     }
-    if row.is_none() {
-        pass_over(hwnd, shown.opener);
-    }
+    let button = match row {
+        None => pass_over(hwnd, &shown),
+        Some(_) => None,
+    };
     let mut message = targets.capture(Input::Tick);
     message.popover = Some(Closed {
         serial,
         picked: row,
+        button,
     });
     if row.is_some() && foreground() {
         message.press = Some(targets.copies.lock().unwrap().interval());
@@ -180,18 +184,17 @@ fn flags(shown: &Shown) -> TRACK_POPUP_MENU_FLAGS {
     across | down | turn | either | if rtl { TPM_LAYOUTRTL } else { 0 }
 }
 
-/// Windows leaves the press that closed a menu in the queue. On the button of the menu it would
-/// open the menu again.
-unsafe fn pass_over(hwnd: HWND, opener: Rect) {
+/// Windows leaves the press that closed a menu in the queue. On a button of the menu it would
+/// open the menu again. Returns that button.
+unsafe fn pass_over(hwnd: HWND, shown: &Shown) -> Option<u32> {
     let mut press = MSG::default();
     let mut peek = |remove| {
-        PeekMessageW(&mut press, hwnd, WM_LBUTTONDOWN, WM_LBUTTONDOWN, remove) != 0
-            && opener.contains(
-                press.lParam as i16 as i32,
-                (press.lParam >> 16) as i16 as i32,
-            )
+        if PeekMessageW(&mut press, hwnd, WM_LBUTTONDOWN, WM_LBUTTONDOWN, remove) == 0 {
+            return None;
+        }
+        let [x, y] = [press.lParam, press.lParam >> 16].map(|at| at as i16 as i32);
+        shown.reopens(x, y)
     };
-    if peek(PM_NOREMOVE) {
-        peek(PM_REMOVE);
-    }
+    peek(PM_NOREMOVE)?;
+    peek(PM_REMOVE)
 }

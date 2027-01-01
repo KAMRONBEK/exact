@@ -370,6 +370,9 @@ pub(super) fn engine<C: crate::Sources>(
             }
             #[cfg(feature = "tray")]
             if let Some(closed) = input.popover.take() {
+                if let Some(button) = closed.button {
+                    display.host.focus_by_press(button);
+                }
                 display.host.close_menu(closed.serial, closed.picked)?;
             }
             #[cfg(feature = "shortcut-menu")]

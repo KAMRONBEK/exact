@@ -1192,6 +1192,24 @@ For a short tip under an iPad pointer, use [`title`](#gestures-and-pointer-event
 | `auto` | Closes it | Details, pickers and menus |
 | `manual` | Leaves it open | A message that stays until you close it |
 
+On the web, Windows and Linux, a press on any button that names the open panel in `popovertarget` closes it, whichever button opened it. So **Details** in the second row closes the panel that the first row opened, and a second press opens it beside the second row. To move the panel with one press instead, open it from the action:
+
+```contract
+component App:
+  state subject = ""
+  action inspect(name: string):
+    subject = name
+    showPopover("details", source=`row-${name}`)
+  view:
+    column padding=16 gap=8 align-items="flex-start":
+      for name in ["Lunch", "Tickets"] key=name:
+        button name id=`row-${name}` press=inspect(name) testId=name
+      column id="details" popover="auto" position-area="right span-bottom" padding=16 testId="details":
+        text `About ${subject}` testId="about"
+```
+
+Keep `popovertarget` on iOS, where a `source` needs a constant `id`, and on Android, where no action opens a popover.
+
 Put `toggle` on the panel to hear when it opens or closes. This works on the web, iOS, macOS, Android, Windows and Linux. The action also runs when someone dismisses the panel by tapping outside or pressing Back on Android.
 
 ```contract

@@ -348,6 +348,8 @@ The panel stands below the box that `position-anchor` names, or below the button
 | `auto` | Escape, a press outside, a button that names it, or another `auto` panel |
 | `manual` | A button that names it |
 
+[Any button that names the panel](../interactions.md#popovers) closes it, also when another button or an action opened it. A button with `popovertargetaction="show"` leaves it open.
+
 A panel, a menu or a [context menu](../interactions.md#a-menu-on-selectable-text) can open from inside a panel, and Escape closes the last one that opened. Tab goes from the button into the panel, and then on through the page. A field with `autofocus=true` takes the focus as the panel opens. If the focus is in the panel when it closes, it returns to the button. A panel in a `dialog` closes with the dialog.
 
 Without a background of its own, the panel has the light or dark one of the desktop. Give it a `role` such as `"dialog"` and an `aria-label` for screen readers.
@@ -389,7 +391,7 @@ component App:
 - The panel closes when its source is out of view. To open one beside something further down, call `scrollIntoView` for the source first, in the same action.
 - `toggle` runs when a panel or a menu opens and when it closes, also after Escape or a press outside. It does not run when the panel moves.
 - If the focus is in the panel when it closes, it returns to what had it before the panel opened.
-- `popovertargetaction="show"` on a button opens the panel and leaves an open one alone. `"toggle"` opens a closed panel and closes an open one, also one that an action or another button opened.
+- `popovertargetaction="show"` on a button opens the panel and leaves an open one alone. `"toggle"` is the same as no `popovertargetaction`.
 - A row of a [collection](../data.md) can be the source. The panel stays beside the row when other rows arrive, and closes when the row leaves the list or scrolls out of view.
 - `sourceRect` and the text offsets do not work on Linux.
 

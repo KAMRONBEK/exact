@@ -1043,9 +1043,7 @@ impl<P: Into<Motion> + 'static, C: Calls> Session<P, C> {
             return;
         };
         if !acts {
-            self.menus.activate(menu);
-            self.dirty = true;
-            return;
+            return self.activate(menu);
         }
         let _ = self.engine.take_prevented();
         self.post(t, event);
@@ -1064,6 +1062,13 @@ impl<P: Into<Motion> + 'static, C: Calls> Session<P, C> {
             self.nav.covered(&self.scene, n)
         });
         if let Some(menu) = next.filter(|next| next.same_menu(&asked)) {
+            self.activate(menu);
+        }
+    }
+
+    /// Do what the button of `menu` says to its menu. One that only shows it leaves it open.
+    fn activate(&mut self, menu: Binding) {
+        if self.menus.open(&menu).is_none() || !self.display.only_shows(menu.opener.node) {
             self.menus.activate(menu);
             self.dirty = true;
         }

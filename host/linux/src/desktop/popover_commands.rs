@@ -14,37 +14,21 @@ pub(super) struct Asked {
     pub centred: bool,
     /// An action opened it, so its source did not have to have the focus.
     pub command: bool,
-    /// The source's own `popovertarget` is this popover, or no action opened it.
-    pub invoked: bool,
-    /// A press on one of these leaves the popover to what the press does.
-    pub keeps: Vec<Target>,
+    /// What was pressed to run that action.
+    pub by: Option<Target>,
 }
 
 impl Asked {
     pub fn read(surface: &backend::Surface<'_>, visit: u64, open: &Binding) -> Self {
-        let companion = surface.view.companion;
-        let scene = surface.view.snapshot;
-        let stack = surface.view.menus.map_or(&[][..], |m| &m.stack);
-        let names = |node: u32| {
-            let covered = |n| surface.nav.covered(scene, n);
-            let named = companion.menu_binding(scene, node, stack, covered);
-            named.is_some_and(|b| b.root == open.root)
-        };
-        let presser = open.command.and_then(|c| c.by);
-        let acts = |node| companion.only_shows(node) || companion.toggles(node, open);
-        let buttons = companion.nodes.keys().copied();
-        let buttons = buttons.filter(|&node| acts(node) && names(node));
-        let buttons = buttons.filter_map(|node| Some((node, scene.item(node)?.node.generation)));
-        let target = |(node, generation)| Target {
-            visit,
-            node,
-            generation,
-        };
+        let by = open.command.and_then(|c| c.by);
         Self {
-            centred: companion.centred(open),
+            centred: surface.view.companion.centred(open),
             command: open.command.is_some(),
-            invoked: open.command.is_none() || names(open.opener.node),
-            keeps: presser.into_iter().chain(buttons).map(target).collect(),
+            by: by.map(|(node, generation)| Target {
+                visit,
+                node,
+                generation,
+            }),
         }
     }
 }

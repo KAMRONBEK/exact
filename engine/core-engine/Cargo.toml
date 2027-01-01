@@ -68,8 +68,7 @@ kept-window = ["exact-core-plan/kept-window"]
 # What the app asks of the player of a video, and what that player reports, for a GTK window.
 gtk-video = ["exact-core-plan/gtk-video"]
 full-screen = ["exact-core-plan/full-screen"]
-# `popovertargetaction="show"`, and `toggle` as an input with writes, for a window that shows a
-# collection.
+# `toggle` as an input with writes, for a window that shows a collection.
 popover-show = ["shortcut-menu", "exact-engine-api/popover-input"]
 default = []
 app-modules = ["exact-core-plan/app-modules"]
