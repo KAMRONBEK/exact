@@ -300,7 +300,7 @@ impl Lowerer<'_> {
         }
         let class = expanded.as_deref().unwrap_or(&[]);
         crate::attrs::check_control_appearance(tag, class, attrs)?;
-        let mut button =
+        let (mut button, symbol) =
             self.button_appearance(tag, class, attrs, children, button_context, *span)?;
         let ours =
             |b: &&mut ButtonSite| b.native && self.cx.drawn_controls && !self.platform_presents();
@@ -310,6 +310,8 @@ impl Lowerer<'_> {
             .map(|b| b.native = false)
             .is_some();
         let native_button = button.as_ref().is_some_and(|b| b.native);
+        let symbol = symbol.filter(|_| native_button);
+        let children = symbol.as_ref().unwrap_or(children);
         let painted_group = if tag == "list" {
             None
         } else {
@@ -1394,7 +1396,7 @@ impl Lowerer<'_> {
             crate::tables::implied_bodies(tag, authored_children, *span, *instance)
         {
             std::borrow::Cow::Owned(bodies)
-        } else if let Some(children) = menu_children.or(bar_children) {
+        } else if let Some(children) = symbol.or(menu_children).or(bar_children) {
             std::borrow::Cow::Owned(children)
         } else if option_text.is_some() {
             std::borrow::Cow::Borrowed(&[][..])

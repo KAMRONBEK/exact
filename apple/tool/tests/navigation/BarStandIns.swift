@@ -16,3 +16,10 @@ let barPlacementMask: UInt32 = 0
 @MainActor func applyBarAxis(_ item: UIBarButtonItem, _ flags: UInt32) {}
 @MainActor func applyBarProminence(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) {}
 @MainActor func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? { nil }
+
+extension Snapshot {
+  func firstChild(_ id: UInt32, only: Bool) -> UInt32? {
+    let kids = children(id)
+    return only && kids.count != 1 ? nil : kids.first
+  }
+}

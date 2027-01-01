@@ -165,6 +165,7 @@ final class Snapshot {
     case .tabbaritem: return tabBarItems[id] as? T
     }
   }
+  func font(_ id: UInt32) -> Float? { nil }
   func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func parent(_ id: UInt32) -> Int64 { -1 }
@@ -181,6 +182,7 @@ final class Snapshot {
 
 @MainActor
 final class SessionView: UIView, UINavigationControllerDelegate {
+  func accessibleContent(_ id: UInt32?, forAutomation: Bool, inside: Bool) -> [Any] { [] }
   var snapshot: Snapshot?
   enum Input { case contextmenu }
   var aimed: UInt32?

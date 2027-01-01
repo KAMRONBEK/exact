@@ -1,9 +1,8 @@
-//! The words of a header button whose role the system names, on a host that has no system
-//! toolbar buttons (LLP 1252, "System buttons in a native header").
+//! The words and symbols of a native bar button (LLP 1252, LLP 1069.011.001).
 
 use crate::{controls, err, menus::BUTTON_ROLE, LowerError, Lowerer};
 use contract_syntax::Nodes;
-use contract_syntax::{Attr, Node, Span};
+use contract_syntax::{Attr, Expr, Node, Span};
 use contract_types::{Scope, Ty};
 
 pub(crate) const FALLBACK_TITLE: &str = "-exact-fallback-title";
@@ -68,6 +67,69 @@ impl Lowerer<'_> {
             });
         }
         Ok(Some((attrs, children)))
+    }
+
+    /// A bar has no image box. Give its single symbol the requested point size.
+    pub(crate) fn bar_symbol(
+        &self,
+        button: &[Attr],
+        children: &[Node],
+    ) -> Result<Option<Vec<Node>>, LowerError> {
+        if self.menu_parent.is_some() || !self.platform_presents() {
+            return Ok(None);
+        }
+        let [Node::Element {
+            tag,
+            positional,
+            attrs,
+            ..
+        }] = children
+        else {
+            return Ok(None);
+        };
+        if tag != "image"
+            || !matches!(positional.as_slice(), [Expr::Str(s, _)] if s.starts_with("symbol:"))
+        {
+            return Ok(None);
+        }
+        let attr = |key: &str| attrs.iter().rfind(|a| a.name == key);
+        let hidden = attr("aria-hidden").filter(|a| {
+            matches!(a.value, Expr::Bool(true, _))
+                || matches!(
+                    crate::values::aria_bool_literal(&a.value),
+                    Some(Expr::Bool(true, _))
+                )
+        });
+        let points = |key| match attr(key)?.value {
+            Expr::Number(n, _) if n > 0.0 && n.is_finite() => Some(n),
+            _ => None,
+        };
+        let square = matches!((points("width"), points("height")), (Some(w), Some(h)) if w == h)
+            && attr("font-size").is_none();
+        if !square && hidden.is_none() {
+            return Ok(None);
+        }
+        let mut face = children.to_vec();
+        let Node::Element { attrs, .. } = &mut face[0] else {
+            unreachable!()
+        };
+        attrs.retain_mut(|a| match a.name.as_str() {
+            "aria-hidden" if hidden.is_some() => false,
+            "height" if square => false,
+            "width" if square => {
+                a.name = "font-size".into();
+                true
+            }
+            _ => true,
+        });
+        if let Some(a) = hidden {
+            if !controls::button_labelled(button)
+                && self.check_native_face(button, &face, a.span).is_ok()
+            {
+                return err("lower-button-content", "An `image` with `aria-hidden=true` cannot name its bar button. Give the `button` an `aria-label` that is never empty.", a.span);
+            }
+        }
+        Ok(Some(face))
     }
 
     fn always_titled(&self, children: &[Node]) -> bool {

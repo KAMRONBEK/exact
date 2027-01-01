@@ -24,6 +24,8 @@ struct ExactSceneTarget {
 }
 protocol MacFormControl {}
 final class Snapshot {
+  func firstChild(_ id: UInt32, only: Bool) -> UInt32? { only && id == 16 ? 17 : nil }
+  func font(_ id: UInt32) -> Float? { id == 17 ? 24 : nil }
   var selector = Node()
   var selected = "a"
   var header = ExactSceneTarget(revision: 1, node: 13, generation: 1)
@@ -65,26 +67,37 @@ func macSidebarDivider(_ owner: MacToolbarHost, _ id: NSToolbarItem.Identifier) 
   nil
 }
 
+func macTemplateIcon(_ name: String, _ points: CGFloat) -> NSImage? { nil }
+
 @MainActor func checkScopes() {
   _ = NSApplication.shared
   let host = SessionView()
   let snapshot = host.snapshot!
   let owner = MacToolbarHost.of(host)
   host.window.toolbar = owner.toolbar
+  func project(_ id: UInt32, _ symbol: String) -> MacToolbarHost.ItemSpec {
+    let row = snapshot.selector
+    let node = snapshot.selector
+    let title = "a b"
+    let display = "Choice"
+    let enabled = true
+    let scopes = row.flags & 1024 != 0
+    // Project the item.
+    return item
+  }
+  snapshot.selector.flags = 0
+  let gear = project(16, "gearshape").icon
+  let expected = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)?
+    .withSymbolConfiguration(.init(pointSize: 24, weight: .regular))
+  precondition(gear != nil && gear?.size == expected?.size, "lost toolbar symbol size")
+  snapshot.selector.flags = 1024
   func apply(_ whole: Bool = false) -> MacSearchScopes {
     let updated = owner.actions.update(
       whole: whole, candidates: whole ? [13] : [], changed: [13], removed: [],
       reordered: false, refreshAll: false, roots: [13], parent: { _ in -1 },
       children: snapshot.children
     ) { id in
-      let row = snapshot.selector
-      let node = snapshot.selector
-      let title = "a b"
-      let display = "Choice"
-      let symbol = ""
-      let enabled = true
-      let scopes = row.flags & 1024 != 0
-      // Project the selector.
+      let item = project(id, "")
       return MacToolbarHost.Action(route: 1, ordinal: 0, item: item)
     }
     if updated { owner.sync(items: owner.actions.values.map(\.item), showBack: false) }

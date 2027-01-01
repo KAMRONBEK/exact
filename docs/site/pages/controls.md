@@ -147,6 +147,32 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 `destructive=true` marks a button that deletes or discards. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. For example, a plain iOS button outside a list can keep its accent color when the role changes. An authored color or tint keeps the role. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
 
+In a native iOS or macOS toolbar, name an icon button with `aria-label`. If its only child is a fixed symbol such as `image "symbol:ellipsis"`, you can mark the image `aria-hidden=true`. To request a point size, give `width` and `height` the same positive number, as in `width=24 height=24`. Omit both when you set `font-size` or want the system size. The bar still sets the tap target.
+
+This iOS header button opens a menu. Put `press` on the menu action and `popovertargetaction="show"` on the opener.
+
+```contract
+routes nav:
+  home "/"
+component App:
+  state favorite = false
+  action toggleFavorite:
+    favorite = !favorite
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Event"
+            button popovertarget="event-detail-menu" popovertargetaction="show" aria-label="More":
+              image "symbol:ellipsis" width=24 height=24 aria-hidden=true
+          column id="event-detail-menu" popover="auto" role="menu" aria-label="Event actions":
+            button role="menuitem" press=toggleFavorite popovertarget="event-detail-menu" popovertargetaction="hide":
+              text (favorite ? "Remove from favorites" : "Add to favorites")
+          if favorite:
+            text "Favorite"
+```
+
 Set [`-exact-control-size`](#set-the-size-of-a-control) on a button or a group of controls.
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.

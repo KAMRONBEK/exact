@@ -477,9 +477,7 @@ fn menu_children(mounts: &Mounts<'_>) -> (Vec<Vec<NodesId>>, BTreeSet<NodesId>) 
 }
 
 fn standalone(plan: &Plan, node: &NodesRow) -> bool {
-    use PropId::*;
-    let actions = [Commandfor, Command, ContextPopover, Popover, Href];
-    node_props(plan, node).all(|b| actions.iter().all(|&key| key as u16 != b.id))
+    crate::classify::other_action(plan, node).is_none()
 }
 
 fn is_button(plan: &Plan, node: &NodesRow) -> bool {

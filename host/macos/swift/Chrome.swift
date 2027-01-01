@@ -39,6 +39,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
     var detail: String?
     var hasMenu = false
     var group = MacToolbarGroup()
+    var symbolPoints: Float?
   }
 
   struct Action: Equatable {
@@ -282,7 +283,13 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
 extension MacToolbarHost.ItemSpec {
   @MainActor var icon: NSImage? {
     symbolName.flatMap {
-      macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: title)
+      if let icon = macTemplateIcon($0, symbolPoints.map { CGFloat($0) } ?? 17) {
+        return icon
+      }
+      let image = NSImage(systemSymbolName: $0, accessibilityDescription: title)
+      guard let symbolPoints else { return image }
+      return image?.withSymbolConfiguration(
+        .init(pointSize: CGFloat(symbolPoints), weight: .regular))
     }
   }
 }

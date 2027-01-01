@@ -478,3 +478,59 @@ fn destructive_button_restores_the_default_face() {
         assert_eq!(face.map(|(row, _)| row.flags), (turn != 1).then_some(128));
     }
 }
+
+#[test]
+fn native_header_publishes_the_symbol_size_on_the_only_child() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let source = r#"
+routes nav:
+  home "/"
+component App:
+  state selected = false
+  action toggle:
+    selected = !selected
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Event"
+            button press=toggle aria-label="More" testId="more":
+              image "symbol:ellipsis" width=24 height=24 aria-hidden=true
+"#;
+    for (app, bar) in [
+        (source.to_owned(), true),
+        (
+            source.replace("main navigationKey=`${top(nav).id}`:", "main:"),
+            false,
+        ),
+    ] {
+        std::fs::write(&path, app).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, "ios").unwrap()
+        else {
+            unreachable!()
+        };
+        let plan = Plan::decode(&plan.encode()).unwrap();
+        let mut inputs = host(sample_at(402., 874.).viewport());
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let mut links = exact_core_link::dynamic_images(inputs.column);
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+        let mut engine = CoreEngine::selected(&plan, 1, inputs, links).unwrap();
+        engine.set_native_button_sizing(true);
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let button = node_id(&mut engine, "more");
+        #[cfg(exact_native)]
+        assert_eq!(scene.row::<exact_scene::ChromeItem>(button).is_some(), bar);
+        let [image] = scene.item(button).unwrap().children.as_slice() else {
+            panic!("expected one symbol")
+        };
+        assert_eq!(
+            scene.row::<exact_scene::Font>(*image).map(|(f, _)| f.size),
+            bar.then_some(24.)
+        );
+    }
+}

@@ -785,6 +785,14 @@ extension SessionView {
       notifyNavigationObservers(controller, itemsOnly: true)
     }
   }
+  private func barImage(_ symbol: String, _ id: UInt32, _ scene: Snapshot) -> UIImage? {
+    guard !symbol.isEmpty else { return nil }
+    let points = scene.firstChild(id, only: true).flatMap { scene.font($0) }
+    let image = symbolImage(symbol, points: points.map { CGFloat($0) } ?? 22)
+    guard let points, image?.isSymbolImage == true else { return image }
+    return image?.applyingSymbolConfiguration(.init(pointSize: CGFloat(points)))
+  }
+
   @discardableResult func applyChromeBarItems(
     _ controller: UIViewController, routeNode: UInt32, chrome: ExactSceneChrome?, in s: Snapshot
   ) -> Bool {
@@ -898,7 +906,7 @@ extension SessionView {
         barButton.toolbarGroup = item.group
       } else {
         let (title, symbol, label) = decodeChromeItemSpec(item.spec)
-        let image = symbolImage(symbol, points: 22)
+        let image = barImage(symbol, id, s)
         let role = barRole(item.flags)
         // UIKit draws a role that shows nothing of the app's, and ignores a title set on it.
         let spinner = barSpinner(symbol)
@@ -1216,6 +1224,12 @@ extension SessionView {
           (item as? ProjectedBarButton)?.applyFace(id, in: s, host: self)
         }
       #endif
+      for (id, item) in projectedBarItems where ancestors.contains(id) && item.image != nil {
+        guard let child = s.firstChild(id, only: true), touched.contains(child)
+        else { continue }
+        let symbol = decodeChromeItemSpec(chromeSideText(.chromeitem, id)).1
+        if !symbol.isEmpty { item.image = barImage(symbol, id, s) }
+      }
       refreshChromeBadges(self, touched, ancestors)
       if !changed { refreshWordmarks(self, ancestors, itemRoutes) }
     }

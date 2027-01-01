@@ -1401,3 +1401,18 @@ extension ChromeBarItemsMain {
     session.applyNavigationChrome(changed: true, coverage: [])
   }
 }
+
+extension Snapshot {
+  func firstChild(_ id: UInt32, only: Bool) -> UInt32? {
+    let kids = children(id)
+    return only && kids.count != 1 ? nil : kids.first
+  }
+}
+
+extension SessionView {
+  func symbolImage(_ key: String, points: CGFloat = 17) -> UIImage? {
+    guard !key.isEmpty else { return nil }
+    symbolPoints = points
+    return UIImage(systemName: key)
+  }
+}

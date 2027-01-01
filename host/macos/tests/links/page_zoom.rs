@@ -219,11 +219,18 @@ fn toolbar_scopes_follow_the_value_and_replacement_generation() {
     let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
     let factory = &links[links.find("@MainActor func macToolbarScopes(").unwrap()..];
     let factory = &factory[..factory.find("\n}").unwrap() + 2];
+    let points = links
+        .lines()
+        .find(|line| line.contains("let points = symbol."))
+        .unwrap();
     let spec = &links[links.find("    let states = (scopes ?").unwrap()..];
     let spec = &spec[..spec.find("    return MacToolbarHost.Action(").unwrap()];
     let chrome = include_str!("../../swift/Chrome.swift");
     let rules = include_str!("../../swift/WorkspaceRules.swift");
-    let probe = include_str!("../ToolbarScopes.swift").replace("// Project the selector.", spec);
+    let icon = &chrome[chrome.find("extension MacToolbarHost.ItemSpec {").unwrap()..];
+    let icon = &icon[..icon.find("\n}").unwrap() + 2];
+    let probe = include_str!("../ToolbarScopes.swift")
+        .replace("// Project the item.", &format!("{points}\n{spec}"));
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("main.swift");
     std::fs::write(
@@ -233,6 +240,7 @@ fn toolbar_scopes_follow_the_value_and_replacement_generation() {
             &chrome[..chrome.find("    configureAction(item, spec)").unwrap()],
             "return nil\n}\n@objc func handleBack(_ sender: Any?) {}\n}",
             factory,
+            icon,
             include_str!("../../../../apple/scene/SearchOptions.swift"),
             include_str!("../../swift/SearchScopes.swift"),
             &probe,

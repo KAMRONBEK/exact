@@ -239,6 +239,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     }
     if isMacSearchCommand(snapshot, id) || projectsSearchTokens(snapshot, id) { return nil }
     let (title, symbol, label) = decodeLenPrefixed3(snapshot.sideText(id, .chromeitem))
+    let points = symbol.isEmpty ? nil : snapshot.firstChild(id, only: true).flatMap { snapshot.font($0) }
 "#,
         optional(selected.archive_plan.bar_placement, r#"
     if row.flags & 64 != 0 {
@@ -269,7 +270,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
         enabled: snapshot.acceptsTarget(id, generation: node.generation) && row.flags & 2 == 0,
         leading: false, flags: flags,
         detail: name.isEmpty || title.isEmpty || name == title ? nil : name,
-        hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
+        hasMenu: snapshotContextMenuTarget(snapshot, id) != nil, symbolPoints: points)
       return MacToolbarHost.Action(route: 0, ordinal: row.ordinal, item: item)
     }
 "#),
@@ -286,7 +287,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty || row.flags & macSegmentFlag != 0 && !title.isEmpty ? nil : symbol,
       nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
       flags: row.flags & (2048 | 512 | 1024 | macPriorityMask | macHeaderDefaultFlag | macSegmentFlag), detail: scopes ? "\(node.generation) \(title) \(states) \(Array(snapshot.text(id).utf8))" : nil,
-      hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
+      hasMenu: snapshotContextMenuTarget(snapshot, id) != nil, symbolPoints: points)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
 "#,

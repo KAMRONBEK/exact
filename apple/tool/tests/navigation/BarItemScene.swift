@@ -179,6 +179,8 @@ final class Snapshot {
   var generations: [UInt32: UInt32] = [:]
 
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
+  var gearPoints: Float = 24
+  func font(_ id: UInt32) -> Float? { id == 91 ? gearPoints : nil }
   func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) }
   func node(_ id: UInt32) -> ExactSceneNode? {
@@ -320,12 +322,6 @@ final class SessionView: UIView {
     return light == 0x0000_ffff ? .blue : .red
   }
   var symbolPoints: CGFloat = 0
-  func symbolImage(_ key: String, points: CGFloat = 17) -> UIImage? {
-    if !key.isEmpty { symbolPoints = points }
-    return key.isEmpty
-      ? nil
-      : UIImage(systemName: key, withConfiguration: UIImage.SymbolConfiguration(pointSize: points))
-  }
   func entryGroups() -> [UInt32: [ExactSceneEntry]] { entriesByOutlet }
   func modalEntryGroups() -> [(
     group: UInt32, outlet: UInt32, presentation: Int, entries: [ExactSceneEntry]
@@ -830,13 +826,13 @@ struct ChromeBarItemsMain {
     snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 24] =
       "0:9:gearshape8:Settings"
 
+    snap.kids[24] = [91]
     snap.colours[24] = ExactSceneTextColour(light: 0xff00_00ff, dark: 0x0000_ffff)
     snap.faces[24] = ButtonFaceOverride(style: borderedProminentStyle)
     session.applyNavigationChrome(changed: true, coverage: [21])
     check(headerView.isHidden, "authored header view must be hidden when covered by native bar")
     check(detailVC.title == "Detail", "native title must match header heading")
 
-    // Leading item supplements Back button.
     check(
       detailVC.navigationItem.leftItemsSupplementBackButton,
       "leading items must supplement Back button")
@@ -845,6 +841,16 @@ struct ChromeBarItemsMain {
       leftItems.count == 1 && leftItems[0].title == "Edit",
       "expected 1 leading item 'Edit', got \(leftItems.count)")
 
+    func checkGear(_ points: CGFloat) {
+      let expected = UIImage(
+        systemName: "gearshape", withConfiguration: UIImage.SymbolConfiguration(pointSize: points))
+      let gear = detailVC.navigationItem.rightBarButtonItem?.image
+      check(gear != nil && gear?.size == expected?.size, "wrong gear size at \(points) points")
+    }
+    checkGear(24)
+    snap.gearPoints = 16
+    session.applyNavigationChrome(changed: false, coverage: [], touched: [91], ancestors: [24])
+    checkGear(16)
     checkTitles(session, nav.navigationBar, detailVC.navigationItem)
 
     let screen = ScreenController()

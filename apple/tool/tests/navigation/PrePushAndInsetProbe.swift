@@ -173,6 +173,7 @@ final class Snapshot {
   func parent(_ id: UInt32) -> Int {
     kids.first { $0.value.contains(id) }.map { Int($0.key) } ?? -1
   }
+  func font(_ id: UInt32) -> Float? { nil }
   func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
   func name(_ id: UInt32) -> String { names[id] ?? "" }
   func text(_ id: UInt32) -> String { "" }

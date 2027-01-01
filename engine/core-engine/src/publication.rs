@@ -1033,6 +1033,20 @@ impl<const SELECT: u32> Sites<SELECT> {
                 side(sides, exact_scene::BoxEdges::new(node, extend));
             }
         }
+        // The Apple image companion supplies the image later. Its font belongs
+        // to the core snapshot that the bar and the button both read.
+        #[cfg(not(exact_canvas_images))]
+        if SELECT & exact_core_plan::IMAGES != 0 && site.node_type == NodeType::Image as u8 {
+            if let Some(layout) = row.layout.filter(|l| l.text.font()) {
+                if row
+                    .properties
+                    .string(StringProperty::ImageSource)
+                    .is_some_and(|s| s.starts_with("symbol:"))
+                {
+                    side(sides, Font::new(node, layout.text.size(layout.font_size)));
+                }
+            }
+        }
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
             let resolve = if self.portable_symbols {

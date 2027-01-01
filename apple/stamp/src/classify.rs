@@ -1146,25 +1146,13 @@ fn classify_plan(
     }
     let admission = crate::popovers::inspect(plan, |_, _| false);
     if let Some(message) = admission.message() {
-        use crate::popovers::{last_prop, single_constant_word};
-        use exact_schema::PropId::*;
         let kind = "uikit_popover_unsupported";
-        let word = |id, key| single_constant_word(plan, &last_prop(plan, &plan.node(id), key)?);
-        // A bad action also disqualifies its menu and opener. Point at the action first.
-        let shows_menu = |&&id: &&NodesId| {
-            word(id, Popovertargetaction)
-                .is_some_and(|s| exact_core_plan::native_tables::is_popover_show_action(&s))
-                && plan.node(id).parent.is_some_and(|parent| {
-                    word(parent, AccessibilityRole).as_deref() == Some("menu")
-                        && word(parent, Id)
-                            .is_some_and(|name| word(id, Popovertarget) == Some(name))
-                })
-        };
+        let boxed = map.boxed_bar_buttons(plan, &admission.refused);
+        let action = menu_button_error(plan, &admission.refused);
         let site = if let Some(id) = admission.invalid_previews.first() {
             Some((id, message.as_str()))
-        } else if let Some(id) = admission.refused.iter().find(shows_menu) {
-            let rule = r#"A menu action cannot show its own menu. Use popovertargetaction="hide" on the action and "show" on the button that opens the menu."#;
-            Some((id, rule))
+        } else if let Some((id, rule)) = action.as_ref().or(boxed.first()) {
+            Some((id, rule.as_str()))
         } else {
             admission.refused.first().map(|id| (id, message.as_str()))
         };

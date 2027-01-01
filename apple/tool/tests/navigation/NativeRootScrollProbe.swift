@@ -113,6 +113,7 @@ final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   var childrenByNode: [UInt32: [UInt32]] = [:]
+  func font(_ id: UInt32) -> Float? { nil }
   func children(_ id: UInt32) -> [UInt32] { childrenByNode[id] ?? [] }
   func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
   var parentOfSketch: Int64 = -1
