@@ -288,3 +288,21 @@ fn web_check_jobs_preserves_findings_and_requires_a_positive_web_limit() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn static_web_json_survives_a_non_utf8_argument() {
+    use std::os::unix::ffi::OsStrExt;
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["--static-web", "build"])
+        .arg(std::ffi::OsStr::from_bytes(b"bad\xff"))
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(result["findings"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("not UTF-8"));
+}

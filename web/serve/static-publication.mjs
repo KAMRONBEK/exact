@@ -278,6 +278,14 @@ export function staticPublication(dist, {previewOrigin} = {}) {
         || (worker && loadsBlobs(policy))
         || /; worker-src [^;]*blob:;/.test(policy) !== (blobWasm || stateless)
         || !(unfinished && !wasm) && policy.includes(" 'wasm-unsafe-eval'") !== (blobWasm || wasm || readerWasm && !plain.has(file))) {
+      if (blobWasm && typeof policy === 'string' &&
+          (!policy.includes(" 'wasm-unsafe-eval'") || !/; worker-src [^;]*blob:;/.test(policy)) &&
+          [...files.keys()].some(file => /^drawers\/[A-Za-z0-9_-]{22}[0-9]+\.wasm$/.test(file))) {
+        const rebuild = result.request_server
+          ? 'Repeat exact build web --release with --request-server and the original --public-source flags. Deploy the new private file with the site and update the trusted SHA-256 pin.'
+          : 'Rebuild from the app directory with exact build web --release --out dist --json > dist.json';
+        throw Error('The recorded policy for ' + file + ' blocks web_drawers. ' + rebuild);
+      }
       throw Error('Invalid recorded policy for ' + file);
     }
   }

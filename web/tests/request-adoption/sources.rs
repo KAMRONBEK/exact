@@ -223,6 +223,7 @@ pub(super) fn hero() -> String {
 pub(super) fn drawing() -> String {
     let wider = "  state extra = 0\n  action widen:\n    extra = 60\n  action again";
     let bar = r#"        canvas surface=bar(item.price + extra) width=120 height=40 aria-label="Price"
+        canvas surface=pixels(1) width=8 height=8 aria-label="Swatch"
         button "Widen" press=widen testId="widen"
         SaveButton()
 "#;

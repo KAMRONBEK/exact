@@ -183,11 +183,6 @@ fn request_export_names_unsupported_features_before_publishing() {
             json!({"surfaces":{"meter":"m::Meter"}}),
             surface,
         ),
-        (
-            "drawing surfaces",
-            json!({"web_drawers":{"meter":{"wasm":"drawer.wasm","memory_pages":1}}}),
-            surface,
-        ),
     ];
     for (name, mut manifest, view) in cases {
         manifest["app"] = json!({"id":"dev.exact.web.export","name":"Export"});
@@ -204,18 +199,6 @@ fn request_export_names_unsupported_features_before_publishing() {
             source
         };
         let app = app_of(&manifest.to_string(), &source, &[]);
-        if name == "drawing surfaces" {
-            let drawer = wat::parse_str(
-                r#"(module
-                (@custom "exact.drawer.layout" "{\"version\":3,\"args\":[]}")
-                (memory (export "memory") 1 1)
-                (global (export "__heap_base") i32 (i32.const 8))
-                (func (export "draw_layout") (result i32) i32.const 1826105702)
-                (func (export "draw_run") (param i32 i32 i32) (result i32) i32.const 0))"#,
-            )
-            .unwrap();
-            std::fs::write(app.path().join("drawer.wasm"), drawer).unwrap();
-        }
         let site = release_at(app.path(), app.path().join("site"));
         let recording = crate::build_record::Recording {
             toolchain: "test",

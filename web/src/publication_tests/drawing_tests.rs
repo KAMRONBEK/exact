@@ -74,5 +74,34 @@ if (!/^script-src [^;]* 'wasm-unsafe-eval'.*; worker-src [^;]*blob:;/.test(polic
         ));
         let error = String::from_utf8_lossy(&run.stderr);
         assert!(run.status.success(), "{name} {error}");
+        if name == "head" {
+            let mut stale = serde_json::to_string(&built).unwrap();
+            stale = stale
+                .replace(" 'wasm-unsafe-eval'", "")
+                .replace("; worker-src blob:", "");
+            let mut envelope: serde_json::Value = serde_json::from_str(&stale).unwrap();
+            for export in [false, true] {
+                if export {
+                    envelope["result"]["request_server"] =
+                        json!({"path":"private.json","sha256":"0".repeat(64)});
+                }
+                fs::write(request.out.with_extension("json"), envelope.to_string()).unwrap();
+                let run = crate::tests::bun::run(&format!(
+                    r#"import {{staticPublication}} from './serve/static-publication.mjs';
+try {{ staticPublication({}); }} catch (error) {{ console.error(error.message); process.exit(1); }}"#,
+                    json!(request.out)
+                ));
+                let error = String::from_utf8_lossy(&run.stderr);
+                assert!(!run.status.success());
+                assert!(
+                    error.contains("blocks web_drawers")
+                        && error.contains("exact build web --release"),
+                    "{error}"
+                );
+                for flag in ["--request-server", "--public-source", "SHA-256"] {
+                    assert_eq!(error.contains(flag), export, "{error}");
+                }
+            }
+        }
     }
 }

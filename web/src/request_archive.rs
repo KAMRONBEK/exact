@@ -92,6 +92,8 @@ pub(crate) struct Archive {
     public: BTreeSet<String>,
     pages: Pages,
     options: crate::routes::codec::Options,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drawings: Option<crate::drawing::Drawings>,
     app_module: crate::app_data::esm::AppModule,
     #[serde(default, skip_serializing_if = "is_default")]
     modules: crate::modules::Modules,
@@ -263,7 +265,6 @@ impl Server {
             (!replies.sites.is_empty(), "live Markdown"),
             (*sdui_document, "server-driven surfaces"),
             (worlds.enabled(), "game surfaces"),
-            (drawings.enabled(), "drawing surfaces"),
         ];
         for (present, feature) in unsupported {
             if present {
@@ -307,6 +308,7 @@ impl Server {
                 .clone(),
             pages: self.pages,
             options: self.options,
+            drawings: drawings.enabled().then_some(drawings),
             app_module,
             modules: modules.clone(),
             motion: motion.clone(),
@@ -514,6 +516,7 @@ fn restore(
         "light dark" => "light dark",
         _ => return Err("Invalid color scheme in the request server".into()),
     };
+    census.drawings = archive.drawings.unwrap_or_default();
     census.modules = archive.modules;
     census.motion = archive.motion;
     census.media = archive.media;
@@ -543,6 +546,7 @@ fn restore(
         .collect();
     census.css_sheet = crate::css_sheet::Sheet::of(&classes);
     plan.facts.app_id = census.app_id.clone();
+    plan.facts.drawings = census.drawings.clone();
     plan.facts.modules = census.modules.clone();
     plan.facts.app_module = archive.app_module;
     plan.facts.kept_pictures = archive.kept_pictures.map(Arc::new);

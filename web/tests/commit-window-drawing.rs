@@ -37,7 +37,7 @@ component App
     assert_eq!(ids, ["web.control-readonly"]);
 }
 
-const PIXELS: &str = r#"(func (export "draw_rgba") (param $input i32) (param i32) (param $out i32) (param $bytes i32) (result i32)
+pub(super) const PIXELS: &str = r#"(func (export "draw_rgba") (param $input i32) (param i32) (param $out i32) (param $bytes i32) (result i32)
     (local $at i32) (local $param i32)
     (local.set $param (i32.trunc_f64_u (f64.load offset=24 (local.get $input))))
     (loop $next

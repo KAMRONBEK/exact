@@ -11,7 +11,10 @@ fn build(args: &[String], json: bool) -> Result<exact_op::Envelope, String> {
         surfaces: Some(exact_cli::web_surfaces::compile),
     };
     let recording = Some(&recording);
-    let mut envelope = if let Some(embed) = &options.embed {
+    let mut envelope = if let Some(sources) = &options.request_sources {
+        let names: Vec<_> = sources.iter().map(String::as_str).collect();
+        web::request::build_public(&options.build, recording, &names)
+    } else if let Some(embed) = &options.embed {
         web::build_recorded_embed(&options.build, embed, recording)
     } else if options.agent_manifest {
         web::build_recorded_with_agent_manifest(&options.build, recording)
@@ -38,7 +41,7 @@ pub fn main() {
         .map(|s| s.into_string())
         .collect();
     let args = given.as_deref().unwrap_or_default();
-    let json = args.iter().any(|s| s == "--json");
+    let json = std::env::args_os().skip(2).any(|s| s == "--json");
     let mut envelope = match &given {
         Ok(args) => build(args, json).unwrap_or_else(|message| {
             let maps = !json && args.iter().any(|arg| arg == "--map");
@@ -70,6 +73,7 @@ pub fn main() {
 }
 
 pub(super) struct Options {
+    request_sources: Option<Vec<String>>,
     build: exact_static_web::Build,
     previous: Option<PathBuf>,
     app_source_maps: bool,
@@ -86,20 +90,24 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
         .get(1)
         .filter(|s| !s.starts_with('-'))
         .ok_or("Expected an app directory")?;
+    let mut sources = Vec::new();
     let mut flags = std::collections::BTreeSet::new();
     let mut values = std::collections::BTreeMap::new();
     let mut args = args[2..].iter().map(String::as_str);
     while let Some(flag) = args.next() {
         match flag {
             "--dev" | "--json" | "--closure" | "--map" | "--agent-manifest" | "--test-hooks"
-            | "--embed"
+            | "--embed" | "--request-server"
                 if flags.insert(flag) => {}
-            "--out" | "--fragment" | "--previous" | "--history" | "--element" => {
+            "--out" | "--fragment" | "--previous" | "--history" | "--element"
+            | "--public-source" => {
                 let value = args
                     .next()
                     .filter(|s| !s.starts_with('-'))
                     .ok_or_else(|| format!("{flag} needs a value"))?;
-                if values.insert(flag, value).is_some() {
+                if flag == "--public-source" {
+                    sources.push(value.to_owned());
+                } else if values.insert(flag, value).is_some() {
                     return Err(format!("{flag} is repeated"));
                 }
             }
@@ -114,6 +122,13 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
     let fragment = values.get("--fragment").copied().map(str::to_owned);
     let element = values.get("--element").copied().map(str::to_owned);
     let app_source_maps = flags.contains("--map");
+    let export = flags.contains("--request-server");
+    if export && (development || embed_flag || agent_manifest || fragment.is_some()) {
+        return Err("--request-server needs a standalone release without --dev, --embed, --agent-manifest or --fragment".into());
+    }
+    if !export && !sources.is_empty() {
+        return Err("--public-source needs --request-server".into());
+    }
     if app_source_maps && !flags.contains("--json") {
         return Err("--map needs --json to return private TypeScript maps".into());
     }
@@ -156,6 +171,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
         custom_element: element,
     });
     Ok(Options {
+        request_sources: export.then_some(sources),
         build: exact_static_web::Build {
             app: PathBuf::from(app),
             out: PathBuf::from(values.get("--out").ok_or("Expected --out DIRECTORY")?),
@@ -176,6 +192,40 @@ mod tests {
 
     fn s(args: &[&str]) -> Vec<String> {
         args.iter().map(|v| (*v).to_owned()).collect()
+    }
+
+    #[test]
+    fn request_export_needs_a_standalone_release() {
+        assert!(flags(&["--public-source", "lookup"]).is_err());
+        for mode in ["--dev", "--embed", "--agent-manifest"] {
+            assert!(flags(&["--request-server", mode]).is_err());
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path().join("site");
+        let app = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/tests/request-public");
+        let result = build(
+            &s(&[
+                "build",
+                app,
+                "--out",
+                out.to_str().unwrap(),
+                "--request-server",
+                "--public-source",
+                "lookup",
+                "--json",
+            ]),
+            true,
+        )
+        .unwrap();
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let private = &result.result["request_server"];
+        web::request::load_public(
+            &out,
+            private["path"].as_str().unwrap().as_ref(),
+            private["sha256"].as_str().unwrap(),
+            &["lookup"],
+        )
+        .unwrap();
     }
 
     #[test]

@@ -632,6 +632,23 @@ fn documents_and_fragments_both_check_source_arguments() {
 }
 
 #[test]
+fn preparation_refusal_keeps_the_reason_in_the_server_log() {
+    let answer = |log: &mut dyn io::Write| {
+        let page = Answer::preparation_refused("/details/:id", "private/file", log);
+        assert_eq!(page.status, 500);
+        assert!(page.html.contains("This route cannot be served"));
+        assert!(!page.html.contains("private/file"));
+    };
+    let mut log = Vec::new();
+    answer(&mut log);
+    assert_eq!(log, b"Cannot serve /details/:id: private/file\n");
+
+    let (reader, mut writer) = io::pipe().unwrap();
+    drop(reader);
+    answer(&mut writer);
+}
+
+#[test]
 fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
     for (manifest, source, file) in [
         (MANIFEST, FIXTURE.to_owned(), ("app.rs", RUST)),
@@ -640,6 +657,8 @@ fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
         let server = prepared_with(manifest, &source, &[file], &[]).unwrap();
         let page = render_interactive(&server, "/details/7", LIMITS, no_get).unwrap();
         assert_eq!(page.status, 500, "{page:?}");
+        assert!(page.html.contains("This route cannot be served"));
+        assert!(!page.html.contains("lookup"));
         let why = page.refusal.unwrap();
         assert_eq!(why, "Serve the published shell for lookup()");
         let refused: Vec<_> = server.refusals().collect();
@@ -712,7 +731,13 @@ fn app_source_active_package_names_the_read_and_route() {
     let refused = |server: &Server, url: &str, route: &str| {
         let page =
             render_public(server, url, LIMITS, no_get, |_| panic!("unexpected call")).unwrap();
-        assert!(page.html.is_empty());
+        assert_eq!(page.status, 500);
+        if server.refusals().next().is_some() {
+            assert!(page.html.contains("This route cannot be served"));
+            assert!(!page.html.contains("notificationStatus"));
+        } else {
+            assert!(page.html.is_empty());
+        }
         let why = page.refusal.unwrap();
         let needs = format!("{route} needs notificationStatus()");
         assert!(why.starts_with(&needs) && why.contains("package"), "{why}");

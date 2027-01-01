@@ -23,7 +23,8 @@ use std::{
 pub(crate) const WRAPPER: &str = "position:relative;isolation:isolate;";
 const STYLE: &str = "position:absolute;z-index:-1;pointer-events:none;border-radius:inherit;";
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Drawer {
     index: usize,
     layout: String,
@@ -36,7 +37,8 @@ pub(crate) enum Transport {
     PageTrial,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Drawings {
     by_name: BTreeMap<String, Drawer>,
     carrier: String,
