@@ -1228,3 +1228,108 @@ fn a_refused_label_keeps_the_row_name_and_recovers() {
         );
     }
 }
+
+#[test]
+fn wrapped_labels_keep_the_button_and_charge_only_the_text() {
+    let source = r#"component App
+  state caption = "a"
+  state chosen = -1
+  action change(next: string)
+    caption = next
+  action choose(id: number)
+    chosen = id
+  view
+    column
+      for i in range(3) key=i
+        button width=(40 + i) testId=`pick-${i}` press=choose(i)
+          text caption font-size=12 testId=`cell-${i}`
+"#;
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
+    let button = s.target("pick-2").unwrap();
+    let label = s.target("cell-2").unwrap();
+    let before = installed_rows(&s).1.clone();
+    let initial = rows_charge(&mut s).0;
+    *rows_charge(&mut s).1 = initial + 14;
+    assert!(s.action(ActionsId(0), &[Value::str("longer")]).is_err());
+    assert_eq!(rows_charge(&mut s).0, initial);
+    assert_eq!(s.reader().get(label).unwrap().text, "a");
+    *rows_charge(&mut s).1 = initial + 15;
+    for text in ["longer", "三", "a"] {
+        let start = s.core().table_work().read();
+        s.action(ActionsId(0), &[Value::str(text)]).unwrap();
+        assert_eq!(rows_charge(&mut s).0, initial - 3 + 3 * text.len());
+        assert_eq!(s.reader().get(label).unwrap().text, text);
+        assert_eq!(s.target("cell-2"), Some(label));
+        assert_eq!(s.target("pick-2"), Some(button));
+        for id in [button, label] {
+            assert!(!before.fields(id).is_empty());
+            assert!(core::ptr::eq(before.fields(id), s.row_fields(id)));
+        }
+        let end = s.core().table_work().read();
+        assert_eq!(end.rows_rendered, start.rows_rendered);
+        if cfg!(debug_assertions) {
+            assert_eq!(end.bindings_run - start.bindings_run, 3);
+        }
+    }
+    s.dispatch(button, EventKind::Press, None).unwrap();
+    assert_eq!(s.slot(SlotsId(1)).unwrap().as_number(), Some(2.));
+}
+
+#[test]
+fn wrapped_labels_refresh_a_changing_parent() {
+    let source = r#"component App
+  state tick = 1
+  action bump
+    tick = tick + 1
+  view
+    column
+      for i in range(2) key=i
+        row testId=`row-${tick}-${i}`
+          text tick.toString() testId=`item-${i}`
+"#;
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
+    let row = s.target("row-1-1").unwrap();
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(s.target("row-2-1"), Some(row));
+    assert_eq!(s.target("row-1-1"), None);
+    assert_eq!(
+        s.reader().get(s.target("item-1").unwrap()).unwrap().text,
+        "2"
+    );
+}
+
+#[test]
+fn wrapped_labels_follow_partial_reads_and_restore_a_refused_caption() {
+    let source = r#"component App
+  state left = "a"
+  state right = "b"
+  action change(next: string)
+    left = next
+  view
+    column
+      for i in range(4) key=i
+        row width=32
+          text `#${i % 2 == 0 ? left : right}` testId=`cell-${i}`
+"#;
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
+    let ids = [0, 1, 2, 3].map(|i| s.target(&format!("cell-{i}")).unwrap());
+    let full = "x".repeat(exact_plan::strings::MAX_STRING);
+    for (input, expected) in [("two", "#two"), (full.as_str(), ""), ("last", "#last")] {
+        let start = s.core().table_work().read();
+        s.action(ActionsId(0), &[Value::str(input)]).unwrap();
+        let end = s.core().table_work().read();
+        for (i, id) in ids.into_iter().enumerate() {
+            assert_eq!(s.target(&format!("cell-{i}")), Some(id));
+            assert_eq!(
+                s.reader().get(id).unwrap().text,
+                if i % 2 == 0 { expected } else { "#b" }
+            );
+        }
+        if cfg!(debug_assertions) {
+            assert_eq!(end.bindings_run - start.bindings_run, 2);
+        }
+    }
+}

@@ -1,7 +1,6 @@
 //! Update the fields of stationary leaf rows without replacing their frames.
 //! Only the ordinary publisher touches the style cascade (LLP 1190 C9.2).
 use super::*;
-use exact_core::SmallSort;
 
 pub(super) enum Update {
     Offsets(Vec<Position>),
@@ -142,23 +141,39 @@ impl Rows {
         parent: SlotId,
         scope: &mut dyn Scope,
         previous: &Instances<Value>,
+        indices: impl ExactSizeIterator<Item = usize> + Clone,
     ) -> Result<Option<Patch>, Failure> {
         let Some(mut label) = forest.retained_label(self.region, p) else {
             return Ok(None);
         };
-        if !self.kept.iter().all(|old| {
-            let [id] = old.slots.as_slice() else {
+        if label.wrapper.is_none() && previous.len() != 0 {
+            return Ok(None);
+        }
+        let wrapper = label.wrapper;
+        let target = |row: &Kept| {
+            let [id] = row.slots.as_slice() else {
+                return None;
+            };
+            if let Some(wrapper) = wrapper {
+                let children = turn.collection(*id)?;
+                if turn.declaration(*id) != Some(wrapper) || children.order().len() != 1 {
+                    return None;
+                }
+                Some((*id, children.iter().next()?))
+            } else {
+                Some((parent, *id))
+            }
+        };
+        let rows = indices.map(|i| (i, &self.kept[i]));
+        if !rows.clone().all(|(_, old)| {
+            let Some((_, id)) = target(old) else {
                 return false;
             };
             old.nested.is_empty()
                 && !old.first_else
-                && turn.declaration(*id) == Some(label.declaration)
-                && turn.collection(*id).is_none()
-                && previous
-                    .fields(*id)
-                    .iter()
-                    .map(|(f, _)| f)
-                    .eq(&label.fields)
+                && turn.declaration(id) == Some(label.declaration)
+                && turn.collection(id).is_none()
+                && previous.fields(id).iter().map(|(f, _)| f).eq(&label.fields)
         }) {
             return Ok(None);
         }
@@ -166,15 +181,15 @@ impl Rows {
         let mut patch = Patch::default();
         let mut edits = Vec::new();
         edits
-            .try_reserve_exact(self.kept.len())
+            .try_reserve_exact(rows.len())
             .map_err(CoreFault::from)?;
         let mut empty = BTreeSet::new();
         let mut total = self.bytes;
         #[cfg(test)]
         let mut eager = total;
-        let current = turn.collection(parent).ok_or(CoreFault::StaleBase)?;
-        for (index, row) in self.kept.iter().enumerate() {
-            let slot = row.slots[0];
+        for (index, row) in rows.clone() {
+            let (container, slot) = target(row).ok_or(CoreFault::StaleSlot)?;
+            let current = turn.collection(container).ok_or(CoreFault::StaleBase)?;
             let old = current.row(slot).ok_or(CoreFault::StaleSlot)?;
             let (text, mut reads) = reading_with(scope, empty, |scope| {
                 label.refresh(p, &self.context, scope, &row.item, index)
@@ -193,8 +208,8 @@ impl Rows {
             if budget > exact_plan::strings::MAX_STRING {
                 return Ok(None);
             }
-            let mut key = exact_core_regions::template::address(&self.path, &row.identity);
-            key.push_str("/0");
+            let mut key = prefix(&self.path, &row.identity);
+            key.push_str(if wrapper.is_some() { "/0/0" } else { "/0" });
             total = total
                 .checked_sub(row.bytes)
                 .and_then(|t| t.checked_add(bytes))
@@ -226,45 +241,62 @@ impl Rows {
         if total > self.limit {
             return Err(at_region(Trap::ValueTooLarge { pc: 0 }).into());
         }
+        // The test counter includes each evaluated label. A retained parent
+        // contributes no work, even when its child needs ordinary placement.
+        #[cfg(test)]
+        {
+            patch.rendered = edits.len();
+        }
         patch.bytes = total;
         turn.table_work().count(|c| {
             c.rows_visited += edits.len() as u64;
             c.bindings_run += edits.len() as u64;
         });
-        if exact_core::keyed::tree::update_labels(
-            turn,
-            parent,
-            label.declaration,
-            &mut edits,
-            Value::text,
-        )? {
-            turn.table_work()
-                .count(|c| c.rows_reconciled += edits.len() as u64);
+        let mut publish =
+            |parent, edits: &mut [(SlotId, String, Option<Value>)]| -> Result<(), CoreFault> {
+                if exact_core::keyed::tree::update_labels(
+                    turn,
+                    parent,
+                    label.declaration,
+                    edits,
+                    Value::text,
+                )? {
+                    turn.table_work()
+                        .count(|c| c.rows_reconciled += edits.len() as u64);
+                } else {
+                    // A refused binding can remove the text field. Keep the exact value
+                    // and read set from this evaluation on the ordinary placement path.
+                    let current = turn.collection(parent).ok_or(CoreFault::StaleBase)?;
+                    let updates = edits
+                        .iter_mut()
+                        .map(|(id, key, text)| Placed::Update {
+                            id: *id,
+                            node: Node {
+                                row: exact_core::keyed::text::Row {
+                                    key: core::mem::take(key),
+                                    text: text.take(),
+                                    test_id: current
+                                        .row(*id)
+                                        .and_then(|r| r.text_role()?.1)
+                                        .map(Value::str),
+                                },
+                                declaration: label.declaration,
+                                kind: exact_core::layout_seam::LayoutKind::Text,
+                                fields: Vec::new(),
+                                children: Vec::new(),
+                            },
+                        })
+                        .collect();
+                    program.place(turn, parent, updates, previous, &mut patch.live, &[])?;
+                }
+                Ok(())
+            };
+        if wrapper.is_some() {
+            for ((_, row), edit) in rows.zip(&mut edits) {
+                publish(row.slots[0], core::slice::from_mut(edit))?;
+            }
         } else {
-            // A refused binding can remove the text field. Keep the exact value
-            // and read set from this evaluation on the ordinary placement path.
-            let current = turn.collection(parent).ok_or(CoreFault::StaleBase)?;
-            let updates = edits
-                .into_iter()
-                .map(|(id, key, text)| Placed::Update {
-                    id,
-                    node: Node {
-                        row: exact_core::keyed::text::Row {
-                            key,
-                            text,
-                            test_id: current
-                                .row(id)
-                                .and_then(|r| r.text_role()?.1)
-                                .map(Value::str),
-                        },
-                        declaration: label.declaration,
-                        kind: exact_core::layout_seam::LayoutKind::Text,
-                        fields: Vec::new(),
-                        children: Vec::new(),
-                    },
-                })
-                .collect();
-            program.place(turn, parent, updates, previous, &mut patch.live, &[])?;
+            publish(parent, &mut edits)?;
         }
         Ok(Some(patch))
     }
@@ -280,28 +312,14 @@ impl Rows {
         turn: &Turn<'_>,
         scope: &mut dyn Scope,
         previous: &Instances<Value>,
-        all_readers_dirty: bool,
-        dirty: &BTreeSet<&str>,
+        indices: impl ExactSizeIterator<Item = usize>,
     ) -> Result<Option<HostRefresh>, Failure> {
-        let all = all_readers_dirty || dirty.len() == self.kept.len();
-        let dirty_indices = if all {
-            Vec::new()
-        } else {
-            let mut indices: Vec<usize> = dirty.iter().map(|&id| self.position(id)).collect();
-            indices.small_sort();
-            indices
-        };
-        let count = if all {
-            self.kept.len()
-        } else {
-            dirty_indices.len()
-        };
+        let count = indices.len();
         let mut plans: Vec<(u32, exact_core_regions::template::LeafBindingPlan)> = Vec::new();
         let mut rows = Vec::with_capacity(count);
         let mut total_primaries = 0usize;
 
-        for pos in 0..count {
-            let index = if all { pos } else { dirty_indices[pos] };
+        for index in indices {
             let kept = &self.kept[index];
             let [slot] = kept.slots.as_slice() else {
                 return Ok(None);

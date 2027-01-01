@@ -239,7 +239,7 @@ pub(crate) struct Fns {
     /// The instances a patch leaves, when they differ from those that stand.
     pub staged: fn(&dyn Any) -> Option<&Instances<Value>>,
     pub reads_any: fn(&dyn Any, &BTreeSet<usize>) -> bool,
-    /// The nodes a patch rendered, for the unit tests' work checks.
+    /// The nodes a patch evaluated, including individual label refreshes.
     #[cfg(test)]
     pub rendered: fn(&dyn Any) -> usize,
     /// What the kept rows retain, as text; development builds only.
@@ -881,22 +881,38 @@ impl Rows {
                             return Ok(Some(patch));
                         }
                     }
-                    if whole && previous.len() == 0 && program.enclosing.is_empty() {
-                        if let Some(labels) =
-                            self.labels(program, forest, p, turn, parent, scope, previous)?
-                        {
+                    let all = all_readers_dirty || dirty.len() == self.kept.len();
+                    let dirty_indices = if all {
+                        Vec::new()
+                    } else {
+                        let mut indices: Vec<usize> =
+                            dirty.iter().map(|&id| self.position(id)).collect();
+                        indices.small_sort();
+                        indices
+                    };
+                    let count = if all {
+                        self.kept.len()
+                    } else {
+                        dirty_indices.len()
+                    };
+                    let indices = (0..count).map(|pos| if all { pos } else { dirty_indices[pos] });
+                    if program.enclosing.is_empty() {
+                        if let Some(labels) = self.labels(
+                            program,
+                            forest,
+                            p,
+                            turn,
+                            parent,
+                            scope,
+                            previous,
+                            indices.clone(),
+                        )? {
                             return Ok(Some(labels));
                         }
                     }
-                    if let Some(updates) = self.retained_host_styles(
-                        forest,
-                        p,
-                        turn,
-                        scope,
-                        previous,
-                        all_readers_dirty,
-                        &dirty,
-                    )? {
+                    if let Some(updates) =
+                        self.retained_host_styles(forest, p, turn, scope, previous, indices)?
+                    {
                         self.publish_host_styles(updates, turn, previous, program, &mut patch)?;
                         return Ok(Some(patch));
                     }

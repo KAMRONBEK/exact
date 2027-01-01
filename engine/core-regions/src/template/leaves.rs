@@ -125,6 +125,7 @@ impl Forest {
 
 /// A text expression whose sibling fields depend only on the item and its index.
 pub struct RetainedLabel {
+    pub wrapper: Option<u32>,
     region: u32,
     pub declaration: u32,
     pub fields: Vec<Field>,
@@ -134,9 +135,39 @@ pub struct RetainedLabel {
 
 impl Forest {
     pub fn retained_label(&self, region: u32, p: &Plan) -> Option<RetainedLabel> {
-        let id = self.stateless_leaf(region, p)?;
-        let spec = &p.regions[region as usize];
-        if spec.kind != RegionKind::Each || !self.arm_slots(spec.arms.start).is_empty() {
+        let spec = p.regions.get(region as usize)?;
+        let arm = spec.arms.start;
+        if spec.kind != RegionKind::Each
+            || !self.checked(arm)
+            || !p.theme.is_empty()
+            || !self.arm_slots(arm).is_empty()
+        {
+            return None;
+        }
+        let outer = single_node(self, Group::Arm(arm))?;
+        let (id, wrapper) = if self.tree.children(Group::Node(outer)).is_empty() {
+            if self.scoped(arm as usize) {
+                return None;
+            }
+            (outer, None)
+        } else {
+            // A handler can keep its frame. The arm has no local slots and
+            // the item and index captured at mount still describe this row.
+            let child = single_node(self, Group::Node(outer))?;
+            let parent = self.ensure_node(p, outer).ok()?;
+            if !self.tree.children(Group::Node(child)).is_empty()
+                || self
+                    .nodes
+                    .borrow()
+                    .fields(parent)
+                    .iter()
+                    .any(|f| !delivered::own(&p.code_at(p.binding(f.binding).expr)))
+            {
+                return None;
+            }
+            (child, Some(outer))
+        };
+        if !p.node(NodesId(id)).handlers.is_empty() {
             return None;
         }
         let entry = self.ensure_node(p, id).ok()?;
@@ -161,6 +192,7 @@ impl Forest {
             }
         }
         Some(RetainedLabel {
+            wrapper,
             region,
             declaration: id,
             fields,

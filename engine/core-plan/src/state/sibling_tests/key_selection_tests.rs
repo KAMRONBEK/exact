@@ -604,7 +604,9 @@ fn only_a_settled_header_adds_a_changed_cell() {
 "#,
     )
     .unwrap();
-    for (unsettled, expected) in [(true, 5), (false, 50)] {
+    // The header reaches two labels when selection narrows, all 24 otherwise.
+    // The latter also evaluates the derive.
+    for (unsettled, expected) in [(true, 3), (false, 26)] {
         p.derives[0].unsettled = unsettled;
         let mut both = ordinary_pair(&p);
         let before = both[0].state.as_ref().unwrap().evaluations;
@@ -1302,11 +1304,11 @@ fn a_scaled_range_visits_only_keys_crossing_the_threshold() {
     );
     let work = |s: &Session| s.state.as_ref().unwrap().evaluations;
     // The two branches interleave keys. Each position that crosses the
-    // threshold can reach two rows, each with a container and its text.
+    // threshold can reach two labels. Their containers stay in place.
     for (n, rows) in [(1., 2), (0., 2), (32., 64), (65., 67), (98., 66), (65., 66)] {
         let before = work(&pair[0]);
         step(&mut pair, 0, &[Value::Number(n)]);
-        assert_eq!(work(&pair[0]) - before, 2 * rows, "show {n}");
+        assert_eq!(work(&pair[0]) - before, rows, "show {n}");
     }
     for n in [0., 11., 64., 65., 65.25, 128.] {
         step(&mut pair, 0, &[Value::Number(n)]);

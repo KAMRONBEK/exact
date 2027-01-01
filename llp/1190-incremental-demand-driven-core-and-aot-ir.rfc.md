@@ -1819,6 +1819,17 @@ text and a refused byte charge with
 Check late failure and rollback with
 `label_receipts_validate_the_whole_batch_before_using_keys`.
 
+The text can also be the only child of a single parent. Every field on
+that parent must depend only on constants, the item and its index. A
+button may keep its handler because those inputs stand and the arm has
+no local slots. Check the mounted parent, its sole child and the child's
+fields before evaluating any text. Visit the affected occurrences in
+document order, check the combined charge, then publish each caption
+under its own parent. A changing parent takes the ordinary row path
+(`wrapped_labels_keep_the_button_and_charge_only_the_text`,
+`wrapped_labels_refresh_a_changing_parent`,
+`wrapped_labels_follow_partial_reads_and_restore_a_refused_caption`).
+
 With the item and key fixed, a render that keeps the same reads and
 byte charge and has no nested regions before or after can keep the
 occurrence record. Its nodes still publish. In a group of four text
