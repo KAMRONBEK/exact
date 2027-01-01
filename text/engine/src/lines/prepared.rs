@@ -244,6 +244,21 @@ impl PreparedRef<'_> {
         }
     }
 
+    /// Whether `b` only divides a word, after a letter that fits. No line ends there once it
+    /// has a regular break.
+    #[inline]
+    pub(super) fn divides_fitting_word(self, b: BreakPoint, line: &Measure, width: f64) -> bool {
+        if b.kind != BreakKind::Emergency
+            || !self.plain_measure
+            || self.filter != BreakFilter::Layout
+        {
+            return false;
+        }
+        let end = self.flow.index(b.byte());
+        let used = line.origin + (self.prefix[end] - self.prefix[line.start]) - line.origin;
+        end > line.start && self.flow.cells[end - 1].ch().is_alphanumeric() && fits(used, width)
+    }
+
     pub(super) fn line_break(
         self,
         raw: BreakPoint,

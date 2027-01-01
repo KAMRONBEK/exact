@@ -144,6 +144,86 @@ fn closing_edge_checks_each_fitting_soft_candidate_once() {
     }
 }
 
+/// A letter beyond ASCII at the end takes the text past every shortcut for plain ASCII.
+#[test]
+fn plain_ascii_has_the_lines_of_any_other_text() {
+    let words = "An office-worker's  (long) incomprehensibilities, 3,141.59 a/b x  ";
+    let parts = [words, "unbreakable extraordinary", " \"so\" -5% e"];
+    let style = |overflow_wrap, white_space, word_break| TextStyle {
+        overflow_wrap,
+        white_space,
+        word_break,
+        ..TextStyle::default()
+    };
+    use {OverflowWrap as Wrap, WhiteSpace as Space, WordBreak as Words};
+    let plain = style(Wrap::Normal, Space::Normal, Words::Normal);
+    let others = [
+        plain.clone(),
+        style(Wrap::BreakWord, Space::Normal, Words::Normal),
+        style(Wrap::Normal, Space::Nowrap, Words::Normal),
+        style(Wrap::BreakWord, Space::Nowrap, Words::Normal),
+        style(Wrap::BreakWord, Space::PreWrap, Words::Normal),
+        style(Wrap::BreakWord, Space::BreakSpaces, Words::Normal),
+        style(Wrap::Normal, Space::Normal, Words::BreakAll),
+        style(Wrap::Normal, Space::Normal, Words::KeepAll),
+    ];
+    let mut shaper = DeterministicShaper { em: 1. };
+    for (first, second) in others
+        .iter()
+        .flat_map(|a| others.iter().map(move |b| (a, b)))
+    {
+        for width in [3, 7, 12, 31, 90] {
+            let mut lines = |last: &str| {
+                let mut items = Items::default();
+                let node = NodeKey {
+                    index: 1,
+                    generation: 0,
+                };
+                let edge = LayoutUnit::from_raw(64);
+                let start = ItemKind::InlineBoxStart {
+                    node,
+                    direction: Direction::Ltr,
+                    continuation: false,
+                    padding_start: edge,
+                    border_start: edge,
+                    margin_start: LayoutUnit::ZERO,
+                    vertical_align: VerticalAlign::Baseline,
+                    paint_only: false,
+                };
+                let end = ItemKind::InlineBoxEnd {
+                    node,
+                    padding_end: edge,
+                    border_end: edge,
+                    margin_end: LayoutUnit::from_raw(-64),
+                };
+                let (from, to) = (parts[0].len(), parts[0].len() + parts[1].len());
+                items.push_text(parts[0], 0, 0);
+                items.push(start, from..from, 1);
+                items.push_text(parts[1], from, 1);
+                items.push(end, to..to, 1);
+                items.push_text(parts[2], to, 0);
+                items.push_text(last, to + parts[2].len(), 0);
+                let settings = Settings {
+                    width: LayoutUnit::from_raw(width * 64),
+                    ..Settings::default()
+                };
+                let styles = [first.clone(), second.clone()];
+                let p = Prepared::new(&items, &styles, settings, &mut shaper).unwrap();
+                let lines = p.layout(&mut shaper, None);
+                let placed = |line: Line| {
+                    let glyphs = line.glyphs.iter();
+                    let glyphs = glyphs
+                        .map(|g| (g.source.start, g.inline))
+                        .collect::<Vec<_>>();
+                    (line.source.start, glyphs)
+                };
+                lines.into_iter().map(placed).collect::<Vec<_>>()
+            };
+            assert_eq!(lines("e"), lines("\u{e9}"), "{first:?} {second:?} {width}");
+        }
+    }
+}
+
 #[test]
 fn a_line_reports_its_paragraph_base_direction() {
     let mut shaper = DeterministicShaper { em: 1. };

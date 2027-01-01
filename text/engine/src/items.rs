@@ -184,7 +184,9 @@ impl Items {
     }
     pub fn push_text(&mut self, s: &str, source: usize, style: usize) {
         let mut run = 0;
-        for (i, ch) in s.char_indices() {
+        // Printable ASCII has no character with an item of its own.
+        let plain = s.bytes().all(|b| matches!(b, b' '..=b'~'));
+        for (i, ch) in if plain { "" } else { s }.char_indices() {
             let kind = match ch {
                 '\r' | '\n' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
                     ItemKind::ForcedBreak

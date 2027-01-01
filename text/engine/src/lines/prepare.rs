@@ -488,11 +488,14 @@ impl Prepared {
                     shaped.glyphs = Box::default();
                 }
             }
+            let ascii = flow.is_ascii();
             for chunk in shaped.glyphs.chunks(256) {
                 charge_chunk!(work, chunk.len());
                 for glyph in chunk {
                     exact_advances &= glyph.advance == 0. || glyph.advance >= 0.5;
-                    prefix[flow.index(glyph.cluster as usize) + 1] += f64::from(glyph.advance);
+                    let byte = glyph.cluster as usize;
+                    let cell = if ascii { byte } else { flow.index(byte) };
+                    prefix[cell + 1] += f64::from(glyph.advance);
                 }
             }
             run.font = shaped.font;
@@ -581,7 +584,28 @@ impl Prepared {
         let mut trim_end_identity = true;
         let mut all_at_base = resolved_default_base <= 1;
         let mut follows_space = false;
-        for (i, &c) in flow.cells.iter().enumerate() {
+        // In plain ASCII text the prefix is the sum of the glyphs' advances.
+        let sums = inline_trims
+            && flow.is_ascii()
+            && !flow.has_non_text
+            && !has_letter_spacing
+            && resolved_default_base == 0
+            && styles.iter().all(|style| {
+                style.word_spacing == LayoutUnit::ZERO
+                    && style.white_space != WhiteSpace::BreakSpaces
+            });
+        if sums {
+            let mut sum = 0.;
+            for chunk in prefix.chunks_mut(256) {
+                charge_chunk!(work, chunk.len());
+                for advance in chunk {
+                    sum += *advance;
+                    *advance = sum;
+                }
+            }
+        }
+        let each: &[Cell] = if sums { &[] } else { &flow.cells };
+        for (i, &c) in each.iter().enumerate() {
             charge!(work);
             all_at_base &= resolved_default_base == 0 || merged.level(i) == Some(1);
             let c_style = flow.style(i);

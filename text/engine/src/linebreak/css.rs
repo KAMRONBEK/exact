@@ -27,6 +27,11 @@ impl CssLineBreakConfig {
         config
     }
 
+    /// Whether two ASCII letters or digits have no soft break between them.
+    fn keeps_words(self) -> bool {
+        self.line_break != LineBreak::Anywhere && self.word_break != WordBreak::BreakAll
+    }
+
     pub(crate) fn emergency(self) -> bool {
         wraps(self.white_space)
             && (self.word_break == WordBreak::BreakWord
@@ -446,6 +451,7 @@ async fn breaks_in_flow(
         }
     }
     let single_config = (styles.len() == 1).then(|| CssLineBreakConfig::from(&styles[0]));
+    let in_words = words_break(styles);
     let config = |byte| {
         single_config.unwrap_or_else(|| CssLineBreakConfig::at(flow, flow.index(byte), styles))
     };
@@ -507,16 +513,29 @@ async fn breaks_in_flow(
                 .unwrap_or_else(|| (&styles[0]).into())
         })
     };
-    let opts = (config, before_space, around);
+    let opts = (config, before_space, around, in_words);
     tailored_from(&flow.text, opts, clusters, &words, state, work, emit).await;
     recorded
+}
+
+/// Whether a line can break between two ASCII letters or digits in an emergency, if all the
+/// styles answer alike. None if they differ or one of them has other breaks there.
+fn words_break(styles: &[TextStyle]) -> Option<bool> {
+    let mut answers = styles.iter().map(|style| {
+        let config = CssLineBreakConfig::from(style);
+        let alone = styles.len() == 1 || wraps(config.white_space);
+        (alone && config.keeps_words()).then(|| config.emergency())
+    });
+    let first = answers.next()??;
+    answers.all(|other| other == Some(first)).then_some(first)
 }
 pub fn tailored(text: &str, config: CssLineBreakConfig, words: &[usize]) -> Vec<CssBreak> {
     let mut breaks = Vec::with_capacity(text.len() / 6 + 2);
     crate::work::finish(async {
         let mut work = crate::work::Work::default();
         let clusters = grapheme::boundary_steps_compact(text, 0, None, &mut work).await;
-        let opts = (|_| config, |_, _, _| None, |_| None);
+        let in_words = config.keeps_words().then(|| config.emergency());
+        let opts = (|_| config, |_, _, _| None, |_| None, in_words);
         let init = BreakState::default();
         tailored_from(text, opts, &clusters, words, init, &mut work, &mut |b| {
             breaks.push(b)
@@ -527,10 +546,11 @@ pub fn tailored(text: &str, config: CssLineBreakConfig, words: &[usize]) -> Vec<
 }
 async fn tailored_from(
     text: &str,
-    (at, before_space, around): (
+    (at, before_space, around, in_words): (
         impl Fn(usize) -> CssLineBreakConfig,
         impl Fn(usize, char, CssLineBreakConfig) -> Option<BreakKind>,
         impl Fn(usize) -> Option<CssLineBreakConfig>,
+        Option<bool>,
     ),
     clusters: &grapheme::GraphemeBounds,
     words: &[usize],
@@ -538,12 +558,12 @@ async fn tailored_from(
     work: &mut crate::work::Work,
     emit: &mut dyn FnMut(CssBreak),
 ) {
-    let mut emit_at = |byte: usize,
-                       before: char,
-                       a: C,
-                       state: BreakState,
-                       next: [Option<Token>; 3],
-                       ascii: bool| {
+    let break_at = |byte: usize,
+                    before: char,
+                    a: C,
+                    state: BreakState,
+                    next: [Option<Token>; 3],
+                    ascii: bool| {
         let mut config = at(byte - before.len_utf8());
         let right = next[0];
         let kind = if mandatory(a) {
@@ -556,7 +576,7 @@ async fn tailored_from(
             if !wraps(config.white_space) {
                 match around(byte) {
                     Some(c) if wraps(c.white_space) && !matches!(before, ' ' | '\t') => config = c,
-                    _ => return,
+                    _ => return None,
                 }
             }
             let (after, b) = if ascii {
@@ -612,23 +632,21 @@ async fn tailored_from(
             } else if config.emergency() && !mandatory(b) {
                 BreakKind::Emergency
             } else {
-                return;
+                return None;
             }
         };
         let mut after_lookahead = state;
         if let Some(t) = right {
             after_lookahead.push(t);
         }
-        emit(CssBreak {
+        Some(CssBreak {
             byte,
             kind,
             state,
             after_lookahead,
-        });
+        })
     };
-    let can_skip = |c: CssLineBreakConfig| {
-        c.line_break != LineBreak::Anywhere && c.word_break != WordBreak::BreakAll && !c.emergency()
-    };
+    let can_skip = |c: CssLineBreakConfig| c.keeps_words() && !c.emergency();
     let bytes = text.as_bytes();
     if matches!(clusters, grapheme::GraphemeBounds::EveryByte(n) if *n == bytes.len())
         && is_plain_ascii_tokens(bytes, work).await
@@ -638,6 +656,36 @@ async fn tailored_from(
             let chunk_end = (byte + 255).min(bytes.len());
             charge_chunk!(work, chunk_end - byte + 1);
             while byte <= chunk_end {
+                if let Some(emergency) = in_words {
+                    let word = &bytes[byte - 1..chunk_end];
+                    let word = &word[..word
+                        .iter()
+                        .take_while(|b| b.is_ascii_alphanumeric())
+                        .count()];
+                    if let [first @ .., before, _] = word {
+                        if emergency {
+                            state.push_kind::<true>(ascii_token(word[0]));
+                            let mut before_last = state;
+                            for &next in &word[1..] {
+                                let mut after_lookahead = state;
+                                after_lookahead.push_kind::<true>(ascii_token(next));
+                                emit(CssBreak {
+                                    byte,
+                                    kind: BreakKind::Emergency,
+                                    state,
+                                    after_lookahead,
+                                });
+                                before_last = core::mem::replace(&mut state, after_lookahead);
+                                byte += 1;
+                            }
+                            state = before_last;
+                        } else {
+                            // The state holds no more than the last two characters of a word.
+                            state.push_kind::<true>(ascii_token(*before));
+                            byte += first.len() + 1;
+                        }
+                    }
+                }
                 let prev_b = bytes[byte - 1];
                 let prev = ascii_token(prev_b);
                 state.push_kind::<true>(prev);
@@ -648,7 +696,8 @@ async fn tailored_from(
                     && (wraps(at(byte - 1).white_space) || around(byte).is_none_or(can_skip));
                 if !skip {
                     let right = bytes.get(byte).copied().map(ascii_token);
-                    emit_at(byte, prev.ch, prev.class, state, [right, None, None], true);
+                    let next = [right, None, None];
+                    break_at(byte, prev.ch, prev.class, state, next, true).map(&mut *emit);
                 }
                 byte += 1;
             }
@@ -672,7 +721,7 @@ async fn tailored_from(
             stream.get(1).map(|p| p.1),
             stream.get(2).map(|p| p.1),
         ];
-        emit_at(byte, before, raw_class(before), state, next, false);
+        break_at(byte, before, raw_class(before), state, next, false).map(&mut *emit);
     }
 }
 

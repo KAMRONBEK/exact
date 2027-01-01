@@ -59,12 +59,12 @@ async fn text_flow(
     let mut prev_space = false;
     for chunk in s.as_bytes().chunks(256) {
         charge_chunk!(work, chunk.len());
-        for &b in chunk {
-            cells += usize::from(b & 0xc0 != 0x80);
-            if collapse {
-                dropped += usize::from(prev_space && b == b' ');
-                prev_space = b == b' ';
-            }
+        cells += chunk.iter().filter(|&b| b & 0xc0 != 0x80).count();
+        if collapse {
+            let pairs = chunk.iter().zip(&chunk[1..]);
+            dropped += usize::from(prev_space && chunk[0] == b' ');
+            dropped += pairs.filter(|&pair| pair == (&b' ', &b' ')).count();
+            prev_space = chunk.ends_with(b" ");
         }
     }
     Some(if dropped == 0 {

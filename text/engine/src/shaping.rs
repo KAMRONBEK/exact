@@ -489,6 +489,22 @@ pub enum SafeBits {
     Heap(Box<[u64]>),
 }
 
+/// A bit for each of up to 64 clusters that neither list marks, the first lowest.
+fn safe_bits(breaks: &[bool], concats: &[bool]) -> u64 {
+    let eight = |(b, c): (&[bool], &[bool])| {
+        let mut flags = [0; 8];
+        for (flag, (b, c)) in flags.iter_mut().zip(b.iter().zip(c)) {
+            *flag = u8::from(!(b | c));
+        }
+        // The product moves the lowest bit of each byte into the highest byte, in order.
+        u64::from_le_bytes(flags).wrapping_mul(0x0102_0408_1020_4080) >> 56
+    };
+    let bytes = breaks.chunks(8).zip(concats.chunks(8)).map(eight);
+    bytes
+        .enumerate()
+        .fold(0, |w, (i, byte)| w | byte << (8 * i))
+}
+
 impl SafeBits {
     pub(crate) async fn from_run(
         utb: Option<&[bool]>,
@@ -504,7 +520,7 @@ impl SafeBits {
             return Self::AllUnsafe;
         }
         if n <= 64 {
-            let w = (0..n).fold(0u64, |w, i| w | (u64::from(!b[i] && !c[i]) << i));
+            let w = safe_bits(&b[..n], &c[..n]);
             return match w {
                 0 => Self::AllUnsafe,
                 w if n == cluster_count && w == (u64::MAX >> (64 - n)) => Self::AllSafe,
@@ -523,9 +539,7 @@ impl SafeBits {
             let word = match marks.clone().map(u8::from).sum::<u8>() {
                 0 => all,
                 n if usize::from(n) == b.len() => 0,
-                _ => marks
-                    .enumerate()
-                    .fold(0, |w, (i, m)| w | (u64::from(!m) << i)),
+                _ => safe_bits(b, c),
             };
             if words.is_empty() {
                 if word == if first { all } else { 0 } {
@@ -605,15 +619,15 @@ impl CachedRun {
         let n = shaped.glyphs.len();
         let rtl = run.level.0 & 1 != 0;
         let clusters = if !rtl && {
-            let mut strictly_ascending = true;
-            for i in 1..n {
-                charge!(work);
-                if shaped.glyphs[i].cluster <= shaped.glyphs[i - 1].cluster {
-                    strictly_ascending = false;
-                    break;
+            let (mut ascending, mut least) = (true, 0);
+            for chunk in shaped.glyphs.chunks(256) {
+                charge_chunk!(work, chunk.len());
+                for glyph in chunk {
+                    ascending &= glyph.cluster >= least;
+                    least = glyph.cluster.saturating_add(1);
                 }
             }
-            strictly_ascending
+            ascending
         } {
             None
         } else {

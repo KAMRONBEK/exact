@@ -1121,6 +1121,10 @@ impl Scan {
                 return Poll::Pending;
             }
             let i = self.next;
+            if self.seen[0] && p.divides_fitting_word(p.breaks[i], &self.measure, self.width) {
+                self.next += 1;
+                continue;
+            }
             let Some(b) = p.line_break(p.breaks[i], self.measure.start, self.width) else {
                 self.next += 1;
                 continue;
