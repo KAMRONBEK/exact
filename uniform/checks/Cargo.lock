@@ -470,6 +470,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "contract",
+ "exact-color",
  "exact-core",
  "exact-core-data",
  "exact-core-eval",
