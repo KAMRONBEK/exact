@@ -9,6 +9,7 @@ paths = [
   "contract/reference/docs/recipes/combobox.md",
   "apple/tool/tests/navigation/visit_picker.contract",
   "host/linux",
+  "fonts/exeter/Exeter-Regular.ttf",
   "js/ts-build/src/exact-actor.mjs",
   "js/ts-build/src/exact-fetch.mjs",
   "modules/AUTHORING.md",

@@ -1881,7 +1881,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web, fixed sizes on iOS, macOS and Android fields without content sizing |
+| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web, fixed sizes on iOS, macOS, Linux and Android fields without content sizing |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |

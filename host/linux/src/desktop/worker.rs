@@ -135,7 +135,7 @@ pub(super) struct Control {
 #[derive(Clone, PartialEq, Default)]
 pub(super) struct Inner {
     pub parts: inline::Parts,
-    /// Set when the box clips what it contains.
+    /// The border of a box that clips what it contains, or of a field that clips its hint.
     pub clip: Option<[i32; 4]>,
     /// The padding and border around the box's own text.
     pub text: [f32; 4],

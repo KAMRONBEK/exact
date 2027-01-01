@@ -3,6 +3,9 @@ use super::display::Travel;
 use super::interaction::Amount;
 use super::{damage::Region, *};
 
+#[path = "hint_tests.rs"]
+mod hint_tests;
+
 struct Window {
     host: Model,
     pages: Vec<u8>,
@@ -19,7 +22,10 @@ impl Window {
     }
 
     fn launch(source: &str, scale: u32, data: Option<&std::path::Path>) -> Self {
-        let plan = contract::compile(source).unwrap();
+        Self::start(contract::compile(source).unwrap(), scale, data)
+    }
+
+    fn start(plan: exact_plan::Plan, scale: u32, data: Option<&std::path::Path>) -> Self {
         let settings = settings::open(&plan, || data.map(Into::into).ok_or("no home".into()));
         assert!(supports(&plan));
         let (wake, woken) = UnixStream::pair().unwrap();

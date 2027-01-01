@@ -154,6 +154,8 @@ fn binding(p: &Plan, kind: Option<NodeType>, b: &Binding) -> bool {
             match id {
                 // Only ordinary single-line editors may share surrounding text.
                 SemanticTag if kind == Some(NodeType::TextInput) => false,
+                // It can hold the size of the hint. The package check admits no gesture on a field.
+                Dataset => kind == Some(NodeType::TextInput),
                 Text
                 | Placeholder
                 | AccessibilityInvalid

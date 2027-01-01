@@ -213,6 +213,12 @@ pub(super) fn runs(
     runs
 }
 
+/// The font size of a field's hint in logical pixels, if it is not that of the field.
+pub(super) fn hint_size(meta: &exact_core_engine::TerminalNodeMeta) -> Option<u8> {
+    let data = meta.dataset.as_deref()?;
+    exact_core_plan::native_tables::placeholder_size(data)
+}
+
 pub(super) fn attrs(c: &Control) -> pango::AttrList {
     let attrs = pango::AttrList::new();
     for part in inline::parts(c).into_iter().flat_map(|p| &p.spaces) {

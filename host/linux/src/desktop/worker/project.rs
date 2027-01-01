@@ -542,7 +542,13 @@ pub(super) fn project<const MOTION: bool>(
             Inner::read(host, item.node, background)
         } else if kind == Kind::Field {
             companion.insets.get(&node).map(|&text| {
+                // The page paints the border below the widget, which has to keep a large hint off it.
+                let clip = text::hint_size(&meta).and_then(|_| {
+                    let (p, _) = scene.row::<exact_scene::Paint>(node)?;
+                    Some([p.top, p.right, p.bottom, p.left].map(|edge| edge.ceil() as i32))
+                });
                 Box::new(Inner {
+                    clip,
                     text,
                     ..Default::default()
                 })

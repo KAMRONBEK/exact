@@ -704,11 +704,11 @@ impl Lowerer<'_> {
 
     pub(crate) fn check_hint_size(&mut self, attr: &Attr, from_class: bool) -> Option<Attr> {
         let apple = matches!(self.cx.named_host, Some("ios" | "macos"));
-        let native = self.cx.android_target || apple;
+        let native = self.cx.android_target || apple || self.cx.named_host == Some("linux");
         let (id, message) = if !(native || self.cx.web_target)
             || self.profile == crate::Profile::Terminal
         {
-            ("lower-attr-tag", "`::placeholder font-size` requires the web, iOS, macOS or Android. Remove it to use the field's font size.")
+            ("lower-attr-tag", "`::placeholder font-size` requires the web, iOS, macOS, Linux or Android. Remove it to use the field's font size.")
         } else {
             let mut resolved = attr.clone();
             if self
@@ -730,7 +730,7 @@ impl Lowerer<'_> {
                 }
             }
             let remedy = if native {
-                "On iOS, macOS and Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16."
+                "On iOS, macOS, Linux and Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16."
             } else {
                 r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes and platforms, or a choice such as (compact ? 14 : 16)."#
             };

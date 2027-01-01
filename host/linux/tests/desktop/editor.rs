@@ -437,6 +437,33 @@ fn seeded_maxlength_reaches_the_native_editor() {
     assert_eq!(limit(&host, "field"), Some(9));
 }
 
+/// The size of a hint is in the dataset, where most of the names that start with `exact-` ask for
+/// something that a Linux window does not do.
+#[test]
+fn a_field_with_a_sized_hint_is_admitted() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.contract");
+    for tag in ["input", "textarea"] {
+        let source = format!(
+            r#"component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    {tag} value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+      ::placeholder:
+        font-size=16
+"#
+        );
+        std::fs::write(&path, source).unwrap();
+        let plan = contract::compile_path_ported_for_target(&path, "linux").unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = plan else {
+            panic!("no collection is declared")
+        };
+        exact_linux_api::describe(root.path(), &plan, false).unwrap();
+    }
+}
+
 /// GTK paints ranges in its editors. A `text` has no place for them.
 #[cfg(feature = "commands")]
 #[test]

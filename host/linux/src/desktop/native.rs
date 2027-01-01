@@ -255,7 +255,7 @@ pub(super) struct Native {
     widget_facts: Option<Box<exact_core_engine::WidgetFacts>>,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
-    tint: Option<gtk4::CssProvider>,
+    hint: Option<Rc<hints::Line>>,
 }
 
 /// A picture of what a widget shows now.
@@ -1013,7 +1013,7 @@ impl Native {
             widget_facts: None,
             applying,
             edit,
-            tint: None,
+            hint: None,
         })
     }
 
@@ -1373,28 +1373,7 @@ impl Native {
                     edit.ink.replace(ink);
                 }
             }
-            if let Some(text) = field
-                .first_child()
-                .and_then(|w| w.first_child())
-                .filter(|w| w.css_name() == "placeholder")
-            {
-                if let Some(old) = self.tint.take() {
-                    text.style_context().remove_provider(&old);
-                }
-                if let Some(colour) = c
-                    .meta
-                    .preferences
-                    .as_ref()
-                    .and_then(|p| p.placeholder_colour)
-                    .map(|pair| c.palette.pick(pair))
-                {
-                    let css = gtk4::CssProvider::new();
-                    css.load_from_string(&format!("* {{color: #{colour:08x};}}"));
-                    text.style_context()
-                        .add_provider(&css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
-                    self.tint = Some(css);
-                }
-            }
+            hints::line(&mut self.hint, field, c);
         } else if let Some(field) = &editor(w) {
             field.set_editable(field_state(field, c));
             let (purpose, hints) = field_hints(&c.meta);

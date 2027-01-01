@@ -3,6 +3,9 @@ use super::*;
 use crate::desktop::fonts;
 use gtk4::{cairo, gdk};
 
+#[path = "hint_sizes.rs"]
+mod hint_sizes;
+
 /// A window that shows the first frame of these elements in an 800 by 400 column.
 struct Shown {
     state: WindowState,
@@ -64,7 +67,10 @@ impl Shown {
     fn ink(&self, id: &str, width: usize, height: usize) -> Vec<u8> {
         let origin = gtk4::graphene::Point::new(0., 0.);
         let at = self.widget(id).compute_point(&self.state.fixed, &origin);
-        let at = at.unwrap();
+        self.ink_at(at.unwrap(), width, height)
+    }
+
+    fn ink_at(&self, at: gtk4::graphene::Point, width: usize, height: usize) -> Vec<u8> {
         let shot = gtk4::Snapshot::new();
         let paint = gtk4::WidgetPaintable::new(Some(&self.state.fixed));
         // A title bar takes some of the window, and another size would scale the picture.

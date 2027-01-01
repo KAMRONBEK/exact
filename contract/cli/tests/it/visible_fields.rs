@@ -597,7 +597,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
             "",
             "input\n  ::placeholder\n    font-style=\"italic\"",
             "lower-unknown-attr",
-            "macOS or Android",
+            "macOS, Linux or Android",
         ),
         (
             "style S\n  ::placeholder\n    opacity=0.5\n",
@@ -745,6 +745,34 @@ fn apple_fields_accept_fixed_hint_sizes() {
                 "{errors:?}"
             );
         }
+    }
+}
+
+#[test]
+fn linux_fields_accept_fixed_hint_sizes() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    let check = |host, tag, size| {
+        let field = format!("{tag} aria-label=\"Search\" placeholder=\"Hint\"\n  ::placeholder\n    font-size={size}");
+        std::fs::write(&path, app("", &field)).unwrap();
+        contract::compile_path_ported_for_target(&path, host)
+    };
+    for tag in ["input", "textarea"] {
+        for size in ["1", "16", r#""127px""#] {
+            check("linux", tag, size).unwrap();
+        }
+        for size in ["0", "128", "12.5", r#""1rem""#, "(on ? 12 : 16)"] {
+            let errors = check("linux", tag, size).err().unwrap();
+            let named = |e: &contract::CompileError| {
+                e.id == "lower-attr-value" && e.message.contains("1 to 127")
+            };
+            assert!(errors.iter().any(named), "{errors:?}");
+        }
+        let errors = check("windows", tag, "16").err().unwrap();
+        let named = |e: &contract::CompileError| {
+            e.id == "lower-attr-tag" && e.message.contains("macOS, Linux or Android")
+        };
+        assert!(errors.iter().any(named), "{errors:?}");
     }
 }
 
