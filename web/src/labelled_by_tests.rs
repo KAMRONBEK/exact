@@ -1290,14 +1290,6 @@ component Box(names: string[]):
     for (body, lines) in [
         ("Item(value=\"one\")\n      Item(value=\"one\")", [4, 5]),
         (
-            "text \"One\" id=\"menu-one\"\n      text \"Two\" id=\"menu-one\"",
-            [4, 5],
-        ),
-        (
-            "for item in [\"a\", \"b\"] key=item:\n        text item id=\"menu-one\"",
-            [5, 5],
-        ),
-        (
             r#"Box(names=["a"]):
         Item(value="one")
       Box(names=["b"]):
@@ -1340,6 +1332,24 @@ component Box(names: string[]):
             assert!(finding.related[0].note.contains(r#"Rows "a" and "b""#));
         }
         assert!(!request.out.exists());
+    }
+}
+
+#[test]
+fn an_id_that_nothing_refers_to_can_stand_on_several_elements() {
+    for body in [
+        "if on:\n        text \"One\" id=\"menu\"\n      else:\n        text \"Two\" id=\"menu\"",
+        "for item in [\"a\", \"b\"] key=item:\n        text item id=\"menu\"",
+        "text \"One\" id=\"menu\"\n      text \"Two\" id=\"menu\"",
+    ] {
+        let app = |user: &str| {
+            let source = format!("component App:\n  state on = true\n  view:\n    column:\n      button \"Go\"{user}\n      {body}\n");
+            let (_temp, request) = fixture(&source);
+            crate::build_unmeasured(&request).findings
+        };
+        assert_eq!(app(""), [], "{body}");
+        let refused = app(" aria-controls=\"menu\"");
+        assert!(!refused.is_empty(), "{body}");
     }
 }
 

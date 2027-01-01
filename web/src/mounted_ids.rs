@@ -102,33 +102,11 @@ impl MountedIds {
         runner: &DevStyleSnapshot,
         census: &mut crate::census::Census,
     ) {
-        // A row's label, dialog or drawing definition has an occurrence suffix. Its local
-        // references use that same suffix. An unqualified lookup cannot.
-        let local: BTreeSet<_> = self
-            .references
-            .iter()
-            .map(|(name, ..)| name.as_str())
-            .collect();
-        let row_target = std::cell::LazyCell::new(|| crate::commands::row_targets(plan));
-        let mut rows = BTreeMap::new();
+        // What a shared body refers to is known only for each mounted call, so every id must name
+        // one element. Elsewhere the plan refuses an ambiguous reference, and an unused id may repeat.
+        let shared = !plan.component_defs.is_empty();
         for (name, declared) in &self.names {
-            if !local.contains(name.as_str()) && name.contains('@') && declared.id == PropId::Id {
-                let site = runner.view_site(declared.first).unwrap().0 as usize;
-                if let Some(raw) = repeated_id(plan, site) {
-                    if !crate::svg_refs::referred(plan, site)
-                        && !has_tag(plan, site, "dialog")
-                        && *name == format!("{raw}@{}", declared.first)
-                        && !row_target(site, &raw)
-                    {
-                        rows.entry(raw)
-                            .or_insert_with(|| Declaration::new(declared.first, declared.id))
-                            .add(declared.first);
-                    }
-                }
-            }
-        }
-        for (name, declared) in self.names.iter().chain(&rows) {
-            if declared.count > 1 {
+            if declared.count > 1 && (shared || name.starts_with(ALERT_PREFIX)) {
                 let site = runner.view_site(declared.first).unwrap();
                 let owner = property_owner(runner, site, declared.id);
                 let d = declared.duplicate(plan, runner, name);
