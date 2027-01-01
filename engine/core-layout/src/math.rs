@@ -956,8 +956,8 @@ impl CoreLayoutDriver {
             root_font: root.points(),
             font: None,
             local,
-            regional: reader.and_then(|r| r.regions.as_deref()),
-            margins: reader.map(|r| r.margins).unwrap_or_default(),
+            regional: reader.and_then(|r| Some(&r.regions.as_deref()?[usize::from(signed)])),
+            margins: reader.map_or(Default::default(), |r| r.margins[usize::from(signed)]),
             extension: by,
             read: Some(&read),
         };

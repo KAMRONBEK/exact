@@ -19,6 +19,7 @@ component App
       column padding=60
         column class=PageMargins
           column height=4 testId="clear"
+      column height=4 testId="moved" margin-left="max(25px, var(--exact-container-margins-inset-start, 16px))" margin-right="max(20px, var(--exact-container-margins-inset-end, 16px))"
       scroll height=40
         column padding=10
           column class=PageMargins
@@ -57,6 +58,7 @@ component App
     };
     // The guide runs from 12 + 20 to 500 - 24, and each `x` is within the parent.
     assert_eq!(sides("wide"), (32., 444.));
+    assert_eq!(sides("moved"), (32., 444.));
     for name in ["backwards", "scrolled", "second"] {
         assert_eq!(sides(name), (22., 444.), "{name}");
     }

@@ -276,6 +276,7 @@ measured at the edge where the box would be without it. So
 the band, as the same padding around the box would, and padding on the box
 takes only what that margin leaves. A negative margin reaches into the
 band, and its edge is measured where the box is.
+The controller's margins and the readable content are measured alike.
 Use `env(safe-area-inset-top)` for a photo
 whose height should follow the window while the title collapses.
 Use the mounted native chain for raw ancestor measurements. A missing

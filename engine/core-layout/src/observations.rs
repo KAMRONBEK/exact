@@ -36,14 +36,17 @@ pub(super) const LAST_STEPS: usize = 12;
 /// A page in which one length after another does it shows what it has after this many passes.
 pub(super) const MOST_PASSES: usize = 32;
 
+type Regions = [[i32; 4]; 5];
+
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Depths {
     pub insets: [i32; 5],
     /// What the insets and margins of the box read: for an absolute box, the overlap of its
     /// containing block, because its own overlap changes as it moves.
     pub place: [i32; 5],
-    pub regions: Option<Rc<[[i32; 4]; 5]>>,
-    pub margins: Margins,
+    /// These two for padding, and for what `place` is for.
+    pub regions: Option<Rc<[Regions; 2]>>,
+    pub margins: [Margins; 2],
     /// Where these are more than the box measures with them. Only a change of this starts the
     /// evaluation again.
     seen: Option<Rc<Seen>>,
@@ -63,23 +66,23 @@ impl Depths {
     pub(super) fn unmeasured(&self) -> Self {
         Self {
             regions: self.regions.is_some().then(Default::default),
-            margins: match self.margins {
+            margins: self.margins.map(|margins| match margins {
                 Margins::Unread => Margins::Unread,
                 _ => Margins::Absent,
-            },
+            }),
             ..Self::default()
         }
     }
 
     fn lengths(&mut self) -> impl Iterator<Item = &mut i32> {
         let regions = self.regions.as_mut().map(|r| Rc::make_mut(r));
-        let sides = match &mut self.margins {
+        let sides = self.margins.iter_mut().flat_map(|margins| match margins {
             Margins::Sides(sides) => &mut sides[..],
             _ => &mut [],
-        };
+        });
         let insets = self.insets.iter_mut().chain(&mut self.place);
         insets
-            .chain(regions.into_iter().flatten().flatten())
+            .chain(regions.into_iter().flatten().flatten().flatten())
             .chain(sides)
     }
 
@@ -545,7 +548,7 @@ impl CoreLayoutDriver {
             Rc::make_mut(state).views.entry(slot).or_default().edges |= view_edges;
         }
         if state.readers.get(&slot).is_some_and(|r| {
-            (!regional || r.regions.is_some()) && (!margins || r.margins != Margins::Unread)
+            (!regional || r.regions.is_some()) && (!margins || r.margins[0] != Margins::Unread)
         }) {
             return;
         }
@@ -553,8 +556,8 @@ impl CoreLayoutDriver {
         if regional && reader.regions.is_none() {
             reader.regions = Some(Default::default());
         }
-        if margins && reader.margins == Margins::Unread {
-            reader.margins = Margins::Absent;
+        if margins && reader.margins[0] == Margins::Unread {
+            reader.margins = [Margins::Absent; 2];
         }
     }
 
@@ -562,10 +565,16 @@ impl CoreLayoutDriver {
     /// vertical scroll moves neither side. In a horizontal one a page as wide
     /// as the scroll view shows between the view's own sides. Any other box
     /// there has no fixed place and gets nothing. With `full`, what a box between the sides of
-    /// the controller gets.
-    fn container_margins(&self, state: &Observations, slot: SlotId, full: bool) -> Margins {
+    /// the controller gets. The sides measured are `by` inside those of the box.
+    fn container_margins(
+        &self,
+        state: &Observations,
+        slot: SlotId,
+        full: bool,
+        by: [i64; 2],
+    ) -> Margins {
         let mut id = slot;
-        let mut gaps = Some([0, 0]);
+        let mut gaps = Some(by);
         // Each box since the last horizontal scroll view: its width, and the
         // gaps from its left and right sides to the reading box.
         let mut path = Vec::new();
@@ -578,7 +587,8 @@ impl CoreLayoutDriver {
             let width = i64::from(meta.size.width.raw());
             if let Some((left, port)) = meta.sideways().filter(|_| id != slot) {
                 // A row around several pages can be as wide as one, and does not hold the others.
-                let holds = |gaps: Option<[i64; 2]>| gaps.filter(|g| g.iter().all(|&gap| gap >= 0));
+                let holds =
+                    |gaps: Option<[i64; 2]>| gaps.filter(|g| g[0] >= by[0] && g[1] >= by[1]);
                 let mut pages = path.iter().rev().filter(|(width, _)| *width == port);
                 let page = pages.find_map(|&(_, gaps)| holds(gaps));
                 gaps = page.map(|[l, r]| [l + left, r + width - left - port]);
@@ -691,13 +701,6 @@ impl CoreLayoutDriver {
         }
         let w = i64::from(node.size.width.raw());
         let h = i64::from(node.size.height.raw());
-        let mut regions = [[0; 4]; 5];
-        if let Some((owner, x, y)) = alloc.filter(|_| old.regions.is_some()) {
-            regions = owner
-                .regions
-                .unwrap_or([owner.band; 5])
-                .map(|band| owner.overlap_with(band, x, y, w, h));
-        }
         let keyboard = self
             .env
             .as_ref()
@@ -717,7 +720,6 @@ impl CoreLayoutDriver {
             }
             depths
         };
-        let local = depths([0, 0, w, h]);
         let position = POSITION[usize::from(node.style.position)];
         let floats = matches!(position, Position::Absolute | Position::Fixed);
         let (parent, at) = self.placement_past_tables(node);
@@ -726,17 +728,26 @@ impl CoreLayoutDriver {
             .filter(|_| floats && !state.owners.contains_key(&slot))
             .and_then(|key| self.job.accepted_fragment(key))
             .map(|around| self.job.arena().with(around, |f| f.size));
-        let place = match around {
+        let own = [0, 0, w, h];
+        let edges = match around {
             Some(size) => {
                 let [left, top, w, h] =
                     [at.x, at.y, size.width, size.height].map(|v| i64::from(v.raw()));
-                depths([-left, -top, w, h])
+                [-left, -top, w, h]
             }
             // Measured where it has moved the box, a length would hide the part of the band that it
             // has cleared.
-            None if !floats => self.unmoved_box(node, parent).map_or(local, depths),
-            None => local,
+            None if !floats => self.unmoved_box(node, parent).unwrap_or(own),
+            None => own,
         };
+        let [insets, place] = [own, edges].map(depths);
+        let mut regions = [[[0; 4]; 5]; 2];
+        if let Some((owner, x, y)) = alloc.filter(|_| old.regions.is_some()) {
+            let bands = owner.regions.unwrap_or([owner.band; 5]);
+            regions = [own, edges].map(|[left, top, w, h]| {
+                bands.map(|band| owner.overlap_with(band, x + left, y + top, w, h))
+            });
+        }
         // A scroll view consumes its owner's overlap. Its children still have
         // their own UIKit margins, already in each child's coordinate space.
         if let Some(view) = state.views.get(&slot).filter(|v| v.edges != 0) {
@@ -744,7 +755,9 @@ impl CoreLayoutDriver {
                 let mut edges = view.measured_edges;
                 while edges != 0 {
                     let i = edges.trailing_zeros() as usize;
-                    regions[1..].as_flattened_mut()[i] = measured.as_flattened()[i];
+                    for regions in &mut regions {
+                        regions[1..].as_flattened_mut()[i] = measured.as_flattened()[i];
+                    }
                     edges &= edges - 1;
                 }
             }
@@ -753,13 +766,15 @@ impl CoreLayoutDriver {
             .regions
             .as_deref()
             .is_some_and(|previous| *previous != regions);
-        let margins = |full| match old.margins {
-            Margins::Unread => Margins::Unread,
-            _ => self.container_margins(state, slot, full),
+        let by = [edges[0], w - edges[0] - edges[2]];
+        let margins = |full| match old.margins[0] {
+            Margins::Unread => old.margins,
+            _ if by == [0; 2] => [self.container_margins(state, slot, full, by); 2],
+            _ => [[0; 2], by].map(|by| self.container_margins(state, slot, full, by)),
         };
         let measured = Depths {
             margins: margins(false),
-            insets: local,
+            insets,
             place,
             regions: if changed {
                 Some(Rc::new(regions))
@@ -779,7 +794,7 @@ impl CoreLayoutDriver {
             place: band,
             regions: (old.regions.is_some()).then(|| {
                 let owner = alloc.map(|(owner, ..)| owner.regions.unwrap_or([owner.band; 5]));
-                Rc::new(owner.unwrap_or_default())
+                Rc::new([owner.unwrap_or_default(); 2])
             }),
             seen: None,
         };

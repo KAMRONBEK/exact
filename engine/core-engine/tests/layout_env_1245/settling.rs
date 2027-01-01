@@ -417,6 +417,279 @@ fn a_margin_is_measured_where_it_starts() {
     assert_eq!(shown(&bleed, &[sample]), [0., 0., 300., 16.]);
 }
 
+/// The same for what a box reads of its controller's margins and readable content. Its padding
+/// takes what its margin leaves of them.
+#[test]
+fn a_margin_that_reads_the_controllers_is_measured_where_it_starts() {
+    let [start, end] =
+        ["start", "end"].map(|edge| format!("var(--exact-container-margins-inset-{edge}, 0px)"));
+    let [left, right] =
+        ["left", "right"].map(|edge| format!("var(--exact-readable-content-inset-{edge}, 0px)"));
+    let least = |inset: &str| format!("\"max(16px, {inset})\"");
+    let [from_start, from_end, from_left, from_right] =
+        [&start, &end, &left, &right].map(|i| least(i));
+    let page_wide = "flex-shrink=0 height=16 width=\"100%\"";
+    // The child shows the padding of its box.
+    for (style, expected, of_child) in [
+        (
+            format!("margin-left={from_start}"),
+            [40., 0., 260., 16.],
+            [0., 0., 260., 16.],
+        ),
+        (
+            format!("margin-right={from_end}"),
+            [0., 0., 270., 16.],
+            [0., 0., 270., 16.],
+        ),
+        (
+            format!("margin-left=\"calc({start} + 16px)\""),
+            [56., 0., 244., 16.],
+            [0., 0., 244., 16.],
+        ),
+        (
+            format!("position=\"relative\" left={from_start}"),
+            [40., 0., 300., 16.],
+            [0., 0., 300., 16.],
+        ),
+        (
+            format!("position=\"absolute\" width=50 left={from_start}"),
+            [40., 0., 50., 16.],
+            [0., 0., 50., 16.],
+        ),
+        (
+            format!("padding-left={from_start}"),
+            [0., 0., 300., 16.],
+            [40., 0., 260., 16.],
+        ),
+        (
+            format!("margin-left=20 padding-left=\"{start}\""),
+            [20., 0., 280., 16.],
+            [20., 0., 260., 16.],
+        ),
+        (
+            format!("margin-left={from_start} padding-left=\"{start}\""),
+            [40., 0., 260., 16.],
+            [0., 0., 260., 16.],
+        ),
+        // A page of a horizontal scroll view is between the view's own sides, its margin aside.
+        (
+            format!("{page_wide} margin-left={from_start}"),
+            [40., 0., 300., 16.],
+            [0., 0., 300., 16.],
+        ),
+        (
+            format!("margin-left={from_left}"),
+            [40., 0., 260., 16.],
+            [0., 0., 260., 16.],
+        ),
+        (
+            format!("margin-right={from_right}"),
+            [0., 0., 270., 16.],
+            [0., 0., 270., 16.],
+        ),
+        (
+            format!("position=\"absolute\" width=50 left={from_left}"),
+            [40., 0., 50., 16.],
+            [0., 0., 50., 16.],
+        ),
+        (
+            format!("padding-left={from_left}"),
+            [0., 0., 300., 16.],
+            [40., 0., 260., 16.],
+        ),
+        (
+            format!("margin-left={from_left} padding-left=\"{left}\""),
+            [40., 0., 260., 16.],
+            [0., 0., 260., 16.],
+        ),
+    ] {
+        let around = if style.contains(page_wide) {
+            "scroll overflow-x=\"auto\" overflow-y=\"hidden\" display=\"flex\" width=\"100%\" height=100"
+        } else {
+            "view position=\"relative\" height=100"
+        };
+        for (ids, expected) in [(["box", "child"], expected), (["child", "box"], of_child)] {
+            let plan = page_of(&format!(
+                "      {around}\n        view {style} testId=\"{}\"\n          view height=16 testId=\"{}\"\n",
+                ids[0], ids[1]
+            ));
+            let mut sample = sample_at(300., 400.);
+            sample.regions = LayoutRegions::some([[0., 30., 0., 40.]; 5]);
+            assert_eq!(
+                shown(&plan, &[sample_at(300., 400.), sample]),
+                expected,
+                "{style}"
+            );
+            assert_eq!(shown(&plan, &[sample]), expected, "{style}");
+        }
+    }
+}
+
+/// The same for boxes that run from right to left, and for margins that reach into the band.
+#[test]
+fn a_margin_is_measured_alike_from_right_to_left_and_outwards() {
+    // The left and right inset as a box reads them that runs from left to right, then one that runs
+    // from right to left.
+    let names = |left: &str, right: &str| [left, right].map(|n| format!("var(--exact-{n}, 0px)"));
+    let physical = |kind: &str| {
+        let pair = || {
+            names(
+                &format!("{kind}-inset-left"),
+                &format!("{kind}-inset-right"),
+            )
+        };
+        [pair(), pair()]
+    };
+    let [start, end] = [
+        "container-margins-inset-start",
+        "container-margins-inset-end",
+    ];
+    for [ltr, rtl] in [
+        physical("safe-area"),
+        physical("readable-content"),
+        [names(start, end), names(end, start)],
+    ] {
+        // `+L` is at least 16px and the left inset, and `-L` takes the same away.
+        for (around, style, expected, of_child) in [
+            ("rtl", "margin-right=+R", [0., 270.], [0., 270.]),
+            ("rtl", "margin-left=+L", [40., 260.], [0., 260.]),
+            (
+                "rtl",
+                "margin-left=+L margin-right=+R",
+                [40., 230.],
+                [0., 230.],
+            ),
+            (
+                "rtl",
+                "margin-right=+R padding-right=+R",
+                [0., 270.],
+                [0., 254.],
+            ),
+            (
+                "rtl",
+                "margin-right=20 padding-right=+R",
+                [0., 280.],
+                [0., 264.],
+            ),
+            (
+                "rtl",
+                "position=\"relative\" right=+R",
+                [-30., 300.],
+                [0., 300.],
+            ),
+            (
+                "rtl",
+                "position=\"relative\" left=+L",
+                [40., 300.],
+                [0., 300.],
+            ),
+            ("rtl", "width=100 margin-right=+R", [170., 100.], [0., 100.]),
+            ("ltr", "margin-left=-L", [-40., 340.], [0., 340.]),
+            ("ltr", "margin-right=-R", [0., 330.], [0., 330.]),
+            (
+                "ltr",
+                "margin-left=-L padding-left=+L",
+                [-40., 340.],
+                [40., 300.],
+            ),
+            (
+                "ltr padding-left=+L",
+                "margin-left=-L",
+                [0., 300.],
+                [0., 300.],
+            ),
+            (
+                "ltr padding-left=+L",
+                "margin-left=-L padding-left=+L",
+                [0., 300.],
+                [40., 260.],
+            ),
+            (
+                "ltr padding-right=+R",
+                "margin-right=-R padding-right=+R",
+                [0., 300.],
+                [0., 270.],
+            ),
+            (
+                "rtl padding-right=+R",
+                "margin-right=-R padding-right=+R",
+                [0., 300.],
+                [0., 270.],
+            ),
+            (
+                "rtl padding-left=+L",
+                "margin-left=-L margin-right=+R",
+                [0., 270.],
+                [0., 270.],
+            ),
+            (
+                "ltr",
+                "position=\"relative\" left=-L",
+                [-40., 300.],
+                [0., 300.],
+            ),
+        ] {
+            let (direction, padding) = around.split_once(' ').unwrap_or((around, ""));
+            let [left, right] = if direction == "rtl" { &rtl } else { &ltr };
+            let lengths = |text: &str| {
+                let least = |inset| format!("\"max(16px, {inset})\"");
+                let taken = |inset| format!("\"calc(0px - max(16px, {inset}))\"");
+                text.replace("+L", &least(left))
+                    .replace("+R", &least(right))
+                    .replace("-L", &taken(left))
+                    .replace("-R", &taken(right))
+            };
+            for (ids, [x, width]) in [(["box", "child"], expected), (["child", "box"], of_child)] {
+                let plan = page_of(&format!(
+                    "      view direction=\"{direction}\" {}\n        view {} testId=\"{}\"\n          view height=16 testId=\"{}\"\n",
+                    lengths(padding),
+                    lengths(style),
+                    ids[0],
+                    ids[1]
+                ));
+                let mut sample = sample_at(300., 400.);
+                (sample.safe_area.left, sample.safe_area.right) = (40., 30.);
+                sample.regions = LayoutRegions::some([[0., 30., 0., 40.]; 5]);
+                let expected = [x, 0., width, 16.];
+                let name = format!("{left}: {around}, {style}, {}", ids[0]);
+                assert_eq!(
+                    shown(&plan, &[sample_at(320., 400.), sample]),
+                    expected,
+                    "{name}"
+                );
+                assert_eq!(shown(&plan, &[sample]), expected, "{name}");
+            }
+        }
+    }
+}
+
+/// The layout margins that the host measures for a view itself count for its margin as they are.
+#[test]
+fn a_margin_takes_what_its_view_reports() {
+    let plan = compile(
+        r#"
+component App
+  view
+    scroll height=180
+      view testId="box" height=16 margin-left="max(16px, var(--exact-layout-margins-inset-left, 0px))"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(300., 400.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let id = mounted(&mut engine, &scene, "box");
+    let mut regions = LayoutRegions::some([[0.; 4]; 5]);
+    regions.edges[1][3] = 30.;
+    let revision = scene.header.revision;
+    assert_eq!(
+        engine.update_view_geometry(revision, id, regions, None, None, 0),
+        Verdict::Accepted
+    );
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_frame(&mut engine, &scene, "box"), (30., 0., 270., 16.));
+}
+
 /// A centered box moves its own sides as the controller's margins that it reads make it wider.
 #[test]
 fn a_box_that_its_margins_widen_settles() {
