@@ -2820,7 +2820,17 @@ output = '''
     "bootstrap_sha256": { "type": "string" },
     "bootstrap_provenance": { "enum": ["unverified"] },
     "plan_decoding": { "enum": ["pending", "passed"] },
-    "saved_states": { "enum": ["checked", "not checked"] },
+    "saved_states": { "enum": [
+      "checked", "not checked",
+      "shipped build",
+      "shipped build and newest release",
+      "shipped build; newest release not compared (plan cannot be read)",
+      "shipped build; newest release not compared (installed binary cannot run it)",
+      "shipped build not compared (plan cannot be read)",
+      "shipped build not compared (plan cannot be read) and newest release",
+      "shipped build not compared (plan cannot be read); newest release not compared (plan cannot be read)",
+      "shipped build not compared (plan cannot be read); newest release not compared (installed binary cannot run it)"
+    ] },
     "ios_expressions": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
     "ios_kinds": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
     "ios_styles": { "type": "object", "required":["status"], "properties":{"status":{"enum":["partial","not checked"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."}} },

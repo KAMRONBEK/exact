@@ -6220,7 +6220,15 @@ Its result, when it passes:
     "saved_states": {
       "enum": [
         "checked",
-        "not checked"
+        "not checked",
+        "shipped build",
+        "shipped build and newest release",
+        "shipped build; newest release not compared (plan cannot be read)",
+        "shipped build; newest release not compared (installed binary cannot run it)",
+        "shipped build not compared (plan cannot be read)",
+        "shipped build not compared (plan cannot be read) and newest release",
+        "shipped build not compared (plan cannot be read); newest release not compared (plan cannot be read)",
+        "shipped build not compared (plan cannot be read); newest release not compared (installed binary cannot run it)"
       ]
     },
     "sequence": {

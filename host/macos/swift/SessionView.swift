@@ -630,7 +630,7 @@ final class SessionView: SessionViewBase {
       // Hover can reenter take() once the revision is acknowledged.
       refreshPointerTarget()
       if firstFrameTime == nil {
-        if isPrimaryWindow { macDeliveryFirstFrame() }
+        macDeliveryFirstFrame()
         firstFrameTime = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970
         openingKeys.ready(self)
         prepareMacShortcutEditor(self)

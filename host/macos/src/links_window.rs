@@ -61,6 +61,87 @@ struct MacWindowPage {
     .unwrap();
 }
 
+pub(crate) fn emit_window_records(
+    selected: &SelectedPlan,
+    relaunch: bool,
+    header: &mut String,
+    swift: &mut String,
+) {
+    let restoration = selected.archive_plan.restoration_state;
+    let window_records = restoration || (relaunch && selected.router);
+    if relaunch {
+        hooks! { swift, window_records;
+            @MainActor "exportRelaunchRecord(_ raw: UnsafeMutableRawPointer) -> Data?" =>
+                "MacWindowReply(raw).bytes", "nil";
+            @MainActor "restoreRelaunchRecord(_ window: ExactWindow, _ record: Data?)" =>
+                "MacWindowRecord.state(window).pending = record";
+        }
+    }
+    if window_records {
+        swift_sources!(swift; !restoration => ["let macRestoreWindows = false\n"]
+            else if selected.archive_plan.development { "let macRestoreWindows = Bundle.main.object(forInfoDictionaryKey: \"ExactRestoreWindows\") as? Bool == true\n" }
+            else { "let macRestoreWindows = true\n" });
+        if selected.account.is_some() {
+            header.push_str("bool exact_account_view_waiting_for_login(void *);\n");
+            swift.push_str("let waitingForLogin = exact_account_view_waiting_for_login\n");
+        } else {
+            swift.push_str("@inline(__always) func waitingForLogin(_: UnsafeMutableRawPointer) -> Bool { false }\n");
+        }
+        swift.push_str(include_str!("../swift/WindowRecord.swift"));
+        if !selected.workspace {
+            swift.push_str("extension ExactMacAppDelegate { func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true } }\n");
+        }
+        if selected.worker_engine {
+            header.push_str("void exact_worker_export_window(void *, void *, void (*)(void *, const uint8_t *, size_t));\nbool exact_worker_restore_window(void *, const uint8_t *, size_t);\n");
+            swift.push_str("let restoreMacRecord = exact_worker_restore_window\n");
+            swift.push_str(include_str!("../swift/WorkerRecord.swift"));
+        } else {
+            let prefix = selected.view_prefix();
+            if selected.origin
+                || selected.captured.is_some() && !(selected.router || selected.multi_window)
+            {
+                writeln!(header, "const uint8_t *{prefix}export_nav(void *, size_t *);\nbool {prefix}restore_nav(void *, const uint8_t *, size_t);").unwrap();
+            }
+            writeln!(swift, "let restoreMacRecord = {prefix}restore_nav\nlet exportMacRecord = {prefix}export_nav").unwrap();
+            swift.push_str(
+                r#"private final class MacWindowReply: @unchecked Sendable {
+  let ready = DispatchGroup()
+  let bytes: Data?
+  init(_ raw: UnsafeMutableRawPointer) {
+    var count = 0
+    bytes = exportMacRecord(raw, &count).map { Data(bytes: $0, count: count) }
+  }
+}
+"#,
+            );
+        }
+        let windows = selected.multi_window && !selected.origin;
+        let handle = optional(
+            windows,
+            "  guard let handle = app.appHandle else { return }\n",
+        );
+        let epoch = if windows {
+            "exact_app_auth_epoch(handle)"
+        } else {
+            "0"
+        };
+        swift_sources!(swift; selected.multi_window => [r#"@MainActor func reopenMacWindow(_ app: ExactMacAppDelegate, _ window: ExactWindow) {
+"#, handle, r#"  let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
+  app.windowRegistryStorage = registry
+  registry.appHandle = app.appHandle
+  _ = registry.openAuxiliaryWindow(planData: app.planData, url: app.defaultStartURL, title: macAppName,
+    size: window.frame.size, reuse: false, epoch: "#, epoch, r#", present: false,
+    restoring: window)
+}
+"#] else "func reopenMacWindow(_ app: ExactMacAppDelegate, _ window: ExactWindow) {}\n");
+    } else {
+        swift.push_str(include_str!("../swift/NoWindowRecord.swift"));
+    }
+    if !window_records || !selected.worker_engine {
+        swift.push_str(include_str!("../swift/NoWorkerRecord.swift"));
+    }
+}
+
 pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     hooks! { swift, selected.archive_plan.mac_before_unload;
         @MainActor "retireMacUnload(_ host: SessionView)" =>
@@ -98,68 +179,6 @@ struct MacPickerFocus {
     hooks! { swift, local_origin;
         @MainActor "waitingForRecords(_ host: SessionView, _ session: UnsafeMutableRawPointer) -> Bool" =>
             "host.firstFrameTime == nil && exact_origin_view_waiting_for_records(session)", "false";
-    }
-    let restoration = selected.archive_plan.restoration_state;
-    if restoration {
-        swift_sources!(swift; selected.archive_plan.development => ["let macRestoreWindows = Bundle.main.object(forInfoDictionaryKey: \"ExactRestoreWindows\") as? Bool == true\n"]
-            else "let macRestoreWindows = true\n");
-        if selected.account.is_some() {
-            header.push_str("bool exact_account_view_waiting_for_login(void *);\n");
-            swift.push_str("let waitingForLogin = exact_account_view_waiting_for_login\n");
-        } else {
-            swift.push_str("@inline(__always) func waitingForLogin(_: UnsafeMutableRawPointer) -> Bool { false }\n");
-        }
-        swift.push_str(include_str!("../swift/WindowRecord.swift"));
-        if !selected.workspace {
-            swift.push_str("extension ExactMacAppDelegate { func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true } }\n");
-        }
-        if selected.worker_engine {
-            header.push_str("void exact_worker_export_window(void *, void *, void (*)(void *, const uint8_t *, size_t));\nbool exact_worker_restore_window(void *, const uint8_t *, size_t);\n");
-            swift.push_str("let restoreMacRecord = exact_worker_restore_window\n");
-            swift.push_str(include_str!("../swift/WorkerRecord.swift"));
-        } else {
-            let prefix = selected.view_prefix();
-            if selected.origin
-                || selected.captured.is_some() && !(selected.router || selected.multi_window)
-            {
-                writeln!(header, "const uint8_t *{prefix}export_nav(void *, size_t *);\nbool {prefix}restore_nav(void *, const uint8_t *, size_t);").unwrap();
-            }
-            writeln!(swift, "let restoreMacRecord = {prefix}restore_nav\nlet exportMacRecord = {prefix}export_nav").unwrap();
-            swift.push_str(
-                r#"private final class MacWindowReply: @unchecked Sendable {
-  let ready = DispatchGroup()
-  let bytes: Data?
-  init(_ raw: UnsafeMutableRawPointer) {
-    var count = 0
-    bytes = exportMacRecord(raw, &count).map { Data(bytes: $0, count: count) }
-  }
-}
-"#,
-            );
-        }
-        let handle = optional(
-            windows,
-            "  guard let handle = app.appHandle else { return }\n",
-        );
-        let epoch = if windows {
-            "exact_app_auth_epoch(handle)"
-        } else {
-            "0"
-        };
-        swift_sources!(swift; selected.multi_window => [r#"@MainActor func reopenMacWindow(_ app: ExactMacAppDelegate, _ window: ExactWindow) {
-"#, handle, r#"  let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
-  app.windowRegistryStorage = registry
-  registry.appHandle = app.appHandle
-  _ = registry.openAuxiliaryWindow(planData: app.planData, url: app.defaultStartURL, title: macAppName,
-    size: window.frame.size, reuse: false, epoch: "#, epoch, r#", present: false,
-    restoring: window)
-}
-"#] else "func reopenMacWindow(_ app: ExactMacAppDelegate, _ window: ExactWindow) {}\n");
-    } else {
-        swift.push_str(include_str!("../swift/NoWindowRecord.swift"));
-    }
-    if !restoration || !selected.worker_engine {
-        swift.push_str(include_str!("../swift/NoWorkerRecord.swift"));
     }
     let retains_window = selected.account.is_some()
         || selected.archive_plan.mac_before_unload

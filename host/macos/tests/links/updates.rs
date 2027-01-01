@@ -137,3 +137,31 @@ fn seeded_static_release_test_ids_select_the_session_abi_swift_calls() {
         assert_eq!(selected.no_std, no_std);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_relaunch_reviews_quit_and_restores_windows() {
+    let app = include_str!("../../swift/App.swift");
+    let quit = &app[app.find("  func applicationShouldTerminate(").unwrap()
+        ..app.find("  @MainActor private func finishQuit(").unwrap()];
+    let documents = include_str!("../../swift/Documents.swift");
+    let install = &documents[documents
+        .find("extension MacWorkspace: NSWindowDelegate")
+        .unwrap()
+        ..documents.find("  func windowShouldClose(").unwrap()];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.swift");
+    let source = format!(
+        "{}\nextension ExactMacAppDelegate {{\n{quit}}}\n{install}}}\n{}",
+        include_str!("../../swift/Relaunch.swift"),
+        include_str!("Relaunch.swift"),
+    );
+    std::fs::write(&path, source).unwrap();
+    assert!(std::process::Command::new("xcrun")
+        .arg("swift")
+        .arg(path)
+        .args(["-ExactRelaunch", "--exact-background"])
+        .status()
+        .unwrap()
+        .success());
+}

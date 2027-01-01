@@ -69,6 +69,8 @@ struct MacWindowFade {
       return
     }
     window.toggleFullScreen(nil)
+  case 135:
+    requestMacRelaunch(host)
   case 99:
     if answerMacClose(host, arg == 0) { return }
     // The app ends with its last window, so the windows of the same action open first.

@@ -12,6 +12,7 @@ final class ShadowCarrier: NSView {
   }
 }
 
+@MainActor func requestMacRelaunch(_: SessionView) { fatalError() }
 @MainActor func answerMacClose(_: SessionView, _: Bool) -> Bool { false }
 @MainActor func closeEmbeddedRoute(_: SessionView) -> Bool { false }
 @MainActor func drainAppWindowIntents(_: SessionView) {}

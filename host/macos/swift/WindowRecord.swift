@@ -22,7 +22,8 @@ import AppKit
     withIdentifier identifier: NSUserInterfaceItemIdentifier, state coder: NSCoder,
     completionHandler: @escaping (NSWindow?, Error?) -> Void
   ) {
-    guard macRestoreWindows, let app = NSApp.delegate as? ExactMacAppDelegate else {
+    guard macRestoreWindows, !macRestoringUpdate, let app = NSApp.delegate as? ExactMacAppDelegate
+    else {
       completionHandler(nil, nil)
       return
     }
@@ -113,8 +114,9 @@ extension ExactWindow {
 }
 
 @MainActor func restoreMacValues(_ host: SessionView, _ raw: UnsafeMutableRawPointer) {
-  guard let win = host.window as? ExactWindow, win.isRestorable else { return }
-  let record = MacWindowRecord.state(win)
+  guard let win = host.window as? ExactWindow,
+    let record = objc_getAssociatedObject(win, MacWindowRecord.key) as? MacWindowRecord
+  else { return }
   guard let bytes = record.pending, !waitingForLogin(raw) else { return }
   record.pending = nil
   guard !bytes.isEmpty else {

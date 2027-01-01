@@ -530,6 +530,10 @@ leaves any earlier selection in place. `staged` tells you whether a
 different release is selected. `seq` identifies the running release,
 with zero for the embedded app.
 
+On a standalone Mac app with `delivery.json`, call [`relaunch()`](../toolchain/guides/app.md#sign-a-mac-update)
+when `staged` is true. The app can cancel the quit. If it approves, the
+installed app opens the selected release and restores its windows.
+
 Android refuses `deliveryCheck()`. On Android, macOS and iOS, `deliveryActivate()` has no effect. The following example uses Linux live updates.
 
 ```contract

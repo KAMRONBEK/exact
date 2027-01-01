@@ -254,6 +254,40 @@ pub(super) fn emit_checks(
     header: &mut String,
     swift: &mut String,
 ) {
+    let relaunch = delivery && selected.archive_plan.mac_relaunch;
+    crate::links_window::emit_window_records(selected, relaunch, header, swift);
+    if relaunch {
+        swift.push_str(include_str!("../swift/Relaunch.swift"));
+        swift_sources!(swift; selected.multi_window => [r#"
+@MainActor private func relaunchSettingsRoot(_ host: SessionView) -> String? {
+  (host.window?.delegate as? MacWindowRegistry)?.settingsRoot(host.sessionId)
+}
+@MainActor private func reopenAuxiliary(_ app: ExactMacAppDelegate, _ saved: RelaunchWindow) -> ExactWindow? {
+  guard let handle = app.appHandle else { return nil }
+  let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
+  app.windowRegistryStorage = registry
+  registry.appHandle = handle
+  return registry.openAuxiliaryWindow(
+    planData: app.planData, url: saved.settingsRoot ?? app.defaultStartURL,
+    title: macAppName, size: saved.frame.size,
+    targetId: saved.name.isEmpty ? nil : "exact:window:" + saved.name,
+    reuse: false, epoch: exact_app_auth_epoch(handle), present: false, prepare: saved.prepare)
+}
+"#] else r#"
+private func relaunchSettingsRoot(_: SessionView) -> String? { nil }
+private func reopenAuxiliary(_: ExactMacAppDelegate, _: RelaunchWindow) -> ExactWindow? { nil }
+"#);
+    } else {
+        swift.push_str(
+            r#"
+@inline(__always) func requestMacRelaunch(_: SessionView) {}
+@inline(__always) func macQuitReply(_: ExactMacAppDelegate, _ reply: NSApplication.TerminateReply) -> NSApplication.TerminateReply { reply }
+let macRestoringUpdate = false
+@inline(__always) func reopenMacUpdate(_: ExactMacAppDelegate) -> Bool { false }
+@inline(__always) func macRelaunchAfterQuit(_: ExactMacAppDelegate) -> (() -> Void)? { nil }
+"#,
+        );
+    }
     if delivery
         && (selected.staged_update
             || selected.archive_plan.mac_delivery_check
@@ -832,6 +866,51 @@ fn only_a_mac_app_reading_refusals_links_and_admits_the_reader() {
         );
         if reads {
             assert!(stage(&installed, update).contains("update_refusals"));
+        }
+    }
+}
+
+#[test]
+fn relaunch_requires_the_installed_command_even_with_other_window_commands() {
+    let source = r#"component App:
+  action restart:
+    relaunch()
+  view:
+    button "Restart" press=restart
+"#;
+    let config = crate::MacosAppConfig::defaults_for("reader");
+    let feature = "host.macos.v1.core.mac_relaunch";
+    let update = recorded(source, false);
+    let mut installed = update.clone();
+    assert!(installed.remove(feature));
+    assert!(stage(&installed, update).contains(feature));
+    for (source, enabled, router) in [
+        (source.to_owned(), true, false),
+        (source.replace("relaunch", "focus"), false, false),
+        (format!("routes nav:\n  home \"/\"\n{source}"), true, true),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
+        assert!(selected.window_commands && !selected.archive_plan.restoration_state);
+        assert_eq!(selected.router, router);
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_mac_relaunch")),
+            enabled
+        );
+        for delivery in [false, true] {
+            let (_, swift) = super::emit_with_updates(&selected, delivery, false, false);
+            assert_eq!(swift.contains("let next = Process()"), enabled && delivery);
+            for entry in [
+                "let exportMacRecord =",
+                "let restoreMacRecord =",
+                "class MacWindowRecord:",
+            ] {
+                assert_eq!(
+                    swift.contains(entry),
+                    router && delivery,
+                    "{entry}, delivery={delivery}, router={router}"
+                );
+            }
         }
     }
 }

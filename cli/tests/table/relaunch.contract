@@ -1,0 +1,15 @@
+type Release = { staged: bool, seq: number, checkStatus: string }
+component App:
+  resource release = exactDelivery() as shape Release
+  state number = 0 restore
+  action change:
+    number = number + 1
+  action restart:
+    relaunch()
+  view:
+    column:
+      text `Before ${release.seq} ${number}` testId="value"
+      button "Change" press=change testId="change"
+      button "Try restart" press=restart testId="try"
+      if release.staged:
+        button "Restart" press=restart testId="restart"

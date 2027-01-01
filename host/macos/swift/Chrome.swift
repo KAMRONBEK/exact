@@ -324,6 +324,13 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     return String(target.dropFirst(prefix.count))
   }
 
+  func settingsRoot(_ sessionId: UInt64) -> String? {
+    guard let request = requests[sessionId], request.target == "exact:window:settings" else {
+      return nil
+    }
+    return request.url
+  }
+
   func findWindow(sessionId: UInt64, targetId: String?) -> ExactWindow? {
     if let window = windows[sessionId] { return window }
     guard let targetId else { return nil }

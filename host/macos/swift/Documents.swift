@@ -140,10 +140,10 @@ extension SessionView {
 extension MacWorkspace: NSWindowDelegate {
   func install(in window: ExactWindow) {
     if window.delegate == nil { window.delegate = self }
-    if host?.isPrimaryWindow == true
-      && !ProcessInfo.processInfo.arguments.contains("--exact-background")
-    {
-      if let saved = window.restoreFrame(Self.frameName) { window.setFrame(saved, display: false) }
+    if host?.isPrimaryWindow == true && !ExactWindow.headless {
+      if !macRestoringUpdate, let saved = window.restoreFrame(Self.frameName) {
+        window.setFrame(saved, display: false)
+      }
       for change in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
         NotificationCenter.default.addObserver(
           self, selector: #selector(saveFrame), name: change, object: window)

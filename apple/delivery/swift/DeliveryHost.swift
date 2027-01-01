@@ -843,6 +843,13 @@ public final class DeliveryHost: @unchecked Sendable {
     DispatchQueue.main.async { [staged] in report(snapshot, sequence, staged) }
   }
 
+  func readStaged(_ reply: @escaping @MainActor @Sendable (Bool) -> Void) {
+    queue.async { [weak self] in
+      guard let self else { return }
+      DispatchQueue.main.async { [staged] in reply(staged) }
+    }
+  }
+
   func checkForUpdate() {
     queue.async { [weak self] in self?.beginCheck() }
   }

@@ -3262,7 +3262,7 @@ On Android, only a file input opens while it has `display="none"`.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `reload()` | Starts the app again. | iOS, macOS, Android, Linux |
-| `relaunch()` | Quits the app and opens it again. | None yet |
+| `relaunch()` | Asks to quit and reopen the app when an update is ready. Cancelling keeps the current release open. | Standalone macOS with [signed updates](../../@main/toolchain/guides/app.md#sign-a-mac-update) |
 | `deliveryActivate()` | Starts the update that the app has downloaded. | Linux (refused when reading `exactDelivery()` without live updates). iOS, macOS and Android accept it without effect. |
 | `deliveryCheck()` | Looks for an update. | iOS and macOS (with a signed `delivery.json`) and Linux (with live updates in `app.json`). Refused without an [update channel](../../@main/modules/BUILTINS.md), and on the web and Android. |
 | `observe(name[, attributes[, severity]])`, `observeAttributes(attributes)`, `observeError(message[, type])` | Records an event (`attributes` is an inline record; `severity` defaults to `"info"`), attributes or an error for monitoring. | None yet |

@@ -516,6 +516,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     | Reveal(..) => continue,
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
+                    #[cfg(exact_mac_relaunch)]
+                    Relaunch => (exact_core_plan::MAC_RELAUNCH, Vec::new()),
                     CloseWindow => ("close", Vec::new()),
                     CancelClose => ("cancelClose", Vec::new()),
                     Fullscreen(true) => ("requestFullscreen", Vec::new()),

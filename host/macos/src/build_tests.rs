@@ -1482,6 +1482,11 @@ fn mac_delivery_requires_a_signed_origin_and_takes_no_url() {
         "command.deliveryCheck",
         "without arguments",
     );
+    refused(
+        &manual.replace("deliveryCheck()", "relaunch()\n    deliveryCheck(1)"),
+        "command.deliveryCheck",
+        "without arguments",
+    );
     fs::write(dir.path().join("delivery.json"), "{}").unwrap();
     refused(status, "resource.exactDelivery", "delivery.json");
 }

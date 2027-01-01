@@ -731,9 +731,17 @@ pub fn check_mac(
     app_dir: &Path,
     standalone: bool,
 ) -> Option<(&'static str, String)> {
-    let key = exact_core_plan::delivery_check_key(plan)?;
-    check_request(plan, key, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.", || {
-        if standalone { configured(app_dir) } else { Ok(false) }
+    let (key, missing) = if exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH) {
+        ("command.relaunch", "To use relaunch() on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
+    } else {
+        (exact_core_plan::delivery_check_key(plan)?, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
+    };
+    check_request(plan, key, missing, || {
+        if standalone {
+            configured(app_dir)
+        } else {
+            Ok(false)
+        }
     })
 }
 
@@ -746,7 +754,10 @@ fn check_request(
     if exact_core_plan::any_command(plan, |name, n| {
         name == exact_core_plan::DELIVERY_CHECK && n != 0
     }) {
-        return Some((key, "Call deliveryCheck() without arguments. The installed delivery.json supplies the origin.".into()));
+        return Some((
+            exact_core_plan::DELIVERY_CHECK_KEY,
+            "Call deliveryCheck() without arguments. The installed delivery.json supplies the origin.".into(),
+        ));
     }
     match linked() {
         Ok(true) => None,

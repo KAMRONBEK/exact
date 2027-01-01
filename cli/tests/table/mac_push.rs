@@ -7,6 +7,39 @@ use std::net::TcpListener;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+struct Running(std::process::Child);
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn serve_one(listener: &TcpListener, files: &BTreeMap<String, Vec<u8>>, corrupt: bool) {
+    if let Ok((mut stream, _)) = listener.accept() {
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        let data = &files[line.split_whitespace().nth(1).unwrap()];
+        let mut bytes = data.clone();
+        if corrupt && line.contains("/blobs/") && !bytes.is_empty() {
+            bytes[0] ^= 1;
+        }
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            bytes.len()
+        )
+        .unwrap();
+        stream.write_all(&bytes).unwrap();
+    } else {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 #[ignore = "builds Mac releases and runs the installed app against a loopback origin"]
 fn mac_push() {
@@ -153,13 +186,6 @@ component App:
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
     };
-    struct Running(std::process::Child);
-    impl Drop for Running {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
     listener.set_nonblocking(true).unwrap();
     let serve = |files: &BTreeMap<String, Vec<u8>>, name: &str, script: &str, corrupt: bool| {
         let log = fs::File::create(dir.join(format!("{name}.log"))).unwrap();
@@ -171,28 +197,7 @@ component App:
                 "{name} exited before the probe"
             );
             assert!(Instant::now() < deadline, "{name} timed out");
-            if let Ok((mut stream, _)) = listener.accept() {
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(5)))
-                    .unwrap();
-                let mut line = String::new();
-                BufReader::new(&stream).read_line(&mut line).unwrap();
-                let data = &files[line.split_whitespace().nth(1).unwrap()];
-                let mut bytes = data.clone();
-                if corrupt && line.contains("/blobs/") && !bytes.is_empty() {
-                    bytes[0] ^= 1;
-                }
-                write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    bytes.len()
-                )
-                .unwrap();
-                stream.write_all(&bytes).unwrap();
-            } else {
-                std::thread::sleep(Duration::from_millis(50));
-            }
+            serve_one(&listener, files, corrupt);
         }
         let probe = read(name).unwrap();
         assert_eq!(probe["script"]["missed"], json!([]), "{probe}");
@@ -275,5 +280,141 @@ component App:
     assert_eq!(
         fs::read_to_string(dir.join("private/release/sequence")).unwrap(),
         "3"
+    );
+}
+
+#[test]
+fn relaunch_needs_signed_mac_updates() {
+    let files: Files = &[("app.contract", include_bytes!("relaunch.contract"))];
+    for command in ["exact check macos", "exact build macos --release"] {
+        let (out, _) = run(command, files);
+        let why = format!("{:?}", out.findings);
+        assert!(
+            why.contains("relaunch") && why.contains("delivery.json"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "stages a signed release and cancels a restart in AppKit"]
+fn relaunch_after_cancel() {
+    restart(true);
+}
+
+#[test]
+#[ignore = "reopens two AppKit windows from an installed release"]
+fn relaunch_windows() {
+    restart(false);
+}
+
+fn restart(cancel: bool) {
+    let app = Scratch::new(&[(
+        "modules/check/apple/launch/Check.swift",
+        include_bytes!("Relaunch.swift"),
+    )]);
+    let dir = &app.0;
+    let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+    let id = format!(
+        "org.example.reader{}.p{}",
+        std::process::id(),
+        origin.local_addr().unwrap().port()
+    );
+    fs::write(
+        dir.join("config.json"),
+        json!({
+            "domain":id, "channel":"direct", "target":"macos-arm64",
+            "origin":format!("http://{}/update.json", origin.local_addr().unwrap()),
+            "runtime_abi":1, "plan_format":7, "schema_version":1, "targets_seq_floor":1
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.json"),
+        json!({"app":{"id":id,"name":"Reader"},"launch":["check"]}).to_string(),
+    )
+    .unwrap();
+    let run = |line: &str| {
+        let args = line
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let out = exact_cli::run(&args, dir);
+        assert_eq!(out.verdict, Verdict::Pass, "{line}: {:?}", out.findings);
+    };
+    run("keys config.json --out private --signed-head");
+    fs::copy(dir.join("private/delivery.json"), dir.join("delivery.json")).unwrap();
+    let source = include_str!("relaunch.contract");
+    let source = if cancel {
+        source
+            .replace("    column:", "    column beforeunload=review:")
+            .replace(
+                "  view:",
+                r#"  state stopped = false
+  action review:
+    preventDefault()
+    if stopped:
+      close()
+    else:
+      stopped = true
+      cancelClose()
+  view:"#,
+            )
+            + "      if stopped:\n        text \"Stayed\" testId=\"stayed\"\n"
+    } else {
+        String::from("routes nav:\n  home \"/\":\n    settings \"/settings\"\n    account \"/settings/account\"\n")
+            + &source.replace(
+                "  view:",
+                "  action another:\n    openWindow(\"/\", reuse=false)\n  action account:\n    nav = go(nav, \"/settings/account\")\n  view:",
+            )
+            + r#"      button "Another" press=another testId="another"
+      link "Settings" href="/settings" target="settings" testId="settings"
+      button "Account" press=account testId="account"
+      text top(nav).url testId="url"
+      text release.checkStatus testId="status"
+"#
+    };
+    fs::write(dir.join("app.contract"), &source).unwrap();
+    run("check macos");
+    run("build macos --release --out installed");
+    fs::write(dir.join("app.contract"), source.replace("Before", "After")).unwrap();
+    run("push macos --against installed/Reader.app --keys private/release --commit second --sequence 2 --out origin");
+    let mut files = BTreeMap::from([(
+        "/update.json".to_owned(),
+        fs::read(dir.join("origin/update.json")).unwrap(),
+    )]);
+    for blob in fs::read_dir(dir.join("origin/blobs")).unwrap() {
+        let blob = blob.unwrap();
+        files.insert(
+            format!("/blobs/{}", blob.file_name().to_str().unwrap()),
+            fs::read(blob.path()).unwrap(),
+        );
+    }
+    let mut child = Running(
+        Command::new(dir.join("installed/Reader.app/Contents/MacOS/Reader"))
+            .env("HOME", dir)
+            .env("CFFIXED_USER_HOME", dir)
+            .arg("--exact-background")
+            .spawn()
+            .unwrap(),
+    );
+    origin.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(75);
+    while !dir.join("done").exists() {
+        assert!(Instant::now() < deadline, "installed app did not relaunch");
+        if let Some(status) = child.0.try_wait().unwrap() {
+            assert!(status.success(), "{status}");
+        }
+        if dir.join("unstaged").exists() {
+            serve_one(&origin, &files, false);
+        } else {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    assert!(child.0.wait().unwrap().success());
+    assert_eq!(
+        fs::read_to_string(dir.join("done")).unwrap(),
+        if cancel { "stayed" } else { "two windows" }
     );
 }

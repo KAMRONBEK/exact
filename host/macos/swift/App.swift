@@ -206,7 +206,9 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       if ExactWindow.headless {
         // Offscreen sessions use timers and the main queue. AppKit's event
         // loop can wait on the login session's text services before either.
-        autoreleasepool { delegate.startIfNeeded() }
+        autoreleasepool {
+          if !reopenMacUpdate(delegate) { delegate.startIfNeeded() }
+        }
         RunLoop.main.run()
       } else {
         app.run()
@@ -217,6 +219,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   /// Wait for AppKit to deliver any opening document, link or Spotlight selection.
   func applicationWillFinishLaunching(_ notification: Notification) {
     receiveMacClicks(self)
+    if reopenMacUpdate(self) { return }
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
     if !waitsForMacRestoration(self), !waitsForLoginItem(self), !waitsForSpotlight(self),
@@ -340,12 +343,12 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     let review = reviewMacQuit { approved in
       self.replyToQuit(approved ? self.finishQuit() : .terminateCancel)
     }
-    return review == .terminateNow ? finishQuit() : review
+    return macQuitReply(self, review == .terminateNow ? finishQuit() : review)
   }
 
   @MainActor func replyToQuit(_ reply: NSApplication.TerminateReply) {
     if reply != .terminateLater {
-      NSApp.reply(toApplicationShouldTerminate: reply == .terminateNow)
+      NSApp.reply(toApplicationShouldTerminate: macQuitReply(self, reply) == .terminateNow)
     }
   }
 
@@ -369,6 +372,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_ notification: Notification) {
     // `NSApp.terminate(nil)` exits without running `SessionView.deinit`; stop background hosts
     // and unlink `--exact-control-socket` explicitly here (`Wave 5d Bug #2`).
+    let relaunch = macRelaunchAfterQuit(self)
     sessionView?.teardownForTermination()
     closeAuxiliarySessions(self)
     // A closing window can leave the registry before its queued teardown runs.
@@ -380,6 +384,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     }
     launchParts.stop()
     finishMacStreams()
+    relaunch?()
   }
 
   /// Intercept `SIGTERM` cleanly via `DispatchSource` so teardown finishes instead of leaving
@@ -461,6 +466,10 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   guard !ExactWindow.headless else { return }
   if window.isMiniaturized { window.deminiaturize(nil) }
   window.makeKeyAndOrderFront(nil)
+  activateMacWindows()
+}
+
+@MainActor func activateMacWindows() {
   if macAutomatic { (NSApp.delegate as? ExactMacAppDelegate)?.updateMacActivation() }
   if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
 }
