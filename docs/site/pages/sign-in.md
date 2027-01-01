@@ -131,7 +131,7 @@ test "Bo never sees Ann's orders":
 
 ### Drop the answer to a write at sign-out
 
-A person can save something and sign out before the server answers. `reset` ends the screens, but a mutation of the root goes on. Its `then` action would run after the sign-out and write the last person's answer into states that the next person sees. Here `saved = none` prevents that:
+In one window, a person can save something and sign out before the server answers. `reset` ends the screens, but a mutation of the root goes on. Its `then` action would run after the sign-out and write the last person's answer into states that the next person sees. Here `saved = none` prevents that:
 
 ```contract
 type Saved = { text: string }
@@ -202,6 +202,36 @@ component Note:
 - A `parallel` mutation can also stay in the root. Send it with `key=token`, and let `action landed(reply: Saved, by: string)` write only `if by == token`.
 - Text that waits in a `persist` state is no request yet. Clear it in the sign-out too, or [keep it with the person's name](forms.md#keep-a-form-after-the-app-closes). Otherwise it is sent with the next person's token.
 - To check this in a test, [hold the answer](testing.md#deliver-an-old-reply-late) with `defer fetch`, sign out, and release it.
+
+**When another native window signs out**, a reset in an app with route guards also ends ordinary sends in this window. Each ordinary call or HTTP write still waiting for an answer or a turn in the queue fails once. A pending native `share()` ends without running either handler. A root mutation can count those failures. Press Save twice before the first reply, then press Sign out in another window. The first window shows 2. Its next save starts a new request. A failure here cannot tell you whether the server made the first write.
+
+```contract
+source save() -> number:
+  method POST
+  url "https://notes.example/save"
+
+routes nav:
+  home "/"
+  detail "/detail":
+    when signedIn else redirect home
+
+component App:
+  state signedIn = true
+  state failures = 0
+  mutation saved as shape number queue
+    on failed(e):
+      failures = failures + 1
+  action saveOne:
+    send saved = save()
+  action signOut:
+    signedIn = false
+    nav = reset(nav, "/")
+  view:
+    column:
+      text failures.toString()
+      button "Save" press=saveOne
+      button "Sign out" press=signOut
+```
 
 ### Guard on an answer that needs a token
 

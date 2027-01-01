@@ -150,12 +150,14 @@ pub struct Archive {
     pub action_calls: bool,
     /// A bottom bar reserves space on a named scroller.
     pub bottom_bar: bool,
+    /// A guarded reset can revoke pending mutations in other windows.
+    pub fenced_sends: bool,
     /// Read bodies that share a shape.
     pub code_shapes: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 34] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 35] {
         [
             (&mut self.resource_pages, "+resource-pages"),
             (&mut self.defaults, "+defaults"),
@@ -191,6 +193,7 @@ impl Archive {
             (&mut self.skipped_lists, "+skipped-lists"),
             (&mut self.code_shapes, "+code-shapes"),
             (&mut self.pointer_capture, "+pointer-capture"),
+            (&mut self.fenced_sends, "+fenced-sends"),
         ]
     }
 
@@ -236,6 +239,7 @@ impl Archive {
             DIALS => self.dials,
             ACTION_CALLS => self.action_calls,
             BOTTOM_BAR => self.bottom_bar,
+            FENCED_SENDS => self.fenced_sends,
             SKIPPED_LISTS => self.skipped_lists,
             RESOURCE_PAGES => self.resource_pages,
             CODE_SHAPES => self.code_shapes,
@@ -429,6 +433,9 @@ pub const DIALS: &str = "// dials\n";
 
 /// Root values carried in window restoration records.
 pub const RESTORATION_STATE: &str = "// restoration state\n";
+
+/// A guarded app with mutations can have sends waiting in another window.
+pub const FENCED_SENDS: &str = "// fenced sends\n";
 
 /// Fixed products decode kept operations only when their plan declares them.
 pub const KEPT_MUTATIONS: &str = "// kept mutations\n";

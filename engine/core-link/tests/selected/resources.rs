@@ -709,3 +709,39 @@ fn font_leading_is_selected_for_both_apple_products() {
         assert_eq!(exact_core_link::archive_code(&plan).links(marker), selected);
     }
 }
+
+#[test]
+fn only_guarded_mutations_link_sibling_send_retirement() {
+    let marker = exact_plan::code_links::FENCED_SENDS;
+    for (guard, send) in [(false, true), (true, false), (true, true)] {
+        let condition = if guard {
+            ":\n    when signedIn else redirect home"
+        } else {
+            ""
+        };
+        let mutation = if send {
+            "  mutation saved as shape number queue\n  action save:\n    send saved = saveOne()\n"
+        } else {
+            ""
+        };
+        let source = format!(
+            r#"routes nav:
+  home "/"
+  detail "/detail"{condition}
+component App:
+  state signedIn = true
+{mutation}  view:
+    text "Home"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut links = exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap();
+        assert_eq!(
+            exact_core_link::archive_code(&plan).links(marker),
+            guard && send
+        );
+        assert_eq!(links.contains(marker), guard && send);
+        exact_core_link::enable_plan_updates(&mut links);
+        assert_eq!(links.matches(marker).count(), 1);
+    }
+}

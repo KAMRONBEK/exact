@@ -38,8 +38,12 @@ fn card_plan(count: usize) -> Vec<u8> {
 }
 
 fn card_worker(origin: f64) -> WorkerCore {
+    worker_with_plan(origin, &card_plan(4))
+}
+
+fn worker_with_plan(origin: f64, bytes: &[u8]) -> WorkerCore {
     let engine = core_engine(
-        &card_plan(4),
+        bytes,
         212,
         Box::new(PlatformMeasure(measure_fixed)),
         Viewport {
@@ -706,4 +710,73 @@ fn view_commands_wait_for_their_frame_and_survive_a_delta_retry() {
 #[no_mangle]
 extern "C" fn exact_mac_control_metrics(_: u32, _: u32, _: &mut f32, _: &mut f32, _: &mut f32) {
     unreachable!()
+}
+
+#[cfg(all(exact_mac_calls, exact_app_http, not(exact_mac_modules)))]
+fn saving_worker(mode: &str) -> (WorkerCore, std::sync::Arc<exact_core_engine::ExactApp>, u32) {
+    let plan = contract::compile(&format!(
+        r#"routes nav:
+  home "/"
+  detail "/detail":
+    when signedIn else redirect home
+component App:
+  state signedIn = true
+  mutation saved as shape number{mode}
+  action save:
+    send saved = saveOne()
+  view:
+    button "Save" press=save testId="save"
+"#
+    ))
+    .unwrap();
+    let mut core = worker_with_plan(unsafe { test_fixed_uptime() }, &plan.encode());
+    let app = exact_core_engine::ExactApp::new(plan);
+    core.loaded.engine.attach_app(app.clone(), true, || {});
+    core.open("/").unwrap();
+    let Answered::Node(Some(node)) = core
+        .loaded
+        .engine
+        .sync(Question::Find {
+            test_id: "save".into(),
+        })
+        .unwrap()
+    else {
+        panic!()
+    };
+    (core, app, node)
+}
+
+#[cfg(all(exact_mac_calls, exact_app_http, not(exact_mac_modules)))]
+#[test]
+fn a_replaced_save_of_one_batch_never_reaches_main() {
+    let (mut core, _app, node) = saving_worker("");
+    for _ in 0..2 {
+        core.loaded.engine.post(Event::Press { node });
+        assert_eq!(core.loaded.engine.run(), Verdict::Accepted);
+    }
+    core.take_work();
+    let calls = core.meta.0.lock().unwrap().appkit.take_calls();
+    assert_eq!(calls.len(), 1);
+    assert!(core.loaded.engine.accepts_reply(&calls[0].capability));
+}
+
+#[cfg(all(exact_mac_calls, exact_app_http, not(exact_mac_modules)))]
+#[test]
+fn sibling_login_withdraws_a_collected_call_and_retires_the_running_transfer() {
+    let (mut core, app, node) = saving_worker(" parallel");
+    core.loaded.engine.post(Event::Press { node });
+    assert_eq!(core.loaded.engine.run(), Verdict::Accepted);
+    core.take_work();
+    let ticket = core.meta.0.lock().unwrap().appkit.take_calls()[0]
+        .capability
+        .ticket();
+    core.loaded.engine.post(Event::Press { node });
+    assert_eq!(core.loaded.engine.run(), Verdict::Accepted);
+    core.take_work();
+    assert_eq!(core.meta.0.lock().unwrap().appkit.calls.len(), 1);
+    app.broadcast_fence(9, "/".into());
+    core.take_work();
+    let appkit = &core.meta.0.lock().unwrap().appkit;
+    assert!(appkit.calls.is_empty());
+    assert_eq!(appkit.retired, [ticket]);
 }

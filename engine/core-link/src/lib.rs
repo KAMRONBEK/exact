@@ -138,6 +138,10 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     links
 }
 
+fn fenced_sends(plan: &Plan) -> bool {
+    !plan.route_guards.is_empty() && !plan.mutations.is_empty()
+}
+
 /// Whether the design has an axis, or a dial that changes while the app runs.
 fn changes_colours(plan: &Plan) -> bool {
     !plan.axes.is_empty() || plan.has_dials()
@@ -185,6 +189,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         dials: plan.has_dials(),
         action_calls: calls_actions(plan),
         bottom_bar: exact_core_plan::has_bottom_bar(plan),
+        fenced_sends: fenced_sends(plan),
     }
 }
 
@@ -509,6 +514,9 @@ fn link_product<const EMIT: bool>(
     }
     if p.has_dials() {
         out.push_str(exact_plan::code_links::DIALS);
+    }
+    if reach == Reach::Development || fenced_sends(p) {
+        out.push_str(exact_plan::code_links::FENCED_SENDS);
     }
     if p.has_kept_mutations() {
         out.push_str(exact_plan::code_links::KEPT_MUTATIONS);

@@ -99,24 +99,39 @@ fn collect(s: &mut Session) {
 
 #[test]
 fn queued_before_reset() {
-    queued_reset(exchange, false);
+    queued_reset(exchange, false, "countCalls");
 }
 
 #[test]
 fn standalone_queue_before_reset() {
-    queued_reset(pump, false);
+    queued_reset(pump, false, "countCalls");
 }
 
 #[test]
 fn sibling_revokes_in_flight_and_queue() {
-    queued_reset(exchange, true);
+    queued_reset(exchange, true, "countCalls");
 }
 
-fn queued_reset(run: fn(&mut Session, &mut Worker), sibling_reset: bool) {
+#[test]
+fn sibling_revokes_ordinary_queue() {
+    queued_reset(pump, true, "ordinary");
+}
+
+#[test]
+fn sibling_revokes_actor_behind_ordinary_call() {
+    queued_reset(exchange, true, "mixed");
+}
+
+fn queued_reset(run: fn(&mut Session, &mut Worker), sibling_reset: bool, source: &str) {
     let plan = guarded()
-        .replace("mutation saved as shape number", "state failures = 0\n  mutation saved as shape number queue\n    on failed(e):\n      failures = failures + 1")
+        .replace("mutation saved as shape number", "state failures = 0\n  state reasons = \"\"\n  mutation saved as shape number queue\n    on failed(e):\n      failures = failures + 1\n      reasons = reasons + e.message")
         .replace("    send plain = ordinary(now)", "")
-        .replace("      button \"Save\"", "      text failures.toString() testId=\"failures\"\n      button \"Save\"");
+        .replace("      button \"Save\"", "      text reasons testId=\"reasons\"\n      text failures.toString() testId=\"failures\"\n      button \"Save\"");
+    let plan = if source == "mixed" {
+        plan.replace("    send saved = countCalls(now)", "    if now == 1:\n      send saved = ordinary(now)\n    else:\n      send saved = countCalls(now)")
+    } else {
+        plan.replace("countCalls(now)", &format!("{source}(now)"))
+    };
     let ((mut s, mut w, rx), (mut other, mut sibling, _), _) = windows(&plan);
     pump(&mut s, &mut w);
     pump(&mut other, &mut sibling);
@@ -130,13 +145,22 @@ fn queued_reset(run: fn(&mut Session, &mut Worker), sibling_reset: bool) {
     assert_eq!(w.waiting, 0, "old queue head reached the new actor");
     assert_eq!(read(&mut s, "actor"), "failed 0");
     assert_eq!(read(&mut s, "failures"), "2");
+    if source == "mixed" {
+        assert_eq!(read(&mut s, "reasons"), "Login changedLogin changed");
+    }
     press(&mut s, "save");
     run(&mut s, &mut w);
     while w.waiting != 0 {
         rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         run(&mut s, &mut w);
     }
-    assert_eq!(read(&mut s, "actor"), "idle 1");
+    let expected = if source == "ordinary" {
+        "idle 31"
+    } else {
+        "idle 1"
+    };
+    assert_eq!(read(&mut s, "actor"), expected);
+    assert_eq!(read(&mut s, "failures"), "2");
 }
 
 #[test]
@@ -237,9 +261,9 @@ fn seeded_data_actor_pump_settles_both_writes_across_reset() {
             assert_eq!(s.modules.as_ref().unwrap().ordinary.len(), 2);
             press(if sibling { &mut primary.0 } else { &mut s }, "reset");
             turn(&mut s, &mut w);
-            // Only the ordinary send reaches the worker. No actor code runs
-            // with the next login's credentials.
-            assert_eq!(w.waiting, 1);
+            // A local reset preserves ordinary calls. A sibling fence revokes
+            // both tickets even when the module collector already holds them.
+            assert_eq!(w.waiting, usize::from(!sibling));
             assert_eq!(read(&mut s, "actor"), "failed 0");
             while w.waiting != 0 {
                 rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();

@@ -39,6 +39,50 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 }
 
+#[cfg(exact_fenced_sends)]
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    pub fn fence_sends(&mut self) -> Vec<usize> {
+        let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) else {
+            return Vec::new();
+        };
+        data.fence_sends(&self.plan, self.core.door())
+    }
+
+    /// A route reset normally settles the failures. A window without a router
+    /// or with a refused reset still owes that settlement.
+    pub fn settle_fenced_sends(&mut self) -> Option<Result<Vec<SlotsId>, ActionError>> {
+        if self.data()?.pending_failures().is_empty() {
+            return None;
+        }
+        Some(self.settle(
+            &Context::default(),
+            |_, _, _| Ok(ActionIntents::default()),
+            |_, _| Ok(()),
+        ))
+    }
+
+    pub fn step_fenced_send(&mut self, row: usize) -> Option<Result<Vec<SlotsId>, ActionError>> {
+        let due = self.data()?.armed_send(row)?;
+        if matches!(due, Due::Queue(_)) {
+            return None;
+        }
+        let now = self.now_ms;
+        let result = step(self, now, due);
+        // A door refusal normally leaves the action armed for another turn.
+        // Here each handler has exactly one turn, including a refused one.
+        if matches!(
+            result,
+            Err(ActionError::Core(
+                CoreVerdict::ResourceExhausted | CoreVerdict::Door(_)
+            ))
+        ) {
+            book(self).set_follow(row, false, now);
+            book(self).finish_follow(row, now);
+        }
+        Some(result)
+    }
+}
+
 fn book<const DATA: bool, const SELECT: u32>(
     session: &mut Session<DATA, SELECT>,
 ) -> &mut dyn exact_core_data::Book {

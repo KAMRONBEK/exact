@@ -828,19 +828,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.reset_window_values();
     }
 
+    /// The product links sibling retirement only for guarded apps with mutations.
+    pub const FENCED_SENDS: bool = cfg!(exact_fenced_sends);
+
     /// Synchronize this window with `ExactApp.auth_epoch` before dequeuing any pre-fence
     /// input or landing any async reply (`LLP 1212.000` D4, P14). Returns `true` if a
     /// sibling auth-fence was applied.
     pub fn sync_auth_fence(&mut self) -> bool {
-        let remaining = self.apply_sibling_fence();
-        let fenced = remaining.is_some();
+        let (remaining, handlers) = self.apply_sibling_fence().unzip();
         #[cfg(any(not(exact_core_product), exact_shared_settings))]
         self.adopt_saved_settings();
         // Its requests read the settings of the next person.
         self.hear_reset(remaining);
+        #[cfg(exact_fenced_sends)]
+        if let Some(rows) = handlers.as_ref() {
+            if let Some(result) = self.session.as_mut().and_then(|s| s.settle_fenced_sends()) {
+                self.record_root_state(result);
+            }
+            for &row in rows {
+                if let Some(result) = self.session.as_mut().and_then(|s| s.step_fenced_send(row)) {
+                    self.record_root_state(result);
+                }
+            }
+        }
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
         self.poll_kept();
-        fenced
+        handlers.is_some()
     }
 
     /// Whether shared settings or kept operations changed outside an input.
@@ -878,7 +891,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    fn apply_sibling_fence(&mut self) -> Option<Vec<usize>> {
+    fn apply_sibling_fence(&mut self) -> Option<(Vec<usize>, Vec<usize>)> {
         let app = self.window.app.as_ref()?;
         if app.auth_epoch() == self.window.seen_auth_epoch {
             return None;
@@ -887,9 +900,39 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if epoch == self.window.seen_auth_epoch {
             return None;
         }
+        #[cfg(exact_fenced_sends)]
+        let handlers = self
+            .session
+            .as_mut()
+            .map_or_else(Vec::new, |s| s.fence_sends());
+        #[cfg(not(exact_fenced_sends))]
+        let handlers = Vec::new();
         self.window.seen_auth_epoch = epoch;
         #[cfg(not(exact_core_no_std))]
         self.calls.clear_decoder();
+        #[cfg(exact_live_streams)]
+        self.calls.live.reset();
+        #[cfg(exact_fenced_sends)]
+        #[cfg(any(not(exact_core_product), exact_text_ranges, exact_share_results))]
+        self.window.command_calls.clear();
+        #[cfg(all(exact_fenced_sends, any(not(exact_core_product), exact_text_ranges)))]
+        {
+            fn keep<I, T, F>(cmd: &crate::HostCommand<I, T, F>) -> bool {
+                !matches!(cmd, crate::HostCommand::CommitRange(_))
+            }
+            let window = &mut self.window;
+            window.pending_host_commands.retain(keep);
+            window.resolved_host_commands.retain(keep);
+            if let Some((_, commands)) = &mut window.in_flight_host_commands {
+                commands.retain(keep);
+            }
+        }
+        #[cfg(all(exact_fenced_sends, exact_activities))]
+        self.window.activity_sends.clear();
+        #[cfg(all(exact_fenced_sends, any(exact_world_models, exact_world_motion)))]
+        self.window
+            .surface_messages
+            .retain(|command| matches!(command, crate::data::SurfaceCommand::Post(_)));
         #[cfg(exact_restoration_state)]
         self.reset_window_values();
         self.discard_window_launches();
@@ -937,7 +980,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     issued_epoch: epoch,
                 });
         }
-        Some(remaining)
+        Some((remaining, handlers))
     }
 
     /// Last `ExactApp.auth_epoch` observed by this window (`0` when single-window or before any fence).
@@ -1333,4 +1376,101 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn sibling_login_finishes_a_refused_queue_before_an_overdue_timer() {
+    use exact_engine_api::{Calls, Deadlines, Engine, Event, Verdict};
+    let plan = contract::compile(
+        r#"component App:
+  state ticks = 0
+  mutation saved as shape number queue
+    on failed(e):
+      ticks = range(ticks + 0.5).length
+  task timer mount:
+    after(10, tick)
+  action tick:
+    ticks = ticks + 1
+  action save:
+    send saved = saveOne()
+  view:
+    button "Save" press=save testId="save"
+"#,
+    )
+    .unwrap();
+    let mut host = crate::kept_tests::booted(&plan);
+    let app = ExactApp::new(plan);
+    let node = host.node("save");
+    let engine = &mut host.engine;
+    engine.attach_app(app.clone(), true, || {});
+    for _ in 0..2 {
+        engine.post(Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    assert_eq!(engine.take_calls().len(), 1);
+    engine.session.as_mut().unwrap().advance(20.).unwrap();
+    engine.live_clock(Box::new(|| 20.));
+    app.broadcast_fence(99, "/".into());
+    assert!(engine.sync_auth_fence());
+    assert_eq!(
+        engine.slot_by_name("ticks"),
+        Some(&exact_plan::Value::Number(0.))
+    );
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.take_calls().len(), 1);
+    engine.post(Event::Clock { by_ms: None });
+    engine.run();
+    assert_eq!(
+        engine.slot_by_name("ticks"),
+        Some(&exact_plan::Value::Number(1.))
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn sibling_login_runs_the_armed_completion_then_failures_in_acceptance_order() {
+    use exact_engine_api::{Calls, Engine, Event, Verdict};
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  mutation a as shape number queue then done
+    on failed(e):
+      log = log + "a"
+  mutation b as shape number queue
+    on failed(e):
+      log = log + "b"
+  action done:
+    log = log + "+"
+  action save:
+    send a = saveOne()
+    send b = saveOne()
+    send a = saveOne()
+    send b = saveOne()
+  view:
+    button "Save" press=save testId="save"
+"#,
+    )
+    .unwrap();
+    let mut host = crate::kept_tests::booted(&plan);
+    let app = ExactApp::new(plan);
+    let node = host.node("save");
+    let engine = &mut host.engine;
+    engine.attach_app(app.clone(), true, || {});
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let session = engine.session.as_mut().unwrap();
+    let calls = session.take_calls();
+    assert_eq!(calls.len(), 2);
+    session
+        .settle_answer(calls[0].capability, Some(exact_plan::Value::Number(1.)))
+        .unwrap();
+    app.broadcast_fence(99, "/".into());
+    assert!(engine.sync_auth_fence());
+    assert_eq!(
+        engine.slot_by_name("log"),
+        Some(&exact_plan::Value::str("+bab"))
+    );
+    assert!(engine.take_calls().is_empty());
 }

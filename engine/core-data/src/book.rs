@@ -650,6 +650,16 @@ book! {
         None
     }
 
+    #[cfg(exact_fenced_sends)]
+    fn fence_sends(&mut self, plan: &Plan, door: &mut exact_core::door::CompletionDoor) -> Vec<usize> {
+        self.withdraw_sends(plan, door)
+    }
+
+    #[cfg(exact_fenced_sends)]
+    fn armed_send(&self, row: usize) -> Option<Due> {
+        self.mutations.get(row)?.armed.map(|(_, due)| due)
+    }
+
     #[cfg(any(exact_data_actor, not(exact_core_product)))]
     fn actor_send(&self, cap: Capability) -> Option<u64> {
         let Target::Mutation { index, .. } = self.target(cap)? else { return None };

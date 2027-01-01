@@ -235,3 +235,22 @@ fn a_message_that_the_app_cannot_read_ends_a_socket_for_good() {
         assert_eq!(socket.id, id, "no other connection opens");
     }
 }
+
+#[test]
+fn sibling_login_withdraws_a_message_before_the_host_takes_it() {
+    let mut socket = Socket::new(false);
+    let app = crate::ExactApp::new(contract::compile(APP).unwrap());
+    socket.host.engine.attach_app(app.clone(), true, || {});
+    socket.input(StreamInput::Open(101, ""));
+    let engine = &mut socket.host.engine;
+    assert!(engine.take_work().is_empty());
+    assert_eq!(engine.calls.live.open[&socket.id].sends.under_way.len(), 1);
+    app.broadcast_fence(99, "/".into());
+    assert!(engine.sync_auth_fence());
+    assert!(!engine
+        .take_stream_commands()
+        .iter()
+        .any(|cmd| matches!(cmd, StreamCommand::Send(..))));
+    assert!(!engine.calls.live.open.contains_key(&socket.id));
+    assert_eq!(socket.log(), "Login changed|");
+}

@@ -403,6 +403,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FAMILY_HEADINGS,
         SWIPE_GROUPS,
         BOTTOM_BAR,
+        FENCED_SENDS,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,

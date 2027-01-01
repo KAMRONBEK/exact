@@ -187,6 +187,9 @@ impl Live {
 
     /// The host keeps its connections across an open, so ids go on from the last one.
     pub(crate) fn reset(&mut self) {
+        // The host may still need stops from a previous turn.
+        self.commands
+            .retain(|command| matches!(command, StreamCommand::Stop(_)));
         self.issued.clear();
         #[cfg(any(test, exact_socket_streams))]
         self.refused.clear();

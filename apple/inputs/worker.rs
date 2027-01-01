@@ -247,9 +247,11 @@ impl WorkerCore {
         }
         #[cfg(exact_mac_calls)]
         if let Some(ticket) = &capability.app_call {
-            #[cfg(any(exact_live_queries, exact_app_library))]
-            (self.meta.0.lock().unwrap().appkit.asked)
-                .retain(|cap| cap.ticket() != capability.ticket);
+            #[cfg(any(exact_live_queries, exact_app_library, exact_app_http))]
+            if mac::TRACK_CALLS {
+                self.meta.0.lock().unwrap().appkit.asked[0]
+                    .retain(|cap| cap.ticket() != capability.ticket);
+            }
             return self.loaded.engine.deliver(ticket, reply);
         }
         let_or_return!(Some(exchange) = self.live_exchanges.remove(&capability.ticket) => Verdict::Dropped);
@@ -610,10 +612,16 @@ impl Engine for WorkerCore {
         self.finish_deliveries();
         self.apply_pending_fixtures();
         self.advance_loader_clock();
+        #[cfg(exact_mac_calls)]
+        if CoreEngine::FENCED_SENDS {
+            self.loaded.engine.sync_auth_fence();
+        }
         #[cfg(all(exact_mac_calls, not(exact_mac_modules)))]
         self.publish_calls();
-        #[cfg(all(exact_mac_calls, any(exact_live_queries, exact_app_library)))]
-        self.retire_calls();
+        #[cfg(exact_mac_calls)]
+        if const { CoreEngine::FENCED_SENDS || cfg!(any(exact_live_queries, exact_app_library)) } {
+            self.retire_calls();
+        }
         let pending = self.loaded.take_work();
         // Every handover takes work, including batches behind an unread frame.
         self.refresh_meta();

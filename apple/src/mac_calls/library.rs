@@ -434,6 +434,20 @@ impl Libraries {
     }
 }
 
+impl super::Worker {
+    pub(super) fn sync_library(&mut self, engine: &Interim, fenced: bool) {
+        if !self.libraries.has_plan() {
+            self.libraries.set_plan(engine.plan());
+            self.libraries
+                .init_account(engine.navigation_epoch(), engine.account_seal());
+        } else {
+            self.libraries
+                .sync_account(engine.navigation_epoch(), engine.account_seal(), fenced);
+        }
+        self.libraries.retain(|cap| engine.accepts_reply(cap));
+    }
+}
+
 #[cfg(test)]
 #[path = "library_tests.rs"]
 mod tests;

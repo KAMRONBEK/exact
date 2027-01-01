@@ -1,23 +1,36 @@
 //! The calls that main makes for the engine.
 use super::*;
 
+impl Projection {
+    pub(in super::super) fn take_calls(&mut self) -> Vec<Call<<CoreEngine as Engine>::Capability>> {
+        let calls = std::mem::take(&mut self.calls);
+        #[cfg(any(exact_live_queries, exact_app_library, exact_app_http))]
+        if let Some(asked) = self.asked.first_mut() {
+            asked.extend(calls.iter().map(|c| c.capability.clone()));
+        }
+        calls
+    }
+}
+
 impl WorkerCore {
     /// Tell main which calls the engine stopped waiting for. The loader reports only the
     /// requests of its own.
-    #[cfg(any(exact_live_queries, exact_app_library))]
     pub(in super::super) fn retire_calls(&mut self) {
         let engine = &self.loaded.engine;
         let mut meta = self.meta.0.lock().unwrap();
         let app = &mut meta.appkit;
-        app.calls.retain(|c| engine.accepts_reply(&c.capability));
-        let ended = app.asked.extract_if(.., |cap| !engine.accepts_reply(cap));
-        let ended: Vec<_> = ended.map(|cap| cap.ticket()).collect();
-        return_if!(ended.is_empty() => ());
-        app.retired.extend(ended);
-        let wake = meta.wake.clone();
-        drop(meta);
-        if let Some(wake) = wake {
-            wake.call();
+        exact_apple_session::mac_calls::retain_window_calls(engine, &mut app.calls);
+        #[cfg(any(exact_live_queries, exact_app_library, exact_app_http))]
+        if let Some(asked) = app.asked.first_mut() {
+            let ended = asked.extract_if(.., |cap| !engine.accepts_reply(cap));
+            let ended: Vec<_> = ended.map(|cap| cap.ticket()).collect();
+            return_if!(ended.is_empty() => ());
+            app.retired.extend(ended);
+            let wake = meta.wake.clone();
+            drop(meta);
+            if let Some(wake) = wake {
+                wake.call();
+            }
         }
     }
 

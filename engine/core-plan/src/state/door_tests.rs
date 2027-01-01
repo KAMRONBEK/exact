@@ -1033,3 +1033,68 @@ component Tally(by: number):
         assert!(view.contains(text), "{view}");
     }
 }
+
+#[cfg(exact_fenced_sends)]
+#[test]
+fn a_fence_revokes_both_parallel_tickets_before_either_handler() {
+    let mut s = recovery("parallel");
+    let first = ask(&mut s);
+    let second = ask(&mut s);
+    let rows = s.fence_sends();
+    assert_eq!(s.take_cancelled(), [first.ticket(), second.ticket()]);
+    s.settle_fenced_sends().unwrap().unwrap();
+    log(&s, "");
+    for row in rows {
+        s.step_fenced_send(row).unwrap().unwrap();
+    }
+    log(&s, "Login changedLogin changed");
+}
+
+/// A request that cannot be built arms its failure and leaves no send behind.
+#[cfg(exact_fenced_sends)]
+#[test]
+fn a_fence_keeps_an_armed_failure_before_its_own() {
+    let plan = contract::compile(
+        r#"source store(q: string) -> number:
+  url "https://door.example/save"
+  header "X-Title" "{q}"
+
+component App:
+  state order = ""
+  mutation waits as shape number
+    on failed(e):
+      order = order + "fence "
+  mutation refused as shape number
+    on failed(e):
+      order = order + "refused "
+  action both:
+    send waits = call()
+    send refused = store("a\nb")
+  action refuse:
+    send refused = store("a\nb")
+  view:
+    text order
+"#,
+    )
+    .unwrap();
+    let mut s = boot(&plan);
+    // The two failure handlers come first in the plan.
+    let (both, refuse) = (ActionsId(2), ActionsId(3));
+    s.action(both, &[]).unwrap();
+    let rows = s.fence_sends();
+    s.settle_fenced_sends().unwrap().unwrap();
+    for row in rows {
+        s.step_fenced_send(row).unwrap().unwrap();
+    }
+    assert_eq!(s.slot(SlotsId(0)), Some(&Value::str("refused fence ")));
+    assert_eq!(s.due(), None);
+
+    // With no send to end, the armed failure keeps its own turn.
+    s.action(refuse, &[]).unwrap();
+    assert!(s.fence_sends().is_empty() && s.due().is_some());
+    s.run_due().unwrap();
+    assert_eq!(
+        s.slot(SlotsId(0)),
+        Some(&Value::str("refused fence refused "))
+    );
+}

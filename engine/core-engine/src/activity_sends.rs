@@ -70,3 +70,33 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         sends
     }
 }
+
+#[cfg(all(test, exact_activities))]
+#[test]
+fn a_sibling_login_withdraws_activity_commands_before_dispatch() {
+    use exact_engine_api::{Calls, Engine};
+    let plan = contract::compile(
+        r#"type Handle = { id: string }
+type Trip = { train: number }
+component App:
+  mutation reply as shape Handle
+  action follow:
+    send reply = startActivity("departure", Trip(train=101))
+  view:
+    button "Follow" press=follow testId="follow"
+"#,
+    )
+    .unwrap();
+    let mut host = crate::kept_tests::booted(&plan);
+    let app = crate::ExactApp::new(plan);
+    let node = host.node("follow");
+    let engine = &mut host.engine;
+    engine.attach_app(app.clone(), true, || {});
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert!(engine.take_calls().is_empty());
+    assert_eq!(engine.window.activity_sends.len(), 1);
+    app.broadcast_fence(99, "/".into());
+    assert!(engine.sync_auth_fence());
+    assert!(engine.take_activity_sends().is_empty());
+}

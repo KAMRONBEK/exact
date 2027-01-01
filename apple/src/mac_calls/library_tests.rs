@@ -1223,3 +1223,65 @@ fn apple_ordinary_pump_holds_latest_stream_until_frame_flush() {
     assert_eq!(window.value("live"), Some(exact_plan::Value::Number(42.0)));
     assert!(!unsafe { exact_mac_calls_has_pending_latest(window.worker) });
 }
+
+#[test]
+fn sibling_login_frees_the_compiled_queue() {
+    use crate::tests::pressed;
+    use exact_engine_api::Verdict::Accepted;
+
+    let source = r#"routes nav:
+  home "/"
+  detail "/detail":
+    when signedIn else redirect home
+component App:
+  state signedIn = true
+  state step = 0
+  state failures = 0
+  state result = 0
+  mutation saved as shape number queue then done
+    on failed(e):
+      failures = failures + 1
+  action save:
+    let next = step + 1
+    step = next
+    send saved = held(next)
+  action done(value: number):
+    result = value
+  action signOut:
+    nav = reset(nav, "/")
+  view:
+    column:
+      button "Save" press=save testId="save"
+      button "Reset" press=signOut testId="reset"
+"#;
+    let mut window = Window::open(source);
+    let plan = contract::compile(source).unwrap();
+    let mut other = Session::boot::<true>(
+        &plan.encode(),
+        2,
+        180.,
+        200.,
+        17.,
+        Box::new(crate::tests::Measured),
+    )
+    .unwrap();
+    let app = exact_core_engine::ExactApp::new(plan);
+    window
+        .session
+        .engine()
+        .unwrap()
+        .engine
+        .attach_app(app.clone(), true, || {});
+    other.engine().unwrap().engine.attach_app(app, false, || {});
+
+    // held(1) never answers. Only the fence can release held(2).
+    assert_eq!(pressed(&mut window.session, "save"), Accepted);
+    window.pump();
+    assert_eq!(pressed(&mut window.session, "save"), Accepted);
+    assert_eq!(pressed(&mut other, "reset"), Accepted);
+    window.pump();
+    assert_eq!(window.value("failures"), Some(NUMBER(2.)));
+    assert_eq!(pressed(&mut window.session, "save"), Accepted);
+    window.until("result", &NUMBER(3.));
+    assert_eq!(window.value("failures"), Some(NUMBER(2.)));
+}

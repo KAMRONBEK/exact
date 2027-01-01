@@ -30,6 +30,7 @@ pub struct Selection {
     pub restoration_state: bool,
     pub skipped_lists: bool,
     pub kept_mutations: bool,
+    pub fenced_sends: bool,
     pub code_shapes: bool,
 }
 
@@ -63,6 +64,7 @@ impl Selection {
             surface_colors: links.contains(code_links::SURFACE_COLORS),
             restoration_state: links.contains(code_links::RESTORATION_STATE),
             skipped_lists: links.contains(code_links::SKIPPED_LISTS),
+            fenced_sends: links.contains(code_links::FENCED_SENDS),
             kept_mutations: links.contains(code_links::KEPT_MUTATIONS),
             code_shapes: links.contains(code_links::CODE_SHAPES),
         }
@@ -72,6 +74,10 @@ impl Selection {
 pub fn selected(plan: &str) -> Selection {
     println!("cargo:rustc-check-cfg=cfg(exact_ibex_raw_only)");
     let selection = readers(plan);
+    println!("cargo:rustc-check-cfg=cfg(exact_fenced_sends)");
+    if selection.fenced_sends && std::env::var_os("CARGO_CFG_EXACT_CORE_NO_STD").is_none() {
+        println!("cargo:rustc-cfg=exact_fenced_sends");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_field_defaults)");
     if selection.field_defaults {
         println!("cargo:rustc-cfg=exact_field_defaults");
@@ -171,6 +177,7 @@ fn readers(plan: &str) -> Selection {
         dials: code.dials,
         surface_colors: false,
         restoration_state: std::env::var_os("CARGO_CFG_EXACT_RESTORATION_STATE").is_some(),
+        fenced_sends: code.fenced_sends,
         kept_mutations: std::env::var_os("CARGO_CFG_EXACT_KEPT_MUTATIONS").is_some(),
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
@@ -233,6 +240,7 @@ fn readers(plan: &str) -> Selection {
             pointer_capture: general,
             action_calls: general,
             bottom_bar: general,
+            fenced_sends: general,
             dials: general,
         };
         return Selection {

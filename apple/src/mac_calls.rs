@@ -303,6 +303,27 @@ struct Worker {
     nested: mpsc::Receiver<modules::Dispatch>,
 }
 
+/// Both Mac workers can collect calls before a sibling changes the login.
+#[doc(hidden)]
+pub fn retain_window_calls(engine: &Interim, calls: &mut Batch) {
+    calls.retain(|call| engine.accepts_reply(&call.capability));
+}
+
+/// Applies a login change that another window made, before an answer to the earlier login is read.
+fn fence<T>(
+    state: &mut T,
+    engine: impl Fn(&mut T) -> &mut Interim,
+    settle: impl Fn(&mut T, u64),
+) -> (bool, bool) {
+    let before = engine(state).next_turn_index();
+    let fenced = engine(state).sync_auth_fence();
+    let settled = before != engine(state).next_turn_index();
+    if settled {
+        settle(state, before);
+    }
+    (fenced, settled)
+}
+
 impl Worker {
     fn start(
         plan: impl Into<WorkerPlan>,
@@ -696,23 +717,44 @@ impl Worker {
         Ok(())
     }
 
+    fn check_batch<T>(
+        &mut self,
+        state: &mut T,
+        engine: impl Fn(&mut T) -> &mut Interim,
+        settle: impl Fn(&mut T, u64),
+        calls: &mut Batch,
+    ) {
+        if Interim::FENCED_SENDS {
+            let (_fenced, _) = fence(state, &engine, settle);
+            #[cfg(exact_app_library)]
+            self.sync_library(engine(state), _fenced);
+            #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+            {
+                let current = engine(state);
+                self.http.retain(|cap| current.accepts_reply(cap));
+            }
+        }
+        retain_window_calls(engine(state), calls);
+    }
+
     fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
+        let (turns, hook) = (session.turns, session.settle);
+        let _fenced = if const {
+            Interim::FENCED_SENDS || cfg!(any(feature = "data-actor", exact_app_library))
+        } {
+            fence(
+                session.engine()?,
+                |s| &mut s.engine,
+                |s, _| turns.settle(s, hook),
+            )
+            .0
+        } else {
+            false
+        };
         #[cfg(exact_app_library)]
         {
             let engine = &mut session.engine()?.engine;
-            let fenced = engine.sync_auth_fence();
-            if !self.libraries.has_plan() {
-                self.libraries.set_plan(engine.plan());
-                self.libraries
-                    .init_account(engine.navigation_epoch(), engine.account_seal());
-            } else {
-                self.libraries.sync_account(
-                    engine.navigation_epoch(),
-                    engine.account_seal(),
-                    fenced,
-                );
-            }
-            self.libraries.retain(|cap| engine.accepts_reply(cap));
+            self.sync_library(engine, _fenced);
         }
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         {
@@ -756,8 +798,6 @@ impl Worker {
             }
         }
         #[cfg(feature = "data-actor")]
-        actor::fence_session(session)?;
-        #[cfg(feature = "data-actor")]
         // A pull can answer immediately. Leave that value for the next wake.
         for update in self.issued.reads.try_iter().collect::<Vec<_>>() {
             let settle = session.settler();
@@ -783,13 +823,9 @@ impl Worker {
             )?;
             #[cfg(exact_app_library)]
             {
-                let engine = &mut session.engine()?.engine;
-                let fenced = engine.sync_auth_fence();
-                _worker.libraries.sync_account(
-                    engine.navigation_epoch(),
-                    engine.account_seal(),
-                    fenced,
-                );
+                let loaded = session.engine()?;
+                let (fenced, _) = fence(loaded, |s| &mut s.engine, |s, _| turns.settle(s, hook));
+                _worker.sync_library(&loaded.engine, fenced);
             }
             // With no query out, a source that wakes faster than it answers still gets its answers
             // shown.
@@ -825,20 +861,22 @@ impl Worker {
                 settle(loaded);
             }
             #[cfg(not(feature = "data-actor"))]
-            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
             let mut calls = session.ordinary_calls()?;
             #[cfg(feature = "data-actor")]
-            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
             let mut calls = _worker.actor_calls(
                 session,
                 |s| &mut s.engine.as_mut().unwrap().engine,
                 |s, _| turns.settle(s.engine.as_mut().unwrap(), hook),
                 actor::session_calls,
             )?;
-            #[cfg(exact_live_queries)]
-            {
-                let engine = &session.engine()?.engine;
-                calls.retain(|call| engine.accepts_reply(&call.capability));
+            if const { Interim::FENCED_SENDS || cfg!(exact_live_queries) } {
+                let loaded = session.engine()?;
+                _worker.check_batch(
+                    loaded,
+                    |s| &mut s.engine,
+                    |s, _| turns.settle(s, hook),
+                    &mut calls,
+                );
             }
             Ok(calls)
         })
@@ -1036,11 +1074,16 @@ pub unsafe fn exchange_origin_calls<T>(
     next: impl FnMut(&mut T) -> Result<Batch, String>,
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
-    #[cfg(feature = "data-actor")]
-    actor::fence(state, &engine, &settle);
+    let _fenced = if const { Interim::FENCED_SENDS || cfg!(feature = "data-actor") } {
+        fence(state, &engine, &settle).0
+    } else {
+        false
+    };
     let current = &*engine(state);
     #[cfg(exact_app_library)]
-    {
+    if Interim::FENCED_SENDS {
+        worker.sync_library(current, _fenced);
+    } else {
         if !worker.libraries.has_plan() {
             worker.libraries.set_plan(current.plan());
         }
@@ -1072,12 +1115,16 @@ pub unsafe fn exchange_origin_calls<T>(
     worker.exchange(|worker, answers| {
         worker.answers(state, &engine, &settle, answers)?;
         #[cfg(feature = "data-actor")]
-        return worker.actor_calls(state, engine, settle, next);
+        let mut calls = worker.actor_calls(state, &engine, &settle, next)?;
         #[cfg(not(feature = "data-actor"))]
-        {
+        let mut calls = {
             let mut next = next;
-            next(state)
+            next(state)?
+        };
+        if Interim::FENCED_SENDS {
+            worker.check_batch(state, engine, settle, &mut calls);
         }
+        Ok(calls)
     })
 }
 
@@ -1435,3 +1482,12 @@ fn worker_uses_the_windows_decode_and_checks_replacement_bytes() {
         body.to_bytes()
     );
 }
+
+#[cfg(all(
+    test,
+    feature = "ibex-carrier",
+    feature = "app-modules",
+    not(feature = "data-actor"),
+    not(exact_app_library)
+))]
+mod ordinary_tests;
