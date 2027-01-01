@@ -143,8 +143,11 @@ pub(super) fn solve_simple_flex(
         }
         return res;
     }
-    // With both sizes given, the ratio says nothing more.
-    if s.uses_ratio() && space.fixed.contains(&None) {
+    // With both sizes given, the ratio says nothing more, nor where the content's height is asked.
+    if s.uses_ratio()
+        && space.fixed.contains(&None)
+        && !(space.ignore_own_size[1] && line::shows_content_height(node, ctx))
+    {
         return None;
     }
 

@@ -3,6 +3,7 @@
 //! child placement.
 use super::abs::abs_child_is_simple;
 use super::images::image_child_is_simple;
+use super::line::rises_over_ratio;
 use crate::alignment::cross_offset;
 use crate::distribution::{factor, PhaseShares};
 use crate::geometry::*;
@@ -1140,7 +1141,10 @@ fn child_is_simple<const TEXT: bool>(
             && cs.max_size[1].is_auto()
             && block_has_only_abs_children(tree, cinfo);
         if cinfo.has_leaf
-            || (cs.uses_ratio() && !abs_ratio_ok && !sized_by_ratio(cs))
+            || (cs.uses_ratio()
+                && !abs_ratio_ok
+                && !sized_by_ratio(cs)
+                && !(a == 1 && rises_over_ratio(cs)))
             || !(if matches!(cs.display, Display::Flex | Display::Block) {
                 cs.has_no_gutter()
             } else {

@@ -1,0 +1,221 @@
+//! Edits in a box of a column that takes its height from a ratio unless its content is higher.
+use super::*;
+
+/// A box of 80 by 80 by its ratio, unless what is in it is higher.
+fn square(edit: impl Fn(&mut BoxStyle)) -> BoxStyle {
+    let mut s = flex(FlexDirection::Column);
+    s.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    s.size[0] = px(80.);
+    edit(&mut s);
+    s
+}
+
+fn words(words: i32) -> Node {
+    text(style(Display::Block), words)
+}
+
+/// A list of two such boxes with a text and another box in each, and a text below each. The texts
+/// in the boxes are 4 and 10, two words to a line.
+fn list(frame: &BoxStyle) -> Node {
+    let card = || {
+        let inside = vec![
+            words(3),
+            node(sized(px(20.), LengthValue::Percent(0.1)), vec![]),
+        ];
+        node(
+            flex(FlexDirection::Column),
+            vec![node(frame.clone(), inside), words(2)],
+        )
+    };
+    block(vec![node(
+        flex(FlexDirection::Column),
+        vec![card(), card()],
+    )])
+}
+
+#[test]
+fn a_text_grows_past_the_height_from_the_ratio_and_back() {
+    let grows = |s: &mut BoxStyle| s.flex_grow = 1.;
+    for frame in [
+        square(|_| {}),
+        square(grows),
+        square(|s| s.size[0] = px(200.)),
+    ] {
+        let page = list(&frame);
+        let edits = [3, 7, 9, 10, 13, 25, 26, 13, 10, 2].map(|n| Edit::Text(4, n));
+        assert_fresh(page.clone(), &edits);
+        assert_kept(&page, &edits);
+    }
+}
+
+/// The first layout records the height of the content, so an edit that leaves it ends in the box.
+/// In a column with a height, a basis that is a share of it makes that height part of the question.
+#[test]
+fn an_edit_that_leaves_the_content_height_costs_what_it_does_at_a_given_height() {
+    let tall = BoxStyle {
+        size: [LengthValue::Auto, px(400.)],
+        ..flex(FlexDirection::Column)
+    };
+    let in_tall = |frame: &BoxStyle| {
+        let boxes = vec![node(frame.clone(), vec![words(3)]), words(2)];
+        block(vec![node(tall.clone(), boxes)])
+    };
+    let given = square(|s| (s.aspect_ratio, s.size[1]) = (None, px(80.)));
+    let plain = square(|_| {});
+    let shares = square(|s| (s.flex_grow, s.flex_basis) = (1., LengthValue::Percent(0.)));
+    for (page, frame, [inside, below]) in [
+        (&list as &dyn Fn(&_) -> _, plain.clone(), [4, 6]),
+        (&in_tall, plain, [3, 4]),
+        (&in_tall, shares, [3, 4]),
+    ] {
+        let work = |frame: &BoxStyle| {
+            let edits = [(inside, 4), (below, 3), (inside, 3)].map(|(at, n)| Edit::Text(at, n));
+            assert_fresh(page(frame), &edits).map(|work| work[1..].to_vec())
+        };
+        assert_eq!(work(&frame), work(&given));
+    }
+}
+
+#[test]
+fn two_texts_change_in_one_turn_on_both_sides_of_that_height() {
+    let page = list(&square(|_| {}));
+    let both = |inside, other| vec![Edit::Text(4, inside), Edit::Text(other, 5)];
+    let edits = [
+        Edit::AtOnce(both(13, 9)),
+        Edit::Together(both(6, 6)),
+        Edit::AtOnce(vec![Edit::Text(4, 15), Edit::Text(10, 17)]),
+        Edit::Undone(vec![Edit::Text(4, 3), Edit::Text(10, 3)]),
+        Edit::Together(vec![Edit::Text(4, 3), Edit::Text(10, 19)]),
+        Edit::Text(6, 9),
+        Edit::Text(10, 2),
+    ];
+    assert_fresh(page.clone(), &edits);
+    assert_kept(&page, &edits);
+}
+
+/// A resize makes the box as high as its content needs, or as its ratio gives.
+#[test]
+fn a_resize_passes_between_the_ratio_and_the_content() {
+    let frame = square(|s| {
+        (s.size[0], s.aspect_ratio) = (LengthValue::Auto, Some(AspectRatio::new(3., 1.)))
+    });
+    let mut page = list(&frame);
+    page.0.size[0] = LengthValue::Percent(1.);
+    let edits = [
+        Edit::Text(4, 12),
+        Edit::Window(90),
+        Edit::Text(4, 7),
+        Edit::Window(300),
+        Edit::Text(4, 60),
+        Edit::Window(200),
+        Edit::Window(600),
+        Edit::Text(4, 3),
+    ];
+    assert_fresh(page.clone(), &edits);
+    assert_kept(&page, &edits);
+}
+
+/// The box ceases to have a content minimum, or a ratio, and has it again.
+#[test]
+fn a_box_that_loses_its_ratio_or_its_minimum_follows() {
+    let page = list(&square(|_| {}));
+    let to = |edit: fn(&mut BoxStyle)| Edit::Style(3, square(edit));
+    let edits = [
+        Edit::Text(4, 13),
+        to(|s| s.min_size[1] = px(0.)),
+        to(|_| {}),
+        to(|s| s.aspect_ratio = None),
+        to(|s| s.flex_wrap = FlexWrap::Wrap),
+        to(|_| {}),
+        to(|s| s.size[1] = px(30.)),
+        to(|_| {}),
+        to(|s| s.max_size[1] = px(90.)),
+        Edit::Text(4, 5),
+        to(|_| {}),
+        Edit::Text(4, 12),
+    ];
+    assert_fresh(page.clone(), &edits);
+    assert_kept(&page, &edits);
+}
+
+/// The height that the column gives the box sets its width. The widths of its content, which an
+/// earlier layout has read, do not.
+#[test]
+fn a_box_that_its_column_does_not_stretch_follows_its_height() {
+    let wide = |ratio, edit: fn(&mut BoxStyle)| BoxStyle {
+        size: [LengthValue::Auto; 2],
+        ..square(|s| {
+            s.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+            edit(s);
+        })
+    };
+    let around = |display| BoxStyle {
+        display,
+        ..wide(3., |_| {})
+    };
+    let centred = BoxStyle {
+        align_items: AlignItems::Center,
+        size: [LengthValue::Auto, px(87.)],
+        ..around(Display::Flex)
+    };
+    let inside = node(wide(2., |s| s.flex_grow = 1.), vec![words(3)]);
+    let line = node(
+        flex(FlexDirection::Row),
+        vec![node(around(Display::Block), vec![inside])],
+    );
+    let edits = [Edit::Style(2, centred), Edit::Text(4, 5)];
+    assert_fresh(block(vec![line.clone()]), &edits);
+    assert_kept(&block(vec![line]), &edits);
+}
+
+/// The content makes the box 120 high in a row too, and its percentages refer to that.
+#[test]
+fn a_resize_keeps_a_box_of_a_row_as_high_as_its_content() {
+    let frame = square(|s| {
+        s.flex_direction = FlexDirection::Row;
+        s.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    });
+    let share = node(sized(LengthValue::Auto, LengthValue::Percent(0.24)), vec![]);
+    let high = node(sized(LengthValue::Auto, px(120.)), vec![]);
+    let line = node(
+        flex(FlexDirection::Row),
+        vec![node(frame, vec![share, high])],
+    );
+    let mut page = block(vec![line]);
+    page.0.size[0] = LengthValue::Percent(1.);
+    let edits = [Edit::Window(300), Edit::Window(200)];
+    assert_fresh(page.clone(), &edits);
+    assert_kept(&page, &edits);
+}
+
+/// The height from its own ratio sets the lines of a wrapping column in the box. The box is as high
+/// as its content, because that is higher than the ratio says, as high, or as the box shrinks to it.
+#[test]
+fn an_edit_keeps_the_lines_of_a_wrapping_column_in_the_box() {
+    let wide = |direction, ratio, height| {
+        let mut s = flex(direction);
+        s.aspect_ratio = Some(AspectRatio::new(ratio, height));
+        s
+    };
+    let mut wrapping = wide(FlexDirection::Column, 1.5, 1.);
+    (wrapping.flex_wrap, wrapping.min_size[0]) = (FlexWrap::Wrap, px(50.));
+    let mut bar = flex(FlexDirection::Row);
+    bar.size = [px(20.), px(64.)];
+    for (height, most, basis, first) in [
+        (40., LengthValue::Auto, 20., words(2)),
+        (64., LengthValue::Auto, 0., node(bar.clone(), vec![])),
+        (120., px(30.), 20., words(2)),
+        (120., px(100.), 0., node(bar, vec![])),
+    ] {
+        wrapping.flex_basis = px(basis);
+        let lines = node(wrapping.clone(), vec![first, words(1), words(2)]);
+        let mut frame = wide(FlexDirection::Row, 240., height);
+        frame.size[0] = px(240.);
+        let mut list = flex(FlexDirection::Column);
+        list.max_size[1] = most;
+        let page = block(vec![node(list, vec![node(frame, vec![lines])])]);
+        let edits = [(5, 1), (6, 9), (5, 2)].map(|(at, n)| Edit::Text(at, n));
+        assert_fresh(page.clone(), &edits);
+        assert_kept(&page, &edits);
+    }
+}

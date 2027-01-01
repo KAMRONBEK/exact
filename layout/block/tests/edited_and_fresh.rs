@@ -22,6 +22,8 @@ mod buttons;
 mod contained_edits;
 #[path = "edited_and_fresh/content_heights.rs"]
 mod content_heights;
+#[path = "edited_and_fresh/content_over_ratio.rs"]
+mod content_over_ratio;
 #[path = "edited_and_fresh/declined.rs"]
 mod declined;
 #[path = "edited_and_fresh/edges.rs"]
