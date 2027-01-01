@@ -198,6 +198,7 @@ pub(super) fn build(
         "app_dir": parent(module),
         "contract_dts": types,
         "settings": map.app_settings().map_err(|message| error("contract-ts-public-env", message, module.to_str()))?,
+        "omitted_exports": (!map.omitted_exports().is_empty()).then(|| map.omitted_exports()),
         "contract_reads": map.api_bases().keys().collect::<Vec<_>>(),
         "sources": plan.sources.iter().map(|row| plan.str(row.name)).filter(|name|
             !exact_plan::host_owned_source(name)

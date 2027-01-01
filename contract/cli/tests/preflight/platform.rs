@@ -825,3 +825,104 @@ fn notification_permission_reads_need_no_android_prompt_and_refusals_name_the_ca
         }
     }
 }
+
+#[test]
+fn a_typescript_import_follows_the_sources_that_read_it() {
+    let app = App::new();
+    app.manifest(&json!({
+        "app": {"id": "example.platformpkg", "name": "PlatformPkg"},
+        "packages": ["@exact/passkeys"],
+        "grants": ["passkeys"],
+        "config": {"@exact/passkeys": {"passkeys.rpId": "example.com"}}
+    }));
+    app.write(
+        "app.contract",
+        r#"type Page = { platform: string }
+type Check = { ok: bool }
+
+component App:
+  resource page = exactPage() as shape Page
+  resource other = shared() as shape Check
+  view:
+    main:
+      if page.platform == "ios":
+        PasskeyGate()
+      text (other.ok ? "yes" : "no")
+
+component PasskeyGate:
+  resource pk = checkPasskey() as shape Check
+  view:
+    text (pk.ok ? "yes" : "no")
+"#,
+    );
+    let source = r#"import { isSupported as supported } from '@exact/passkeys';
+export const grants = 'passkeys';
+async function probe() { return { ok: await supported() }; }
+export async function checkPasskey() { return probe(); }
+export async function shared() { return { ok: true }; }
+"#;
+    app.write("app.ts", source);
+    for host in ["linux", "windows", "ios"] {
+        contract::preflight(&app.0, Some(host)).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&app.0.join("app.contract"), host).unwrap()
+        else {
+            panic!("unexpected collection")
+        };
+        assert_eq!(
+            plan.modules
+                .iter()
+                .any(|m| plan.str(m.declared) == "isSupported"),
+            host == "ios",
+            "{host}"
+        );
+    }
+    app.write(
+        "probe.ts",
+        r#"import { isSupported } from '@exact/passkeys';
+export async function probe() { return { ok: await isSupported() }; }
+"#,
+    );
+    let source = r#"import { probe } from './probe';
+export const grants = 'passkeys';
+export const checkPasskey = async () => probe();
+export async function shared() { return { ok: true }; }
+"#;
+    app.write("app.ts", source);
+    contract::preflight(&app.0, Some("linux")).unwrap();
+    app.write("app.ts", &format!("{source}\nvoid probe();"));
+    assert!(refusals(&app, Some("linux")).contains(&(UNSUPPORTED.into(), "@exact/passkeys".into())));
+    app.write(
+        "app.ts",
+        &source.replace("return { ok: true }", "return probe()"),
+    );
+    assert!(refusals(&app, Some("linux")).contains(&(UNSUPPORTED.into(), "@exact/passkeys".into())));
+    app.write(
+        "probe.ts",
+        r#"import { isSupported } from '@exact/passkeys';
+export async function probe() { return { ok: await isSupported() }; }
+export default function kept() { return probe(); }
+"#,
+    );
+    let source = r#"import kept, { probe } from './probe';
+export const grants = 'passkeys';
+export async function checkPasskey() { return probe(); }
+export async function shared() { return kept(); }
+"#;
+    app.write("app.ts", source);
+    for host in ["linux", "windows"] {
+        assert!(
+            refusals(&app, Some(host)).contains(&(UNSUPPORTED.into(), "@exact/passkeys".into())),
+            "{host}"
+        );
+    }
+    app.write(
+        "app.ts",
+        r#"import kept from './probe';
+export const grants = 'passkeys';
+export async function checkPasskey() { return kept(); }
+export async function shared() { return { ok: true }; }
+"#,
+    );
+    contract::preflight(&app.0, Some("linux")).unwrap();
+}

@@ -71,7 +71,7 @@ impl Loader<'_, '_> {
         module: &Path,
         target: Option<&str>,
         manifest: Option<&crate::Manifest>,
-    ) -> Result<(), Vec<crate::CompileError>> {
+    ) -> Result<Vec<Walked>, Vec<crate::CompileError>> {
         let directory = module.parent().unwrap_or(self.app_root);
         let mut grants = self.sources.fetch_grants.take();
         let manifest = manifest.or(self.sources.manifest.as_ref());
@@ -90,7 +90,7 @@ impl Loader<'_, '_> {
         #[cfg(feature = "ts-imports")]
         self.cx.keep_scripts(scripts);
         self.sources.fetch_grants = grants;
-        let mut names = names?;
+        let (mut names, walked) = names?;
         if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
             return Err(vec![error]);
         }
@@ -105,7 +105,8 @@ impl Loader<'_, '_> {
                 bindings.refuse_stream = true;
             }
         }
-        self.load_packages(names, target)
+        self.load_packages(names, target)?;
+        Ok(walked)
     }
 
     /// Loads the declaration of each `@exact/*` package referenced by compiled app code (`app.rs`,
@@ -113,12 +114,10 @@ impl Loader<'_, '_> {
     pub(super) fn load_compiled_packages(
         &mut self,
         target: Option<&str>,
-    ) -> Result<(), Vec<crate::CompileError>> {
+    ) -> Result<BTreeSet<String>, Vec<crate::CompileError>> {
         let scanned =
             exact_library_build::codegen_packages::scan_compiled_package_refs(self.app_root);
-        if scanned.is_empty() {
-            return Ok(());
-        }
+        let packages = scanned.keys().cloned().collect();
         let mut names = BTreeMap::new();
         for (pkg, mut ops) in scanned {
             if target == Some("watchos") {
@@ -150,7 +149,8 @@ impl Loader<'_, '_> {
         if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
             return Err(vec![error]);
         }
-        self.load_packages(names, target)
+        self.load_packages(names, target)?;
+        Ok(packages)
     }
 
     /// LLP 1172.014 E7. Resolve these roots before name allocation so
@@ -680,9 +680,14 @@ fn refused_on(
     })
 }
 
-/// One TypeScript file the data module reaches, kept for the `exact:secrets` checks.
 #[cfg(feature = "ts-imports")]
-struct Walked {
+mod selection;
+#[cfg(not(feature = "ts-imports"))]
+pub(super) type Walked = ();
+
+type Imports = (BTreeMap<(PathBuf, String), ImportedNames>, Vec<Walked>);
+#[cfg(feature = "ts-imports")]
+pub(super) struct Walked {
     file: PathBuf,
     script: Arc<Script>,
     /// Each local import specifier and the file it resolves to.
@@ -827,7 +832,7 @@ fn imported(
     loader: &Loader<'_, '_>,
     manifest: Option<&crate::Manifest>,
     scripts: &mut super::scripts::Scripts,
-) -> Result<BTreeMap<(PathBuf, String), ImportedNames>, Vec<crate::CompileError>> {
+) -> Result<Imports, Vec<crate::CompileError>> {
     use exact_js_admit::secrets::Reservations;
     let mut names = BTreeMap::<_, ImportedNames>::new();
     let mut exports = BTreeMap::new();
@@ -994,7 +999,7 @@ fn imported(
             }
         }
     }
-    Ok(names)
+    Ok((names, walked))
 }
 
 #[cfg(feature = "ts-imports")]
@@ -1037,9 +1042,9 @@ fn imported(
     _target: Option<&str>,
     _loader: &Loader<'_, '_>,
     _manifest: Option<&crate::Manifest>,
-) -> Result<BTreeMap<(PathBuf, String), ImportedNames>, Vec<crate::CompileError>> {
+) -> Result<Imports, Vec<crate::CompileError>> {
     match std::fs::metadata(module) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
         _ => {
             let mut error = super::name_error(
                 "contract-ts-imports-disabled",

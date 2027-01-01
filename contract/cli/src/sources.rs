@@ -104,6 +104,7 @@ pub(crate) struct Sources {
     pub(crate) api_bases: std::collections::BTreeMap<String, String>,
     pub(crate) package_admission: Vec<crate::module_targets::SavedPackage>,
     pub(crate) linked_locals: std::collections::BTreeSet<String>,
+    pub(crate) omitted_exports: Vec<String>,
     /// The listed packages that only the files of other targets use.
     pub(crate) used_elsewhere: std::collections::BTreeSet<String>,
     /// The target that a `use … by platform` line chose a file for.
@@ -862,6 +863,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 api_bases: Default::default(),
                 package_admission: Vec::new(),
                 linked_locals: Default::default(),
+                omitted_exports: Vec::new(),
                 used_elsewhere: Default::default(),
                 platform: None,
                 absent_package_designs: HashSet::new(),

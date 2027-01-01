@@ -18,6 +18,8 @@ struct Request {
     settings: std::collections::BTreeMap<String, Option<String>>,
     #[serde(default)]
     contract_reads: Vec<String>,
+    #[serde(default)]
+    omitted_exports: Vec<String>,
     dep_root: Option<PathBuf>,
     dev: bool,
     skip_typecheck: bool,
@@ -101,7 +103,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grants: Default::default(),
         mode,
     };
-    let env = PublicEnv::for_app(request.settings, request.contract_reads);
+    let env = PublicEnv::for_app(request.settings, request.contract_reads)
+        .with_omitted_exports(&request.omitted_exports);
     let env = if request.system_locale {
         env.with_system_locale()
     } else {

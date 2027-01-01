@@ -8,12 +8,20 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct PublicEnv {
     pub(crate) system_locale: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) omitted_exports: Vec<String>,
     process: BTreeMap<String, String>,
     settings: BTreeMap<String, Option<String>>,
     contract_reads: BTreeSet<String>,
 }
 
 impl PublicEnv {
+    /// Exports declared in Contract only on other platforms.
+    pub fn with_omitted_exports(mut self, names: &[String]) -> Self {
+        self.omitted_exports = names.to_vec();
+        self
+    }
+
     /// Build for a carrier that can resolve likely subtags with system data.
     pub fn with_system_locale(mut self) -> Self {
         self.system_locale = true;

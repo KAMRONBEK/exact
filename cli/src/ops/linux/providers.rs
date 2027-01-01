@@ -306,7 +306,7 @@ pub(super) fn describe(
     let sources = Sources::collect(root, plan)?;
     let script = match app_code {
         Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
-        None => root.join("app.ts").exists(),
+        None => super::has_script(map, plan),
     };
     if script {
         let omit = if sources.camera {
@@ -370,7 +370,7 @@ pub(super) fn window(
     let root = map.compiled_app_root();
     let script = match app_code {
         Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
-        None => root.join("app.ts").exists(),
+        None => super::has_script(map, plan),
     };
     let services = api::providers::WindowServices::select(plan, collection.is_some(), script);
     let uses = services.uses;

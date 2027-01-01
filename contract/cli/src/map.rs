@@ -241,6 +241,16 @@ impl SourceMap {
         (&self.sites, &self.sources)
     }
 
+    /// TypeScript exports called only from platform arms that this target omits.
+    pub fn omitted_exports(&self) -> &[String] {
+        &self.sources.omitted_exports
+    }
+
+    /// The last TypeScript source can disappear with its platform arm.
+    pub fn omits_script(&self, plan: &Plan) -> bool {
+        !self.omitted_exports().is_empty() && !exact_core_plan::has_app_sources(plan)
+    }
+
     /// The packages that `app.json` lists and only the files of other targets use.
     pub fn used_elsewhere(&self) -> &std::collections::BTreeSet<String> {
         &self.sources.used_elsewhere

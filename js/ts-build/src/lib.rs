@@ -1082,7 +1082,7 @@ fn bundle(
     let mut kept = out.exports.clone();
     kept.retain(|name| {
         req.entry_file != "app.ts"
-            || !WEB_EXPORTS.contains(&name.as_str())
+            || (!WEB_EXPORTS.contains(&name.as_str()) && !public_env.omitted_exports.contains(name))
             || req.expected_sources.contains(name)
     });
     if kept.len() < out.exports.len() {

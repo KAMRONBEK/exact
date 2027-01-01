@@ -708,14 +708,18 @@ impl Loader<'_, '_> {
                 self.edge_errors.extend(errors);
             }
         }
+        let mut scripts = Vec::new();
         if let Some(module) = data_module.filter(|_| primary) {
-            if let Err(errors) = self.load_data_packages(module, target, Some(manifest)) {
-                self.edge_errors.extend(errors);
+            match self.load_data_packages(module, target, Some(manifest)) {
+                Ok(files) => scripts = files,
+                Err(errors) => self.edge_errors.extend(errors),
             }
         }
+        let mut compiled = BTreeSet::new();
         if primary {
-            if let Err(errors) = self.load_compiled_packages(target) {
-                self.edge_errors.extend(errors);
+            match self.load_compiled_packages(target) {
+                Ok(packages) => compiled = packages,
+                Err(errors) => self.edge_errors.extend(errors),
             }
         }
         let mut imports = self.admission_scopes();
@@ -733,18 +737,38 @@ impl Loader<'_, '_> {
         });
         // The whole program needs the declarations of every arm.
         let judged = target.filter(|_| selected.is_none());
-        let (written, mut placements) =
-            self.calls(&mut imports, primary, &names, clipboard, judged);
+        let select_scripts = matches!(target, Some("linux" | "windows"))
+            && selected.is_some()
+            && !scripts.is_empty();
+        let (mut written, mut placements) = self.calls(
+            &mut imports,
+            primary,
+            &names,
+            clipboard,
+            select_scripts,
+            judged,
+        );
         let mut leaves_out_slots = false;
         let run = selected.map(|mut selected| {
             self.exchange(&mut selected);
-            let (run, placed) = self.calls(&mut imports, primary, &names, clipboard, target);
+            let (run, placed) = self.calls(
+                &mut imports,
+                primary,
+                &names,
+                clipboard,
+                select_scripts,
+                target,
+            );
             leaves_out_slots = placed != placements;
             placements = placed;
             self.exchange(&mut selected);
             run
         });
         self.imports = imports;
+        #[cfg(feature = "ts-imports")]
+        if let Some(run) = run.as_ref().filter(|_| select_scripts) {
+            self.select_script(&scripts, &compiled, &mut written, run);
+        }
         self.keep_going = false;
         let sources = &self.sources;
         for error in &mut self.edge_errors {
@@ -784,6 +808,7 @@ impl Loader<'_, '_> {
         primary: bool,
         names: &[String],
         clipboard: bool,
+        select_scripts: bool,
         target: Option<&str>,
     ) -> (Calls, BTreeMap<String, (String, Span)>) {
         let (roots, reached) = self.reached(imports.as_ref(), primary, names);
@@ -853,7 +878,11 @@ impl Loader<'_, '_> {
             *imports = self.admission_scopes();
         }
         let (mut calls, writes_clipboard) =
-            self.operations(imports.as_ref(), &roots, &reached, clipboard, target);
+            if clipboard || select_scripts || !self.package_metadata.is_empty() {
+                self.operations(imports.as_ref(), &roots, &reached, clipboard, target)
+            } else {
+                (Calls::new(), false)
+            };
         if writes_clipboard {
             let before = self.units.len();
             match self.load_clipboard_writer() {
@@ -1025,9 +1054,6 @@ impl Loader<'_, '_> {
     ) -> (Calls, bool) {
         let mut writes_clipboard = false;
         let mut calls = Calls::new();
-        if !clipboard && self.package_metadata.is_empty() {
-            return (calls, false);
-        }
         let Some(entry) = self.units.first_mut() else {
             return (calls, false);
         };

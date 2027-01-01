@@ -610,8 +610,8 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     // before touching declarations, the plan, or any bundle output (LLP 1207 D3).
     let dir = parent(Path::new(input));
     let module = dir.join("app.ts");
-    let has_module = module.exists();
     let source_map = map.as_ref().expect("build captures its source map");
+    let has_module = module.exists() && !source_map.omits_script(&plan);
     if let Some(host @ ("ios" | "macos" | "android")) = target {
         source_map.select_native_scroll_views(&mut plan, host, |_, _| ());
     }
