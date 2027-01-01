@@ -265,7 +265,7 @@ const PLACES: &str = r##"component App:
       scroll width=300 height=100 testId="port":
         column width=300:
           box width=300 height=80
-          input testId="edge" aria-label="Edge" width=200 height=60 padding=10 appearance="none" color="#ff0000" background-color="#00ff00" font-size=20
+          input testId="edge" caret-color="transparent" aria-label="Edge" width=200 height=60 padding=10 appearance="none" color="#ff0000" background-color="#00ff00" font-size=20
           box width=300 height=400
           input testId="far" aria-label="Far" width=200 height=32
       input value="secret" type="password" testId="code" aria-label="Code" width=200 height=32
@@ -283,6 +283,7 @@ fn seeded_the_editor_covers_the_text_and_nothing_else() {
     // The scroll view ends at 100, in the middle of the field.
     assert_eq!((clip.y, clip.h), (90, 10));
     assert_eq!(active.face.colors, Some((0x00ff00ff, 0xff0000ff)));
+    assert_eq!(active.caret_colour, Some(0));
     assert_eq!(active.style.size, 20.);
     // Scrolled past the top, the field keeps the focus with nothing to show.
     window.send(Input::Wheel(20, 20, 300.));

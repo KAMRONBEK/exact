@@ -966,3 +966,57 @@ fn a_submenu_choice_can_close_the_panel_that_opened_the_menu() {
     assert!(!visible(&d, "order"));
     assert_eq!(d.host.focus(), d.host.find("pick"));
 }
+
+#[test]
+fn checked_command_keeps_its_symbol_and_name() {
+    let page = PAGE.replace(
+        r#"button "Pin" press=pin aria-checked=low"#,
+        r#"button press=pin aria-checked=low:
+          row:
+            image (locked ? "symbol:star" : "symbol:add") alt="" aria-hidden=true
+          text "Pin""#,
+    );
+    #[cfg(windows)]
+    let mut display = painted(&page, 192);
+    #[cfg(not(windows))]
+    let mut display = open(&page);
+    let activate = |d: &mut Display<Standard>, name| {
+        d.host.press(d.host.find(name).unwrap()).unwrap();
+        show(d);
+    };
+    activate(&mut display, "open");
+    let menu = display.popover().unwrap();
+    assert_eq!(rows(&menu), ["Save", "-", "*Pin"]);
+    let row = menu.menu.rows[2].as_ref().unwrap();
+    #[cfg(windows)]
+    assert_eq!(menu.icons[&row.node].width, 32);
+    assert!(menu.icons[&row.node].pixels.iter().any(|&p| p as u8 != 0));
+    close(&mut display, &menu, None);
+    activate(&mut display, "lock");
+    activate(&mut display, "open");
+    activate(&mut display, "open");
+    let next = display.popover().unwrap();
+    assert_ne!(menu.icons[&row.node], next.icons[&row.node]);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_default_panel_blocks_selection() {
+    let mut d = painted(&overlap(r#"text "Private" user-select="text""#), 96);
+    click(&mut d, "open");
+    d.host.on_copy(|_| panic!("copied through panel"));
+    let [x, y, _, _] = bounds(&d, "behind");
+    send(&mut d, Input::MouseDown(x + 1, y + 12, Held::default()));
+    send(&mut d, Input::MouseUp(x + 160, y + 12, Held::default()));
+    send(
+        &mut d,
+        Input::Stroke(
+            "c",
+            Held {
+                control: true,
+                ..Default::default()
+            },
+            false,
+        ),
+    );
+}

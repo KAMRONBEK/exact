@@ -1276,6 +1276,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             if message == WM_KILLFOCUS {
                 post(Input::BlurCanvas);
             }
+            #[cfg(all(feature = "pointers", feature = "copy-text"))]
+            if message != WM_CAPTURECHANGED {
+                post(Input::ClearSelection);
+            }
             post(Input::Cancel);
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }

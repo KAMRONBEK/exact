@@ -1240,8 +1240,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && !(host == AppKit
                     && links.native.is_some_and(|n| n.selection_groups)
                     && crate::style_selection::selects_rows(p, &n))
-                // Both Linux presenters select a passive label directly, including its runs.
-                && !(host == AdmissionHost::Gtk
+                // Desktop presenters select a passive label directly, including its runs.
+                && !((host == AdmissionHost::Gtk || links.windows_forms())
                     && selection_binding(p, &b)
                     && n.node_type == NodeType::Text as u8
                     && !runs::in_text(&opt_outs.mounts, &n)

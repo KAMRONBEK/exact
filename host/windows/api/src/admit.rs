@@ -459,17 +459,6 @@ impl Report<'_> {
             {
                 continue;
             }
-            // Contract marks the group when a radio paints itself, and a list with
-            // `listStyle="none"`. Windows draws nothing of its own for either.
-            if binding.is_style(StyleId::Appearance)
-                && binding.direct_text(self.plan) == Some("none")
-                && (kind == NodeType::List
-                    || kind == NodeType::View
-                        && literal(self.plan, node, PropId::AccessibilityRole)
-                            == Some("radiogroup"))
-            {
-                continue;
-            }
             if binding.is_prop(PropId::Name)
                 && kind == NodeType::Control
                 && literal(self.plan, node, PropId::Type) == Some("radio")
@@ -577,7 +566,14 @@ impl Report<'_> {
                     }
                 }
                 Some(PropId::Decorations | PropId::DecorationStyles) => (),
-                Some(PropId::ButtonStyle) if on == NodeType::Control && b.direct_text(self.plan) == Some("bordered-prominent") => (),
+                Some(PropId::ButtonStyle)
+                    if on == NodeType::Control
+                        && exact_core_plan::binding_closed_values(self.plan, b, |v| {
+                            exact_schema::button_style(v.as_str()?).map(|_| ())
+                        }).is_some() =>
+                {
+                    self.controls = true;
+                }
                 Some(PropId::Refreshing) if cfg!(feature = "pull-refresh") => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 // A slider marks its suggestions. A text field cannot offer any.
@@ -1164,7 +1160,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let controls = report.controls;
     // The plain program has no reader for font files.
     let fonts = !plan.faces.is_empty();
-    let page = video
+    let page = exact_core_plan::uses_text_selection(plan)
+        || video
         || surfaces
         || !plan.fetches.is_empty()
         || fields

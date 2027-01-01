@@ -364,3 +364,162 @@ fn a_new_system_accent_repaints_controls_and_links() {
     show(&mut display);
     assert!(count(&display, "link", 0xffcc00) > 0);
 }
+
+#[cfg(windows)]
+#[test]
+fn selectable_label_copies_the_dragged_clusters_only() {
+    let mut display = painted(
+        r#"component App:
+  view:
+    column:
+      text "A🦊B" testId="yes" width=200 height=32 user-select="text"
+      text "Private" testId="no" width=200 height=32 user-select="none"
+"#,
+        144,
+    );
+    display.host.set_contrast(Some(SYSTEM));
+    show(&mut display);
+    let writes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let output = writes.clone();
+    display
+        .host
+        .on_copy(move |s| output.borrow_mut().push(s.to_owned()));
+    let keys = Held::default();
+    for y in [12, 60] {
+        send(&mut display, Input::MouseDown(1, y, keys));
+        send(&mut display, Input::MouseUp(190, y, keys));
+        if y == 12 {
+            assert!(count(&display, "yes", SYSTEM.highlight >> 8) > 0);
+        }
+        send(&mut display, Input::Cancel);
+        send(
+            &mut display,
+            Input::Stroke(
+                "c",
+                Held {
+                    control: true,
+                    ..keys
+                },
+                false,
+            ),
+        );
+    }
+    assert_eq!(*writes.borrow(), ["A🦊B"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn desktop_styles_draw_distinct_button_faces() {
+    let mut display = painted(
+        r##"component App:
+  view:
+    column accent-color="#0000ff" background-color="#ff0000":
+      button "Go" testId="fill" width=120 height=40 buttonStyle="filled"
+      button "Go" testId="edge" width=120 height=40 buttonStyle="bordered"
+      button "Go" testId="plain" width=120 height=40 buttonStyle="plain"
+"##,
+        96,
+    );
+    let sample = |name| {
+        let [x, y, _, _] = bounds(&display, name);
+        pixel(&display, x + 8, y + 20)
+    };
+    assert_eq!(sample("fill"), 0x0000ff);
+    assert_eq!(sample("plain"), 0xff0000);
+    assert!(![0x0000ff, 0xff0000].contains(&sample("edge")));
+    display.host.set_contrast(Some(SYSTEM));
+    show(&mut display);
+    for name in ["plain", "fill"] {
+        assert!(count(&display, name, SYSTEM.button >> 8) > 0, "{name}");
+        assert!(count(&display, name, SYSTEM.button_text >> 8) > 0, "{name}");
+    }
+    assert!(count(&display, "edge", SYSTEM.button >> 8) > 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn covered_labels_do_not_copy() {
+    for overlay in [
+        r#"svg viewBox="0 0 24 24" position="absolute" top=0 left=0 width=200 height=32:
+        rect x=0 y=0 width=24 height=24"#,
+        r#"button "Cover" appearance="none" position="absolute" top=0 left=0 width=200 height=32"#,
+        r#"image "symbol:add" alt="Cover" position="absolute" top=0 left=0 width=200 height=32"#,
+        r#"button "Cover" position="absolute" top=0 left=0 width=200 height=32"#,
+        r#"column background-color="red" position="absolute" top=0 left=0 width=200 height=32"#,
+        r#"button "Open" commandfor="info" command="show-modal" testId="open"
+      dialog id="info" aria-label="Info":
+        text "Info""#,
+    ] {
+        let mut display = painted(
+            &format!(
+                r#"component App:
+  view:
+    column:
+      text "Hidden" width=200 height=32 user-select="text"
+      {overlay}
+"#
+            ),
+            96,
+        );
+        if display.host.find("open").is_some() {
+            click(&mut display, "open");
+        }
+        display
+            .host
+            .on_copy(move |_| panic!("copied through {overlay}"));
+        let keys = Held::default();
+        send(&mut display, Input::MouseDown(1, 12, keys));
+        send(&mut display, Input::MouseUp(190, 12, keys));
+        send(
+            &mut display,
+            Input::Stroke(
+                "c",
+                Held {
+                    control: true,
+                    ..keys
+                },
+                false,
+            ),
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_dialog_or_lost_focus_ends_selection() {
+    for modal in [true, false] {
+        let mut display = painted(
+            r#"component App:
+  view:
+    column:
+      text "Private" testId="label" width=200 height=32 user-select="text"
+      button "Open" commandfor="info" command="show-modal" testId="open"
+      dialog id="info" aria-label="Info":
+        text "Info"
+"#,
+            96,
+        );
+        display
+            .host
+            .on_copy(move |_| panic!("copied inactive selection, modal = {modal}"));
+        let keys = Held::default();
+        send(&mut display, Input::MouseDown(1, 12, keys));
+        send(&mut display, Input::MouseUp(190, 12, keys));
+        if modal {
+            click(&mut display, "open");
+        } else {
+            send(&mut display, Input::ClearSelection);
+        }
+        send(
+            &mut display,
+            Input::Stroke(
+                "c",
+                Held {
+                    control: true,
+                    ..keys
+                },
+                false,
+            ),
+        );
+    }
+}

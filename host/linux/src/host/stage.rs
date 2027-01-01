@@ -1056,6 +1056,13 @@ impl<
         self.settle()
     }
 
+    #[cfg(feature = "copy-output")]
+    pub fn copy_selection(&self, text: &str) {
+        if let Some(write) = &self.copy {
+            write(text)
+        }
+    }
+
     /// Receive committed writes from the first turn of a press.
     /// The embedding must still verify its grant and foreground window.
     #[cfg(feature = "copy-output")]

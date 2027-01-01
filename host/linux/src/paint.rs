@@ -54,7 +54,7 @@ pub(crate) use video::video_keys;
 #[cfg(feature = "desktop-video")]
 pub use video::VideoBox;
 mod words;
-use face::face;
+use face::{destination, face};
 #[cfg(feature = "native-fields")]
 pub use fields::{bullets, field_content};
 #[cfg(feature = "glass")]
@@ -694,12 +694,6 @@ mod paint_scene;
 pub use paint_scene::part_of_source;
 pub(crate) use paint_scene::*;
 
-/// The open dialogs' nodes, in the order they were opened.
-pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
-    let open = companion.open_modals.iter();
-    open.filter_map(|id| companion.dialog(id))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn node<'scene, const HARDWARE: bool>(
     view: &View<'scene>,
@@ -893,6 +887,15 @@ fn node<'scene, const HARDWARE: bool>(
             finish::<HARDWARE>(&mut out.frame, batch, native);
             native.turn(&mut out.frame);
         }
+    }
+    #[cfg(windows)]
+    if alpha != 0
+        && (kind.drawn_by_role()
+            || matches!(kind, Kind::Pressable | Kind::Svg)
+            || source.is_some()
+            || alpha == 255 && own.is_some_and(|p| p.background_light & 255 == 255))
+    {
+        native.cover_selection(grid.rect(rect.intersect(from.clip.rect)));
     }
     if let Some(paint) = own {
         if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
@@ -1427,11 +1430,6 @@ fn node<'scene, const HARDWARE: bool>(
         finish::<HARDWARE>(&mut out.frame, batch, native);
         posed::close(layer, out, native);
     }
-}
-
-fn destination(rect: Rect, fit: u32, iw: f64, ih: f64) -> Rect {
-    let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
-    Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h)
 }
 
 #[cfg(any(feature = "native-fields", feature = "desktop-video"))]

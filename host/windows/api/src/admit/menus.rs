@@ -177,6 +177,18 @@ impl Report<'_> {
         }
         match kind {
             _ if bound(self.plan, node, PropId::Href) => true,
+            NodeType::Image
+                if node_bindings(self.plan, node)
+                    .find(|b| b.is_prop(PropId::ImageSource))
+                    .and_then(|b| {
+                        exact_core_plan::binding_closed_values(self.plan, &b, |v| {
+                            v.as_str()?.starts_with("symbol:").then_some(())
+                        })
+                    })
+                    .is_some() =>
+            {
+                !around(self.plan, node).any(|n| button(self.plan, &n))
+            }
             NodeType::Text => !around(self.plan, node).any(|n| button(self.plan, &n)),
             NodeType::View | NodeType::ScrollView => self.acts(node),
             _ => !button(self.plan, node),
@@ -331,7 +343,7 @@ const NESTED: &str =
     "To open a menu inside a menu on Windows, name it in the `popovertarget` of a button in the outer menu. Keep the menu of a status icon flat.";
 
 pub(super) const PART: &str =
-    "Windows shows only buttons and `hr` lines in a menu. Write each row as a `button` with a text or an `aria-label`, or remove `role=\"menu\"` to show a panel with fields, pictures and links.";
+    "Windows shows only buttons and `hr` lines in a menu. Write each row as a `button` with text or an `aria-label` and an optional symbol, or remove `role=\"menu\"` to show a panel with fields, pictures and links.";
 
 const HINT_ANCHOR: &str =
     "Windows opens a hint at the element with `interestfor`. Remove `position-anchor`.";

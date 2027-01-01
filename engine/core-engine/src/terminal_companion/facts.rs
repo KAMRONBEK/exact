@@ -591,10 +591,11 @@ pub struct MarkdownRun {
     pub continues: bool,
 }
 
-/// Only Windows paints native button captions from the companion (LLP 1258.003).
+/// Windows reads selectable labels and native button captions from the companion (LLP 1258.003).
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CaptionFacts {
+    pub selectable: bool,
     pub column: bool,
     pub alignment: Option<u32>,
     pub wrap: Option<bool>,
@@ -613,6 +614,7 @@ impl CaptionFacts {
             return Self::default();
         }
         Self {
+            selectable: false,
             column: kind == Kind::Button && style.flex_direction == FlexDirection::Column,
             alignment: style
                 .written(P::TEXT_ALIGN)

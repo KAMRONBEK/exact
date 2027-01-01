@@ -181,6 +181,7 @@ struct Hint {
 }
 
 pub struct Line {
+    caret: RefCell<Option<Box<caret::Tint>>>,
     contrast: Cell<Option<Contrast>>,
     pub(super) form_contrast: Cell<Option<bool>>,
     clip: Cell<Option<(i32, i32)>>,
@@ -208,6 +209,17 @@ unsafe fn caret_width(available: i32) -> Result<i32> {
 }
 
 impl Line {
+    pub fn set_caret_colour(&self, colour: Option<u32>) -> Result<()> {
+        let mut tint = self.caret.borrow_mut();
+        if tint.as_ref().map(|t| t.rgba) != colour {
+            if let Some(previous) = tint.as_ref() {
+                previous.clear()?;
+            }
+            *tint = colour.map(caret::Tint::new);
+        }
+        Ok(())
+    }
+
     pub fn contrast(&self) -> Option<Contrast> {
         self.contrast.get()
     }
@@ -349,6 +361,7 @@ impl Line {
             let target = Self::software(shared)?;
             let ink = target.CreateSolidColorBrush(&color(0), None)?;
             Ok(Self {
+                caret: RefCell::default(),
                 contrast: Cell::default(),
                 form_contrast: Cell::default(),
                 clip: Cell::default(),
@@ -934,7 +947,7 @@ impl Line {
                 r.bottom = r.bottom.min(visible.bottom - origin.y);
                 (r.top < r.bottom).then_some(r)
             });
-            caret::paint(store.hwnd, position, || {
+            let copy_pixels = || {
                 let dc = GetDC(Some(store.hwnd));
                 if dc.is_invalid() {
                     return Err(E_FAIL.into());
@@ -948,7 +961,11 @@ impl Line {
                 .and_then(|_| GdiFlush().ok());
                 ReleaseDC(Some(store.hwnd), dc);
                 result
-            })?;
+            };
+            match self.caret.borrow_mut().as_mut() {
+                Some(tint) => tint.paint(store.hwnd, position, self.paper(), copy_pixels)?,
+                None => caret::paint(store.hwnd, position, copy_pixels)?,
+            }
             store.reveal.set(pin);
             let resumed = store.waiting.take();
             store.moved.set(false);

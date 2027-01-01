@@ -90,7 +90,7 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
         ),
         (
             row,
-            "button \"Save\" press=save:\n          image \"symbol:star\"\n        button \"More\"",
+            "button \"Save\" press=save:\n          image \"photo.png\"\n        button \"More\"",
             "only buttons and `hr` lines",
         ),
         (
@@ -372,6 +372,76 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
     let page = page.replace("hidePopover(\"info\")", "hidePopover(\"tools\")");
     let message = refused(&plan(&page));
     assert!(message.contains("the menu of an icon"), "{message}");
+}
+
+#[test]
+fn desktop_styles_and_a_checked_symbol_row() {
+    let source = r#"component App:
+  state note = ""
+  action add:
+    note = "added"
+  view:
+    main:
+      header appearance="none":
+        button "Filled" buttonStyle="filled" press=add
+        button "Bordered" buttonStyle="bordered" press=add
+        button "Plain" buttonStyle="plain" press=add
+        button "Menu" popovertarget="actions"
+      column id="actions" popover="auto" role="menu":
+        button role="menuitemcheckbox" aria-checked=true press=add:
+          image "symbol:add" alt="" aria-hidden=true
+          text "Add Item"
+      text "Select me" user-select="text"
+      input aria-label="Note" bind=note caret-color="transparent"
+"#;
+    assert_eq!(refused(&plan(source)), "");
+    let dynamic = source.replace(
+        r#""symbol:add""#,
+        r#"(note == "" ? "symbol:add" : "symbol:star")"#,
+    );
+    assert_eq!(refused(&plan(&dynamic)), "");
+    assert!(!refused(&plan(&dynamic.replace("symbol:star", "star.png"))).is_empty());
+}
+#[test]
+fn styled_buttons_use_the_system_palette() {
+    let button = view(r#"button "Pin" buttonStyle="plain""#);
+    assert_eq!(admit(&button, &App::default()).unwrap(), Runner::Standard);
+}
+
+#[test]
+fn selection_requires_a_literal_on_text() {
+    let mut app = App::default();
+    app.uniform = true;
+    let label = view(r#"text "Select" user-select="text""#);
+    assert!(admit(&label, &app)
+        .unwrap_err()
+        .iter()
+        .any(|r| r.message.contains("user-select")));
+    assert!(refused(&view(r#"column user-select="text""#)).contains("user-select"));
+    let computed = plan(
+        r#"component App:
+  state active = true
+  view:
+    text "Note" user-select=(active ? "text" : "none")
+"#,
+    );
+    assert!(refused(&computed).contains("user-select"));
+}
+
+#[test]
+fn a_grading_button_keeps_its_two_captions() {
+    let p = plan(
+        r#"component App:
+  state next = "4 days"
+  action grade:
+    next = "9 days"
+  view:
+    button press=grade buttonStyle="bordered-prominent" flex-direction="column":
+      text "Good"
+      text next
+"#,
+    );
+    assert_eq!(refused(&p), "");
 }
 
 /// A secondary click opens a menu of the system, from any element but a field.

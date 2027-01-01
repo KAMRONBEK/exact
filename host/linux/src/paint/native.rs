@@ -59,6 +59,10 @@ impl Label<'_> {
 }
 
 pub trait Native {
+    /// A later control or opaque surface intercepts selection on earlier labels.
+    #[cfg(windows)]
+    fn cover_selection(&mut self, _seen: Rect) {}
+
     /// Additional visible boxes that expose the same system backdrop as the panel.
     fn is_backdrop(&self, _node: u32) -> bool {
         false

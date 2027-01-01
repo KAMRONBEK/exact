@@ -77,22 +77,6 @@ component App:
 }
 
 #[test]
-fn a_grading_button_keeps_its_two_captions() {
-    let p = plan(
-        r#"component App:
-  state next = "4 days"
-  action grade:
-    next = "9 days"
-  view:
-    button press=grade buttonStyle="bordered-prominent" flex-direction="column":
-      text "Good"
-      text next
-"#,
-    );
-    assert_eq!(refused(&p), "");
-}
-
-#[test]
 fn styled_radios_keep_their_group() {
     let palette = plan(
         r#"component App:
@@ -108,15 +92,9 @@ fn styled_radios_keep_their_group() {
     );
     assert_eq!(admit(&palette, &App::default()).unwrap(), Runner::Standard);
 
-    for row in [
-        r#"row role="group" appearance="none""#,
-        r#"row role="radiogroup" appearance="auto""#,
-    ] {
-        assert!(
-            refused(&view(row)).contains("does not draw `appearance`"),
-            "{row}"
-        );
-    }
+    assert_eq!(refused(&view(r#"row role="group" appearance="none""#)), "");
+    let auto = view(r#"row role="radiogroup" appearance="auto""#);
+    assert!(refused(&auto).contains("does not draw `appearance`"));
 }
 
 #[test]
@@ -274,9 +252,7 @@ fn a_list_can_leave_its_rows_to_the_author() {
         );
     }
     for other in ["column appearance=\"none\"", "row appearance=\"none\""] {
-        let refusals = admit(&view(other), &App::default()).unwrap_err();
-        assert!(refusals[0].message.contains("does not draw `appearance`"));
-        assert_eq!(refusals[0].sites.len(), 1, "{other}");
+        assert_eq!(refused(&view(other)), "", "{other}");
     }
 }
 

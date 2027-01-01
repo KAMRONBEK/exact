@@ -277,6 +277,12 @@ impl Palette {
         self.tone(Tone::Quiet, pair.unwrap_or([0x767676ff, 0x9a9a9aff]))
     }
 
+    pub fn caret_colour(self) -> Option<u32> {
+        self.caret
+            .filter(|_| self.contrast().is_none())
+            .map(|pair| self.pick(pair))
+    }
+
     pub fn pick(self, pair: [u32; 2]) -> u32 {
         pair[usize::from(self.dark)]
     }

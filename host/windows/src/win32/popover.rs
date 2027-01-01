@@ -127,9 +127,10 @@ unsafe fn track(hwnd: HWND, shown: &Shown) -> Option<(u32, u32)> {
     if ClientToScreen(hwnd, &mut origin) == 0 {
         return None;
     }
+    let mut images = menu::Images::new(&shown.icons);
     let popup = menu::Popup::new()?;
     let mut choices = Vec::new();
-    popup.commands(&shown.menu, &mut choices)?;
+    popup.commands(&shown.menu, &mut choices, &mut images)?;
     let on_screen = |r: Rect| RECT {
         left: origin.x + r.x,
         top: origin.y + r.y,

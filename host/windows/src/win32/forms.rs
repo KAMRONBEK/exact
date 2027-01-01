@@ -239,6 +239,12 @@ impl Editor {
                     let at = (l as i16 as i32, (l >> 16) as i16 as i32);
                     if let Some(open) = open.filter(|o| o.active.borrow().takes(at)) {
                         // The field already has the focus. Only its caret moves.
+                        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+                        if let Err(error) =
+                            port.post_field(port.targets.capture(crate::Input::ClearSelection))
+                        {
+                            return Some(Err(error));
+                        }
                         open.press(at);
                         return Some(Ok(0));
                     }
@@ -872,7 +878,10 @@ impl Open {
         let now = self.active.borrow();
         let area = next.face.area;
         let colors = next.face.contrast();
-        let recolor = control.line.contrast() != colors || now.high_contrast != next.high_contrast;
+        control.line.set_caret_colour(next.caret_colour)?;
+        let recolor = now.caret_colour != next.caret_colour
+            || control.line.contrast() != colors
+            || now.high_contrast != next.high_contrast;
         control.line.set_form_contrast(next.high_contrast);
         control.line.set_contrast(colors);
         if now.style != next.style {

@@ -370,3 +370,21 @@ fn a_choice_raises_the_window_exactly_for_a_picker_that_opens() {
         }
     }
 }
+
+#[test]
+fn a_tray_row_uses_the_symbol_as_its_menu_mask() {
+    let page = PAGE.replace(
+        r#"text (muted ? "Resume" : "Mute")"#,
+        r#"svg width=24 height=24 viewBox="0 0 24 24" fill="red":
+            rect x=0 y=0 width=24 height=24
+          image "symbol:add" alt="" aria-hidden=true
+          text (muted ? "Resume" : "Mute")"#,
+    );
+    let display = open(&page);
+    let status = &display.host.statuses()[1];
+    let row = status.menu[0].as_ref().unwrap();
+    let Some(Face::Drawn(mask)) = display.host.row_symbol(row, 32) else {
+        panic!("missing symbol")
+    };
+    assert!(mask.pixels.contains(&0xffffffff));
+}

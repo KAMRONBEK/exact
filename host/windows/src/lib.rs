@@ -804,6 +804,8 @@ pub enum Input {
     /// made it.
     Context(Option<(i32, i32)>, Held, PointerType),
     Cancel,
+    #[cfg(all(feature = "pointers", feature = "copy-text"))]
+    ClearSelection,
     Wheel(i32, i32, f32),
     /// Travel as in `Wheel`, from a finger or a touchpad that can pull a page to refresh it.
     #[cfg(feature = "pull-refresh")]

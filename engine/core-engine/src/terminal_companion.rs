@@ -228,6 +228,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         style: &exact_core::style_ir::ComputedStyle,
     ) -> CaptionFacts {
         use exact_scene::Kind;
+        #[cfg(feature = "windows-cursor")]
+        if kind == Kind::Text && self.admitted.used().contains_key("style.user_select") {
+            if let Some((_, site)) = self.view.sites.site(core, row.id) {
+                if site.declaration != exact_core_plan::lists::VIEW {
+                    let node = self.plan.node(exact_plan::NodesId(site.declaration));
+                    if exact_core_plan::node_bindings(&self.plan, &node)
+                        .any(|b| exact_core_plan::selection_binding(&self.plan, &b))
+                    {
+                        return CaptionFacts {
+                            selectable: true,
+                            ..Default::default()
+                        };
+                    }
+                }
+            }
+        }
         let facts = CaptionFacts::read(kind, style);
         if kind == Kind::Text && facts != CaptionFacts::default() {
             let parent = row.layout.and_then(|l| l.parent);

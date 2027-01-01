@@ -51,6 +51,7 @@ pub struct Active {
     pub published: Published,
     #[cfg(feature = "field-decorations")]
     pub decorations: Option<Box<[exact_windows_editor::Decoration]>>,
+    pub caret_colour: Option<u32>,
     pub high_contrast: bool,
     pub writing_suggestions: bool,
     /// Set for a field that hears `paste`: whether its action reads the HTML.
@@ -545,6 +546,7 @@ impl Forms {
         let facts = meta.paragraph.unwrap_or_default();
         let size = if facts.size > 0. { facts.size } else { 16. };
         Some(Active {
+            caret_colour: palette.caret_colour(),
             high_contrast: palette.contrast().is_some(),
             writing_suggestions: !face.secure
                 && mode.and_then(|p| p.writing_suggestions).unwrap_or(true),

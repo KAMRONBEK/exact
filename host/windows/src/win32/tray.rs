@@ -30,7 +30,9 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 /// The menu's own row, after the app's.
 const EXIT: usize = 0x8000;
 
+#[derive(Clone)]
 struct Icon {
+    rows: crate::popover::Icons,
     status: Status,
     image: Option<Vec<u8>>,
 }
@@ -47,7 +49,42 @@ pub(crate) struct Slot {
 #[derive(Default)]
 pub(super) struct Painter {
     look: u32,
-    shown: Vec<(Status, Option<Face>)>,
+    shown: Vec<Published>,
+}
+
+type Published = (Status, Option<Face>, crate::popover::Icons);
+
+fn published(status: &Status, face: Option<Face>, rows: crate::popover::Icons) -> Published {
+    (status.clone(), face, rows)
+}
+
+#[test]
+fn a_changed_menu_symbol_refreshes_the_tray() {
+    let button = Row {
+        node: 1,
+        generation: 1,
+        name: "Tools".into(),
+        enabled: true,
+        checked: false,
+    };
+    let status = Status {
+        menu: vec![Some(Row {
+            node: 2,
+            ..button.clone()
+        })],
+        button,
+        tip: String::new(),
+        acts: false,
+    };
+    let shown = |pixel| {
+        let picture = Picture {
+            width: 1,
+            height: 1,
+            pixels: vec![pixel],
+        };
+        published(&status, None, [(2, picture)].into())
+    };
+    assert_ne!(shown(0), shown(0xffffffff));
 }
 
 impl Painter {
@@ -55,12 +92,19 @@ impl Painter {
         let look = slot.look.load(Ordering::Acquire);
         let (side, light) = (look & !LIGHT, look & LIGHT != 0);
         let ink = if light { 0x0000_00ff } else { 0xffff_ffff };
-        let face = |s: &Status| (s.clone(), host.status_face(s, side, ink, !light));
+        let face = |s: &Status| {
+            published(
+                s,
+                host.status_face(s, side, ink, !light),
+                crate::popover::icons(host, side, &s.menu),
+            )
+        };
         let shown: Vec<_> = host.statuses().iter().map(face).collect();
         if self.look == look && self.shown == shown {
             return;
         }
-        let icon = |(status, face): &(Status, Option<Face>)| Icon {
+        let icon = |(status, face, rows): &Published| Icon {
+            rows: rows.clone(),
             status: status.clone(),
             image: face.as_ref().and_then(|face| match face {
                 Face::Drawn(picture) => Some(resource(picture, side)),
@@ -242,13 +286,15 @@ impl Tray {
     }
 
     /// Open the menu of an icon, and press the row that the person picks.
-    unsafe fn menu(&self, port: &Port, status: &Status, (x, y): (i32, i32)) -> Option<()> {
+    unsafe fn menu(&self, port: &Port, icon: &Icon, (x, y): (i32, i32)) -> Option<()> {
+        let status = &icon.status;
         let rows = match status.button.enabled {
             true => &status.menu[..],
             false => &[],
         };
+        let mut images = menu::Images::new(&icon.rows);
         let popup = menu::Popup::new()?;
-        popup.fill(rows)?;
+        popup.fill(rows, &mut images)?;
         if rows.is_empty() && !self.exit {
             return None;
         }
@@ -346,11 +392,12 @@ unsafe fn handle(hwnd: HWND, message: u32, w: usize, l: isize) -> Option<()> {
         }
         USED => {
             let at = (l >> 16) as u16 as usize;
-            let status = tray.icons.borrow().get(at)?.0.status.clone();
+            let icon = tray.icons.borrow().get(at)?.0.clone();
+            let status = &icon.status;
             let point = (w as i16 as i32, (w >> 16) as i16 as i32);
             match l as u16 as u32 {
                 NIN_SELECT | NIN_KEYSELECT if status.acts => tray.press(port, &status.button),
-                NIN_SELECT | NIN_KEYSELECT | WM_CONTEXTMENU => tray.menu(port, &status, point)?,
+                NIN_SELECT | NIN_KEYSELECT | WM_CONTEXTMENU => tray.menu(port, &icon, point)?,
                 _ => (),
             }
         }

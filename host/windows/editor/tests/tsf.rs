@@ -1469,3 +1469,6 @@ fn seeded_character_walk_stops_on_a_whole_grapheme() -> Result<()> {
     assert_eq!(flags.span_characters(8192, i32::MIN, false)?, (0, -2048));
     Ok(())
 }
+
+#[path = "tsf/tint.rs"]
+mod tint;
