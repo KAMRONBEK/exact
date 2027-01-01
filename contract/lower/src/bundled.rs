@@ -1,10 +1,10 @@
-//! Check literal media sources in the app's bundled folders. For UIKit,
+//! Check literal media sources in the app's bundled folders. For Apple hosts,
 //! also collect complete SVG paths an image can select (LLP 1240.003 D4).
 
 mod points;
 
 use crate::LowerError;
-use contract_syntax::{Component, Expr, File, Node, Span, TemplatePart};
+use contract_syntax::{Component, Expr, File, Node, Span, Stmt, TemplatePart};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -85,12 +85,8 @@ impl SvgImages {
             return Self::default();
         }
         let expanded = contract_syntax::expand(file).unwrap_or_default();
-        let mut scope = Scope {
-            component: &expanded.root,
-            items: Vec::new(),
-        };
         let mut images = Self::default();
-        scope.nodes(&expanded.root.view, &mut |expr, direct| {
+        Scope::collect(&expanded.root, &mut |expr, direct| {
             let Some(source) = literal(expr) else { return };
             let Some(path) = svg_path(&source) else {
                 return;
@@ -140,9 +136,21 @@ fn may_select_svg(file: &File) -> bool {
             _ => false,
         })
     };
+    fn in_body(body: &[Stmt], candidate: fn(&Expr) -> bool) -> bool {
+        body.iter().any(|stmt| {
+            stmt.exprs().any(candidate)
+                || stmt
+                    .blocks()
+                    .into_iter()
+                    .any(|block| in_body(block, candidate))
+        })
+    }
     file.components.iter().any(|c| {
         c.bindings().any(|b| candidate(&b.expr))
             || Node::walk(&c.view).flat_map(Node::exprs).any(candidate)
+            || c.actions
+                .iter()
+                .any(|action| in_body(&action.body, candidate))
     }) || file
         .vnext()
         .is_some_and(|v| v.prop_defaults.values().any(candidate))
@@ -178,92 +186,210 @@ fn literal(expr: &Expr) -> Option<String> {
     }
 }
 
-/// Only a use of the bound item as an image source selects the list's entries.
-/// Other bindings hide an outer name, even if their values are unknown.
+#[derive(Clone)]
+enum Local<'a> {
+    Value(&'a Expr),
+    Argument(&'a Expr, std::rc::Rc<Locals<'a>>),
+    Unknown,
+}
+
+type Locals<'a> = Vec<(&'a str, Local<'a>)>;
+
+#[derive(Default)]
 struct Scope<'a> {
-    component: &'a Component,
-    items: Vec<(&'a str, &'a [Expr])>,
+    values: HashMap<&'a str, Vec<(&'a Expr, Locals<'a>)>>,
+    images: Vec<(&'a Expr, Locals<'a>)>,
 }
 
 impl<'a> Scope<'a> {
-    fn list(&self, value: &'a Expr) -> &'a [Expr] {
-        let value = match value {
-            Expr::Ident(name, _) if !self.items.iter().any(|(local, _)| local == name) => self
-                .component
-                .states
+    fn collect(component: &'a Component, visit: &mut impl FnMut(&Expr, bool)) {
+        let mut scope = Self::default();
+        for binding in component.bindings() {
+            scope
+                .values
+                .entry(&binding.name)
+                .or_default()
+                .push((&binding.expr, vec![]));
+        }
+        // A handler may be declared after the image it changes.
+        scope.nodes(component, &component.view, &mut vec![]);
+        for action in &component.actions {
+            let mut locals = action
+                .params
                 .iter()
-                .chain(&self.component.derives)
-                .find(|b| b.name == *name)
-                .map(|b| &b.expr),
-            _ => Some(value),
-        };
-        match value {
-            Some(Expr::List(entries, _)) => entries,
-            _ => &[],
+                .map(|p| (p.name.as_str(), Local::Unknown))
+                .collect();
+            scope.writes(&action.body, &mut locals);
+        }
+        let mut seen = HashSet::new();
+        for (image, locals) in &scope.images {
+            scope.results(image, locals, &[], true, &mut seen, visit);
         }
     }
 
-    fn at(&self, subject: &'a Expr) -> &'a [Expr] {
-        match subject {
-            Expr::Call(name, args, _) if name == "at" && args.len() == 2 => self.list(&args[0]),
-            _ => &[],
+    fn writes(&mut self, body: &'a [Stmt], locals: &mut Locals<'a>) {
+        let depth = locals.len();
+        for stmt in body {
+            match stmt {
+                Stmt::Assign { target, expr, .. } => self
+                    .values
+                    .entry(target)
+                    .or_default()
+                    .push((expr, locals.clone())),
+                Stmt::Let { name, expr, .. } => locals.push((name, Local::Value(expr))),
+                Stmt::Match {
+                    subject,
+                    some,
+                    none,
+                    ..
+                } => {
+                    locals.push((&some.0, Local::Value(subject)));
+                    self.writes(&some.1, locals);
+                    locals.pop();
+                    self.writes(none, locals);
+                }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        let depth = locals.len();
+                        for name in arm.pattern.bindings() {
+                            locals.push((name, Local::Unknown));
+                        }
+                        self.writes(&arm.body, locals);
+                        locals.truncate(depth);
+                    }
+                }
+                _ => {
+                    for block in stmt.blocks() {
+                        self.writes(block, locals);
+                    }
+                }
+            }
         }
+        locals.truncate(depth);
     }
 
-    fn nodes(&mut self, nodes: &'a [Node], visit: &mut impl FnMut(&Expr, bool)) {
+    fn nodes(&mut self, component: &'a Component, nodes: &'a [Node], locals: &mut Locals<'a>) {
         for node in nodes {
             media(node, |what, value| {
                 if what == "image source" {
-                    self.results(value, true, visit);
+                    self.images.push((value, locals.clone()));
                 }
             });
-            for (children, binds) in node.scoped_child_lists() {
-                if children.is_empty() {
+            for part in node.exprs().flat_map(Expr::walk) {
+                let Expr::Call(name, args, _) = part else {
                     continue;
+                };
+                let Some(action) = component.actions.iter().find(|a| a.name == *name) else {
+                    continue;
+                };
+                // Arguments share the caller's scope. Only parameters enter the action.
+                let caller = std::rc::Rc::new(locals.clone());
+                let mut params = Vec::new();
+                for (i, p) in action.params.iter().enumerate() {
+                    let arg = args
+                        .get(i)
+                        .map_or(Local::Unknown, |e| Local::Argument(e, caller.clone()));
+                    params.push((p.name.as_str(), arg));
                 }
-                let depth = self.items.len();
+                self.writes(&action.body, &mut params);
+            }
+            for (children, binds) in node.scoped_child_lists() {
+                let depth = locals.len();
                 for name in binds.iter() {
-                    let entries = match node {
-                        Node::Each { var, list, .. } if var == name => self.list(list),
-                        Node::Match { subject, .. } => self.at(subject),
-                        _ => &[],
+                    let value = match node {
+                        Node::Each { var, list, .. } if var == name => Some(list),
+                        Node::Match { subject, .. } => Some(subject),
+                        Node::Let { value, .. } => Some(value),
+                        _ => None,
                     };
-                    self.items.push((name, entries));
+                    locals.push((name, value.map_or(Local::Unknown, Local::Value)));
                 }
-                self.nodes(children, visit);
-                self.items.truncate(depth);
+                self.nodes(component, children, locals);
+                locals.truncate(depth);
             }
         }
     }
 
-    /// A condition or match subject can mention a file without displaying it.
-    fn results(&mut self, e: &'a Expr, direct: bool, visit: &mut impl FnMut(&Expr, bool)) {
-        let direct = match e {
-            Expr::Ternary(..) | Expr::Let { .. } => direct,
-            Expr::Match { .. } | Expr::EnumMatch { outcome: None, .. } => false,
+    fn results(
+        &self,
+        e: &'a Expr,
+        locals: &[(&'a str, Local<'a>)],
+        fields: &[&'a str],
+        direct: bool,
+        seen: &mut HashSet<(&'a str, Vec<&'a str>)>,
+        visit: &mut impl FnMut(&Expr, bool),
+    ) {
+        match e {
             Expr::Ident(name, _) => {
-                if let Some((_, entries)) = self.items.iter().rev().find(|(local, _)| local == name)
-                {
-                    for entry in *entries {
-                        visit(entry, false);
+                if let Some(i) = locals.iter().rposition(|(local, _)| local == name) {
+                    let (value, env) = match &locals[i].1 {
+                        Local::Value(value) => (value, &locals[..i]),
+                        Local::Argument(value, caller) => (value, caller.as_slice()),
+                        Local::Unknown => return,
+                    };
+                    self.results(value, env, fields, false, seen, visit);
+                } else if let Some(values) = self.values.get(name.as_str()) {
+                    // State assignments can read the previous value, including through another slot.
+                    if seen.insert((name, fields.to_vec())) {
+                        for (value, env) in values {
+                            self.results(value, env, fields, false, seen, visit);
+                        }
                     }
                 }
-                return;
             }
-            _ => return visit(e, direct),
-        };
-        // The first operand is the condition, subject or let initializer.
-        for (result, binds) in e.scoped_operands().skip(1) {
-            let depth = self.items.len();
-            for name in binds.iter() {
-                let entries = match e {
-                    Expr::Match { subject, .. } => self.at(subject),
-                    _ => &[],
+            Expr::Member(base, field, _) => {
+                // The source graph also runs on ill-typed input such as x = x.icon.
+                if fields.iter().any(|key| std::ptr::eq(*key, field.as_str())) {
+                    return;
+                }
+                let mut path = fields.to_vec();
+                path.push(field);
+                self.results(base, locals, &path, false, seen, visit);
+            }
+            Expr::Call(name, args, _) if name == "at" && args.len() == 2 => {
+                self.results(&args[0], locals, fields, false, seen, visit)
+            }
+            Expr::Call(_, args, _) | Expr::RecordUpdate { fields: args, .. } => {
+                let Some((field, rest)) = fields.split_last() else {
+                    return;
                 };
-                self.items.push((name, entries));
+                if let Some(value) = args.iter().find_map(|arg| match arg {
+                    Expr::NamedArg(key, value, _) if key == field => Some(value),
+                    _ => None,
+                }) {
+                    self.results(value, locals, rest, false, seen, visit);
+                } else if let Expr::RecordUpdate { base, .. } = e {
+                    self.results(base, locals, fields, false, seen, visit);
+                }
             }
-            self.results(result, direct, visit);
-            self.items.truncate(depth);
+            Expr::List(entries, _) => {
+                for entry in entries {
+                    self.results(entry, locals, fields, false, seen, visit);
+                }
+            }
+            Expr::Some(value, _) | Expr::Typed(value, ..) => {
+                self.results(value, locals, fields, false, seen, visit)
+            }
+            Expr::Ternary(..)
+            | Expr::Let { .. }
+            | Expr::Match { .. }
+            | Expr::EnumMatch { outcome: None, .. } => {
+                let direct = direct && matches!(e, Expr::Ternary(..) | Expr::Let { .. });
+                for (result, binds) in e.scoped_operands().skip(1) {
+                    let mut env = locals.to_vec();
+                    for name in binds.iter() {
+                        let value = match e {
+                            Expr::Match { subject, .. } => Some(subject.as_ref()),
+                            Expr::Let { value, .. } => Some(value.as_ref()),
+                            _ => None,
+                        };
+                        env.push((name, value.map_or(Local::Unknown, Local::Value)));
+                    }
+                    self.results(result, &env, fields, direct, seen, visit);
+                }
+            }
+            _ if fields.is_empty() => visit(e, direct),
+            _ => {}
         }
     }
 }

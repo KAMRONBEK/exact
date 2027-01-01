@@ -511,3 +511,40 @@ fn svg_image_build_inputs_are_reported_to_cargo() {
         assert!(output.lines().any(|found| found == line), "{output}");
     }
 }
+
+#[test]
+fn svg_inputs_follow_action_arguments_and_record_fields() {
+    let dir = AppDir::new(
+        r#"type Mark = {
+  icon: string,
+  label: string,
+}
+component App:
+  state picked = "assets/start.svg"
+  state mark = Mark(icon="assets/record.svg", label="assets/label.svg")
+  state marks = [Mark(icon="assets/list.svg", label="assets/unused.svg")]
+  action pick(value: string):
+    picked = value
+  view:
+    column:
+      button "Work" press=pick("assets/work.svg")
+      image picked alt=""
+      image mark.icon alt=""
+      for item in marks key=item.label:
+        image item.icon alt=""
+"#,
+    );
+    let (_, map) = contract::compile_path_mapped(&dir.0.join("app.contract")).unwrap();
+    let paths = map.bundled_svg_images().collect::<Vec<_>>();
+    assert_eq!(
+        paths,
+        [
+            "assets/start.svg",
+            "assets/work.svg",
+            "assets/record.svg",
+            "assets/list.svg"
+        ]
+        .map(std::path::Path::new)
+    );
+    assert!(paths.iter().all(|path| !map.is_direct_svg_image(path)));
+}

@@ -4,7 +4,7 @@
 pub(crate) mod updates;
 
 use crate::build::SelectedPlan;
-use exact_apple_tool::build::{appkit, image_loader_swift, LinkSelection, TIER2_TEXT_C_HEADER};
+use exact_apple_tool::build::{appkit, LinkSelection, TIER2_TEXT_C_HEADER};
 use exact_apple_tool::swift_sources;
 use exact_scene::state::{DISPLAYNONE, VALUED};
 use std::fmt::Write;
@@ -1431,16 +1431,6 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
 
 const IMAGE_PIXELS: &str = include_str!("../../../apple/image-pipeline/ImagePixels.swift");
 const IMAGE_LOAD: &str = include_str!("../../../apple/swift/ImageLoad.swift");
-
-pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
-    use sha2::Digest;
-    hash.update(IMAGE_PIXELS);
-    hash.update(include_str!(
-        "../../../apple/image-pipeline/SourcePictures.swift"
-    ));
-    hash.update(image_loader_swift(true, true));
-    hash.update(IMAGE_LOAD);
-}
 
 mod media;
 use media::emit_media_and_vector_links;

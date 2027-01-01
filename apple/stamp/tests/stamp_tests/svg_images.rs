@@ -125,9 +125,14 @@ fn seeded_svg_choices_prepare_only_complete_paths_that_can_be_drawn() {
     let (plan, map) = contract::compile_path_source_mapped(
         &app.path().join("app.contract"),
         r#"component App:
+  state picked = "symbol:star"
+  action pick(path: string):
+    picked = path
   state names = ["assets/marks/first.svg", "assets/marks/later.SVG", "assets/marks/bad.svg", "assets/marks/huge.svg"]
   view:
     column:
+      button "Work" press=pick("assets/marks/work.svg")
+      image picked
       image (match names.at(0) { case some(name) => name, case none => "assets/marks/fallback.svg" }) alt=""
       for file in ["assets/marks/row.svg"] key=file:
         image file
@@ -137,7 +142,13 @@ fn seeded_svg_choices_prepare_only_complete_paths_that_can_be_drawn() {
     let bundle = TempDir::new().unwrap();
     let dir = bundle.path().join("assets/marks");
     fs::create_dir_all(&dir).unwrap();
-    let files = ["first.svg", "fallback.svg", "later.SVG", "row.svg"];
+    let files = [
+        "first.svg",
+        "fallback.svg",
+        "later.SVG",
+        "row.svg",
+        "work.svg",
+    ];
     for name in files.into_iter().chain(["unrelated.svg"]) {
         fs::write(dir.join(name), include_str!("../marks/path.svg")).unwrap();
     }

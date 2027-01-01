@@ -41,6 +41,30 @@ fn svg_sources_survive_substitution() {
     for (source, expected) in [
         (
             r#"component App:
+  state picked = ""
+  action choose():
+    picked = "assets/action.svg"
+  view:
+    column:
+      image picked
+      button "Work" press=choose"#,
+            "assets/action.svg",
+        ),
+        (
+            r#"component App:
+  state picked = ""
+  action choose(value: string):
+    let path = value
+    picked = path == "" ? picked : path
+  view:
+    column:
+      image picked
+      for name in ["assets/work.svg"] key=name:
+        button "Work" press=choose(name)"#,
+            "assets/work.svg",
+        ),
+        (
+            r#"component App:
   view:
     Logo()
 component Logo(ext: string = "vG"):
@@ -72,4 +96,44 @@ component Photo(photo: string):
         let file = contract_syntax::parse(source).unwrap();
         assert_eq!(super::image_svg_paths(&file), [expected]);
     }
+}
+
+#[test]
+fn action_arguments_use_the_callers_bindings() {
+    let file = contract_syntax::parse(
+        r#"component App:
+  state picked = ""
+  state a = "assets/work.svg"
+  action pick(a: string, b: string):
+    picked = b
+  view:
+    column:
+      image picked alt=""
+      button "Work" press=pick("x", a)"#,
+    )
+    .unwrap();
+    assert_eq!(super::image_svg_paths(&file), ["assets/work.svg"]);
+}
+
+#[test]
+fn match_payload_hides_an_outer_path() {
+    let file = contract_syntax::parse(
+        r#"enum Choice = Home | Work(path: string)
+component App:
+  state picked = "assets/label.svg"
+  state other = ""
+  state choice = Choice.Home
+  action pick():
+    match choice:
+      case Work(picked):
+        other = picked
+      case Home:
+        other = "assets/home.svg"
+  view:
+    column:
+      image other alt=""
+      button picked press=pick"#,
+    )
+    .unwrap();
+    assert_eq!(super::image_svg_paths(&file), ["assets/home.svg"]);
 }

@@ -599,6 +599,22 @@ On iOS and macOS, put one image before the label. Use a symbol such as `image "s
 
 Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. A fixed path shows the same picture in light and dark appearances.
 
+An action can pass a complete SVG path to an image through state. Put `work.svg` in `assets/`. Choosing **Work** replaces the star above the button with the account mark. The Apple build prepares the picture even when the only place you write the path is the call to `pick`.
+
+```contract
+component App:
+  state picked = "symbol:star"
+  action pick(path: string):
+    picked = path
+  view:
+    column:
+      image picked width=20 height=20 alt="Selected account"
+      button "Choose account" popovertarget="accounts" aria-haspopup="menu"
+      column id="accounts" popover="auto" role="menu":
+        button press=pick("assets/work.svg") popovertarget="accounts" popovertargetaction="hide":
+          text "Work"
+```
+
 Native menu rows cannot fetch network pictures. iOS refuses a network URL. On macOS, if a row names a network URL or the bundled file is missing, a page button opens a popover instead. Context menus, status menus and menu bar submenus keep the row but omit its picture.
 
 Give an image that adds meaning an `alt` name. The item’s accessible name includes it before the text and subtitle. Write `alt=""` for decoration. An `aria-label` on the item replaces the whole name.

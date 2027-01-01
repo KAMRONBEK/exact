@@ -21,8 +21,12 @@ pub(super) fn host_key(
         hash.update(field);
         hash.update([0]);
     }
-    crate::links::hash_shared_images(&mut hash);
-    hash.update(crate::links_desktop::PICKER_VALUE);
+    // Generated links reflect fragments embedded when the builder was compiled.
+    // Read the files listed below on each key calculation to detect live edits.
+    let (header, swift) = emit_links(&select::dynamic_dev_selection(minimum_os));
+    hash.update(header);
+    hash.update([0]);
+    hash.update(swift);
     let apple = root().join("apple");
     for source in [
         "swift/Clock.c",
@@ -34,6 +38,7 @@ pub(super) fn host_key(
         "scene/MenuImage.swift",
         "scene/MenuLabels.swift",
         "scene/MenuPicture.swift",
+        "controls/SwitchWidth.swift",
         "scene/Suggestions.swift",
         "scene/TokenSuggestions.swift",
         "include/Clock.h",
@@ -579,4 +584,29 @@ export async function label() { return await read("vault.key") === null ? "" : "
         overlap.contains("app.rs and app.ts both answer `label`"),
         "{overlap}"
     );
+}
+
+#[test]
+fn shared_swift_changes_invalidate_the_development_host() {
+    let selected = select::dynamic_dev_selection("14.0");
+    let dir = tempfile::tempdir().unwrap();
+    let key = |change: Option<&Path>| {
+        host_key("14.0", dir.path(), |path| {
+            let mut bytes = fs::read(path)?;
+            if Some(path) == change {
+                bytes.push(b' ');
+            }
+            Ok(bytes)
+        })
+        .unwrap()
+    };
+    let baseline = key(None);
+    assert_eq!(baseline, key(None));
+    let apple = root().join("apple");
+    let shared = host_sources(&selected, dir.path(), true)
+        .into_iter()
+        .filter(|path| path.starts_with(&apple));
+    for path in shared {
+        assert_ne!(baseline, key(Some(&path)), "{}", path.display());
+    }
 }

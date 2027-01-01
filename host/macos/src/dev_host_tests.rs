@@ -226,13 +226,24 @@ fn a_bundled_svg_is_drawn_for_the_image_loader() {
     let file = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
     std::fs::create_dir_all(app.path().join("assets")).unwrap();
     std::fs::create_dir_all(app.path().join("Contents/Resources")).unwrap();
-    file(
-        "assets/mark.svg",
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><path d="M0 0h8v8z"/></svg>"#,
-    );
+    for path in ["assets/mark.svg", "assets/work.svg"] {
+        file(
+            path,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><path d="M0 0h8v8z"/></svg>"#,
+        );
+    }
     file(
         "app.contract",
-        "component App:\n  view:\n    image \"assets/mark.svg\" width=8 height=8 alt=\"Mark\"\n",
+        r#"component App:
+  state picked = "symbol:star"
+  action pick(path: string):
+    picked = path
+  view:
+    column:
+      image "assets/mark.svg" width=8 height=8 alt="Mark"
+      image picked width=8 height=8 alt="Selected account"
+      button "Work" press=pick("assets/work.svg")
+"#,
     );
     let compiled = super::compile_presented_app(app.path(), None, false)
         .map_err(|e| e.to_string())
@@ -240,8 +251,10 @@ fn a_bundled_svg_is_drawn_for_the_image_loader() {
     let contents = app.path().join("Contents");
     let config = MacosAppConfig::defaults_for("Mark");
     compiled.stage(app.path(), &contents, &config).unwrap();
-    let drawn = contents.join("Resources/ExactImages/assets/mark.svg.3x.png");
-    assert!(drawn.is_file(), "the loader finds no picture for the SVG");
+    for name in ["mark", "work"] {
+        let drawn = contents.join(format!("Resources/ExactImages/assets/{name}.svg.3x.png"));
+        assert!(drawn.is_file(), "missing {}", drawn.display());
+    }
 }
 
 #[cfg(target_os = "macos")]
