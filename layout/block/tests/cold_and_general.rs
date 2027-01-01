@@ -9,6 +9,8 @@ mod asked_again;
 mod baseline_rows;
 #[path = "cold_and_general/block_items.rs"]
 mod block_items;
+#[path = "cold_and_general/blocks_over_ratio.rs"]
+mod blocks_over_ratio;
 #[path = "cold_and_general/buttons.rs"]
 mod buttons;
 #[path = "cold_and_general/calculations.rs"]

@@ -38,7 +38,6 @@ fn is_simple_block(tree: &dyn LayoutTree, node: NodeKey, info: &NodeInfo<'_>) ->
         || (s.display == Display::Inline
             && matches!(s.position, Position::Absolute | Position::Fixed)))
         && s.writing == Writing::default()
-        && !s.uses_ratio()
         && s.block.is_none()
         && !s.has_intrinsic_bounds(0)
         && (!s.size[0].is_intrinsic_keyword() || s.fits_content())
@@ -88,8 +87,10 @@ fn styled_child<'a>(
     }
     let supported = match cs.display {
         Display::Block => {
-            let image = info.has_leaf && cs.leaf_sizing.is_replaced();
-            if cs.uses_ratio() && !image
+            let text = info.has_leaf && !cs.leaf_sizing.is_replaced();
+            // With a stretched height its margins share the room beside the width it has before they
+            // collapse, which only the general solver knows.
+            if cs.uses_ratio() && (text || cs.uses_stretch(1))
                 || !zero_gutter_overflow(cs)
                 || tree.text_style(ch).properties.is_some()
             {

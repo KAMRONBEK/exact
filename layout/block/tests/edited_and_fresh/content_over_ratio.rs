@@ -10,6 +10,10 @@ fn square(edit: impl Fn(&mut BoxStyle)) -> BoxStyle {
     s
 }
 
+fn as_block(s: &mut BoxStyle) {
+    s.display = Display::Block;
+}
+
 fn words(words: i32) -> Node {
     text(style(Display::Block), words)
 }
@@ -40,6 +44,7 @@ fn a_text_grows_past_the_height_from_the_ratio_and_back() {
         square(|_| {}),
         square(grows),
         square(|s| s.size[0] = px(200.)),
+        square(as_block),
     ] {
         let page = list(&frame);
         let edits = [3, 7, 9, 10, 13, 25, 26, 13, 10, 2].map(|n| Edit::Text(4, n));
@@ -50,6 +55,7 @@ fn a_text_grows_past_the_height_from_the_ratio_and_back() {
 
 /// The first layout records the height of the content, so an edit that leaves it ends in the box.
 /// In a column with a height, a basis that is a share of it makes that height part of the question.
+/// An edit in a block lays out one box more.
 #[test]
 fn an_edit_that_leaves_the_content_height_costs_what_it_does_at_a_given_height() {
     let tall = BoxStyle {
@@ -60,25 +66,30 @@ fn an_edit_that_leaves_the_content_height_costs_what_it_does_at_a_given_height()
         let boxes = vec![node(frame.clone(), vec![words(3)]), words(2)];
         block(vec![node(tall.clone(), boxes)])
     };
-    let given = square(|s| (s.aspect_ratio, s.size[1]) = (None, px(80.)));
     let plain = square(|_| {});
     let shares = square(|s| (s.flex_grow, s.flex_basis) = (1., LengthValue::Percent(0.)));
     for (page, frame, [inside, below]) in [
-        (&list as &dyn Fn(&_) -> _, plain.clone(), [4, 6]),
+        (&list as &dyn Fn(&_) -> _, square(as_block), [4, 6]),
+        (&list, plain.clone(), [4, 6]),
         (&in_tall, plain, [3, 4]),
         (&in_tall, shares, [3, 4]),
     ] {
+        let given = square(|s| {
+            (s.display, s.aspect_ratio, s.size[1]) = (frame.display, None, px(80.));
+        });
         let work = |frame: &BoxStyle| {
             let edits = [(inside, 4), (below, 3), (inside, 3)].map(|(at, n)| Edit::Text(at, n));
             assert_fresh(page(frame), &edits).map(|work| work[1..].to_vec())
         };
-        assert_eq!(work(&frame), work(&given));
+        let more = u32::from(frame.display == Display::Block);
+        let given = work(&given).map(|edits| [edits[0] + more, edits[1], edits[2] + more]);
+        assert_eq!(work(&frame), given);
     }
 }
 
 #[test]
 fn two_texts_change_in_one_turn_on_both_sides_of_that_height() {
-    let page = list(&square(|_| {}));
+    let pages = [list(&square(|_| {})), list(&square(as_block))];
     let both = |inside, other| vec![Edit::Text(4, inside), Edit::Text(other, 5)];
     let edits = [
         Edit::AtOnce(both(13, 9)),
@@ -89,18 +100,23 @@ fn two_texts_change_in_one_turn_on_both_sides_of_that_height() {
         Edit::Text(6, 9),
         Edit::Text(10, 2),
     ];
-    assert_fresh(page.clone(), &edits);
-    assert_kept(&page, &edits);
+    for page in pages {
+        assert_fresh(page.clone(), &edits);
+        assert_kept(&page, &edits);
+    }
 }
 
 /// A resize makes the box as high as its content needs, or as its ratio gives.
 #[test]
 fn a_resize_passes_between_the_ratio_and_the_content() {
-    let frame = square(|s| {
-        (s.size[0], s.aspect_ratio) = (LengthValue::Auto, Some(AspectRatio::new(3., 1.)))
+    let pages = [Display::Flex, Display::Block].map(|display| {
+        let mut page = list(&square(|s| {
+            (s.size[0], s.aspect_ratio) = (LengthValue::Auto, Some(AspectRatio::new(3., 1.)));
+            s.display = display;
+        }));
+        page.0.size[0] = LengthValue::Percent(1.);
+        page
     });
-    let mut page = list(&frame);
-    page.0.size[0] = LengthValue::Percent(1.);
     let edits = [
         Edit::Text(4, 12),
         Edit::Window(90),
@@ -111,31 +127,43 @@ fn a_resize_passes_between_the_ratio_and_the_content() {
         Edit::Window(600),
         Edit::Text(4, 3),
     ];
-    assert_fresh(page.clone(), &edits);
-    assert_kept(&page, &edits);
+    for page in pages {
+        assert_fresh(page.clone(), &edits);
+        assert_kept(&page, &edits);
+    }
 }
 
 /// The box ceases to have a content minimum, or a ratio, and has it again.
 #[test]
 fn a_box_that_loses_its_ratio_or_its_minimum_follows() {
-    let page = list(&square(|_| {}));
-    let to = |edit: fn(&mut BoxStyle)| Edit::Style(3, square(edit));
-    let edits = [
-        Edit::Text(4, 13),
-        to(|s| s.min_size[1] = px(0.)),
-        to(|_| {}),
-        to(|s| s.aspect_ratio = None),
-        to(|s| s.flex_wrap = FlexWrap::Wrap),
-        to(|_| {}),
-        to(|s| s.size[1] = px(30.)),
-        to(|_| {}),
-        to(|s| s.max_size[1] = px(90.)),
-        Edit::Text(4, 5),
-        to(|_| {}),
-        Edit::Text(4, 12),
-    ];
-    assert_fresh(page.clone(), &edits);
-    assert_kept(&page, &edits);
+    for display in [Display::Flex, Display::Block] {
+        let framed = |edit: fn(&mut BoxStyle)| {
+            square(|s| {
+                s.display = display;
+                edit(s);
+            })
+        };
+        let page = list(&framed(|_| {}));
+        let to = |edit| Edit::Style(3, framed(edit));
+        let edits = [
+            Edit::Text(4, 13),
+            to(|s| s.min_size[1] = px(0.)),
+            to(|_| {}),
+            to(|s| s.aspect_ratio = None),
+            to(|s| s.flex_wrap = FlexWrap::Wrap),
+            to(|_| {}),
+            to(|s| s.size[1] = px(30.)),
+            to(|_| {}),
+            to(|s| s.max_size[1] = px(90.)),
+            to(|s| s.display = Display::Block),
+            to(|s| s.display = Display::Flex),
+            Edit::Text(4, 5),
+            to(|_| {}),
+            Edit::Text(4, 12),
+        ];
+        assert_fresh(page.clone(), &edits);
+        assert_kept(&page, &edits);
+    }
 }
 
 /// The height that the column gives the box sets its width. The widths of its content, which an
@@ -209,13 +237,15 @@ fn an_edit_keeps_the_lines_of_a_wrapping_column_in_the_box() {
     ] {
         wrapping.flex_basis = px(basis);
         let lines = node(wrapping.clone(), vec![first, words(1), words(2)]);
-        let mut frame = wide(FlexDirection::Row, 240., height);
-        frame.size[0] = px(240.);
-        let mut list = flex(FlexDirection::Column);
-        list.max_size[1] = most;
-        let page = block(vec![node(list, vec![node(frame, vec![lines])])]);
-        let edits = [(5, 1), (6, 9), (5, 2)].map(|(at, n)| Edit::Text(at, n));
-        assert_fresh(page.clone(), &edits);
-        assert_kept(&page, &edits);
+        for display in [Display::Flex, Display::Block] {
+            let mut frame = wide(FlexDirection::Row, 240., height);
+            (frame.display, frame.size[0]) = (display, px(240.));
+            let mut list = flex(FlexDirection::Column);
+            list.max_size[1] = most;
+            let page = block(vec![node(list, vec![node(frame, vec![lines.clone()])])]);
+            let edits = [(5, 1), (6, 9), (5, 2)].map(|(at, n)| Edit::Text(at, n));
+            assert_fresh(page.clone(), &edits);
+            assert_kept(&page, &edits);
+        }
     }
 }

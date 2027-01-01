@@ -444,14 +444,18 @@ fn a_wrapping_column_in_the_box_has_the_lines_of_the_general_solver() {
         (s.flex_direction, s.flex_wrap) = (FlexDirection::Column, FlexWrap::Wrap);
         (s.min_size[0], s.flex_basis) = (px(90.), px(20.));
     });
-    let bars = [32., 32., 120.].map(|height| sized(AUTO, px(height)));
-    let row = node(style(Display::Flex), vec![node(wrapping, bars.into())]);
-    let frame = node(
-        ratio(160. / 60., |s| s.flex_direction = FlexDirection::Column),
-        vec![row],
-    );
-    let list = node(column(|_| ()), vec![frame]);
-    let page = node(style(Display::Block), vec![list]);
-    let [fast, general] = [u32::MAX, 1].map(|budget| boxes(&solve(&page, budget)));
-    assert_eq!(fast, general);
+    for display in [Display::Flex, Display::Block] {
+        let frame = ratio(160. / 60., |s| {
+            (s.display, s.flex_direction) = (display, FlexDirection::Column);
+        });
+        let bars = [32., 32., 120.].map(|height| sized(AUTO, px(height)));
+        let row = node(
+            style(Display::Flex),
+            vec![node(wrapping.clone(), bars.into())],
+        );
+        let list = node(column(|_| ()), vec![node(frame, vec![row])]);
+        let page = node(style(Display::Block), vec![list]);
+        let [fast, general] = [u32::MAX, 1].map(|budget| boxes(&solve(&page, budget)));
+        assert_eq!(fast, general);
+    }
 }

@@ -51,7 +51,10 @@ pub(super) fn auto_min_for_opt_base(
 /// higher (CSS Sizing 4 §4.3). The height from the ratio sets the lines of a wrapping column,
 /// whose content then has no height of its own.
 pub(super) fn rises_over_ratio(s: &BoxStyle) -> bool {
-    s.display == Display::Flex && s.uses_ratio() && s.size[1].is_auto() && !wraps_as_column(s)
+    matches!(s.display, Display::Flex | Display::Block)
+        && s.uses_ratio()
+        && s.size[1].is_auto()
+        && !wraps_as_column(s)
 }
 
 /// Whether such an item can be laid out without its ratio for the height of its content. Where that
