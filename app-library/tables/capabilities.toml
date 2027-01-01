@@ -3728,16 +3728,16 @@ suite = false
 
 [[capability.limit]]
 name = "Host support for dataActor"
-reason = "dataActor is supported on hostless exact test, macOS, iOS, and the web; Linux offers it without compiled app code beside it; Android, Windows, and watchOS do not offer it."
+reason = "dataActor is supported on hostless exact test, macOS, iOS, Linux, the web, and standalone Android APKs built from source. On Android, app.ts cannot import exact:app or exact:table beside it. Windows and watchOS do not offer it."
 
 [capability.cells.ts]
 hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_data_actor_in_app_ts_beside_app_rs_and_direct_functions"] }
 macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::macos_builds_and_runs_app_rs_with_collections_data_actor_delivery_and_store"] }
 ios = { status = "works", tests = ["apple/tool/tests/http_carrier.rs::actor_reads_before_eof_and_cancels_a_silent_response"] }
 watchos = { status = "refused", sentence = "The watch entry cannot run app.ts or dataActor." }
-android = { status = "refused", sentence = "Android does not support dataActor." }
+android = { status = "works", tests = ["android/hybrid/tests/data_actor.rs::listed_exports_share_one_store_until_reset", "android/hybrid/tests/data_actor.rs::retained_http_reads_obey_grants_and_reset", "android/hybrid/tests/data_actor.rs::actor_sources_share_one_module_call"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome"] }
-linux = { status = "refused", sentence = "Linux does not support dataActor." }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests.rs::the_listed_sources_share_one_client_until_a_reset"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.rust]
@@ -3745,9 +3745,9 @@ hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_d
 macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::macos_builds_and_runs_app_rs_with_collections_data_actor_delivery_and_store"] }
 ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::ios_simulator_combines_app_rs_with_collections_background_data_actor_delivery_and_worlds"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "refused", sentence = "Android does not support dataActor." }
+android = { status = "gap", date = "2027-01-01", reason = "No test runs app.rs beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
 web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes", "web/tests/app-code-browser.test.mjs::app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome"] }
-linux = { status = "refused", sentence = "Linux does not support dataActor." }
+linux = { status = "works", tests = ["host/linux/src/data_actor/tests/app_code.rs::the_client_ends_once_while_compiled_code_is_still_at_work", "host/linux/src/data_actor/tests/app_code.rs::compiled_streams_and_the_window_reach_app_rs_beside_the_client"] }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.c]
@@ -3755,9 +3755,9 @@ hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_d
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::app_rs_combines_with_store_and_delivery_and_refuses_store_overlap"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::check_ios_allows_combined_features_and_checks_source_ownership"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "refused", sentence = "Android does not support dataActor." }
+android = { status = "gap", date = "2027-01-01", reason = "No test runs app.c beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
 web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
-linux = { status = "refused", sentence = "Linux does not support dataActor." }
+linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.c beside dataActor on Linux." }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.cpp]
@@ -3765,9 +3765,9 @@ hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::hostless_d
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "refused", sentence = "Android does not support dataActor." }
+android = { status = "gap", date = "2027-01-01", reason = "No test runs app.cpp beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "refused", sentence = "Linux does not support dataActor." }
+linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.cpp beside dataActor on Linux." }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.zig]
@@ -3775,9 +3775,9 @@ hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::hostless_d
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "refused", sentence = "Android does not support dataActor." }
+android = { status = "gap", date = "2027-01-01", reason = "No test runs app.zig beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "refused", sentence = "Linux does not support dataActor." }
+linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.zig beside dataActor on Linux." }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.laser]
@@ -3785,9 +3785,9 @@ hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::hostless_d
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "refused", sentence = "Android does not support dataActor." }
+android = { status = "gap", date = "2027-01-01", reason = "No test runs app.lsr beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "refused", sentence = "Linux does not support dataActor." }
+linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.lsr beside dataActor on Linux." }
 windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
@@ -3797,7 +3797,7 @@ ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::mult
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
-linux = { status = "refused", sentence = "Linux does not support dataActor." }
+linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.blood beside dataActor on Linux." }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.swift]
@@ -3805,9 +3805,9 @@ hostless = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies 
 macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside dataActor in app.ts on macOS." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside dataActor in app.ts on iOS." }
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
-android = { status = "refused", sentence = "Android does not support dataActor." }
+android = { status = "gap", date = "2027-01-01", reason = "No test runs app.swift beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
 web = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside dataActor in app.ts on the web." }
-linux = { status = "refused", sentence = "Linux does not support dataActor." }
+linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.swift beside dataActor on Linux." }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.kotlin]
@@ -3815,9 +3815,9 @@ hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin lane verifies
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
-android = { status = "refused", sentence = "Android does not support dataActor." }
+android = { status = "gap", date = "2027-01-01", reason = "No test runs app.kt beside dataActor on Android. app.ts cannot import exact:app or exact:table there." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside dataActor in app.ts on the web." }
-linux = { status = "refused", sentence = "Linux does not support dataActor." }
+linux = { status = "gap", date = "2027-01-01", reason = "No test runs app.kt beside dataActor on Linux." }
 windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [[capability]]

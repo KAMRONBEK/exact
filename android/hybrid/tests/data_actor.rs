@@ -532,6 +532,10 @@ mod modules {
     /// Two resources share one promise of `local/counter`, as callers of one TypeScript client do.
     /// `spin` uses up the time of its turn, which ends the realm. `link` puts `read` in the plan.
     fn open_module_calls() -> (Session, wire::Mirror, mpsc::Receiver<()>) {
+        open_module_calls_with(&["theme", "spin", "ask"])
+    }
+
+    fn open_module_calls_with(actor: &[&str]) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/native-calls-demo/app.contract");
         let plan = contract::compile_path_source(
@@ -592,7 +596,7 @@ export async function ask() {
   return read("after");
 }
 "#;
-        open(&plan, source, &["theme", "spin", "ask"])
+        open(&plan, source, actor)
     }
 
     /// The ticket, press and operation of each call for Kotlin. A ticket below zero cancels its call.
@@ -748,11 +752,13 @@ export async function ask() {
 
     #[test]
     fn only_calls_before_the_first_await_carry_the_press() {
-        let (mut session, mut mirror, rx) = open_module_calls();
-        next_module_calls(&mut session, &rx);
-        press(&mut session, &mut mirror, "ask", 2);
-        let calls = next_module_calls(&mut session, &rx);
-        assert!(matches!(calls[..], [(_, 1.., _), (_, 0, _)]), "{calls:?}");
+        for actor in [&["theme", "spin", "ask"][..], &["theme", "spin"]] {
+            let (mut session, mut mirror, rx) = open_module_calls_with(actor);
+            next_module_calls(&mut session, &rx);
+            press(&mut session, &mut mirror, "ask", 2);
+            let calls = next_module_calls(&mut session, &rx);
+            assert!(matches!(calls[..], [(_, 1.., _), (_, 0, _)]), "{calls:?}");
+        }
     }
 
     #[test]

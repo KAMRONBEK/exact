@@ -920,6 +920,96 @@ export async function load(): Promise<number> {
 }
 
 #[test]
+fn seeded_the_manifest_says_whether_the_actor_calls_a_module() {
+    if resolve_tools_or_skip("actor_modules").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = app.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"packages":["local/probe"]}"#,
+    );
+    write(
+        "modules/probe/module.contract",
+        "module:\n  async read(label: string) -> string\n",
+    );
+    let build = |first: &str, notes: &str, actor: &[&str]| {
+        write(
+            "app.ts",
+            &format!(
+                r#"import {{ read }} from "local/probe";
+const first = {first};
+async function shared(): Promise<string> {{ return read({{ label: "shared" }}) }}
+export async function notes(): Promise<string> {{ return {notes} }}
+export async function ask(): Promise<string> {{ return (await first) + await shared() }}"#
+            ),
+        );
+        let [_, manifest, _] = driver_output(serde_json::json!({
+            "app_dir": app.path(),
+            "contract_dts": "export interface TypeScriptSources { notes(): Promise<string>; ask(): Promise<string> }",
+            "sources": ["notes", "ask"], "dev": false, "skip_typecheck": false,
+            "actor": true, "actor_native": true, "actor_sources": actor
+        }))
+        .unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+        let exports = manifest["exports"].as_array().unwrap();
+        assert!(exports.iter().any(|name| name == "__exactLocalPump"));
+        manifest["actor_modules"].as_bool()
+    };
+    let (idle, calls) = (r#""""#, r#"read({ label: "first" })"#);
+    assert_eq!(build(idle, idle, &["notes"]), Some(false));
+    assert_eq!(build(idle, "shared()", &["notes"]), Some(true));
+    // The actor runs the initializer too.
+    assert_eq!(build(calls, idle, &["notes"]), Some(true));
+    assert_eq!(build(idle, idle, &["notes", "ask"]), Some(true));
+    assert_eq!(build(idle, idle, &[]), None);
+}
+
+#[test]
+fn seeded_naming_the_actor_sources_adds_no_refusal() {
+    if resolve_tools_or_skip("missing_actor_source").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = app.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"packages":["local/probe"]}"#,
+    );
+    write(
+        "modules/probe/module.contract",
+        "module:\n  async read(label: string) -> string\n",
+    );
+    write(
+        "app.ts",
+        r#"import { read } from "local/probe";
+export async function ask(): Promise<string> { return read({ label: "ask" }) }"#,
+    );
+    let build = |types: &str, sources: &[&str], actor: &[&str]| {
+        driver_output(serde_json::json!({
+            "app_dir": app.path(),
+            "contract_dts": format!("export interface TypeScriptSources {{ {types} }}"),
+            "sources": sources, "dev": false, "skip_typecheck": false,
+            "actor": true, "actor_native": true, "actor_sources": actor
+        }))
+    };
+    let ask = "ask(): Promise<string>";
+    build(ask, &["ask"], &["notes"]).unwrap();
+    let both = format!("{ask}; notes(): Promise<string>");
+    let refusal = |actor: &[&str]| build(&both, &["ask", "notes"], actor).unwrap_err();
+    assert_eq!(refusal(&["notes"]), refusal(&[]));
+}
+
+#[test]
 fn a_reserved_secret_name_is_refused_at_its_source_line() {
     let Some(tools) = resolve_tools_or_skip("secret_location") else {
         return;

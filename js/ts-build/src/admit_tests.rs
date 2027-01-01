@@ -207,7 +207,7 @@ fn confined_app_and_generated_keys_share_the_app_count() {
             )
         };
         use super::Publication::*;
-        for publication in [Stateless, Actor] {
+        for publication in [Stateless, Actor(&[])] {
             assert_eq!(check(publication).unwrap().1.runtime_keys["app"], 1);
         }
         for publication in [Shared, SharedActor] {

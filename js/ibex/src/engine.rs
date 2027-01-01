@@ -98,6 +98,9 @@ struct CachedEntry {
 pub(crate) struct CallGate {
     pub(crate) sends: Arc<[(Option<String>, String)]>,
     pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the running source has called `fetch`, which blocks the turn until the
+    /// request ends.
+    pub(crate) waited: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) secrets: Option<Arc<dyn capsec_secrets::Watch>>,
 }
 

@@ -47,7 +47,7 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
     let empty = PublicEnv::default();
     let fingerprint = |r: &BuildRequest| inputs(r, &empty, Publication::Shared);
     let original = fingerprint(&req);
-    assert_ne!(inputs(&req, &empty, Publication::Actor), original);
+    assert_ne!(inputs(&req, &empty, Publication::Actor(&[])), original);
     assert_ne!(inputs(&req, &empty, Publication::Stateless), original);
     let kept = |auth: Option<&str>, header: Option<&str>| {
         let reserved = exact_js_admit::secrets::Reservations {

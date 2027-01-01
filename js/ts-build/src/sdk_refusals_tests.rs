@@ -310,7 +310,7 @@ fn convex_build(app: &Path, dts: &str, sources: &[&str]) -> Result<Vec<u8>, Buil
     let settings = [("CONVEX_URL".to_owned(), url)].into();
     let public = crate::PublicEnv::for_app(settings, []);
     let kept = Some(&Default::default());
-    let actor = crate::native::Publication::Actor;
+    let actor = crate::native::Publication::Actor(&[]);
     crate::native::product(&req, &public, actor, None, kept, None).map(|(_, _, bytes)| bytes)
 }
 

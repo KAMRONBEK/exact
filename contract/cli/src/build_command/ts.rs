@@ -189,6 +189,9 @@ pub(super) fn build(
         "system_locale": matches!(options.target, Some("ios" | "macos" | "android" | "windows")).then_some(true),
         "actor": actor,
         "actor_native": actor_native,
+        // Only Android links the module calls of an actor apart from those of other sources.
+        "actor_sources": (actor_native && options.target == Some("android"))
+            .then(|| manifest.map(|m| m.data_actor())),
         "app_dir": parent(module),
         "contract_dts": types,
         "settings": map.app_settings().map_err(|message| error("contract-ts-public-env", message, module.to_str()))?,

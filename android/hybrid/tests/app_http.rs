@@ -221,8 +221,8 @@ fn closing_the_session_ends_a_waiting_request() {
     drop(closed);
 }
 
-#[test]
-fn a_call_can_ask_a_module_between_two_requests() {
+/// The plan of `CONTRACT` in an app with one module, which `app.ts` calls.
+fn probe_plan() -> exact_plan::Plan {
     let app = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| {
         let path = app.path().join(name);
@@ -238,7 +238,64 @@ fn a_call_can_ask_a_module_between_two_requests() {
     write("modules/probe/module.contract", module);
     let calls = "import { read } from \"local/probe\";\nexport function save(url: string) { return read({ label: url }); }";
     write("app.ts", calls);
-    let plan = contract::compile_path(&write("app.contract", CONTRACT)).unwrap();
+    contract::compile_path(&write("app.contract", CONTRACT)).unwrap()
+}
+
+/// The worker stays in the turn of the press until the request ends.
+#[test]
+fn a_press_ends_with_the_first_request() {
+    let mut kept = Vec::new();
+    for (request, answers) in [
+        (r#"await fetch(url, "GET");"#, true),
+        ("fetch(url, {});", true),
+        ("try { await fetch(url, {}); } catch {}", false),
+        (r#"try { await fetch(url, "GET"); } catch {}"#, false),
+    ] {
+        // What `exact-ts-build` makes of an import of `read`.
+        let source = r#"import { fetch } from "exact:http";
+function read(label) {
+    __exact_turn_host("local/probe#read", JSON.stringify({ label }));
+}
+async function save(url) {
+    if (url.endsWith("preview")) return "preview";
+    read("before");
+    REQUEST
+    read("after");
+    return new Promise(() => {});
+}
+function __exactLocalPump() { return false; }
+export { save, __exactLocalPump };"#;
+        let bodies = Mutex::new(vec![vec![], b"done".to_vec()]);
+        let head = encode_http_headers(&[(":status".into(), "200".into())]).unwrap();
+        let answer = move |step, _: &[u8]| match step {
+            Step::Head => answers.then(|| head.clone()),
+            _ => bodies.lock().unwrap().pop(),
+        };
+        let mut app = boot(
+            &probe_plan(),
+            &source.replace("REQUEST", request),
+            &["save", "__exactLocalPump"],
+            &[],
+            Box::new(answer),
+        );
+        app.press("save");
+        app.wake();
+        let frames = app.session.take_local_calls();
+        let size = 4 + u32::from_le_bytes(frames[..4].try_into().unwrap()) as usize;
+        let press = |frame, label| {
+            let options = Value::record(vec![Value::from(label)]);
+            wire::local_call(frame, "local/probe", "read", Value::list(vec![options])).1
+        };
+        assert_ne!(press(&frames[..size], "before"), 0, "{request}");
+        if press(&frames[size..], "after") != 0 {
+            kept.push(request);
+        }
+    }
+    assert!(kept.is_empty(), "these keep the press: {kept:?}");
+}
+
+#[test]
+fn a_call_can_ask_a_module_between_two_requests() {
     // What `exact-ts-build` makes of the import above.
     let source = r#"import { fetch } from "exact:http";
 let finish, address;
@@ -262,7 +319,7 @@ export { save, __exactLocalPump };"#;
         _ => bodies.lock().unwrap().pop(),
     };
     let mut app = boot(
-        &plan,
+        &probe_plan(),
         source,
         &["save", "__exactLocalPump"],
         &[],

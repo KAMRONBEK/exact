@@ -3,31 +3,34 @@ use super::*;
 use std::io;
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
-pub(super) enum Publication {
+pub(super) enum Publication<'a> {
     Shared,
     SharedActor,
-    Actor,
+    /// With the sources of the actor if the manifest must say whether they call modules.
+    Actor(&'a [String]),
     Stateless,
 }
 
-impl Publication {
+impl Publication<'_> {
     pub(super) fn confined(self) -> bool {
-        matches!(self, Self::Actor | Self::Stateless)
+        matches!(self, Self::Actor(_) | Self::Stateless)
     }
 
     pub(super) fn actor(self) -> bool {
-        matches!(self, Self::Actor | Self::SharedActor)
+        matches!(self, Self::Actor(_) | Self::SharedActor)
     }
 }
 
 /// A session actor and the other sources of its app share one native artifact. With `reserved`, its
-/// host has a secret store.
+/// host has a secret store. With the names of the actor's `sources`, the manifest says in
+/// `actor_modules` whether one of them can call a module.
 pub fn actor_product(
     req: &BuildRequest<'_>,
     env: &PublicEnv,
+    sources: &[String],
     reserved: Option<&exact_js_admit::secrets::Reservations>,
 ) -> Result<Product, BuildError> {
-    product(req, env, Publication::Actor, None, reserved, None)
+    product(req, env, Publication::Actor(sources), None, reserved, None)
 }
 
 /// Omit ESM when admission relies on the native carrier, with optional secret store and `app.rs`
@@ -51,7 +54,7 @@ pub fn native_product(
     product(req, env, raw_publication(actor), None, None, None)
 }
 
-fn raw_publication(actor: bool) -> Publication {
+fn raw_publication(actor: bool) -> Publication<'static> {
     if actor {
         Publication::SharedActor
     } else {

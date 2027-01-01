@@ -23,6 +23,7 @@ use ibex_vm::Vm;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -78,6 +79,7 @@ pub(crate) fn carrier_error_js(vm: &mut Vm, error: CarrierError) -> JsValue {
 #[derive(Clone)]
 struct HttpBinding {
     carrier: Arc<ExactHttpCarrier>,
+    waited: Option<Arc<AtomicBool>>,
     files: Result<upload::Read, &'static str>,
     replies: Result<download::Read, &'static str>,
 }
@@ -113,31 +115,32 @@ impl CapSecResolver {
         self.attach_http(backend, None)
     }
 
-    /// Like [`Self::with_http`], but a request leaves only while `armed` is set. The host sets
-    /// it for the duration of a declared operation, so evaluating the module or calling any
-    /// other export sends nothing.
-    pub fn with_gated_http(
+    /// Like [`Self::with_http`], but a request leaves only while the gate is armed. The host
+    /// arms it for the duration of a declared operation, so evaluating the module or calling
+    /// any other export sends nothing.
+    pub(crate) fn with_gated_http(
         self,
         backend: Arc<dyn JsHttpTransport>,
-        armed: Arc<std::sync::atomic::AtomicBool>,
+        gate: &crate::CallGate,
     ) -> Self {
-        self.attach_http(backend, Some(armed))
+        self.attach_http(backend, Some(gate))
     }
 
     fn attach_http(
         mut self,
         backend: Arc<dyn JsHttpTransport>,
-        armed: Option<Arc<std::sync::atomic::AtomicBool>>,
+        gate: Option<&crate::CallGate>,
     ) -> Self {
         let files = backend.file_bodies();
         let replies = backend.file_replies();
         let carrier = ExactHttpCarrier::new(self.session.clone(), backend);
-        let carrier = match armed {
-            Some(armed) => carrier.gated(armed),
+        let carrier = match gate {
+            Some(gate) => carrier.gated(gate.armed.clone()),
             None => carrier,
         };
         self.http = Some(HttpBinding {
             carrier: Arc::new(carrier),
+            waited: gate.map(|gate| gate.waited.clone()),
             files,
             replies,
         });
@@ -186,6 +189,10 @@ impl CapSecResolver {
             .mint_host_cap(
                 "exact:http.fetch",
                 Box::new(move |vm, _this, args| {
+                    // Set before the request, so a failure or a refusal ends the press too.
+                    if let Some(waited) = &binding.waited {
+                        waited.store(true, Ordering::Relaxed);
+                    }
                     let Some(url) = args.first().copied().and_then(|v| js_str(vm, v)) else {
                         return Err(vm.make_type_error("http.fetch(url, method?) requires a URL"));
                     };

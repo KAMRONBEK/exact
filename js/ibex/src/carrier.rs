@@ -466,11 +466,12 @@ impl IbexAppCarrier {
                 None => sent_operations(&self.plan).into(),
             },
             armed: Default::default(),
+            waited: Default::default(),
             secrets: None,
         };
         let mut resolver = crate::CapSecResolver::new(session.clone());
         if let Some(transport) = self.services.http.clone().filter(|_| !fetch.is_empty()) {
-            resolver = resolver.with_gated_http(transport, gate.armed.clone());
+            resolver = resolver.with_gated_http(transport, &gate);
         }
         #[cfg(feature = "direct")]
         let actor_direct = direct_mints.clone();

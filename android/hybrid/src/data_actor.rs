@@ -496,7 +496,7 @@ impl ModuleRequests {
     fn finish_turn(
         &mut self,
         vm: &mut IbexActorRuntime,
-        activated: Option<(u64, std::ops::RangeInclusive<u64>)>,
+        activation: u64,
         batch: &mut Vec<Event>,
         dispatched: std::io::Result<()>,
     ) {
@@ -506,10 +506,7 @@ impl ModuleRequests {
         self.check_realm(vm, batch);
         for (operation, request) in vm.take_requests() {
             self.issued_by.get_or_insert_with(|| vm.instance());
-            let press = activated
-                .as_ref()
-                .filter(|(_, ids)| ids.contains(&request.id))
-                .map_or(0, |(press, _)| *press);
+            let press = if request.before_wait { activation } else { 0 };
             let ticket = ModuleTicket {
                 operation,
                 realm: self.realm.load(Ordering::Relaxed),
@@ -580,7 +577,7 @@ impl Worker {
                     #[cfg(exact_app_http)]
                     let instance = vm.instance();
                     #[cfg(not(exact_no_actor_modules))]
-                    let mut activated = None;
+                    let mut activated = 0;
                     let mut batch = Vec::new();
                     match job {
                         Some(Job::Reset(next, events)) => {
@@ -620,24 +617,12 @@ impl Worker {
                             });
                             let instance = vm.instance();
                             #[cfg(not(exact_no_actor_modules))]
-                            let started = {
+                            {
                                 // Binding can retire the old realm before the new call starts.
                                 modules.check_realm(&vm, &mut batch);
-                                vm.start_local_call_with_requests(
-                                    &instance,
-                                    &app,
-                                    &call.source,
-                                    &call.args,
-                                )
-                                .map(|(ticket, ids)| {
-                                    activated = Some((activation, ids));
-                                    ticket
-                                })
-                            };
-                            #[cfg(exact_no_actor_modules)]
-                            let started =
-                                vm.start_local_call(&instance, &app, &call.source, &call.args);
-                            match started {
+                                activated = activation;
+                            }
+                            match vm.start_local_call(&instance, &app, &call.source, &call.args) {
                                 Ok(ticket) => {
                                     calls.insert(ticket.id, call.capability.ticket());
                                 }
@@ -902,14 +887,14 @@ fn a_failed_dispatch_retires_earlier_calls_and_discards_this_turn() {
     vm.start_local_call(&instance, &app, "notes", &args)
         .unwrap();
     let mut batch = Vec::new();
-    modules.finish_turn(&mut vm, None, &mut batch, Ok(()));
+    modules.finish_turn(&mut vm, 0, &mut batch, Ok(()));
     assert!(matches!(batch[..], [Event::Request(..)]));
     batch.clear();
     vm.start_local_call(&instance, &app, "notes", &args)
         .unwrap();
     modules.finish_turn(
         &mut vm,
-        None,
+        0,
         &mut batch,
         Err(std::io::ErrorKind::WouldBlock.into()),
     );

@@ -206,14 +206,14 @@ pub fn compile_windows_with_direct(
     Ok(bytes)
 }
 
-fn publication(sources: &[String], actor: &[String]) -> Result<Publication, String> {
+fn publication(sources: &[String], actor: &[String]) -> Result<Publication<'static>, String> {
     if let Some(name) = actor.iter().find(|name| !sources.contains(name)) {
         return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
     }
     Ok(if actor.is_empty() {
         Publication::Stateless
     } else {
-        Publication::Actor
+        Publication::Actor(&[])
     })
 }
 

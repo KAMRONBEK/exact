@@ -7,6 +7,7 @@ fn main() {
     let selection = product::selected("../../plan");
     println!("cargo:rustc-check-cfg=cfg(system_locale)");
     println!("cargo:rustc-check-cfg=cfg(system_display_names)");
+    println!("cargo:rustc-check-cfg=cfg(exact_no_actor_modules)");
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     if !matches!(os.as_str(), "ios" | "macos" | "android" | "windows") {
         return;

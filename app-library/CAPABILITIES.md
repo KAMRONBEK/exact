@@ -31,7 +31,7 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | Signed updates | Ship signed over-the-air updates for Contract and app.ts while pinning installed compiled app code by digest. | `none` | **Compiled code stays pinned by digest:** Updates cannot replace native machine code (LLP 1172.014 E7); any update that changes compiled code, its exported types, or its network grants is refused by its digest until a new binary ships. **Windows, watchOS, and hostless:** Windows, Apple Watch entries, and hostless exact test do not use delivery.json signed updates. |
 | Background tasks and live activities | Run declared background_tasks and live activity press handlers in compiled app code without linking a JavaScript engine. | `none` | **iOS BGTaskScheduler:** Declared background_tasks and Live Activity press handlers use iOS BGTaskScheduler and ActivityKit; other hosts do not declare background_tasks. |
 | Modules and Rust query crates | Combine app code with native modules, rust.module.package query crates, host.macos.store, and web modules app-sources. | `none` | **Single owner per source:** Each Contract source is answered by exactly one owner (compiled app code, app.ts, a Rust query crate, or host.macos.store); overlapping source names are refused. |
-| Data actor beside app code | Run a TypeScript dataActor in app.ts beside compiled app code, including direct exact:app calls and session-reset cleanup. | `none` | **Host support for dataActor:** dataActor is supported on hostless exact test, macOS, iOS, and the web; Linux offers it without compiled app code beside it; Android, Windows, and watchOS do not offer it. |
+| Data actor beside app code | Run a TypeScript dataActor in app.ts beside compiled app code, including direct exact:app calls and session-reset cleanup. | `none` | **Host support for dataActor:** dataActor is supported on hostless exact test, macOS, iOS, Linux, the web, and standalone Android APKs built from source. On Android, app.ts cannot import exact:app or exact:table beside it. Windows and watchOS do not offer it. |
 | Build-time web rendering | Evaluate pure compiled app code sources natively for render=build and web.url_states pages while keeping impure sources live on render=client routes. | `none` | **Purity on build-time routes:** Build-time HTML rendering requires deterministic pure sources with no HTTP, clock, or cross-call state; impure sources run on render=client routes. |
 | Device packages and package events | Call every shipped device package operation and receive package events, several at once, through generated typed bindings. | `package grants declared in app.json` | **Browser user activation on the web:** Each package operation runs through the same host provider, permission checks, and target refusals as app.ts; native hosts run activation-declared operations whenever compiled code calls them, while the web requires browser transient user activation inside a press-started action. |
 | Platform handles on the main thread | Run a closure on the host main thread with borrowed OS handles (Activity/Application/JavaVM on Android, UIWindowScene/UIWindow/UIViewController on iOS, NSWindow on macOS, HWND on Windows, GtkWindow on Linux). | `none` | **Closure-scoped lifetime:** Handles are borrowed strictly for the duration of the main-thread closure (enforced by Rust lifetimes and Swift ~Copyable, and documented for C) so a closed screen or destroyed Activity cannot dangle. **Native hosts only:** Web pages have no native UI handles and refuse exact_app::platform::main_thread at runtime with E_UNSUPPORTED. |
@@ -563,24 +563,38 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Rust (`app.rs`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| C (`app.c`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| C++ (`app.cpp`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Zig (`app.zig`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Laser S (`app.lsr`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-31) | Refused | Refused |
-| Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Rust (`app.rs`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Works | Refused |
+| C (`app.c`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
+| C++ (`app.cpp`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
+| Zig (`app.zig`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
+| Laser S (`app.lsr`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Gap (2027-01-01) | Refused |
+| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2027-01-01) | Gap (2026-12-31) | Gap (2027-01-01) | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Gap (2027-01-01) | Gap (2026-12-30) | Gap (2027-01-01) | Refused |
 
 **Gaps**
 
+- `app.rs` on Android (2027-01-01): No test runs app.rs beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
+- `app.c` on Android (2027-01-01): No test runs app.c beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
+- `app.c` on Linux (2027-01-01): No test runs app.c beside dataActor on Linux.
+- `app.cpp` on Android (2027-01-01): No test runs app.cpp beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
+- `app.cpp` on Linux (2027-01-01): No test runs app.cpp beside dataActor on Linux.
+- `app.zig` on Android (2027-01-01): No test runs app.zig beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
+- `app.zig` on Linux (2027-01-01): No test runs app.zig beside dataActor on Linux.
+- `app.lsr` on Android (2027-01-01): No test runs app.lsr beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
+- `app.lsr` on Linux (2027-01-01): No test runs app.lsr beside dataActor on Linux.
+- `app.blood` on Linux (2027-01-01): No test runs app.blood beside dataActor on Linux.
 - `app.swift` on exact test (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts.
 - `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts on macOS.
 - `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts on iOS.
+- `app.swift` on Android (2027-01-01): No test runs app.swift beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
 - `app.swift` on Web (2026-12-31): Swift lane verifies app.swift beside dataActor in app.ts on the web.
+- `app.swift` on Linux (2027-01-01): No test runs app.swift beside dataActor on Linux.
 - `app.kt` on exact test (2026-12-31): Kotlin lane verifies app.kt beside dataActor in app.ts in hostless exact test.
+- `app.kt` on Android (2027-01-01): No test runs app.kt beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
 - `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside dataActor in app.ts on the web.
+- `app.kt` on Linux (2027-01-01): No test runs app.kt beside dataActor on Linux.
 
 ### Build-time web rendering
 

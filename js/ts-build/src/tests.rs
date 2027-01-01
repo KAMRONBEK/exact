@@ -325,6 +325,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         uses_intl,
         defined_env: vec![],
         runtime_keys: Default::default(),
+        actor_modules: None,
         bundle_sha256: sha256_hex(bundle_mjs.as_bytes()),
         tools: ToolDigests {
             bundler: ToolDigest {

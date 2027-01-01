@@ -146,6 +146,21 @@ fn the_client_ends_once_while_a_package_is_still_at_work() {
 }
 
 #[test]
+fn a_press_ends_at_the_first_await_of_the_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let late = r#"it.hold = async () => { await null; return meter("late"); };"#;
+    let module = module(&format!("{CALLS}\n{late}"), &[], &[]);
+    let metered = metered(dir.path(), &module, None, true);
+    let (mut page, events) = (metered.page, metered.events);
+    page.asks("again", "more read");
+    page.press("hold");
+    let refused = r#"[js:runtime] hold: Error: UserActivationRequired { operation: "read" }"#;
+    page.until("held", refused);
+    drop(page);
+    assert_eq!(events.iter().collect::<Vec<_>>(), ["read more"]);
+}
+
+#[test]
 fn an_answer_for_a_client_that_ran_too_long_does_not_reach_the_next_one() {
     let dir = tempfile::tempdir().unwrap();
     let module = module(

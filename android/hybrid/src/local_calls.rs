@@ -242,7 +242,8 @@ impl LocalCalls {
     }
 
     /// A reader keeps one Kotlin lease across requests. Its opening number is local to
-    /// the invocation, so two scripts may both be reading stream one.
+    /// the invocation, so two scripts may both be reading stream one. A call keeps the
+    /// `activation` only if the script asked before it first waited.
     #[cfg(feature = "ibex-carrier")]
     pub(crate) fn request(
         &mut self,
@@ -282,7 +283,11 @@ impl LocalCalls {
             &request.package,
             &request.operation,
             &request.args,
-            if stream { u64::MAX } else { activation },
+            match (stream, request.before_wait) {
+                (true, _) => u64::MAX,
+                (false, true) => activation,
+                (false, false) => 0,
+            },
         );
         if stream {
             self.active.get_mut(&ticket).unwrap().1 = Kind::Reader(request.id);

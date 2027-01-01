@@ -254,6 +254,7 @@ export async function cachePhoto() {
                     package: "local/storage".into(),
                     operation: op.into(),
                     args: Value::list(vec![Value::record(args)]).to_bytes(),
+                    before_wait: false,
                 },
             )
             .map(|bytes| Value::from_bytes(&bytes).unwrap())

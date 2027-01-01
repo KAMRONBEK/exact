@@ -364,33 +364,6 @@ impl IbexActorRuntime {
         source: &str,
         args: &[u8],
     ) -> Result<ActorTicket, RuntimeFault> {
-        self.start_call(instance, carrier, source, args, |_| {})
-    }
-
-    /// Also return the request IDs issued by the source before its first wait.
-    /// Preparing a fresh realm runs the initializer and drains its microtasks first.
-    pub fn start_local_call_with_requests(
-        &mut self,
-        instance: &ActorInstance,
-        carrier: &IbexAppCarrier,
-        source: &str,
-        args: &[u8],
-    ) -> Result<(ActorTicket, std::ops::RangeInclusive<u64>), RuntimeFault> {
-        let mut first = 0;
-        let ticket = self.start_call(instance, carrier, source, args, |realm| {
-            first = realm.local.as_ref().unwrap().borrow().last_request() + 1;
-        })?;
-        Ok((ticket, first..=self.own.1))
-    }
-
-    fn start_call(
-        &mut self,
-        instance: &ActorInstance,
-        carrier: &IbexAppCarrier,
-        source: &str,
-        args: &[u8],
-        before_invoke: impl FnOnce(&Realm),
-    ) -> Result<ActorTicket, RuntimeFault> {
         self.admit(instance)?;
         if self.mode != ExecutionMode::StatefulActor {
             return Err(RuntimeFault::BadArguments {
@@ -408,14 +381,12 @@ impl IbexActorRuntime {
             instance: instance.clone(),
             id,
         };
-        let realm = self.realm.as_mut().unwrap();
-        realm.pending.push(Pending {
+        self.realm.as_mut().unwrap().pending.push(Pending {
             ticket: ticket.clone(),
             source: source.into(),
             result: signature.result.clone(),
             reader: None,
         });
-        before_invoke(realm);
         self.run_local(Input::Start(source, args, signature));
         Ok(ticket)
     }
@@ -842,6 +813,10 @@ impl Turn<'_> {
             }
         }?;
         let saved = params.start;
+        #[cfg(not(exact_no_actor_modules))]
+        if let Some((host, _)) = &self.own {
+            host.borrow_mut().entering = true;
+        }
         let value = Host::invoke(self.vm, self.config, exports, source, params);
         self.waits();
         self.vm.pop_roots(saved);

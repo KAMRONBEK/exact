@@ -19,6 +19,8 @@ use ibex_vm::{Vm, VmError};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// A call to one of this plan's declared operations. Arguments and successful
 /// replies use the same plan value wire format as a Contract send. Those of a call with bytes
@@ -34,6 +36,10 @@ pub struct LocalRequest {
     pub package: String,
     pub operation: String,
     pub args: Vec<u8>,
+    /// Whether the source asked before it first waited or returned. A `fetch` that blocks the
+    /// turn is a wait, however it ends. Only such a request can use the press that sent the
+    /// mutation. Module initialization comes too early for it.
+    pub before_wait: bool,
 }
 
 mod streams;
@@ -63,6 +69,10 @@ pub(crate) struct Host {
     arrays: Option<Arrays>,
     streams: BTreeMap<u64, Reading>,
     pub(crate) actor: Option<Box<dyn turn_host::ActorCalls>>,
+    /// Whether a source runs that has yet to wait.
+    pub(crate) entering: bool,
+    /// [`crate::CallGate::waited`] of a call that can block on `fetch`.
+    waited: Option<Arc<AtomicBool>>,
 }
 
 impl Host {
@@ -119,7 +129,13 @@ impl Host {
             arrays: arrays.then(Arrays::default),
             streams: BTreeMap::new(),
             actor: None,
+            entering: false,
+            waited: None,
         }
+    }
+
+    fn before_wait(&self) -> bool {
+        self.entering && !(self.waited.as_ref()).is_some_and(|w| w.load(Ordering::Relaxed))
     }
 
     /// Queue a request that the script waits for, and return its number.
@@ -131,6 +147,7 @@ impl Host {
             package,
             operation: operation.into(),
             args,
+            before_wait: self.before_wait(),
         });
         self.next
     }
@@ -152,6 +169,7 @@ impl Host {
                     package: reading.package,
                     operation: CLOSE.into(),
                     args,
+                    before_wait: self.before_wait(),
                 });
             }
             return Ok(String::new());
@@ -531,6 +549,7 @@ impl Invocation {
             .engine_for(carrier.engine.config.clone())?
             .with_turn_host();
         let _bound = engine.turn_host.as_ref().unwrap().bind(host.clone());
+        host.borrow_mut().waited = engine.call_gate.as_ref().map(|gate| gate.waited.clone());
         let prelude = engine.host_state.clone();
         // Each call's engine is opened alike, so what one kept of the module serves the next.
         // The call borrows it only to prepare its realm, and returns it when preparing fails
@@ -557,8 +576,14 @@ impl Invocation {
         };
         let ret = {
             let _gate = engine.open_gate(target, source, false);
+            if let Some(gate) = &engine.call_gate {
+                gate.waited.store(false, Ordering::Relaxed);
+            }
             let vm = engine.pooled_vm.as_mut().unwrap();
-            Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw)
+            host.borrow_mut().entering = true;
+            let ret = Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw);
+            host.borrow_mut().entering = false;
+            ret
         };
         // What the call logs before its first wait stays with its lines until it settles.
         let ret = ret.map_err(|fault| engine.refusal(Err(&fault)).unwrap_or(fault))?;
@@ -695,155 +720,7 @@ fn thrown(
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use immediate::HostlessCarrier;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-mod immediate {
-    use super::*;
-    use crate::carrier::{one_shot, refused_reply};
-    use crate::JsHttpTransport;
-    use exact_engine_api::Kind;
-
-    type Answer = dyn Fn(LocalRequest) -> Result<Vec<u8>, CallFailure>;
-
-    // Match every request as it arrives. The enclosing promise can settle before
-    // the next poll, so only delivery can wait for the pump.
-    struct Immediate {
-        host: Rc<RefCell<Host>>,
-        answer: Rc<Answer>,
-        ready: std::collections::VecDeque<(u64, Result<Vec<u8>, CallFailure>)>,
-    }
-
-    impl TurnHost for Immediate {
-        fn request(&mut self, op: &str, text: &str) -> Result<String, String> {
-            let mut host = self.host.borrow_mut();
-            if op == "poll" {
-                if let Some((id, answer)) = self.ready.pop_front() {
-                    host.complete(id, answer)?;
-                }
-            }
-            let reply = host.request(op, text)?;
-            if let Some(request) = host.requests.pop() {
-                self.ready.push_back((request.id, (self.answer)(request)));
-            }
-            Ok(reply)
-        }
-
-        fn arrays(&mut self) -> Option<&mut Arrays> {
-            None
-        }
-    }
-
-    impl IbexAppCarrier {
-        fn invoke_immediate(
-            &mut self,
-            target: Option<&str>,
-            source: &str,
-            args: &[u8],
-            answer: Rc<Answer>,
-        ) -> Result<Vec<u8>, RuntimeFault> {
-            let turn = crate::TurnCall {
-                host: Rc::new(RefCell::new(Immediate {
-                    host: Host::open(self)?,
-                    answer,
-                    ready: Default::default(),
-                })),
-                pump: "__exactLocalPump".into(),
-                entropy_seed: None,
-            };
-            let signature = self.local_signature(source, args)?.clone();
-            let _bound = self
-                .engine
-                .turn_host
-                .as_ref()
-                .unwrap()
-                .bind(turn.host.clone());
-            self.engine.replace_retired_runtime();
-            self.engine
-                .exec_rooted(
-                    crate::ModuleRef::Carrier(&self.bytecode),
-                    source,
-                    crate::ArgsInput::ValidatedBytes(args),
-                    Some(&signature),
-                    |why| Ok(refused_reply(signature.result.as_ref(), why)),
-                    Some(&turn),
-                    target,
-                )
-                .map(|outcome| outcome.value_bytes)
-        }
-    }
-
-    /// A carrier whose module operations are answered before the call returns. It belongs to the
-    /// thread that opened it.
-    pub struct HostlessCarrier {
-        carrier: IbexAppCarrier,
-        answers: Option<Rc<Answer>>,
-    }
-
-    impl HostlessCarrier {
-        /// `http` serves `exact:http` under the grants and the operations the plan declares.
-        /// `local` answers module operations, if the plan has any. `secrets` keeps the secrets the
-        /// app's `exact:secrets` import names.
-        pub fn open(
-            plan_bytes: &[u8],
-            ibc_bytes: Vec<u8>,
-            http: std::sync::Arc<dyn JsHttpTransport>,
-            local: Option<Box<Answer>>,
-            secrets: Option<std::sync::Arc<dyn exact_service_secrets::SecretStore>>,
-        ) -> Result<Self, String> {
-            let mut carrier =
-                IbexAppCarrier::from_bytes(plan_bytes, ibc_bytes, crate::EngineConfig::default())?
-                    .with_http_transport(http)?;
-            if let Some(store) = secrets {
-                carrier = carrier.with_secret_store(store)?;
-            }
-            if local.is_some() {
-                carrier.engine = carrier.engine.with_turn_host();
-            }
-            let answers = local.map(Rc::from);
-            Ok(Self { carrier, answers })
-        }
-
-        /// Select the authored test's date and zone before the first module evaluation.
-        #[cfg(feature = "test-zone")]
-        pub fn with_test_clock(mut self, clock: crate::TestClock) -> Self {
-            self.carrier
-                .engine
-                .set_clock(crate::clock::Clock::Test(clock));
-            self
-        }
-
-        /// Bind `exact:app` direct functions and `exact:table` shared tables from opened compiled
-        /// libraries.
-        #[cfg(feature = "direct")]
-        pub fn with_direct_libraries(
-            mut self,
-            libraries: Vec<exact_library_carrier::Library>,
-        ) -> Result<Self, String> {
-            self.carrier = self.carrier.with_direct_libraries(libraries)?;
-            Ok(self)
-        }
-
-        /// As [`IbexAppCarrier::with_local_streams`], for a call that
-        /// [`IbexAppCarrier::start_local_answer`] starts.
-        pub fn with_local_streams(mut self) -> Self {
-            self.carrier = self.carrier.with_local_streams();
-            self
-        }
-
-        /// The app a session actor starts its calls with.
-        pub fn app(&self) -> &IbexAppCarrier {
-            &self.carrier
-        }
-
-        /// As [`IbexAppCarrier::reply`].
-        pub fn reply(&mut self, target: (&str, Kind), source: &str, args: &[u8]) -> Reply {
-            let Some(answer) = &self.answers else {
-                return self.carrier.reply(Some(target), source, args);
-            };
-            let target = one_shot(Some(target));
-            let result = (self.carrier).invoke_immediate(target, source, args, answer.clone());
-            Reply::Called(result.map_err(|fault| fault.to_call_failure(source)))
-        }
-    }
-}
+mod immediate;
 
 #[cfg(test)]
 mod tests {

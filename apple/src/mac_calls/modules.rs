@@ -190,6 +190,7 @@ impl Jobs {
                 package: String::new(),
                 operation: crate::app_modules::YIELD.into(),
                 args: value,
+                before_wait: false,
             },
         });
     }
