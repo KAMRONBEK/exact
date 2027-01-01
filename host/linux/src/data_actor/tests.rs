@@ -278,6 +278,71 @@ fn refreshing() -> (Page, TcpListener) {
 }
 
 #[test]
+fn one_deadline_covers_redirects_and_the_body_and_leaves_the_actor_ready() {
+    let (server, address) = listen();
+    let grants = [format!("net.fetch http://{address}")];
+    let script = r#"import { fetch } from "exact:http";---
+let calls = 0;
+it.reply = async () => {
+  const id = ++calls;
+  try {
+    const exactTimeout = id === 7 ? 30000 : 1000;
+    const reply = await fetch("http://ADDRESS/start", { exactTimeout });
+    return id + " " + new TextDecoder().decode(reply.body);
+  } catch (e) {
+    return id + " " + e.kind;
+  }
+};"#;
+    let mut page = Page::open(module(&script.replace("ADDRESS", &address), &grants, &[]));
+    let start = |page: &mut Page| {
+        page.press("ask");
+        let (socket, line) = request(&server);
+        assert_eq!(line, "GET /start HTTP/1.1");
+        socket
+    };
+    answer(&mut start(&mut page), "first").unwrap();
+    page.until("told", "1 first");
+
+    let head = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n";
+    for (id, prefix) in [(2, ""), (3, head), (4, &format!("{head}x"))] {
+        let mut socket = start(&mut page);
+        socket.write_all(prefix.as_bytes()).unwrap();
+        ends(&mut socket);
+        page.until("told", &format!("{id} Timeout"));
+    }
+
+    let mut socket = start(&mut page);
+    // Spend most of the second on the first hop. A fresh second on the next would fail.
+    socket
+        .set_read_timeout(Some(Duration::from_millis(600)))
+        .unwrap();
+    let wait = socket.read(&mut [0]).unwrap_err();
+    assert!(matches!(
+        wait.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
+    write!(
+        socket,
+        "HTTP/1.1 302 Found\r\nLocation: http://{address}/next\r\nContent-Length: 0\r\n\r\n"
+    )
+    .unwrap();
+    let (mut next, line) = request(&server);
+    assert_eq!(line, "GET /next HTTP/1.1");
+    next.set_read_timeout(Some(Duration::from_millis(800)))
+        .unwrap();
+    ends(&mut next);
+    page.until("told", "5 Timeout");
+
+    answer(&mut start(&mut page), "again").unwrap();
+    page.until("told", "6 again");
+    // The reset must close this request before its 30-second deadline.
+    let mut cancelled = start(&mut page);
+    page.press("reset");
+    ends(&mut cancelled);
+    assert_eq!(page.host.text("why").unwrap(), RETIRED);
+}
+
+#[test]
 fn two_calls_share_one_request() {
     let (mut page, server) = refreshing();
     page.press("open");
