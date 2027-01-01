@@ -161,7 +161,14 @@ fn check_build(
     census.dev_previews = true;
     census.jobs = jobs.clone();
     census.app_code = Some(std::mem::take(app_code));
-    let prepared = crate::prepare_checked(&options, &mut census, Some(&compiled));
+    let mut installed = None;
+    let prepared = crate::build_prepare::prepare_mapped(
+        &options,
+        &mut census,
+        Some(&compiled),
+        &mut installed,
+    );
+    let map = installed.as_ref().unwrap_or(&compiled.1);
     *app_code = census.app_code.unwrap_or_default();
     let mut findings = match prepared {
         Err(errors) => errors,
@@ -195,7 +202,7 @@ fn check_build(
     }
     let refused = |finding: &Diagnostic| finding.severity == exact_diag::Severity::Error;
     if !findings.iter().any(refused) {
-        findings.extend(inert_notes(&compiled.0, &compiled.1, &root));
+        findings.extend(inert_notes(&compiled.0, map, &root));
     }
     if findings.is_empty() {
         return findings;
@@ -204,8 +211,7 @@ fn check_build(
     // Published provenance includes the app directory. The check API returns
     // paths within the app, including sources supplied by an editor overlay.
     let parent = root.parent().unwrap_or(&root);
-    let sources: std::collections::BTreeMap<_, _> = compiled
-        .1
+    let sources: std::collections::BTreeMap<_, _> = map
         .compiled_sources()
         .filter_map(|(file, _)| {
             Some((

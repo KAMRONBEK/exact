@@ -437,23 +437,55 @@ fn contract_file(spec: &str, key: &Path, in_package: bool) -> Result<(), Refusal
 }
 
 fn workspace_root<'a>(
-    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    policy: Option<&mut crate::workspace_policy::ActivePolicy>,
     app: &'a Path,
 ) -> Option<&'a Path> {
+    workspace_manifest(policy, app).map(|(root, _)| root)
+}
+
+fn workspace_manifest<'a>(
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    app: &'a Path,
+) -> Option<(&'a Path, serde_json::Value)> {
     let policy_root = policy.as_ref().map(|p| p.root.clone());
     app.ancestors()
         .skip(1)
         .take_while(|root| policy_root.as_deref().is_none_or(|pr| root.starts_with(pr)))
-        .find(|root| {
-            let manifest = read_under_in(policy.as_deref_mut(), root, &root.join("package.json"))
-                .ok()
-                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-            let Some(manifest) = manifest else {
-                return false;
-            };
-            app.strip_prefix(root)
-                .is_ok_and(|member| exact_module_schema::local::linked::includes(&manifest, member))
+        .find_map(|root| {
+            let text =
+                read_under_in(policy.as_deref_mut(), root, &root.join("package.json")).ok()?;
+            let manifest = serde_json::from_str(&text).ok()?;
+            let member = app.strip_prefix(root).ok()?;
+            exact_module_schema::local::linked::includes(&manifest, member)
+                .then_some((root, manifest))
         })
+}
+
+impl crate::Package {
+    /// The app's install of this dependency when both directories are members
+    /// of the same workspace. A hoisted install has no app-relative name.
+    pub fn workspace_link(&self, app: &Path) -> Option<PathBuf> {
+        let name = Path::new(&self.name);
+        if name
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            return None;
+        }
+        let link = app.join("node_modules").join(name);
+        let parent = link.parent()?;
+        if parent.canonicalize().ok()? != parent
+            || !link.is_symlink()
+            || link.canonicalize().ok()? != self.root
+            || app.starts_with(&self.root)
+            || !member_declares(app, &self.name)
+        {
+            return None;
+        }
+        let (workspace, manifest) = workspace_manifest(None, app)?;
+        let member = self.root.strip_prefix(workspace).ok()?;
+        exact_module_schema::local::linked::includes(&manifest, member).then_some(link)
+    }
 }
 
 fn package_boundary<'a>(

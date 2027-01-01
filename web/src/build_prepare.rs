@@ -41,13 +41,23 @@ pub(crate) fn prepare_checked(
     census: &mut census::Census,
     checked: Option<&Compiled>,
 ) -> Result<Prepared, Vec<Diagnostic>> {
+    prepare_mapped(options, census, checked, &mut None)
+}
+
+/// A check also needs the publication's installed paths for warnings and errors.
+pub(crate) fn prepare_mapped(
+    options: &Build,
+    census: &mut census::Census,
+    checked: Option<&Compiled>,
+    installed: &mut Option<contract::SourceMap>,
+) -> Result<Prepared, Vec<Diagnostic>> {
     prepare_for(
         options,
         census,
         None,
         ColdEntries::Automatic,
         drawing::Transport::Worker,
-        checked,
+        checked.map(|compiled| (compiled, installed)),
         None,
         &mut Path::canonicalize,
     )
@@ -59,7 +69,7 @@ pub(crate) fn prepare_for(
     recording: Option<&build_record::Recording<'_>>,
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
-    checked: Option<&Compiled>,
+    checked: Option<(&Compiled, &mut Option<contract::SourceMap>)>,
     mut session: Option<&mut contract::CompileSession>,
     resolve: &mut ResolveInput,
 ) -> Result<Prepared, Vec<Diagnostic>> {
@@ -85,8 +95,9 @@ pub(crate) fn prepare_for(
     // The deferred and full emitters and their diagnostics need the same source revision.
     census.development = options.development;
     let mut local = None;
-    let (source, layout_warnings) = if let Some(source) = checked {
-        (source, Vec::new())
+    let mut local_map = None;
+    let (source, installed, layout_warnings) = if let Some((source, installed)) = checked {
+        (source, installed, Vec::new())
     } else {
         let entry = app.join("app.contract");
         let compiling = census.edit_only.then(edit_timing::start).flatten();
@@ -103,7 +114,7 @@ pub(crate) fn prepare_for(
             "compile source",
             || json!({"nodes":source.0.nodes.len(),"bindings":source.0.bindings.len()}),
         );
-        (&*local.insert(source), warnings)
+        (&*local.insert(source), &mut local_map, warnings)
     };
     let mut lookup = |path: &Path| {
         if let Some(session) = &mut session {
@@ -138,7 +149,7 @@ pub(crate) fn prepare_for(
                 None,
                 cold_entries,
                 drawing_transport,
-                Some(unpruned),
+                Some((unpruned, &mut *installed)),
                 None,
                 &mut lookup,
             )
@@ -152,7 +163,27 @@ pub(crate) fn prepare_for(
             bindings::lift_constant_arms(&mut lifted.0);
             check(&lifted).map_err(|_| errors)?;
         }
+        *installed = None;
     }
+    // Admission, emission and refusal ranges must use the same installed names.
+    let (plan, map) = source;
+    let reading = census.edit_only.then(edit_timing::start).flatten();
+    let manifest = build_inputs::admit(options, census, map, reading).map_err(|d| vec![*d])?;
+    let mut graph = map.publication_graph();
+    // Report source refusals before an invalid install, as for an in-app package.
+    let links = build_inputs::installed_sources(&app, map, &mut graph)
+        .map(|published| *installed = published);
+    let map = installed.as_ref().unwrap_or(map);
+    admission::account_sources(plan, map, &app, &manifest.0.json).map_err(|d| vec![*d])?;
+    let addresses = address_check::diagnostics(plan, map, &app)
+        .map_err(diagnostic::input_error(
+            "Repair the plan expression or URL template",
+        ))
+        .map_err(|d| vec![*d])?;
+    if !addresses.is_empty() {
+        return Err(addresses);
+    }
+    links.map_err(|d| vec![*d])?;
     let mut router_cache = plan::RouterCache::default();
     let mut faces = assets::Faces::new(
         !(census.check_only || options.development),
@@ -168,7 +199,10 @@ pub(crate) fn prepare_for(
             entries,
             drawing_transport,
             &app,
-            source,
+            plan,
+            map,
+            manifest,
+            &graph,
             &mut lookup,
         )
     };
@@ -189,6 +223,9 @@ pub(crate) fn prepare_for(
         } else {
             "The navigation bindings emitted no cold activation".into()
         };
+        census.title = previous.title;
+        census.lang = previous.lang;
+        census.edit_scheme = previous.edit_scheme;
         census.check_only = previous.check_only;
         census.dev_previews = previous.dev_previews;
         census.jobs = previous.jobs;
@@ -247,13 +284,8 @@ pub(crate) fn prepare_for(
             }
             Ok(prepared)
         }
-        (Err(d), true) => {
-            let mut errors = std::mem::take(&mut census.additional_refusals);
-            errors.push(*d);
-            Err(errors)
-        }
+        (Err(d), true) => Err(vec![*d]),
         (result, false) => {
-            let (plan, map) = source;
             // A refusal names a handler by its row in the lowered plan.
             let mut plan = plan.clone();
             crate::events::omit_inert(&mut plan);

@@ -40,8 +40,6 @@ impl OpenStage {
 pub(super) fn admit<'a>(
     options: &Build,
     census: &mut census::Census,
-    app: &Path,
-    compiled: &exact_plan::Plan,
     map: &'a contract::SourceMap,
     reading: Option<std::time::Instant>,
 ) -> Result<(&'a contract::Manifest, &'a [u8], &'a str), Box<Diagnostic>> {
@@ -86,14 +84,77 @@ pub(super) fn admit<'a>(
         "select admitted manifest",
         || json!({"bytes":manifest_bytes.len()}),
     );
-    admission::account_sources(compiled, map, app, manifest)?;
-    let mut addresses = address_check::diagnostics(compiled, map, app)
-        .map_err(input_error("Repair the plan expression or URL template"))?;
-    if let Some(last) = addresses.pop() {
-        census.additional_refusals = addresses;
-        return Err(last.into());
-    }
     Ok((admitted, manifest_bytes, title))
+}
+
+/// Keep the compiler's canonical watch paths. Only the publication copy uses
+/// the installed names, for both receipt keys and development source ranges.
+pub(super) fn installed_sources(
+    app: &Path,
+    map: &contract::SourceMap,
+    graph: &mut contract::SourceGraph,
+) -> Result<Option<contract::SourceMap>, Box<Diagnostic>> {
+    let mut moves = Vec::new();
+    for package in &graph.packages {
+        if package.root.starts_with(app) {
+            continue;
+        }
+        let link = package.workspace_link(app).ok_or_else(|| invalid(
+            format!("Package `{}` is outside the app directory", package.name),
+            "Install it in the app or declare it as a direct dependency and symlink its directory under the app's node_modules to a member of the same workspace",
+        ))?;
+        moves.push((package.root.clone(), link));
+    }
+    if moves.is_empty() {
+        return Ok(None);
+    }
+    moves.sort_by_key(|(root, _)| std::cmp::Reverse(root.components().count()));
+    for path in graph
+        .sources
+        .iter_mut()
+        .map(|s| &mut s.path)
+        .chain(&mut graph.consulted)
+    {
+        if let Some((root, link)) = moves.iter().find(|(root, _)| path.starts_with(root)) {
+            // The resolver watches both the written and folded paths. A link
+            // before `..` can change which file the written path reaches.
+            if path
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+            {
+                *path = resolve_input(path)
+                    .map_err(|e| invalid(e.to_string(), "Restore the linked package input"))?;
+            }
+            let relative = path.strip_prefix(root).map_err(|_| {
+                invalid(
+                    "Invalid workspace input path",
+                    "Keep package inputs inside the package",
+                )
+            })?;
+            *path = link.join(relative);
+        }
+    }
+    moves.push((app.to_owned(), app.to_owned()));
+    let mut published = map.clone();
+    published
+        .relocate_sources_through(&moves)
+        .map_err(input_error(
+            "Keep sources inside the app or a linked workspace dependency",
+        ))?;
+    Ok(Some(published))
+}
+
+fn resolve_input(path: &Path) -> std::io::Result<PathBuf> {
+    match path.canonicalize() {
+        // An absent platform sibling still has a parent to check for containment.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
+                return Err(e);
+            };
+            Ok(dir.canonicalize()?.join(file))
+        }
+        result => result,
+    }
 }
 
 pub(super) struct Sources<'a> {

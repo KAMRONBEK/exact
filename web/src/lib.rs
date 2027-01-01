@@ -243,7 +243,10 @@ fn prepare_inner(
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
     app: &Path,
-    (compiled, map): &Compiled,
+    compiled: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    (admitted, manifest_bytes, title): (&contract::Manifest, &[u8], &str),
+    graph: &contract::SourceGraph,
     resolve: &mut ResolveInput,
 ) -> Result<Prepared, Box<Diagnostic>> {
     use diagnostic::{input_error, invalid, refusal, INPUT};
@@ -254,8 +257,6 @@ fn prepare_inner(
     }
     let edit_measure = census.edit_only;
     let timed = || edit_measure.then(edit_timing::start).flatten();
-    let (admitted, manifest_bytes, title) =
-        build_inputs::admit(options, census, app, compiled, map, timed())?;
     let manifest = &admitted.json;
     let authored = compiled;
     census.restored = web_persist::restored(compiled);
@@ -272,9 +273,6 @@ fn prepare_inner(
     }
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
-    // Reuse the SourceMap's already-loaded sources and design directly instead of
-    // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1243.001` D3).
-    let graph = map.publication_graph();
     let build_inputs::Sources {
         mut inputs,
         mut editable_inputs,
@@ -283,7 +281,7 @@ fn prepare_inner(
         map,
         manifest_bytes,
         &compiled_text,
-        &graph,
+        graph,
         census.paint.is_some(),
     )?;
     finish_edit(

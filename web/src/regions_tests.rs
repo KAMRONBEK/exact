@@ -274,7 +274,7 @@ fn typed_navigate_handlers_publish_the_selected_route() {
                     None,
                     crate::ColdEntries::CompareDeferred,
                     crate::drawing::Transport::Worker,
-                    Some(&checked),
+                    Some((&checked, &mut None)),
                     None,
                     &mut std::path::Path::canonicalize,
                 )
