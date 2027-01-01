@@ -187,7 +187,7 @@ final class GestureShadow: CALayer {
     let presenter = section("  private func setVisual(", "  func forEachBridge(");
     let preference = section(
         "    raw = exact_gesture_session_create()",
-        "  private static func installed",
+        "  static func installed",
     )
     .split_once('\n')
     .unwrap()

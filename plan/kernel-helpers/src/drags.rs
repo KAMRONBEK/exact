@@ -2,7 +2,7 @@
 use exact_core_plan::{
     closed_string_words, node_bindings, presentation::may_drag_along, BindingKey,
 };
-use exact_kernel_style::timeline::{self, AnimationRange, Axis, DragTimeline, Offset};
+use exact_kernel_style::timeline::{self, AnimationRange, Axis, DragTimeline};
 use exact_kernel_style::{PropId, StyleId};
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use std::collections::BTreeSet;
@@ -74,16 +74,27 @@ fn moves_source(plan: &Plan, node: &NodesRow, moves_along: impl Fn(bool) -> bool
         })
 }
 
-fn ranges_over_lengths(plan: &Plan, node: &NodesRow) -> bool {
+/// Whether the web presenter needs to export the swipe position alongside the translation.
+pub fn uses_knee_range(plan: &Plan) -> bool {
     timeline::link();
-    last_style(plan, node, StyleId::AnimationRange).is_some_and(|b| {
-        all_words(plan, &b, |text| {
-            let edges = AnimationRange::parse(text).and_then(|r| r.0);
-            edges.is_some_and(|edges| {
-                (edges.iter()).all(|e| e.name.is_none() && matches!(e.offset, Offset::Px(_)))
+    plan.bindings.iter().any(|b| {
+        b.is_style(StyleId::AnimationRange)
+            && !all_words(plan, &b, |s| {
+                AnimationRange::parse(s).is_none_or(|r| r.knee().is_none())
             })
-        })
     })
+}
+
+/// A timeline name can resolve to different sources as the tree changes.
+fn swipe_names(plan: &Plan, dragged: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut swipes = dragged.clone();
+    for node in plan.nodes.iter() {
+        let drag = names(plan, &node, StyleId::DragTimeline);
+        if !drag.is_empty() && !exact_core_plan::presentation::may_swipe(plan, &node) {
+            swipes.retain(|name| !drag.contains(name));
+        }
+    }
+    swipes
 }
 
 /// Each element that names a drag it does not make, or follows one it cannot.
@@ -127,9 +138,11 @@ fn check_sources(
 ) -> Vec<Refusal> {
     let dragged = dragged(plan);
     let mut out = Vec::new();
-    if dragged.is_empty() {
+    if dragged.is_empty() && !uses_knee_range(plan) {
         return out;
     }
+    timeline::link();
+    let swipes = std::cell::LazyCell::new(|| swipe_names(plan, &dragged));
     let scrolled = all_names(plan, StyleId::ScrollTimelineName);
     let viewed = all_names(plan, StyleId::ViewTimelineName);
     for (i, node) in plan.nodes.iter().enumerate() {
@@ -165,15 +178,33 @@ fn check_sources(
                 "Move the animation to an element inside the one that is dragged.",
             );
         }
-        if follows
-            .difference(&viewed)
-            .any(|name| dragged.contains(name))
-            && !ranges_over_lengths(plan, &node)
+        let mut knee = false;
+        let valid = last_style(plan, &node, StyleId::AnimationRange).is_some_and(|b| {
+            all_words(plan, &b, |text| {
+                AnimationRange::parse(text).is_some_and(|range| {
+                    knee |= range.knee().is_some();
+                    range.lengths().is_some() || range.knee().is_some()
+                })
+            })
+        });
+        if knee
+            && !last_style(plan, &node, StyleId::AnimationTimeline)
+                .is_some_and(|b| all_words(plan, &b, |name| swipes.contains(name.trim())))
         {
             refuse(
                 "drag-timeline-range",
-                "An animation on a drag timeline needs an `animation-range` of two lengths",
-                "Give the animated element two lengths, such as `animation-range=\"0px 64px\"`. A drag has no length to take a percentage of.",
+                "The `knee` range needs a drag timeline on a swipe",
+                r#"Name the swipe with `-exact-drag-timeline="--grade x"` and set `animation-timeline="--grade"`, or use two lengths."#,
+            );
+        } else if !valid
+            && follows
+                .difference(&viewed)
+                .any(|name| dragged.contains(name))
+        {
+            refuse(
+                "drag-timeline-range",
+                "An animation on a drag timeline needs an `animation-range` of two lengths or two `knee` percentages",
+                "Give the animated element two lengths, such as `animation-range=\"0px 64px\"`. Only a swipe accepts percentages of its `knee`.",
             );
         }
     }

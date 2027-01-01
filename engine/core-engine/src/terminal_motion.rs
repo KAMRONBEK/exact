@@ -54,7 +54,9 @@ pub struct TimelineStyle {
     pub scope: Box<[u32]>,
     /// The one that its animation follows, or 0.
     pub consumer: u32,
-    /// The distances in pixels at which that animation starts and ends.
+    /// Whether both ends are percentages of the swipe threshold.
+    pub knee: bool,
+    /// The distances in pixels or knee percentages at which the animation starts and ends.
     pub range: [f32; 2],
 }
 
@@ -170,6 +172,9 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
             horizontal: t.horizontal,
             scope: t.scope.into(),
             consumer: t.consumer,
+            knee: t
+                .range
+                .is_some_and(|(_, mask)| mask == exact_scene::motion::KNEE_MASK),
             range: t.range.unwrap_or_default().0,
         })
     });

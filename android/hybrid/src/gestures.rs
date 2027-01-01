@@ -348,7 +348,22 @@ impl HybridGestureSession {
             }
             self.engine
                 .set_drag_timeline(source, Some(follow.horizontal));
-            NamedTimeline::Source(source)
+            if follow.knee {
+                let x = self
+                    .engine
+                    .value(source, Property::Translate)
+                    .unwrap_or_default()
+                    .x;
+                self.engine.set_swipe_percent(
+                    source,
+                    self.runtime
+                        .swipe_percent(&self.engine, source, x)
+                        .unwrap_or_default(),
+                );
+                NamedTimeline::Knee(source)
+            } else {
+                NamedTimeline::Source(source)
+            }
         });
         self.engine
             .set_animation_timeline(node, Some((timeline, follow.range)));

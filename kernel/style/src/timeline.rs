@@ -27,8 +27,7 @@
 //! with the drag as the source, a deviation LLP 1001 declares: the
 //! timeline's position is that translate on the axis (`y` if unsaid), as
 //! presented, so a release's spring moves it too. Its consumers take two
-//! lengths in `animation-range`, since a drag has no length to take a
-//! percentage of and no named ranges.
+//! lengths in `animation-range` or two percentages of a swipe’s `knee`.
 //!
 //! The engine evaluates a consumer in the frame its source moves (D2); no
 //! app code runs per frame. Names resolve as CSS resolves them, in the
@@ -401,6 +400,7 @@ mod tests {
             ("0px 300px", "0px 300px"),
             ("20%", "20% normal"),
             ("10px 10px", "10px 10px"),
+            ("knee 0% knee -20%", "knee 0% knee -20%"),
             ("exit 0% exit 0%", "exit 0% exit 0%"),
             ("100%", "100% normal"),
             ("normal 300px", "normal 300px"),
@@ -425,6 +425,9 @@ mod tests {
             "10.px 10px",
             "a b",
             "1px 2px 3px",
+            "knee",
+            "knee 0% 20%",
+            "knee 0px knee 100%",
             "entry exit cover",
             "1em",
         ] {

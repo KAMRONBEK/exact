@@ -33,10 +33,10 @@ impl Pose {
         })
     }
 
-    /// Whether an element with this pose rests where one with the other does, in the same width.
+    /// Whether an element with this pose rests where one with the other does.
     /// Its box can have moved or grown.
     pub fn rests_at(&self, other: &Self) -> bool {
-        let read = |p: &Self| (p.offset, p.scale, p.rect.w);
+        let read = |p: &Self| (p.offset, p.scale);
         read(self) == read(other)
     }
 
@@ -45,6 +45,7 @@ impl Pose {
             offset: self.offset,
             scale: self.scale,
             height: self.rect.h,
+            swipe: None,
         }
     }
 
@@ -295,7 +296,7 @@ pub(super) fn attach(
             rest.show(&parent, &widget);
             if let Some(follow) = &follow {
                 let offset = held.unwrap_or(rest.origin().pose).offset;
-                follow(target, offset.map(f64::from));
+                follow(target, offset.map(f64::from), 0.);
             }
         };
         let mut state = tracker.borrow_mut();

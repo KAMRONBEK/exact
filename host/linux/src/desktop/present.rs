@@ -472,8 +472,12 @@ impl WindowState {
             motion.lift(frame.lifted, &self.widgets);
             motion.commit(frame.receipt.revision);
             for (target, native) in &self.widgets {
-                if let Some(offset) = native.rest.as_ref().and_then(|rest| rest.held()) {
-                    motion.dragged()(*target, offset);
+                if let Some(held) = native.rest.as_ref().and_then(|rest| rest.held()) {
+                    motion.dragged()(
+                        *target,
+                        held.offset.map(f64::from),
+                        held.swipe.unwrap_or_default(),
+                    );
                 }
             }
         }

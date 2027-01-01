@@ -64,6 +64,7 @@
     "view": 4
   },
   "view_ranges": ["cover", "contain", "entry", "exit", "entry_crossing", "exit_crossing"],
+  "knee_range": 6,
   "view_source": [
     ["name", "u32"],
     ["horizontal", "u8"],

@@ -471,6 +471,19 @@ pub unsafe extern "C" fn exact_gesture_next_deadline(raw: *mut c_void) -> f64 {
         .unwrap_or(-1.0)
 }
 
+/// The signed percentage of the swipe threshold at the presented translation.
+///
+/// # Safety
+/// `raw` must be a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_swipe_percent(raw: *mut c_void, node: u64, x: f64) -> f64 {
+    let session = gesture_session!(raw);
+    session
+        .runtime
+        .swipe_percent(&session.engine, node, x)
+        .unwrap_or_default()
+}
+
 /// Gives the layout width of `node` before a contact begins on it.
 ///
 /// # Safety

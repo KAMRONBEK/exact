@@ -94,7 +94,9 @@ import UIKit
     for (node, view) in consumers where view == nil {
       guard let row = rows[node] else { continue }
       host.seek(
-        node, specs: row.specs, progress: row.timeline.dragProgress(at), byFinger: true,
+        node, specs: row.specs,
+        progress: row.timeline.dragProgress(at, knee: swipePercent(session, id, at)),
+        byFinger: true,
         on: session)
     }
   }

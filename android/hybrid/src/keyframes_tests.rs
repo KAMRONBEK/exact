@@ -316,6 +316,16 @@ const CARD: u64 = 7;
 
 /// A linear fade from nothing over the first 64 dp that the card moves to the right.
 fn follow(session: &mut HybridGestureSession, source: u32, still: bool) {
+    follow_range(session, source, still, 0, 64.);
+}
+
+fn follow_range(
+    session: &mut HybridGestureSession,
+    source: u32,
+    still: bool,
+    percent_mask: u8,
+    end: f32,
+) {
     let fade = WireAnim {
         delay_ms: 0.,
         fill_mode: 3,
@@ -328,13 +338,45 @@ fn follow(session: &mut HybridGestureSession, source: u32, still: bool) {
         consumer: 1,
         horizontal: true,
         drag: true,
-        percent_mask: 0,
-        range: [0., 64.],
+        percent_mask,
+        range: [0., end],
         scope: Vec::new(),
     };
     let wire = encode_base64_motion(&[fade], &[], Some(&timeline)).unwrap();
     let played = session.play_keyframes(BOX, &wire, 0., still);
     assert_eq!(played, Some(true));
+}
+
+#[test]
+fn knee_range_keeps_the_width_until_the_next_swipe() {
+    let mut s = rested();
+    s.set_still(true);
+    assert_ne!(
+        s.register_dsl(CARD, "swipe(both, knee=25%, haptic=both)"),
+        0
+    );
+    follow_range(&mut s, CARD as u32, true, wire::KNEE_MASK, 100.);
+    let sample = |s: &mut HybridGestureSession, phase, x, t| {
+        s.step_pointer(1, phase, x, 0., t, 400., 100., &[CARD]);
+        shown(s, t).0[5]
+    };
+    s.measure(CARD, 400.);
+    sample(&mut s, 0, 0., 0.);
+    sample(&mut s, 1, 12., 0.01);
+    for (x, opacity, t) in [(50., 0.5, 0.1), (100., 1., 0.2), (80., 0.8, 0.3)] {
+        assert_eq!(sample(&mut s, 1, 12. + x, t), opacity);
+    }
+    s.measure(CARD, 300.);
+    assert_eq!(shown(&mut s, 0.31).0[5], 0.8);
+    assert_eq!(s.take_haptics().len(), 2);
+    assert_eq!(sample(&mut s, 2, 92., 0.4), 0.);
+    assert!(s.take_commits().is_empty());
+    s.measure(CARD, 300.);
+    sample(&mut s, 0, 0., 0.5);
+    sample(&mut s, 1, 12., 0.51);
+    assert_eq!(sample(&mut s, 1, 87., 0.6), 1.);
+    sample(&mut s, 2, 87., 0.7);
+    assert_eq!(s.take_commits().len(), 1);
 }
 
 #[test]

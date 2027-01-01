@@ -62,3 +62,26 @@ fn names_what_cannot_follow(target: &str) {
         }
     }
 }
+
+#[test]
+fn only_a_swipe_gives_a_drag_a_knee() {
+    for target in ["android", "linux"] {
+        let mark = MARK.replace("0px 64px", "knee 0% knee -20%");
+        for errors in check(target, &DRAG.replace("64", "25%"), &mark) {
+            assert!(errors.is_empty(), "{errors:?}");
+        }
+        for card in [
+            "",
+            r#"gesture="detents(translate, 0, 100)" -exact-drag-timeline="--grade y""#,
+        ] {
+            for errors in check(target, card, &mark) {
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.message.contains("knee") && e.message.contains("swipe")),
+                    "{errors:?}"
+                );
+            }
+        }
+    }
+}

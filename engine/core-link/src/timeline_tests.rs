@@ -167,6 +167,14 @@ component App
         let value = exact_core_plan::literal_value(&plan, &b).unwrap();
         crate::parse_style(&plan, &b, &value).unwrap()
     };
+    let knee = source.replace("0px 64px", "knee 0% knee -20%");
+    assert_eq!(
+        parsed(&knee, StyleId::AnimationRange),
+        Declaration::Timeline(Timeline::Range(
+            [0, (-20f32).to_bits()],
+            exact_scene::motion::KNEE_MASK
+        ))
+    );
     for (axis, horizontal) in [(" x", true), (" y", false), ("", false)] {
         let source = source.replace(" x\"", &format!("{axis}\""));
         let Declaration::Timeline(Timeline::Consumer(name)) =

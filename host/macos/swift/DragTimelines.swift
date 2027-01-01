@@ -22,7 +22,10 @@ extension MacTimelines {
   func follow(_ source: UInt32, _ x: CGFloat, _ host: SessionView) {
     guard let consumers = drags.targets[source] else { return }
     for id in consumers {
-      host.fades.seek(id, rows[id]?.timeline.dragProgress(Double(x)), host, byFinger: true)
+      let progress = rows[id]?.timeline.dragProgress(
+        Double(x),
+        knee: exact_gesture_swipe_percent(host.pointerInput.raw, UInt64(source), Double(x)))
+      host.fades.seek(id, progress, host, byFinger: true)
     }
   }
 }

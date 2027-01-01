@@ -80,7 +80,7 @@ final class GestureSessionHost {
     if still && displayLink != nil { display(at: CACurrentMediaTime()) }
   }
 
-  private static func installed(_ host: SessionView) -> GestureSessionHost? {
+  static func installed(_ host: SessionView) -> GestureSessionHost? {
     objc_getAssociatedObject(host, gestureSessionAssocKey) as? GestureSessionHost
   }
 

@@ -82,19 +82,24 @@ pub(super) fn checks() -> String {
         },
     );
     // A swipe left runs a range that descends.
-    let [right, left, percent] =
-        [([0., 64.], 0), ([0., -64.], 0), ([0., 100.], 3)].map(|(range, percent_mask)| {
-            let range = WireTimeline {
-                consumer: 2,
-                range,
-                percent_mask,
-                ..Default::default()
-            };
-            encode(
-                &[anim_op("fade", 1000., 0., 1., 0, 3, false, 0., 1.)],
-                range,
-            )
-        });
+    let [right, left, percent, knee] = [
+        ([0., 64.], 0),
+        ([0., -64.], 0),
+        ([0., 100.], 3),
+        ([0., 100.], exact_scene::motion::KNEE_MASK),
+    ]
+    .map(|(range, percent_mask)| {
+        let range = WireTimeline {
+            consumer: 2,
+            range,
+            percent_mask,
+            ..Default::default()
+        };
+        encode(
+            &[anim_op("fade", 1000., 0., 1., 0, 3, false, 0., 1.)],
+            range,
+        )
+    });
     let [across, down] = [true, false].map(|horizontal| {
         let source = WireTimeline {
             source: 2,
@@ -379,12 +384,16 @@ pub(super) fn checks() -> String {
       root.refreshMotionAppearance()
       shows(0.25, 0, "a timeline that mounts during a drag")
       check(endless.alpha == 1, "a percentage of a drag had an effect")
+      tree.keyframeWires[5] = Array({knee:?}.utf8)
+      root.syncMotionApply([5])
+      check(abs(endless.alpha - 0.25) < 0.001, "the knee range did not bind")
       for (x, right, left) in [(32.0, 0.5, 0.0), (64, 1, 0), (90, 1, 0), (8, 0.125, 0), (0, 0, 0),
         (-32, 0, 0.5), (-80, 0, 1)] as [(Double, CGFloat, CGFloat)]
       {{
         drag(x, 500)
         check(card.layer.transform.m41 == x, "the card left the finger")
         shows(right, left, "drag at \(x)")
+        check(abs(endless.alpha - right) < 0.001, "the knee did not follow the card")
       }}
       host.reduceMotionOverride = true
       root.refreshMotionAppearance()

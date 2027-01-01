@@ -32,11 +32,27 @@ pub(crate) fn declare(plan: &Plan, style: &StyleProps, id: StyleId, css: &mut St
         RowValue::AnimationTimeline(t) => {
             if let Some(name) = t.name().filter(|name| drags.contains(*name)) {
                 // With no drag in scope, `none` makes the whole animation invalid: no effect.
-                *css = format!("--exact-run:paused;--exact-progress:calc((var(--exact-at{name},none) - var(--exact-from))/(var(--exact-to) - var(--exact-from)));");
+                let at = if plan.facts.motion.knee_range {
+                    "var(--exact-position)".to_owned()
+                } else {
+                    format!("var(--exact-at{name},none)")
+                };
+                *css = format!("--exact-run:paused;--exact-progress:calc(({at} - var(--exact-from))/(var(--exact-to) - var(--exact-from)));");
+                if plan.facts.motion.knee_range {
+                    write!(css, "--exact-points:var(--exact-at{name},none);--exact-percent:var(--exact-knee{name},none);").unwrap();
+                }
             }
         }
         RowValue::AnimationRange(range) => {
-            if let Some([from, to]) = range.lengths() {
+            if let Some([from, to]) = range.lengths().or_else(|| range.knee()) {
+                if plan.facts.motion.knee_range {
+                    let unit = if range.knee().is_some() {
+                        "percent"
+                    } else {
+                        "points"
+                    };
+                    write!(css, "--exact-position:var(--exact-{unit});").unwrap();
+                }
                 // An empty range steps from the start to the end.
                 let from = if from == to { from - 1e-3 } else { from };
                 let [from, to] = [from, to].map(fmt_css_num);
@@ -54,11 +70,17 @@ pub(crate) fn declare(plan: &Plan, style: &StyleProps, id: StyleId, css: &mut St
             }
             for name in names {
                 write!(css, "--exact-at{name}:0;").unwrap();
+                if plan.facts.motion.knee_range {
+                    write!(css, "--exact-knee{name}:0;").unwrap();
+                }
             }
         }
         RowValue::DragTimeline(drag) => {
             if let Some(name) = &drag.name {
                 write!(css, "--exact-at{name}:0;").unwrap();
+                if plan.facts.motion.knee_range {
+                    write!(css, "--exact-knee{name}:0;").unwrap();
+                }
             }
         }
         _ => {}

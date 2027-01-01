@@ -24,12 +24,20 @@ impl Timeline {
 pub(super) struct Follow {
     pub timeline: NamedTimeline,
     pub horizontal: bool,
+    knee: bool,
     range: [f64; 2],
     /// Where the dragged element stands without the drag.
     pub rest: [f64; 2],
 }
 
 impl Follow {
+    pub(super) fn binding(self) -> NamedTimeline {
+        match self.timeline {
+            NamedTimeline::Source(id) if self.knee => NamedTimeline::Knee(id),
+            other => other,
+        }
+    }
+
     pub(super) fn read(
         scene: &exact_scene::Snapshot,
         companion: &TerminalCompanion,
@@ -55,6 +63,7 @@ impl Follow {
                 _ => NamedTimeline::Inactive,
             },
             horizontal: found.is_ok_and(|id| names(id).is_some_and(|t| t.horizontal)),
+            knee: style.knee,
             range: style.range.map(f64::from),
             rest: moved.unwrap_or_default().map(f64::from),
         })
@@ -133,7 +142,7 @@ impl State {
         let moved = &self.boxes[&key];
         let mut list = moved.animations.clone();
         let timeline = moved.timeline;
-        let bound = timeline.drag().map(|f| (f.timeline, f.range));
+        let bound = timeline.drag().map(|f| (f.binding(), f.range));
         if self.still && bound.is_none() {
             crate::end_at_once(&mut list);
         }

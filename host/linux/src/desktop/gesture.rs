@@ -74,21 +74,32 @@ pub(super) struct Held {
     pub offset: [f32; 2],
     pub scale: f32,
     pub height: i32,
+    pub swipe: Option<f64>,
 }
 
 impl Rest {
+    pub fn new(origin: Origin) -> Self {
+        Self {
+            origin: Cell::new(origin),
+            held: Cell::default(),
+            resizes: Cell::default(),
+        }
+    }
+
     pub fn origin(&self) -> Origin {
         self.origin.get()
     }
 
     /// Whether a contact goes on. A frame that only draws the element anew or moves it in the
     /// layout leaves it. A reply ends it, because the element can stand for something else now, and
-    /// so does another translation, scale or width.
+    /// so does another translation or scale. A swipe keeps its initial width.
     pub fn keeps(&self, began: &Origin) -> bool {
         let now = self.origin.get();
         let height = |origin: &Origin| self.resizes.get().then(|| origin.pose.held().height);
         now.deliveries == began.deliveries
             && now.pose.rests_at(&began.pose)
+            && (now.pose.width() == began.pose.width()
+                || self.held.get().is_some_and(|h| h.swipe.is_some()))
             && height(&now) == height(began)
     }
 
@@ -105,8 +116,8 @@ impl Rest {
     }
 
     /// The translation that a contact gives the element now.
-    pub fn held(&self) -> Option<[f64; 2]> {
-        self.held.get().map(|held| held.offset.map(f64::from))
+    pub fn held(&self) -> Option<Held> {
+        self.held.get()
     }
 
     pub fn show(&self, parent: &Fixed, widget: &Widget) {
@@ -182,13 +193,17 @@ impl Drag {
     fn restore(&self, rest: &Rest, parent: &Fixed, widget: &Widget) {
         rest.hold(None);
         rest.show(parent, widget);
-        self.follow(self.origin.pose.offset);
+        self.follow(self.origin.pose.held());
     }
 
     /// Take the animations that name this drag where it is.
-    fn follow(&self, offset: [f32; 2]) {
+    fn follow(&self, held: Held) {
         if let Some(follow) = self.follow.as_ref().filter(|_| !self.resizes) {
-            follow(self.target, offset.map(f64::from));
+            follow(
+                self.target,
+                held.offset.map(f64::from),
+                held.swipe.unwrap_or_default(),
+            );
         }
     }
 
@@ -200,6 +215,11 @@ impl Drag {
             Some(at) => held.offset = [at.x as f32, at.y as f32],
             None => {}
         }
+        held.swipe = self.runtime.swipe_percent(
+            &self.engine,
+            u64::from(self.target.node),
+            held.offset[0].into(),
+        );
         held
     }
 
@@ -303,11 +323,7 @@ pub(super) fn attach(
     follow: Option<motion::Dragged>,
 ) -> Result<Rc<Rest>, String> {
     let pose = photo::Pose::from_control(c)?;
-    let rest = Rc::new(Rest {
-        origin: Cell::new(Origin { pose, deliveries }),
-        held: Cell::default(),
-        resizes: Cell::default(),
-    });
+    let rest = Rc::new(Rest::new(Origin { pose, deliveries }));
     let (kind, spec) = c
         .meta
         .dataset
@@ -478,7 +494,7 @@ pub(super) fn attach(
         let hit = drag.hit.clone();
         let deliveries = drag.origin.deliveries;
         let place = drag.held();
-        drag.follow(place.offset);
+        drag.follow(place);
         let scroll = drag.handoff.as_ref().map(|h| (h.axis.clone(), h.offset));
         drop(held);
         if claims && !claim(g, &hit) {

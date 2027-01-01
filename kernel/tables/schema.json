@@ -4552,7 +4552,7 @@
       "bit": 149,
       "field": "animation_range",
       "codec": "animation-range",
-      "_comment": "@ref LLP 1057.003 D1, D5: CSS `animation-range`, each end `normal | <length-percentage> | <timeline-range-name> <length-percentage>?` (one pair; a list is refused): where on the timeline the animations run 0% to 100%. A drag timeline's consumer takes two lengths, or stays on the clock.",
+      "_comment": "@ref LLP 1057.003 D1, D5: CSS `animation-range`, each end `normal | <length-percentage> | <timeline-range-name> <length-percentage>?` (one pair; a list is refused): where on the timeline the animations run 0% to 100%. A drag takes two lengths. A swipe also takes two signed percentages of its named `knee` range.",
       "cold": true
     },
     {

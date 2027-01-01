@@ -558,3 +558,23 @@ fn menu_edits_invalidate_the_development_host() {
         assert_ne!(key(source), original, "{source}");
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_missing_drag_timeline_typechecks_without_gestures() {
+    let config = super::MacosAppConfig::defaults_for("Cards");
+    let plan = contract::compile(
+        r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    column -exact-drag-timeline="none":
+      text "Card" animation="fade 1s" animation-timeline="--missing"
+"#,
+    )
+    .unwrap();
+    let selected = super::select_for_plan(&plan, &config, true);
+    assert!(!selected.swipes);
+    typechecks(&selected, false);
+}

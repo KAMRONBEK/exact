@@ -515,6 +515,14 @@ impl Engine {
         removed.is_some()
     }
 
+    /// A hold and its return share an owner. An authored transition has none.
+    pub(crate) fn has_hold_or_return(&self, node: u64, property: Property) -> bool {
+        self.slots
+            .get(&(node, property))
+            .and_then(Slot::owner)
+            .is_some()
+    }
+
     /// Whether this property is held or has a running curve, including delay.
     /// Equality with its target does not imply rest: a spring may carry velocity
     /// at zero displacement. Holds are active here but remain clock-quiescent.

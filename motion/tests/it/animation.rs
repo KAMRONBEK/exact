@@ -802,3 +802,20 @@ fn none_can_take_timing_but_cannot_share_a_transition_list() {
         assert!(Transitions::parse(text).is_err(), "{text}");
     }
 }
+
+#[test]
+fn a_knee_timeline_seeks_when_its_source_appears() {
+    let sample = |e: &Engine| e.sampled_value(NODE, Property::Opacity).map(|v| v.x);
+    let mut e = Engine::new();
+    observe(&mut e, Property::Opacity, 1.);
+    e.set_animations(NODE, &row("fade 1s linear both")).unwrap();
+    e.set_animation_timeline(NODE, Some((NamedTimeline::Knee(9), [-100., 100.])));
+    assert_eq!(sample(&e), Some(0.));
+    for _ in 0..2 {
+        e.set_drag_timeline(9, Some(true));
+        assert_eq!(sample(&e), Some(0.5));
+        e.set_swipe_percent(9, -50.);
+        assert_eq!(sample(&e), Some(0.25));
+        e.set_drag_timeline(9, None);
+    }
+}

@@ -133,6 +133,7 @@ fn keyframes_that_follow_a_drag_leave_the_timing_of_its_source() {
     let mut s = photo();
     clock(&mut s, [LINEAR; 3], 0.);
     let follow = crate::keyframes::Follow {
+        knee: false,
         source: Some(8),
         horizontal: true,
         range: [0., 100.],

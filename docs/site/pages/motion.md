@@ -692,7 +692,10 @@ component App:
 ```
 
 - The value is a name and an axis, `x` or `y`. Without an axis it is `y`. The timeline reads how far the element has moved on screen, during the drag and while it springs back. No action runs until the swipe commits.
-- Write `animation-range` as two lengths. A drag to the left or up is negative, so its range descends. A drag has no length to take a percentage of, and the check refuses one.
+- For a fixed distance, write `animation-range` as two lengths. A drag to the left or up is negative, so its range descends.
+- To follow a swipe from rest to its commit distance, use `animation-range="knee 0% knee 100%"` for the right or `animation-range="knee 0% knee -100%"` for the left. Use `knee 0% knee 20%` to finish in the first fifth. Moving the card with a `translate` transition while it is at rest leaves the swipe at 0%.
+- Write the whole range as a literal or choose between literals. Every value of `animation-timeline` for a `knee` range must name a swipe. The check refuses a choice between a swipe and `auto` or `none`. It cannot check for `knee` in a string assembled at runtime on another timeline. A drag has no total length, so the check refuses bare percentages.
+- With `knee=25%` on a 400-point card, the right mark reaches half opacity at 50 points and full opacity at 100. If the card narrows to 300 points while held at 80, the mark stays at 80% and releasing there commits nothing. The next swipe reaches full opacity and commits at 75 points.
 - Put the style on the element that moves along the named axis. On iOS, if a separate handle uses `transformDragFor="photo"`, put the timeline on the ancestor with `id="photo"`. Otherwise give the element its own `gesture`. A `swipe` moves along `x`, `detents(translate, ...)` along `y` and `photo-transform` along both. The check refuses the style on any other element, such as one that only takes a `tap` or `long-press`, on a drag handle for another element and beside `scroll-timeline`.
 - Animate an element inside or outside the dragged one, not the dragged one itself, because its gesture already sets its `translate`, `scale`, `rotate` and `opacity`. To fade the whole card, put its look and the animation on a `box` inside it.
 - Give a drag timeline a different name from any `scroll-timeline` or `view-timeline`. The check refuses a shared name anywhere in the app.
@@ -1533,7 +1536,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `host.macos.drag-timeline` | macOS | Give a box with a `swipe` gesture an `x` timeline, such as `-exact-drag-timeline="--grade x"`. |
 | `host.ios.drag-timeline` | iOS | Neither the element’s own `gesture` nor a descendant’s `transformDragFor` moves it along the axis of its `-exact-drag-timeline`, or the element also has `scroll-timeline`, `transformDragFor` or `heightDragFor`. |
 | `host.ios.drag-timeline-name`, `host.macos.drag-timeline-name` | iOS, macOS | A drag uses the same timeline name as a `scroll-timeline` or a `view-timeline`. Give each timeline its own name. |
-| `host.ios.drag-timeline-range`, `host.macos.drag-timeline-range` | iOS, macOS | An animation that follows a drag has no `animation-range` of two lengths, such as `0px 64px`. |
+| `host.ios.drag-timeline-range`, `host.macos.drag-timeline-range` | iOS, macOS | Use two lengths such as `0px 64px` for a drag, or two named percentages such as `knee 0% knee 100%` for a swipe. |
 | `host.ios.drag-timeline-self`, `host.macos.drag-timeline-self` | iOS, macOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `command.motion.then` | iOS and macOS apps with a `collection`, and iOS apps with a `canvas` drawer | `motion("card", then=advance)`. |

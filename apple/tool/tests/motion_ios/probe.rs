@@ -529,6 +529,7 @@ enum GestureSessionHost {{
   }}
 }}
 {gesture_hooks}
+@MainActor func swipePercent(_: SessionView, _: UInt32, _ x: Double) -> Double {{ x / 64 * 100 }}
 @MainActor func keyframeShadows(_ view: SessionView, _ id: UInt32) -> [CALayer] {{
   outerShadowLayers(view, id)
 }}

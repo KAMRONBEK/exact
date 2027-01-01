@@ -140,6 +140,7 @@ pub(crate) struct Follow {
     /// The node whose gesture moves it. Without one the keyframes have no effect.
     pub source: Option<u64>,
     pub horizontal: bool,
+    pub knee: bool,
     pub range: [f64; 2],
 }
 
@@ -173,8 +174,9 @@ impl crate::gestures::HybridGestureSession {
                 .and_then(|m| m.timeline.as_ref())
                 .filter(|t| t.consumer != 0)
                 .map(|t| Follow {
-                    // A drag has no length to take a percentage of.
-                    source: (t.source != 0 && t.percent_mask == 0).then_some(t.source.into()),
+                    source: (t.source != 0 && matches!(t.percent_mask, 0 | wire::KNEE_MASK))
+                        .then_some(t.source.into()),
+                    knee: t.percent_mask == wire::KNEE_MASK,
                     horizontal: t.horizontal,
                     range: t.range.map(f64::from),
                 });

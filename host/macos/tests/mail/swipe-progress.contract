@@ -22,6 +22,7 @@ component App:
         translate=(moved ? "16px 0px" : "0px 0px")
         transition="translate 2s linear" swipeleft=note("L") swiperight=note("R")
         text "Good" testId="good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+        text "Threshold" testId="threshold" animation="fade 1s linear both" animation-timeline="--grade" animation-range="knee 0% knee 100%"
         button "Answer" width=320 height=56 testId="answer" press=note("A")
       text "Again" testId="again" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px -64px"
       button "Shorten" press=shorten testId="change"

@@ -171,7 +171,18 @@ pub(super) fn generate(table: &Value, lists: bool) -> (String, String, String) {
     }
     rust += "}\n";
     views += "}\n";
-    (rust, generate_swift(&spec, false, lists), views)
+    let mut basic = generate_swift(&spec, false, lists);
+    // On a swipe both edges name the knee and both offsets are percentages.
+    let knee = table["knee_range"].as_u64().unwrap() as usize;
+    assert!((ranges.len()..8).contains(&knee));
+    writeln!(rust, "pub const KNEE_RANGE: u8 = {knee};").unwrap();
+    let mask = 3 | (knee << 2) | (knee << 5);
+    writeln!(rust, "pub const KNEE_MASK: u8 = {mask};").unwrap();
+    for swift in [&mut basic, &mut views] {
+        writeln!(swift, "extension MotionTimeline {{ static let kneeMask: UInt8 = {mask} }}")
+            .unwrap();
+    }
+    (rust, basic, views)
 }
 
 fn generate_rust(s: &MotionSpec, lists: bool) -> String {
@@ -310,7 +321,7 @@ impl WireTimeline {{
     }}
 
     fn validate(&self) -> Result<(), &'static str> {{
-        if (self.percent_mask >> 2 & 7) >= {range_count} || self.percent_mask >> 5 >= {range_count}
+        if (self.percent_mask != KNEE_MASK && ((self.percent_mask >> 2 & 7) >= {range_count} || self.percent_mask >> 5 >= {range_count}))
             || self.view().is_some_and(|v| v.name == 0 || v.percent_mask > 3 || !v.inset.iter().all(|x| x.is_finite()))
             || !self.range.iter().all(|x| x.is_finite())
             || (self.view().is_none() && self.source == 0 && self.consumer == 0 && self.scope.is_empty())
@@ -1297,7 +1308,8 @@ enum MotionWire {{
     if v == timelineVersion {{
       guard let source = cursor.u32(), let consumer = cursor.u32(),
         let axis = cursor.u8(), (axis & ~(axisHorizontal | axisDrag | axisView)) == 0,
-        let mask = cursor.u8(), (mask >> 2 & 7) < {range_count}, mask >> 5 < {range_count},
+        let mask = cursor.u8(),
+        mask == MotionTimeline.kneeMask || ((mask >> 2 & 7) < {range_count} && mask >> 5 < {range_count}),
         let start = cursor.f32(), start.isFinite, let end = cursor.f32(), end.isFinite,
         let count = cursor.u16(), source != 0 || consumer != 0 || count > 0 || axis & axisView != 0
       else {{ return nil }}

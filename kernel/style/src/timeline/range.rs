@@ -4,10 +4,7 @@
 //! Each end is `normal`, a `<length-percentage>` along the whole timeline,
 //! or a named timeline range and a `<length-percentage>` along it
 //! (`exit -100%`, `entry 20px`). A view progress timeline has the six
-//! named ranges ([`RangeName`]); a scroll progress timeline and a drag
-//! have none, so a name on one stands for the whole timeline, as Chrome
-//! reads it. A drag has no length to take a percentage of either: its
-//! consumer's range is two lengths, or it is not bound at all.
+//! view ranges. A swipe has one named range from rest to its knee.
 
 use exact_motion::word::strip_unit;
 use std::fmt::Write;
@@ -58,9 +55,7 @@ impl Offset {
     }
 }
 
-/// A view progress timeline's named ranges (Scroll-driven Animations 1
-/// §3.1), each a stretch of scroll offsets where the subject's border box
-/// stands so against the scrollport.
+/// Named ranges of a view timeline (Scroll-driven Animations 1 §3.1) or a swipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RangeName {
     /// From the subject's start edge at the scrollport's end edge to its end
@@ -77,16 +72,19 @@ pub enum RangeName {
     EntryCrossing,
     /// The subject's start edge, then its end edge, at the scrollport's start edge.
     ExitCrossing,
+    /// Signed displacement from rest as a percentage of the swipe threshold.
+    Knee,
 }
 
 impl RangeName {
-    const NAMES: [(&'static str, Self); 6] = [
+    const NAMES: [(&'static str, Self); 7] = [
         ("cover", Self::Cover),
         ("contain", Self::Contain),
         ("entry", Self::Entry),
         ("exit", Self::Exit),
         ("entry-crossing", Self::EntryCrossing),
         ("exit-crossing", Self::ExitCrossing),
+        ("knee", Self::Knee),
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -117,7 +115,7 @@ impl RangeName {
             end_at_end.max(start_at_start),
         ];
         match self {
-            Self::Cover => [start_at_end, end_at_start],
+            Self::Cover | Self::Knee => [start_at_end, end_at_start],
             Self::Contain => contain,
             Self::Entry => [start_at_end, contain[0]],
             Self::Exit => [contain[1], end_at_start],
@@ -228,7 +226,23 @@ impl AnimationRange {
             [start, end] => [*start, *end],
             _ => return None,
         };
-        Some(Self(Some(ends)))
+        let range = Self(Some(ends));
+        if ends.iter().any(|e| e.name == Some(RangeName::Knee))
+            && (tlen != 4 || range.knee().is_none())
+        {
+            return None;
+        }
+        Some(range)
+    }
+
+    /// Both signed percentages of the same swipe threshold.
+    pub fn knee(&self) -> Option<[f32; 2]> {
+        let percent = |e: RangeEdge| match (e.name, e.offset) {
+            (Some(RangeName::Knee), Offset::Percent(p)) => Some(p),
+            _ => None,
+        };
+        let [a, b] = self.0?;
+        Some([percent(a)?, percent(b)?])
     }
 
     /// The declaration's value.

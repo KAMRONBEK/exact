@@ -557,6 +557,7 @@ pub(super) fn timeline(
             for (i, edge) in ends.iter().enumerate() {
                 let code = match edge.name.unwrap_or(Cover) {
                     Cover => view_range::COVER,
+                    Knee => exact_scene::motion::KNEE_RANGE,
                     Contain => view_range::CONTAIN,
                     Entry => view_range::ENTRY,
                     Exit => view_range::EXIT,

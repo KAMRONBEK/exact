@@ -23,6 +23,7 @@ bool exact_gesture_node_failed(void *, uint64_t);\n\
 uint32_t exact_gesture_step_pointer(void *, uint32_t, uint32_t, double, double, double, double, double, const uint64_t *, size_t);\n\
 uint32_t exact_gesture_advance(void *, double);\n\
 double exact_gesture_next_deadline(void *);\n\
+double exact_gesture_swipe_percent(void *, uint64_t, double);\n\
 void exact_gesture_measure(void *, uint64_t, double);\n\
 void exact_gesture_detach_node(void *, uint64_t);\n\
 void exact_gesture_unregister_node(void *, uint64_t);\n\

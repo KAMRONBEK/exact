@@ -129,7 +129,7 @@ impl Motion {
 
     #[cfg(test)]
     pub fn timeline(&self) -> Option<NamedTimeline> {
-        self.timeline.drag().map(|f| f.timeline)
+        self.timeline.drag().map(Follow::binding)
     }
 
     pub fn read(
@@ -221,7 +221,7 @@ pub(super) trait Play {
     fn plays(&self) -> Rc<dyn uniform::Plays>;
 }
 
-pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2])>;
+pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2], f64)>;
 
 /// An open menu. The window lifts it out of the boxes around it, which can still hide it.
 pub(super) struct Lifted {
@@ -966,12 +966,18 @@ impl Player {
     }
 
     /// The animations that follow this element go where its drag is, without the clock.
+    #[cfg(test)]
     pub(super) fn drag(&self, source: Target, translation: [f64; 2]) {
+        self.drag_at(source, translation, 0.);
+    }
+
+    fn drag_at(&self, source: Target, translation: [f64; 2], percent: f64) {
         let source = key(source);
         let mut state = self.state.borrow_mut();
         if !state.sources.contains(&source) {
             return;
         }
+        state.engine.set_swipe_percent(source, percent);
         state.drag(source, translation);
         if state.draw() {
             self.request_pose();
@@ -1252,6 +1258,7 @@ impl Player {
             state.sources.insert(source);
             state.engine.set_drag_timeline(source, Some(horizontal));
             // A frame ends the drag. A change of the setting does not.
+            state.engine.set_swipe_percent(source, 0.);
             state.drag(source, rest);
         }
         state.animate(key, restart);
@@ -1471,9 +1478,9 @@ impl Play for Rc<Player> {
 
     fn dragged(&self) -> Dragged {
         let player = Rc::downgrade(self);
-        Rc::new(move |source, translation| {
+        Rc::new(move |source, translation, percent| {
             if let Some(player) = player.upgrade() {
-                player.drag(source, translation);
+                player.drag_at(source, translation, percent);
             }
         })
     }

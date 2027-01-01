@@ -49,6 +49,7 @@ extension ExactMacAppDelegate {
     renderer.bounds = root.bounds
     defer { renderer.layer = nil }
     func distance() -> CGFloat { card.frame.minX - home }
+    var knee: CGFloat = 64
     func check(_ expected: CGFloat) {
       CATransaction.flush()
       renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
@@ -63,6 +64,10 @@ extension ExactMacAppDelegate {
       }
       let good = opacity("good")
       let again = opacity("again")
+      let threshold = opacity("threshold")
+      guard abs(threshold - min(1, max(0, expected / knee))) < 0.02 else {
+        fail("threshold opacity \(threshold) at \(expected) of \(knee)")
+      }
       guard abs(distance() - expected) < 1,
         abs(good - min(1, max(0, expected / 64))) < 0.02,
         abs(again - min(1, max(0, -expected / 64))) < 0.02
@@ -92,6 +97,7 @@ extension ExactMacAppDelegate {
     let caught = distance()
     guard caught > 8, result().isEmpty else { fail("lost the return at \(caught)") }
     send(.leftMouseDown, 0)
+    knee = 56
     check(caught)
     let travel = 64 - caught
     send(.leftMouseDragged, travel)

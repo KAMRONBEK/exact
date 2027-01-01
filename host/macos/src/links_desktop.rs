@@ -731,7 +731,7 @@ struct MacPress {
                 exact_apple_tool::build::NO_VIEW_TIMELINE
             },
             include_str!("../swift/Timelines.swift"),
-            if selected.drag_timelines { include_str!("../swift/DragTimelines.swift") } else { r#"
+            if selected.swipes && selected.drag_timelines { include_str!("../swift/DragTimelines.swift") } else { r#"
 struct MacDragTargets {
   func reset() {}
   func remove(_: UInt32) {}

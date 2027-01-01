@@ -88,6 +88,8 @@ fn seeded_name_without_one_drag_in_its_scope_follows_nothing() {
     };
     use exact_motion::NamedTimeline::{Inactive, Missing, Source};
     assert!(matches!(bound(DRAG), Source(_)));
+    let knee = DRAG.replace("0px 64px", "knee 0% knee -20%");
+    assert!(matches!(bound(&knee), exact_motion::NamedTimeline::Knee(_)));
     assert_eq!(bound(&DRAG.replace(scope, "")), Missing);
     assert_eq!(
         bound(&DRAG.replace(card, &format!("{card}{second}"))),
@@ -165,5 +167,42 @@ fn follow_the_pointer(source: &str, name: &str, stays: bool) {
         stage.wait();
         assert_eq!((left(), stage.widget().opacity()), (0., 0.), "cancelled");
         run(&["mouseup", "1"]);
+    }
+}
+
+#[test]
+fn only_a_swipe_keeps_its_position_when_the_card_narrows() {
+    use crate::desktop::{
+        gesture::{Origin, Rest},
+        photo::Pose,
+    };
+    let origin = |width| {
+        let source = DRAG.replace("width=240", &format!("width={width}"));
+        let host = boot(&source);
+        let card = target(&host, "card");
+        let frames = replies_with::<true>(host, [Action::End], Options::default());
+        let control = frames[0]
+            .controls
+            .iter()
+            .find(|c| c.target == card)
+            .unwrap();
+        let pose = Pose::from_control(control).unwrap();
+        assert_eq!(pose.width(), f64::from(width));
+        Origin {
+            pose,
+            deliveries: 0,
+        }
+    };
+    let began = origin(400);
+    let narrow = origin(300);
+    for swipe in [None, Some(80.)] {
+        let rest = Rest::new(began);
+        let mut held = began.pose.held();
+        held.swipe = swipe;
+        held.offset[0] = 80.;
+        rest.hold(Some(held));
+        rest.settle(narrow);
+        assert_eq!(rest.keeps(&began), swipe.is_some());
+        assert_eq!(rest.held().and_then(|h| h.swipe), swipe);
     }
 }

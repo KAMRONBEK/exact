@@ -250,18 +250,26 @@ fn a_gesture_compiles_beside_a_scroll_timeline_with_and_without_a_drag_timeline(
   from opacity=0
   to opacity=1
 component App:
+  state on = true
   view:
     column:
       scroll height=100 scroll-timeline="--feed y":
         text "Row" animation="fade 1s linear both" animation-timeline="--feed" animation-range="0px 16px"
-      box gesture="swipe(right)" DRAG:
+      box DRAG:
         text "Card"
 "#;
     for (name, drag) in [
-        ("swipe-beside-scroll", ""),
-        ("drag-beside-scroll", r#"-exact-drag-timeline="--card x""#),
+        ("swipe-beside-scroll", r#"gesture="swipe(right)""#),
+        (
+            "disabled-drag",
+            r#"-exact-drag-timeline=(on ? "none" : "none")"#,
+        ),
+        (
+            "drag-beside-scroll",
+            r#"gesture="swipe(right)" -exact-drag-timeline="--card x""#,
+        ),
     ] {
-        let source = source.replace(" DRAG", format!(" {drag}").trim_end());
+        let source = source.replace("DRAG", drag);
         let object =
             compile_contract(name, &source).unwrap_or_else(|error| panic!("{name}: {error}"));
         let symbols = nm_symbols(&object);
