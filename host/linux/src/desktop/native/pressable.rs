@@ -220,10 +220,11 @@ pub(super) fn framed(frame: bool) -> Button {
     button.build().upcast()
 }
 
-/// Where a box or a button notes that it is the active element.
+/// Where a box, a button or a text with a press notes that it is the active element.
 pub(in crate::desktop) fn marker(w: &Widget) -> Option<&active::Mark> {
     let group = w.downcast_ref::<Group>().map(|w| &w.imp().mark);
     let own = || w.downcast_ref::<Pressable>().map(|w| &w.imp().mark);
     let themed = || w.downcast_ref::<Themed>().map(|w| &w.imp().mark);
-    group.or_else(own).or_else(themed)
+    let text = || pressed::mark(w);
+    group.or_else(own).or_else(themed).or_else(text)
 }

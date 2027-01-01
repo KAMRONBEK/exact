@@ -120,6 +120,11 @@ internal fun testAccessSets() {
     named(8, 4, "Apples")
     expectSame(listOf(null, "Fruits"), name(3), "a tree item without the items inside it")
     expectSame(listOf(null, "Apples"), name(4), "a tree item inside another")
+    add(9, 3, ROLE_GROUP, 10)
+    scene.nodes[3]!!.children = intArrayOf(7, 9, 4, 5)
+    named(10, 9, "Two kinds")
+    expectSame(listOf(null, "Fruits"), name(3), "a tree item without the words of its group")
+    expectSame("Two kinds", node(10).text, "the words of the group are read by themselves")
     fun stopsAlone(id: Int) = node(id).isScreenReaderFocusable
     expectSame(listOf(true, true, false), listOf(3, 4, 6).map(::stopsAlone), "each tree item with a name is a stop")
     scene.nodes[4]!!.flags = FLAG_AX_HIDDEN

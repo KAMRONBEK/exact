@@ -327,11 +327,7 @@ pub(super) fn project<const MOTION: bool>(
         } else {
             scene.role(node).unwrap_or(Role::None)
         };
-        let named = match role {
-            Role::Treeitem => scene.name_without(node, |id| paint::named_apart(scene, node, id)),
-            _ => scene.name(node),
-        };
-        let mut name = named.unwrap_or_default();
+        let mut name = scene.name(node).unwrap_or_default();
         if let Role::Option | Role::Treeitem | Role::Row = role {
             number_from_row(host, scene, node, role, &mut meta.widget);
         }

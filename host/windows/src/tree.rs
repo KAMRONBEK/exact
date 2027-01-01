@@ -8,7 +8,7 @@ use display::host::choosing::{colour, Choice};
 use display::{
     bars::Axis,
     frame::Grid,
-    paint::{named_apart, read_apart, Control},
+    paint::{read_apart, Control},
     Rect,
 };
 use exact_scene::{flag, state, Authored, Kind as SceneKind, Role, Snapshot, Text};
@@ -65,6 +65,10 @@ pub enum Kind {
     Option,
     Tree,
     TreeItem,
+    /// A row of a grid that has a press. Its cells are elements of their own.
+    GridRow,
+    /// A cell of a grid that has a press.
+    Cell,
     MenuItem,
     MenuCheckbox,
     MenuRadio,
@@ -87,6 +91,8 @@ impl Kind {
                 | Toggle
                 | Option
                 | TreeItem
+                | GridRow
+                | Cell
                 | MenuItem
                 | MenuCheckbox
                 | MenuRadio
@@ -99,13 +105,24 @@ impl Kind {
     }
 
     /// The states that select it, for a kind that UI Automation reads as selected or not.
-    pub fn selected_by(self) -> Option<u32> {
+    fn selected_by(self) -> Option<u32> {
         match self {
-            Kind::Tab | Kind::Option | Kind::TreeItem => Some(state::SELECTED),
+            Kind::Tab | Kind::Option | Kind::TreeItem | Kind::GridRow | Kind::Cell => {
+                Some(state::SELECTED)
+            }
             Kind::Radio | Kind::MenuRadio => Some(state::SELECTED | state::CHECKED),
             _ => None,
         }
     }
+}
+
+/// Where an item of a tree is. Each number starts at 1.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Place {
+    pub level: u32,
+    /// Among the items of its branch.
+    pub position: u32,
+    pub size: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +136,8 @@ pub struct Element {
     pub description: String,
     /// The keys that press it, as `aria-keyshortcuts` spells them.
     pub keys: Option<String>,
+    /// Only an item of a tree has one.
+    pub place: Option<Place>,
     /// Value, minimum, maximum and two steps. Progress has no steps. A spinbutton can have infinite
     /// limits.
     pub range: Option<[f64; 5]>,
@@ -140,6 +159,15 @@ pub struct Element {
     pub parent: Option<u32>,
     /// Indexes into the tree, in reading order.
     pub children: Vec<u32>,
+}
+
+impl Element {
+    /// Whether UI Automation reads it as selected. None when it says nothing about that, as for a
+    /// part of a grid that is not selected: the page does not say that it can be.
+    pub fn selected(&self) -> Option<bool> {
+        let on = self.state & self.kind.selected_by()? != 0;
+        (on || !matches!(self.kind, Kind::GridRow | Kind::Cell)).then_some(on)
+    }
 }
 
 /// One frame's elements in reading order. A parent comes before its children.
@@ -466,7 +494,7 @@ impl Viewport {
 pub(super) fn visible_text<C: Sources>(host: &Host<C>, node: u32) -> String {
     let mut all = String::new();
     let scene = host.snapshot();
-    let hides = |id| host.hides(id) || named_apart(scene, node, id);
+    let hides = |id| host.hides(id) || scene.named_apart(node, id);
     words(scene, &hides, node, &mut all);
     // A paragraph with no shown text leaves its separator behind.
     all.truncate(all.trim_end().len());
@@ -542,6 +570,8 @@ fn build<C: Sources>(
             }
         }
     };
+    // The items of each branch of a tree, by the node that holds them.
+    let mut branches: HashMap<u32, Vec<u32>> = HashMap::new();
     // A dialog's place in the page is where its author wrote it. What the
     // dialog covers was not painted into `places`.
     let mut stack: Vec<_> = scene
@@ -567,10 +597,15 @@ fn build<C: Sources>(
         }
         let mut inside = parent;
         // A heading or control speaks for its contents, but a tree item does not speak for the
-        // items in it. A part with its own tabindex still needs an element for the reader to follow.
+        // items in it. A control inside another takes its own input, and a part with its own
+        // tabindex takes the focus, so a reader needs an element for each.
+        let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
         part = part.filter(|&speaker| !read_apart(speaker, scene.role(node)));
         let place = places.get(&node).filter(|_| {
-            part.is_none() || companion.node(node).is_some_and(|m| m.tab_index.is_some())
+            part.is_none()
+                || item.node.flags & reach != 0
+                || host.text_action(node)
+                || companion.node(node).is_some_and(|m| m.tab_index.is_some())
         });
         if let Some((kind, name)) = place.and_then(|_| describe(host, node)) {
             let bounds = *place.unwrap();
@@ -615,9 +650,15 @@ fn build<C: Sources>(
             if let Some(parent) = parent {
                 tree.items[parent as usize].children.push(at);
             }
+            let (level, branch) = match kind {
+                Kind::TreeItem => branch(scene, node),
+                _ => (0, None),
+            };
+            if let Some(branch) = branch {
+                branches.entry(branch).or_default().push(at);
+            }
             let flags = item.node.flags;
             let usable = host.usable(node);
-            let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
             let mut description = String::new();
             if cfg!(feature = "controls") && SceneKind::of(item.node.kind) == Some(SceneKind::File)
             {
@@ -643,6 +684,11 @@ fn build<C: Sources>(
                 kind,
                 name,
                 value,
+                place: (level > 0).then_some(Place {
+                    level,
+                    position: 1,
+                    size: 1,
+                }),
                 range,
                 scroll: (flags & flag::SCROLLS != 0).then(|| {
                     // An empty pane has no clip row, but still owns both axes.
@@ -667,7 +713,7 @@ fn build<C: Sources>(
             });
             inside = Some(at);
             // A paragraph keeps its full name. Only its interactive runs have places.
-            let whole = kind.presses()
+            let whole = kind.presses() && kind != Kind::GridRow
                 || matches!(
                     kind,
                     Kind::Text
@@ -688,6 +734,13 @@ fn build<C: Sources>(
                 .rev()
                 .map(|&child| (child, inside, part)),
         );
+    }
+    for items in branches.values() {
+        for (i, &at) in items.iter().enumerate() {
+            if let Some(place) = &mut tree.items[at as usize].place {
+                (place.position, place.size) = (i as u32 + 1, items.len() as u32);
+            }
+        }
     }
     let named = match names.actions {
         true => host.access_actions(tree.items.iter().map(|e| e.id.node)),
@@ -725,6 +778,29 @@ fn build<C: Sources>(
     tree
 }
 
+/// The level of an item in its tree, and the node that holds the items beside it. As in a browser, a
+/// `group` starts a level. Items directly inside another item are a level of their own too.
+fn branch(scene: &Snapshot, item: u32) -> (u32, Option<u32>) {
+    let (mut level, mut grouped, mut holder) = (1, false, None);
+    let mut above = scene.parent(item);
+    while let Some(node) = above {
+        let role = scene.role(node);
+        match role {
+            Some(Role::Group) => (level, grouped) = (level + 1, true),
+            Some(Role::Treeitem) => (level, grouped) = (level + u32::from(!grouped), false),
+            _ => {}
+        }
+        if let Some(Role::Group | Role::Treeitem | Role::Tree) = role {
+            holder.get_or_insert(node);
+        }
+        if role == Some(Role::Tree) {
+            break;
+        }
+        above = scene.parent(node);
+    }
+    (level, holder)
+}
+
 /// What an element is, and its name. None passes its children to its parent.
 fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     let scene = host.snapshot();
@@ -732,7 +808,7 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     let meta = host.companion().nodes.get(&node);
     let tag = meta.and_then(|m| m.semantic_tag.as_deref());
     let label = || {
-        let name = scene.name_without(node, |id| host.hides(id) || named_apart(scene, node, id));
+        let name = scene.name_without(node, |id| host.hides(id));
         name.unwrap_or_default()
     };
     let content = || {
@@ -764,6 +840,7 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         SceneKind::of(item.kind) == Some(SceneKind::Text)
             && parent.is_some_and(|p| SceneKind::of(p.node.kind) == Some(SceneKind::Text))
     };
+    let presses = meta.is_some_and(|m| m.has_press);
     let kind = match scene.role(node)? {
         _ if meta.is_some_and(|m| m.href.is_some() || m.has_press && nested_text()) => Kind::Link,
         Role::Heading => {
@@ -792,7 +869,9 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         Role::Listitem => Kind::Row,
         Role::Dialog | Role::Alertdialog => Kind::Dialog,
         _ if tag == Some("dialog") => Kind::Dialog,
-        _ if meta.is_some_and(|m| m.has_press) => Kind::Button,
+        Role::Row if presses => Kind::GridRow,
+        Role::Gridcell | Role::Cell | Role::Columnheader | Role::Rowheader if presses => Kind::Cell,
+        _ if presses => Kind::Button,
         _ if SceneKind::of(item.kind) == Some(SceneKind::Text) => Kind::Text,
         _ if item.flags & flag::SCROLLS != 0 => Kind::Scroller,
         _ => Kind::Group,

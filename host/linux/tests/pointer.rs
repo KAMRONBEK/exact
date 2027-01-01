@@ -1322,22 +1322,20 @@ fn seeded_space_presses_no_link() {
       text `${n}` testId="count"
 "#;
     let mut host = support::boot(source, (160, 200));
-    // With `text-links`, as on Windows, Space presses a link too.
-    let space = i32::from(cfg!(feature = "text-links"));
     for (key, focus, count) in [
         ("Tab", "album", 0),
-        (" ", "album", space),
-        ("Enter", "album", space + 1),
-        ("Tab", "artist", space + 1),
-        (" ", "artist", 2 * space + 1),
-        ("Enter", "artist", 2 * space + 2),
-        ("Tab", "site", 2 * space + 2),
-        (" ", "site", 3 * space + 2),
-        ("Enter", "site", 3 * space + 3),
-        ("Tab", "play", 3 * space + 3),
-        (" ", "play", 3 * space + 4),
-        ("Tab", "next", 3 * space + 4),
-        (" ", "next", 3 * space + 5),
+        (" ", "album", 0),
+        ("Enter", "album", 1),
+        ("Tab", "artist", 1),
+        (" ", "artist", 1),
+        ("Enter", "artist", 2),
+        ("Tab", "site", 2),
+        (" ", "site", 2),
+        ("Enter", "site", 3),
+        ("Tab", "play", 3),
+        (" ", "play", 4),
+        ("Tab", "next", 4),
+        (" ", "next", 5),
     ] {
         host.stroke(key, Default::default(), false).unwrap();
         host.frame().unwrap();

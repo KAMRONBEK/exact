@@ -3,7 +3,7 @@
 //! Every call here arrives on the window's thread. An action goes through the
 //! window's queue, as a press does.
 use super::{Message, Port, Sender, Targets};
-use crate::tree::{Action, Element, Id, Kind, Movement, Scroll, Tree, Watch};
+use crate::tree::{Action, Element, Id, Kind, Movement, Place, Scroll, Tree, Watch};
 use exact_scene::state;
 use std::{cell::RefCell, ptr::null_mut, sync::Arc};
 use windows::Win32::{
@@ -26,6 +26,13 @@ use windows_sys::Win32::{
 };
 
 const UPDATED: u32 = WM_APP + 43;
+
+/// What UI Automation calls each part of the place of a tree item.
+const PLACE: [(UIA_PROPERTY_ID, fn(Place) -> u32); 3] = [
+    (UIA_LevelPropertyId, |place| place.level),
+    (UIA_PositionInSetPropertyId, |place| place.position),
+    (UIA_SizeOfSetPropertyId, |place| place.size),
+];
 
 pub(crate) fn changed(window: usize) {
     unsafe { PostMessageW(window as _, UPDATED, 0, 0) };
@@ -463,14 +470,15 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 let text = self.editor().and_then(|e| e.text);
                 unsafe { text.ok_or_else(Error::empty)?.GetPatternProvider(id) }
             }
-            (UIA_InvokePatternId, Kind::Button | Kind::Link | Kind::MenuItem) => {
-                self.pattern::<IInvokeProvider>()
-            }
+            (
+                UIA_InvokePatternId,
+                Kind::Button | Kind::Link | Kind::MenuItem | Kind::GridRow | Kind::Cell,
+            ) => self.pattern::<IInvokeProvider>(),
             (UIA_WindowPatternId, Kind::Dialog) if self.id.opening != 0 => {
                 self.pattern::<IWindowProvider>()
             }
             (UIA_TogglePatternId, _) if kind.toggles() => self.pattern::<IToggleProvider>(),
-            (UIA_SelectionItemPatternId, _) if kind.selected_by().is_some() => {
+            (UIA_SelectionItemPatternId, _) if self.read(|e, _| e.selected().is_some())? => {
                 self.pattern::<ISelectionItemProvider>()
             }
             (UIA_ExpandCollapsePatternId, _)
@@ -528,6 +536,16 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
             },
             UIA_OrientationPropertyId => orientation(e).0.into(),
             UIA_LiveSettingPropertyId => live(e).0.into(),
+            UIA_LevelPropertyId => match e.place {
+                Some(place) => (place.level as i32).into(),
+                None => VARIANT::default(),
+            },
+            UIA_PositionInSetPropertyId if e.place.is_some() => {
+                e.place.map_or(0, |place| place.position as i32).into()
+            }
+            UIA_SizeOfSetPropertyId if e.place.is_some() => {
+                e.place.map_or(0, |place| place.size as i32).into()
+            }
             UIA_PositionInSetPropertyId | UIA_SizeOfSetPropertyId => match (e.kind, e.parent) {
                 (Kind::Row | Kind::Option, Some(list)) => {
                     let rows = &tree.items[list as usize].children;
@@ -613,6 +631,7 @@ fn control(kind: Kind) -> UIA_CONTROLTYPE_ID {
         Kind::Row | Kind::Option => UIA_ListItemControlTypeId,
         Kind::Tree => UIA_TreeControlTypeId,
         Kind::TreeItem => UIA_TreeItemControlTypeId,
+        Kind::GridRow | Kind::Cell => UIA_DataItemControlTypeId,
         Kind::MenuItem | Kind::MenuCheckbox | Kind::MenuRadio => UIA_MenuItemControlTypeId,
         Kind::Dialog => UIA_WindowControlTypeId,
         Kind::Scroller | Kind::Page => UIA_PaneControlTypeId,
@@ -828,7 +847,7 @@ impl ISelectionItemProvider_Impl for Node_Impl {
     }
 
     fn IsSelected(&self) -> Result<BOOL> {
-        self.read(|e, _| (e.state & e.kind.selected_by().unwrap_or(0) != 0).into())
+        self.read(|e, _| (e.selected() == Some(true)).into())
     }
 
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
@@ -1163,21 +1182,31 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
                 turned(property, i32::from(from).into(), i32::from(to).into());
             }
         }
-        if let Some(bits) = e.kind.selected_by() {
-            let (from, to) = (on(p, bits), on(e, bits));
-            if from != to {
-                turned(
-                    UIA_SelectionItemIsSelectedPropertyId,
-                    from.into(),
-                    to.into(),
-                );
-            }
+        let (from, to) = (p.selected(), e.selected());
+        if from.is_some() != to.is_some() {
+            let property = UIA_IsSelectionItemPatternAvailablePropertyId;
+            turned(property, from.is_some().into(), to.is_some().into());
+        }
+        // Without the pattern, a client reads the property as false.
+        let (from, to) = (from == Some(true), to == Some(true));
+        if from != to {
+            let property = UIA_SelectionItemIsSelectedPropertyId;
+            turned(property, from.into(), to.into());
         }
         if on(p, state::EXPANDED) != on(e, state::EXPANDED) {
             let fold = |open: bool| VARIANT::from(i32::from(open));
             let (from, to) = (on(p, state::EXPANDED), on(e, state::EXPANDED));
             let property = UIA_ExpandCollapseExpandCollapseStatePropertyId;
             turned(property, fold(from), fold(to));
+        }
+        // An item can change its branch and stay the same element, as when a box starts to be a group.
+        for (property, part) in PLACE {
+            let (from, to) = (p.place.map(part), e.place.map(part));
+            if from != to {
+                let number =
+                    |n: Option<u32>| n.map_or_else(VARIANT::default, |n| (n as i32).into());
+                turned(property, number(from), number(to));
+            }
         }
         let (from, to) = (orientation(p), orientation(e));
         if from != to {

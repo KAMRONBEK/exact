@@ -122,6 +122,7 @@ fn the_active_option_has_the_focus_for_assistive_technology() {
         ),
         ("input role=\"combobox\"", "column"),
         ("textarea", "row opacity=0.5"),
+        ("input role=\"combobox\"", "text press=reply"),
         ("column tabindex=0 role=\"group\"", "button"),
     ] {
         let (find, frames) = answered(owner, part);

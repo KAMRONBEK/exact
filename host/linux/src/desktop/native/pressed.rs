@@ -59,6 +59,11 @@ macro_rules! presses {
                 }
             }
 
+            impl AsRef<Press> for $data {
+                fn as_ref(&self) -> &Press {
+                    &self.0
+                }
+            }
             impl ObjectImpl for $data {}
             impl WidgetImpl for $data {}
             impl FixedImpl for $data {}
@@ -104,21 +109,36 @@ glib::wrapper! {
 }
 
 #[derive(Default)]
-struct PressedTextData(Press);
+struct PressedTextData {
+    press: Press,
+    mark: active::Mark,
+}
 
 #[glib::object_subclass]
 impl ObjectSubclass for PressedTextData {
     const NAME: &'static str = "ExactDesktopPressedText";
     type Type = PressedText;
     type ParentType = inline::Paragraph;
+    type Interfaces = (gtk4::Accessible,);
 
     fn class_init(class: &mut Self::Class) {
-        class.install_action(CLICK, None, |w, _, _| w.imp().0.run(w.upcast_ref()));
+        class.install_action(CLICK, None, |w, _, _| w.imp().press.run(w.upcast_ref()));
     }
 }
 
+active::marked!(PressedTextData);
+impl AsRef<Press> for PressedTextData {
+    fn as_ref(&self) -> &Press {
+        &self.press
+    }
+}
 impl ObjectImpl for PressedTextData {}
 impl WidgetImpl for PressedTextData {}
+
+/// Where a text with a press notes that it is the active element.
+pub(super) fn mark(w: &Widget) -> Option<&active::Mark> {
+    w.downcast_ref::<PressedText>().map(|w| &w.imp().mark)
+}
 
 macro_rules! mount {
     ($box:ty, $c:expr, $tx:expr) => {{
@@ -127,7 +147,8 @@ macro_rules! mount {
         let send = move || {
             let _ = input.send(Action::Press(target));
         };
-        let _ = made.imp().0 .0.set(Box::new(send));
+        let press: &Press = made.imp().as_ref();
+        let _ = press.0.set(Box::new(send));
         made.upcast()
     }};
 }

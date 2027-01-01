@@ -321,3 +321,28 @@ fn radio_groups_keep_their_own_appearance_and_checked_buttons() {
     press(&mut session, &mut scene, "Toggle choices");
     assert!(scene.item(mode).is_none());
 }
+
+#[test]
+fn an_item_of_a_tree_is_named_without_the_items_in_its_group() {
+    let plan = contract::compile(
+        r#"component App:
+  state n = 0
+  action press:
+    n = n + 1
+  view:
+    column role="tree" aria-label="Lessons":
+      column role="treeitem" press=press:
+        text "Verbs"
+        column role="group":
+          text "Present" role="treeitem" press=press
+"#,
+    )
+    .unwrap();
+    let mut session =
+        Session::boot::<true>(&plan.encode(), 1, 390., 800., 17., Box::new(Measured)).unwrap();
+    let mut scene = Snapshot::default();
+    presented(&mut session, &mut scene);
+    for name in ["Verbs", "Present"] {
+        assert_eq!(scene.role(named(&scene, name)), Some(Role::Treeitem));
+    }
+}

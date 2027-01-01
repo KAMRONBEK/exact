@@ -1047,7 +1047,7 @@ fn seeded_an_item_of_a_tree_or_a_menu_says_whether_it_is_on() {
         // What UI Automation reads of each: whether it is checked, and whether it is selected.
         let says = |e: &Element| {
             let checked = e.state & state::CHECKED != 0;
-            let selected = e.kind.selected_by().map(|bits| e.state & bits != 0);
+            let selected = e.selected();
             (e.kind.toggles().then_some(checked), selected)
         };
         let all = tree
@@ -1085,6 +1085,7 @@ fn seeded_a_pressed_box_is_what_a_button_of_its_role_is() {
         ("tab", "aria-selected"),
         ("option", "aria-selected"),
         ("treeitem", "aria-selected"),
+        ("gridcell", "aria-selected"),
         ("menuitem", "aria-expanded"),
         ("menuitemcheckbox", "aria-checked"),
         ("menuitemradio", "aria-checked"),
@@ -1118,9 +1119,159 @@ fn seeded_a_pressed_box_is_what_a_button_of_its_role_is() {
         assert_eq!(says("Box"), says("Button"), "{role}");
         act(&mut display, &watch, "Box", Action::Focus);
         assert!(named(&watch.tree(), "Box").focused, "{role}");
-        for (key, count) in [("Enter", "Count 2"), (" ", "Count 3")] {
+        // As in the links of Windows itself, Space does not press one.
+        let space = if role == "link" { "Count 2" } else { "Count 3" };
+        for (key, count) in [("Enter", "Count 2"), (" ", space)] {
             send(&mut display, Input::Stroke(key, Default::default(), false));
             named(&watch.tree(), count);
         }
     }
+}
+
+/// Each part is what Chromium gives for the same page, without the text inside each item.
+#[test]
+fn seeded_controls_inside_a_control_are_elements_of_their_own() {
+    let mut display = open(
+        r#"component App:
+  state n = 0
+  action press:
+    n = n + 1
+  action inner:
+    n = n + 100
+  view:
+    column:
+      row role="option" press=press height=40:
+        text "Song"
+        button "Share" press=inner testId="share" width=80 height=30
+      row role="button" aria-label="Album" press=press height=40:
+        text "Album"
+        input aria-label="Note" width=80 height=30
+        input type="range" value=40 aria-label="Volume" width=80 height=30
+      column role="grid" aria-label="Names":
+        row role="row" aria-selected=(n == 101) press=press height=40:
+          text "Ada" role="gridcell" aria-selected=(n == 304) press=inner
+          text "Lind" role="gridcell"
+      text `Count ${n}`
+"#,
+    );
+    let watch = read(&mut display);
+    let field = Kind::Field { secure: false };
+    assert_eq!(
+        outline(&watch.tree()),
+        [
+            (Kind::Option, "Song Share"),
+            (Kind::Button, "Share"),
+            (Kind::Button, "Album"),
+            (field, "Note"),
+            (Kind::Slider, "Volume"),
+            (Kind::Group, "Names"),
+            (Kind::GridRow, "Ada Lind"),
+            (Kind::Cell, "Ada"),
+            (Kind::Text, "Lind"),
+            (Kind::Text, "Count 0"),
+        ]
+    );
+    let selected = || ["Ada Lind", "Ada"].map(|name| named(&watch.tree(), name).selected());
+    assert_eq!(selected(), [None, None]);
+    // A press also runs the action of the control around it, as a click does.
+    act(&mut display, &watch, "Share", Action::Press);
+    named(&watch.tree(), "Count 101");
+    assert_eq!(selected(), [Some(true), None]);
+    click(&mut display, "share");
+    assert_eq!(selected(), [None, None]);
+    for (name, count) in [
+        ("Song Share", "Count 203"),
+        ("Ada", "Count 304"),
+        ("Ada Lind", "Count 305"),
+    ] {
+        act(&mut display, &watch, name, Action::Press);
+        named(&watch.tree(), count);
+        let cell = (count == "Count 304").then_some(true);
+        assert_eq!(selected(), [None, cell]);
+    }
+}
+
+#[test]
+fn seeded_an_item_of_a_tree_has_a_level_and_a_position() {
+    let mut display = open(
+        r#"component App:
+  state opened = true
+  action turn:
+    opened = !opened
+  view:
+    column role="tree" aria-label="Files":
+      button "Folder" role="treeitem" aria-expanded=opened press=turn
+      if opened:
+        column role="group":
+          button "Notes" role="treeitem" press=turn
+          button "Plans" role="treeitem" press=turn
+      column role="treeitem" press=turn:
+        text "Fruit"
+        column role="group":
+          text "Apple" role="treeitem" press=turn
+      column role="treeitem" press=turn:
+        text "Trees"
+        text "Elm" role="treeitem" press=turn
+"#,
+    );
+    let watch = read(&mut display);
+    let places = |tree: &Tree| {
+        let all = tree.items.iter().filter(|e| e.kind == Kind::TreeItem);
+        let all = all.map(|e| {
+            let place = e.place.unwrap();
+            (e.name.clone(), [place.level, place.position, place.size])
+        });
+        all.collect::<Vec<_>>()
+    };
+    let own = |name: &str, place| (name.to_owned(), place);
+    let rest = [
+        own("Fruit", [1, 2, 3]),
+        own("Apple", [2, 1, 1]),
+        own("Trees Elm", [1, 3, 3]),
+        own("Elm", [2, 1, 1]),
+    ];
+    let mut all = vec![
+        own("Folder", [1, 1, 3]),
+        own("Notes", [2, 1, 2]),
+        own("Plans", [2, 2, 2]),
+    ];
+    all.extend(rest.clone());
+    assert_eq!(places(&watch.tree()), all);
+    act(&mut display, &watch, "Folder", Action::Press);
+    all.drain(1..3);
+    assert_eq!(places(&watch.tree()), all);
+}
+
+#[test]
+fn seeded_an_item_that_changes_its_branch_has_a_new_place() {
+    let mut display = open(
+        r#"component App:
+  state grouped = true
+  action turn:
+    grouped = !grouped
+  view:
+    column role="tree" aria-label="Files":
+      column role=(grouped ? "group" : "none"):
+        button "Notes" role="treeitem" press=turn
+      button "Plans" role="treeitem" press=turn
+"#,
+    );
+    let watch = read(&mut display);
+    let before = watch.tree();
+    act(&mut display, &watch, "Notes", Action::Press);
+    let after = watch.tree();
+    let places = |tree: &Tree| {
+        ["Notes", "Plans"].map(|name| {
+            let place = named(tree, name).place.unwrap();
+            [place.level, place.position, place.size]
+        })
+    };
+    assert_eq!(places(&before), [[2, 1, 1], [1, 1, 1]]);
+    assert_eq!(places(&after), [[1, 1, 2], [1, 2, 2]]);
+    // The elements stay, so the change of each place is all that a client can hear of.
+    for e in &before.items[1..] {
+        assert!(after.changed(&before, e.id));
+    }
+    let ids = |tree: &Tree| tree.items.iter().map(|e| e.id).collect::<Vec<_>>();
+    assert_eq!(ids(&after), ids(&before));
 }

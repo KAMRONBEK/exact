@@ -1305,6 +1305,8 @@ class SceneState : SlotOwner() {
                     if (child.shownWidth != 0f || child.shownHeight != 0f || child.opacity <= 0f) continue
                 } else {
                     if (child.inert || child.isAxHidden || ACCESS_SETS && child.isTreeItem) continue
+                    // As in a browser, the name of a tree item leaves out the group in it.
+                    if (ACCESS_SETS && name && child.role == ROLE_GROUP && node.isTreeItem) continue
                     if (name && child.isPressable && part.kind != KIND_TEXT) continue
                     if (skipNestedLive && (child.isAxLive || child.isAxLiveOff)) continue
                     if (child.foundOpacity(transformFor?.invoke(child.id)) <= 0f) continue

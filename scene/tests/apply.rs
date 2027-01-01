@@ -361,6 +361,28 @@ fn seeded_highlight_boundaries_do_not_change_a_links_name() {
     assert_eq!(result_name(&t), ("Open".into(), "Open".into()));
 }
 
+/// The names are those of Chromium for the same tree.
+#[test]
+fn seeded_the_name_of_a_tree_item_leaves_out_its_group() {
+    let mut t = tables(&[
+        (1, 1, &[2, 3], ""),
+        (2, 1, &[], "Fruit"),
+        (3, 1, &[4], ""),
+        (4, 1, &[], "Apple"),
+    ]);
+    for i in [1, 3] {
+        t.items[i].node.kind = Kind::Text as u32;
+    }
+    let mut role = |id: u32, role: Role| {
+        t.sides.roles.insert(id.into(), (Authored::new(id, role as u32, 0, 0), String::new()))
+    };
+    role(1, Role::Treeitem);
+    role(3, Role::Group);
+    assert_eq!(result_name(&t), ("Fruit".into(), "Fruit".into()));
+    t.sides.roles.get_mut(&1).unwrap().0.role = Role::Option as u32;
+    assert_eq!(result_name(&t).0, "Fruit Apple");
+}
+
 #[test]
 fn seeded_inline_speech_replaces_a_subtree_once_and_skips_hidden_runs() {
     let mut t = tables(&[
