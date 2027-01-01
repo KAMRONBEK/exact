@@ -556,7 +556,15 @@ pub(crate) fn current(plan: &Plan) -> String {
         .collect();
     let source = &select_template(source, "calls", !calls.is_empty())
         .replace("/*calls*/[]", &format!("{calls:?}"));
-    let source = select_template(source, "shared", shares_answers(plan));
+    // While gates run, `asked` still names the previous request. Record a shared answer
+    // only once settlement has updated the arguments of the pending request.
+    let shared = shares_answers(plan);
+    let dependent = shared
+        && plan.any_instruction(plan.all_resource_inputs().collect(), |op| {
+            op.op == exact_plan::Opcode::CurrentResource
+        });
+    let source = select_template(source, "dependent", dependent);
+    let source = select_template(&source, "shared", shared);
     select_template(&source, "stream", reads_current(plan))
 }
 

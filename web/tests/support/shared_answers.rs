@@ -131,6 +131,32 @@ fn two_single_reads_trade_answers_on_the_page() {
 }
 
 #[test]
+fn returning_to_an_answer_reopens_its_dependent_read_before_a_refresh_lands() {
+    let source = r#"source load(id: string) -> string:
+  url "https://diary.example/{id}"
+component App:
+  state id = "a"
+  resource entry = load(id)
+  resource detail = load(entry) when current(entry)
+  action switch:
+    id = id == "a" ? "b" : "a"
+  view:
+    column:
+      text `${current(entry)}` testId="day"
+      text `${pending(detail)}` testId="near"
+      button "Switch" press=switch testId="switch"
+"#;
+    let steps = [
+        json!({"reply": 0, "body": "note"}),
+        press("switch"),
+        press("switch"),
+    ];
+    let shown = frames(source, &steps);
+    assert_eq!(shown[2], json!({"day": "false", "near": "false"}));
+    assert_eq!(shown[3], json!({"day": "true", "near": "true"}));
+}
+
+#[test]
 fn a_gate_that_opens_takes_the_answer_of_an_equal_read() {
     let source = r#"source load(n: number) -> string:
   url "https://diary.example/{n}"
