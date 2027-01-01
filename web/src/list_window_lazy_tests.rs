@@ -219,6 +219,70 @@ if(state.keys.get(id)!==1||state.keys.has(mixed[1].key))throw Error('stale dupli
 }
 
 #[test]
+fn indexed_reveals_and_pins_skip_unrequested_rows() {
+    let page = crate::expr_tests::build(
+        r#"component App:
+  action jump:
+    scrollIntoView("rows", 70)
+  view:
+    column:
+      button "Jump" press=jump
+      list id="rows" virtualized=true height=200 keep-mounted=[70]:
+        for i in range(100) key=i:
+          column height=40:
+            text i.toString()
+"#,
+    )
+    .unwrap();
+    let (_, seek) = page.split_once("const seekByKey=").unwrap();
+    let (seek, _) = seek.split_once("return seek;})();").unwrap();
+    let runtime = super::super::runtime(
+        false,
+        (false, false),
+        false,
+        Selection {
+            element: true,
+            proven: true,
+            lazy: true,
+            keep: true,
+            ..Selection::default()
+        },
+        false,
+        Default::default(),
+        false,
+        (false, false),
+        (false, true, false, false),
+    )
+    .unwrap();
+    let check = r#"
+const node={};
+function focusById(id,key,visit){visit(node)}
+function goal(next,item){
+  // Stop when the command hands its goal to layout.
+  let found;
+  windowLists.set(node,{next,set goal(key){found=key;throw node}});
+  try{seekByKey(['rows',item])}catch(e){if(e!==node)throw e}
+  return found;
+}
+const rows=list=>windowEach(list,x=>x,()=>[],[''],'n1',2,1);
+const first=rows([-2,-1,0,1,2]);
+if(goal(first,2)!==first[4].key||goal(first,'2')!==undefined||goal(first,3)!==undefined)throw Error('wrong reveal');
+if(Object.hasOwn(first,1))throw Error('reveal read an intervening row');
+const state={next:first,slots:new Map()},next=rows([2,7,0,8,-2]);
+windowKeep(state,next,[-2,null,2,-2,6,-0,0,'8']);
+if(state.authoredPins.join()!=='0,2,4'||!state.requestPins)throw Error('wrong pins');
+if(Object.hasOwn(next,1))throw Error('pin read an intervening row');
+const mixed=rows([2,'2',2]);
+if(goal(mixed,'2')!==mixed[1].key||goal(mixed,2)!==mixed[0].key)throw Error('wrong ordinal');
+windowKeep(state,mixed,['2',2]);
+if(state.authoredPins.join()!=='0,1')throw Error('wrong ordinal pins');
+"#;
+    crate::tests::run_js(&format!(
+        "const r={{addEventListener(){{}}}};{runtime}const seekByKey={seek}return seek;}})();{check}"
+    ));
+}
+
+#[test]
 fn page_windows_key_and_discover_only_the_appended_rows() {
     let selection = Selection {
         element: true,

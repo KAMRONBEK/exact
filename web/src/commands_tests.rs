@@ -160,7 +160,7 @@ fn seeded_dialog_command_hooks_refuse_missing_and_duplicate_anchors() {
     let plan = crate::plan::Plan::new(&plan);
     let runtime = include_str!("mutation.js");
     let template = turn_template(&plan, runtime, true).unwrap();
-    let wired = wire(&plan, template, false, true, false, false).unwrap();
+    let wired = wire(&plan, template, false, true, false, Default::default()).unwrap();
     assert!(wired.contains("queueMicrotask(()=>complete(capability,reply))"));
     assert!(wired.contains("queueMicrotask(()=>deliver(capability,reply))"));
     assert!(wired.contains("queueMicrotask(land)"));

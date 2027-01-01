@@ -145,7 +145,7 @@ pub(super) fn wire(
         development,
         popovers,
         data_module,
-        census.list_windows.enabled(),
+        census.list_windows,
     )?;
     runtime = crate::world::wire(plan, runtime)?;
     runtime = crate::media::wire(plan, runtime)?;

@@ -328,7 +328,7 @@ fn seeded_popover_stack_refuses_a_forced_fact() {
         let compiled = contract::compile(source).unwrap();
         let plan = Plan::new(&compiled);
         let template = turn_template(&plan, include_str!("mutation.js"), popovers).unwrap();
-        wire(&plan, template, false, popovers, false, false).unwrap()
+        wire(&plan, template, false, popovers, false, Default::default()).unwrap()
     };
     let bare = source("");
     let menu = source("      column popover=\"auto\" role=\"menu\"\n        text \"Menu\"\n");

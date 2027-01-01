@@ -54,7 +54,8 @@ function seek([id,item,block,inline,behavior,,offset],key){
       /*offset{*/if(saved)target.scrollTo({...saved,behavior:asked.behavior});/*}else{*//*}offset*/
       return;
     }
-    const i=state.next.findIndex(row=>match(row.key));
+    /*lazy{*/const index=state.next._same?.index;
+    /*}else{*//*}lazy*/const i=/*lazy{*/index?index.findItem(item)??-1:/*}else{*//*}lazy*/state.next.findIndex(row=>match(row.key));
     if(i<0)return/*development{*/ console.warn(`scrollIntoView: the list ${id} has no row ${expected}.`)/*}else{*//*}development*/;
     // Build the item before the jump, even when its wrapper has a known size.
     const goal=state.goal=state.next[i].key;

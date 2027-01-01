@@ -1085,7 +1085,7 @@ pub(crate) fn wire(
     development: bool,
     popovers: bool,
     data_module: bool,
-    windows: bool,
+    windows: crate::list_window::Selection,
 ) -> Result<String, String> {
     let selection = selected(plan);
     let scoped = plan.facts.scoped_dialog.get();
@@ -1234,7 +1234,8 @@ pub(crate) fn wire(
                 ("offset", selection.seek_offset),
                 ("percent", percent),
                 ("across", across),
-                ("windows", windows),
+                ("windows", windows.enabled()),
+                ("lazy", windows.lazy),
                 ("holds-end", holds),
                 ("padded", crate::list_window::padded(plan)),
                 ("results", selection.reveal_end),
@@ -1275,7 +1276,7 @@ pub(crate) fn wire(
         if selection.metrics {
             let metrics = include_str!("scroll-metrics.js");
             let metrics = crate::page_scroll::select(plan, "page", metrics);
-            let metrics = select_template(&metrics, "windows", windows);
+            let metrics = select_template(&metrics, "windows", windows.enabled());
             script.push_str(&crate::events::compact_script(&metrics));
         }
         if selection.lang {
