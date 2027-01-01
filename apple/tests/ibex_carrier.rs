@@ -508,7 +508,7 @@ export function formatCount(count: number): { label: string } {
         .nth(1)
         .expect("func take()");
     let guard_pos = take_body
-        .find("guard acknowledgement == nil, let session = session else")
+        .find("guard acknowledgement == nil, let session, !deferForSheetLayout(self) else")
         .expect("take() must guard acknowledgement and session");
     let pump_pos = take_body
         .find("pumpIbexCarrier(self)")

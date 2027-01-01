@@ -298,6 +298,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
                 "-D",
                 "CAPTURED_SHOWN",
                 "-D",
+                "CLOCK",
+                "-D",
                 "RESIDENT",
                 "-D",
                 "ACCESSIBILITY",
@@ -322,6 +324,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             .arg(hatch_host_swift)
             .arg(test_ids_swift)
             .arg(applier_take_swift)
+            .arg(repo_root().join("apple/swift/Wake.swift"))
             .arg(&row_recycle)
             .arg(repo_root().join("apple/tabs/TabBarHost.swift"))
             .arg(repo_root().join("apple/tabs/TabBarLayout.swift"))
@@ -506,6 +509,18 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }\n",
             "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }\n        clearFailure()\n",
             "an applied frame must end the earlier refusal and keep its own",
+        ),
+        (
+            "take_before_sheet_layout",
+            ", !deferForSheetLayout(self)",
+            "",
+            "a reply took the revision before the sheet had a width",
+        ),
+        (
+            "take_lost_wake",
+            "      rearmWakeIfClock()\n      return\n",
+            "      return\n",
+            "waiting for sheet layout lost the next wake",
         ),
         (
             "take_stale_refusal",

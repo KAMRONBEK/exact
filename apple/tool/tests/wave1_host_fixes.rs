@@ -539,8 +539,6 @@ fn viewport_cover_applies_keyboard_avoidance_and_refuses_bypass_seed() {
     );
 }
 
-const DIALOGS_HARNESS_SWIFT: &str = include_str!("DialogsHarness.swift");
-
 #[test]
 fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     let sdk = sim_sdk();
@@ -548,7 +546,8 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
     let anim_helpers = applier_helpers::extract_applier_animation_helpers(&applier_src);
     let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap()
-        + &fs::read_to_string(repo_root().join("apple/swift/DialogPresentation.swift")).unwrap();
+        + &fs::read_to_string(repo_root().join("apple/swift/DialogPresentation.swift")).unwrap()
+        + include_str!("../../swift/DialogOwner.swift");
     let update_src = fs::read_to_string(repo_root().join("apple/swift/AlertUpdate.swift")).unwrap();
 
     let style = include_str!("../../swift/Style.swift");
@@ -562,40 +561,27 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
         &style[from..to]
     );
 
-    let compile = |dir: &Path, src: &str, update: &str, name: &str| -> PathBuf {
-        let ground_path = dir.join("Ground.swift");
-        let update_path = dir.join("AlertUpdate.swift");
-        fs::write(&update_path, update).unwrap();
-        fs::write(&ground_path, &ground).unwrap();
-        let anim_path = dir.join("AnimHelpers.swift");
-        let dialogs_path = dir.join("Dialogs.swift");
-        let harness_path = dir.join("Harness.swift");
-        let bin_path = dir.join(name);
-        fs::write(&anim_path, &anim_helpers).unwrap();
-        fs::write(&dialogs_path, src).unwrap();
-        fs::write(&harness_path, DIALOGS_HARNESS_SWIFT).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("AnimHelpers.swift"), anim_helpers).unwrap();
+    fs::write(dir.join("Ground.swift"), ground).unwrap();
+    fs::write(
+        dir.join("Harness.swift"),
+        include_str!("DialogsHarness.swift"),
+    )
+    .unwrap();
+    let compile = |src: &str, update: &str, name: &str| {
+        fs::write(dir.join("Dialogs.swift"), src).unwrap();
+        fs::write(dir.join("AlertUpdate.swift"), update).unwrap();
         let out = Command::new("xcrun")
-            .args([
-                "swiftc",
-                "-parse-as-library",
-                "-sdk",
-                &sdk,
-                "-target",
-                &triple,
-                "-swift-version",
-                "5",
-                "-D",
-                "ALERTS",
-                "-D",
-                "CAPTURED_SHOWN",
-                anim_path.to_str().unwrap(),
-                dialogs_path.to_str().unwrap(),
-                update_path.to_str().unwrap(),
-                ground_path.to_str().unwrap(),
-                harness_path.to_str().unwrap(),
-                "-o",
-                bin_path.to_str().unwrap(),
-            ])
+            .current_dir(dir)
+            .args(["swiftc", "-parse-as-library"])
+            .args(["-sdk", &sdk, "-target", &triple])
+            .args(["-swift-version", "5"])
+            .args(["-D", "ALERTS", "-D", "CAPTURED_SHOWN"])
+            .args(["AnimHelpers.swift", "Dialogs.swift", "AlertUpdate.swift"])
+            .args(["Ground.swift", "Harness.swift"])
+            .args(["-o", name])
             .output()
             .expect("compile dialogs harness");
         assert!(
@@ -603,11 +589,9 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
             "swiftc failed:\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        bin_path
+        dir.join(name)
     };
-
-    let tmp = tempfile::tempdir().unwrap();
-    let bin = compile(tmp.path(), &dialogs_src, &update_src, "dialogs_fix");
+    let bin = compile(&dialogs_src, &update_src, "dialogs_fix");
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
@@ -623,6 +607,48 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
         "owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
       && owner.presentedViewController == nil";
     for (name, original, replacement, failure) in [
+        (
+            "late_sheet_layout",
+            "if needsFirstLayout {",
+            "if false {",
+            "the first sheet layout left the window width for the next revision",
+        ),
+        (
+            "unchanged",
+            "if result > 0 || deferred {",
+            "if result > 0 {",
+            "an unchanged sample stranded the reply: unchanged",
+        ),
+        (
+            "late_sample",
+            "let deferred = controller.endFirstLayout()",
+            "let deferred = controller.endFirstLayout() && controller.isBeingPresented",
+            "an unchanged sample stranded the reply: late",
+        ),
+        (
+            "refused",
+            "return host.refuse(host.sessionError())",
+            "host.refuse(host.sessionError())",
+            "a refused sample released a reply",
+        ),
+        (
+            "completion",
+            "finishSheetLayout(host, controller)",
+            "",
+            "wrong reply count at completion: absent",
+        ),
+        (
+            "unregistered",
+            "where sheet.needsFirstLayout {",
+            "where sheet.needsFirstLayout && !host.dialogues.presented.isEmpty {",
+            "a reply bypassed layout inside present",
+        ),
+        (
+            "removed_sheet",
+            "cancelSheetLayout(host, old)",
+            "",
+            "losing a sheet stranded the reply: replaced",
+        ),
         (
             "disabled",
             " & ~SceneFlag.disabled",
@@ -688,7 +714,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
         let found = sources.map(|source| source.matches(original).count());
         assert_eq!(found.iter().sum::<usize>(), 1, "{original}");
         let [dialogs, update] = sources.map(|source| source.replacen(original, replacement, 1));
-        let result = run_on_sim(&sim, &compile(tmp.path(), &dialogs, &update, name));
+        let result = run_on_sim(&sim, &compile(&dialogs, &update, name));
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(
             !result.status.success() && stderr.contains(failure),

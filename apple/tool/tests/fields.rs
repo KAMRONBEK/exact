@@ -313,7 +313,7 @@ fn the_queue_question_immediately_follows_the_take_entry() {
     let source = include_str!("../../swift/ApplierTake.swift");
     let field = include_str!("../../swift/Field.swift");
     let guard = concat!(
-        "guard acknowledgement == nil, let session = session else {\n",
+        "guard acknowledgement == nil, let session, !deferForSheetLayout(self) else {\n",
         "      drainImmediateCommands()\n",
         "      rearmWakeIfClock()\n",
         "      return\n",
@@ -349,7 +349,10 @@ fn the_queue_question_immediately_follows_the_take_entry() {
     assert_eq!(source.matches(guard).count(), 1);
     let seed = source.replace(
         guard,
-        "guard acknowledgement == nil, let session = session else { if let session { _ = fieldEditsQueued(session) }; return }",
+        &guard.replace(
+            "return",
+            "if let session { _ = fieldEditsQueued(session) }; return",
+        ),
     );
     assert!(
         !follows_take(&seed, field),

@@ -161,11 +161,16 @@ func stringBytes(_ body: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
   return String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
 }
 
+@MainActor func deferForSheetLayout(_ host: SessionView) -> Bool {
+  host.dialogues.awaitingSheetLayout
+}
+
 final class DialogHost {
   func exposesLiveText(_: UInt32) -> Bool { false }
   var controllers: [UInt32: UIViewController] = [:]
   func banners(over _: UInt32?) -> [UInt32] { [] }
   var moving = false
+  var awaitingSheetLayout = false
   func setTestIdentifier(_ node: UInt32, _ identifier: String?) {}
   func activate(_ node: UInt32, value: String) -> Bool { false }
 }
@@ -174,6 +179,7 @@ final class DialogHost {
 func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
 
 @MainActor func drainLinkedCommands(_ view: SessionView) { view.hapticDrains += 1 }
+@MainActor func syncDeparture(_: SessionView) {}
 
 func groupedPaint(_: SessionView, _: UInt32) -> Bool { false }
 func presentsTransforms(_: SessionView) -> Bool { true }
@@ -187,6 +193,8 @@ final class SessionView: UIView {
   var hostStarted = true
   var nextOpenFrame: OpenPresentation?
   var hapticDrains = 0
+  let wake = Wake()
+  var fireWake: (() -> Void)?
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
   var acknowledgement: CFRunLoopObserver?
@@ -239,6 +247,7 @@ final class SessionView: UIView {
   func hostViewController() -> UIViewController? { nil }
   func symbolImage(_ name: String, points: CGFloat) -> UIImage? { nil }
   func accessObject(_ id: UInt32) -> UIAccessibilityElement? { nil }
+  func accessibleContent(_ id: UInt32?, forAutomation: Bool, inside: Bool) -> [Any] { [] }
   func accessPathHidden(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
     var at = Int64(id)
     while let node = UInt32(exactly: at) {
