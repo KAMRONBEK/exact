@@ -47,13 +47,15 @@ pub(crate) fn check(file: &File, shapes: &Shapes) -> Vec<TypeError> {
     refused
 }
 
-/// Whether the value has a form of its attribute instead of a computed value: a handler, also of
-/// an event that a native view declares, names an action of the component, and the others write a
-/// call or a style's name that only `checks::check_attr` and `checks::check_surface` read, on the
-/// element.
+/// Only the element knows its actions and how to read special forms such as `surface`.
+/// A native event can share a name with a style property, so check the handler's form too.
 fn element_form(row: &Attr, shapes: &Shapes) -> bool {
     crate::payload::is_handler(&row.name, &row.value)
-        || (shapes.view_events.values()).any(|events| events.contains_key(&row.name))
+        || (matches!(row.value, Expr::Ident(..) | Expr::Call(..))
+            && shapes
+                .view_events
+                .values()
+                .any(|events| events.contains_key(&row.name)))
         || matches!(
             row.name.as_str(),
             "-exact-rotor"

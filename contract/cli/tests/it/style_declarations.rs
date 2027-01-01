@@ -181,6 +181,21 @@ style parts(c: string):
     }
 }
 
+#[test]
+fn a_link_keeps_the_window_requested_by_its_style() {
+    let source = r#"routes nav:
+  home "/"
+  article "/article"
+style open(w: number):
+  window="new"  width=w
+component App:
+  view:
+    link "Open" href="/article" style=open(40)
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert!(plan.strings.iter().any(|s| s == "_exact_new"));
+}
+
 /// These rows have a value or a name that only the element knows.
 #[test]
 fn a_style_keeps_a_row_that_only_its_element_reads() {

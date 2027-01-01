@@ -23,7 +23,7 @@ pub(super) fn omitted_style_rows(
 
 /// Whether an element reads an attribute of this name without the attribute table.
 fn element_only(name: &str) -> bool {
-    matches!(name, "a11y-merge" | "delete" | "slot")
+    matches!(name, "a11y-merge" | "delete" | "slot" | "window")
         || crate::vocab::compile_attr(name).is_some()
         || crate::dataset::paint_part(name)
         || crate::dataset::authored("", name)

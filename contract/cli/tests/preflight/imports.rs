@@ -273,7 +273,9 @@ fn a_reached_imported_component_can_place_a_workspace_view() {
         "@example/camera",
         &json!({
             "kind": "interface", "name": "@example/camera",
-            "views": {"camera-preview": {}},
+            "views": {"camera-preview": {"events": [
+                {"event": "ready", "args": []}, {"event": "focus", "args": ["string"]}
+            ]}},
             "names": [{"send": "capture", "answers": null, "grants": ["device.camera"]}]
         }),
     );
@@ -281,9 +283,20 @@ fn a_reached_imported_component_can_place_a_workspace_view() {
         "app.contract",
         "use Card from \"./card.contract\"\ncomponent App\n  view\n    Card()\n",
     );
+    // The built-in focus handler still infers the type of n.
     app.write(
         "card.contract",
-        "component Card\n  view\n    camera-preview\n",
+        r#"style preview(size: number):
+  ready=show(3)  height=size
+component Card:
+  state count = 0
+  action show(n):
+    count = n
+  view:
+    column:
+      camera-preview style=preview(60) focus=show(4)
+      text "{count}"
+"#,
     );
     app.manifest(&json!({"app": {"id": "example.hello", "name": "Hello"},
         "packages": ["@example/camera"], "grants": ["device.camera"]}));
@@ -292,6 +305,10 @@ fn a_reached_imported_component_can_place_a_workspace_view() {
     let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
     assert_eq!(plan.views.len(), 1);
     assert_eq!(plan.str(plan.views[0].tag), "camera-preview");
+    assert!(plan
+        .handlers
+        .iter()
+        .any(|h| plan.view_event_name(h) == Some("ready")));
 }
 
 #[cfg(unix)]

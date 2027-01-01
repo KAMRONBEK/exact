@@ -589,6 +589,11 @@ component App:
         .filter_map(|h| plan.view_event_name(h))
         .collect();
     assert_eq!(events, ["changed"]);
+
+    let invalid = format!("{source}style unused(k: number):\n  changed=(bad + k)\n");
+    let error = contract::compile_path_source(&app.0.join("app.contract"), &invalid).unwrap_err();
+    assert_eq!(error.id, "type-unknown-name");
+    assert!(error.message.contains("`bad`"));
 }
 
 #[test]

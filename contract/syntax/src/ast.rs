@@ -210,7 +210,7 @@ pub struct File {
     pub sources: Vec<SourceDecl>,
     /// Native modules' sources and sends, read from packages (LLP 1133.001).
     pub modules: Vec<crate::ModuleDecl>,
-    /// Events declared by app-local views, keyed by the resolved tag.
+    /// Events declared by native views, keyed by the resolved tag.
     pub view_events: BTreeMap<String, ViewEvents>,
     /// `test` declarations, in order (LLP 1017 P7) — normally in a file of
     /// their own beside the app, `app.test.contract`.
