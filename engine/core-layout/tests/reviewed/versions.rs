@@ -53,22 +53,30 @@ fn page(
     (s, ids.unwrap())
 }
 
-/// Half the window's width, and the left and the top inset at the box's own place.
+/// Half the window's width, the left and the top inset at the box's own place, and
+/// `max(50%, 60px)`.
 const HALF: StyleValue = StyleValue::Math(1);
 const INSET: StyleValue = StyleValue::Math(2);
 const TOP: StyleValue = StyleValue::Math(3);
+const HALF_OR_60: StyleValue = StyleValue::Math(4);
 const TABLE: MathTable = MathTable {
-    roots: &[0, 1, 2],
+    roots: &[0, 1, 2, 5],
     ops: &[
         MathOp::Viewport(ViewportAxis::Width, 50.),
         MathOp::LocalInset(3),
         MathOp::LocalInset(0),
+        MathOp::Percent(50.),
+        MathOp::Points(60.),
+        MathOp::Max(3, 2),
     ],
 };
 
+/// A letter is 8 wide.
 fn session_with_math() -> CoreSession {
     let mut s = CoreSession::new(1);
-    let driver = with_math(driver_all_without_inline(), |id, env, signed, intern| {
+    let shaper = Letters(Default::default(), Rc::new(Cell::new(8.)));
+    let driver = driver_all_with_inline(Rc::new(RefCell::new(shaper)));
+    let driver = with_math(driver, |id, env, signed, intern| {
         eval_table(&TABLE, id, env, signed, intern)
     });
     s.set_layout_driver(Some(driver.unwrap()));
@@ -697,4 +705,45 @@ fn a_page_that_was_set_aside_is_measured_when_it_returns() {
         .unwrap();
     s.turn(|t| t.set_aside(ids[1], false)).unwrap();
     assert_eq!(shown(&s, ids), FIRST);
+}
+
+/// A label is 80 wide on one line and 48 at least. The narrowest box that shows it is as wide as
+/// it is by nature.
+#[test]
+fn a_limit_of_a_version_does_not_follow_the_box() {
+    const MIN: StylePropId = StylePropId::MIN_WIDTH;
+    const MAX: StylePropId = StylePropId::MAX_WIDTH;
+    let fit_content = StyleValue::Keyword(2);
+    let half = StyleValue::Percent(5_000);
+    let half_and_60 = StyleValue::Calc(CalcExpr {
+        length: 60 * 64,
+        basis_points: 5_000,
+    });
+    for (own, property, value, natural) in [
+        (None, MAX, fit_content, 80),
+        (Some(200), MAX, fit_content, 80),
+        (Some(40), MAX, fit_content, 40),
+        (Some(40), MIN, fit_content, 80),
+        // A percentage is zero in a minimum, and a maximum with one is none.
+        (Some(40), MIN, half, 40),
+        (Some(40), MIN, half_and_60, 60),
+        (Some(40), MIN, HALF_OR_60, 60),
+        (None, MAX, half, 80),
+        (None, MAX, half_and_60, 80),
+        (None, MAX, HALF_OR_60, 80),
+    ] {
+        for (wide, version) in [(natural - 1, LAST), (natural, FIRST)] {
+            let mut style = vec![(property, value)];
+            style.extend(own.map(width));
+            let (s, ids) = page(
+                session_with_math(),
+                wide,
+                LayoutKind::Text,
+                "ten labels",
+                &style,
+            );
+            let case = (own, property, value, wide);
+            assert_eq!(shown(&s, ids), version, "{case:?}");
+        }
+    }
 }
