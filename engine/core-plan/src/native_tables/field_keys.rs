@@ -18,7 +18,10 @@ pub fn hint_size(plan: &Plan) -> bool {
 
 #[cfg(any(
     not(exact_core_no_std),
-    all(exact_native, any(not(exact_core_product), exact_apple_hint_choices))
+    all(
+        exact_native,
+        any(not(exact_core_product), exact_apple_hint_choices, exact_hint_size)
+    )
 ))]
 pub(super) const CHOICES: &str = "exact-placeholder-choices";
 
@@ -34,6 +37,12 @@ fn field_key(plan: &Plan, key: &str) -> bool {
             node.node_type == NodeType::TextInput as u8
                 && crate::presentation::may_have_dataset_key(plan, &node, key)
         })
+}
+
+/// Android shares the optional hint paint between sizing and fitting.
+#[cfg(not(exact_core_no_std))]
+pub fn android_hint_paint(plan: &Plan) -> bool {
+    hint_size(plan) || hint_choices(plan)
 }
 
 /// A reserved dataset key selects the field reader even on a plain textarea.

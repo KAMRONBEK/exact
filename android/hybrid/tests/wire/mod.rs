@@ -101,6 +101,7 @@ pub struct Node {
     pub text_align: u8,
     pub font_size: f32,
     pub hint_size: u32,
+    pub hint_choices: bool,
     pub hint_line: f32,
     pub letter_spacing: f32,
     pub language: String,
@@ -231,8 +232,9 @@ pub struct Mirror {
 }
 
 pub(super) fn field_hints_len(bytes: &[u8]) -> usize {
-    let limit = matches!(bytes[0], 9 | 11 | 13 | 14);
-    let tag = if limit { bytes[0] - 8 } else { bytes[0] };
+    let tag = bytes[0] & 15;
+    let limit = matches!(tag, 9 | 11 | 13 | 14);
+    let tag = if limit { tag - 8 } else { tag };
     let words = &bytes[if limit { 5 } else { 1 }..];
     let len = match tag {
         0 => 0,
@@ -620,6 +622,10 @@ impl Mirror {
                 if has_hints == 0x27 {
                     node.chords = (0..r.u8()).map(|_| (r.u8(), r.string())).collect();
                     has_hints = r.u8();
+                }
+                node.hint_choices = has_hints & 0xf0 == 0x50;
+                if node.hint_choices {
+                    has_hints &= 15;
                 }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());

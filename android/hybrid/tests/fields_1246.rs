@@ -1446,7 +1446,7 @@ fn hint_size_leaves_the_editor_and_its_frame_alone() {
     query = value
   view:
     column:
-      input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body" testId="search":
+      input value=query input=change placeholder=["Search by title or author", "Search"] aria-label="Search" font="-exact-body" testId="search":
         ::placeholder:
           font-size=SIZE
       input value=query input=change placeholder="Search" aria-label="Default" font="-exact-body" testId="plain"
@@ -1486,6 +1486,8 @@ fn hint_size_leaves_the_editor_and_its_frame_alone() {
                 let field = &scene.nodes[&id];
                 let plain = &scene.nodes[&scene.by_test_id("plain").unwrap()];
                 assert_eq!(field.text, value);
+                assert!(field.hint_choices && !plain.hint_choices);
+                assert_eq!(field.placeholder, "Search by title or author\nSearch");
                 assert_eq!(field.hint_size, size);
                 assert_eq!(plain.hint_size, 0);
                 assert_eq!(field.font_size, plain.font_size);

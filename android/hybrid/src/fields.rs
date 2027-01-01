@@ -561,6 +561,12 @@ pub(crate) fn java_units<'a>(s: &str, buf: &'a mut [u16]) -> std::borrow::Cow<'a
 /// Bit 3 prefixes the trait words with the UTF-16 limit, including an explicit zero.
 #[cfg(exact_native)]
 fn encode_field_tag(buf: &mut Vec<u8>, _hints: &exact_scene::FieldHints, tag: u8) {
+    #[cfg(any(exact_hint_size, not(target_os = "android")))]
+    let tag = if _hints.editor_events & (1 << 17) != 0 {
+        tag | 0x50
+    } else {
+        tag
+    };
     #[cfg(any(not(exact_core_product), exact_field_length))]
     if let Some(limit) = _hints.max_length_plus_one.checked_sub(1) {
         buf.push(tag | 8);

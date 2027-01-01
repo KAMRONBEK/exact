@@ -14,7 +14,7 @@ internal open class FieldLengthHints : CaretHint() {
     var maxLength = -1
 }
 
-internal fun ByteBuffer.hasLimit(): Boolean = when (get(position()).toInt()) {
+internal fun ByteBuffer.hasLimit(): Boolean = when (get(position()).toInt() and 0x0f) {
     9, 11, 13, 14 -> true
     else -> false
 }

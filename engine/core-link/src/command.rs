@@ -86,7 +86,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-gradients", link::plan_uses_gradient),
     ("--has-haptic-commands", features::haptic_commands_required),
     ("--has-head", link::plan_uses_head),
-    ("--has-hint-size", native_tables::hint_size),
+    ("--has-hint-size", native_tables::android_hint_paint),
     ("--has-hit-slop", link::plan_uses_hit_slop),
     ("--has-hover-look", features::hover_looks),
     ("--has-hrefs", link::plan_uses_hrefs),

@@ -6,6 +6,10 @@ internal typealias HintLines = FieldLengthHints
 internal var FieldHints.hintLineHeight: Float
     get() = 0f
     set(value) {}
+@Suppress("UNUSED_PARAMETER")
+internal var FieldHints.hintChoices: Boolean
+    get() = false
+    set(value) {}
 internal inline val SceneNode.hintSize: Int get() = 0
 
 @Suppress("UNUSED_PARAMETER")

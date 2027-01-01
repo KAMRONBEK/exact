@@ -57,7 +57,7 @@ internal fun ExactFieldHost.syncVisualStyle(
 ) {
     val edit = binding.view
     if (HINT_SIZE) {
-        binding.syncHintSize(node, density)
+        if (node.fieldHints?.hintChoices != true) binding.syncHintSize(node, density)
     } else if (binding.hint != node.placeholder) {
         binding.hint = node.placeholder
         edit.hint = node.placeholder

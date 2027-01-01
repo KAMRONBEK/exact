@@ -661,7 +661,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
 }
 
 #[test]
-fn placeholder_alternatives_need_a_fixed_input_on_ios_or_web() {
+fn placeholder_alternatives_need_a_fixed_input_on_supported_hosts() {
     let dir = crate::folder::Folder::new();
     let path = dir.join("app.contract");
     let field = r#"input aria-label="Catalog" placeholder=["Search by title", "Search"]"#;
@@ -670,7 +670,7 @@ fn placeholder_alternatives_need_a_fixed_input_on_ios_or_web() {
         let errors = contract::compile_path_ported_for_target(&path, host).err()?;
         Some(format!("{errors:?}"))
     };
-    for host in ["ios", "web"] {
+    for host in ["ios", "web", "android"] {
         assert_eq!(refusal(field, host), None);
         for invalid in ["[]", "[1]", r#"[""]"#] {
             let broken = format!(r#"input aria-label="Catalog" placeholder={invalid}"#);
@@ -685,7 +685,7 @@ fn placeholder_alternatives_need_a_fixed_input_on_ios_or_web() {
             assert!(said.contains("fixed single-line input"), "{host}: {said}");
         }
     }
-    for host in ["android", "linux", "macos", "windows"] {
+    for host in ["linux", "macos", "windows"] {
         let said = refusal(field, host).expect(host);
         assert!(said.contains("one placeholder string"), "{host}: {said}");
     }
@@ -986,30 +986,32 @@ component Search(name: string, longHint: string, shortHint: string):
     input type="search" aria-label=name placeholder=[longHint, shortHint] testId="query"
 "#;
     let path = dir.write("app.contract", source);
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&path, "ios").unwrap()
-    else {
-        panic!()
-    };
-    let mut r = Runner::boot(
-        plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let field = id(&r, "query");
-    for (language, expected) in [
-        ("en", "Find books\nFind"),
-        ("de", "Nach Titel oder Autor suchen\nSuchen"),
-        ("en", "Find books\nFind"),
-    ] {
-        r.dispatch(id(&r, language), Event::Press).unwrap();
-        assert_eq!(field, id(&r, "query"));
-        for node in [field, id(&r, "direct")] {
-            let props = r.kernel().node(node).unwrap().props;
-            assert_eq!(props.str(PropId::Placeholder), Some(expected));
+    for host in ["ios", "android"] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, host).unwrap()
+        else {
+            panic!()
+        };
+        let mut r = Runner::boot(
+            plan,
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let field = id(&r, "query");
+        for (language, expected) in [
+            ("en", "Find books\nFind"),
+            ("de", "Nach Titel oder Autor suchen\nSuchen"),
+            ("en", "Find books\nFind"),
+        ] {
+            r.dispatch(id(&r, language), Event::Press).unwrap();
+            assert_eq!(field, id(&r, "query"));
+            for node in [field, id(&r, "direct")] {
+                let props = r.kernel().node(node).unwrap().props;
+                assert_eq!(props.str(PropId::Placeholder), Some(expected));
+            }
         }
     }
 }

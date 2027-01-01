@@ -1,9 +1,17 @@
 use super::*;
 
 #[test]
-fn only_a_field_with_a_hint_size_links_the_span() {
+fn only_a_field_with_a_hint_size_or_choices_links_hint_paint() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let plan = hello_plan(
+        dir.path(),
+        r#"input aria-label="Books" placeholder=["Find books", "Find"]"#,
+    );
+    let sources = Features::for_plan(&plan)
+        .kotlin_sources(&root, dir.path())
+        .unwrap();
+    assert!(sources.iter().any(|p| p.ends_with("fields/HintSize.kt")));
     for tag in ["input", "textarea"] {
         for part in ["", ":\n      ::placeholder:\n        font-size=16"] {
             let field = format!(r#"{tag} aria-label="Name" placeholder="Name"{part}"#);

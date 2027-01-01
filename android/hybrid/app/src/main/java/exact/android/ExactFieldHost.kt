@@ -626,6 +626,7 @@ internal class ExactFieldHost(
             if (SINGLE_LINE_INPUTS || binding.isMultiline) {
                 syncFieldInsets(binding, node, density)
             }
+            if (HINT_SIZE && node.fieldHints?.hintChoices == true) binding.syncHintSize(node, density)
             reconcileEngineText(binding, node.fieldText)
 
             if (FIELD_DECORATIONS) syncDecorations(binding)

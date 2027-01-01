@@ -28,6 +28,12 @@ internal fun testGrowingFieldSizing() {
 
     requireHybridEquals(true, EXACT_FIELD_SIZING_ENABLED, "full build enables growing fields")
 
+    val limited = java.nio.ByteBuffer.allocate(13)
+    limited.put(0x59).putInt(20).putInt(14 shl 25).putInt(0).flip()
+    check(limited.hasLimit())
+    val choices = limited.readLimitedField()
+    requireHybridEquals(true, choices.hintChoices, "a limited field keeps its alternatives")
+    requireHybridEquals(20, choices.maxLength, "fitting keeps the input limit")
     val wire = java.nio.ByteBuffer.allocate(12)
     wire.putInt(CONTENT_SIZING_BIT or (12 shl 25)).putInt(0).putFloat(18f).flip()
     requireHybridEquals(18f, wire.readFieldHints(1).hintLineHeight, "a growing hint carries its own line height")

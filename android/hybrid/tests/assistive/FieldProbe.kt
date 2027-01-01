@@ -358,4 +358,47 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
         node.lineHeight = height
         compare(frame(28f, plain), frame(14f, large), "Hint with line height $height")
     }
+
+    node.flags = 0
+    node.lineHeight = 0f
+    node.width = 140f
+    node.fontSize = 28f
+    node.label = "Catalog"
+    node.text = ""
+    var choices = java.nio.ByteBuffer.allocate(24).apply {
+        putInt(14 shl 25)
+        putInt(0)
+        for (edge in listOf(0f, 20f, 0f, 20f)) putFloat(edge)
+        flip()
+    }.readFieldHints(0x53)
+    fun search(words: String, expectedHint: String): EditText {
+        node.placeholder = words
+        val edit = layout(choices, 48f)
+        check(edit.hint.toString() == expectedHint) { "Expected $expectedHint, got ${edit.hint}" }
+        val info = edit.createAccessibilityNodeInfo()
+        check(info.hintText?.toString().orEmpty() == expectedHint)
+        check(edit.contentDescription == "Catalog")
+        return edit
+    }
+    val english = "Find books\nFind"
+    val german = "Nach Titel suchen\nSuchen"
+    val search = search(english, "Find books")
+    check(search.requestFocus())
+    val input = checkNotNull(search.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+    check(input.setComposingText("本", 1))
+    check(search(german, "Suchen") === search)
+    check(search.isFocused && search.selectionStart == 1 && search.selectionEnd == 1)
+    check(android.view.inputmethod.BaseInputConnection.getComposingSpanStart(search.text) == 0)
+    check(input.finishComposingText() && input.deleteSurroundingText(1, 0))
+    check(search(german, "Suchen").text.isEmpty())
+    check(search(english, "Find books") === search)
+    search("Find", "Find")
+    choices = choices.copy(traits = 0).apply { hintChoices = true }
+    check(search("Find", "Find").hint !is android.text.Spanned)
+    search(english, "Find")
+    node.fontSize = 14f
+    search(english, "Find books")
+    node.width = 80f
+    search(english, "Find")
+    search("\n", "")
 }

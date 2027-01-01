@@ -397,7 +397,8 @@ internal data class FieldHints(
     val scrollMarginBottom: Float = 0f,
 ) : HintLines()
 
-internal fun ByteBuffer.readFieldHints(tag: Int): FieldHints {
+internal fun ByteBuffer.readFieldHints(encoded: Int): FieldHints {
+    val tag = encoded and 0x0f
     if (tag == 7) {
         val traits = int
         val imagePadding = float
@@ -419,7 +420,10 @@ internal fun ByteBuffer.readFieldHints(tag: Int): FieldHints {
         FieldHints(traits, color, scrollMarginTop = above, scrollMarginBottom = below)
     }
     if (CARET_COLOR) hints.caretColor = caret
-    if (HINT_SIZE) hints.hintLineHeight = pitch
+    if (HINT_SIZE) {
+        hints.hintLineHeight = pitch
+        hints.hintChoices = encoded and 0xf0 == 0x50
+    }
     return hints
 }
 

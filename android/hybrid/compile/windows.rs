@@ -261,7 +261,7 @@ impl Features {
             field_scheme: scheme && keyboard,
             field_sizing,
             vertical_input,
-            hint_size: exact_core_plan::native_tables::hint_size(plan),
+            hint_size: exact_core_plan::native_tables::android_hint_paint(plan),
             caret,
             disclosures: exact_core_plan::disclosures(plan),
             tap_positions: plan.uses_tap_positions()

@@ -12,6 +12,7 @@ internal const val HINT_SIZE = true
 
 internal open class HintLines : FieldLengthHints() {
     var hintLineHeight = 0f
+    var hintChoices = false
 }
 
 internal fun hintPitch(line: Float, density: Float): Int =
@@ -87,6 +88,19 @@ private class HintSize(
     }
 }
 
+// The fixed layout width is current even before Android measures a resized editor.
+private fun ExactFieldHost.FieldBinding.fitHint(words: String, pixels: Float): String {
+    val width = bounds.width - view.compoundPaddingLeft - view.compoundPaddingRight
+    val paint = if (pixels == 0f) view.paint else Paint(view.paint).apply { textSize = pixels }
+    var last = ""
+    for (word in words.lineSequence()) {
+        if (word.isEmpty()) continue
+        if (paint.measureText(word) <= width) return word
+        last = word
+    }
+    return last
+}
+
 internal fun ExactFieldHost.FieldBinding.syncHintSize(node: SceneNode, density: Float) {
     val size = node.hintSize
     val pixels = size * density
@@ -94,14 +108,18 @@ internal fun ExactFieldHost.FieldBinding.syncHintSize(node: SceneNode, density: 
     val fixedPitch = multiline && lineOf(node.lineHeight) > 0f
     val editorPitch = hintPitch(lineOf(node.lineHeight), density)
     val growingPitch = if (node.growsWithContent) hintPitch(lineOf(node.fieldHints?.hintLineHeight ?: 0f), density) else null
-    if (hint == node.placeholder) {
-        if (size == 0 && fieldHints ushr 25 == 0) return
+    val choices = node.fieldHints?.hintChoices == true
+    val next = if (choices) fitHint(node.placeholder, pixels) else node.placeholder
+    if (hint == next) {
+        // Plain hints sync before traits change. Lists sync after padding and need the installed span.
+        if (!choices && size == 0 && fieldHints ushr 25 == 0) return
         val current = (view.hint as? Spanned)?.getSpans(0, 0, HintSize::class.java)?.firstOrNull()
+        if (size == 0 && current == null) return
         if (current != null && current.pixels == pixels && current.multiline == multiline &&
             current.fixedPitch == fixedPitch && current.growingPitch == growingPitch && current.editorPitch == editorPitch
         ) return
     }
-    hint = node.placeholder
+    hint = next
     view.hint = if (size == 0 || hint.isEmpty()) hint else SpannableString(hint).apply {
         val span = HintSize(pixels, view.paint, multiline, fixedPitch, growingPitch, editorPitch, density)
         setSpan(span, 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

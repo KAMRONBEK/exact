@@ -692,9 +692,9 @@ impl Lowerer<'_> {
             return Ok(None);
         }
         if self.profile == crate::Profile::Terminal
-            || !matches!(self.cx.named_host, None | Some("ios" | "web"))
+            || !matches!(self.cx.named_host, None | Some("ios" | "web" | "android"))
         {
-            return err("lower-attr-tag", "A list of `placeholder` alternatives needs iOS or the web. Use one placeholder string on this host.", a.span);
+            return err("lower-attr-tag", "A list of `placeholder` alternatives needs Android, iOS or the web. Use one placeholder string on this host.", a.span);
         }
         if tag != "input"
             || !crate::controls::sized_input(tag, attrs)
