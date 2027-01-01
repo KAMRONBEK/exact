@@ -176,7 +176,7 @@ pub(super) fn inline_use(
     let first_task = ctx.visit_tasks.len();
     let drawing = ctx.drawing.len();
     let Some(prepared) = prepare_use(node, subst, group.is_some(), ctx, out) else {
-        ctx.drawing.truncate(drawing);
+        ctx.drop_draws(drawing);
         return;
     };
     let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
@@ -373,7 +373,7 @@ fn prepare_use<'a>(
         unreachable!("prepare_use only receives uses")
     };
     let unknown = std::mem::take(&mut ctx.copied);
-    if ctx.depth > 32 {
+    if ctx.depth > super::MAX_CALL_DEPTH {
         ctx.refuse(
             "syntax-inline-depth",
             format!("component `{name}` nests too deeply (a cycle?)"),
@@ -419,7 +419,7 @@ fn prepare_use<'a>(
     }
     // Renaming walks the child's authored tree while the caller's inline
     // frames remain live. Refuse an over-deep expansion before that walk.
-    let Some(rename) = needs_rename(
+    let Some((rename, deepest)) = needs_rename(
         &c.view,
         ctx.file,
         &ctx.component_index,
@@ -433,6 +433,7 @@ fn prepare_use<'a>(
         );
         return None;
     };
+    ctx.reach_depth((ctx.depth, deepest));
     let mut child_subst = outer_reads(c, *span, ctx);
     let mut value_names = value_names(c);
     value_names.extend(child_subst.keys().cloned());
@@ -1243,6 +1244,7 @@ fn prepare_use<'a>(
             unknown,
             local_ids,
             draws: (!local_ids && ctx.repeats_fill(name)).then(Default::default),
+            expanded: Default::default(),
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),

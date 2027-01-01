@@ -493,6 +493,9 @@ pub(super) fn inline_fill(
         }
         ctx.begin_draw();
     }
+    if slot_name.is_none() {
+        fill.expanded.set(fill.expanded.get() + 1);
+    }
     let hidden = ctx.provides.split_off(fill.provider_depth);
     if slot_name.is_none() {
         ctx.provides.extend_from_slice(&fill.exposes);

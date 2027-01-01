@@ -750,7 +750,8 @@ component Outer(show: bool):
     assert_eq!(branch["line"], 15);
     assert_eq!(branch["callers"], 5);
     assert_eq!(branch["settled"], 4);
-    assert_eq!(branch["kept"], 5);
+    // The settled calls share one copy of their text. Only the live one can show either place.
+    assert_eq!(branch["kept"], 1);
     assert!(branch["hint"].as_str().unwrap().contains("two components"));
     assert_eq!(output.stdout, check(source, None).stdout);
 }
@@ -988,7 +989,7 @@ fn settled_layouts_expand_only_the_chosen_outlet() {
     }
     let (first, answer) = run(&layouts(53, 18, 2));
     assert_eq!(first["sites"], 1036);
-    assert_eq!(first["held"], 654);
+    assert_eq!(first["held"], 646);
     let branches = first["branches"].as_array().unwrap();
     assert_eq!(branches.len(), 1);
     assert_eq!(branches[0]["name"], "Tabs");
@@ -1002,6 +1003,98 @@ fn settled_layouts_expand_only_the_chosen_outlet() {
         .map(|d| &d["id"])
         .collect();
     assert_eq!(ids, ["lower-width-padding", "lower-flex-on-block"]);
+}
+
+/// 53 calls of a tab layout around a button that holds `label`. The last two read the layout from
+/// state.
+fn buttons(call: &str, label: &str) -> String {
+    let mut source = String::from(
+        r#"component App:
+  state n = 0
+  state selected = "a"
+  action tap:
+    n = n + 1
+  view:
+    column:
+      text n.toString()
+"#,
+    );
+    for i in 0..53 {
+        let mode = [r#""a""#, r#""b""#, r#""c""#, r#""d""#][i % 4];
+        let mode = if i < 51 { mode } else { "selected" };
+        let call = call.replace("MODE", mode);
+        source += &format!("      {call}:\n        button press=tap:\n          {label}\n");
+    }
+    source
+        + r#"style Box0:
+  padding=4
+style Box1:
+  padding=8
+style Box2:
+  padding=12
+style Box3:
+  padding=16
+component Wrap(mode: string):
+  slot
+  view:
+    if mode == "a":
+      view class=Box0:
+        children
+    elif mode == "b":
+      view class=Box1:
+        children
+    elif mode == "c":
+      view class=Box2:
+        children
+    else:
+      view class=Box3:
+        children
+component Pass(mode: string):
+  slot
+  view:
+    Wrap(mode=mode):
+      children
+component Label:
+  view:
+    text "Label"
+component Title(of: string):
+  derive shown = of + "!"
+  view:
+    text shown
+component Switch:
+  state on = true
+  view:
+    text (on ? "on" : "off")
+"#
+}
+
+/// A component in the children costs what its view costs written there, in a wrapper that forwards
+/// them too.
+#[test]
+fn settled_layouts_expand_a_component_in_their_children_once() {
+    let first = |call: &str, label: &str| {
+        let output = check(&buttons(call, label), Some("progress"));
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let first = records.into_iter().find(|r| r["expanded"] == "App");
+        let first = first.unwrap();
+        let [wrap] = &first["branches"].as_array().unwrap()[..] else {
+            panic!("{first}");
+        };
+        let counts = ["callers", "settled", "kept"].map(|count| wrap[count].as_u64().unwrap());
+        assert_eq!(counts, [53, 51, 2], "{call} {label}: {first}");
+        ["sites", "held"].map(|count| first[count].as_u64().unwrap())
+    };
+    for call in ["Wrap(mode=MODE)", "Pass(mode=MODE)"] {
+        for label in [
+            r#"text "Label""#,
+            "Label()",
+            r#"Title(of="Label")"#,
+            "Switch()",
+        ] {
+            assert_eq!(first(call, label), [797, 479], "{call} {label}");
+        }
+    }
 }
 
 /// One card is too few calls for a shared definition. The page is then lowered from the nodes
@@ -1044,6 +1137,19 @@ fn checking_a_settled_layout_agrees_with_publication() {
             _ => ("compact=true", "compact=false"),
         };
         source = source.replace(change.0, change.1);
+        for text in ["Tab", "Card"] {
+            for i in 0..4 {
+                let label = [
+                    format!(r#"text "{text} {i}""#),
+                    "Label()".into(),
+                    format!(r#"Title(of="{text} {i}")"#),
+                    "Switch()".into(),
+                    "Tabs(variant=\"full\", compact=false):\n            Label()".into(),
+                ];
+                source = source.replace(&format!(r#"text "{text} {i}""#), &label[next(5)]);
+            }
+        }
+        source += &buttons("", "")[buttons("", "").find("component Label").unwrap()..];
         let file = contract_syntax::parse(&source).unwrap();
         let compile = |shared| {
             let checked = if shared {

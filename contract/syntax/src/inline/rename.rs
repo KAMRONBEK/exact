@@ -246,15 +246,16 @@ pub(super) fn map_positional(tag: &str, e: &Expr, f: impl FnOnce(&Expr) -> Expr)
     }
 }
 
-/// Return None if the view exceeds the remaining depth budget.
+/// Whether to rename, and the deepest site. `None` if the view exceeds the remaining depth budget.
 pub(super) fn needs_rename(
     nodes: &[Node],
     file: &crate::File,
     component_index: &std::collections::HashMap<&str, usize>,
     discarded_slots: &BTreeSet<String>,
     parent_depth: usize,
-) -> Option<bool> {
+) -> Option<(bool, usize)> {
     let mut rename = false;
+    let mut deepest = parent_depth;
     let mut pending: Vec<_> = nodes.iter().map(|node| (node, parent_depth)).collect();
     while let Some((node, parent_depth)) = pending.pop() {
         let depth = parent_depth
@@ -262,9 +263,10 @@ pub(super) fn needs_rename(
                 node,
                 Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
             ));
-        if depth > 256 {
+        if depth > super::MAX_SITE_DEPTH {
             return None;
         }
+        deepest = deepest.max(depth);
         match node {
             Node::Element { children, .. }
             | Node::Let { body: children, .. }
@@ -310,5 +312,5 @@ pub(super) fn needs_rename(
             Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
-    Some(rename)
+    Some((rename, deepest))
 }

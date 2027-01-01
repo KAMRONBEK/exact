@@ -263,24 +263,26 @@ pub(super) fn layout_depth(nodes: &[Node]) -> Option<usize> {
     }
 }
 
-/// A call, a forwarded slot or a tab panel can introduce instances or
-/// regions of its own. Check the depth of every other element at each outlet.
-pub(super) fn elements(nodes: &[Node], depth: usize) -> bool {
+/// The depth of the deepest of `nodes`, which stand below `depth` sites. `None` if they pass the
+/// limit, or if a call, a forwarded slot or a tab panel can introduce instances or regions.
+pub(super) fn elements(nodes: &[Node], depth: usize) -> Option<usize> {
+    let mut deepest = depth;
     for node in nodes {
         let Node::Element {
             attrs, children, ..
         } = node
         else {
-            return false;
+            return None;
         };
         let panel = attrs.iter().any(|a| {
             a.name == "role" && !matches!(&a.value, Expr::Str(role, _) if role != "tabpanel")
         });
-        if panel || depth >= MAX_SITE_DEPTH || !elements(children, depth + 1) {
-            return false;
+        if panel || depth >= MAX_SITE_DEPTH {
+            return None;
         }
+        deepest = deepest.max(elements(children, depth + 1)?);
     }
-    true
+    Some(deepest)
 }
 
 /// The chosen element goes through normal checks. The other one must have
@@ -351,6 +353,9 @@ impl Ctx<'_> {
 
 pub(super) enum Choice {
     Both,
+    /// Both, where the call settles the condition. Whether the arms share the nodes of the fill
+    /// is known after them, and then counted for `--progress`.
+    Settled,
     /// The region owns the fill, but the other arm needs no checks.
     Only(bool),
     /// Check the other elements with the chosen outlet's child list.
@@ -375,13 +380,14 @@ pub(super) fn wrapper<'n>(
     else {
         unreachable!()
     };
-    let fill = ctx.fill.as_ref().expect("wrapper has a fill");
+    let fill = ctx.fill.clone().expect("wrapper has a fill");
     if matches!(ctx.mode, Expansion::Written) || fill.unknown || fill.nodes.is_empty() {
         return (node, Choice::Both);
     }
     let name = &ctx.instances[ctx.instance as usize].component;
     let index = ctx.component_index[name.as_str()];
     let component = &ctx.file.components[index];
+    ctx.read_parent();
     let ordinary = ctx.wrapper_parent == vnext::WrapperParent::Ordinary;
     let simple = ordinary && wraps_twice(then, otherwise, component);
     let depth = if ordinary
@@ -402,23 +408,28 @@ pub(super) fn wrapper<'n>(
         let excluded = if taken { otherwise } else { then };
         simple && can_omit(&excluded[0], component, subst, ctx.file)
     });
-    let check = selected.filter(|_| {
-        pick.is_none() && depth.is_some_and(|d| elements(&fill.nodes, ctx.site_depth + d))
-    });
+    let deepest = depth
+        .filter(|_| selected.is_some() && pick.is_none())
+        .and_then(|d| elements(&fill.nodes, ctx.site_depth + d));
+    if let Some(deepest) = deepest {
+        ctx.reach_depth((0, deepest));
+    }
+    let check = selected.filter(|_| deepest.is_some());
+    let mut both = Choice::Both;
     if ctx.progress_at != usize::MAX {
-        ctx.count_branch(
-            index,
-            *span,
-            [then, otherwise],
-            selected.is_some(),
-            ctx.checking_wrapper || pick.is_some() || check.is_some(),
-        );
+        let picked = ctx.checking_wrapper || pick.is_some() || check.is_some();
+        if selected.is_some() && !picked {
+            both = Choice::Settled;
+        } else {
+            let settled = selected.is_some();
+            ctx.count_branch(index, *span, [then, otherwise], settled, picked);
+        }
     }
     match pick {
         Some(taken) if ctx.owns_fill() => (node, Choice::Only(taken)),
         Some(true) => (&then[0], Choice::Both),
         Some(false) => (&otherwise[0], Choice::Both),
-        None => (node, check.map_or(Choice::Both, Choice::Check)),
+        None => (node, check.map_or(both, Choice::Check)),
     }
 }
 
@@ -497,6 +508,8 @@ pub(super) fn inline_when(
         Choice::Only(false) => (&[], otherwise),
         _ => (then, otherwise),
     };
+    let arms = [then, otherwise];
+    let expanded = expanded_fills(ctx);
     let provides = ctx.provides.len();
     let mut opened = match open_when(cond, then, otherwise, subst, ctx) {
         Ok(opened) => opened,
@@ -531,7 +544,18 @@ pub(super) fn inline_when(
             ctx.settled_layouts = true;
         }
     }
+    if matches!(choice, Choice::Settled) {
+        // One copy serves every arm of the component.
+        let kept = expanded_fills(ctx) > expanded.max(1);
+        let index = ctx.component_index[ctx.instances[ctx.instance as usize].component.as_str()];
+        ctx.count_branch(index, span, arms, true, !kept);
+    }
     push_when(opened, then, otherwise, span, out);
+}
+
+/// How many places around here have a copy of the children that the component got.
+fn expanded_fills(ctx: &Ctx<'_>) -> usize {
+    ctx.fill.as_ref().map_or(0, |fill| fill.expanded.get())
 }
 
 /// Decides what an `if` expands to: both arms, or one arm (`Err`) in its place.

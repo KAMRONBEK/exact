@@ -749,9 +749,47 @@ component Control(href: string?, onPress: action()):
         children
 ```
 
-The compiler can share a label made of elements across these checks. A value from state can still require both arms. So can a component inside the label, a local ID, a second component beside `children` or a parent that restricts its children.
+The label can also be a component, with parameters or state of its own. Its view is expanded once for each call of `Control`, even when a third component forwards `children` to it:
 
-When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. A branch with zero `kept` drops out of the list. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
+```contract
+component App:
+  state count = 0
+  action tap:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+      Toolbar(mode="icon"):
+        button press=tap:
+          Label(name="Add one")
+
+component Toolbar(mode: string):
+  slot
+  view:
+    Look(mode=mode):
+      children
+
+component Look(mode: string):
+  slot
+  view:
+    if mode == "text":
+      row gap=4:
+        children
+    elif mode == "icon":
+      row gap=8:
+        children
+    else:
+      column gap=12:
+        children
+
+component Label(name: string):
+  view:
+    text name
+```
+
+A component that loads data, runs a `task` or calls `localId` is still expanded in every arm. So is a label that contains another such wrapper when one arm is a link or a button and the other is a box, because the inner wrapper follows different rules in each.
+
+When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many can show either arm as the app runs or still needed a copy for each arm in this pass. A call can count in both groups. A branch with zero `kept` drops out of the list. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
 
 For other constant branches, the compiler checks both arms first. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 

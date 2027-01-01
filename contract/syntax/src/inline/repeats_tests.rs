@@ -419,3 +419,129 @@ fn a_fill_in_a_box_and_a_description_list_checks_the_second_parent() {
         assert_eq!(conditions, 2);
     }
 }
+
+/// The arms of an `elif` nest. The outermost `if` owns what the first arm declares and is around
+/// the others, so this holds in a row too. It does not if the first place is deeper.
+#[test]
+fn a_deeper_arm_reads_the_nodes_of_the_first() {
+    let pick = "component Pick(n: number)
+  slot
+  view
+    if n == 0
+      row gap=1
+        children
+    elif n == 1
+      column gap=1
+        children
+    else
+      row gap=2
+        children
+component Deep(n: number)
+  slot
+  view
+    if n < 2
+      if n == 0
+        row gap=1
+          children
+      else
+        column gap=1
+          children
+    else
+      row gap=2
+        children
+component Plain
+  view
+    text \"plain\"
+";
+    let alone = "      NAME(n=N)\n        ";
+    let rows = "      for x in [1, 2] key=x\n        NAME(n=N)\n          ";
+    for (view, name, held) in [
+        (alone, "Pick", 1),
+        (rows, "Pick", 1),
+        (alone, "Deep", 1),
+        (rows, "Deep", 2),
+    ] {
+        for n in ["1", "(wide ? 1 : 0)"] {
+            for label in ["Plain", "Count"] {
+                let view = view.replace("NAME", name).replace('N', n);
+                let source = page(&format!("{view}{label}()\n")) + pick;
+                let [(copies, errors), (shared, none)] = expand(&source);
+                assert!(errors.is_empty() && none.is_empty(), "{errors:?} {none:?}");
+                assert_eq!(written(&copies), written(&shared), "{source}");
+                let labels = shared.instances.iter().enumerate();
+                let labels: Vec<_> = labels.filter(|(_, i)| i.component == label).collect();
+                assert_eq!(labels.len(), held, "{source}");
+                let places: usize = labels.iter().map(|&(at, _)| shared.times(at)).sum();
+                assert_eq!(places, 3, "{source}");
+            }
+        }
+    }
+}
+
+/// A box admits what a button refuses, so a wrapper in the children depends on which is around it.
+#[test]
+fn only_children_with_a_wrapper_depend_on_the_element_around_them() {
+    let card = "component Card(a: bool)
+  slot
+  view
+    if a
+      button
+        children
+    else
+      row
+        children
+component Plain
+  view
+    text \"plain\"
+";
+    for (label, held) in [("Plain()\n", 1), ("Two(a=true)\n          Plain()\n", 2)] {
+        let source = page(&format!("      Card(a=wide)\n        {label}")) + card;
+        let [(copies, errors), (shared, none)] = expand(&source);
+        assert!(errors.is_empty() && none.is_empty(), "{errors:?} {none:?}");
+        assert_eq!(written(&copies), written(&shared), "{source}");
+        let labels = shared.instances.iter().filter(|i| i.component == "Plain");
+        assert_eq!(labels.count(), held, "{source}");
+    }
+}
+
+/// The first place fits the view of `Plain` two sites longer than the last one does, which then
+/// refuses it as it does with nodes of its own.
+#[test]
+fn a_deeper_arm_reads_only_nodes_that_fit_there() {
+    let pick = "component Pick(n: number)
+  slot
+  view
+    if n == 0
+      row gap=1
+        children
+    elif n == 1
+      row gap=2
+        children
+    elif n == 2
+      row gap=3
+        children
+    else
+      row gap=4
+        children
+component Plain
+  view
+    row
+      text \"plain\"
+";
+    // A column, three conditions and a row stand around the last place.
+    for (boxes, fits) in [(200, true), (249, true), (250, false), (251, false)] {
+        for n in ["0", "(wide ? 1 : 0)"] {
+            let mut view = format!("      Pick(n={n})\n");
+            for depth in 0..boxes {
+                view += &format!("{}row\n", "  ".repeat(4 + depth));
+            }
+            view += &format!("{}Plain()\n", "  ".repeat(4 + boxes));
+            let [(copies, before), (shared, after)] = expand(&(page(&view) + pick));
+            assert_eq!(before.is_empty(), fits, "{boxes} {n}: {before:?}");
+            assert_eq!(after, before, "{boxes} {n}");
+            assert_eq!(written(&copies), written(&shared), "{boxes} {n}");
+            let plain = shared.instances.iter().filter(|i| i.component == "Plain");
+            assert_eq!(plain.count(), 1, "{boxes} {n}");
+        }
+    }
+}
