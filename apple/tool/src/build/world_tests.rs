@@ -1454,7 +1454,7 @@ fn only_the_world_library_with_models_exports_the_worker_calls() {
     let declared = [header(), model_header(built).unwrap()].concat();
     let exports = world_audit::expected_world_exports(&declared).unwrap();
     let base = world_audit::expected_world_exports(header()).unwrap();
-    assert_eq!(exports.difference(&base).count(), 4);
+    assert_eq!(exports.difference(&base).count(), 5);
     assert!(world_audit::verify_isolated_exports(&exports, &base).is_err());
     assert!(world_audit::verify_isolated_exports(&base, &exports).is_err());
 }
