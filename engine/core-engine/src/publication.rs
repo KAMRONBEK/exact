@@ -689,20 +689,22 @@ impl<const SELECT: u32> Sites<SELECT> {
             && kind == Kind::Box
             && (cfg!(exact_host_appkit)
                 || cfg!(target_os = "ios") && SELECT & exact_core_plan::CARRIED != 0);
-        let activation = if (text_action && kind == Kind::Text || box_action) && site.press {
+        let mut activation = if (text_action && kind == Kind::Text || box_action) && site.press {
             exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE
-        } else if cfg!(all(
-            target_os = "ios",
-            any(not(exact_core_product), exact_control_focus)
-        )) && matches!(kind, Kind::Button | Kind::Pressable)
-            && site.press
-        {
-            // UIKit mounts even an empty button as pressable. Its input listener
-            // distinguishes a press action from a Tab stop without an action.
-            exact_scene::flag::FIELDINPUT
         } else {
             0
         };
+        if cfg!(all(
+            target_os = "ios",
+            any(not(exact_core_product), exact_control_focus)
+        )) && matches!(
+            kind,
+            Kind::Button | Kind::Pressable | Kind::Box | Kind::Text
+        ) && site.press
+        {
+            // An empty button and an href without a press handler are also pressable.
+            activation |= exact_scene::flag::FIELDINPUT;
+        }
         let flags = kind.flags()
             | activation
             | listeners

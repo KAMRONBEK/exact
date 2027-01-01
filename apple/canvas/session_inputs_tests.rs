@@ -51,7 +51,7 @@ fn acknowledged_canvas() -> (Session, Snapshot, u64) {
       canvas surface=tile width=40 height=40
       canvas surface=other width=40 height=40
       input input=edit keydown=key submit=submit value=value testId="field" aria-label="Editor"
-      button "Tap" press=press testId="button"
+      button "Tap" press=press keydown=key testId="button"
       text `${value}:${taps}` testId="read"
 "#,
     )
@@ -269,4 +269,45 @@ fn canvas_text_then_return(take_between_runs: bool, drawn: bool) -> (bool, Strin
         text.into_iter().next().unwrap(),
         engine.engine.next_turn_index() - first + 1,
     )
+}
+
+#[cfg(all(exact_key_routes, not(exact_host_appkit)))]
+#[test]
+fn canvas_returns_the_focused_buttons_key_decision() {
+    use exact_scene::{NativeDecision, NativeEvent};
+    use shown_native::*;
+    let (mut session, snapshot, _) = acknowledged_canvas();
+    let engine = &mut session.engine().unwrap().engine;
+    let button = target(engine, &snapshot, "button");
+    let shown = engine.shown_identity();
+    let raw = (&raw mut session).cast();
+    let value = b" \nSpace\nfalse\nfalse";
+    let mut queued = false;
+    let mut ran = false;
+    let mut answer = NativeDecision::default();
+    // SAFETY: The session is exclusive and the payload and output live through each call.
+    unsafe {
+        assert!(
+            exact_canvas_post_native(
+                raw,
+                &button,
+                &shown,
+                NativeEvent::Key as u32,
+                1,
+                value.as_ptr(),
+                value.len(),
+                &mut queued
+            ) && queued
+        );
+        assert!(exact_canvas_run_native(raw, &mut ran) && ran);
+        assert!(crate::native::exact_session_take_key_decision(
+            &mut session,
+            1,
+            &mut answer
+        ));
+    }
+    assert_eq!(
+        (answer.node, answer.generation, answer.allowed),
+        (button.node, button.generation, 1)
+    );
 }

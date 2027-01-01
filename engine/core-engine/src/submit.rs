@@ -629,7 +629,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(exact_native)]
     pub(super) fn native_receiver(&self, kind: NativeEvent) -> bool {
         match kind {
-            NativeEvent::Key => self.view.key_receiver_installed,
+            NativeEvent::Key => self.view.key_receiver.is_some(),
             NativeEvent::HoverEnter | NativeEvent::HoverLeave => self.view.sites.hover,
             _ => true,
         }

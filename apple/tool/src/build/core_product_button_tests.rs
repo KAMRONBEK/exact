@@ -577,3 +577,30 @@ fn a_sized_glass_button_needs_ios_26_whatever_titles_it_names() {
         );
     }
 }
+
+#[test]
+fn embedded_control_keys_link_the_listener_decision() {
+    for listener in ["keydown=hear", "keycapture=hear", ""] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action hear(key: string):\n    preventDefault()\n  view:\n    button \"Go\" press=hear(\"\") {listener}\n"
+        )).unwrap();
+        let host = native_session::Host::default()
+            .appearance()
+            .heading()
+            .native_hints()
+            .button()
+            .command_drain();
+        let host = if listener.is_empty() {
+            host
+        } else {
+            host.field_keys()
+        };
+        let bindings = host.emit(&plan).unwrap();
+        let linked = bindings
+            .required_sources
+            .iter()
+            .any(|file| file.ends_with("ControlKey.swift"));
+        assert_eq!(linked, !listener.is_empty());
+        assert_eq!(bindings.required_cfgs.contains(&"exact_key_routes"), linked);
+    }
+}

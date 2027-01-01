@@ -145,6 +145,26 @@ native_entries!(@decision Session,
     cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)
 );
 
+/// # Safety
+/// The session is live and exclusive. The output holds one decision.
+#[cfg(all(exact_key_routes, not(exact_host_appkit)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_take_key_decision(
+    raw: *mut Session,
+    request: u64,
+    out: *mut NativeDecision,
+) -> bool {
+    let Some(decision) = (*raw)
+        .engine()
+        .ok()
+        .and_then(|e| e.engine.take_key_decision(request))
+    else {
+        return false;
+    };
+    *out = decision;
+    true
+}
+
 /// A one-based document id authorizes the shown frame's initial local load. Zero cancels.
 /// # Safety
 /// Session is exclusive and target points to a readable scene target.

@@ -5,18 +5,41 @@ routes nav:
 component App:
   state log = "Pressed"
   state shortcuts = false
+  state checked = false
+  state sound = false
+  state expanded = false
+  state word = ""
+  action check(value: bool):
+    checked = value
+    log = log + (value ? "C" : "c")
+  action toggle(value: bool):
+    sound = value
+    log = log + (value ? "S" : "s")
+  action more:
+    log = log + (expanded ? "-" : "+")
+    expanded = !expanded
+  action intercept(key: string):
+    if key == " " || key == "Enter":
+      preventDefault()
+      log = log + "V"
+  action move(key: string):
+    if key == " " || key == "Enter":
+      log = log + "M"
+      focus("p")
   action record(name: string):
     log = log + name
   action follow(url: string):
     log = log + url
   action hear(key: string):
+    if key == "z":
+      log = log + "Z"
     if key == "k":
       shortcuts = true
-    if key == "p" || key == "r" || key == "l" || key == "d" || key == "e" || key == "x":
+    if ["p", "x", "r", "l", "d", "e", "c", "s", "a", "t", "m", "v", "b", "h", "j", "u", "y", "n", "o", "f"].includes(key):
       focus(key)
   view:
     main keydown=hear navigate=follow navigationKey=`${top(nav).id}` width="100%" height="100%":
-      column padding=60 gap=16:
+      column padding=32 gap=10:
         text log testId="status"
         button "Plain" id="p" press=record("P")
         button "Disabled" id="x" disabled=true press=record("X")
@@ -26,5 +49,26 @@ component App:
         link "Detail" id="l" href="/detail"
         button "Drawn" id="d" appearance="none" min-height=48 background-color="-exact-fill" press=record("D")
         button "Empty" id="e"
+        row gap=20:
+          input type="checkbox" id="c" checked=checked change=check aria-label="Check"
+          input type="checkbox" switch id="s" checked=sound change=toggle aria-label="Sound"
+          button "Choice" id="a" role="radio" aria-checked=false press=record("A")
+          button "Page" id="t" role="tab" aria-selected=false press=record("T")
+        button "More" id="m" aria-expanded=expanded press=more
+        button "Intercept" id="v" keydown=intercept press=record("!")
+        text "Browse" id="b" role="link" press=record("B")
+        row gap=20:
+          text "Visit" id="h" href="/detail"
+          row id="j" href="/detail" aria-label="Visit row":
+            text "Visit row"
+          link "Both" id="u" href="/detail" press=record("U")
+        row gap=20:
+          column keycapture=intercept:
+            button "Capture" id="y" press=record("!")
+          button "Move" id="n" keydown=move press=record("!")
+        button "Options" id="o" popovertarget="options"
+        column popover="auto" id="options" padding=16:
+          button "Dismiss" popovertarget="options" popovertargetaction="hide"
+        input id="f" placeholder="Editor" aria-label="Editor" bind=word keydown=hear height=44
         if shortcuts:
           button "Fallback" aria-keyshortcuts="Space Enter" press=record("S")

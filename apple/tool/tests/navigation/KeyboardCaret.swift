@@ -370,10 +370,31 @@
       list.contentInsetAdjustmentBehavior = .never
       list.contentSize = CGSize(width: 390, height: 1200)
       body.addSubview(list)
+      final class Probe: UIView {
+        var reads = 0
+        override var isFirstResponder: Bool {
+          reads += 1
+          return false
+        }
+      }
+      let probe = Probe()
+      list.addSubview(probe)
+      let button = UIButton()
+      check(!editorHasKeys(phone, button), "an idle window claimed the keys")
+      probe.reads = 0
+      for _ in 0..<10 { _ = editorHasKeys(phone, button) }
+      check(probe.reads == 0, "focus walked an idle view tree \(probe.reads) times")
+      probe.removeFromSuperview()
       let note = ActiveNote(frame: CGRect(x: 16, y: 570, width: 358, height: 160))
       note.text = "Visible insertion point"
       note.selectedRange = NSRange(location: 7, length: 0)
       list.addSubview(note)
+      check(
+        editorHasKeys(phone, UIButton()),
+        "a first responder without a begin notification lost its keys")
+      NotificationCenter.default.post(
+        name: UITextView.textDidBeginEditingNotification, object: note)
+      check(editorHasKeys(phone, button), "an editor lost its keys after an idle focus query")
       panel.layoutIfNeeded()
       func caretVisible() -> Bool {
         let caret = note.caretRect(for: note.selectedTextRange!.end)

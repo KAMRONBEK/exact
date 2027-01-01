@@ -747,17 +747,22 @@ fn canvas_focus_listener_selects_shown_input() {
     for (listener, cfg) in [
         ("accessibilityfocuschange=visit", "exact_access_focus"),
         ("focusin=enter", "exact_control_events"),
+        ("keydown=hear", "exact_key_routes"),
+        ("keycapture=hear", "exact_key_routes"),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state active = false
   action visit(within: bool):
     active = within
+  action hear(key: string):
+    preventDefault()
   action enter:
     active = true
   view:
     column {listener}:
       button "Open" press=enter
+      canvas surface=rectangle(2) width=12 height=12
       text (active ? "On" : "Off")
 "#
         ))
@@ -777,7 +782,17 @@ fn canvas_focus_listener_selects_shown_input() {
             false,
         );
         assert!(flags.contains(cfg), "{listener}");
-        assert!(!flags.contains("exact_key_routes"));
+        let mut hooks = crate::build::swift_hooks::SwiftHooks::default();
+        hooks.canvas = true;
+        hooks.field_keys = config.field_keys;
+        hooks.select_event_fields(&plan, false);
+        let mut header = String::new();
+        hooks.link_control_focus(&mut Vec::new(), &mut header, &mut String::new());
+        assert_eq!(
+            header.contains("exact_session_take_key_decision("),
+            cfg == "exact_key_routes"
+        );
+        assert_eq!(flags.contains("exact_key_routes"), config.field_keys);
         assert!(config.field_events);
     }
 }

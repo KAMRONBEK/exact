@@ -23,11 +23,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .is_some()
     }
 
+    #[cfg(all(exact_key_routes, not(any(exact_host_appkit, exact_android_canvas))))]
+    pub fn take_key_decision(&mut self, request: u64) -> Option<NativeDecision> {
+        let pending = &mut self.view.key_receiver.as_mut()?.decisions;
+        let index = pending.iter().position(|key| key.request == request)?;
+        Some(pending.swap_remove(index))
+    }
+
     pub(super) fn dispatch_native_key(
         &mut self,
         target: Target,
         #[cfg_attr(
-            not(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes))),
+            not(any(exact_host_appkit, exact_key_routes)),
             allow(unused_variables)
         )]
         request: u64,
@@ -42,6 +49,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(id) = self.key_slot(target, up) else {
             return Verdict::Dropped;
         };
+        // Reserve the answer before a listener can change the app.
+        #[cfg(all(exact_key_routes, not(any(exact_host_appkit, exact_android_canvas))))]
+        if request != 0
+            && self
+                .view
+                .key_receiver
+                .as_ref()
+                .is_some_and(|receiver| receiver.decisions.len() >= QUEUE_BOUND)
+        {
+            return Verdict::QueueFull;
+        }
         let record = released.unwrap_or(value);
         // The listener can be a page or an ancestor of the focused control.
         let mut focus = Some(target.node);
@@ -67,7 +85,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         value.clear();
         // A veto belongs to the entire key route, including capture handlers.
-        #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
+        #[cfg(any(exact_host_appkit, exact_key_routes))]
         let prior = self.session.as_mut().unwrap().drain_commands();
         if exact_core_plan::EVENT_FACTS {
             let session = self.session.as_mut().unwrap();
@@ -111,12 +129,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             engine.deliver_key(id, EventKind::Key, event, writes)
         };
         let verdict = deliver(self);
-        #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
+        #[cfg(any(exact_host_appkit, exact_key_routes))]
         {
             let session = self.session.as_mut().unwrap();
             let allowed = session.drain_named_commands("preventDefault").is_empty();
-            if request == 0 {
-                // The host reads the decision before it does what the platform does with the key.
+            #[cfg(all(exact_key_routes, not(any(exact_host_appkit, exact_android_canvas))))]
+            if request != 0 {
+                if let Some(receiver) = &mut self.view.key_receiver {
+                    receiver.decisions.push(NativeDecision::new(
+                        request,
+                        target.node,
+                        target.generation,
+                        u32::from(allowed),
+                    ));
+                }
+            }
+            if request == 0 && !cfg!(target_os = "ios") {
                 self.view.native_decision = NativeDecision::new(
                     request,
                     target.node,

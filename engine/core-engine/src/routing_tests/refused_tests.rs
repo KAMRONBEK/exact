@@ -362,7 +362,8 @@ fn an_end_of_a_refused_frame_ends_what_began_and_does_nothing_else() {
             ends += 1;
         }
     }
-    assert_eq!(ends, 3 * on_this_host([4, 14, 14]));
+    let plain = 4 + usize::from(cfg!(exact_key_routes));
+    assert_eq!(ends, 3 * on_this_host([plain, 14, 14]));
 }
 
 #[test]
@@ -446,4 +447,79 @@ fn the_end_of_a_composition_in_a_refused_frame_releases_the_field() {
         observe(&mut h, live, 2, Phase::Completed);
         assert_eq!(trace(&h), "!I");
     }
+}
+
+#[cfg(all(exact_key_routes, not(any(exact_host_appkit, exact_android_canvas))))]
+#[test]
+fn a_drain_preserves_each_control_key_decision() {
+    for handler in ["keydown", "keycapture"] {
+        let source = format!(
+            r#"component App:
+  action hear(key: string):
+    if key == "Enter":
+      preventDefault()
+  view:
+    button "Go" {handler}=hear testId="go"
+"#
+        );
+        let mut h = Host::new(&contract::compile(&source).unwrap());
+        h.engine.install_key_receiver();
+        h.engine.open("/").unwrap();
+        h.apply(&Op::Present);
+        let button = target(&mut h, "go");
+        for (request, value) in [(1, " \nSpace"), (2, "Enter\nEnter")] {
+            post(
+                &mut h,
+                button,
+                Event::Native {
+                    target: button,
+                    kind: Key,
+                    request,
+                    value: format!("{value}\nfalse\nfalse"),
+                },
+            );
+        }
+        h.engine.drain();
+        for (request, allowed) in [(1, 1), (2, 0)] {
+            let answer = h.engine.take_key_decision(request).unwrap();
+            assert!(h.engine.take_key_decision(request).is_none());
+            assert_eq!(
+                (answer.request, answer.allowed),
+                (request, allowed),
+                "{handler}"
+            );
+        }
+    }
+}
+
+#[cfg(all(exact_key_routes, not(any(exact_host_appkit, exact_android_canvas))))]
+#[test]
+fn unread_key_decisions_apply_backpressure_before_delivery() {
+    let mut h = controls();
+    let field = target(&mut h, "field");
+    let send = |h: &mut Host, request| {
+        post(
+            h,
+            field,
+            Event::Native {
+                target: field,
+                kind: Key,
+                request,
+                value: "Enter\nEnter\nfalse\nfalse".into(),
+            },
+        );
+        h.engine.run()
+    };
+    for request in 1..=crate::QUEUE_BOUND {
+        assert_eq!(send(&mut h, request as u64), Verdict::Accepted);
+    }
+    assert_eq!(send(&mut h, 0), Verdict::Accepted);
+    assert_eq!(send(&mut h, 100), Verdict::QueueFull);
+    assert_eq!(
+        trace(&h),
+        format!("!{}", "I".repeat(crate::QUEUE_BOUND + 1))
+    );
+    assert!(h.engine.take_key_decision(1).is_some());
+    assert!(h.engine.take_key_decision(100).is_none());
+    assert_eq!(send(&mut h, 100), Verdict::Accepted);
 }

@@ -20,6 +20,7 @@ private func watchAccessFocus(_: some UIView) {}
 private func refreshPageTurn(_: some UIView) {}
 private func pagePressCompletion(_: some UIView, _: ExactSceneTarget) -> ((Bool) -> Void)? { nil }
 private func settlePageTurn(_: some UIView, _: Bool) {}
+private func settleControlKeys(_: some UIView, _: Bool) {}
 private func refreshListActions(_: some UIView, _: Revision?) {}
 private func settleListAction(_: some UIView, _: Bool) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
@@ -187,6 +188,7 @@ extension SessionView {
         if error.isEmpty { fieldCompletionInputsDrained(postedRuns) }
       #endif
       if error.isEmpty { applyFieldCommands(session, nil) }
+      if acknowledgement == nil { settleControlKeys(self, error.isEmpty) }
       #if RESIDENT
         if let opening, sequence == publication.sequence {
           nextOpenFrame = nil
@@ -269,6 +271,7 @@ extension SessionView {
       if finishCommands {
         settleSheetReturn(self, false)
         settlePageTurn(self, false)
+        settleControlKeys(self, false)
         completeModuleCommands(self, false)
         guard hatchSessionAlive(self, session) else { return }
       }

@@ -627,6 +627,7 @@ impl Host {
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
                 (hooks.control_focus, "exact_control_focus"),
+                (hooks.field_keys, "exact_key_routes"),
                 (hooks.control_events, "exact_control_events"),
                 (hooks.choice_keys, "exact_choice_keys"),
                 (number, "exact_number_field"),

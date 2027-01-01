@@ -10,6 +10,7 @@ final class KeyboardHost: NSObject {
   private var generation: UInt = 0
   private weak var owner: SessionView?
   private weak var editor: UIView?
+  fileprivate weak var checkedControl: UIControl?
   private(set) var observedFrame: CGRect?
   // Where a finger holds the docked keyboard, in the root. UIKit reports the next frame when it lifts.
   var heldFrame: CGRect?
@@ -507,7 +508,7 @@ final class KeyboardHost: NSObject {
     return input.isDescendant(of: view)
   }
 
-  private func activeEditor(in window: UIWindow, search: Bool = true) -> UIView? {
+  fileprivate func activeEditor(in window: UIWindow, search: Bool = true) -> UIView? {
     if let editor, editor.window === window, editor.isFirstResponder { return editor }
     guard search else { return nil }
     editor = Self.firstResponder(in: window)
@@ -545,6 +546,7 @@ final class KeyboardHost: NSObject {
       let controller, let host = controller.viewIfLoaded?.window,
       host.screen === window.screen
     else { return }
+    checkedControl = nil
     #if FIELD
       if onRest == nil {
         if window === host { editor = input }
@@ -569,6 +571,7 @@ final class KeyboardHost: NSObject {
   private func retireEditor() {
     cancelPending()
     owner = nil
+    checkedControl = nil
     editor = nil
   }
 
@@ -871,3 +874,16 @@ final class KeyboardHost: NSObject {
 @inline(__always) private func followsKeyboardGuide<T: UIViewController>(_: T) -> Bool { false }
 @inline(__always) func keyboardGuideMoved<T: UIViewController>(_: T) {}
 private func endRevealTravel(_: some UIScrollView) {}
+
+@MainActor func editorHasKeys(_ window: UIWindow, _ control: UIControl) -> Bool {
+  guard let screen = window.rootViewController as? ScreenController,
+    let host = KeyboardHost.attached(to: screen)
+  else { return KeyboardHost.firstResponder(in: window) is any UITextInput }
+  if host.activeEditor(in: window, search: false) is any UITextInput { return true }
+  // An editor already active at attachment sent no begin notification. Search once
+  // per focus change, then rely on editing notifications while the control keeps focus.
+  if host.checkedControl === control { return false }
+  if host.activeEditor(in: window) is any UITextInput { return true }
+  host.checkedControl = control
+  return false
+}

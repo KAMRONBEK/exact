@@ -343,7 +343,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     #[cfg(exact_native)]
     pub fn install_key_receiver(&mut self) {
-        self.view.key_receiver_installed = true;
+        self.view.key_receiver.get_or_insert_default();
     }
 
     #[cfg(exact_native)]

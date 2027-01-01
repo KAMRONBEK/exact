@@ -4,6 +4,9 @@
 mod banner;
 #[path = "accessibility/combobox.rs"]
 mod combobox;
+#[cfg(target_os = "macos")]
+#[path = "accessibility/control_keys.rs"]
+mod control_keys;
 #[path = "accessibility/duplicate.rs"]
 mod duplicate;
 #[path = "hourly/mod.rs"]
