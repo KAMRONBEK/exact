@@ -302,7 +302,7 @@ with zipfile.ZipFile(one/'map.aar', 'w') as z:
 -include other.pro
 @file
 -printseeds
--dontwarn **
+-ignorewarnings
 ''')
     for path in ['jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
                  'res/../escape.xml', 'libs/empty.jar',
@@ -404,7 +404,7 @@ fn seeded_aar_consumer_rules() {
         (6, "-include"),
         (7, "@file"),
         (8, "-printseeds"),
-        (9, "-dontwarn"),
+        (9, "-ignorewarnings"),
     ] {
         expect_issue(&format!("map.aar!/proguard.txt:{line}:"), option, "Remove");
     }

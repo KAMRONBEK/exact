@@ -25,7 +25,7 @@ for path in [*src.glob("*.jar"), provider, kotlin]:
 NAME = re.compile(r"[\w$-]+(?:\.[\w$-]+)*")
 # A numbered wildcard is <1*>. A reference to it is <1>, as in the source.
 MARK = re.compile(r"<(\d+)(\*{1,3}|[?%]|)>")
-TOKEN = r"[\w$.*?%<>]+"
+TOKEN = r"[\w$.*?%<>-]+"
 MODIFIER = ("public|private|protected|static|final|abstract|native|synchronized|transient|volatile"
             "|strictfp|bridge|varargs|synthetic|interface|enum")
 # R8 reads `*;` as every member and does not number it.
@@ -104,11 +104,11 @@ def match(pattern, names):
 def fits(option, rest):
     """A test that rules out a class without a required annotation or the named supertype."""
     base, _, members = rest.partition("{")
-    base = re.search(r"(?:extends|implements)\s+(?:@\S+\s+)?([\w$.]+)\s*$", base)
+    base = re.search(r"(?:extends|implements)\s+(?:@\S+\s+)?([\w$.-]+)\s*$", base)
     base = base and base[1] in files and base[1]
     # Annotations of the class, then those of its members.
     on_class, on_members = [
-        [n.replace(".", "/").encode() for n in re.findall(r"(?<!!)@(?!interface\s)([\w$.]+)", text)]
+        [n.replace(".", "/").encode() for n in re.findall(r"(?<!!)@(?!interface\s)([\w$.-]+)", text)]
         for text in (option, members)]
     # A condition also finds inherited members. Other rules do not require the members to exist.
     inherits = option.startswith("-if")

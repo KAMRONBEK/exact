@@ -5252,11 +5252,27 @@ condition, such as `<1>JsonAdapter`. The build leaves out these rules:
   that renames classes, and Exact renames no class.
 - `LineNumberTable`, `SourceFile` or a name that is no attribute in
   `-keepattributes`. R8 keeps line numbers without a rule.
+- An option that lets R8 change more, that serves renamed classes or that R8
+  ignores, such as `-allowaccessmodification`, `-adaptresourcefilenames` or
+  `-dontpreverify`.
 
-`assets/ExactKeep.json` in the APK lists the rules of the last three kinds.
+`assets/ExactKeep.json` in the APK lists the rules of all kinds but the first.
 
-Exact refuses an app-wide switch, a file include or a request to write
-output and reports the archive, file and line. It also refuses
+Use `-dontwarn` for a class that the library refers to and an app can do
+without. Name the class or its package.
+
+```proguard
+-dontwarn org.codehaus.mojo.animal_sniffer.*
+```
+
+A `-dontwarn` without a name, or for `**`, covers every class that is missing
+from the library’s own code. The build still stops when other code of the app
+refers to a missing class.
+
+Exact refuses a switch that turns off shrinking, optimization or the checks
+for the whole app, such as `-dontoptimize` or `-ignorewarnings`. It also
+refuses a file include or a request to write output. The message names the
+archive, file and line. It also refuses
 `-keepattributes` with `SourceDebugExtension`, `LocalVariableTable`,
 `LocalVariableTypeTable` or `StackMapTable`, or with a pattern that matches
 one of them, such as `*`. Remove that option from the library’s consumer
