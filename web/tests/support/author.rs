@@ -134,7 +134,7 @@ fn admission() -> String {
                 _ if matches!(id, StyleId::Translate | StyleId::TranslatePercent | StyleId::TranslateZ) => {
                     "CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset".into()
                 }
-                styles::Disposition::Attribute => "Shows the first child that fits the width (`horizontal`) or the height after wrapping (`vertical`)".into(),
+                styles::Disposition::Attribute => "Shows the first child that fits the width (`horizontal`), the height after wrapping (`vertical`) or each sibling control’s available width together (`horizontal-group`)".into(),
                 styles::Disposition::RemovalOrLayout if *id == StyleId::ExitAnimation => "Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover".into(),
                 styles::Disposition::RemovalOrLayout => "Plays when an ordinary element takes another place or size. A dialog or popover changes immediately".into(),
                 styles::Disposition::MergedInto(owner) => format!("`{}`", styles::css_name(owner)),
@@ -204,7 +204,7 @@ fn author_admission_is_current() {
     } else {
         assert!(
             generated == expected,
-            "Run EXACT_BLESS=1 cargo test -p exact-static-web --lib author_admission_is_current"
+            "{REFERENCE} is generated. Edit its sentences in web/tests/support/author.rs, then run EXACT_BLESS=1 cargo test -p exact-static-web --lib author_admission_is_current"
         );
     }
 }
