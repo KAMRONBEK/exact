@@ -355,6 +355,8 @@ pub(crate) struct Shown {
 }
 
 static DRAWINGS: AtomicU64 = AtomicU64::new(1);
+/// In device pixels, as much as a 64th of a CSS pixel has at a scale of 4.
+const STRIP: f32 = 1. / 16.;
 /// The most bytes of pictures that a frame of [`Renderer::feed`] writes, unless a row has more.
 const PART: usize = 2 << 20;
 /// The most bytes of a frame that are kept for the next.
@@ -1014,7 +1016,8 @@ impl Renderer {
         }
     }
 
-    /// The uppermost box among `instances` that covers the screen.
+    /// The uppermost box among `instances` that covers the screen. It may lack a [`STRIP`], as the layout's unit, a 64th of
+    /// a CSS pixel, seldom ends where the screen does.
     pub(crate) fn cover(
         &self,
         screen: [f32; 2],
@@ -1034,7 +1037,7 @@ impl Renderer {
             round == 0
                 && (0..2).all(|axis| {
                     let [start, end] = [axis, axis + 2].map(|i| cover.edges[i] + offset[axis]);
-                    start.max(clip[axis]) <= 0. && end.min(clip[axis + 2]) >= screen[axis]
+                    start.max(clip[axis]) < STRIP && end.min(clip[axis + 2]) > screen[axis] - STRIP
                 })
         })
     }

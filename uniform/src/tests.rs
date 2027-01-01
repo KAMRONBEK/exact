@@ -652,6 +652,7 @@ fn a_box_that_covers_the_screen_becomes_the_clear_colour() {
         (cover, 2, &shown),
         (changed(|quad| quad.colour[3] = 254), 0, &shown),
         (changed(|quad| quad.outer.edges[2] = 63.5), 0, &shown),
+        (changed(|quad| quad.outer.edges[2] = 63.99), 0, &hidden),
         (changed(|quad| quad.outer.corners.x[2] = 1.), 0, &shown),
         (
             changed(|quad| quad.hole.edges = [9., 9., 10., 10.]),
