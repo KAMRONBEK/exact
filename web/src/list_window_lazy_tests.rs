@@ -154,6 +154,7 @@ fn numeric_windows_index_unread_keys_and_keep_duplicate_ordinals() {
             Selection {
                 element: true,
                 proven: true,
+                estimated: true,
                 lazy: true,
                 ..Selection::default()
             },
@@ -167,15 +168,36 @@ fn numeric_windows_index_unread_keys_and_keep_duplicate_ordinals() {
         let check = r#"
 const node={},state={keys:new Map(),slots:new Map(),rail:{style:{}},queue(){}};
 windowLists.set(node,state);
-const key=v=>v,row=(item,id,site)=>[{text:id+'/'+site[1]}];
+let changes,reads=0;
+state.markKeys=indices=>{changes=indices};
+const key=v=>{reads++;return v},row=(item,id,site)=>[{text:id+'/'+site[1]}];
 function show(list,label='a'){
   const rows=windowEach(list,key,row,['',label],'n1',2,1);
   windowRows(node,{windowPitch:24,children:rows});
   return rows;
 }
+const dense=show([-10,-9,-8]);
+const id=qualified?'n1[[2,"-9:0"]]':'n1r2:-9:0';
+if(dense._same.raw.length||Object.hasOwn(dense,1))throw Error('allocated unread keys');
+if(state.keys.get(id)!==1||state.keys.has(id.replace('-9','-9.5')))throw Error('dense lookup');
+if(state.keys.findItem(-9)!==1||state.keys.findItem('-9')!==undefined)throw Error('item lookup');
+if(windowResolve(null,dense[1]).text!=='-9:0/a')throw Error('dense scope');
+show([-10,-9]);
+if(changes.join()!=='2')throw Error('missed shrink');
+show([-10,-9,2]);
+if(changes.join()!=='2'||state.keys.get(id)!==1)throw Error('lost sparse prefix');
+const repeated=show([-10,-9,-8,-9]);
+if(state.keys.get(repeated[3].key)!==3||repeated[3].key===id)throw Error('late duplicate');
+if(reads!==12)throw Error('repeated key evaluation');
+const edge=Number.MAX_SAFE_INTEGER;
+const large=show([edge-1,edge,edge+1]);
+if(state.keys.get(large[2].key)!==2||large._same.index)throw Error('unsafe key');
+const zero=show([-1,-0,1]);
+if(state.keys.get(zero[1].key)!==1||state.keys.has(zero[1].key.replace('0:0','-0:0')))throw Error('negative zero');
+show([]);
+if(state.keys.has(id)||state.keys.size)throw Error('empty range');
 const list=[4,-9,5000000000], first=show(list);
 if(Object.hasOwn(first,1))throw Error('indexed by building unread row');
-const id=qualified?'n1[[2,"-9:0"]]':'n1r2:-9:0';
 if(state.keys.get(id)!==1||state.keys.has(id.replace('n1','n2'))||state.keys.has(id.replace('-9','-09')))throw Error('wrong index');
 if(first[1].key!==id||windowResolve(null,first[1]).text!=='-9:0/a')throw Error('wrong key');
 const fresh=show(list,'b');

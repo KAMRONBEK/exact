@@ -111,7 +111,7 @@ function windowRows(node,row){
     if(before.length||state.rows?.length||state.reuse||state.indexed?.length||state.heights?.size){
       const numeric=prior?.head===direct.head;
       for(let i=0;i<Math.max(rows.length,before.length);i++){
-        if(numeric?prior.ids[i]!==direct.ids[i]:before[i]?.key!==rows[i]?.key)changed.push(i);
+        if(numeric?prior.idAt(i)!==direct.idAt(i):before[i]?.key!==rows[i]?.key)changed.push(i);
       }
     }
     /*work{*/node.windowRowWork.discovered+=rows.length;/*}else{*//*}work*/
