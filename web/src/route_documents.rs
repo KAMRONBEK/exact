@@ -1060,23 +1060,9 @@ pub(crate) fn threads(
     if sequential {
         return 1;
     }
-    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    #[cfg(test)]
-    let available = census
-        .publication_work
-        .available_threads
-        .unwrap_or(available);
-    // Each worker holds what it found out about the whole plan, and the plan of a check can be
-    // several times the published one.
-    let large = plan.nodes.len() > build_prepare::LARGE_PLAN;
-    #[cfg(test)]
-    let large = large || census.publication_work.large_plan;
-    let available = if shared.drops_documents && large {
-        available.min(4)
-    } else {
-        available
-    };
-    census.jobs.workers(available).min(shared.routes.len() / 4)
+    census
+        .projection_workers(plan.nodes.len())
+        .min(shared.routes.len() / 4)
 }
 
 /// The stack of a projection thread: Rust's 2 MiB default, or more when `RUST_MIN_STACK`

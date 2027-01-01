@@ -19,8 +19,6 @@ pub(crate) struct StyleFacts {
     subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
     /// The strings that the calls of a shared component pass for each prop.
     passed: RefCell<HashMap<u32, Option<Value>>>,
-    reached: Cell<OnceCell<std::sync::Arc<crate::active::Reached>>>,
-    writes: Cell<crate::plan::NumberChecks>,
 }
 
 /// A colour that can read a string from a row or state.
@@ -144,8 +142,7 @@ fn passed(plan: &Plan, id: u32) -> Option<Value> {
     if let Some(known) = plan.facts.styles.passed.borrow().get(&id) {
         return known.clone();
     }
-    let mut probe = plan.unselected();
-    probe.facts.styles.clone_from(&plan.facts.styles);
+    let probe = plan.style_probe();
     let mut found = Vec::new();
     let mut calls = plan.component_uses.iter().filter(|call| call.def == def);
     let closed = calls.all(|call| {
@@ -182,18 +179,7 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     }
     // Read the subject in its outer scope. Its helpers belong only to the
     // real emission, and repeated reads of an outer row share this probe.
-    let mut probe = plan.unselected();
-    // Every unselected probe sees the same slots and writes. A nested
-    // subject can scan separately. Keep route-specific page checks apart.
-    probe.facts.reached = plan.facts.styles.reached.take();
-    probe.facts.finite_writes = plan.facts.styles.writes.take();
-    probe.facts.styles.clone_from(&plan.facts.styles);
-    #[cfg(test)]
-    probe
-        .facts
-        .publication_work
-        .clone_from(&plan.facts.publication_work);
-    probe.facts.derive_cache.set(plan.facts.derive_cache.get());
+    let probe = plan.style_probe();
     let mut outer = scope.clone().probe();
     outer.shift += depth as u32 + 1;
     outer.range_reads = None;
@@ -201,8 +187,6 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     let ty = lower_checked(&probe, code, &outer, None, &mut false, None)
         .ok()
         .and_then(|v| v.selected_type());
-    plan.facts.styles.reached.set(probe.facts.reached);
-    plan.facts.styles.writes.set(probe.facts.finite_writes);
     cache.borrow_mut().insert(region, ty);
     ty
 }

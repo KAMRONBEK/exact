@@ -245,7 +245,8 @@ pub(crate) struct Selections {
     // the app module, which changes whether the program needs turns.
     module: crate::app_data::esm::AppModule,
     transactional: std::cell::OnceCell<bool>,
-    reached: std::cell::OnceCell<std::sync::Arc<crate::active::Reached>>,
+    reached: crate::plan::ReachCache,
+    analysis: Arc<crate::plan::Analysis>,
     rows: std::sync::Arc<BTreeMap<usize, serde_json::Map<String, serde_json::Value>>>,
 }
 
@@ -254,22 +255,20 @@ impl Selections {
         let program = self.program.clone();
         let module = self.module.clone();
         let transactional = self.transactional.get().copied();
-        let reached = self.reached.get().cloned();
+        let reached = self.reached.clone();
+        let analysis = self.analysis.clone();
         let rows = std::sync::Arc::clone(&self.rows);
         move || {
             let t = std::cell::OnceCell::new();
             if let Some(v) = transactional {
                 let _ = t.set(v);
             }
-            let r = std::cell::OnceCell::new();
-            if let Some(v) = &reached {
-                let _ = r.set(std::sync::Arc::clone(v));
-            }
             Self {
                 program: program.clone(),
                 module: module.clone(),
                 transactional: t,
-                reached: r,
+                reached: reached.clone(),
+                analysis: analysis.clone(),
                 rows: std::sync::Arc::clone(&rows),
             }
         }
@@ -645,7 +644,7 @@ pub(crate) fn selection_expression(
         .program
         .as_deref()
         .ok_or("missing selection program")?;
-    let mut projected = crate::plan::Plan::new(plan);
+    let mut projected = crate::plan::Plan::with_facts(plan, selections.analysis.isolated());
     if selections.module == page.facts.app_module {
         projected.facts.app_module = std::mem::take(&mut selections.module);
         projected.facts.transactional = std::mem::take(&mut selections.transactional);

@@ -35,6 +35,7 @@ fn read_tree(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
 struct Pair {
     dir: tempfile::TempDir,
     sessions: [DevSession; 2],
+    large_plan: bool,
 }
 
 impl Pair {
@@ -45,6 +46,7 @@ impl Pair {
         Self {
             dir,
             sessions: Default::default(),
+            large_plan: false,
         }
     }
 
@@ -61,9 +63,9 @@ impl Pair {
             fragment: None,
         };
         let mut census = Census::default();
-        std::rc::Rc::get_mut(&mut census.publication_work)
-            .unwrap()
-            .available_threads = Some(threads);
+        let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
+        work.available_threads = Some(threads);
+        work.large_plan = self.large_plan;
         let session = &mut self.sessions[usize::from(threads == 1)];
         let envelope = build_dev_with_census(&options, session, &mut census);
         let mut files = BTreeMap::new();
@@ -166,7 +168,10 @@ fn a_worker_lowers_event_fields_as_the_page_does() {
     let source = app("  state q = \"\"\n", "label=q", |i| {
         format!("  props:\n    label: string\n  state open = false\n  action toggle:\n    open = !open\n  action leave(e: FocusEvent):\n    open = e.within\n  view:\n    column focusout=leave:\n      button \"Go {i}\" press=toggle\n      text `${{label}} ${{open}}`\n{}", lines(i))
     });
-    let page = Pair::new().build(&source);
+    let mut pair = Pair::new();
+    pair.large_plan = true;
+    let page = pair.build(&source);
+    assert_eq!(page.threads.len(), 2);
     // `within` is the third field of the event. Its value needs the compiler's table of field reads.
     let within = "e.currentTarget.contains(e.relatedTarget)";
     assert_eq!(page.page().matches(within).count(), 8);

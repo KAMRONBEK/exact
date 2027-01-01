@@ -495,3 +495,125 @@ component App:
     let input = crate::url_inputs::first_read(&Plan::new(&raw), false);
     assert_eq!(input.map(|(name, _)| name), Some("url"));
 }
+
+#[test]
+fn projection_workers_share_style_analysis() {
+    let raw = contract::compile(
+        r#"component App:
+  state n = 1
+  derive width = n * 2
+  action grow:
+    n = n + 1
+  view:
+    button "Grow" width=width press=grow
+"#,
+    )
+    .unwrap();
+    let page = Plan::new(&raw);
+    let worker = page.view_worker()();
+    page.facts.derive_cache.set(true);
+    let first = page.style_probe();
+    assert!(first.facts.derive_cache.get());
+    let second = worker.style_probe();
+    let body = |plan: &Plan| {
+        let mut ptr = None;
+        crate::active::visit(plan, vec![plan.derives[0].body], |ops, _| {
+            ptr = Some(ops.as_ptr());
+        });
+        ptr.unwrap()
+    };
+    let mut rewritten = Plan::new(&raw);
+    rewritten.facts.view = page.facts.view.of_page();
+    assert_ne!(body(&page), body(&rewritten));
+    assert_eq!(body(&page), body(&first));
+    assert_eq!(body(&first), body(&second));
+    let reach = crate::active::reached(&first);
+    assert!(std::ptr::eq(reach, crate::active::reached(&second)));
+    assert!(!std::ptr::eq(reach, crate::active::reached(&page)));
+    for probe in [&first, &second] {
+        crate::visit_writes::finite_writes::prepare(probe);
+        assert!(probe.facts.finite_writes.get().is_none());
+        let writes = probe.facts.view.analysis.finite_writes.get().unwrap();
+        assert!(writes.is_some());
+        assert!(std::ptr::eq(
+            writes,
+            page.facts.view.analysis.finite_writes.get().unwrap()
+        ));
+    }
+}
+
+#[test]
+fn large_plans_limit_projection_workers() {
+    let mut census = Census::default();
+    std::rc::Rc::get_mut(&mut census.publication_work)
+        .unwrap()
+        .available_threads = Some(8);
+    assert_eq!(census.projection_workers(16_384), 8);
+    assert_eq!(census.projection_workers(16_385), 2);
+    census.jobs.limit = std::num::NonZeroUsize::new(1);
+    assert_eq!(census.projection_workers(16_385), 1);
+}
+
+#[test]
+fn projection_workers_keep_route_result_checks_local() {
+    use crate::visit_writes::finite_writes::{prepare, Site};
+    let raw = contract::compile(
+        r#"
+routes nav:
+  edit "/" Editor:
+    pick "/pick" Picker
+    other "/other" Other
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Editor:
+  state n = 0
+  action choose(value: number):
+    n = value
+  action show:
+    nav = push(nav, path("pick"), result=choose)
+  action accept(value: number):
+    n = value
+  action ask:
+    nav = push(nav, path("other"), result=accept)
+  view:
+    button "Pick" press=show
+    button "Ask" press=ask
+component Picker:
+  view:
+    text "Pick"
+component Other:
+  state step = 0
+  action select:
+    nav = back(nav, result=1 / step)
+  task returnLater when step == 0:
+    after(500, select)
+  view:
+    button "Use" press=select
+"#,
+    )
+    .unwrap();
+    let page = Plan::new(&raw);
+    let selected = page.select_timers(&[]);
+    let probe = selected.style_probe();
+    let checked_receivers = |plan: &Plan| {
+        prepare(plan);
+        plan.facts
+            .finite_writes
+            .get()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter(|site| matches!(site, Site::Result(_)))
+            .count()
+    };
+    assert_eq!(checked_receivers(&probe), 2);
+    let second = page.style_probe();
+    assert!(second.facts.finite_writes.get().is_some());
+    assert_eq!(checked_receivers(&selected), 1);
+    assert_eq!(checked_receivers(&page), 2);
+    assert!(page.facts.view.analysis.finite_writes.get().is_none());
+    assert!(std::ptr::eq(page.route_table(), probe.route_table()));
+}

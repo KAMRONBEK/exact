@@ -220,11 +220,36 @@ struct Places {
     keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
 }
 
+#[derive(Default)]
+pub(crate) struct Analysis {
+    pub(crate) decoded: crate::active::Decoded,
+    places: Arc<Places>,
+    style_reached: ReachCache,
+    style_writes: OnceLock<Arc<NumberChecks>>,
+    pub(crate) finite_writes: NumberChecks,
+}
+
+impl Analysis {
+    /// Reuse the program's analysis without carrying over any helper selections.
+    pub(crate) fn isolated(self: &Arc<Self>) -> Facts {
+        Facts {
+            view: Arc::new(ViewIndex {
+                analysis: self.clone(),
+                ..ViewIndex::default()
+            }),
+            ..Facts::default()
+        }
+    }
+}
+
 impl ViewIndex {
     /// The index of a page's own plan (`page_data`).
     pub(crate) fn of_page(&self) -> Arc<Self> {
         Arc::new(Self {
-            places: self.places.clone(),
+            analysis: Arc::new(Analysis {
+                places: self.analysis.places.clone(),
+                ..Analysis::default()
+            }),
             ..Self::default()
         })
     }
@@ -232,6 +257,7 @@ impl ViewIndex {
 
 #[derive(Default)]
 pub(crate) struct ViewIndex {
+    pub(crate) analysis: Arc<Analysis>,
     pub(crate) asset_sources: OnceLock<crate::assets::SourceIndex>,
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
@@ -241,7 +267,6 @@ pub(crate) struct ViewIndex {
     pub(crate) route_hash: OnceLock<String>,
     pub(crate) unowned_scope: OnceLock<String>,
     pub(crate) native_route: OnceLock<crate::native_route::Invariants>,
-    places: Arc<Places>,
     pub(crate) failures: OnceLock<crate::resource::sources::Failures>,
     pub(crate) changing_regions: OnceLock<bool>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
@@ -259,7 +284,8 @@ pub(crate) struct ViewIndex {
         OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
 }
 
-pub(crate) type NumberChecks = OnceCell<Option<HashSet<crate::visit_writes::finite_writes::Site>>>;
+pub(crate) type ReachCache = Arc<OnceLock<Arc<crate::active::Reached>>>;
+pub(crate) type NumberChecks = OnceLock<Option<HashSet<crate::visit_writes::finite_writes::Site>>>;
 
 #[derive(Default)]
 pub(crate) struct Facts {
@@ -400,7 +426,7 @@ pub(crate) struct Facts {
     pub(crate) route_encode: Cell<bool>,
     pub(crate) embed_non_doc: Cell<bool>,
     pub(crate) href_writes: OnceCell<BTreeMap<u32, Vec<exact_plan::Code>>>,
-    pub(crate) reached: OnceCell<Arc<crate::active::Reached>>,
+    pub(crate) reached: ReachCache,
     pub(crate) local_slots: OnceCell<HashMap<exact_plan::ArmsId, Vec<(usize, u32)>>>,
     pub(crate) conditional_mutations: OnceCell<BTreeMap<u32, usize>>,
     /// Slots a handler's action writes (`active::writable`).
@@ -419,7 +445,7 @@ pub(crate) struct Facts {
     pub(crate) guarded: Rc<OnceCell<bool>>,
     /// The same for the whole plan, whatever this page selects. The probes of image sources share it.
     pub(crate) artwork_guarded: Rc<OnceCell<bool>>,
-    pub(crate) finite_writes: NumberChecks,
+    pub(crate) finite_writes: Arc<NumberChecks>,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
     /// The `host.web.pictureCache` of the app.
@@ -835,7 +861,7 @@ impl<'p> Plan<'p> {
                 guarded: self.facts.artwork_guarded.clone(),
                 #[cfg(test)]
                 publication_work: self.facts.publication_work.clone(),
-                ..Facts::default()
+                ..self.facts.view.analysis.isolated()
             })
         });
         let proof = Plan::with_facts(self.plan, *facts);
@@ -845,9 +871,36 @@ impl<'p> Plan<'p> {
         result
     }
 
+    fn row_places(&self) -> &Places {
+        &self.facts.view.analysis.places
+    }
+
+    /// Style proofs see all rows and timers, even on a page that selects a subset.
+    pub(crate) fn style_probe(&self) -> Plan<'p> {
+        let mut probe = self.unselected();
+        probe.facts.styles.clone_from(&self.facts.styles);
+        probe
+            .facts
+            .reached
+            .clone_from(&self.facts.view.analysis.style_reached);
+        if !self.route_results.is_empty() {
+            // Style probes see every timer and no page replies.
+            let writes = &self.facts.view.analysis.style_writes;
+            probe.facts.finite_writes = writes.get_or_init(Default::default).clone();
+        }
+        probe.facts.derive_cache.set(self.facts.derive_cache.get());
+        probe.facts.guarded.clone_from(&self.facts.artwork_guarded);
+        #[cfg(test)]
+        probe
+            .facts
+            .publication_work
+            .clone_from(&self.facts.publication_work);
+        probe
+    }
+
     /// Index reads depend on the underlying bytecode, even in an isolated ID proof.
     pub(crate) fn unselected(&self) -> Plan<'p> {
-        let mut plan = Plan::new(self.plan);
+        let mut plan = Plan::with_facts(self.plan, self.facts.view.analysis.isolated());
         plan.facts.effects.clone_from(&self.facts.effects);
         plan.facts.indexed.clone_from(&self.facts.indexed);
         plan.facts.url_input.clone_from(&self.facts.url_input);

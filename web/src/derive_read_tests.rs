@@ -1309,7 +1309,7 @@ component App:
     checked.facts.joined.set(true).unwrap();
     checked.facts.derive_cache.set(true);
     checked.facts.guarded.set(true).unwrap();
-    assert!(checked.facts.finite_writes.set(None).is_ok());
+    assert!(checked.facts.view.analysis.finite_writes.set(None).is_ok());
     assert!(finite_writes::needs_derive_check(&checked, 0));
     let code = checked.derives[1].body;
     let expr = crate::expr::lower(&checked, code, &scope).unwrap();

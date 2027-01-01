@@ -25,6 +25,7 @@ pub(crate) use reach::{reached, Reached};
 use std::{
     collections::{btree_map::Entry, BTreeMap, BTreeSet},
     rc::Rc,
+    sync::{Arc, Mutex},
 };
 
 type Writes = Vec<(u32, Expr)>;
@@ -913,31 +914,21 @@ pub(crate) fn walk(plan: &Plan, pending: Vec<Code>) -> Vec<Instruction> {
 #[derive(Default)]
 pub(crate) struct Bodies {
     walk: u64,
-    decoded: std::collections::HashMap<Code, (u64, Box<[Instruction]>, Box<[Code]>)>,
+    decoded: std::collections::HashMap<Code, (u64, Arc<Body>)>,
 }
 
-pub(crate) fn visit(
-    plan: &Plan,
-    pending: Vec<Code>,
-    mut emit: impl FnMut(&[Instruction], &mut Vec<Code>),
-) {
-    visit_bodies(plan, pending, |_, ops, inputs, pending| {
-        pending.extend_from_slice(inputs);
-        emit(ops, pending);
-    })
+struct Body {
+    ops: Box<[Instruction]>,
+    inputs: Box<[Code]>,
 }
 
-// Keep decoded bodies and direct edges. A walk owns the cache until it
-// returns, so even a nested walk sees its own marks.
-pub(crate) fn visit_bodies(
-    plan: &Plan,
-    mut pending: Vec<Code>,
-    mut emit: impl FnMut(Code, &[Instruction], &[Code], &mut Vec<Code>),
-) {
-    let mut bodies = plan.facts.bodies.take();
-    bodies.walk += 1;
-    while let Some(code) = pending.pop() {
-        let (seen, ops, inputs) = bodies.decoded.entry(code).or_insert_with(|| {
+#[derive(Default)]
+pub(crate) struct Decoded(Mutex<std::collections::HashMap<Code, Arc<Body>>>);
+
+impl Decoded {
+    fn body(&self, plan: &Plan, code: Code) -> Arc<Body> {
+        let mut shared = self.0.lock().unwrap();
+        let body = shared.entry(code).or_insert_with(|| {
             let ops: Box<[_]> = exact_plan::bytecode::instructions(plan.code(code))
                 .map(Result::unwrap)
                 .collect();
@@ -952,13 +943,45 @@ pub(crate) fn visit_bodies(
                 }
             }
             crate::route_results::codes(plan, code, &mut inputs);
-            (0, ops, inputs.into_boxed_slice())
+            Arc::new(Body {
+                ops,
+                inputs: inputs.into_boxed_slice(),
+            })
         });
+        body.clone()
+    }
+}
+
+pub(crate) fn visit(
+    plan: &Plan,
+    pending: Vec<Code>,
+    mut emit: impl FnMut(&[Instruction], &mut Vec<Code>),
+) {
+    visit_bodies(plan, pending, |_, ops, inputs, pending| {
+        pending.extend_from_slice(inputs);
+        emit(ops, pending);
+    })
+}
+
+// Only the first visit in this projection locks the shared table. Nested
+// walks take their own marks and can visit the same body again.
+pub(crate) fn visit_bodies(
+    plan: &Plan,
+    mut pending: Vec<Code>,
+    mut emit: impl FnMut(Code, &[Instruction], &[Code], &mut Vec<Code>),
+) {
+    let mut bodies = plan.facts.bodies.take();
+    bodies.walk += 1;
+    while let Some(code) = pending.pop() {
+        let (seen, body) = bodies
+            .decoded
+            .entry(code)
+            .or_insert_with(|| (0, plan.facts.view.analysis.decoded.body(plan, code)));
         if *seen == bodies.walk {
             continue;
         }
         *seen = bodies.walk;
-        emit(code, ops, inputs, &mut pending);
+        emit(code, &body.ops, &body.inputs, &mut pending);
     }
     plan.facts.bodies.set(bodies);
 }

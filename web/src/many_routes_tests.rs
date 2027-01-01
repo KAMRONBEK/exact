@@ -221,10 +221,8 @@ component Both(loading: bool, press: action):
     }
 }
 
-/// Each worker holds what it found out about the whole plan, so a check of a large plan starts at
-/// most four. Publishing it, or checking a small one, starts as many as it may.
 #[test]
-fn a_check_of_a_large_plan_starts_at_most_four_workers() {
+fn large_plans_use_two_workers_for_checks_and_publication() {
     let (_temp, mut request) = fixture(&site(32, false));
     request.development = true;
     let workers = [(true, true), (true, false), (false, true)].map(|(check_only, large)| {
@@ -237,5 +235,5 @@ fn a_check_of_a_large_plan_starts_at_most_four_workers() {
         let threads = census.publication_work.projection_threads.borrow();
         threads.len()
     });
-    assert_eq!(workers, [4, 8, 8]);
+    assert_eq!(workers, [2, 8, 2]);
 }

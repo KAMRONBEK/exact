@@ -205,9 +205,7 @@ impl Plan<'_> {
     }
 
     pub(crate) fn route_table(&self) -> &exact_route::Table {
-        self.facts
-            .view
-            .places
+        self.row_places()
             .route_table
             .get_or_init(|| exact_core_route::route_table(self.plan))
     }
@@ -220,7 +218,7 @@ impl Plan<'_> {
     }
 
     pub(crate) fn route_index(&self) -> &exact_route::PatternIndex {
-        self.facts.view.places.route_index.get_or_init(|| {
+        self.row_places().route_index.get_or_init(|| {
             let mut table = std::borrow::Cow::Borrowed(self.route_table());
             for (i, row) in self.route_table().routes.iter().enumerate() {
                 if row.notfound {

@@ -179,7 +179,13 @@ fn known(plan: &Plan, ty: TypesId, site: Site) -> bool {
 
 /// The places whose numbers can be non-finite, or `None` without the proof.
 fn sites<'a>(plan: &'a Plan) -> Option<&'a HashSet<Site>> {
-    let sites = plan.facts.finite_writes.get_or_init(|| reached(plan).ok());
+    // A returned value can reach different receivers when a page omits timers or replies.
+    let cache = if plan.route_results.is_empty() {
+        &plan.facts.view.analysis.finite_writes
+    } else {
+        &plan.facts.finite_writes
+    };
+    let sites = cache.get_or_init(|| reached(plan).ok());
     sites.as_ref()
 }
 

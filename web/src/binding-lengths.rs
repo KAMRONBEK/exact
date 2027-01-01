@@ -26,7 +26,7 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
             .iter()
             .any(|b| live_length(plan, &b) || length(&b) && fixed_value(plan, b.expr).is_some())
         {
-            let mut constants = Plan::new(plan);
+            let mut constants = plan.style_probe();
             // Script selection reads these arms. A guard's constant value is independent of both.
             constants.facts.scalar_fallback = false.into();
             constants.facts.dead_length_arms = std::rc::Rc::new(BTreeSet::new().into());

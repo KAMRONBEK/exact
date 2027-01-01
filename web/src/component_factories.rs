@@ -149,13 +149,7 @@ pub(crate) fn parallel_preemit_defs(
     split: bool,
     emit_body: fn(&Plan, exact_plan::ArmsId, &mut Census, &Scope, bool) -> Result<String, String>,
 ) -> Result<(), String> {
-    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    #[cfg(test)]
-    let available = census
-        .publication_work
-        .available_threads
-        .unwrap_or(available);
-    let threads = census.jobs.workers(available);
+    let threads = census.projection_workers(plan.nodes.len());
     if threads <= 1 {
         return Ok(());
     }
