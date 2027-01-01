@@ -13,6 +13,8 @@ pub(super) struct Span {
     pub start: i32,
     pub end: i32,
     pub hears: bool,
+    /// It ignores the pointer.
+    pub passes: bool,
     /// Its `hover` action takes a `PointerEvent`.
     pub crosses: bool,
     pub paint: Paint,
@@ -190,8 +192,10 @@ pub(super) fn crossing(
     next: Hits,
     mouse: impl Fn(Target, Rect, bool) -> Option<Box<exact_engine_api::Crossing>>,
 ) {
+    // The pointer leaves an element before the one around it, and enters it after.
     for (t, r) in previous
         .iter()
+        .rev()
         .filter(|(t, _)| !next.iter().any(|(n, _)| n == t))
     {
         let _ = tx.send(Action::Hover(*t, None, mouse(*t, *r, false)));
@@ -206,10 +210,15 @@ pub(super) fn crossing(
 /// The elements under a point that hear the pointer, with the box of each there.
 pub(super) fn hits(fragments: &[Fragment], (x, y): (f64, f64), out: &mut Hits) {
     let (x, y) = (x.floor() as i32, y.floor() as i32);
-    for f in fragments {
+    for (i, f) in fragments.iter().enumerate() {
+        // The boxes of what is inside an element come after its own.
+        let inside = |g: &&Fragment| f.span.start <= g.span.start && g.span.end <= f.span.end;
+        let mut inner = fragments[i + 1..].iter().filter(inside);
+        let taken = !f.span.passes || inner.any(|g| !g.span.passes && g.rect.contains(x, y));
         // The borders of one element can overlap between two lines.
         let target = f.span.target;
-        if f.span.hears && f.rect.contains(x, y) && out.iter().all(|(t, _)| *t != target) {
+        let heard = f.span.hears && taken && f.rect.contains(x, y);
+        if heard && out.iter().all(|(t, _)| *t != target) {
             out.push((target, f.rect));
         }
     }
@@ -548,6 +557,7 @@ impl ParagraphData {
                 start: range.start as i32,
                 end: range.end as i32,
                 hears: false,
+                passes: false,
                 crosses: false,
                 paint: Paint::default(),
             };

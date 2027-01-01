@@ -488,6 +488,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle_from(true)
             }
             #[cfg(feature = "commands")]
+            // The window already came to the front.
+            Action::Open(_, url) if url == self.url() => Ok(()),
+            #[cfg(feature = "commands")]
             Action::Open(_, url) => {
                 use exact_engine_api::Engine;
                 self.engine.open(&url).map_err(|e| format!("{e:?}"))?;

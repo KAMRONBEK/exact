@@ -255,7 +255,9 @@ impl Paragraph {
             #[cfg(feature = "text-links")]
             let owners = self.owners.len();
             #[cfg(feature = "text-links")]
-            if meta.is_some_and(|m| m.has_press || m.href.is_some() || m.has_hover) {
+            if meta.is_some_and(|m| {
+                m.has_press || m.href.is_some() || m.has_hover || takes(view, &self.owners, m)
+            }) {
                 self.owners.push(id);
             }
             let alpha = palette.opacity(from.alpha, &node, meta);
@@ -373,6 +375,16 @@ impl Paragraph {
     }
 }
 
+/// Whether an element takes the pointer for one around it that hears it and itself ignores it.
+#[cfg(feature = "text-links")]
+fn takes(view: &View<'_>, around: &[u32], meta: &TerminalNodeMeta) -> bool {
+    let hears = |&id: &u32| {
+        let meta = view.companion.node(id);
+        meta.is_some_and(|m| m.has_hover && m.pointer_ignored)
+    };
+    !meta.pointer_ignored && around.iter().any(hears)
+}
+
 #[cfg(feature = "text-links")]
 pub(super) fn fragments(
     view: &View<'_>,
@@ -383,13 +395,20 @@ pub(super) fn fragments(
     let start = out.controls.len();
     for run in label.runs {
         let Some(hits) = &run.hits else { continue };
-        for &node in &hits.owners {
+        for (i, &node) in hits.owners.iter().enumerate() {
             let meta = view.companion.node(node).unwrap();
             let inert = navigation.inert(view.snapshot, view.companion, node);
             for &rect in hits.rects.borrow().iter() {
                 let part = Control::new(node, rect, label.clip.rect, meta.pointer_ignored);
                 if meta.has_hover && !inert {
                     out.hovers.push(part);
+                }
+                #[cfg(feature = "pointing")]
+                if !meta.has_hover && !inert && takes(view, &hits.owners[..i], meta) {
+                    out.hovers.push(Control {
+                        cover_only: true,
+                        ..part
+                    });
                 }
                 if meta.has_press || meta.href.is_some() {
                     if !inert && out.rows.is_none() {

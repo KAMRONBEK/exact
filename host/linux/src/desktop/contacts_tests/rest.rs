@@ -588,6 +588,57 @@ fn seeded_an_element_that_ignores_the_pointer_hears_it_over_its_child_in_a_real_
     in_window(name, contract::compile(PASSED).unwrap(), use_passed());
 }
 
+const RUN: &str = r##"component App:
+  state log = ""
+  action over(id: string, inside: bool):
+    log = `${log}${id} ${inside}; `
+  view:
+    column width=400 height=400:
+      text height=40 font-size=20:
+        text "Page "
+        text pointer-events="none" hover=over("run"):
+          text "ignores "
+          text "takes" pointer-events="auto"
+          text " ignores "
+          text "hears" pointer-events="auto" hover=over("word")
+      text `Log ${log}.`
+"##;
+
+async fn use_run() {
+    let hand = Hand::opened("Page ignores takes ignores hears").await;
+    let words = labelled(hand.0.upcast_ref(), "Page ignores takes ignores hears").unwrap();
+    let corner = native::aim::bounds(&words).unwrap();
+    let label = inline::label(&words).unwrap();
+    let layout = label.layout();
+    let mut log = String::new();
+    for (word, heard) in [
+        ("Page", ""),
+        ("takes", "run true; "),
+        ("ignores hears", "run false; "),
+        ("hears", "run true; word true; "),
+        ("Page", "word false; run false; "),
+    ] {
+        let index = label.text().find(word).unwrap() as i32 + 1;
+        let place = layout.index_to_pos(index);
+        let [x, y] = [
+            place.x() + place.width() / 2,
+            place.y() + place.height() / 2,
+        ];
+        let [x, y] = [x, y].map(|v| v as f32 / pango::SCALE as f32);
+        at(&hand, 0., [corner.x() + x, corner.y() + y], &[]).await;
+        log += heard;
+        logs(&hand, &log).await;
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_run_that_ignores_the_pointer_hears_it_over_a_run_in_it_in_a_real_window() {
+    let name = "contacts::tests::rest::seeded_a_run_that_ignores_the_pointer_hears_it_over_a_run_in_it_in_a_real_window";
+    in_window(name, contract::compile(RUN).unwrap(), use_run());
+}
+
 const MOVED: &str = r##"component App:
   state log = ""
   state room = 8

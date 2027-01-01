@@ -527,6 +527,16 @@ fn shown(hit: &Widget) -> Option<(Target, Widget)> {
     })
 }
 
+/// The first element in a widget, and the widget that places it.
+fn first(widget: &Widget) -> Option<(Target, Widget)> {
+    if let Some(target) = native::target(widget) {
+        return Some((target, widget.clone()));
+    }
+    std::iter::successors(widget.first_child(), WidgetExt::next_sibling)
+        .filter(WidgetExt::is_mapped)
+        .find_map(|child| first(&child))
+}
+
 /// Tell the engine of each press in the window of `widget`, and of its end, before a gesture of any
 /// element hears it. The engine finds the listeners, because GTK sends a disabled widget nothing and holds a
 /// fixed box outside the element that it is written in.
@@ -609,7 +619,11 @@ impl Pressed {
         let widget = self.widget.upgrade().filter(|w| w.is_ancestor(root));
         let (target, widget) = match widget {
             Some(widget) => (self.target, widget),
-            None => shown(&gesture::pick(root, event, gtk4::PickFlags::INSENSITIVE)?)?,
+            // The engine knows which element hears the end, and needs one on the page to place it.
+            // Nothing is under a pointer outside the window.
+            None => gesture::pick(root, event, gtk4::PickFlags::INSENSITIVE)
+                .and_then(|hit| shown(&hit))
+                .or_else(|| first(root))?,
         };
         let edge = ContactEdge::EarlyUp;
         let contact = forms::contact(&widget, event)?;

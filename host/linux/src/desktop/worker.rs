@@ -358,6 +358,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             #[cfg(feature = "web-links")]
             host.take_links().into_iter().for_each(&open_web);
             if host.take_close() {
+                #[cfg(feature = "commands")]
+                if let Some(port) = &mut port {
+                    port.leave();
+                }
                 let _ = frames.unbounded_send(Ok(Frame {
                     closes: true,
                     ..Default::default()
@@ -1065,8 +1069,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 #[cfg(feature = "commands")]
-                Action::Open(..) => {
-                    host.input(action)?;
+                Action::Open(at, ref url) => {
+                    if port.as_ref().is_none_or(|port| port.take(at, url)) {
+                        host.input(action)?;
+                    }
                     continue;
                 }
                 #[cfg(feature = "tray")]

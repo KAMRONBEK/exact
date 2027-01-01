@@ -1347,3 +1347,35 @@ fn seeded_space_presses_no_link() {
         );
     }
 }
+
+/// A run that ignores the pointer hears it over a run in it that takes it, as in a browser.
+#[cfg(all(feature = "pointing", feature = "text-links"))]
+#[test]
+fn a_run_that_ignores_the_pointer_hears_it_over_a_run_in_it() {
+    let mut host = support::boot(
+        r#"component App
+  state log = ""
+  action over(id: string, inside: bool)
+    log = `${log}${id} ${inside}; `
+  view
+    column
+      text font-size=20 height=40
+        text "Page "
+        text pointer-events="none" hover=over("run")
+          text "ignores "
+          text "takes" pointer-events="auto"
+          text " ignores "
+          text "hears" pointer-events="auto" hover=over("word")
+      text log testId="log"
+"#,
+        (400, 200),
+    );
+    for x in 0..400 {
+        host.pointer_move(x as f32, 15.).unwrap();
+    }
+    host.frame().unwrap();
+    assert_eq!(
+        text(&host, "log"),
+        "run true; run false; run true; word true; word false; run false; "
+    );
+}

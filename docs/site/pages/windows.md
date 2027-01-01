@@ -112,6 +112,8 @@ Control and the middle button open a window only in an app that opens windows it
 
 `openWindow(location, reuse=true)` and `reuse=false` override the route's line for one call.
 
+On Linux and Windows, if the window that should come back is already closing, the page opens in a new one.
+
 ## What each host does
 
 | Host | `openWindow(location)` | `close()` |

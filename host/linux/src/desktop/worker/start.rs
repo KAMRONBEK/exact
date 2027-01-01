@@ -264,7 +264,8 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     host.settle()?;
     #[cfg(feature = "commands")]
     for (epoch, url) in early {
-        if ticket.accepts(epoch) {
+        let takes = |port: &windows::Port| port.take(epoch, &url);
+        if ticket.accepts(epoch) && channels.port.as_ref().is_none_or(takes) {
             host.input(Action::Open(epoch, url))?;
         }
     }

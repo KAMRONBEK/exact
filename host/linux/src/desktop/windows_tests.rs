@@ -8,10 +8,23 @@ fn port_at(id: u64, url: &str, updates: UnboundedSender<Event>) -> Port {
         id,
         url: url.into(),
         asks: false,
+        leaves: false,
+        asked: Arc::default(),
         workspace: None,
         #[cfg(feature = "facts")]
         installed: None,
         updates,
+    }
+}
+
+impl Port {
+    /// A window that no other can reach.
+    pub fn alone(url: &str) -> Self {
+        port_at(1, url, unbounded().0)
+    }
+
+    pub fn asked(&self) -> Arc<Mutex<Option<Address>>> {
+        self.asked.clone()
     }
 }
 
@@ -180,16 +193,11 @@ fn seeded_guarded_windows_drop_opens_from_the_sign_out_turn() {
         let opener = group.ticket(1, 0, updates.clone());
         let unopened = group.ticket(3, 0, updates.clone());
         let mut port = Port {
-            files: Arc::default(),
             ticket: ticket.clone(),
-            reported: 0,
             id: 2,
             url: "/note".into(),
-            asks: false,
-            workspace: None,
-            #[cfg(feature = "facts")]
-            installed: None,
             updates,
+            ..Port::alone("/")
         };
         let mut host: crate::Host = crate::Host::start_measured(
             plan,
@@ -288,16 +296,11 @@ fn seeded_a_setting_saved_in_one_window_reaches_the_others() {
     let (input, woken) = mpsc::channel();
     let open = |id, url: &str| {
         let port = Port {
-            files: Arc::default(),
             ticket: group.ticket(id, 0, updates.clone()),
-            reported: 0,
             id,
             url: url.into(),
-            asks: false,
-            workspace: None,
-            #[cfg(feature = "facts")]
-            installed: None,
             updates: updates.clone(),
+            ..Port::alone("/")
         };
         let (id, url, attach) = start(Some(&port), None, "/", &input);
         let store = store.clone();

@@ -222,6 +222,52 @@ fn seeded_a_disabled_button_hears_the_end_of_its_press_in_a_real_window() {
     in_window(name, contract::compile(DISABLED).unwrap(), press_disabled());
 }
 
+const REMOVED: &str = r#"component App:
+  state log = ""
+  state here = true
+  action grip:
+    log = `${log}down; `
+    here = false
+  action say(what: string, e: PointerEvent):
+    log = `${log}${what} ${e.buttons}; `
+  action back:
+    here = true
+  view:
+    column width=400 height=300:
+      text "Page" width=100 height=40
+      column pointerdowncapture=grip pointerup=say("up") width=300 height=40:
+        if here:
+          button "Off" disabled=true position="fixed" left=150 top=200 width=100 height=40
+      button "Back" press=back width=100 height=40
+      text `Log ${log}.`
+"#;
+
+/// The press removes the button, and the pointer lifts over another element or outside the window.
+async fn press_removed() {
+    let hand = Hand::opened("Off").await;
+    at(&hand, 0., [200., 220.], &["mousedown", "1"]).await;
+    logs(&hand, "down; ").await;
+    at(&hand, 0., [350., 20.], &["mouseup", "1"]).await;
+    logs(&hand, "down; up 0; ").await;
+    hand.click("1", "Back").await;
+    hand.shows("Off").await;
+    at(&hand, 0., [200., 220.], &["mousedown", "1"]).await;
+    logs(&hand, "down; up 0; down; ").await;
+    // The window is smaller than the display.
+    hand.run(&["mousemove", "1270", "1010"]).await;
+    hand.run(&["mouseup", "1"]).await;
+    logs(&hand, "down; up 0; down; up 0; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_press_on_a_button_that_it_removes_has_an_end_in_a_real_window() {
+    let name =
+        "contacts::tests::controls::seeded_a_press_on_a_button_that_it_removes_has_an_end_in_a_real_window";
+    in_window(name, contract::compile(REMOVED).unwrap(), press_removed());
+}
+
 const ENDS: &str = r#"component App:
   state log = ""
   action clear:

@@ -384,21 +384,24 @@ struct Build<'a> {
     app: Option<&'a Inputs>,
 }
 
+/// The SDK's compiler, for `RUSTUP_TOOLCHAIN`. The generated package is in a folder of its own,
+/// where rustup finds no `rust-toolchain.toml`.
+fn toolchain() -> Result<String, String> {
+    let pinned = include_str!("../../../../rust-toolchain.toml")
+        .parse::<toml::Table>()
+        .map_err(io)?;
+    Ok(pinned["toolchain"]["channel"].as_str().unwrap().into())
+}
+
 impl Build<'_> {
     /// Cargo on the generated package, with the SDK's crates alone.
     fn sdk_cargo(&self) -> Result<Command, String> {
         let mut cmd = Command::new("cargo");
-        let compiler = include_str!("../../../../rust-toolchain.toml")
-            .parse::<toml::Table>()
-            .map_err(io)?;
         cmd.current_dir("/")
             .env_clear()
             .env("RUSTFLAGS", "--cfg exact_canvas_draw --cfg exact_app_calls")
             .env("CARGO_HOME", self.dir.join("cargo-home"))
-            .arg(format!(
-                "+{}",
-                compiler["toolchain"]["channel"].as_str().unwrap()
-            ))
+            .env("RUSTUP_TOOLCHAIN", toolchain()?)
             .args([
                 "build",
                 "--frozen",
@@ -673,9 +676,10 @@ fn app_code_cargo(
     plan: &exact_plan::Plan,
     release: bool,
     projector: bool,
-) -> Command {
+) -> Result<Command, String> {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(dir)
+        .env("RUSTUP_TOOLCHAIN", toolchain()?)
         .env("RUSTFLAGS", "--cfg exact_canvas_draw --cfg exact_app_calls")
         .args(["build", "--offline", "--quiet", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
@@ -692,7 +696,7 @@ fn app_code_cargo(
     if let Ok(digest) = fs::read_to_string(sdk.join("canvas.sha256")) {
         cmd.env("EXACT_VULKAN_MANIFEST_SHA256", digest.trim());
     }
-    cmd
+    Ok(cmd)
 }
 
 fn link_app_code(
@@ -834,7 +838,7 @@ fn main()->Result<(),String>{{
     );
     fs::write(dir.join("presenter.rs"), launcher).map_err(io)?;
 
-    let mut cmd = app_code_cargo(&sdk, dir, &target, plan, release, projector);
+    let mut cmd = app_code_cargo(&sdk, dir, &target, plan, release, projector)?;
     let output = cmd.output().map_err(io)?;
     if !output.status.success() {
         return Err(io(String::from_utf8_lossy(&output.stderr)));
@@ -892,7 +896,7 @@ component Draft:
             };
             for cmd in [
                 build.command("presenter").unwrap(),
-                app_code_cargo(sdk.path(), dir, dir, &plan, true, false),
+                app_code_cargo(sdk.path(), dir, dir, &plan, true, false).unwrap(),
             ] {
                 let mut vars = cmd.get_envs();
                 let reports = vars.find(|(name, _)| *name == "EXACT_DESKTOP_REPORTS");
@@ -904,5 +908,44 @@ component Draft:
         check(&source.replace("  report:\n    dirty = true\n", ""), "0");
         let open = source.replace(" beforeunload=leave", "");
         check(&open.replace("if dirty:", "if false:"), "0");
+    }
+
+    #[test]
+    fn both_links_run_cargo_with_the_compiler_of_the_sdk() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let (dir, bin) = (temp.path(), temp.path().join("bin"));
+        fs::create_dir(&bin).unwrap();
+        fs::write(dir.join("canvas.sha256"), "").unwrap();
+        // It records what it was started with.
+        let script = "#!/bin/sh\nprintf '%s\\n' \"$RUSTUP_TOOLCHAIN\" \"$@\"\n";
+        fs::write(bin.join("cargo"), script).unwrap();
+        fs::set_permissions(bin.join("cargo"), fs::Permissions::from_mode(0o755)).unwrap();
+        let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+        let build = Build {
+            sdk: dir,
+            dir,
+            target: dir,
+            plan: &plan,
+            release: false,
+            projector: false,
+            app: None,
+        };
+        let pinned = include_str!("../../../../rust-toolchain.toml");
+        for mut cmd in [
+            build.command("presenter").unwrap(),
+            app_code_cargo(dir, dir, dir, &plan, false, false).unwrap(),
+        ] {
+            let output = cmd.env("PATH", &bin).output().unwrap();
+            let said = String::from_utf8(output.stdout).unwrap();
+            let lines: Vec<_> = said.lines().collect();
+            let compiler = lines[0];
+            assert!(!compiler.is_empty(), "no compiler is named: {said}");
+            assert!(
+                pinned.contains(&format!("channel = \"{compiler}\"")),
+                "{said}"
+            );
+            assert_eq!(lines[1], "build", "{said}");
+        }
     }
 }
