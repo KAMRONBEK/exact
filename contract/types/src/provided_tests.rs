@@ -17,6 +17,10 @@ enum Form {
     DerivedParts,
     Update,
     Prop,
+    /// For `chain`: each component provides to the fill that its caller writes.
+    Slot,
+    /// A provider passes a record to a chain of prop reads. Its prop shadows a root clock derive.
+    ProviderThenProps,
 }
 
 /// `calls` calls of components that read two of the values each: in the view, in a derive and in
@@ -66,6 +70,7 @@ component Shell(dark: bool, base: string):
             "  derive first = {theme}\n  derive theme = first with {{ p0: first.p0 with {{ f0: base }} }}\n  provide:\n    theme\n"
         ),
         Form::Prop => format!("  derive theme = {theme}\n"),
+        Form::Slot | Form::ProviderThenProps => unreachable!("only used by `chain`"),
     };
     source += "  view:\n    column:\n";
     let passed = if form == Form::Prop {
@@ -174,9 +179,12 @@ fn readers_share_a_record() {
 fn chain(depth: usize, form: Form, row: bool) -> String {
     let list = |f: &dyn Fn(usize) -> String| (0..10).map(f).collect::<Vec<_>>().join(", ");
     let fields = list(&|i| format!("f{i}: string"));
-    let mut source = format!(
-        "type R = {{ {fields} }}\ncomponent App:\n  state s = \"first\"\n  view:\n    column:\n"
-    );
+    let mut source = format!("type R = {{ {fields} }}\ncomponent App:\n  state s = \"first\"\n");
+    if form == Form::ProviderThenProps {
+        source += "  derive r = performanceNow()\n";
+    }
+    source += "  view:\n    column:\n";
+    let passes_prop = |stage| form == Form::Prop || (form == Form::ProviderThenProps && stage > 0);
     let (indent, input) = if row {
         source += "      for item in [s, \"second\"] key=item:\n";
         ("        ", "item")
@@ -184,12 +192,18 @@ fn chain(depth: usize, form: Form, row: bool) -> String {
         ("      ", "s")
     };
     let initial = list(&|i| format!("f{i}={input}"));
-    writeln!(source, "{indent}Stage0(r=R({initial}))").unwrap();
+    write!(source, "{indent}Stage0(r=R({initial}))").unwrap();
+    if form == Form::Slot {
+        for stage in 1..depth {
+            write!(source, ":\n{indent}{}Stage{stage}()", "  ".repeat(stage)).unwrap();
+        }
+    }
+    source.push('\n');
     let args = list(&|i| format!("f{i}=r.f{}", if row { 9 - i } else { i }));
     let updates = list(&|i| format!("f{i}: r.f{}", 9 - i));
     for stage in 0..depth {
         let next = stage + 1;
-        if stage == 0 || form == Form::Prop {
+        if stage == 0 || passes_prop(stage - 1) {
             writeln!(source, "component Stage{stage}(r: R):").unwrap();
         } else {
             writeln!(
@@ -203,10 +217,16 @@ fn chain(depth: usize, form: Form, row: bool) -> String {
             for i in 0..10 {
                 writeln!(source, "      text(r.f{i})").unwrap();
             }
-        } else if form == Form::Prop {
+        } else if passes_prop(stage) {
             writeln!(
                 source,
                 "  view:\n    column:\n      Stage{next}(r=R({args}))"
+            )
+            .unwrap();
+        } else if form == Form::Slot {
+            writeln!(
+                source,
+                "  slot:\n    r{next} = R({args})\n  view:\n    column:\n      children"
             )
             .unwrap();
         } else {
@@ -248,6 +268,39 @@ fn repacking_visits_each_stage_once() {
         let ten = visits(10);
         for (a, b) in five.into_iter().zip(ten) {
             assert!(b <= 2 * a, "{form:?} {row} {a} -> {b}");
+        }
+    }
+}
+
+#[test]
+fn each_computed_record_read_grows_linearly() {
+    for (form, from, to) in [
+        (Form::ProviderThenProps, "f0=s", "f0=\"first\""),
+        (Form::Record, "f0=s", "f0=\"first\""),
+        (Form::Record, "f0=r.f0", "f0=r.f0 + \"!\""),
+        (Form::Prop, "f0=r.f0", "f0=r.f0 + \"!\""),
+        (Form::Update, "f0: r.f9", "f0: r.f9 + \"!\""),
+        (Form::Slot, "f0=s", "f0=\"first\""),
+        (Form::Slot, "f0=r.f0", "f0=r.f0 + \"!\""),
+    ] {
+        let visits = |depth| {
+            let source = chain(depth, form, false).replace(from, to);
+            let file = contract_syntax::parse(&source).unwrap();
+            let checked = super::check_all_expanded(&file, false, |_| false, None).unwrap();
+            [checked.expanded, contract_syntax::expand(&file).unwrap()].map(|view| {
+                Node::walk(&view.root.view)
+                    .flat_map(Node::exprs)
+                    .chain(view.thunks.iter().map(|t| &t.expr))
+                    .map(|e| e.walk().count())
+                    .max()
+                    .unwrap()
+            })
+        };
+        let small = visits(4);
+        assert!(small.iter().all(|&n| n < 5000), "{form:?} {to} {small:?}");
+        let large = visits(12);
+        for (a, b) in small.into_iter().zip(large) {
+            assert!(b <= 3 * a + 100, "{form:?} {to} {a} -> {b}");
         }
     }
 }

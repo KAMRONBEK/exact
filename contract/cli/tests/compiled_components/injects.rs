@@ -853,22 +853,25 @@ component Reader:
   view:
     button "Keep" press=keep appearance="none" padding=second
 "#;
-    let mut runtime = boot(contract::compile(source).unwrap()).unwrap();
-    let children = runtime
-        .kernel()
-        .node(runtime.roots()[0])
-        .unwrap()
-        .children();
-    let (change, keep) = (children[0], children[1]);
-    for expected in [9., 16.] {
-        if expected == 16. {
-            runtime.dispatch(change, Event::Press).unwrap();
+    let mixed = source.replace("a: pair.b", "a: pair.b + 1");
+    for (program, values) in [(source, [9., 16.]), (mixed.as_str(), [10., 17.])] {
+        let mut runtime = boot(contract::compile(program).unwrap()).unwrap();
+        let children = runtime
+            .kernel()
+            .node(runtime.roots()[0])
+            .unwrap()
+            .children();
+        let (change, keep) = (children[0], children[1]);
+        for (step, expected) in values.into_iter().enumerate() {
+            if step == 1 {
+                runtime.dispatch(change, Event::Press).unwrap();
+            }
+            runtime.dispatch(keep, Event::Press).unwrap();
+            assert_eq!(
+                runtime.kernel().node(keep).unwrap().style.padding_top,
+                Dimension::Points(expected)
+            );
         }
-        runtime.dispatch(keep, Event::Press).unwrap();
-        assert_eq!(
-            runtime.kernel().node(keep).unwrap().style.padding_top,
-            Dimension::Points(expected)
-        );
     }
     let bad = source.replace("a=first", "a=false");
     assert_eq!(contract::compile(&bad).unwrap_err().id, "type-argument");

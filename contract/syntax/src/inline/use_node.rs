@@ -1204,7 +1204,14 @@ fn prepare_use<'a>(
     }
     // The fill is the use site's: inlined in this scope, at each
     // `children` node (or named `@slot` placeholder) of the child's view.
-    let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
+    let filled = c.slot && !ctx.discarded_slots.contains(name);
+    let exposes = if filled {
+        let origin = Origin::Slot(index);
+        providers::place(&c.exposes, origin, c, &mut child, &shared, ctx)
+    } else {
+        Vec::new()
+    };
+    let fill = filled.then(|| {
         let (default_nodes, named) = split_slot_children(children);
         let local_ids =
             Node::has_local_id_calls(children) || ctx.fill.as_ref().is_some_and(|f| f.local_ids);
@@ -1219,16 +1226,13 @@ fn prepare_use<'a>(
             resources: subst.resources.cloned().unwrap_or_default(),
             value_only: subst.value_only.clone(),
             provider_depth: ctx.provides.len(),
-            exposes: c
-                .exposes
-                .iter()
-                .map(|b| Provided::new(b, &mut child, Origin::Slot(index)))
-                .collect(),
+            exposes,
             outer: ctx.fill.clone(),
             instance: ctx.instance,
             path: ctx.path.clone(),
         })
     });
+    let provides = providers::place(&c.provides, Origin::View, c, &mut child, &shared, ctx);
     let reusable = !rename && !shared.is_empty();
     let cached = ctx.placed_views.get(&index).filter(|v| {
         reusable
@@ -1275,11 +1279,6 @@ fn prepare_use<'a>(
         }
         view
     };
-    let provides = c
-        .provides
-        .iter()
-        .map(|b| Provided::new(b, &mut child, Origin::View))
-        .collect();
     Some(Prepared {
         view,
         subst: child_subst,
