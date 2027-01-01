@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 
 const CHOOSES: (StylePropId, StyleValue) = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(1));
 
+type Declared = (StylePropId, StyleValue);
+
 fn width(units: i32) -> (StylePropId, StyleValue) {
     (StylePropId::WIDTH, px(units))
 }
@@ -556,6 +558,93 @@ fn a_box_as_wide_as_its_first_version_settles() {
     for (follows, fixed) in work(&[]).into_iter().zip(work(&[width(120)])) {
         assert!(follows <= 3 * fixed, "{follows} against {fixed}");
     }
+}
+
+/// The work of a new page and of a resize to `wide`. In a row that centers it, a box with the style
+/// `title` has a first version with an inset, which holds a box of `content` and one 60 wide.
+fn work_in_the_middle(wide: i32, title: &[Declared], content: &[Declared]) -> [usize; 2] {
+    let mut s = session_with_inset();
+    let ids = s.turn(|t| {
+        let root = t.layout_node("", None, LayoutKind::Container, window(wide), site(&[]))?;
+        let mut add = |parent, style: &[_]| {
+            t.layout_node("", Some(parent), LayoutKind::Container, NONE, site(style))
+        };
+        let center = (StylePropId::JUSTIFY, StyleValue::Keyword(3));
+        let flex = (StylePropId::DISPLAY, StyleValue::Display(Display::Flex));
+        let row = add(root, &[flex, center])?;
+        let chooses = add(row, title)?;
+        let first = add(chooses, &[(StylePropId::PAD_LEFT, INSET)])?;
+        add(first, content)?;
+        add(first, &[width(60), height(10)])?;
+        Ok([root, first, add(chooses, &[height(5)])?])
+    });
+    let root = ids.unwrap()[0];
+    let new = s.layout_counters().solver_work;
+    s.turn(|t| t.constrain_root(root, window(wide + 10)))
+        .unwrap();
+    s.turn(|t| t.constrain_root(root, window(wide))).unwrap();
+    [new, s.layout_counters().solver_work].map(|work| work as usize)
+}
+
+/// The box moves by half of its padding, which grows in steps of 15, 7.5, 3.75 and so on, to 30.
+#[test]
+fn a_box_in_the_middle_settles_in_a_few_layouts() {
+    for title in [&[][..], &[CHOOSES]] {
+        let [once, _] = work_in_the_middle(300, title, &[height(10)]);
+        for work in work_in_the_middle(130, title, &[height(10)]) {
+            assert!(work <= 6 * once, "{work} against {once} without an inset");
+        }
+    }
+}
+
+/// The inset of the content changes the steps of the one around it, until both are at their end.
+/// Taking an end from such steps would only add a layout.
+#[test]
+fn insets_that_change_each_other_settle_without_another_layout() {
+    let content = [height(10), width(60), (StylePropId::PAD_LEFT, INSET)];
+    let [once, _] = work_in_the_middle(300, &[], &content);
+    let [work, _] = work_in_the_middle(80, &[], &content);
+    assert!(work <= 5 * once, "{work} against {once} without an inset");
+}
+
+/// The first version grows to its inset, is too wide with it, is hidden and measured without it, and
+/// grows again. That ends when it is as wide as before. A kept page begins with the hidden version and
+/// a new one without insets, so an end must be found as early in both.
+#[test]
+fn a_version_that_grows_too_wide_settles_in_a_kept_page_too() {
+    let mut s = session_with_inset();
+    let ids = s.turn(|t| {
+        let root = t.layout_node("", None, LayoutKind::Container, window(240), site(&[]))?;
+        let mut add = |parent, style: &[_]| {
+            t.layout_node("", Some(parent), LayoutKind::Container, NONE, site(style))
+        };
+        let center = (StylePropId::JUSTIFY, StyleValue::Keyword(3));
+        let flex = (StylePropId::DISPLAY, StyleValue::Display(Display::Flex));
+        let row = add(root, &[flex, center])?;
+        let chooses = add(row, &[CHOOSES])?;
+        let first = add(chooses, &[(StylePropId::PAD_LEFT, INSET)])?;
+        add(first, &[width(150), height(10)])?;
+        let ids = [root, first, add(chooses, &[height(10)])?];
+        add(
+            row,
+            &[width(44), (StylePropId::MIN_WIDTH, px(44)), height(10)],
+        )?;
+        Ok(ids)
+    });
+    let ids = ids.unwrap();
+    assert_eq!(shown(&s, ids), LAST);
+    let new = s.layout_counters().solver_work;
+    s.turn(|t| {
+        t.set_layout_env(LayoutEnv {
+            safe_area: [50., 20., 0., 50.],
+            viewport: [200., 400.],
+            ..Default::default()
+        })
+    })
+    .unwrap();
+    assert_eq!(shown(&s, ids), LAST);
+    let kept = s.layout_counters().solver_work;
+    assert!(kept <= new, "{kept} against {new} for a new page");
 }
 
 /// The row runs from the right, so the padding of the first version takes the box further into the

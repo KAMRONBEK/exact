@@ -151,6 +151,20 @@ fn a_box_whose_steps_hardly_get_smaller_takes_the_whole_band() {
     assert_eq!(shown(&plan, &[sample]), [0., 150., 291., 34.]);
 }
 
+/// Each step is 0.87 of the last. The end that the first three show is so far from the right one
+/// that the box would still grow at the limit, and take the whole band of 47 px.
+#[test]
+fn a_box_does_not_go_where_rounded_steps_seem_to_lead() {
+    let plan = page(
+        "      view height=150\n",
+        "padding-bottom=\"calc(0.87 * var(--exact-safe-area-inset-bottom, 0px))\"",
+    );
+    let mut sample = sample_at(291., 211.);
+    sample.safe_area.bottom = 47.;
+    // 2 / (1 - 0.87), of which the padding is 0.87.
+    assert_eq!(shown(&plan, &[sample]), [0., 150., 291., 29.375]);
+}
+
 /// The outer box hands its own overlap on, which grows with it by a tenth of a pixel in each layout.
 /// The inner one takes the most that this can become.
 #[test]
