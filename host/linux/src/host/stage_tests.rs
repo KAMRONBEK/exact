@@ -306,6 +306,35 @@ component Page:
 }
 
 #[test]
+fn the_page_takes_presses_again_once_an_open_dialog_is_gone() {
+    let source = r#"component App:
+  state kept = true
+  state count = 0
+  action drop:
+    kept = false
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add testId="add"
+      text `Count ${count}` testId="count"
+      if kept:
+        button "Open" commandfor="card" command="show-modal" testId="open"
+        dialog id="card" width=200:
+          button "Remove" press=drop testId="remove"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut host = Host::boot(plan, "/", (), (), (300, 200)).unwrap();
+    host.frame().unwrap();
+    for button in ["open", "remove", "add"] {
+        host.press(host.find(button).unwrap()).unwrap();
+        host.frame().unwrap();
+    }
+    assert!(host.companion.open_modals.is_empty());
+    assert_eq!(host.text("count").as_deref(), Some("Count 1"));
+}
+
+#[test]
 fn a_box_around_a_modal_route_stays_enabled_in_a_dialog_over_an_inert_page() {
     let source = r#"routes nav:
   home "/":

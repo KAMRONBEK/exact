@@ -410,6 +410,7 @@ impl<
 
     /// Take the dialogs that are open now.
     pub(super) fn show_dialogs(&mut self) {
+        self.engine.forget_removed_modals();
         let open = self.engine.open_modals();
         if self.companion.open_modals != open {
             self.companion.open_modals = open;
