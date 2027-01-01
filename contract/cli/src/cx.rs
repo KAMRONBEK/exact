@@ -150,6 +150,21 @@ impl<'a> CompileCx<'a> {
         }
     }
 
+    /// The TypeScript files that the session knows. Give them back with
+    /// [`keep_scripts`](Self::keep_scripts) after the walk.
+    #[cfg(feature = "ts-imports")]
+    pub(crate) fn take_scripts(&mut self) -> crate::sources::scripts::Scripts {
+        let cache = self.cache.as_deref_mut();
+        cache.map_or_else(Default::default, |cache| std::mem::take(&mut cache.scripts))
+    }
+
+    #[cfg(feature = "ts-imports")]
+    pub(crate) fn keep_scripts(&mut self, scripts: crate::sources::scripts::Scripts) {
+        if let Some(cache) = self.cache.as_deref_mut() {
+            cache.scripts = scripts;
+        }
+    }
+
     /// Returns the active [`WorkspacePolicy`] root, if any.
     pub(crate) fn policy_root(&self) -> Option<&Path> {
         self.policy.as_ref().map(|p| p.root.as_path())

@@ -96,7 +96,7 @@ fn seeded_installed_typescript_package_checks_with_its_platform_binary() {
             })
         };
         let work = Default::default();
-        check::types(&tools.checker, &stage, &req, "", &runner, None, &work)
+        check::types(&tools.checker, &stage, &req, "", &runner, None, &work, None)
     };
     let digest = check(lib_dirs[0]).unwrap();
     assert_eq!(digest.version, "7.0.2");
@@ -212,6 +212,7 @@ fn seeded_bun_checker_confines_inputs_and_maps_diagnostics() {
             &runner,
             None,
             &Default::default(),
+            None,
         )
     };
     let library = "bundled:///libs/lib.es5.d.ts\n";
@@ -710,6 +711,7 @@ fn seeded_checker_paths_stay_inside_the_snapshot() {
             &runner,
             None,
             &Default::default(),
+            None,
         )
         .unwrap_err()
     };
@@ -1380,4 +1382,62 @@ fn a_kept_stage_has_the_files_of_a_new_one() {
     fs::remove_file(app.join("lib")).unwrap();
     write("lib/index.ts", "export {};\n");
     stage();
+}
+
+/// Another caller's runner can answer for the same program, so no record stands in for it.
+#[test]
+#[cfg(unix)]
+fn a_callers_runner_is_asked_for_each_version() {
+    use std::os::unix::process::ExitStatusExt;
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.ts"), "export const a = 1;").unwrap();
+    // A program that has not changed for long, as an installed tool.
+    let tools = Tools {
+        bundler: "/bin/sh".into(),
+        checker: "/bin/sh".into(),
+    };
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &["a".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Development {
+            skip_typecheck: false,
+        },
+    };
+    for version in ["1.0.0", "2.0.0"] {
+        let built = build_with_output(&tools, &req, &|cmd| {
+            let stdout = if cmd.get_args().any(|arg| arg == "--version") {
+                version.into()
+            } else {
+                Vec::new()
+            };
+            if cmd.get_args().any(|arg| arg == "--bundle") {
+                let stage = cmd.get_current_dir().unwrap();
+                fs::write(stage.join(BUNDLE_FILENAME), "const a = 1;\nexport { a };\n")?;
+                let map = r#"{"version":3,"sources":["app.ts"],"names":[],"mappings":"AAAA;AAAA"}"#;
+                fs::write(stage.join(MAP), map)?;
+                let meta = serde_json::json!({
+                    "inputs": {"app.ts": {}},
+                    "outputs": {
+                        "app.bundle.mjs": {"imports": [], "exports": ["a"],
+                            "inputs": {"app.ts": {"bytesInOutput": 12}}},
+                        "app.bundle.mjs.map": {}
+                    }
+                });
+                fs::write(stage.join("meta.json"), meta.to_string())?;
+            }
+            Ok(ProcessOutput {
+                status: std::process::ExitStatus::from_raw(0),
+                stdout,
+                stderr: Vec::new(),
+            })
+        })
+        .unwrap();
+        let used = built.manifest.tools;
+        assert_eq!(used.bundler.version, version);
+        assert_eq!(used.checker.unwrap().version, version);
+    }
 }

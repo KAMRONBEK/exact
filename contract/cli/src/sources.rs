@@ -21,6 +21,8 @@ pub(crate) use preflight::{
 pub(crate) mod packages;
 mod platform;
 mod refused;
+#[cfg(feature = "ts-imports")]
+pub(crate) mod scripts;
 mod settings;
 pub use settings::environment_settings;
 pub(crate) use settings::resolve_test_addresses;

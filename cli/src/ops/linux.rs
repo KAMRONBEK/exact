@@ -26,6 +26,7 @@ use package::recommends;
 use package::{debian, debian_dependencies};
 use serde_json::json;
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
@@ -649,17 +650,28 @@ fn compile(
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, exact_plan::Plan, Extras), String> {
-    let (app, plan, extras) = compiled(root, dev, release)?;
+    compile_in(&mut contract::CompileSession::new(), root, dev, release)
+}
+
+/// As [`compile`], in a session that lasts from one save to the next.
+fn compile_in(
+    session: &mut contract::CompileSession,
+    root: &Path,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, exact_plan::Plan, Extras), String> {
+    let (app, plan, extras) = compiled(session, root, dev, release)?;
     draws(root, &app)?;
     Ok((app, plan, extras))
 }
 
 fn compiled(
+    session: &mut contract::CompileSession,
     root: &Path,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, exact_plan::Plan, Extras), String> {
-    let compiled = contract::CompileSession::new()
+    let compiled = session
         .compile_path_ported_for_target(&root.join("app.contract"), "linux")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
     match compiled {
@@ -1223,8 +1235,9 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
     }
     platform()?;
     let root = &r.cwd;
+    let session = RefCell::new(contract::CompileSession::new());
     let build = || {
-        let (app, plan, mut extras) = compile(root, true, None)?;
+        let (app, plan, mut extras) = compile_in(&mut session.borrow_mut(), root, true, None)?;
         for why in app.images.photos.left_out() {
             eprintln!("exact dev (linux): {why}");
         }

@@ -151,6 +151,37 @@ pub fn identity(file: &File) -> io::Result<(u64, u64)> {
         u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
     ))
 }
+pub(crate) fn stamp(path: &Path) -> io::Result<Option<crate::Stamp>> {
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let mut info = FILE_BASIC_INFO::default();
+    // SAFETY: the handle is live and info has the required layout and size.
+    let read = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    };
+    if read == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // FAT keeps no change time and answers zero.
+    if info.ChangeTime == 0 {
+        return Ok(None);
+    }
+    // Windows counts steps of 100 ns from the year 1601.
+    let time = |at: i64| (i128::from(at) - 116_444_736_000_000_000) * 100;
+    Ok(Some(crate::Stamp {
+        identity: identity(&file)?,
+        len: file.metadata()?.len(),
+        written: time(info.LastWriteTime),
+        changed: time(info.ChangeTime),
+    }))
+}
 pub fn lock_exclusive(file: &File) -> io::Result<()> {
     let mut position = OVERLAPPED::default();
     // Locking outside the token permits verify() to read it on another handle.

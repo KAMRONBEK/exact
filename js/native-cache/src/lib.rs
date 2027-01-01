@@ -9,6 +9,7 @@ use std::{
     time::SystemTime,
 };
 
+mod facts;
 mod publish;
 pub use publish::publish;
 pub mod swift;
@@ -172,6 +173,9 @@ impl Cache {
             }
             bytes += meta.len();
             files.push((meta.modified()?, entry.path(), meta.len()));
+        }
+        if mode == "prune" {
+            let _ = fs::remove_file(self.root.join(facts::RECORD));
         }
         let mut count = files.len();
         if mode == "trim" || mode == "prune" {

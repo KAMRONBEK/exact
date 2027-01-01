@@ -9,6 +9,7 @@ use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Ta
 use exact_windows_api as api;
 use serde_json::json;
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
@@ -365,7 +366,19 @@ pub(super) fn compile_with(
     testing: bool,
     portable: bool,
 ) -> Result<Package, String> {
-    let compiled = contract::CompileSession::new()
+    let mut session = contract::CompileSession::new();
+    compile_in(&mut session, root, dev, testing, portable)
+}
+
+/// As [`compile_with`], in a session that lasts from one save to the next.
+fn compile_in(
+    session: &mut contract::CompileSession,
+    root: &Path,
+    dev: bool,
+    testing: bool,
+    portable: bool,
+) -> Result<Package, String> {
+    let compiled = session
         .compile_path_ported_for_target(&root.join("app.contract"), "windows")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
     let contract::PortCompiled::Ordinary(mut plan, map) = compiled else {
@@ -945,8 +958,9 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
     }
     platform()?;
     let root = &request.cwd;
+    let session = RefCell::new(contract::CompileSession::new());
     let compile = || {
-        let package = compile(root, true)?;
+        let package = compile_in(&mut session.borrow_mut(), root, true, false, false)?;
         let tool = package.tool(false)?;
         let output = root.join("target/exact-windows/dev");
         let dir = fs::create_dir_all(&output)

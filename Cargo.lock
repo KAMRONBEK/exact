@@ -3184,6 +3184,7 @@ name = "exact-js-ts-build"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-filesystem",
  "exact-grants",
  "exact-js-admit",
  "exact-js-api",
@@ -3840,6 +3841,7 @@ dependencies = [
 name = "exact-native-cache"
 version = "0.1.0"
 dependencies = [
+ "exact-filesystem",
  "libc",
  "serde_json",
  "sha2 0.10.9",

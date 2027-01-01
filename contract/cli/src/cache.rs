@@ -7,7 +7,11 @@
 //! - `ParsedDesignCache`: parsed `Arc<exact_forma::Design>` keyed by SHA-256 of `.forma` bytes.
 //! - `DataCache`: raw UTF-8 `Arc<str>` for static `data ... from "..."` files keyed by
 //!   `(canonical_path, sha256(bytes))`.
-//! - Bounded LRU eviction (`MAX_CACHE_ENTRIES = 1,024`) so long-running `exact dev` and
+//! - `Scripts`: the imports, exports, grants and native calls of each TypeScript file that
+//!   `app.ts` reaches. A file is read again unless its size, its times and its identity are as they
+//!   were, and parsed again only if its text changed. It is dropped after eight walks that did
+//!   not reach it, and no number of files limits it.
+//! - Elsewhere, bounded LRU eviction (`MAX_CACHE_ENTRIES = 1,024`) so long-running `exact dev` and
 //!   `exact dev-preflight` sessions keep bounded memory with zero process-wide state (`P12`).
 //!
 //! The session also keeps one plan and the inputs needed to validate it.
@@ -86,6 +90,10 @@ pub struct CacheStats {
     pub data_misses: u64,
     /// Number of builds that reused the last lowered plan.
     pub plan_hits: u64,
+    /// Number of TypeScript files read for the imports of `app.ts`.
+    pub script_reads: u64,
+    /// Number of those files that were parsed.
+    pub script_parses: u64,
 }
 
 /// Caches owned by one [`crate::CompileSession`] (`P12`).
@@ -96,18 +104,31 @@ pub struct SessionCache {
     designs: HashMap<[u8; 32], Entry<Arc<forma::Design>>>,
     data: HashMap<(PathBuf, [u8; 32]), Entry<Arc<str>>>,
     pub(crate) lowered: Option<Arc<Lowered>>,
+    #[cfg(feature = "ts-imports")]
+    pub(crate) scripts: crate::sources::scripts::Scripts,
     stats: CacheStats,
 }
 
 impl SessionCache {
     /// Snapshot of hit/miss counters for this session.
     pub fn stats(&self) -> CacheStats {
-        self.stats
+        CacheStats {
+            #[cfg(feature = "ts-imports")]
+            script_reads: self.scripts.reads,
+            #[cfg(feature = "ts-imports")]
+            script_parses: self.scripts.parses,
+            ..self.stats
+        }
     }
 
     /// Reset hit/miss counters (useful between warm-edit benchmark turns).
     pub fn reset_stats(&mut self) {
         self.stats = CacheStats::default();
+        #[cfg(feature = "ts-imports")]
+        {
+            self.scripts.reads = 0;
+            self.scripts.parses = 0;
+        }
     }
 
     /// A cache that holds only this one's lowered plan, for a compile that can be dropped.
@@ -130,6 +151,8 @@ impl SessionCache {
         self.designs.clear();
         self.data.clear();
         self.lowered = None;
+        #[cfg(feature = "ts-imports")]
+        self.scripts.clear();
     }
 
     pub(crate) fn reuse_lowered(&mut self, file: &File, key: &LoweredKey) -> Option<&Lowered> {

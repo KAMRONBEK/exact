@@ -15,6 +15,16 @@ pub fn identity(file: &File) -> io::Result<(u64, u64)> {
     let info = file.metadata()?;
     Ok((info.dev(), info.ino()))
 }
+pub(crate) fn stamp(path: &Path) -> io::Result<Option<crate::Stamp>> {
+    let info = std::fs::metadata(path)?;
+    let time = |seconds: i64, nanos: i64| i128::from(seconds) * 1_000_000_000 + i128::from(nanos);
+    Ok(Some(crate::Stamp {
+        identity: (info.dev(), info.ino()),
+        len: info.len(),
+        written: time(info.mtime(), info.mtime_nsec()),
+        changed: time(info.ctime(), info.ctime_nsec()),
+    }))
+}
 pub fn lock_exclusive(file: &File) -> io::Result<()> {
     // SAFETY: the descriptor belongs to the live file; the lock ends on close.
     checked(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) })?;

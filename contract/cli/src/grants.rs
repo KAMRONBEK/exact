@@ -67,17 +67,17 @@ pub(crate) struct FetchGrants {
 
 impl FetchGrants {
     #[cfg(feature = "ts-imports")]
-    pub(crate) fn read(export: exact_js_admit::GrantExport, text: &str) -> Option<Box<Self>> {
+    pub(crate) fn read(export: &exact_js_admit::GrantExport, text: &str) -> Option<Box<Self>> {
         if export.fetch.is_empty() {
             return None;
         }
         let before = &text[..export.range.start];
         let line = before.matches('\n').count() as u32 + 1;
         let col = before.rsplit('\n').next()?.len() as u32 + 1;
-        let end = col + text[export.range].lines().next()?.len() as u32;
+        let end = col + text[export.range.clone()].lines().next()?.len() as u32;
         Some(Box::new(Self {
             span: Span::at(line, col, end, 0),
-            lines: export.fetch,
+            lines: export.fetch.clone(),
             exports: Default::default(),
         }))
     }

@@ -6,6 +6,8 @@ mod backend;
 #[path = "directory_windows.rs"]
 mod backend;
 pub use backend::*;
+mod stamp;
+pub use stamp::Stamp;
 use std::io;
 
 pub struct Kind {

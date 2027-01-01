@@ -30,6 +30,7 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
             skip_typecheck: false,
         },
     };
+    let cache = Cache::new(dir.path().join("cache"), 1 << 20);
     let inputs = |r: &BuildRequest, env: &PublicEnv, actor| {
         key(
             &tools,
@@ -39,6 +40,7 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
             actor,
             None,
             None,
+            &cache,
         )
         .unwrap()
     };
@@ -61,6 +63,7 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
             Publication::Shared,
             Some(&reserved),
             None,
+            &cache,
         )
         .unwrap()
     };

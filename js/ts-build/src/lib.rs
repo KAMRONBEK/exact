@@ -20,6 +20,7 @@ pub use native::{
 };
 pub mod signatures;
 mod snapshot;
+mod tools;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
 pub use collected::check_collected_with_direct;
@@ -33,6 +34,7 @@ pub use exact_js_admit::{
     app_grant_export, check_app_grants, GrantExport, GrantedCapabilities, CONVEX,
     CONVEX_NEEDS_ACTOR, CONVEX_NEEDS_MODULE,
 };
+use exact_native_cache::Cache;
 pub use local::{bundle_local_esm, other_declaration};
 pub use snapshot::watch_hoisted_inputs;
 pub use web::{bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule};
@@ -123,15 +125,16 @@ impl Tools {
     fn bundler_digest(
         &self,
         checker: Option<&ToolDigest>,
+        cache: Option<&Cache>,
         output: &ToolOutput<'_>,
     ) -> Result<ToolDigest, BuildError> {
         if self.bundles_with_bun() {
             if let Some(digest) = checker.filter(|_| self.bundler == self.checker) {
                 return Ok(digest.clone());
             }
-            tool_digest("bun", &self.bundler, output)
+            tools::digest("bun", &self.bundler, cache, output)
         } else {
-            tool_digest("esbuild", &self.bundler, output)
+            tools::digest("esbuild", &self.bundler, cache, output)
         }
     }
 
@@ -442,7 +445,7 @@ pub fn build_with_public_env(
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
 ) -> Result<BuiltBundle, BuildError> {
-    build_snapshot(tools, req, public_env, output, None)
+    build_snapshot(tools, req, public_env, output, None, None)
 }
 
 /// Produce portable bytecode for callers without a stateless profile.
@@ -517,6 +520,7 @@ pub fn build_app(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<BuiltBundle,
         env,
         &|command| command.output(),
         req.dep_root.is_none().then(snapshot::PackageRoots::default),
+        tools::record(req.mode).as_ref(),
     )
 }
 
@@ -540,6 +544,7 @@ fn build_snapshot(
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
     mut roots: Option<snapshot::PackageRoots>,
+    cache: Option<&Cache>,
 ) -> Result<BuiltBundle, BuildError> {
     let snapshot = checked_snapshot(req, public_env, roots.as_mut())?;
     build_staged(
@@ -551,6 +556,7 @@ fn build_snapshot(
         &snapshot,
         native::Publication::Shared,
         None,
+        cache,
     )
 }
 
@@ -563,6 +569,7 @@ fn build_staged(
     snapshot: &snapshot::Snapshot,
     publication: native::Publication,
     direct: Option<&direct::DirectSurface>,
+    cache: Option<&Cache>,
 ) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
@@ -709,6 +716,7 @@ fn build_staged(
                     output,
                     roots,
                     &snapshot.work,
+                    cache,
                 )
             })
             .transpose();
@@ -730,6 +738,7 @@ fn build_staged(
             publication,
             direct.is_some(),
             direct_trailer.clone(),
+            cache,
         );
         match built {
             Ok(built) if typed => return Ok(built),
@@ -1193,6 +1202,7 @@ fn bundle(
     publication: native::Publication,
     allow_direct: bool,
     direct_trailer: exact_js_api::direct::DirectTrailer,
+    cache: Option<&Cache>,
 ) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path();
     let run = |entry| {
@@ -1373,7 +1383,7 @@ fn bundle(
         runtime_keys: bundle_mjs.runtime_keys.clone(),
         bundle_sha256: sha256_hex(bundle_mjs.as_bytes()),
         tools: ToolDigests {
-            bundler: tools.bundler_digest(checker.as_ref(), output)?,
+            bundler: tools.bundler_digest(checker.as_ref(), cache, output)?,
             checker,
         },
     };
@@ -1463,30 +1473,6 @@ fn node_module_pkg(path: &str) -> Option<&str> {
 
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
-}
-
-fn tool_digest(
-    name: &str,
-    binary: &Path,
-    output: &ToolOutput<'_>,
-) -> Result<ToolDigest, BuildError> {
-    let out = output(Command::new(binary).arg("--version"))
-        .map_err(|error| cannot_start(binary, error))?;
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let version = raw.trim().trim_start_matches("Version ");
-    if !out.status.success() || version.is_empty() {
-        return Err(missing_tools(&format!(
-            "cannot identify `{name}` at {}",
-            binary.display()
-        )));
-    }
-    let mut hash = Sha256::new();
-    std::io::copy(&mut fs::File::open(binary)?, &mut hash)?;
-    Ok(ToolDigest {
-        name: name.into(),
-        version: version.into(),
-        sha256: format!("{:x}", hash.finalize()),
-    })
 }
 
 #[cfg(test)]

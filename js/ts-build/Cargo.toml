@@ -26,6 +26,7 @@ sha2 = "0.10"
 tempfile = "3"
 
 [dev-dependencies]
+exact-filesystem = { path = "../../filesystem" }
 contract = { path = "../../contract/cli" }
 exact-plan = { path = "../../plan" }
 
