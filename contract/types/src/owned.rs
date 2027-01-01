@@ -108,14 +108,20 @@ fn a_keyed_row_allows_independent_reads_and_reports_unsafe_uses_once() {
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!(errors[0].0, "syntax-child-request-state");
     }
+    // A row reads the status of its own request.
     for usage in [
         "view:\n    text (pending(name) ? \"Wait\" : name)",
         "view:\n    text (failed(name) ? \"Error\" : name)",
         "view:\n    text (failure(name)?.code ?? name)",
         "view:\n    text (current(name) ? name : \"Wait\")",
-        "view:\n    match name:\n      case Ok(value):\n        text value\n      case _:\n        text \"Wait\"",
         "view:\n    Frame():\n      text (pending(name) ? \"Wait\" : name)\ncomponent Frame:\n  slot\n  view:\n    column:\n      children",
         "derive busy = name is Pending\n  view:\n    text (busy ? \"Wait\" : name)",
+    ] {
+        let app = source.replace("view:\n    text name", usage);
+        assert_eq!(diagnostics(&app), [], "{usage}");
+    }
+    for usage in [
+        "view:\n    match name:\n      case Ok(value):\n        text value\n      case _:\n        text \"Wait\"",
         "action reload:\n    refresh name\n  view:\n    button name press=reload",
     ] {
         let app = source.replace("view:\n    text name", usage);
