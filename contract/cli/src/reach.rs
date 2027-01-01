@@ -12,6 +12,117 @@ use exact_plan::Plan;
 use serde_json::{json, Value};
 use std::path::Path;
 
+/// The source tree retains the component that owns each lifted route resource.
+/// Every branch and slot fill is possible. A provider's requests belong to
+/// its component even when a descendant reads the answers through inject.
+fn check_prerender(
+    app_root: &Path,
+    file: &File,
+    plan: &Plan,
+    actor: &[String],
+) -> Result<(), String> {
+    use contract_syntax::inline::routes::{ROUTE_ENTRY_VAR, ROUTE_TAB_VAR};
+    use contract_syntax::{Attr, Expr};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn layouts(fields: &[Attr]) -> impl Iterator<Item = &str> {
+        fields
+            .iter()
+            .filter_map(|field| match (&*field.name, &field.value) {
+                ("shell" | "pending" | "empty", Expr::Ident(name, _)) => Some(name.as_str()),
+                _ => None,
+            })
+    }
+
+    let Some(routes) = &file.routes else {
+        return Ok(());
+    };
+    let mut built = plan
+        .routes
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.render == exact_plan::RenderPolicy::Build)
+        .peekable();
+    if built.peek().is_none() {
+        return Ok(());
+    }
+    let components: BTreeMap<_, _> = file
+        .components
+        .iter()
+        .map(|c| (c.name.as_str(), c))
+        .collect();
+    let app: BTreeSet<_> = exact_core_plan::app_source_names(plan).collect();
+    // Opening a top-level page or the fallback puts it above the first
+    // stack root. Each tab starts its own stack.
+    let first = routes.rows.iter().position(|r| r.tab).unwrap_or(0);
+    let mut checked = BTreeSet::new();
+    for (index, route) in built {
+        let name = plan.str(route.name);
+        let mut sources = BTreeSet::from([plan.str(route.pages).to_owned()]);
+        let Some(root) = file.components.first() else {
+            return Err(format!("Cannot check route `{name}` for session source `{}` without an app root. Declare the root component.", actor.join("`, `")));
+        };
+        let mut pending = vec![root.name.as_str()];
+        pending.extend(layouts(&routes.fields));
+        let mut row = routes.rows.get(index).filter(|r| r.name == name);
+        if row.is_none() {
+            return Err(format!("Cannot determine whether route `{name}` reaches `{}` during render=build. Use render=client.", actor.join("`, `")));
+        }
+        while let Some(screen) = row {
+            pending.extend(screen.component.as_deref());
+            pending.extend(layouts(&screen.fields));
+            row = screen.parent.map(|i| &routes.rows[i]).or_else(|| {
+                let root = &routes.rows[first];
+                (!screen.tab && !root.notfound && screen.name != root.name).then_some(root)
+            });
+        }
+        while let Some(next) = pending.pop() {
+            if !checked.insert(next) {
+                continue;
+            }
+            let Some(component) = components.get(next).copied() else {
+                return Err(format!("Cannot determine whether `{next}` on route `{name}` reaches `{}` during render=build. Use render=client.", actor.join("`, `")));
+            };
+            sources.extend(contract_syntax::scope::component_sources(
+                &mut component.clone(),
+            ));
+            // localId expands the outlet before admission. Its generated
+            // loops contain every screen. The route above selects the live ones.
+            let mut views = vec![component.view.as_slice()];
+            let mut seen = BTreeSet::new();
+            while let Some(view) = views.pop() {
+                if !seen.insert(view.as_ptr()) {
+                    continue;
+                }
+                for node in view {
+                    match node {
+                        Node::Each { var, .. }
+                            if matches!(var.as_str(), ROUTE_ENTRY_VAR | ROUTE_TAB_VAR) =>
+                        {
+                            continue
+                        }
+                        Node::Use { name, .. } => pending.push(name.as_str()),
+                        _ => {}
+                    }
+                    views.extend(node.child_lists());
+                }
+            }
+        }
+        if let Some(source) = actor.iter().find(|source| sources.contains(*source)) {
+            return Err(format!("Route `{name}` reaches session source `{source}` during render=build. Use render=client or move the request to a client route."));
+        }
+        // The web launcher can initialize app.ts alongside compiled exports.
+        if let Some(source) = sources.iter().find(|s| app.contains(s.as_str())) {
+            let owner = exact_library_build::sources_by_language(app_root)?
+                .into_iter()
+                .find(|(_, names)| names.contains(source))
+                .map_or("app.ts", |(language, _)| language.file_name());
+            return Err(format!("Route `{name}` reaches `{source}` in {owner} during render=build. Loading the app module may run session source `{}`. Use render=client or move the request to a client route.", actor.join("`, `")));
+        }
+    }
+    Ok(())
+}
+
 /// Read `app.json` beside the app, where there is one, into `plan`.
 pub(crate) fn from_manifest(
     path: &Path,
@@ -59,13 +170,7 @@ pub(crate) fn from_manifest(
         if !file.collections().is_empty() && !collection_actor {
             return Err(error("This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux keep the collection on the device. Remove dataActor or the collection.".into()));
         }
-        if plan
-            .routes
-            .iter()
-            .any(|r| r.render == exact_plan::RenderPolicy::Build)
-        {
-            return Err(error("Remove dataActor or use runtime rendering. A session actor cannot run during render=build.".into()));
-        }
+        check_prerender(app_root, file, plan, &actor).map_err(error)?;
         for name in actor {
             let runs_closed = |rows: &str, key: &str| {
                 let rows = manifest.json[rows].as_array();

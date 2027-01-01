@@ -806,6 +806,21 @@ pub(crate) fn wire(
             .iter()
             .any(|r| !r.each.is_empty() && esm::resource(plan, r));
         if app_families {
+            // Each tab starts with a visit. Keep the row in order without
+            // loading the shared app module until the visit joins the active
+            // stack. After that, the normal gate owns its request and reply.
+            if plan.facts.app_module.client.is_some()
+                && plan
+                    .routes
+                    .iter()
+                    .any(|r| r.render == exact_plan::RenderPolicy::Build)
+            {
+                gates.after(head, "const visits=new Set(nav.stack.map(v=>v[0]));")?;
+                gates.after(
+                    "seen.set(key,index);",
+                    "if(f.appMember&&f.each&&resources[index].enabled===undefined&&!visits.has(key))return index;",
+                )?;
+            }
             if plan
                 .resources
                 .iter()

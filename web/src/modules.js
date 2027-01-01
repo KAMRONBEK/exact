@@ -254,7 +254,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   function prime() {
     for (const extension of Object.keys(bound)) {
       /*login{*/if (extension === "app" && options.login) continue;
-      /*}else{*//*}login*/if (!extension.startsWith("local/") && !instances.has(extension) && !loading.has(extension)) void ensure(extension).catch(() => {});
+      /*}else{*//*}login*//*actor{*/if (extension === "app") continue;
+      /*}else{*//*}actor*/if (!extension.startsWith("local/") && !instances.has(extension) && !loading.has(extension)) void ensure(extension).catch(() => {});
     }
   }
   function mounted(root) {

@@ -444,7 +444,9 @@ To avoid asking for the list while signed out, give the resource a `when` condit
 
 In a standalone iOS or macOS window, use [`restartSession(path("login"))`](platforms/macos.md#check-the-window-lifetimes) after revoking the account to discard pending replies and replace the Swift providers. Clear any private values already displayed by your app. Closing the session or reloading code also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 
-Run `exact check android`, `exact check linux`, `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, Canvas products, Windows and `render=build` refuse this declaration.
+Run `exact check android`, `exact check linux`, `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, Canvas products and Windows refuse this declaration.
+
+A public `render=build` route can share an app with a `render=client` feed that uses the actor. Keep the feed request in the client screen. The build checks the app root, parent screens, layouts and their children, including providers and `else` sources. When you open a top-level page outside the tabs or a `notfound` page, the first tab (or the first route if there are no tabs) also sits on its stack. Keep all app source calls out of these prerendered screens. Even a call to compiled app code can load the shared `app.ts` module and run actor code.
 
 ### Keep a client on Linux
 
