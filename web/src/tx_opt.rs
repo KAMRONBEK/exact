@@ -757,6 +757,8 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     let full = crate::routes::session(
         plan,
         crate::routes::Session {
+            // The first link can commit before the page stamps its own entry.
+            cold_opener: crate::routes::split::modal_session(plan),
             deferred_local: no_delivery_routed(plan, false, false),
             ..Default::default()
         },

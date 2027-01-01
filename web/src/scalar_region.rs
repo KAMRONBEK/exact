@@ -10,6 +10,14 @@ fn reads_frame(op: &exact_plan::bytecode::Instruction) -> bool {
     )
 }
 
+#[derive(Debug)]
+pub(super) enum Activation {
+    Static,
+    /// The navigation listeners can be the only input, with no scalar writes.
+    Scalar(String),
+    Dynamic,
+}
+
 pub(super) fn script(
     plan: &Plan,
     runner: &DevStyleSnapshot,
@@ -17,9 +25,9 @@ pub(super) fn script(
     emitted: Option<&BTreeMap<NodesId, SiteKey>>,
     literal_build: bool,
     presses: bool,
-) -> Result<Option<String>, String> {
+) -> Result<Activation, String> {
     if has_timers || crate::page_scroll::offset(plan) {
-        return Ok(None);
+        return Ok(Activation::Dynamic);
     }
     let mut handlers = vec![];
     let mut written = BTreeSet::new();
@@ -32,11 +40,11 @@ pub(super) fn script(
     };
     // The small script cannot change the language.
     if crate::texts::translated(plan, shown()) {
-        return Ok(None);
+        return Ok(Activation::Dynamic);
     }
     // The small script does not follow the fragment.
     if super::reads_entry_fragment(plan, super::node_codes(plan, true, &BTreeSet::new())) {
-        return Ok(None);
+        return Ok(Activation::Dynamic);
     }
     let unique = |site| {
         emitted.is_none_or(|sites| {
@@ -53,7 +61,7 @@ pub(super) fn script(
         if crate::list_window::unfinished(plan, runner, view, true)
             || projection::nodes::unread_control(plan, site.0 as usize, &node)
         {
-            return Ok(None);
+            return Ok(Activation::Dynamic);
         }
         for id in node.handlers.iter() {
             let h = plan.handler(id);
@@ -72,7 +80,7 @@ pub(super) fn script(
                 continue;
             }
             if h.event != EventKind::Press || h.args.len != 0 || !unique(site) {
-                return Ok(None);
+                return Ok(Activation::Dynamic);
             }
             let action = plan.action(h.action);
             let ops = active::walk(plan, vec![action.body]);
@@ -92,7 +100,7 @@ pub(super) fn script(
                     op.op == Opcode::Command || op.op != Opcode::LoadParam && reads_frame(op)
                 })
             {
-                return Ok(None);
+                return Ok(Activation::Dynamic);
             }
             written.extend(active::access(plan, action.body, Opcode::StoreSlot));
             handlers.push((site, action));
@@ -107,16 +115,25 @@ pub(super) fn script(
     };
     if handlers.is_empty() {
         if plan.query_params.is_empty() && shown().chain(passed()).any(reads_url) {
-            return Ok(None);
+            return Ok(Activation::Dynamic);
         }
-        return Ok((!redirects(plan)).then(String::new));
+        if redirects(plan) {
+            return Ok(Activation::Dynamic);
+        }
+        if crate::routes::split::modal_input(plan, runner, &visible) {
+            return Ok(Activation::Scalar(crate::control_emission::optional(
+                literal_build,
+                || super::literal::opening(plan),
+            )));
+        }
+        return Ok(Activation::Static);
     }
     // The text of a component reads the value that it gets, not the state behind it, so this
     // script would not write it.
     if passed().any(|code| {
         reads_url(code) || !active::access(plan, code, Opcode::LoadSlot).is_disjoint(&written)
     }) {
-        return Ok(None);
+        return Ok(Activation::Dynamic);
     }
     if plan.derives.iter().any(|derive| {
         derive.owner.is_none()
@@ -128,13 +145,13 @@ pub(super) fn script(
                 handlers.iter().map(|(_, action)| action.body),
             )
     }) {
-        return Ok(None);
+        return Ok(Activation::Dynamic);
     }
     // Only a structural dependency on a local write needs the DOM transaction.
     if active::placement(plan).any(|code| {
         !active::access(plan, code, Opcode::LoadSlot).is_disjoint(&written) || reads_url(code)
     }) {
-        return Ok(None);
+        return Ok(Activation::Dynamic);
     }
     let mut bindings = vec![];
     let mut reached = written.clone();
@@ -154,7 +171,7 @@ pub(super) fn script(
                 || !unique(site)
                 || plan.any_instruction(vec![b.expr], reads_frame)
             {
-                return Ok(None);
+                return Ok(Activation::Dynamic);
             }
             reached.extend(reads);
             bindings.push((site, b.expr));
@@ -167,7 +184,7 @@ pub(super) fn script(
         .chain(language)
         .any(|slot| reached.contains(&slot))
     {
-        return Ok(None);
+        return Ok(Activation::Dynamic);
     }
     let mut scope = crate::expr::Scope::default();
     scope.turns = literal_build;
@@ -185,7 +202,7 @@ pub(super) fn script(
                 continue;
             }
             if binding.kind != BindingKind::Prop || binding.id != PropId::Href as u16 {
-                return Ok(None);
+                return Ok(Activation::Dynamic);
             }
             let ops = active::walk(plan, vec![binding.expr]);
             if !unique(site)
@@ -197,10 +214,10 @@ pub(super) fn script(
                             && Some(SlotsId(op.args[0] as u32)) != plan.router
                 })
             {
-                return Ok(None);
+                return Ok(Activation::Dynamic);
             }
             let Ok(value) = crate::expr::lower(plan, binding.expr, &scope) else {
-                return Ok(None);
+                return Ok(Activation::Dynamic);
             };
             if crate::routes::fragment_link(plan, binding.expr) {
                 plan.facts.fragment_href.set(true);
@@ -310,7 +327,7 @@ pub(super) fn script(
     let maximum =
         crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::ScalarRegion);
     let fns = crate::expr::fns::definitions(plan, &mut js, |_| {});
-    Ok(Some(format!(
+    Ok(Activation::Scalar(format!(
         "{finite}{helpers}{encoder}{maximum}{fns}{js}"
     )))
 }

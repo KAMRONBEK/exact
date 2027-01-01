@@ -219,7 +219,7 @@ pub(crate) fn blockers(plan: &Plan) -> Vec<&'static str> {
     rules
 }
 
-fn moves_without_a_link(plan: &Plan, router: exact_plan::SlotsId) -> bool {
+pub(crate) fn moves_without_a_link(plan: &Plan, router: exact_plan::SlotsId) -> bool {
     let mut actions = Vec::new();
     for h in &plan.handlers {
         if h.event != EventKind::Navigate {

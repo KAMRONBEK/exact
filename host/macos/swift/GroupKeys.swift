@@ -186,9 +186,7 @@ import AppKit
       let group = host.keyGroups.groups[owner]
     else { return false }
     if [.listbox, .tree].contains(scene.role(owner)) {
-      guard choiceCommand(event, host, scene, group, stop) else { return false }
-      _ = host.dispatchMacKeyEvent(event, toWorld: false)
-      return true
+      return choiceCommand(event, host, scene, group, stop)
     }
     guard let key = event.specialKey, keys.contains(key) else { return false }
     let ends = key == .home || key == .end

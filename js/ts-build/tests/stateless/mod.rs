@@ -290,16 +290,26 @@ fn browser_exports_replace_only_an_unbundled_default() {
         "contract-ts-bundle"
     );
 
-    // The checker reads the browser types. A refused retry reports the
-    // default's error.
-    for browser in ["export const value = 42", dom] {
-        let err = build(browser, node, true).unwrap_err();
-        assert_eq!(err["code"], "contract-ts-bundle", "{err}");
-        assert!(
-            err["message"].as_str().unwrap().contains("node:path"),
-            "{err}"
-        );
-    }
+    let err = build(dom, node, true).unwrap_err();
+    assert_eq!(err["code"], "contract-ts-admission", "{err}");
+    assert!(
+        err["message"]
+            .as_str()
+            .unwrap()
+            .contains("globalThis.window"),
+        "{err}"
+    );
+
+    let err = build("export const value = 42", node, true).unwrap_err();
+    assert_eq!(err["code"], "contract-ts-typecheck", "{err}");
+
+    // If neither entry bundles, keep the default entry's error.
+    let err = build(&node.replace("node:path", "child_process"), node, true).unwrap_err();
+    assert_eq!(err["code"], "contract-ts-bundle", "{err}");
+    assert!(
+        err["message"].as_str().unwrap().contains("node:path"),
+        "{err}"
+    );
 }
 
 /// A file grant selects what the host links or refuses, so it travels only with a bundle that

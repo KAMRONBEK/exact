@@ -225,7 +225,35 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
 /// holds and in whichever order the guard reads it.
 pub(super) fn can_pass(plan: &Plan, guard: Code, name: &str) -> bool {
     let mut steps = 1_024;
-    known(plan, guard, 0, (vec![], vec![]), name, &mut steps) != Known::Bool(false)
+    known(plan, guard, None, 0, (vec![], vec![]), name, &mut steps) != Known::Bool(false)
+}
+
+/// A pane can only present a route if the route can reach its arm. A guard
+/// or presentation that depends on live state leaves the possibility open.
+pub(crate) fn may_present(
+    plan: &Plan,
+    site: usize,
+    code: Code,
+    name: &str,
+    accepts: fn(&str) -> bool,
+) -> bool {
+    let arm = plan.node(exact_plan::NodesId(site as u32)).arm;
+    let mut steps = 1_024;
+    let mut eval = |code, arm| known(plan, code, arm, 0, (vec![], vec![]), name, &mut steps);
+    for (id, region) in plan.arm_path(arm) {
+        let row = plan.region(region);
+        if row.kind != RegionKind::When {
+            continue;
+        }
+        let yes = row.arms.iter().next() == Some(id);
+        if eval(row.subject, row.arm) == Known::Bool(!yes) {
+            return false;
+        }
+    }
+    match eval(code, arm) {
+        Known::Text(value) => accepts(value),
+        _ => true,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -242,6 +270,7 @@ enum Known<'p> {
 fn known<'p>(
     plan: &'p Plan,
     code: Code,
+    arm: Option<ArmsId>,
     mut at: usize,
     (mut stack, mut locals): (Vec<Known<'p>>, Vec<Known<'p>>),
     name: &'p str,
@@ -262,11 +291,15 @@ fn known<'p>(
             Opcode::Str => Text(plan.str(exact_plan::StrId(arg as u32))),
             Opcode::Bool => Bool(arg != 0),
             Opcode::LoadDerive => {
-                let body = plan.derives[arg as usize].body;
-                known(plan, body, 0, (vec![], vec![]), name, steps)
+                let row = &plan.derives[arg as usize];
+                known(plan, row.body, row.owner, 0, (vec![], vec![]), name, steps)
             }
+            Opcode::LoadItem => match plan.lexical_arm(arm, arg as usize) {
+                Some((_, id)) if crate::route_scroll::visits(plan, id).is_some() => Visit,
+                _ => Any,
+            },
             Opcode::Field => match pop() {
-                Visit => Text(name),
+                Visit if arg == 1 => Text(name),
                 _ => Any,
             },
             Opcode::Eq | Opcode::Ne => match (pop(), pop()) {
@@ -323,8 +356,8 @@ fn known<'p>(
                     Bool(false) => at = target,
                     _ => {
                         let other = (stack.clone(), locals.clone());
-                        let passed = known(plan, code, at, other, name, steps);
-                        let failed = known(plan, code, target, (stack, locals), name, steps);
+                        let passed = known(plan, code, arm, at, other, name, steps);
+                        let failed = known(plan, code, arm, target, (stack, locals), name, steps);
                         return if passed == failed { passed } else { Any };
                     }
                 }

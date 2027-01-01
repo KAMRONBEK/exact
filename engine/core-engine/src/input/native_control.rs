@@ -16,6 +16,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(id) = self.live_native_slot(target, true) else {
             return Verdict::Dropped;
         };
+        #[cfg(exact_choice_keys)]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            if kind == NativeEvent::ControlChange {
+                if let Some(key) = value.strip_prefix("choice ") {
+                    use exact_scene::Role;
+                    let role = self.view.scene.snapshot().role(target.node);
+                    if matches!(role, Some(Role::Treeitem | Role::Option)) {
+                        return self.move_choice(target.node, key);
+                    }
+                }
+            }
+        }
         if kind != NativeEvent::Contextmenu && self.locked_control(id) {
             return Verdict::Dropped;
         }
@@ -53,5 +65,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Err(verdict) => return verdict,
         };
         self.deliver_action_args(id, event_kind, &[payload, input_record], writes)
+    }
+
+    #[cfg(exact_choice_keys)]
+    fn move_choice(&mut self, focused: u32, key: &str) -> Verdict {
+        use crate::host_commands::{RevealPosition, RevealTarget};
+        let text = key.strip_prefix("type ");
+        let Some(node) = self.seek_choice(
+            focused,
+            text.unwrap_or(key),
+            text.is_some(),
+            exact_scene::choices::starts,
+        ) else {
+            return Verdict::Accepted;
+        };
+        let Some((_, slot)) = self.mounted_node(node) else {
+            return Verdict::Dropped;
+        };
+        let nearest = RevealPosition::Align {
+            block: 3,
+            inline: 3,
+            smooth: false,
+        };
+        self.window
+            .pending_host_commands
+            .push(HostCommand::Reveal(RevealTarget::Choice(slot), nearest));
+        Verdict::Accepted
     }
 }

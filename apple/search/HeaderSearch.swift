@@ -66,6 +66,8 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     else { return }
     let empty = !field.hasText
     let ink = field.fieldInk(font, empty: empty)
+    // UIKit keeps the hint's paragraph even when a query has cleared fittedLine.
+    if empty && ink.height == 0 { fitHint(field, height: 0, shift: 0) }
     guard ink.height > 0 || fittedLine != nil else { return }
     let height = empty ? 0 : ink.height
     let base = field.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
@@ -119,10 +121,23 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
       bar.searchTextPositionAdjustment.vertical = offset
     }
 
-    guard empty, let hint = field.attributedPlaceholder else { return }
-    // UIKit centers the hint independently. Balance the space above and below its baseline.
+    if empty {
+      // UIKit centers the hint independently. Balance the space above and below its baseline.
+      fitHint(field, height: font.lineHeight + 2 * (shift - delta), shift: shift)
+    }
+  }
+
+  private func fitHint(_ field: UISearchTextField, height: CGFloat, shift: CGFloat) {
+    guard let hint = field.attributedPlaceholder, hint.length > 0 else { return }
+    if height == 0,
+      let style = hint.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle,
+      style.minimumLineHeight == 0,
+      (hint.attribute(.baselineOffset, at: 0, effectiveRange: nil) as? CGFloat ?? 0) == 0
+    {
+      return
+    }
     let line = NSMutableParagraphStyle()
-    line.minimumLineHeight = font.lineHeight + 2 * (shift - delta)
+    line.minimumLineHeight = height
     line.alignment = field.textAlignment
     line.lineBreakMode = .byTruncatingTail
     let next = NSMutableAttributedString(attributedString: hint)

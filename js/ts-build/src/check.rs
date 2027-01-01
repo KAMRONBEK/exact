@@ -169,8 +169,8 @@ pub(super) fn config(work: &crate::snapshot::CheckerWork, files: &[&str]) -> ser
             "target": "ES2020", "module": "ESNext", "moduleResolution": "bundler", "strict": true,
             "allowImportingTsExtensions": true,
             "noEmit": true, "skipLibCheck": true, "lib": [
-                "ES2020", "ES2021.String", "ES2022.Array", "ES2022.Object", "ES2022.String",
-                "ES2023.Array", "DOM"
+                "ES2020", "ES2021.String", "ES2022.Array", "ES2022.Error",
+                "ES2022.Object", "ES2022.String", "ES2023.Array", "DOM"
             ]
         },
         "files": files

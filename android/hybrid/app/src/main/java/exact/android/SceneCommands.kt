@@ -3,6 +3,9 @@ package exact.android
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/** Focus after a choice key has mounted its destination. */
+internal const val CHOICE_FOCUS = 12
+
 /** The ticket of the reveal that follows. The kinds from 3 up to here command a field. */
 internal const val REVEAL_TICKET = 16
 
@@ -30,6 +33,8 @@ internal fun readSceneCommands(buf: ByteBuffer): ByteBuffer? {
             }
             1 -> check(LIST_REVEALS && buf.int in 0..3 && buf.int in 0..3 && buf.int in 0..1 && buf.int == 0)
             2 -> check(LIST_REVEALS && buf.float.isFinite() && buf.long == 0L && buf.int == 0)
+            CHOICE_FOCUS -> check(CHOICE_KEYS && LIST_REVEALS && FIELD_COMMANDS && id != 0 &&
+                buf.long == 0L && buf.long == 0L)
             3, 4 -> check(FIELD_COMMANDS && (kind == 4 || id != 0) &&
                 buf.long == 0L && buf.long == 0L)
             5, 6 -> check(FIELD_COMMANDS && id != 0 && buf.int >= 0 && buf.int >= 0 && buf.long == 0L)

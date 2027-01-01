@@ -1191,6 +1191,14 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
+            Action::Choice(target, text, typing, reply) => {
+                let core = engine.engine_mut();
+                if let Some(node) = groups::seek(core, target, &text, typing, reply) {
+                    self.aim.extend(groups::destination(core, node));
+                    self.dirty = true;
+                }
+                return Ok(());
+            }
             Action::Hint(opener) => {
                 self.menus.hint = opener.and_then(|t| {
                     self.companion

@@ -228,8 +228,23 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                     };
                     let moved = moves(false) == Some(true);
                     let reach = inside.reach.take();
-                    let Some((visit, node, _)) = target().filter(|at| moved || *at == owner) else {
+                    let Some((visit, mut node, _)) = target().filter(|at| moved || *at == owner)
+                    else {
                         continue;
+                    };
+                    // A seek can retire the widget before GTK receives the new frame.
+                    let reach = match reach {
+                        Some(Action::Choice(target, text, typing, _)) => {
+                            let (reply, seek) = oneshot::channel();
+                            let _ = input.send(Action::Choice(target, text, typing, Some(reply)));
+                            let Ok(at) = seek.await else { continue };
+                            if typing {
+                                inside.typed.borrow_mut().follow(at);
+                            }
+                            node = Some(at);
+                            None
+                        }
+                        other => other,
                     };
                     let (answer, prevented) = oneshot::channel();
                     if input

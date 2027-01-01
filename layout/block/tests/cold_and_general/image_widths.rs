@@ -145,6 +145,53 @@ fn a_container_is_as_wide_as_the_image_in_it() {
     }
 }
 
+/// A box of a given width in a row has that width whatever the image in it asks for, and the fast
+/// path does not ask. A flex basis below the width is raised to what the content needs, which is
+/// nothing for an image of a percentage width (CSS Sizing 3 §5.2.2). The boxes are Chromium's;
+/// Firefox's have another width only for the row in that last case, 112.
+#[test]
+fn a_box_of_a_given_width_does_not_follow_the_image_in_it() {
+    let [auto, all] = [LengthValue::Auto, LengthValue::Percent(1.)];
+    // The sizes of the box, its flex basis and the sizes of the image, then the width of the row
+    // and the sizes of the box and the image.
+    let shapes = [
+        ([px(62.); 2], auto, [all; 2], [112., 62., 62., 62., 62.]),
+        ([px(62.), auto], auto, [all; 2], [112., 62., 31., 62., 31.]),
+        ([px(62.); 2], auto, [auto, all], [112., 62., 62., 124., 62.]),
+        ([px(62.); 2], px(10.), [all; 2], [60., 10., 62., 10., 62.]),
+        (
+            [px(62.); 2],
+            px(10.),
+            [auto, all],
+            [112., 62., 62., 124., 62.],
+        ),
+    ];
+    for display in [Display::Flex, Display::Block, Display::Grid] {
+        for (size, basis, image_size, expected) in &shapes {
+            for width in [0., 320.] {
+                let mut image = style(Display::Block);
+                image.size = image_size.clone();
+                let mut sized = style(display);
+                (sized.size, sized.flex_basis) = (size.clone(), basis.clone());
+                let mut root = fitted(width, FlexDirection::Row, &image);
+                let row = &mut root.2[0];
+                row.0.align_items = AlignItems::FlexStart;
+                row.2[0] = node(sized, vec![host_image(image)]);
+                let case = format!("{display:?} {size:?} {basis:?} {image_size:?} in {width}");
+                for layout in LAYOUTS {
+                    let boxes = boxes(&layout(&root));
+                    let [[_, _, w, h], [_, _, image_w, image_h]] = [boxes[2], boxes[3]];
+                    assert_eq!([boxes[1][2], w, h, image_w, image_h], *expected, "{case}");
+                }
+                // Under a flex basis, the fast path leaves the row to the general one.
+                if display == Display::Block && *basis == auto {
+                    assert_cold_with_flex(&root);
+                }
+            }
+        }
+    }
+}
+
 /// An image in block flow whose width is given takes its height from its style, or else from that
 /// width after its limits. The fast path lays it out as an empty box of the size.
 #[test]

@@ -35,6 +35,19 @@ func choiceHidden(_ scene: Snapshot, _ id: UInt32, _ root: UInt32) -> Bool {
   return false
 }
 
+@MainActor func followChoice(_ host: SessionView, _ stop: FocusStop) {
+  let prefix = ChoicePrefix.current(host)
+  if prefix.target != nil { prefix.target = stop }
+}
+
+func choiceList(_ scene: Snapshot, _ root: UInt32, _ stop: FocusStop) -> Bool {
+  guard windowChoices, let row = UInt32(exactly: scene.parent(stop.id)),
+    scene.role(row) == .listitem, UInt32(exactly: scene.parent(row)) == root,
+    let group: ExactSceneAuthored = scene.row(root, .authored), group.value & 2 != 0
+  else { return false }
+  return true
+}
+
 @MainActor func choiceMove(
   _ host: SessionView, _ scene: Snapshot, _ group: FocusGroup, _ stop: FocusStop,
   _ key: String, _ time: Double, repeating: Bool, focus: (FocusStop) -> Bool, press: () -> Void
@@ -49,6 +62,13 @@ func choiceHidden(_ scene: Snapshot, _ id: UInt32, _ root: UInt32) -> Bool {
     prefix.target = stop
   } else {
     prefix.target = nil
+    prefix.text = ""
+  }
+  if windowChoices, typing || key == "Home" || key == "End" || key == "PageUp" || key == "PageDown",
+    choiceList(scene, group.id, stop)
+  {
+    let move = typing ? "type \(prefix.text)" : key
+    return seekChoice(host, scene, stop, "choice \(move)")
   }
   let ids = group.stops.map(\.id)
   let bytes = Array((typing ? prefix.text : key).utf8)

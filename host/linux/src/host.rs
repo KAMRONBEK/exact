@@ -1381,11 +1381,6 @@ impl<
         self.leave = Some(leave);
     }
 
-    /// Transfer ordered focus, reveal and editor requests to the native presenter.
-    pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
-        std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
-    }
-
     /// Back: an open dialog is dismissed, else the route goes back one entry, else the
     /// app has no step left to take.
     fn back(&mut self) -> Result<After, String> {

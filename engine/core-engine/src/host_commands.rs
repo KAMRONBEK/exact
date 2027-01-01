@@ -77,6 +77,8 @@ pub(super) struct PickerActivation {
 pub enum HostCommand<Id = u32, Target = u32, Element = Id> {
     SetScheme(u8),
     Focus(Element),
+    #[cfg(all(exact_native, exact_choice_keys))]
+    ChoiceFocus(u32),
     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
     Frame(Element, FrameCommand),
     SelectText(Element),
@@ -224,6 +226,8 @@ pub enum RevealPosition {
 pub(super) enum RevealTarget {
     Element(ElementName),
     Row(SlotId),
+    #[cfg(all(exact_native, exact_choice_keys))]
+    Choice(SlotId),
 }
 
 pub(super) type PendingHostCommand = HostCommand<String, RevealTarget, ElementName>;
@@ -512,6 +516,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ScrollBy(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
                     Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => true,
+                    #[cfg(all(
+                        exact_native,
+                        exact_choice_keys,
+                        exact_android_canvas,
+                        exact_field_commands
+                    ))]
+                    ChoiceFocus(_) => true,
                     #[cfg(exact_field_commands)]
                     ReplaceText(..) => cfg!(exact_set_range_text),
                     #[cfg(exact_field_commands)]
@@ -1172,6 +1183,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let node = |name: &ElementName| self.named(name).map(|t| t.node);
             let command = match cmd {
                 Focus(id) => node(&id).map(Focus),
+                #[cfg(all(exact_native, exact_choice_keys))]
+                ChoiceFocus(node) => Some(ChoiceFocus(node)),
                 #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                 Frame(id, command) => match &command {
                     #[cfg(exact_android_frames)]
@@ -1308,6 +1321,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 self.window.missed_reveal = Some(id.id);
                             }
                             found
+                        }
+                        #[cfg(all(exact_native, exact_choice_keys))]
+                        RevealTarget::Choice(slot) => {
+                            let Some(session) = self.session.as_ref() else {
+                                continue;
+                            };
+                            let reader = session.reader();
+                            if let Some(node) =
+                                reader.number(slot).filter(|_| reader.get(slot).is_some())
+                            {
+                                let commands = &mut self.window.resolved_host_commands;
+                                commands.push(Reveal(node, position));
+                                commands.push(ChoiceFocus(node));
+                            }
+                            continue;
                         }
                         RevealTarget::Row(slot) => self.session.as_ref().and_then(|s| {
                             let reader = s.reader();

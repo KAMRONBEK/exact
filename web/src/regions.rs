@@ -39,9 +39,9 @@ pub(crate) use eligibility::{
 use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
-    beside_documents, every_page_lists, has_live_view, one_page, own_view, route_candidates,
-    route_selections, route_views, selection, skip_undrawn, unmatched_name_guard, LiveViews,
-    NameGuards,
+    beside_documents, every_page_lists, has_live_view, may_present, one_page, own_view,
+    route_candidates, route_selections, route_views, selection, skip_undrawn, unmatched_name_guard,
+    LiveViews, NameGuards,
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -566,8 +566,10 @@ pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, 
     Ok(guarded_page(plan, runner)
         || !stack_views.is_empty()
         || needs_router(&selected, &timers, &stack_views)
-        || !scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?
-            .is_some_and(|js| js.is_empty()))
+        || !matches!(
+            scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?,
+            scalar::Activation::Static
+        ))
 }
 
 pub(crate) fn top(runner: &DevStyleSnapshot) -> Result<Value, String> {

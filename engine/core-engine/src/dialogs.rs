@@ -41,7 +41,7 @@ struct Presentation {
 pub(super) struct Presented(Vec<Presentation>);
 
 impl Presented {
-    pub(super) fn iter(&self) -> impl Iterator<Item = &Node> {
+    pub(super) fn iter(&self) -> impl DoubleEndedIterator<Item = &Node> {
         self.0.iter().map(|p| &p.node)
     }
 

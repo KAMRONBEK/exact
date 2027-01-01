@@ -565,6 +565,12 @@ impl SwiftHooks {
                 | "button-value"
                 | "activation-point"
         );
+        // The shared accessibility checks exercise segmented controls even in a
+        // keyboard fixture whose own controls are all buttons.
+        if development && accessibility_fixture && !self.radio_segments {
+            self.radio_segments = true;
+            sources.swift(true, "controls/RadioSegments");
+        }
         self.notes_acceptance = development && app == "notes" && !is_resident;
         self.captured_input_acceptance = simulator
             && matches!(

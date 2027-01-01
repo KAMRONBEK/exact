@@ -281,15 +281,8 @@ fn a_web_list_or_tree_without_items_is_told_which_role_they_need() {
 }
 
 #[test]
-fn virtualized_listboxes_and_trees_lack_keys_on_some_hosts() {
-    for (host, lacks) in [
-        ("web", &["tree"][..]),
-        ("linux", &["tree"]),
-        ("windows", &["tree"]),
-        ("macos", &["listbox", "tree"]),
-        ("ios", &["listbox", "tree"]),
-        ("android", &["listbox", "tree"]),
-    ] {
+fn only_a_virtualized_tree_on_the_web_needs_app_keys_for_focusable_row_roots() {
+    for host in ["web", "linux", "windows", "macos", "ios", "android"] {
         for (group, item) in [("listbox", "option"), ("tree", "treeitem")] {
             for virtualized in [true, false] {
                 let src = source(&format!(
@@ -302,7 +295,7 @@ fn virtualized_listboxes_and_trees_lack_keys_on_some_hosts() {
                 );
                 assert!(report.ok, "{:?}", report.diagnostics);
                 let warned = (report.diagnostics.iter()).any(|d| d.error.id == "lower-role-keys");
-                let expected = virtualized && lacks.contains(&group);
+                let expected = host == "web" && virtualized && group == "tree";
                 assert_eq!(warned, expected, "{group} on {host}");
             }
         }

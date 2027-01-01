@@ -21,12 +21,15 @@ function windowPageRows(view,keyFn,emit,site,nodeKey,regionId/*row-content{*/,in
     src.push(item);
   }
   // A refused draft leaves both the key ordinals and their byte count unchanged.
-  const rows=Object.create(Array.prototype);
+  /*qualified{*/const pre=parentKey&&parentKey!=='[]'?parentKey.slice(0,-1)+',['+regionId+',':'[['+regionId+',';/*}else{*/const pre='r'+regionId+':';/*}qualified*/
+  const rows=windowStubs(length,i=>{
+    const page=i<start?entries[i]:chunk,j=i-page.start,rk=page.raw[j];
+    return {key:nodeKey+pre+/*qualified{*/JSON.stringify(rk)+']]'/*}else{*/rk/*}qualified*/,_i:j,_w:{src:page.src,raw:page.raw,emit,site/*row-content{*/,inputs/*}else{*//*}row-content*/}};
+  });
   /*section-roles{*/rows.projectSection=project=>{
     const original=emit;
     emit=(...args)=>original(...args).map(project);
   };/*}else{*//*}section-roles*/
-  rows.length=length;
   rows._page=table;
   rows._parent=parentKey;
   rows._publish=before=>{
@@ -39,13 +42,5 @@ function windowPageRows(view,keyFn,emit,site,nodeKey,regionId/*row-content{*/,in
     }
     return before._page===table&&before._parent===parentKey?before.length:0;
   };
-  // Old windows keep their length and captured site. Only accessed positions need stubs.
-  /*qualified{*/const pre=parentKey&&parentKey!=='[]'?parentKey.slice(0,-1)+',['+regionId+',':'[['+regionId+',';/*}else{*/const pre='r'+regionId+':';/*}qualified*/
-  return new Proxy(rows,{get(out,k){
-    if(k in out||typeof k!=='string')return out[k];
-    const i=Number(k);
-    if(!Number.isInteger(i)||i<0||i>=length)return;
-    const page=i<start?entries[i]:chunk,j=i-page.start,rk=page.raw[j];
-    return out[i]={key:nodeKey+pre+/*qualified{*/JSON.stringify(rk)+']]'/*}else{*/rk/*}qualified*/,_i:j,_w:{src:page.src,raw:page.raw,emit,site/*row-content{*/,inputs/*}else{*//*}row-content*/}};
-  }});
+  return rows;
 }

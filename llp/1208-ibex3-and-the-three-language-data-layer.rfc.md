@@ -91,7 +91,7 @@ Owning a Rust JS/TS VM changes how fast the *native engine boundary* can decode 
 - **Clean up `js/ibex`:** Commit `315a0e4860` added `js/ibex` and `loop/tables/units/js-ibex.toml` described as `ibex3`, but wired against the **stopped** `js/vm` (`LLP 1189`). Remove that `js/vm`-backed wrapper and its hourly unit, and wire `js/ibex` (and `game/native-ui`) to the real `ibex3` crate instead.
 - **Compliance baseline first (S0a):** Immediately run `ibex3` against `exact3/js/test262` (settled ES2024 denominator) and unmodified bundled `zod@4.6.7`, `effect@4.0.5`, and `convex@1.49.0` to produce an exact failure taxonomy and burn down compliance gaps in priority order rather than discovering them late during app integration.
 
-The TypeScript checker includes the declarations for `Object.hasOwn`, `String.prototype.replaceAll` and `Array.prototype.findLast`. Preserve public class fields when bundling for Ibex so the bundler need not synthesize computed property writes.
+The TypeScript checker includes the declarations for `Object.hasOwn`, `String.prototype.replaceAll` and `Array.prototype.findLast`. It loads `ES2022.Error` so apps can pass `ErrorOptions` to error constructors and read `error.cause` as `unknown`. Preserve public class fields when bundling for Ibex so the bundler need not synthesize computed property writes.
 
 The native realm follows the [URL Standard](https://url.spec.whatwg.org/#dom-url-search) for query assignment. Setting `search` or `href` updates the existing `searchParams` object. A rejected query leaves both views intact. The `href` getter, `toString()` and `toJSON()` share one serialization. Reading the parameters preserves the URL’s query bytes. Editing them applies form encoding to the query.
 

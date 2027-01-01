@@ -1201,31 +1201,49 @@ fn seeded_view_name_comparison_confines_the_constructor() {
 
 #[test]
 fn seeded_crypto_probe_keeps_the_grant_at_the_call() {
-    let probe = r#"var c = typeof globalThis == "object" && "crypto" in globalThis ? globalThis.crypto : void 0;"#;
-    let check = |tail: &str, grant| {
-        let src = format!("{probe} function f() {{ {tail} }}");
-        admit_source(
-            &src,
-            ModuleOrigin::AppAuthored,
-            GrantedCapabilities {
-                crypto_random: grant,
-                ..Default::default()
-            },
-        )
-    };
-    assert!(check("return c && typeof c.getRandomValues === 'function'", false).passed());
-    let call = "return c.getRandomValues(new Uint8Array(1))";
-    assert_eq!(
-        check(call, false).findings[0].symbol,
-        "crypto.getRandomValues"
-    );
-    assert_eq!(check(call, true).bridged_e14.len(), 1);
-    for escape in [
-        "return c",
-        "return c.getRandomValues",
-        "c = other",
-        "return c[method]()",
+    let probe =
+        r#"typeof globalThis == "object" && "crypto" in globalThis ? globalThis.crypto : void 0"#;
+    let lazy = format!(r#"var c, init = __esm({{ "pkg.js"() {{ c = {probe}; }} }});"#);
+    for probe in [&format!("var c = {probe};"), &lazy] {
+        let check = |tail: &str, grant| {
+            let src = format!("{probe} function f() {{ {tail} }}");
+            admit_source(
+                &src,
+                ModuleOrigin::AppAuthored,
+                GrantedCapabilities {
+                    crypto_random: grant,
+                    ..Default::default()
+                },
+            )
+        };
+        assert!(check("return c && typeof c.getRandomValues === 'function'", false).passed());
+        let call = "return c.getRandomValues(new Uint8Array(1))";
+        assert_eq!(
+            check(call, false).findings[0].symbol,
+            "crypto.getRandomValues"
+        );
+        assert_eq!(check(call, true).bridged_e14.len(), 1);
+        for escape in [
+            "return c",
+            "return c.getRandomValues",
+            "c = other",
+            "return c[method]()",
+        ] {
+            assert!(!check(escape, true).passed(), "{escape}");
+        }
+    }
+    for changed in [
+        lazy.replace("var c,", "var c = other,"),
+        lazy.replace("c =", "var c ="),
+        lazy.replace("c =", "return c ="),
+        lazy.replace("c =", "c ||="),
+        lazy.replace("__esm", "other"),
+        lazy.replace("var c,", "var c; var c,"),
+        lazy.replace("\"crypto\" in globalThis", "true"),
     ] {
-        assert!(!check(escape, true).passed(), "{escape}");
+        assert!(
+            !admit_source(&changed, ModuleOrigin::AppAuthored, Default::default()).passed(),
+            "{changed}"
+        );
     }
 }

@@ -11,10 +11,12 @@ internal object ChoiceNative {
     @JvmStatic external fun choose(group: ByteArray, focused: Int, key: ByteArray, options: Int): Int
 }
 
+private const val CONTROL_CHANGE = 20
 private const val ROLE_TREE = 87
 private const val ROLE_TREEITEM = 89
 
 /** What the engine says of a listbox or a tree: both bits together leave the keys to the app. */
+private const val WINDOWED = FLAG_FIELD_READONLY
 private const val HORIZONTAL = FLAG_FIELD_BARE
 private const val RTL = 1 shl 8
 
@@ -54,12 +56,17 @@ internal open class ChoiceKeys {
     }
 
     fun follow(item: SceneNode) {
-        found = item.id to item.generation
+        if (found.first != 0) found = item.id to item.generation
     }
 
     fun endLabel() {
+        text = ""
         found = 0 to 0
     }
+}
+
+internal fun ExactCanvasView.followChoice(id: Int) {
+    scene.nodes[id]?.let { stops.follow(it) }
 }
 
 /** The name of an arrow, Home or End, or a letter of a label. */
@@ -74,7 +81,14 @@ internal fun choiceKey(event: KeyEvent): ChoiceKey? {
 
 /** Whether the group uses [key] on its [focused] item. */
 internal fun SceneState.choiceTakes(group: SceneNode, stops: List<Int>, focused: SceneNode, key: ChoiceKey) =
-    key.typing || choose(group, stops, focused, key, key.text).first != IGNORE
+    if (key.text == "PageUp" || key.text == "PageDown") windowChoice(group, focused)
+    else key.typing || choose(group, stops, focused, key, key.text).first != IGNORE
+
+private fun SceneState.windowChoice(group: SceneNode, focused: SceneNode): Boolean {
+    if (!LIST_REVEALS || !FIELD_COMMANDS || !group.isScrollable || group.flags and WINDOWED == 0) return false
+    val row = nodes[focused.parentId] ?: return false
+    return row.role == ROLE_LISTITEM && row.parentId == group.id
+}
 
 /**
  * Presses the focused item, or calls [focus] with the one that gets the focus. Returns false for a key
@@ -85,6 +99,13 @@ internal fun ChoiceKeys.choiceMove(
     focus: (Int) -> Boolean,
 ): Boolean {
     if (!key.typing) endLabel()
+    val page = key.text == "PageUp" || key.text == "PageDown"
+    if ((key.typing || page || key.text == "Home" || key.text == "End") && canvas.scene.windowChoice(group, focused)) {
+        val move = if (key.typing) "type ${typed(focused, key.text, now)}" else key.text
+        canvas.commitGesture(focused.id, CONTROL_CHANGE, "choice $move")
+        return true
+    }
+    if (page) return false
     val text = if (key.typing) typed(focused, key.text, now) else key.text
     val (choice, ids) = canvas.scene.choose(group, stops, focused, key, text)
     if (choice == PRESS) {
@@ -108,6 +129,8 @@ private fun arrowOf(code: Int) = when (code) {
     KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
     KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
     KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
+    KeyEvent.KEYCODE_PAGE_UP -> "PageUp"
+    KeyEvent.KEYCODE_PAGE_DOWN -> "PageDown"
     KeyEvent.KEYCODE_MOVE_HOME -> "Home"
     KeyEvent.KEYCODE_MOVE_END -> "End"
     else -> null

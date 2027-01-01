@@ -1,9 +1,21 @@
 const windowKeyCache=new WeakMap();
+// Each view captures its own site. Only rows read from that view need a stub.
+function windowStubs(length,make){
+  const rows=Object.create(Array.prototype);
+  rows.length=length;
+  return new Proxy(rows,{get(out,k){
+    if(k in out||typeof k!=='string')return out[k];
+    const i=Number(k);
+    if(!Number.isInteger(i)||i<0||i>=length)return;
+    return out[i]=make(i);
+  }});
+}
 function windowEach(src,keyFn,emitFn,site,nodeKey,regionId,itemOnly/*row-content{*/,inputs/*}else{*//*}row-content*//*section-gaps{*/,labelled/*}else{*//*}section-gaps*/){
   /*pages{*/if(src.chain)return /*section-gaps{*/Object.assign(/*}else{*//*}section-gaps*/windowPageRows(src,keyFn,emitFn,site,nodeKey,regionId/*row-content{*/,inputs/*}else{*//*}row-content*/)/*section-gaps{*/,{labelled})/*}else{*//*}section-gaps*/;/*}else{*//*}pages*/const parentKey=site[0]||'';
   let entry=itemOnly&&windowKeyCache.get(src);
   const n=src.length;
-  if(!entry||entry.parentKey!==parentKey||entry.keyFn!==keyFn||entry.regionId!==regionId||entry.nodeKey!==nodeKey){
+  const hit=entry&&entry.parentKey===parentKey&&entry.keyFn===keyFn&&entry.regionId===regionId&&entry.nodeKey===nodeKey;
+  if(!hit){
     const counts=new Map(),raw=new Array(n),full=new Array(n)/*indexed{*/,pairs=new Array(n)/*}else{*//*}indexed*/;
     /*qualified{*/const pre=parentKey&&parentKey!=='[]'?parentKey.slice(0,-1)+',['+regionId+',':'[['+regionId+',';/*}else{*/const pre='r'+regionId+':';/*}qualified*/
     for(let i=0;i<n;i++){
@@ -19,8 +31,10 @@ function windowEach(src,keyFn,emitFn,site,nodeKey,regionId,itemOnly/*row-content
   }
   const {raw,full}=entry;
   const owner={src/*indexed{*/:entry.pairs/*}else{*//*}indexed*/,raw,emit:emitFn,site/*row-content{*/,inputs/*}else{*//*}row-content*/};
-  const out=new Array(n);
-  for(let i=0;i<n;i++)out[i]={key:full[i],_i:i,_w:owner};
+  // The first render reads every key to build the index.
+  const stub=i=>({key:full[i],_i:i,_w:owner});
+  const out=hit?windowStubs(n,stub):new Array(n);
+  if(!hit)for(let i=0;i<n;i++)out[i]=stub(i);
   /*section-roles{*/out.projectSection=project=>{owner.emit=(...args)=>emitFn(...args).map(project);};/*}else{*//*}section-roles*/
   /*section-gaps{*/out.labelled=labelled;/*}else{*//*}section-gaps*/if(itemOnly)out._same=entry;
   return out;

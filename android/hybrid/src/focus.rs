@@ -187,23 +187,37 @@ pub(crate) mod published {
     /// How a listbox or a tree takes its keys, in two bits that only fields and elements with keys
     /// use otherwise. Bit 17 alone is a horizontal listbox, and bit 8 alone arrows that run from
     /// right to left. Both leave the keys to the app.
-    pub(crate) fn choice_flags(scene: &Snapshot, id: u32, flags: u32, state: u32, rtl: u32) -> u32 {
+    pub(crate) fn choice_flags(
+        scene: &Snapshot,
+        id: u32,
+        flags: u32,
+        state: u32,
+        value: u32,
+    ) -> u32 {
         const HORIZONTAL: u32 = crate::FLAG_FIELD_BARE;
         const RTL: u32 = flag::FIELDEDITABLE;
         let role = scene.role(id);
         if !matches!(role, Some(Role::Listbox | Role::Tree)) || flags & flag::FIELDKEY != 0 {
-            0
-        } else if choices::controlled(scene, id) {
+            return 0;
+        }
+        let direction = if choices::controlled(scene, id) {
             HORIZONTAL | RTL
         } else if role == Some(Role::Listbox) && state & state::HORIZONTALGROUP == 0 {
             0
-        } else if rtl != 0 {
+        } else if value & 1 != 0 {
             RTL
         } else if role == Some(Role::Listbox) {
             HORIZONTAL
         } else {
             0
-        }
+        };
+        // A scroller has no field state. Bit 9 marks a list with a row index.
+        direction
+            | if value & 2 != 0 {
+                flag::FIELDREADONLY
+            } else {
+                0
+            }
     }
 
     pub(crate) fn references_changed(rev: &Revision) -> bool {

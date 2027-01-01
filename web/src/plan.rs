@@ -263,6 +263,7 @@ pub(crate) struct ViewIndex {
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
     pub(crate) has_href: OnceLock<bool>,
+    pub(crate) pane_presentations: OnceLock<Box<[(usize, Code)]>>,
     pub(crate) split_ranges_only: OnceLock<bool>,
     pub(crate) opens_unmatched: OnceLock<bool>,
     pub(crate) route_hash: OnceLock<String>,
@@ -281,8 +282,7 @@ pub(crate) struct ViewIndex {
     scroll_sites: OnceLock<ScrollSites>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
-    pub(crate) row_labels:
-        OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
+    pub(crate) row_labels: OnceLock<BTreeMap<NodesId, crate::resource::range_rows::ButtonLabel>>,
 }
 
 pub(crate) type ReachCache = Arc<OnceLock<Arc<crate::active::Reached>>>;

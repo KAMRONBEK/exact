@@ -216,6 +216,9 @@ component Deck(visitId: string):
   state mute = false
   action hide:
     hidden = true
+  state fileKey = ""
+  action file(key: string, event: KeyboardEvent):
+    fileKey = key + event.target
   action add:
     next = true
   view:
@@ -290,3 +293,10 @@ component Deck(visitId: string):
       list height=80:
         for title in ["One", "Two"] key=title:
           text title
+      column keydown=file:
+        text fileKey
+        list virtualized=true listStyle="none" role="tree" aria-label="Files" height=120 estimated-item-height=40:
+          for i in range(500) key=i:
+            button (i == 401 ? "Zoom" : i == 402 ? "Zebra" : `Item ${i}`) id=`file-${i}` height=40 width=140 appearance="none" role="treeitem" disabled=(i == 499) press=add:
+              :focus-visible:
+                background-color="#00ff00"

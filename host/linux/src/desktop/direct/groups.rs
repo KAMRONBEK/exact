@@ -14,6 +14,8 @@ fn named(symbol: u32) -> Option<&'static str> {
         0xff53 => "ArrowRight",
         0xff54 => "ArrowDown",
         END => "End",
+        0xff55 => "PageUp",
+        0xff56 => "PageDown",
         0xff0d | 0xff8d => "Enter",
         _ => return None,
     })
@@ -97,6 +99,12 @@ impl Model {
         };
         let stops = recovery::read_direct(&self.frame.controls, owner).stops;
         let owner = owner.target;
+        if let Some((text, typing)) = items.window_key(node(focused), key, k.shift, &mut self.typed)
+        {
+            self.keyboard_focus = true;
+            let _ = self.input.send(Action::Choice(focused, text, typing, None));
+            return true;
+        }
         let at = stops.iter().map(|&t| node(t));
         let choice = items.press(at, node(focused), key, k.shift, &mut self.typed);
         let next = match choice {

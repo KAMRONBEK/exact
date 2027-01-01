@@ -777,10 +777,11 @@ component App:
   await at.close();
 }, 15000);
 
-test('a modal page without a route session does not carry the navigationBack name', async () => {
-  const at = await open('escape-static', `routes nav:
+test('a link-only page needs the named Escape control only when modal', async () => {
+  const source = `routes nav:
   home "/" render=build:
     note "/note" render=build
+    done "/done" render=build
 component App:
   view:
     main navigationKey=\`\${top(nav).id}\` navigationBack="shut":
@@ -788,11 +789,19 @@ component App:
         link "Open" href="/note"
       else:
         column navigationKey=\`\${top(nav).id}\` navigationPresentation="modal":
-          link "Close" id="shut" href="/"
-`, {path: '/note'});
+          link "Close" id="shut" href="/done"
+`;
+  const at = await open('escape-static', source, {path: '/note'});
   const html = await at.html();
   expect(html).toContain('data-route-modal');
-  expect(html).not.toContain('<script');
-  expect(html).not.toContain('data-sheet-back');
+  expect(html).toContain('data-sheet-back="shut"');
+  await at.page.keyboard.press('Escape');
+  await at.page.waitForURL('https://app.test/done');
   await at.close();
+
+  const plain = await open('plain-static', source.replace(' navigationPresentation="modal"', ''), {path: '/note'});
+  const page = await plain.html();
+  expect(page).not.toContain('<script');
+  expect(page).not.toContain('data-sheet-back');
+  await plain.close();
 }, 15000);

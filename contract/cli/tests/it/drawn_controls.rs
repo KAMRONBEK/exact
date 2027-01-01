@@ -96,6 +96,25 @@ fn what_the_author_says_wins() {
 }
 
 #[test]
+fn a_caption_stands_at_the_side_that_text_align_names() {
+    use exact_kernel_style::{AlignItems, JustifyContent};
+    let sides = |attrs: &str| {
+        let style = App::new("uniform", &button(attrs)).at().1;
+        (style.justify_content, style.align_items)
+    };
+    let (across, down) = (JustifyContent::Center, AlignItems::Center);
+    assert_eq!(sides("width=90"), (across, down));
+    let start = "text-align=\"start\"";
+    assert_eq!(sides(start), (JustifyContent::Start, down));
+    let end = "text-align=(1 < 2 ? \"right\" : \"center\")";
+    assert_eq!(sides(end), (JustifyContent::End, down));
+    for column in ["\"column\"", "(1 < 2 ? \"column\" : \"row\")"] {
+        let both = format!("{start} flex-direction={column}");
+        assert_eq!(sides(&both), (across, AlignItems::Start));
+    }
+}
+
+#[test]
 fn a_heading_and_a_buttons_label_are_titles() {
     let page = r#"
       header:

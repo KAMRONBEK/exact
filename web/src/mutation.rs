@@ -343,6 +343,7 @@ pub(crate) fn script(
         let build_session = |deferred_local, has_continuation| {
             let options = crate::routes::Session {
                 deferred_local,
+                cold_opener: false,
                 has_continuation,
                 startup: startup && !has_continuation,
                 data_module,
@@ -1137,7 +1138,7 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
-    if routed && crate::routes::split::changes_pages(plan) {
+    if routed && crate::routes::split::declared_sheets(plan) {
         crate::routes::split::change_pages(&mut dom)?;
     }
     // The guard covers the whole patch, including placing and starting exits.

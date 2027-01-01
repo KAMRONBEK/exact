@@ -187,12 +187,18 @@ struct GroupChanges {
   let flags = key.modifierFlags.intersection([.shift, .control, .alternate, .command])
   switch key.keyCode {
   case .keyboardHome, .keyboardEnd: guard flags.isEmpty || flags == .control else { return false }
-  case .keyboardLeftArrow, .keyboardRightArrow, .keyboardUpArrow, .keyboardDownArrow:
+  case .keyboardPageUp, .keyboardPageDown,
+    .keyboardLeftArrow, .keyboardRightArrow, .keyboardUpArrow, .keyboardDownArrow:
     guard flags.isEmpty else { return false }
   default: return false
   }
   guard let host = session(), let scene = host.snapshot, let stop = host.focusedControl(scene)
   else { return false }
+  if key.keyCode == .keyboardPageUp || key.keyCode == .keyboardPageDown {
+    guard let root = scene.keyGroupOwner(stop.id), choiceList(scene, root, stop) else {
+      return false
+    }
+  }
   return host.views[stop.id]?.focusGroupIdentifier?.hasPrefix("exact.") == true
 }
 
@@ -218,6 +224,9 @@ extension SessionView {
     }
     var keys = (arrows + ends).map { command($0, []) }
     if role.choiceGroup {
+      if choiceList(scene, root, stop) {
+        keys += [UIKeyCommand.inputPageUp, UIKeyCommand.inputPageDown].map { command($0, []) }
+      }
       keys += [" ", "\r"].map { command($0, []) }
     } else {
       if role == .grid { keys += ends.map { command($0, .control) } }
@@ -263,6 +272,7 @@ extension SessionView {
 
 @MainActor private func showKeyboardLook<T>(_: T) {}
 
+private func choiceList<T>(_: T, _: UInt32, _: FocusStop) -> Bool { false }
 private func choiceHidden<T>(_: T, _: UInt32, _: UInt32) -> Bool { false }
 private func choiceCommand<T>(_: T, _: Snapshot, _: FocusGroup, _: FocusStop, _: UIKeyCommand)
   -> Bool

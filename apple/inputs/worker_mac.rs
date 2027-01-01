@@ -474,6 +474,7 @@ impl WorkerCore {
                 kind,
                 request,
                 target: _target,
+                value: ref _value,
                 ..
             } = **input
             {
@@ -485,6 +486,10 @@ impl WorkerCore {
                         receipt = request.map(|r| InputReceipt::Page(r, _target.node));
                     }
                     NativeEvent::Contextmenu => receipt = request.map(InputReceipt::Menu),
+                    #[cfg(exact_choice_keys)]
+                    NativeEvent::ControlChange if _value.starts_with("choice ") => {
+                        self.requests.shortcut = request;
+                    }
                     // Form controls use the low word for their scene kind.
                     #[cfg(exact_mac_toolbar_changes)]
                     NativeEvent::ControlChange if request.is_some_and(|r| r >> 32 != 0) => {

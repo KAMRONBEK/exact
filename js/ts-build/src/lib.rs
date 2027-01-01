@@ -763,7 +763,10 @@ fn build_staged(
         {
             return Err(default);
         }
-        attempt(Some("browser")).map_err(|_| default)
+        match attempt(Some("browser")) {
+            Err(error) if error.code == "contract-ts-bundle" => Err(default),
+            result => result,
+        }
     });
     if refused_grants.is_some() {
         let reasons = refused_grants.into_iter().chain(built.err());

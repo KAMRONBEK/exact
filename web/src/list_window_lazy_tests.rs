@@ -188,8 +188,10 @@ function commit({items,next,rows},work){
 }
 const list=[3,3],build=label=>windowEach(list,key,row,['',label],'n1',2,1);
 const old=build('old'),updated=build('new');
+if(Object.hasOwn(updated,0))throw Error('built an unread row on a cache hit');
 if(keys!==2||updated[1].key!=='n1r2:3:1'||updated._same!==old._same)throw Error('rebuilt keys');
 if(windowResolve(null,updated[1]).text!=='3/1/new'||windowResolve(null,old[1]).text!=='3/1/old')throw Error('stale indexed site');
+if(updated.at(-1)!==updated[1]||updated[2]||Object.hasOwn(updated,0))throw Error('wrong window bounds');
 keys=0;
 const first=commit(draft([0,1,2]),3);
 const unchanged={chain,version,previous:null,length:first.length,at(){throw Error('same version read')}};
@@ -230,6 +232,7 @@ if(table.bytes!==limit)throw Error('exact key budget');
             runtime.replace("rows._publish?.(before)??0", "(rows._publish(before),0)"),
         ),
         ("pairs", runtime.replace("windowKeyCache.get(src)", "null")),
+        ("eager", runtime.replace("if(!hit)for", "for")),
         ("ordinals", runtime.replace("counts.get(id)??0", "0")),
         ("length", runtime.replace("i<0||i>=length", "i<0")),
         (

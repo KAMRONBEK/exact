@@ -46,9 +46,12 @@ internal fun ExactFieldHost.applyFieldCommand(id: Int, blur: Boolean) {
 }
 
 /** `focus("id")` and `blur()`, for a field or for an element of [canvas] that takes keys. */
-internal fun ExactFieldHost?.moveFocus(canvas: ExactCanvasView?, id: Int, blur: Boolean) = inOrder(id) {
+internal fun ExactFieldHost?.moveFocus(canvas: ExactCanvasView?, id: Int, blur: Boolean, choice: Boolean = false) = inOrder(id) {
     this?.applyFieldCommand(id, blur)
-    if (FOCUS_GROUPS && !blur && canvas?.focusGroupButton(id) == true) return@inOrder
+    if (FOCUS_GROUPS && !blur && canvas?.focusGroupButton(id, choice) == true) {
+        if (CHOICE_KEYS && choice) canvas.followChoice(id)
+        return@inOrder
+    }
     if (KEY_SURFACES || SURFACE_KEYBOARD) canvas?.commandKeys(id, blur)
 }
 
@@ -71,7 +74,7 @@ internal fun ByteBuffer.commandsField(row: Int) = getInt(row + 4) in 3 until REV
 
 // Pass each run of reveals, including its insets, to the canvas in authored order.
 internal inline fun ByteBuffer.applyFieldCommands(
-    reveal: (ByteBuffer, Boolean) -> Unit, select: (id: Int, anchor: Int, edge: Int) -> Unit, field: (id: Int, blur: Boolean) -> Unit,
+    reveal: (ByteBuffer, Boolean) -> Unit, select: (id: Int, anchor: Int, edge: Int) -> Unit, field: (id: Int, kind: Int) -> Unit,
     format: (id: Int, words: String) -> Unit,
     replace: (Int, String, Int, Int, Int) -> Unit,
 ) {
@@ -93,8 +96,8 @@ internal inline fun ByteBuffer.applyFieldCommands(
                 start += 24
                 continue
             }
-            if (kind != 5) field(getInt(start), kind == 4)
-            if (kind >= 5) select(getInt(start), getInt(start + 8), getInt(start + 12))
+            if (kind != 5) field(getInt(start), kind)
+            if (kind == 5 || kind == 6) select(getInt(start), getInt(start + 8), getInt(start + 12))
             start += 24
         } else {
             position(start)

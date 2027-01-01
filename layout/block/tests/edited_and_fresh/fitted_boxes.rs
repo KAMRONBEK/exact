@@ -260,28 +260,31 @@ fn a_resize_costs_no_more_after_an_edit_in_a_box_as_wide_as_its_content() {
         let row = row(vec![field(), field(), button]);
         assert_fresh(node(block(300.), vec![words(9), row]), edits)[0].clone()
     };
-    let icons = [Display::Block, Display::Flex, Display::Grid].map(Some);
-    for held in [None].into_iter().chain(icons) {
+    let resized = |width, sides, held: Option<Display>| {
         let at = if held.is_some() { 10 } else { 9 };
-        // A grid without columns is laid out by the general solver after an edit in it.
-        let more = if held == Some(Display::Grid) { 22 } else { 6 };
         let image = |width, height| Edit::Text(at, images::loaded(width, height));
-        for sides in [px(20.), LengthValue::Auto] {
-            let edits = [
-                resize(290.),
-                image(3, 3),
-                resize(280.),
-                resize(270.),
-                Edit::Text(1, 11),
-                image(1, 2),
-                resize(260.),
-                Edit::Together(vec![image(4, 1), resize(250.)]),
-                resize(240.),
-            ];
-            let [fitted, given] = [LengthValue::Auto, px(20.)].map(|width| {
-                let all = work(width, sides.clone(), held, &edits);
-                [all[3], all[4], all[7], all[9]]
-            });
+        let edits = [
+            resize(290.),
+            image(3, 3),
+            resize(280.),
+            resize(270.),
+            Edit::Text(1, 11),
+            image(1, 2),
+            resize(260.),
+            Edit::Together(vec![image(4, 1), resize(250.)]),
+            resize(240.),
+        ];
+        let all = work(width, sides, held, &edits);
+        [all[3], all[4], all[7], all[9]]
+    };
+    for sides in [px(20.), LengthValue::Auto] {
+        // Around an icon, a box of a given width can leave the image unasked.
+        let given = resized(px(20.), sides.clone(), None);
+        let icons = [Display::Block, Display::Flex, Display::Grid].map(Some);
+        for held in [None].into_iter().chain(icons) {
+            // A grid without columns is laid out by the general solver after an edit in it.
+            let more = if held == Some(Display::Grid) { 22 } else { 6 };
+            let fitted = resized(LengthValue::Auto, sides.clone(), held);
             assert!(
                 (0..4).all(|turn| fitted[turn] <= given[turn] + more),
                 "{held:?}: {fitted:?} boxes and questions, {given:?} in a box of a given width"

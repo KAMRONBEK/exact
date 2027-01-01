@@ -30,10 +30,19 @@ internal fun testListReveals(emptyScene: () -> ByteBuffer) {
             order.add("reveal ${batch.int}")
             batch.position(batch.position() + 20)
         }
-    }, { id, anchor, edge -> order.add("select $id $anchor $edge") }, { id, isBlur -> order.add(if (isBlur) "blur $id" else "focus $id") }, { _, _ -> error("no format") }, { _, _, _, _, _ -> error("no replacement") })
+    }, { id, anchor, edge -> order.add("select $id $anchor $edge") }, { id, kind -> order.add(if (kind == 4) "blur $id" else "focus $id") }, { _, _ -> error("no format") }, { _, _, _, _, _ -> error("no replacement") })
     requireHybridEquals(listOf("blur 0", "reveal 2", "reveal 9", "reveal 2", "focus 7", "select 7 6 2", "focus 8", "select 8 0 ${Int.MAX_VALUE}", "reveal 2", "blur 7"), order, "command order")
     requireHybridEquals(listOf(false, true), finalBatches, "only the last reveal can glide")
     check(!mixed.hasRemaining())
+    if (CHOICE_KEYS) {
+        var destination = 0
+        commands(intArrayOf(9, 12, 0, 0, 0, 0)).applyFieldCommands(
+            { _, _ -> error("no reveal") }, { _, _, _ -> error("no selection") },
+            { id, kind -> if (kind == CHOICE_FOCUS) destination = id },
+            { _, _ -> error("no format") }, { _, _, _, _, _ -> error("no replacement") },
+        )
+        requireHybridEquals(9, destination, "choice focus")
+    }
     finalBatches.clear()
     commands(reveal, focus, intArrayOf(2, 17, 0, 0, 0, 0)).applyFieldCommands({ batch, finalBatch ->
         finalBatches.add(finalBatch)
