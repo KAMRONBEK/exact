@@ -563,7 +563,9 @@ impl Read {
                             // rebuilt, outside this tree: it is this node.)
                             let mut tree = std::collections::HashSet::new();
                             addresses(node, &mut tree);
-                            crate::swipe_rows::grouped(node, &|n| {
+                            let classed =
+                                |attrs: &[Attr]| crate::class::classed(attrs, &file.styles);
+                            crate::swipe_rows::grouped(node, &classed, &|n| {
                                 let at = n as *const Node as usize;
                                 let at = match tree.contains(&at) {
                                     true => at,

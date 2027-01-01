@@ -395,7 +395,7 @@ pub(super) fn column(
         exact_kernel_style::grouped::authored_subtitle_box,
         padding,
     );
-    super::lines::subtitle(node, padding)
+    super::lines::subtitle(node, padding, class)
 }
 
 /// `node` with `f` applied to each element it is or holds through `if`,

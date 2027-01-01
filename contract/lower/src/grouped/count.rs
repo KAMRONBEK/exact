@@ -3,7 +3,7 @@
 //! keeps its implied chevron, and the title is cut before the count loses a digit.
 
 use super::{actions, cell, hidden, n, s};
-use crate::{row_look::ROW_LOOK, swipe_rows, warnings::class_rows, LowerError};
+use crate::{class::classed, row_look::ROW_LOOK, swipe_rows, warnings::class_rows, LowerError};
 use contract_syntax::{platform_view, Attr, Expanded, Expr, File, Node, Span, StyleDecl};
 use exact_plan::page::PLATFORMS;
 use std::cell::RefCell;
@@ -232,7 +232,7 @@ fn walk(nodes: &[Node], at: At, styles: &[StyleDecl], found: &mut BTreeMap<u32, 
         if at == At::Rows {
             // The link that a hand-written swipe holds is the row.
             let content = RefCell::new(Vec::new());
-            swipe_rows::written(node, &|row| {
+            swipe_rows::written(node, &|attrs| classed(attrs, styles), &|row| {
                 content.borrow_mut().push(row.clone());
                 row.clone()
             });
