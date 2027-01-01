@@ -35,7 +35,7 @@ pub(crate) fn check(file: &File, shapes: &Shapes) -> Vec<TypeError> {
         for row in style.attrs.iter().chain(&media) {
             // A literal has no name to resolve, and lowering checks it against its row.
             if matches!(row.value, Expr::Number(..) | Expr::Str(..) | Expr::Bool(..))
-                || element_form(row)
+                || element_form(row, shapes)
             {
                 continue;
             }
@@ -47,11 +47,13 @@ pub(crate) fn check(file: &File, shapes: &Shapes) -> Vec<TypeError> {
     refused
 }
 
-/// Whether the value has a form of its attribute instead of a computed value: a handler names an
-/// action of the component, and the others write a call or a style's name that only
-/// `checks::check_attr` and `checks::check_surface` read, on the element.
-fn element_form(row: &Attr) -> bool {
+/// Whether the value has a form of its attribute instead of a computed value: a handler, also of
+/// an event that a native view declares, names an action of the component, and the others write a
+/// call or a style's name that only `checks::check_attr` and `checks::check_surface` read, on the
+/// element.
+fn element_form(row: &Attr, shapes: &Shapes) -> bool {
     crate::payload::is_handler(&row.name, &row.value)
+        || (shapes.view_events.values()).any(|events| events.contains_key(&row.name))
         || matches!(
             row.name.as_str(),
             "-exact-rotor"
