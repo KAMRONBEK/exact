@@ -1443,3 +1443,26 @@ fn a_callers_runner_is_asked_for_each_version() {
         assert_eq!(used.checker.unwrap().version, version);
     }
 }
+
+#[test]
+fn the_names_that_a_function_returns_are_told_only_when_its_text_has_them_all() {
+    let names = |source| check::returned_names(source, "implementation").map(|n| n.join(" "));
+    for told in [
+        "export function implementation() { const b = 1; return { a() {}, b, 'c': 2 }; }",
+        "export const implementation = () => ({ a: async () => 1, b: 2, c: 3 });",
+        "export const implementation = context => { return { a: 1, b: 2, c: 3 }; };",
+        "export const implementation = function () { return { a: 1, b: 2, c: 3 }; };",
+    ] {
+        assert_eq!(names(told).as_deref(), Some("a b c"), "{told}");
+    }
+    for untold in [
+        "export function implementation() { return { a: 1, ...rest }; }",
+        "export function implementation() { return { [name]: 1 }; }",
+        "export function implementation() { const all = { a: 1 }; return all; }",
+        "export function implementation() { if (old) return { a: 1 }; return { b: 1 }; }",
+        "export { implementation } from './other.mjs';",
+        "function implementation() { return { a: 1 }; }",
+    ] {
+        assert_eq!(names(untold), None, "{untold}");
+    }
+}

@@ -557,6 +557,19 @@ export function saveFile(path: string, name: string) { Object.assign(window, { s
   });
 }, 15000);
 
+test('the build names a source that the web module lacks', () => {
+  const trusted = { modules: ['app-sources'], dataActor: undefined }, file = 'modules/web/index.mjs';
+  const body = (name, text) => {
+    mkdirSync(join(root, name, 'modules/web'), { recursive: true });
+    return build(app(name, trusted, { [file]: text }));
+  };
+  const out = body('lacking', 'export function implementation() { return { add: t => t, list: () => "" }; }');
+  expect(out.ok).toBe(false);
+  expect(out.text).toContain('App source hold is missing from the object that implementation() returns');
+  // Another object may hold the rest.
+  expect(body('spread', 'const rest = {}; export const implementation = () => ({ ...rest });').ok).toBe(true);
+}, 15000);
+
 test('the build refuses what a client on the web cannot do', () => {
   const words = "export const grants = 'net.websocket local-network'\nexport function add(t: string) { return t }\nexport function list() { return '' }\nexport function hold() { return '' }\nexport function plain() { return '' }";
   const refused = (name, reason, manifest, files) => {
