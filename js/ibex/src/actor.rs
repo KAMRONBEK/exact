@@ -249,8 +249,11 @@ impl IbexActorRuntime {
             engine.clock = clock;
         }
         #[cfg(feature = "test-zone")]
-        if let Some(crate::clock::Clock::Test(test)) = carrier.map(|app| &app.engine().clock) {
-            engine.clock = crate::clock::Clock::Test(test.clone());
+        if let Some(app) = carrier.map(IbexAppCarrier::engine) {
+            if let crate::clock::Clock::Test(test) = &app.clock {
+                engine.clock = crate::clock::Clock::Test(test.clone());
+            }
+            engine.share_console_of(app);
         }
         engine.counters.reset();
         engine.host_state.borrow_mut().reset_for_turn();

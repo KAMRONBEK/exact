@@ -113,6 +113,15 @@ impl HostlessCarrier {
         self
     }
 
+    /// Give `sink` each line that a function or the session actor writes to its console, also
+    /// when the call then fails or never ends. The lines can hold kept secrets.
+    #[cfg(feature = "test-zone")]
+    pub fn with_test_console(self, sink: crate::ConsoleSink) -> Self {
+        let host = &self.carrier.engine.host_state;
+        host.borrow_mut().console_sink = Some(sink);
+        self
+    }
+
     /// Bind `exact:app` direct functions and `exact:table` shared tables from opened compiled
     /// libraries.
     #[cfg(feature = "direct")]

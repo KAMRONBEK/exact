@@ -1280,9 +1280,19 @@ error[verify.false] finding: A fact the app does not hold
   at        app.test.contract:7:3 (bytes 168..174)
 ```
 
+To see a value while you look for the cause, print it from `app.ts` with `console.log`. The report of a test that does not pass has what the functions of `app.ts` wrote in that test, in order, including a function that threw or ran too long:
+
+```text
+1 tests, 1 failed
+Console of "Add one raises the count" in app.test.contract:
+  [log] adding {"count":2}
+```
+
+`console.info`, `console.warn` and `console.error` work too. A report shows at most the newest 64 KiB of a test. In place of a line that holds part of a [secret](typescript.md#keep-a-secret) the test stored or the app tried to write, it names the secret. A test that passes shows no console. Neither does one that runs in a browser or on a device.
+
 If a step names a test ID that no element on screen has, the message says why. It suggests the nearest test ID in the source for a misspelt one. For one the source has, it says that the element is not on screen at that step, so look for the state or reply that shows it.
 
-Add `--json` for each test's file, inputs, failures, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
+Add `--json` for each test's file, inputs, failures, console lines, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
 
 On Windows, run `exact test windows` in the app folder. Each test without `on` or with `windows` in its list opens a real window on a private desktop. Each test starts with fresh app storage. Install the [Windows build tools](platforms/windows.md#install-the-tools) and the matching Windows host source. Exact builds a test program for the app.
 

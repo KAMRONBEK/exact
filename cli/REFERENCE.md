@@ -5059,6 +5059,13 @@ Its result, when it passes:
               "null"
             ]
           },
+          "console": {
+            "description": "What app.ts wrote to its console in a hostless test that did not pass.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "failures": {
             "items": {
               "type": "string"

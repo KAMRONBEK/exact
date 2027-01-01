@@ -2,7 +2,12 @@
 //! own empty store, which a reload keeps (LLP 1172.009.000 D6).
 use crate::test_faults::SUBJECT;
 use contract::SecretNames;
-use std::{cell::OnceCell, collections::BTreeMap, path::PathBuf};
+use exact_service_secrets::disclosure::Disclosure;
+use std::{
+    cell::OnceCell,
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 #[derive(Default)]
 pub(crate) struct Secrets {
@@ -10,6 +15,8 @@ pub(crate) struct Secrets {
     /// Read when the account or a request first needs a secret.
     names: OnceCell<Result<SecretNames, String>>,
     store: BTreeMap<String, String>,
+    /// Each name and value that the store held or was asked to keep in this test.
+    known: BTreeSet<(String, String)>,
     /// Whether somebody is signed in to an app that names no `auth.secret`.
     unnamed: bool,
 }
@@ -34,7 +41,37 @@ impl Secrets {
         self.names.get_or_init(read).as_ref().map_err(Clone::clone)
     }
 
+    /// Keep `value` out of the report of this test.
+    pub fn hide(&mut self, name: &str, value: &str) {
+        self.known.insert((name.into(), value.into()));
+    }
+
+    /// `lines` without those that hold part of a secret of this test, under the same rules as
+    /// the check of a call's own outcome.
+    pub fn withhold<'a>(&self, lines: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+        // One check for each value, because a check forgets the oldest values of a name.
+        let known = self.known.iter().map(|(name, value)| {
+            let check = Disclosure::default();
+            check.record(name, value);
+            (name, check)
+        });
+        let known: Vec<_> = known.collect();
+        let shown = |line: &String| {
+            let mut known = known.iter();
+            match known.find(|(_, check)| check.refuse_failure(line).is_some()) {
+                Some((name, _)) => {
+                    format!(
+                        "[left out: a console line that holds part of the kept secret `{name}`]"
+                    )
+                }
+                None => line.clone(),
+            }
+        };
+        lines.into_iter().map(shown).collect()
+    }
+
     pub fn seed(&mut self, name: &str, value: &str) {
+        self.hide(name, value);
         self.store.insert(name.into(), value.into());
     }
 

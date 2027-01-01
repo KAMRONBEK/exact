@@ -527,6 +527,8 @@ impl IbexAppCarrier {
     pub(crate) fn engine_for(&self, config: EngineConfig) -> Result<IbexEngine, RuntimeFault> {
         let mut engine = IbexEngine::new(config)?;
         engine.clock = self.engine.clock.clone();
+        #[cfg(feature = "test-zone")]
+        engine.share_console_of(&self.engine);
         if let Some(install) = &self.install_http {
             (install.stateless)(&mut engine);
         }

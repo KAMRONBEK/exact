@@ -681,6 +681,7 @@ impl DeferredReplies {
 pub(crate) struct Table {
     /// The date and zone that `app.ts` reads.
     pub clock: Option<exact_js_ibex::TestClock>,
+    pub console: crate::test_driver::console::Console,
     fetch: Prefixes,
     /// Each `defer fetch` or `defer call` that has held no reply. A reload drops its rule and
     /// keeps this.
@@ -1402,8 +1403,18 @@ impl exact_service_secrets::SecretStore for KeptSecrets {
         seen: Option<Option<&str>>,
         value: Option<&str>,
     ) -> Result<bool, String> {
+        // A Rust data source and a library write here without an offer.
+        if let Some(value) = value {
+            self.offered(name, value);
+        }
         let table = self.table(name)?;
         Ok(table.is_none_or(|mut t| t.secrets.write(name, seen, value)))
+    }
+
+    fn offered(&self, name: &str, value: &str) {
+        if let Some(faults) = &self.0 {
+            faults.lock().secrets.hide(name, value);
+        }
     }
 }
 

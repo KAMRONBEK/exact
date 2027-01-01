@@ -1212,8 +1212,11 @@ fn script(
         }) as _
     });
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());
-    let clock = faults.and_then(|table| table.lock().clock.clone());
-    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, clock, direct, streams)
+    let test = faults.and_then(|faults| {
+        let table = faults.lock();
+        Some((table.clock.clone()?, table.console.sink()))
+    });
+    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, test, direct, streams)
 }
 
 fn inline_carrier(running: impl FnOnce(ModuleNotice) -> Running, tell: Tell) -> Hostless {
