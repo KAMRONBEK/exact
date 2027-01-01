@@ -661,7 +661,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
 }
 
 #[test]
-fn placeholder_alternatives_need_a_fixed_input_in_an_ios_page() {
+fn placeholder_alternatives_need_a_fixed_input_on_ios_or_web() {
     let dir = crate::folder::Folder::new();
     let path = dir.join("app.contract");
     let field = r#"input aria-label="Catalog" placeholder=["Search by title", "Search"]"#;
@@ -670,14 +670,24 @@ fn placeholder_alternatives_need_a_fixed_input_in_an_ios_page() {
         let errors = contract::compile_path_ported_for_target(&path, host).err()?;
         Some(format!("{errors:?}"))
     };
-    assert_eq!(refusal(field, "ios"), None);
-    for invalid in ["[]", "[1]", r#"[""]"#] {
-        let broken = format!(r#"input aria-label="Catalog" placeholder={invalid}"#);
-        assert!(refusal(&broken, "ios").is_some(), "{invalid}");
+    for host in ["ios", "web"] {
+        assert_eq!(refusal(field, host), None);
+        for invalid in ["[]", "[1]", r#"[""]"#] {
+            let broken = format!(r#"input aria-label="Catalog" placeholder={invalid}"#);
+            assert!(refusal(&broken, host).is_some(), "{host}: {invalid}");
+        }
+        for tag in [
+            "textarea",
+            r#"input field-sizing="content""#,
+            r#"input type="checkbox""#,
+        ] {
+            let said = refusal(&field.replacen("input", tag, 1), host).expect(tag);
+            assert!(said.contains("fixed single-line input"), "{host}: {said}");
+        }
     }
-    for host in ["android", "linux", "macos", "web", "windows"] {
+    for host in ["android", "linux", "macos", "windows"] {
         let said = refusal(field, host).expect(host);
-        assert!(said.contains("needs iOS"), "{host}: {said}");
+        assert!(said.contains("one placeholder string"), "{host}: {said}");
     }
     // UIKit makes the field of an alert, so nothing of ours lays out its hint.
     let prompt = |field: &str| {

@@ -78,6 +78,7 @@ mod ground;
 mod grouped;
 pub(crate) mod head;
 mod height_drag;
+mod hint_fit;
 pub(crate) mod image_decoder;
 pub(crate) mod image_fade;
 mod img_dims;

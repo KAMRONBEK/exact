@@ -139,6 +139,8 @@ Keep links, buttons and other labels outside the `label`. Put conditions, loops,
 
 If the title sits elsewhere, give that `text` an `id` and set `aria-labelledby` on the field to that ID. The browser uses `aria-labelledby` first, then a nonempty `aria-label`, then the wrapping label’s title.
 
+A fixed single-line input can offer [several hints](../docs/site/pages/controls.md#text-fields), as in `input type="search" aria-label="Search books" placeholder=["Search by title or author", "Search"]`. The HTML starts with “Search”. The browser measures the hints in order using the `::placeholder` font and the space inside the padding. It chooses again when the field, font or hints change.
+
 To disable a group of controls while saving, put them in a `fieldset disabled=saving` block. When `saving` is true, the fieldset disables every `button`, `input`, `textarea` and `select` inside it except those in its first `legend`. Links stay available. A control’s own `disabled` condition and any outer fieldset’s rules still apply.
 
 To let a person open and close a section, use `details` with a `summary` as its first child:

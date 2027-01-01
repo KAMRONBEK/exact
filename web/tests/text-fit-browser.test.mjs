@@ -1,6 +1,6 @@
-/** `text-fit` on a text that wraps, as each browser shows it. */
+/** How the browser fits paragraphs and single-line input hints. */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
@@ -141,10 +141,10 @@ test('a page without a session shrinks its text too, also in a browser without `
   }, on);
 }, 60000);
 
-test('an embedded module shrinks its text too', async () => {
-  const app = join(work, 'embed'), site = join(app, 'out');
+async function embedded(name, source, run) {
+  const app = join(work, name), site = join(app, 'out');
   mkdirSync(app);
-  writeFileSync(join(app, 'app.contract'), live);
+  writeFileSync(join(app, 'app.contract'), source);
   writeFileSync(join(app, 'app.json'), '{"app":{"name":"Fit","id":"org.example.fit"}}');
   const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed', '--history', 'memory']);
   expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
@@ -157,17 +157,21 @@ test('an embedded module shrinks its text too', async () => {
         : route.fulfill({ path: join(site, path) });
     });
     await page.goto('https://app.test/');
-    await page.evaluate(async () => { await (await import('/index.js')).mount(document.querySelector('div')); });
-    await frames(page);
-    const whole = await size(page, 'clamp');
-    expect(await over(page, 'clamp')).toEqual([false, true]);
-    await press(page, 'wider');
-    expect(await size(page, 'clamp')).toBeGreaterThan(whole);
-    expect(await over(page, 'clamp')).toEqual([false, true]);
+    await run(page);
   } finally {
     await page.context().close();
   }
-}, 60000);
+}
+
+test('an embedded module shrinks its text too', () => embedded('embed', live, async page => {
+  await page.evaluate(async () => { (await import('/index.js')).mount(document.querySelector('div')); });
+  await frames(page);
+  const whole = await size(page, 'clamp');
+  expect(await over(page, 'clamp')).toEqual([false, true]);
+  await press(page, 'wider');
+  expect(await size(page, 'clamp')).toBeGreaterThan(whole);
+  expect(await over(page, 'clamp')).toEqual([false, true]);
+}), 60000);
 
 test('page styles can equal the last fitted size and the browser override', () => open('edits', `component App:
   state words = ${JSON.stringify(long)}
@@ -231,10 +235,13 @@ test('revealing a fixed box, breaking a word and changing the root size refit th
 
 test('a font that finishes loading changes the size in a fixed box', () => open('font', `component App:
   view:
-    column width=200 height=60:
+    column width=200:
       text "iiiiiiiiiiiiiiiiiiiiiiii" testId="word" font-family="Card, monospace" font-size=28 height=60 text-fit="shrink 25%"
+      input aria-label="Letters" placeholder=["iiiiiiiiiiiiiiii", "i"] width=180 font-family="Card, monospace" font-size=28
 `, [], async page => {
+  const hint = () => page.locator('input').getAttribute('placeholder');
   await frames(page);
+  expect(await hint()).toBe('i');
   expect(await size(page, 'word')).toBeLessThan(20);
   await page.route('**/card.ttf', route => route.fulfill({ path: join(import.meta.dir, 'fixtures/InterVariable.ttf') }));
   await page.evaluate(async () => {
@@ -244,6 +251,7 @@ test('a font that finishes loading changes the size in a fixed box', () => open(
     await document.fonts.ready;
   });
   await frames(page);
+  expect(await hint()).toBe('iiiiiiiiiiiiiiii');
   expect(await size(page, 'word')).toBe(28);
 }));
 
@@ -312,5 +320,154 @@ test('a ratio sizes the padded box while its lines shrink to the content height'
     const card = page.getByTestId('card');
     expect(await card.evaluate(node => node.getBoundingClientRect().height)).toBe(96);
     expect(await size(page, 'card')).toBeCloseTo(points, 1);
+  }
+}));
+
+const search = `component App:
+  state query = ""
+  action german:
+    setLocale("de")
+  action english:
+    setLocale("en")
+  view:
+    column:
+      Search(name="Catalog", longHint=t("long"), shortHint=t("short"))
+      input aria-label="Books" bind=query placeholder=[t("long"), t("short")] width=220 font-size=20
+      button "Deutsch" press=german testId="de"
+      button "English" press=english testId="en"
+
+component Search(name: string, longHint: string, shortHint: string):
+  view:
+    input type="search" aria-label=name placeholder=[longHint, shortHint] width="100%" box-sizing="border-box" padding=16 border="2px solid black" font-family="monospace" font-size=20
+`;
+
+test('a translated placeholder fits the content width and leaves the editor in place', async () => {
+  const app = join(work, 'search'), site = join(app, 'out');
+  mkdirSync(join(app, 'strings'), { recursive: true });
+  writeFileSync(join(app, 'app.json'), '{"app":{"name":"Fit","id":"org.example.fit"}}');
+  writeFileSync(join(app, 'app.contract'), search);
+  writeFileSync(join(app, 'strings/en.json'), JSON.stringify({ long: 'Find books', short: 'Find' }));
+  writeFileSync(join(app, 'strings/de.json'), JSON.stringify({ long: 'Nach Titel\r\noder Autor im Katalog suchen', short: 'Suchen' }));
+  const page = await publishedPage(app, site, browser);
+  try {
+    const html = readFileSync(join(site, 'index.html'), 'utf8');
+    expect(html.match(/<input\b[^>]+>/g).map(tag => tag.match(/ placeholder="([^"]*)"/)?.[1])).toEqual(['Find', 'Find']);
+    const field = page.locator('input[type=search]');
+    for (const [width, hint] of [[220, 'Find books'], [140, 'Find'], [220, 'Find books']]) {
+      await page.setViewportSize({ width, height: 400 });
+      await frames(page);
+      expect(await field.getAttribute('placeholder')).toBe(hint);
+    }
+    const change = async (language, hint) => {
+      // A pointer press would move focus away from the composing field.
+      await page.getByTestId(language).evaluate(el => el.click());
+      await page.waitForFunction(h => {
+        const fields = document.querySelectorAll('input');
+        return fields.length === 2 && [...fields].every(el => el.placeholder === h);
+      }, hint);
+    };
+    await change('de', 'Suchen');
+    await change('en', 'Find books');
+    await field.focus();
+    if (engine === 'chromium') {
+      await field.evaluate(el => {
+        el.addEventListener('compositionstart', () => el.composing = true);
+        el.addEventListener('compositionend', () => el.composing = false);
+      });
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.imeSetComposition', { text: 'かな', selectionStart: 1, selectionEnd: 2 });
+    } else {
+      await field.fill('かな');
+      await field.evaluate(el => el.setSelectionRange(1, 2));
+    }
+    const editor = await field.elementHandle();
+    const state = () => editor.evaluate(el => [
+      document.activeElement === el, el.value, el.selectionStart, el.selectionEnd, el.getAttribute('aria-label'),
+      !!el.composing, el.offsetWidth,
+    ]);
+    const before = await state();
+    expect(before.slice(0, 6)).toEqual([true, 'かな', 1, 2, 'Catalog', engine === 'chromium']);
+    await change('de', 'Suchen');
+    expect(await state()).toEqual(before);
+    await field.fill('');
+    expect(await field.evaluate(el => el.matches(':placeholder-shown') && el.placeholder)).toBe('Suchen');
+  } finally {
+    await page.context().close();
+  }
+}, 60000);
+
+test('an embedded placeholder stops fitting when its own mount ends', () => embedded('hints', `component App:
+  view:
+    input aria-label="Catalog" width=300 font-size=20 placeholder=["Find books", "Find"]
+`, async page => {
+  await page.evaluate(async () => {
+    const { mount } = await import('/index.js');
+    window.fields = [true, false].map(shadow => {
+      const host = document.body.appendChild(document.createElement('div'));
+      const app = mount(host, { shadow });
+      const root = (host.shadowRoot ?? host).querySelector('[data-exact-app]');
+      return { app, root, field: root.querySelector('input') };
+    });
+  });
+  const hints = () => page.evaluate(() => fields.map(({ field }) => field.placeholder));
+  await frames(page);
+  expect(await hints()).toEqual(['Find books', 'Find books']);
+  await page.evaluate(() => {
+    fields[0].app.destroy();
+    document.body.appendChild(fields[0].root);
+    for (const { field } of fields) field.style.width = '40px';
+  });
+  await frames(page);
+  expect(await hints()).toEqual(['Find books', 'Find']);
+  await page.evaluate(() => fields[1].app.destroy());
+}), 60000);
+
+test('a fixed input fits at the hint size and skips empty placeholders', () => open('hint-size', `component App:
+  state large = false
+  state first = "Find books"
+  state last = "Find"
+  action enlarge:
+    large = true
+  action change:
+    first = "Go"
+    last = ""
+  action clear:
+    first = ""
+  view:
+    column:
+      input aria-label="Catalog" width=150 font-family="monospace" font-size=14 placeholder=[first, last]
+        ::placeholder:
+          font-size=(large ? 36 : 14)
+      button "Large" testId="to-large" press=enlarge
+      button "Change" testId="to-change" press=change
+      button "Clear" testId="to-clear" press=clear
+`, [], async page => {
+  const hint = () => page.locator('input').getAttribute('placeholder');
+  await frames(page);
+  expect(await hint()).toBe('Find books');
+  await press(page, 'large');
+  expect(await hint()).toBe('Find');
+  await press(page, 'change');
+  expect(await hint()).toBe('Go');
+  await press(page, 'clear');
+  expect(await hint()).toBe('');
+}));
+
+test('a placeholder mounted later follows letter spacing at a fixed width', () => open('later', `component App:
+  state shown = false
+  action show:
+    shown = true
+  view:
+    column:
+      button "Show" testId="to-show" press=show
+      if shown:
+        input aria-label="Catalog" width=150 font-family="monospace" font-size=20 placeholder=["Find books", "Search", "Go"]
+`, ['--dev'], async page => {
+  await press(page, 'show');
+  const field = page.locator('input');
+  for (const [space, hint] of [[0, 'Find books'], [8, 'Search'], [20, 'Go']]) {
+    await field.evaluate((el, px) => el.style.letterSpacing = px + 'px', space);
+    await frames(page);
+    expect(await field.getAttribute('placeholder')).toBe(hint);
   }
 }));

@@ -285,6 +285,28 @@ pub(super) fn live_material(
     })
 }
 
+pub(crate) fn stepped_range(plan: &Plan, site: usize) -> bool {
+    super::literal(plan, site, PropId::Type).as_deref() == Some("range")
+}
+
+pub(crate) fn range_min(
+    plan: &Plan,
+    site: usize,
+    scope: &crate::expr::Scope,
+) -> Result<String, String> {
+    let Some(binding) = super::binding(plan, site, PropId::Min) else {
+        return Ok("0".into());
+    };
+    let value = crate::expr::lower(plan, binding.expr, scope)?;
+    if let Ok(text) = serde_json::from_str::<String>(&value) {
+        let mut props = exact_kernel_style::PropList::new();
+        props.set(PropId::Min, text.into());
+        return Ok(exact_kernel_style::Range::of(&props).min.to_string());
+    }
+    crate::expr::Helper::Number.require(plan);
+    Ok(format!("($num(String({value}))??0)"))
+}
+
 pub(crate) fn fills_slider(rules: &BTreeSet<String>) -> bool {
     let fill = |rule: &String| rule.starts_with("input[data-exact-slider-fill=");
     rules.iter().any(fill)

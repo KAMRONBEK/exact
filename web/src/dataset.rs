@@ -11,6 +11,12 @@ use std::ops::Range;
 #[path = "dataset-format.rs"]
 mod format;
 
+// A binding elsewhere supplies the attribute or style for these compiler markers.
+fn marker(word: &str) -> bool {
+    word == contract_lower::dataset::HINT_CHOICES_KEY
+        || contract_lower::part_colors::property(word).is_some()
+}
+
 pub(crate) fn attributes(
     plan: Option<&Plan>,
     value: &PropValue,
@@ -22,7 +28,7 @@ pub(crate) fn attributes(
         serde_json::from_str(text).map_err(|_| invalid)?;
     let mut out = String::new();
     for (word, value) in data {
-        if contract_lower::part_colors::property(&word).is_some() {
+        if marker(&word) {
             continue;
         }
         let name = field_name(&word)?;
@@ -199,7 +205,12 @@ pub(crate) fn field_name(raw: &str) -> Checked<String> {
         contract_lower::dataset::custom_name(raw)?;
         return Ok(raw.to_owned());
     }
-    if raw == "exact-gesture" || raw == contract_lower::dataset::PAN_KEY {
+    if matches!(
+        raw,
+        "exact-gesture"
+            | contract_lower::dataset::PAN_KEY
+            | contract_lower::dataset::HINT_CHOICES_KEY
+    ) {
         return Ok(format!("data-{raw}"));
     }
     crate::projection::props::data_name(raw)
@@ -223,11 +234,7 @@ fn hint_rules(plan: &Plan, name: &str, value: &Entry) -> Checked<()> {
 }
 
 fn attribute(plan: &Plan, name: &str, value: Entry) -> Checked<Option<String>> {
-    if name
-        .strip_prefix("data-")
-        .and_then(contract_lower::part_colors::property)
-        .is_some()
-    {
+    if name.strip_prefix("data-").is_some_and(marker) {
         return Ok(None);
     }
     let key = quote(name);
@@ -524,13 +531,16 @@ fn layout_words(plan: &Plan, code: Code) -> Checked<Vec<Word>> {
 }
 
 pub(crate) fn block_handles(plan: &Plan, site: usize) -> Checked<bool> {
+    has_key(plan, site, contract_lower::dataset::BLOCK_HANDLES_KEY)
+}
+
+pub(crate) fn has_key(plan: &Plan, site: usize, key: &str) -> Checked<bool> {
     let Some(binding) =
         crate::projection::props::binding(plan, site, exact_kernel_style::PropId::Dataset)
     else {
         return Ok(false);
     };
     let code = binding.expr;
-    let key = contract_lower::dataset::BLOCK_HANDLES_KEY;
     if !plan.any_instruction(vec![code], |op| {
         op.op == Opcode::Str && plan.str(exact_plan::StrId(op.args[0] as u32)) == key
     }) {

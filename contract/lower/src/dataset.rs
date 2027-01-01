@@ -537,6 +537,8 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Marks a placeholder binding that carries alternatives separated by line feeds.
+pub const HINT_CHOICES_KEY: &str = "exact-placeholder-choices";
 /// Dataset key for the size of a text field's hint.
 pub const HINT_SIZE_KEY: &str = "exact-placeholder-size";
 pub(crate) const HINT_SIZE: &str = "::placeholder font-size";
@@ -690,9 +692,9 @@ impl Lowerer<'_> {
             return Ok(None);
         }
         if self.profile == crate::Profile::Terminal
-            || !matches!(self.cx.named_host, None | Some("ios"))
+            || !matches!(self.cx.named_host, None | Some("ios" | "web"))
         {
-            return err("lower-attr-tag", "A list of `placeholder` alternatives needs iOS. Use one placeholder string on this host.", a.span);
+            return err("lower-attr-tag", "A list of `placeholder` alternatives needs iOS or the web. Use one placeholder string on this host.", a.span);
         }
         if tag != "input"
             || !crate::controls::sized_input(tag, attrs)
@@ -1176,7 +1178,7 @@ impl Lowerer<'_> {
             .iter()
             .find(|a| tag == "input" && hint_choices(a))
             .map(|a| Attr {
-                name: "exact-placeholder-choices".into(),
+                name: HINT_CHOICES_KEY.into(),
                 value: Expr::Str("true".into(), a.span),
                 span: a.span,
                 written: false,

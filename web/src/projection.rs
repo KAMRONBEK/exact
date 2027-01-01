@@ -671,6 +671,7 @@ pub(crate) fn project_plan<'p>(
     crate::orientation_lock::SCRIPT.publish(plan, &mut page, context.census);
     crate::wakelock::SCRIPT.publish(plan, &mut page, context.census);
     crate::text_fit::SCRIPT.publish(plan, &mut page, context.census);
+    crate::hint_fit::SCRIPT.publish(plan, &mut page, context.census);
     let fits = crate::view_that_fits::SCRIPT.publish(plan, &mut page, context.census);
     crate::autofocus::publish(plan, &mut page, context.census);
     let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);

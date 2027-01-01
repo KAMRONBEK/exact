@@ -3,7 +3,7 @@ use super::nodes;
 pub(crate) use super::nodes::Target;
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
-use crate::expr::{lower, Scope};
+use crate::expr::Scope;
 use crate::plan::Plan;
 use crate::sanitize::UrlSink;
 use exact_kernel_style::{NodeType, PropId, PropValue};
@@ -413,8 +413,8 @@ pub(crate) use data_names::{data_name, ACTIVE_SITE_WORD};
 #[path = "paint_parts.rs"]
 mod paint_parts;
 pub(crate) use paint_parts::{
-    fills_slider, install_rules, part_rule, pressable_reset, slider_paint, surface_paint,
-    SCRIPT_ROOT,
+    fills_slider, install_rules, part_rule, pressable_reset, range_min, slider_paint,
+    stepped_range, surface_paint, SCRIPT_ROOT,
 };
 
 pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool {
@@ -829,6 +829,9 @@ pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option
 
 /// The attribute that a write to the property changes on this element.
 pub(crate) fn written(plan: &Plan, site: usize, id: PropId) -> Option<(&'static str, Printer)> {
+    if id == PropId::Placeholder && crate::hint_fit::choices(plan, site) {
+        return Some((crate::hint_fit::ATTRIBUTE, Printer::String));
+    }
     let tag = direct(plan, site, PropId::SemanticTag).unwrap_or_default();
     let common = || match disposition(id) {
         Disposition::Attribute(name, printer, _) => Some((name, printer)),
@@ -936,6 +939,9 @@ pub(crate) fn expression_scoped(
         return crate::tab_keys::live_relation(plan, code, scope, value);
     }
     let retained = || keep(census, value.to_owned());
+    if id == PropId::Placeholder && crate::hint_fit::choices(plan, site) {
+        return Ok(script_attribute(crate::hint_fit::ATTRIBUTE, &retained()?));
+    }
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
         if value.is_empty() {
             return Ok("...{}".into());
@@ -1270,6 +1276,9 @@ pub(crate) fn attribute_at(
         .view_site_path(node.id)
         .ok_or("property has no plan site")?;
     let site = source.0 as usize;
+    if id == PropId::Placeholder && crate::hint_fit::choices(plan, site) {
+        return Ok(crate::hint_fit::markup(value.as_str().unwrap_or_default()));
+    }
     if id == PropId::DecorationStyles {
         let fonts = crate::decorations::change_letters(plan, site);
         return Ok(pick(fonts, " data-exact-fonts").into());
@@ -1481,20 +1490,3 @@ pub(crate) const RASTER_TINT: &str = "style tint_color on browser images needs a
 #[cfg(test)]
 #[path = "image_hint_tests.rs"]
 mod image_hint_tests;
-
-pub(crate) fn stepped_range(plan: &Plan, site: usize) -> bool {
-    literal(plan, site, PropId::Type).as_deref() == Some("range")
-}
-pub(crate) fn range_min(plan: &Plan, site: usize, scope: &Scope) -> Result<String, String> {
-    let Some(binding) = binding(plan, site, PropId::Min) else {
-        return Ok("0".into());
-    };
-    let value = lower(plan, binding.expr, scope)?;
-    if let Ok(text) = serde_json::from_str::<String>(&value) {
-        let mut props = exact_kernel_style::PropList::new();
-        props.set(PropId::Min, text.into());
-        return Ok(exact_kernel_style::Range::of(&props).min.to_string());
-    }
-    crate::expr::Helper::Number.require(plan);
-    Ok(format!("($num(String({value}))??0)"))
-}
