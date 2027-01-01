@@ -591,8 +591,9 @@ fn wraps_to_one_column(s: &BoxStyle) -> bool {
 }
 
 /// Whether the content width of an image among the items of the container follows from its own
-/// width, or else from a height in pixels or its natural size. The height of a row that stretches
-/// it, which can also come from the boxes around the row, would set its width.
+/// width, or else from its natural size or a height: one in pixels, or a percentage of one that the
+/// style of the container gives. The height of a row that stretches it, which can also come from the
+/// boxes around the row, would set its width.
 fn image_width_is_simple(s: &BoxStyle, container: &BoxStyle) -> bool {
     let in_row = !container.flex_direction.is_column();
     let stretched = matches!(
@@ -602,8 +603,31 @@ fn image_width_is_simple(s: &BoxStyle, container: &BoxStyle) -> bool {
     s.size[0].is_nonneg_finite_px()
         || (s.size[0].is_auto() || s.size[0].is_percentage())
             && [s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 2]
-            && (s.size[1].is_nonneg_finite_px() || s.size[1].is_auto() && !(in_row && stretched))
+            && (s.size[1].is_nonneg_finite_px()
+                || s.size[1].is_auto() && !(in_row && stretched)
+                || s.size[1].is_percentage() && container.size[1].is_nonneg_finite_px())
             && !(in_row && !s.flex_basis.is_auto())
+}
+
+/// The height inside a box whose style gives its height in pixels, where neither the box around it
+/// gives it another nor its limits or its padding follow the sizes of that box.
+#[cold]
+fn given_inner_height(node: NodeKey, tree: &dyn LayoutTree) -> Option<U> {
+    let (s, calc) = (tree.style(node), tree.calc_table());
+    let in_pixels = |v: LengthValue| v.is_auto() || v.is_nonneg_finite_px();
+    let others = [s.min_size[1], s.max_size[1], s.padding[0], s.padding[2]];
+    // A `contents` box is none: its items are those of the box around it.
+    let around = core::iter::successors(tree.parent(node), |&at| tree.parent(at))
+        .map(|at| tree.style(at))
+        .find(|around| around.display != Display::Contents);
+    if !others.into_iter().all(in_pixels)
+        || around.is_some_and(|around| s.may_get_height_from(around))
+    {
+        return None;
+    }
+    let space = ConstraintSpace::default();
+    let metrics = BoxMetrics::new(s, [None; 2], None, calc, Some(&space)).ok()?;
+    Some(metrics.clamp(1, metrics.size[1]?) - metrics.edges[1])
 }
 
 /// The min-content and max-content contributions of an item with a limit that is a keyword.
@@ -971,7 +995,13 @@ fn simple_flex_intrinsic(
                         return None;
                     }
                     let edges = cpad[0] + cpad[2] + cs.border.top + cs.border.bottom;
-                    let height = resolve_border_axis(cs.size[1], None, cs.box_sizing, edges, calc)?;
+                    let basis = if cs.size[1].is_percentage() {
+                        Some(given_inner_height(node, tree)?)
+                    } else {
+                        None
+                    };
+                    let height =
+                        resolve_border_axis(cs.size[1], basis, cs.box_sizing, edges, calc)?;
                     let known = [None, height.map(|height| height - edges)];
                     let [width, _] = measure_image(cs, src.as_ref(), known, [cedges, edges])?;
                     MinMaxSizes::fixed(clamp_c(width + cedges))
