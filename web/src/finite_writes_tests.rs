@@ -418,3 +418,32 @@ component Inner:
     }
     assert!(fills >= 8 && deepest >= 4);
 }
+
+#[test]
+fn a_send_of_text_and_a_literal_needs_no_check_even_when_the_action_divides() {
+    let (_dir, mut request) = crate::regressions_tests::fixture(
+        r#"component App:
+  state count = 10
+  mutation saved as shape string
+  action run(d: number):
+    count = count / d
+    send saved = save("note", 17)
+  view:
+    column:
+      button "Run" press=run(2)
+      text count
+      text match saved { case some(s) => s, case none => "idle" }
+"#,
+    );
+    std::fs::write(
+        request.app.join("app.ts"),
+        "export function save(s: string, n: number) { return s; }",
+    )
+    .unwrap();
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let page = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(page.contains("NonFiniteValue"));
+    assert!(!page.contains("args.forEach(finite)"));
+    assert!(!page.contains("finite(17)"));
+}

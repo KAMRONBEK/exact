@@ -307,7 +307,7 @@ export function registerGlides({ cli, engine }) {
       });
     }));
 
-  const shorter = change => visit('element', 'release', async open => {
+  const shorter = () => visit('element', 'release', async open => {
     for (const [row, block] of ends) await open(async page => {
       const past = page.getByTestId('rows').evaluate(async list => {
         let most = 0, last = 0, still = 0;
@@ -325,11 +325,36 @@ export function registerGlides({ cli, engine }) {
       const last = block === 'start' ? 159 : row;
       expect(await miss(page, last, 'end'), `${row} ${block}`).toBeWithin(-1, 2);
     });
-  }, { change, rows: { heights: [40, 40, 40], estimate: 120 } });
+  }, { rows: { heights: [40, 40, 40], estimate: 120 } });
   test('a smooth reveal near the end rests on its row when rows are shorter than the estimate', () => shorter());
+  // Put the first frame just short of the estimate. Measuring shorter rows moves the
+  // destination behind that frame. Use an interior row so the rail cannot clamp the overshoot.
+  const crossed = change => visit('element', 'release', open => open(async page => {
+    await page.getByTestId('rows').evaluate(port => {
+      const scroll = port.scrollTo.bind(port);
+      port.scrollTo = options => {
+        if (options.behavior !== 'smooth') return scroll(options);
+        port.scrollTo = next => {
+          if (next.top < port.scrollTop) {
+            window.correction = next.behavior;
+            port.scrollTo = scroll;
+          }
+          return scroll(next);
+        };
+        scroll({top: options.top - 100, behavior: 'instant'});
+      };
+    });
+    await press(page, 'down-start');
+    await rest(page);
+    const correction = await page.evaluate(() => window.correction);
+    expect(correction).toBeDefined();
+    expect(correction, 'the scroll reverses smoothly').toBe('instant');
+    expect(await miss(page, 50, 'start')).toBeWithin(-1, 2);
+  }), { change, rows: { heights: [40, 40, 40], estimate: 120 } });
+  test('a smooth reveal stops as soon as it crosses its revised destination', () => crossed());
   test('seed keeps a smooth reveal on its way to the first estimate', async () => {
     const change = html => once(once(html, 'ahead<=-1', 'false'), 'Math.min(left,ahead)', 'left');
-    expect(await rejectionMessage(shorter(change))).toMatch('the scroll flies past the end');
+    expect(await rejectionMessage(crossed(change))).toMatch('the scroll reverses smoothly');
   });
 
   const landings = blocks.map(block => [block, block === 'nearest' ? 'end' : block]);

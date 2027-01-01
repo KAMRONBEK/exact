@@ -288,7 +288,8 @@ test('a pinch keeps the point between the fingers, and cx and cy move it from th
       const touch = (type, apart) => cdp.send('Input.dispatchTouchEvent', {type,
         touchPoints: apart === undefined ? [] : [-apart, apart].map((by, id) => ({id, x: x + dx + by, y: y + dy}))});
       await touch('touchStart', 20);
-      for (const apart of [25, 30, 40]) await touch('touchMove', apart);
+      // Chromium delivers the two moves separately. Keep the first below pan slop even at half scale.
+      for (const apart of [22, 25, 30, 40]) await touch('touchMove', apart);
       const [left, top, held] = await look();
       await touch('touchEnd');
       await page.waitForFunction(id => !document.querySelector(`[data-testid=${id}]`).getAnimations().length, id);
@@ -306,6 +307,10 @@ test('a pinch keeps the point between the fingers, and cx and cy move it from th
     // The computed value is 3.5e-07px.
     near(await pinch('hair', [-40, -20]), [40, 20]);
     near(await pinch('origin', [-40, -20]), [140, 50]);
+    for (const id of ['small', 'large']) {
+      near(await pinch(id, [-20, -10]), [20, 10]);
+      near(await pinch(id, [10, 5]), [-10, -5]);
+    }
   }, 'chromium', `component App:
   state said = ""
   action drop(x: number, y: number, s: number, vx: number, vy: number, vs: number):
@@ -317,5 +322,45 @@ test('a pinch keeps the point between the fingers, and cx and cy move it from th
       ${photo('moved', 'photo-transform', 'translate="10% 12px"')}
       ${photo('hair', 'photo-transform', 'translate="0.00000035px 12px"')}
       ${photo('origin', 'photo-transform(cx=100, cy=30)', '')}
+      column width=300 scale=0.5:
+        ${photo('small', 'photo-transform', 'translate="12px 8px"')}
+      column width=300 scale=2:
+        ${photo('large', 'photo-transform', 'translate="12px 8px"')}
 `);
 });
+
+test('a drag follows both axes through a scaled parent, a nested press and a photo handle', () =>
+  withPage(async page => {
+    for (const id of ['axes', 'nested', 'handle']) {
+      const photo = page.getByTestId(id);
+      await photo.scrollIntoViewIfNeeded();
+      await photo.hover();
+      const {x, y, width, height} = await photo.boundingBox();
+      await page.mouse.down();
+      const move = d => page.mouse.move(x + width / 2 + d, y + height / 2 + d);
+      await move(24);
+      const start = await photo.boundingBox();
+      await move(44);
+      const end = await photo.boundingBox();
+      await page.mouse.up();
+      expect([end.x - start.x, end.y - start.y], id).toEqual([20, 20]);
+    }
+  }, 'chromium', `component App:
+  state said = ""
+  action note:
+    said = "held"
+  action measure(w: number, h: number, pw: number, ph: number):
+    said = "ready"
+  action drop(x: number, y: number, s: number, vx: number, vy: number, vs: number):
+    said = "dropped"
+  view:
+    column width=400 padding=80 gap=100:
+      text said
+      column scale="0.5 1":
+        box width=200 height=100 gesture="photo-transform" transformrelease=drop testId="axes"
+      column scale=2 width=200 height=100 gesture="photo-transform" transformrelease=drop testId="nested":
+        box width=200 height=100 gesture="long-press" longpress=note
+      column scale=0.5 width=200 height=100 overflow="hidden":
+        column id="picture" width=200 height=100 translate="10% 0px" scale=1 testId="handle":
+          box width=200 height=100 transformDragFor="picture" transformgeometry=measure transformrelease=drop
+`));

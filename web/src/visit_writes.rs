@@ -489,6 +489,7 @@ impl Graph {
                     }
                 }
                 O::Send => {
+                    self.send(code, op.pc, args);
                     let source = StrId(op.args[1] as u32);
                     if let (Some(action), Some(indices)) = (action, self.url_args.get(&source)) {
                         let values = indices

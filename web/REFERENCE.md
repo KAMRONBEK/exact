@@ -1459,6 +1459,18 @@ control's padding box, just inside its border, before translation, rotation
 and scale. See [gestures](../docs/site/pages/motion.md#gestures) for a photo
 that zooms at the tapped point.
 
+Drags and photo transforms account for each ancestor's `scale` on each axis.
+Inside a column with `scale=0.5`, a 20 CSS pixel drag moves the photo by
+40 layout units.
+The point between the fingers stays under them as the photo scales.
+The `pinch` and `pinchrelease` actions report the midpoint in viewport
+coordinates and the change in distance between the fingers on screen.
+
+```text
+column width=300 scale=0.5:
+  box width=300 height=120 background-color="-exact-fill" gesture="photo-transform"
+```
+
 A standalone publisher reads the motion module from the path in
 `EXACT_WEB_MOTION_WASM`. To build that module, run this command in the
 matching checkout. Add `--features pinch` if the app has a `pinch` or
@@ -1632,9 +1644,9 @@ Converting the result to text can print any of these values. Numeric equality
 in a condition follows IEEE 754.
 
 The engine refuses non-finite numbers in state writes, numeric derives, keys
-and the arguments of a mutation sent over HTTP. On the web, a mutation in
-`app.ts` can receive a non-finite argument, so check for one in the function. A
-non-finite argument of a resource [fails only that
+and arguments to HTTP and `app.ts` mutations. For example, when
+`d` is zero, `send saved = save(1 / d)` rolls back the turn before `save`
+runs. A non-finite argument of a resource [fails only that
 read](../docs/site/pages/contract.md#read-a-resource), and the rest of the turn
 runs. An action also checks the numbers inside records, lists and options it
 receives or stores. If `count` is zero, the assignment

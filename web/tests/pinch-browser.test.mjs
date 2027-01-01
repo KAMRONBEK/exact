@@ -94,6 +94,20 @@ published('a pinch reaches its action, and the page keeps its own zoom', 'pinch'
   await touch('touchEnd');
   await ends('released:0.5@550,300 ');
 
+  // The pinch reports viewport distances and positions even under unequal scales.
+  const stretch = scale => page.getByTestId('grid').evaluate((node, scale) => {
+    node.parentElement.style.transformOrigin = scale ? '0 0' : '';
+    node.parentElement.style.scale = scale;
+  }, scale);
+  await stretch('0.5 1');
+  await touch('touchStart', [50, 300], [150, 300]);
+  await touch('touchMove', [100, 250], [100, 400]);
+  await frames();
+  expect(await text('at')).toBe('100,325');
+  await touch('touchEnd');
+  await ends('grid:1.5@100,325 ');
+  await stretch('');
+
   // One finger scrolls.
   await page.getByTestId('grid').evaluate(node =>
     node.addEventListener('scrollend', () => { node.dataset.rested = ''; }, {once: true}));

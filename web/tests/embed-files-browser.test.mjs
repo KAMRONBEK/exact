@@ -327,6 +327,7 @@ export const roster = {'drawing-label': {view: class {
     column:
       box width=200 height=80 gesture="tap(taps=2)" dblclick=zoom testId="tap"
       text across.toString() testId="across"
+      box width=200 height=80 gesture="photo-transform" testId="photo"
 `);
   names['/windowed/'] = app('windowed', 'windowed', windowed, '--history', 'document');
   for (const [name, ...parts] of versions) names[`/${name}/`] = app(name, name === 'other' ? 'other' : 'shop', named(...parts));
@@ -798,9 +799,10 @@ test('a right-to-left swipe yields at the leading edge of its frame', () => besi
   }
 }), 60_000);
 
-test('a tap on a scaled box reads the styles and matrices of its frame', () => beside(async page => {
+test('a photo drag and a tap on a scaled box read the styles and matrices of their frame', () => beside(async page => {
   await page.evaluate(async () => {
     const frame = document.body.appendChild(document.createElement('iframe'));
+    frame.height = 300;
     (await import('/tap/index.js')).mount(frame.contentDocument.body);
   });
   const app = page.frameLocator('iframe'), card = app.getByTestId('tap');
@@ -816,6 +818,14 @@ test('a tap on a scaled box reads the styles and matrices of its frame', () => b
   await page.mouse.dblclick(x + 50, y + 20);
   await until(async () => await app.getByTestId('across').textContent() !== '0', 'the tap');
   expect(Number(await app.getByTestId('across').textContent())).toBeCloseTo(100, 1);
+  const photo = app.getByTestId('photo');
+  await photo.hover();
+  const start = await photo.boundingBox();
+  await page.mouse.down();
+  await page.mouse.move(start.x + 120, start.y + 40);
+  await page.mouse.move(start.x + 140, start.y + 40);
+  expect((await photo.boundingBox()).x - start.x).toBeCloseTo(20);
+  await page.mouse.up();
 }), 60_000);
 
 test('an app in a frame uses the window of the frame', () => beside(async page => {

@@ -834,6 +834,7 @@ pub(super) fn lower_ops(
                 Opcode::Send => {
                     effects::send(
                         plan,
+                        code,
                         (ops, at),
                         &mut stack,
                         send_key.take(),

@@ -6,6 +6,7 @@ use exact_plan::bytecode::Instruction;
 /// Prints the send at `ops[at]`, with its `key` if the mutation has one for each item.
 pub(super) fn send(
     plan: &Plan,
+    code: Code,
     (ops, at): (&[Instruction], usize),
     stack: &mut Slots,
     key: Option<String>,
@@ -65,7 +66,12 @@ pub(super) fn send(
         };
         statements.push_str(&format!("send({id},{},[{data}]{keyed});", quote(name)));
     } else if plan.facts.app_module.has_source(name) {
-        let args = crate::app_data::esm::source_arguments(plan, name, &args)?;
+        use crate::app_data::esm;
+        let args = esm::encode_arguments(plan, name, &args, |index, ty, arg| {
+            let site = finite_writes::Site::Send(code, i.pc, index);
+            let arg = finite_writes::send_argument(plan, ty, site, arg);
+            esm::encode_arg(plan, ty, &arg, 0)
+        })?;
         let args = crate::commands::ordered_send(plan, name, format!("[{args}]"));
         statements.push_str(&format!("send({id},{},{args}{keyed});", quote(name)));
     } else {

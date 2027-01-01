@@ -381,7 +381,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       cancel();
       let path=event.composedPath();
       const {key}=event,from=node.scrollTop;
-      if(event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||path[0].closest(fields))return;
+      if(event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return;
       if(path[0]===document.body)path=pressed;
       const at=path.indexOf(node);
       // A scroller in the row takes the key.
@@ -389,7 +389,10 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       // A list that has not moved by then does not have the key, and its next scroll has another cause.
       if(key==='End'?from+node.clientHeight+1<node.scrollHeight:key==='Home'&&from>0){
         aim(state.next,key==='End'?state.next.length-1:0);
-        travel={event,from,late:event.timeStamp+500};
+        // A field can keep the key or let the browser scroll the list. In the former
+        // case a later, unrelated scroll must not finish the trip.
+        const limit=path[0]?.closest?.(fields)?(key==='End'?node.scrollHeight-node.clientHeight:0):null;
+        travel={event,from,late:event.timeStamp+500,limit};
       }
     },early);
     for(const name of ['blur','wheel','touchstart'])node.addEventListener(name,cancel,options);
@@ -397,7 +400,10 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*}else{*//*}end-keys*/
   scrollTarget.addEventListener('scrollend',()=>{
     /*end-keys{*/// The end of an earlier scroll can come after the key.
-    if(travel&&node.scrollTop!==travel.from)travel.done=true;/*}else{*//*}end-keys*/
+    if(travel&&node.scrollTop!==travel.from){
+      if(travel.limit!==null&&Math.abs(node.scrollTop-travel.limit)>1)travel=null;
+      else travel.done=true;
+    }/*}else{*//*}end-keys*/
     state.scrolling=false;/*loose{*/
     if(state.marks&&!state.exact)windowSettle(state);/*}else{*//*}loose*/
     queue();
