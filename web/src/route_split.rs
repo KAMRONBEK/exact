@@ -12,8 +12,8 @@ mod sheets;
 mod storage;
 use sheets::sheet_rows;
 pub(crate) use sheets::{
-    has_sheet_preferences, limits_stops, owns_stops, presents_declared, sheet_notes, sheet_runtime,
-    sheet_selector, sheet_style,
+    back_script, has_sheet_preferences, limits_stops, names_back, owns_stops, presents_declared,
+    sheet_notes, sheet_runtime, sheet_selector, sheet_style,
 };
 
 const SPLIT_MINIMUM_PX: u16 = 900;
@@ -623,17 +623,6 @@ pub(crate) fn modal_attrs(value: &str, key: &str, role: bool, sizing: &str) -> S
     // A stack row can already bind v in the size expression.
     let mode = if sizing.is_empty() { "v" } else { "$p" };
     format!("...(({mode},m={mode}==='modal'||{mode}==='sheet'||{mode}==='fullscreen')=>({{navigationpresentation:{mode},'data-route-modal':m?{key}:null{dialog}{sizing}}}))({value})")
-}
-
-/// Compact Escape-key dismissal runtime for modal route panes (`LLP 1245`, P9: 0 B when unused).
-pub(crate) fn modal_escape_js(plan: &Plan) -> String {
-    let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
-    let back = "turn(()=>{nav=routeMove('back',nav);})";
-    let back = match plan.facts.route_options.slide {
-        true => format!("routeSlide(()=>{back})"),
-        false => back.into(),
-    };
-    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();{back};}}}});")
 }
 
 /// Append cold HTML attributes for a modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).

@@ -515,7 +515,7 @@ impl<'a> NodeContext<'a> {
                     let head = (node.node_type == NodeType::Head as u8)
                         .then(|| crate::head::field(prop))
                         .flatten();
-                    if sheets && prop == PropId::NavigationBack {
+                    if prop == PropId::NavigationBack && split::names_back(plan) {
                         let name = read(census);
                         attrs.push(format!("'data-sheet-back':{name}"));
                     }
