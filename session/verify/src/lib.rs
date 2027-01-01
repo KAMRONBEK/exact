@@ -15,6 +15,7 @@ mod child;
 mod facts;
 mod failure_replay;
 mod failure_view;
+mod kept_grid;
 mod key;
 mod native;
 mod properties;
@@ -128,6 +129,8 @@ pub const PARTIAL_MODEL: &str =
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seed {
+    #[cfg(test)]
+    KeptGrid(kept_grid::tests::Fault),
     /// A walk cut by its budget reports no cut.
     CutClaimsWhole,
     /// A counterexample drops its last input, so it does not replay.
@@ -411,8 +414,9 @@ fn walked(
             .filter(|k| matches!(k, PropertyKind::After(_) | PropertyKind::Clock))
             .collect();
     }
-    let development = || CoreEngine::compiled_for_verification(compiled, SESSION);
-    let walk = match (calls, options.seed, options.built) {
+    let development =
+        || CoreEngine::compiled_for_verification(compiled, SESSION).map(kept_grid::engine::prepare);
+    let mut walk = match (calls, options.seed, options.built) {
         _ if collection => {
             let (platform, offline) = (options.platform, options.offline_images);
             let make = || test_driver::verification_collection(app, platform, offline);
@@ -447,7 +451,19 @@ fn walked(
     let mut tested = BTreeMap::new();
     for test in &tests {
         options.wanted()?;
-        let (claim, urls) = authored::check(test, sessions, walk_only && calls, &journal);
+        let (claim, urls, passed) = authored::check(test, sessions, walk_only && calls, &journal);
+        if let Some(run) = passed {
+            walk.kept.authored(
+                test,
+                &run,
+                sessions,
+                compiled,
+                &context,
+                &mut world,
+                options,
+                walk.walked.states,
+            );
+        }
         props.push(claim);
         for route in urls.iter().filter_map(|url| table.matches(url)) {
             tested.entry(route.name).or_insert(test.name.as_str());
@@ -463,6 +479,7 @@ fn walked(
         options,
         [urls, requests, single_results],
     );
+    claims.extend(walk.kept.claims(plan, &walk.walked));
     claims.push(facts::termination(termination, app, options.seed));
     let left = !world.unanswered.is_empty();
     if left {

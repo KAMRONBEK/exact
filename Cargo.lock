@@ -4580,6 +4580,8 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-js-ibex-compile",
+ "exact-kept",
+ "exact-kept-store",
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",

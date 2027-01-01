@@ -312,7 +312,12 @@ fn packet<C>(plan: &Plan, work: &Work<C>, earlier: bool) -> Reply {
     }
 }
 
-fn sample(plan: &Plan, ty: TypesId, earlier: bool, remaining: &mut usize) -> Option<Value> {
+pub(crate) fn sample(
+    plan: &Plan,
+    ty: TypesId,
+    earlier: bool,
+    remaining: &mut usize,
+) -> Option<Value> {
     *remaining = remaining.checked_sub(1)?;
     let row = plan.type_(ty);
     Some(match row.kind {

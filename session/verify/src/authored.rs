@@ -48,14 +48,15 @@ fn require_handler(input: &Input, handler: &Handler) -> Result<(), String> {
     Ok(())
 }
 
-/// The claim for one test, and each URL that it reached if it passed.
+/// The claim, reached URLs, and the recorded run when the test passes.
 pub fn check(
     test: &TestDecl,
     app: TestApp<'_>,
     supplied_answers: bool,
     journal: &Journal,
-) -> (Claim<String>, Vec<String>) {
+) -> (Claim<String>, Vec<String>, Option<test_driver::TestResult>) {
     let mut reached = Vec::new();
+    let mut passed = None;
     let mut checked = || -> Result<(Outcome, String), String> {
         if supplied_answers {
             return Err("the walk's supplied app answers cannot start a fresh test session".into());
@@ -63,14 +64,14 @@ pub fn check(
         let requests = test_driver::checks_requests(&test.steps);
         let run = || {
             let (result, _) = app.authored(test).map_err(|(_, why)| why)?;
-            let incomplete = result.unknown.map(|(_, reason)| reason);
+            let incomplete = result.unknown.clone().map(|(_, reason)| reason);
             if let Some(reason) = &incomplete {
                 if result.assertions.is_empty() {
                     return Err(reason.clone());
                 }
             }
-            let checkpoint = result.checkpoint.ok_or("the test has no checkpoint")?;
-            let turns = result.turns;
+            let checkpoint = result.checkpoint.clone().ok_or("the test has no checkpoint")?;
+            let turns = &result.turns;
             if !result.failures.is_empty() {
                 return Err(messages(result.failures).join("; "));
             }
@@ -85,13 +86,17 @@ pub fn check(
             };
             let root = url.clone();
             let urls: Vec<_> = turns.iter().map(|turn| turn.url.clone()).collect();
-            let inputs: Vec<_> = turns.into_iter().map(|turn| turn.input.to_string()).collect();
-            let observed = (messages(result.assertions), result.request_mismatches, incomplete);
-            Ok((root, inputs, observed, checkpoint, urls))
+            let inputs: Vec<_> = turns.iter().map(|turn| turn.input.to_string()).collect();
+            let observed = (
+                messages(result.assertions.clone()),
+                result.request_mismatches.clone(),
+                incomplete,
+            );
+            Ok((root, inputs, observed, checkpoint, urls, result))
         };
 
         let start = Instant::now();
-        let (root, inputs, observation, _, urls) = run()?;
+        let (root, inputs, observation, _, urls, result) = run()?;
         let depth = (inputs.len() - 1) as u32;
         let states = u64::from(depth) + 1;
         let evidence = Evidence::Tested(Walked {
@@ -110,9 +115,10 @@ pub fn check(
         });
         if observation.0.is_empty() {
             reached = urls;
+            passed = Some(result);
             return Ok((Outcome::Held { evidence }, "the authored test passed".into()));
         }
-        let (_, again, repeated, checkpoint, _) = run()?;
+        let (_, again, repeated, checkpoint, _, _) = run()?;
         let counterexample =
             Replayed::observed((&inputs, &observation), (again, repeated), checkpoint)?;
         let mut detail = observation.0.join("; ");
@@ -134,7 +140,7 @@ pub fn check(
     let (outcome, detail) = checked.unwrap_or_else(|obligation| {
         (Outcome::Unknown { obligation }, "authored test unconfirmed".into())
     });
-    (Claim::authored(test.name.clone(), outcome, detail), reached)
+    (Claim::authored(test.name.clone(), outcome, detail), reached, passed)
 }
 
 #[cfg(test)]

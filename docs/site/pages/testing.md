@@ -1566,22 +1566,29 @@ exact type macos search "Milk"
 
 ## Walk the app with exact verify
 
-`exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:
+`exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each ordinary request, and delivers replies late, twice and out of order. It prints one claim for each fact:
 
 - `no-runtime-error`: no input made the engine fail.
 - `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit. The number of pages in `routes` is no limit either, because each `push` adds a visit, as when two pages open each other. So an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
 - `urls`: each state the walk reached matches a cold open at its URL. It compares the screens in the router, not what they show, so it does not find a screen that [reads its item from an ordinary state](contract.md#keep-the-item-in-the-route). When a [guard](sign-in.md#show-screens-only-to-signed-in-people) redirects a new visitor, the walk opens the URL again with the values that the state keeps with `persist`, as the app's next launch does. If the guard still redirects, the claim holds and names those URLs, because the walk has not shown that their pages open again. A URL that opens another page fails, and so does a redirect that loses the address. If the page is blank, the claim is `unknown`.
 - `reachability`: the walk or a passing test in `app.test.contract` reached every declared route. The walk types nothing and gets no answers, so it cannot sign in with a form. In an app with a [guard](sign-in.md#show-screens-only-to-signed-in-people), write a test that signs in and opens each page behind it. Until then the claim is `unknown` and names the pages that are left. One of them can be the not-found page: open an address that no route has.
 - `controls`: every control has a role and a name.
-- `requests`: each request the walk reaches fails once in a separate run, with each kind of failure.
+- `requests`: each ordinary request the walk reaches fails once in a separate run, with each kind of failure. Requests of a kept mutation belong to `kept-interruptions` instead. A lost connection leaves that mutation pending.
+- `kept-interruptions`, one claim for each kept mutation, named by `mutation` in JSON: a press that sends it runs through an interruption grid. That is the first one the walk reaches, or else the one in the first passing test of `app.test.contract` that sends it. The claim counts the cells. It checks work at most once per admitted send, records at release and until the app clears the outcome, owner isolation, and the proof for each mutation handler that runs. The grid interrupts saves, requests and replies with connection loss, late attempts, relaunches, source changes and rollbacks, owner changes, another window, and a failed save. Impossible combinations are omitted. The claim is `unknown` when neither the walk nor a test reaches a sending press, when a state cannot be replayed, or when the budget leaves cells unrun.
 - `single-results`: replies arrive late, twice and newer first.
 
 Each claim has one of four outcomes:
 
 - `held`: the claim names its evidence.
-- `false`: the claim carries a counterexample, which is the inputs from launch and a failing test you can add to `app.test.contract`.
+- `false`: the claim carries a counterexample, which is the inputs from launch and a failing test you can add to `app.test.contract`. An interruption that authored steps cannot express carries its exact boundary trace instead.
 - `unknown`: the claim names what would decide it, such as a limit on a list or a reply for a request.
 - `not proven`: the analysis cannot decide the claim, and no edit of the app changes that. The claim gives the reason. JSON spells it `not-proven`.
+
+The grid counts each admitted `send`, including several in an action or a handler. A disabled or replaced control sends nothing, and a prefix that its outcome replaces stops replaying. The grid reads the disk when a request leaves, with a storage reply held back. It takes an app clear from its `none` or another admitted send. A proved failure needs no outcome record. Each `then` needs the server's saved answer; each `on failed` needs a refusal, a closed id, or proof that no attempt can arrive. Working cells wait for a real repeat answered 409 before the model finishes its work. Worked cells with connection loss or a relaunch check answers and refusals.
+
+For every mutation with `for`, the grid sets the value of that expression itself, including when it reads `""`. The value changes in every window of the shared runtime. This checks owner isolation for expressions such as `account.subject`, a resource or a record field. It does not test the app's sign-in flow or credentials.
+
+The interruption grid assumes that the app's server claims an operation id before work, commits the answer with the work, repeats answers and refusals, closes ids, and remembers them for `within`. It tests a model of that server with generated answers of the declared type. It builds the replay plans once per walk, takes each cell from the walk's budget, and checks for cancellation between cells. A fault keeps its trace even if the operation then fails to settle. Without `closes`, the model remembers ids for `keep` plus 60 s and refuses older ids. The grid does not test the app's server, a device's storage durability, or a real process being killed. An app without `keep` runs no grid and gets no additional claim.
 
 A false or unknown claim makes the command exit with status 1. Otherwise the verdict is `verified (hostless)`. A claim that is not proven does not fail the command, but it is no proof: the verdict counts it, as in `verified (hostless): 6 held, 0 false, 0 unknown, 1 not proven`.
 
@@ -1593,7 +1600,7 @@ Each run compiles the app again with the settings of the command you run: its en
 
 The walk also does not run a command that needs a host, such as `saveFile` or `share`. It runs the rest of the action and adds a `host-commands` claim that is `not proven` and names each command. An app that uses another construct the walk cannot run gets `verify.incomplete` and no walk.
 
-The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`.
+The walk stops at 6 inputs after an open and a budget of 400 states and interruption cells. Change those bounds with `--depth` and `--states`.
 
 `exact verify` waits for the verdict. Every five seconds it prints the walk’s handle and elapsed time to stderr. Pressing Ctrl-C stops the command and leaves the walk running. Use `exact handles` to find its handle.
 

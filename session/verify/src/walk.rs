@@ -8,7 +8,7 @@ use crate::key::{self, Observed};
 use crate::scene_checks::{check_pointer_reachability, OccludedControl};
 use crate::symmetry::{canonicalize_orbit, OrbitState, OrbitValue, SymmetryReport};
 use crate::world::{CallReleases, Released, World};
-use crate::{requests, results, urls, Options};
+use crate::{kept_grid, requests, results, urls, Options};
 use contract_syntax::PropertyKind;
 use exact_core_engine::CanonicalCoreOptions;
 use exact_engine_api::{Deadline, Deadlines, Engine, Event, ScrollMotion, Verdict};
@@ -119,6 +119,7 @@ pub struct Walk {
     pub orbit_scope: Option<String>,
     pub urls: urls::Checks,
     pub requests: requests::Checks,
+    pub kept: kept_grid::Checks,
     pub results: results::Checks,
     #[cfg(test)]
     timer_steps: u64,
@@ -143,6 +144,7 @@ struct Found {
     timer_steps: u64,
     urls: urls::Checks,
     requests: requests::Checks,
+    kept: kept_grid::Checks,
     results: results::Checks,
 }
 
@@ -371,7 +373,7 @@ impl Found {
         }
         // Both indexes remember cut states so each counts once.
         let to = merged.unwrap_or(self.states.len());
-        if to as u64 >= options.budget {
+        if to as u64 + self.kept.spent >= options.budget {
             self.cut += u64::from(merged.is_none());
             return;
         }
@@ -392,6 +394,15 @@ impl Found {
         let state = Seen { path, observed, writes, occluded, deadline };
         self.urls.check(&engine, &state, make, world, ctx, options.seed);
         self.requests.check::<E, M>(&state, &released, make, world, ctx, options.seed);
+        self.kept.check(
+            &state,
+            &released,
+            engine.read_engine(),
+            world,
+            ctx,
+            options,
+            to as u64 + 1,
+        );
         self.results.check::<E, M>(&state, &released, make, world, ctx, options);
         self.states.push(state);
     }
@@ -546,6 +557,7 @@ where
         orbit_scope,
         urls: found.urls,
         requests: found.requests,
+        kept: found.kept,
         results: found.results,
         #[cfg(test)]
         timer_steps: found.timer_steps,

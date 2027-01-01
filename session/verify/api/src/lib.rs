@@ -16,9 +16,11 @@
 //! ```
 #![forbid(unsafe_code)]
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::fmt::{self, Display, Formatter};
 
-/// The facts every app gets without writing them (LLP 1172.024 V4), in V4's order.
+/// Receipt facts. `ALL` lists the facts every app gets (LLP 1172.024 V4).
+/// `KeptInterruptions` occurs only for an app with kept mutations (LLP 1283.000 D5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Fact {
@@ -28,6 +30,7 @@ pub enum Fact {
     Reachability,
     Controls,
     Requests,
+    KeptInterruptions,
     SingleResults,
 }
 
@@ -50,6 +53,7 @@ impl Fact {
             Fact::Reachability => "reachability",
             Fact::Controls => "controls",
             Fact::Requests => "requests",
+            Fact::KeptInterruptions => "kept-interruptions",
             Fact::SingleResults => "single-results",
         }
     }
@@ -248,6 +252,8 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Claim<F = Fact> {
     fact: F,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mutation: Option<String>,
     #[serde(flatten)]
     outcome: Outcome,
     /// What was found, in a sentence.
@@ -257,7 +263,7 @@ pub struct Claim<F = Fact> {
 
 impl Claim {
     pub fn held(fact: Fact, evidence: Evidence, detail: String, assumes: Vec<String>) -> Claim {
-        Claim { fact, outcome: Outcome::Held { evidence }, detail, assumes }
+        Claim { fact, mutation: None, outcome: Outcome::Held { evidence }, detail, assumes }
     }
 
     pub fn refuted(
@@ -268,30 +274,51 @@ impl Claim {
         assumes: Vec<String>,
     ) -> Claim {
         let outcome = Outcome::False { evidence, counterexample };
-        Claim { fact, outcome, detail, assumes }
+        Claim { fact, mutation: None, outcome, detail, assumes }
     }
 
     pub fn unknown(fact: Fact, obligation: String, detail: String) -> Claim {
-        Claim { fact, outcome: Outcome::Unknown { obligation }, detail, assumes: vec![] }
+        Claim {
+            fact,
+            mutation: None,
+            outcome: Outcome::Unknown { obligation },
+            detail,
+            assumes: vec![],
+        }
     }
 
     /// The analysis cannot decide the fact, and no edit of the app can change that.
     pub fn not_proven(fact: Fact, reason: String, detail: String) -> Claim {
-        Claim { fact, outcome: Outcome::NotProven { reason }, detail, assumes: vec![] }
+        Claim {
+            fact,
+            mutation: None,
+            outcome: Outcome::NotProven { reason },
+            detail,
+            assumes: vec![],
+        }
     }
 
     pub fn fact(&self) -> Fact {
         self.fact
     }
+
+    pub fn for_mutation(mut self, mutation: String) -> Self {
+        self.mutation = Some(mutation);
+        self
+    }
 }
 
 impl Claim<String> {
     pub fn authored(name: String, outcome: Outcome, detail: String) -> Self {
-        Self { fact: name, outcome, detail, assumes: vec![] }
+        Self { fact: name, mutation: None, outcome, detail, assumes: vec![] }
     }
 }
 
 impl<F> Claim<F> {
+    pub fn mutation(&self) -> Option<&str> {
+        self.mutation.as_deref()
+    }
+
     /// Further limits or scope assumptions used by this claim.
     pub fn assuming(mut self, assumptions: &[String]) -> Self {
         self.assumes.extend_from_slice(assumptions);
@@ -446,6 +473,21 @@ impl Receipt {
             let n = claims.iter().filter(|c| c.fact == fact).count();
             if n != 1 {
                 return Err(format!("the receipt has {n} claims of `{}`; a receipt states every fact once, unknown where it is not checked", fact.name()));
+            }
+        }
+        let mut mutations = BTreeSet::new();
+        for claim in &claims {
+            match (claim.fact, claim.mutation()) {
+                (Fact::KeptInterruptions, Some(name)) if !name.is_empty() => {
+                    if !mutations.insert(name) {
+                        return Err(format!("the receipt repeats `kept-interruptions` for {name}"));
+                    }
+                }
+                (Fact::KeptInterruptions, _) => {
+                    return Err("kept-interruptions needs a mutation name".into())
+                }
+                (_, Some(_)) => return Err("only kept-interruptions names a mutation".into()),
+                _ => {}
             }
         }
         let count = |v| {
@@ -616,6 +658,12 @@ impl Receipt {
         of.next().expect("a receipt holds every fact")
     }
 
+    pub fn kept_claim(&self, mutation: &str) -> Option<&Claim> {
+        self.claims
+            .iter()
+            .find(|c| c.fact == Fact::KeptInterruptions && c.mutation() == Some(mutation))
+    }
+
     pub fn verdict(&self) -> &str {
         &self.verdict
     }
@@ -671,7 +719,10 @@ impl Display for Fact {
 
 impl<F: Display> Display for Claim<F> {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        let name = &self.fact;
+        let name = self
+            .mutation
+            .as_ref()
+            .map_or_else(|| self.fact.to_string(), |m| format!("{}[{m}]", self.fact));
         let verdict = self.verdict();
         let walk = |e: &Evidence| match e {
             Evidence::Exhaustive(w) | Evidence::Tested(w) => w.to_string(),
@@ -757,11 +808,39 @@ mod receipt_quadrant_tests {
             .into_iter()
             .map(|fact| Claim {
                 fact,
+                mutation: None,
                 outcome: Outcome::Held { evidence: Evidence::Exhaustive(walked()) },
                 detail: "checked".into(),
                 assumes: vec![],
             })
             .collect()
+    }
+
+    #[test]
+    fn kept_interruptions_are_optional_and_occur_once_per_mutation() {
+        let old = Receipt::new("app".into(), vec![], all_held()).unwrap();
+        assert_eq!(old.claims().len(), 7);
+        assert!(old.verdict().contains("7 held, 0 false, 0 unknown"));
+        let kept =
+            Claim::unknown(Fact::KeptInterruptions, "a reachable press".into(), "0 cells".into())
+                .for_mutation("bought".into());
+        let mut claims = all_held();
+        claims.push(kept.clone());
+        let receipt = Receipt::new("app".into(), vec![], claims.clone()).unwrap();
+        assert_eq!(receipt.claims()[5].fact(), Fact::Requests);
+        assert_eq!(receipt.claims()[6].fact(), Fact::KeptInterruptions);
+        assert_eq!(receipt.coverage(), CoverageOutcome::Incomplete);
+        assert_eq!(receipt.kept_claim("bought").unwrap().mutation(), Some("bought"));
+        let mut two = claims.clone();
+        two.push(
+            Claim::unknown(Fact::KeptInterruptions, "a press".into(), "0 cells".into())
+                .for_mutation("other".into()),
+        );
+        let two = Receipt::new("app".into(), vec![], two).unwrap();
+        assert_eq!(two.claims().len(), 9);
+        assert!(two.kept_claim("other").is_some());
+        claims.push(kept);
+        assert!(Receipt::new("app".into(), vec![], claims).is_err());
     }
 
     #[test]

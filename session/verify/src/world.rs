@@ -278,6 +278,26 @@ impl World {
         engine: &mut E,
         work: &mut Released<E::Capability>,
     ) -> Result<(), String> {
+        let mut until = None;
+        loop {
+            self.settle_available(engine, work)?;
+            if !engine.collection_waits() {
+                return Ok(());
+            }
+            let until =
+                *until.get_or_insert_with(|| std::time::Instant::now() + Duration::from_secs(5));
+            if std::time::Instant::now() >= until {
+                return Err("the private store did not settle within 5 s".into());
+            }
+            std::thread::park_timeout(Duration::from_micros(100));
+        }
+    }
+
+    pub(crate) fn settle_available<E: Engine + Carries>(
+        &mut self,
+        engine: &mut E,
+        work: &mut Released<E::Capability>,
+    ) -> Result<(), String> {
         for _ in 0..ROUNDS {
             engine.settle_collection()?;
             for w in engine.take_work() {

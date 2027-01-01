@@ -21,6 +21,8 @@ exact-style-api = { path = "../../engine/style/api" }
 exact-core-engine = { path = "../../engine/core-engine", features = ["development", "state-schema"] }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-core-route = { path = "../../engine/core-route" }
+exact-kept = { path = "../../engine/kept" }
+exact-kept-store = { path = "../../engine/kept/store" }
 exact-diag = { path = "../../diag" }
 exact-engine-api = { path = "../../engine/api" }
 exact-engine-carrier = { path = "../../engine/carrier" }
