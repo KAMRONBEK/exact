@@ -549,6 +549,8 @@ pub(super) struct SwiftHooks {
     pub selected_labels: bool,
     pub vertical_input: bool,
     pub growing_textarea: bool,
+    /// Only a content-sized editor animates a change in its height.
+    pub resize_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
     pub vectors: bool,
@@ -1272,7 +1274,7 @@ struct HistoryPop {
             plain,
         ));
         out.push_str(&frame_layer_hook(
-            self.viewport || self.growing_textarea,
+            self.viewport || self.resize_textarea,
             transforms,
         ));
         self.emit_feature_hooks(out);

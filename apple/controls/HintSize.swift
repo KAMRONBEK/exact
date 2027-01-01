@@ -1,5 +1,12 @@
 import UIKit
 
+@MainActor func sizedHint(_ field: UITextField) -> UIFont? {
+  guard let text = field.attributedPlaceholder, text.length > 0,
+    let hint = text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont, hint != field.font
+  else { return nil }
+  return hint
+}
+
 @inline(__always) private func areaHint<T>(_ input: T) -> (UILabel, UIFont)? { nil }
 
 @MainActor private func setHintFont(_ label: some UILabel, _ font: UIFont) {

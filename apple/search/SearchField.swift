@@ -1,5 +1,32 @@
 import UIKit
 
+class LineSearchField: UISearchTextField, FittedField {
+  var line = FieldLine()
+
+  override var intrinsicContentSize: CGSize { line.intrinsic(super.intrinsicContentSize) }
+
+  override var font: UIFont? {
+    willSet { if font != newValue { resetLine() } }
+  }
+
+  override func layoutSubviews() {
+    fitLine()
+    super.layoutSubviews()
+  }
+
+  override func textRect(forBounds bounds: CGRect) -> CGRect {
+    super.textRect(forBounds: line.textBounds(bounds))
+  }
+
+  override func editingRect(forBounds bounds: CGRect) -> CGRect {
+    super.editingRect(forBounds: line.editingBounds(bounds))
+  }
+
+  override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
+    line.placeholder(super.placeholderRect(forBounds: bounds))
+  }
+}
+
 @MainActor func singleLineFieldType(_ view: SessionView, _ node: ExactSceneNode) -> UIView.Type {
   let id = node.node
   if let held = view.views[id] as? UITextField,

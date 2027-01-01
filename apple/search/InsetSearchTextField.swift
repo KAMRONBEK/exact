@@ -1,7 +1,9 @@
 import UIKit
 
-class InsetSearchTextField: UISearchTextField, PaddedField {
-  var contentInsets = UIEdgeInsets.zero
+class InsetSearchTextField: LineSearchField, PaddedField {
+  var contentInsets = UIEdgeInsets.zero {
+    willSet { if contentInsets != newValue { resetLine() } }
+  }
   private var insetting = false
 
   // UIKit asks for other rectangles while measuring one. Inset only the outer call.

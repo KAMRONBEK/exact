@@ -375,10 +375,10 @@ impl super::swift_hooks::SwiftHooks {
 
     pub(super) fn layout_sources(&self, keyboard: bool, sources: &mut Vec<PathBuf>) {
         sources.swift(
-            keyboard || self.viewport || self.growing_textarea,
+            keyboard || self.viewport || self.resize_textarea,
             "keyboard/LayoutAnimation",
         );
-        sources.swift(self.growing_textarea, "keyboard/FieldResize");
+        sources.swift(self.resize_textarea, "keyboard/FieldResize");
     }
 
     pub(crate) fn select_editors(
@@ -435,6 +435,15 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "fonts/FieldPress");
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
+        self.select_line_layout(sources);
+        sources.swift(self.field_selection, "swift/TextAreaSelection");
+        sources.swift(self.padded_fields, "swift/InsetTextField");
+        sources.swift(self.spaced_fields, "swift/FieldSpacing");
+        sources.swift(self.search_field, "search/SearchField");
+        sources.swift(search_insets, "search/InsetSearchTextField");
+    }
+
+    pub(super) fn select_line_layout(&self, sources: &mut Vec<PathBuf>) {
         let reader = self.font_lines
             && sources
                 .iter()
@@ -443,11 +452,6 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.growing_textarea || reader, "fonts/LayoutLines");
         sources.swift(self.growing_textarea, "fonts/EditorLines");
         sources.swift(reader, "fonts/ReaderLayout");
-        sources.swift(self.field_selection, "swift/TextAreaSelection");
-        sources.swift(self.padded_fields, "swift/InsetTextField");
-        sources.swift(self.spaced_fields, "swift/FieldSpacing");
-        sources.swift(self.search_field, "search/SearchField");
-        sources.swift(search_insets, "search/InsetSearchTextField");
     }
 }
 

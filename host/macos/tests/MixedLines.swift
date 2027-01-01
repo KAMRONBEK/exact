@@ -423,6 +423,8 @@ class MacGrowingBase: NSTextView {
         (area.isVerticallyResizable, area.drawsBackground) = (false, false)
         (area.font, area.authoredStyle) = (font, (font, .black))
         area.alignment = .left
+        // Match the Core Text reference even when AppKit defaults to light ink.
+        area.textColor = .black
         area.insertionPointColor = .clear
         area.string = text
         content.addSubview(area)

@@ -2,7 +2,7 @@ import UIKit
 
 // A live edit can change the line before the scene has spans for the new text.
 // Carry the ranges that UIKit moved with the edit across the paragraph change.
-@MainActor func setFieldParagraph(_ field: LineTextField, _ style: NSParagraphStyle) {
+@MainActor func setFieldParagraph(_ field: UITextField, _ style: NSParagraphStyle) {
   let prior = field.attributedText
   field.defaultTextAttributes[.paragraphStyle] = style
   guard let prior, prior.containsFieldPaint, let host = field.textInputHost else { return }
@@ -33,7 +33,7 @@ extension UITextField {
       return
     }
     // Setting a paragraph style after painting would erase the span colours.
-    (self as? LineTextField)?.fitLine()
+    (self as? FittedField)?.fitLine()
     let base = defaultTextAttributes
     let painted = NSMutableAttributedString(string: text, attributes: base)
     painted.paintSpans(spans, controlColour)

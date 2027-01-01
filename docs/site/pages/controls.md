@@ -391,7 +391,9 @@ A border needs a style. As in CSS, `border-width=1 border-color="-exact-separato
 
 On macOS a field without a `height` is as tall as AppKit draws it, with its border: 24 points at the default size, and more with a larger font. A `textarea` has room for its `rows` inside its border. A `padding` above or below a field shares the room of the border, so a small one changes nothing. With a look of its own, a field is as tall as its line and its padding.
 
-On iOS and macOS, a single-line text input without a `height` keeps the height of its own font as you type. Thai vowel and tone marks, stacked Tibetan letters and Arabic vowel marks can extend past that line. Give the field enough `padding` to keep them inside its border. On iOS, use the same font size for the placeholder and the input. A larger placeholder can clip tall marks, as can `input type="search"` with the native appearance.
+On iOS and macOS, a single-line text input without a `height` keeps the height of its own font as you type. Thai vowel and tone marks, stacked Tibetan letters and Arabic vowel marks can extend past that line. A larger `::placeholder` shares the input’s baseline. Give the field enough `padding` to keep both the placeholder and the typed text inside its border.
+
+On iOS, use `input type="search"` on the page for a query with tall marks. It keeps the native magnifier and clear button. A search field in a system bar can cut off the top of a stack of marks.
 
 ```contract
 component App:
@@ -495,7 +497,7 @@ Tap Find or focus the note and press ⌘F. Type `match`. With several editors on
 
 With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. Set `line-height` to reserve the same height for every line.
 
-In standalone iOS and macOS apps, leave out `line-height` in a plain text area to give stacked marks room above or below a letter. This works with the system font and with a font you load. Only the line with the marks needs extra room.
+On iOS and macOS, leave out `line-height` in a plain text area to give stacked marks room above or below a letter. This works with the system font and with a font you load. Only the line with the marks needs extra room.
 
 ```contract
 component App:

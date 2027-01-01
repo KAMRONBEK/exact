@@ -406,13 +406,13 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             EDITOR,
-            "(self as? LineTextField)?.resetLine()",
+            "(self as? FittedField)?.resetLine()",
             "",
             "FAIL: recycled input kept tall marks",
         ),
         (
             EDITOR,
-            "if update == .deferred { resetLine() }",
+            "if line.update == .deferred { resetLine() }",
             "",
             "FAIL: input reused the old font or padding",
         ),

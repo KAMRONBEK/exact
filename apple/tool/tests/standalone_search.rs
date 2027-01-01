@@ -838,6 +838,86 @@ struct Runner {
     host.removeFromSuperview()
   }
 
+  // Count only the red text, leaving UIKit's magnifier and clear button in place.
+  static func tallMarks(_ window: UIWindow, _ field: UITextField, height: CGFloat) {
+    func ink(_ view: UIView) -> Int {
+      view.layoutIfNeeded()
+      let format = UIGraphicsImageRendererFormat()
+      (format.scale, format.preferredRange) = (UIScreen.main.scale, .standard)
+      let capture = height < 136 ? view.bounds.insetBy(dx: 0, dy: -60) : view.bounds
+      let renderer = UIGraphicsImageRenderer(bounds: capture, format: format)
+      let image = renderer.image { view.layer.render(in: $0.cgContext) }.cgImage!
+      let bytes = CFDataGetBytePtr(image.dataProvider!.data!)!
+      var count = 0
+      for y in 0..<image.height {
+        let row = bytes + y * image.bytesPerRow
+        for x in 0..<image.width where Int(row[x * 4 + 2]) - Int(row[x * 4 + 1]) >= 128 {
+          count += 1
+        }
+      }
+      return count
+    }
+    let scene = Snapshot()
+    scene.hints[1] = makeHints(1, keyboard: 0, returnkey: 0, search: 0)
+    scene.hints[1]!.coloured = 1
+    scene.hints[1]!.editor_events = 55 << 9
+    let frame = CGRect(x: 10, y: 100, width: 360, height: height)
+    field.frame = frame
+    field.overrideUserInterfaceStyle = .light
+    field.font = .systemFont(ofSize: 40)
+    field.textAlignment = .left
+    field.textColor = .red
+    field.tintColor = .clear
+    #if !UNPADDED
+      (field as? PaddedField)?.contentInsets = UIEdgeInsets(top: 3, left: 7, bottom: 1, right: 4)
+    #endif
+    window.addSubview(field)
+    defer { field.removeFromSuperview() }
+    let label = UILabel(frame: frame.insetBy(dx: 0, dy: -60))
+    label.textColor = .red
+    field.text = "H"
+    field.clearButtonMode = .always
+    field.layoutIfNeeded()
+    let icon = field.leftView?.frame
+    let clear = field.clearButtonRect(forBounds: field.bounds)
+    if field is UISearchTextField { check(icon != nil && !clear.isEmpty, "missing accessories") }
+    for text in ["بَّْٰٓ", "ปู่ฎุ๋", "Tiếng Việt"] {
+      label.text = text
+      label.font = field.font
+      let whole = ink(label)
+      field.text = text
+      let idle = ink(field)
+      check(whole > 0 && idle == whole, "input ink \(text) \(idle) of \(whole)")
+      check(field.becomeFirstResponder(), "focus tall field")
+      check(ink(field) == whole, "focused input ink \(text)")
+      check(field.leftView?.frame == icon && field.clearButtonRect(forBounds: field.bounds) == clear,
+        "tall text moved search accessories")
+      field.text = ""
+      field.layoutIfNeeded()
+      field.textInputSetPlaceholder(text, colour: .red)
+      applyHintSize(field, 1, scene)
+      label.font = field.font!.withSize(55)
+      let hint = ink(label)
+      let empty = ink(field)
+      check(hint > 0 && empty == hint, "hint ink \(text) \(empty) of \(hint)")
+      let size = field.intrinsicContentSize.height
+      let caret = field.caretRect(for: field.beginningOfDocument)
+      field.insertText("H")
+      field.layoutIfNeeded()
+      check(field.frame == frame && field.intrinsicContentSize.height == size
+        && field.caretRect(for: field.beginningOfDocument) == caret, "first character moved field")
+      field.text = ""
+      field.insertText(text)
+      check(ink(field) == whole && field.frame == frame && field.intrinsicContentSize.height == size,
+        "first edit moved the field or cut ink")
+      field.text = ""
+      check(ink(field) == hint && field.leftView?.frame == icon, "clearing lost hint or moved icon")
+      field.resignFirstResponder()
+      check(ink(field) == hint, "idle hint ink \(text)")
+      print("\(type(of: field)) \(text) input \(whole), hint \(hint)")
+    }
+  }
+
   static func main() {
     installKeyboard()
     let window = SearchWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -853,6 +933,11 @@ struct Runner {
     keyboard.sendsEdits = true
     limits(window, InlineSearch())
     inlineCancel(window)
+    keyboard.sendsEdits = false
+    for height: CGFloat in [80, 136] {
+      tallMarks(window, SessionView.PlatformSearchField(), height: height)
+      tallMarks(window, SessionView.PlatformTextField(), height: height)
+    }
     print("STANDALONE_SEARCH_SIM_PASSED")
   }
 
@@ -1142,6 +1227,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         source.push_str(include_str!("../../swift/CompositionStart.swift"));
         source.push_str(include_str!("../../swift/CompositionEnd.swift"));
         source.push_str(include_str!("../../search/SearchField.swift"));
+        source.push_str(include_str!("../../controls/HintSize.swift"));
         source.push_str(&include_str!("../../search/InlineSearch.swift").replace(
             "UIAccessibility.post(notification: .layoutChanged, argument: nil)",
             "textInputHost?.layouts.append(cancelBar != nil)",
@@ -1163,7 +1249,8 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         source.push_str(include_str!("../../swift/SelectEditorText.swift"));
         source.push_str(include_str!("../../swift/FieldRangeUIKit.swift"));
         source.push_str(include_str!("../../swift/RangeFrames.swift"));
-        let field = swift.join("Field.swift");
+        let field = tmp.path().join("Field.swift");
+        let mut editor = include_str!("../../swift/Field.swift").to_owned();
         let font = root().join("apple/search/SearchFont.swift");
         let insets = swift.join("InsetTextField.swift");
         let mut files: Vec<&Path> = vec![&scene, &field, &font, &hooks, &harness];
@@ -1174,9 +1261,15 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
             defines.push("UNPADDED");
         }
         if let Some((from, to)) = mutation {
-            assert_eq!(source.matches(from).count(), 1, "{label}");
-            source = source.replacen(from, to, 1);
+            let file = if source.contains(from) {
+                &mut source
+            } else {
+                &mut editor
+            };
+            assert_eq!(file.matches(from).count(), 1, "{label}");
+            *file = file.replacen(from, to, 1);
         }
+        fs::write(&field, editor).unwrap();
         fs::write(&hooks, source).unwrap();
         let bin = tmp.path().join(label);
         compile_swift(&header, &files, &defines, &bin);
@@ -1184,7 +1277,20 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
     };
     let padded = compile("padded", true, None);
     let plain = compile("plain", false, None);
+    let skip_restore = ("attributedPlaceholder != hint", "false");
     let seeds = [
+        (
+            compile("lost-hint", true, Some(skip_restore)),
+            "clearing lost hint",
+        ),
+        (
+            compile("unfitted", false, Some(("    fitLine()", ""))),
+            "input ink",
+        ),
+        (
+            compile("small-hint", true, Some(("hint != field.font", "false"))),
+            "hint ink",
+        ),
         (
             compile(
                 "access",
