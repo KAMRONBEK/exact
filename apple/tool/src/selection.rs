@@ -391,6 +391,7 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
         || exact_core_plan::share_results_required(plan)
         || exact_core_plan::native_tables::editor_find(plan)
         || exact_core_plan::native_tables::hint_size(plan)
+        || exact_core_plan::native_tables::hint_choices(plan)
         || field_insets(plan)
         || markdown_labels(plan)
         || field_selection(plan)

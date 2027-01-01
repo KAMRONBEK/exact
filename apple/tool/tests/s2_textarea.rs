@@ -93,6 +93,27 @@ fn seeded_sources(
         "expected one mixed textarea completion",
     );
     seed(
+        "hint-width",
+        "HintChoices.swift",
+        "field.placeholderRect(forBounds: field.bounds).width",
+        "($active ? field.bounds.width : field.placeholderRect(forBounds: field.bounds).width)",
+        "expected Search, saw Search by title or author",
+    );
+    seed(
+        "search-hint-width",
+        "HintChoices.swift",
+        "field is UISearchTextField",
+        "!$active && field is UISearchTextField",
+        "expected Search by title or author, saw Find",
+    );
+    seed(
+        "last-hint",
+        "HintChoices.swift",
+        "?? fallback",
+        "?? ($active ? choices[0] : fallback)",
+        "expected Find, saw Search by title or author",
+    );
+    seed(
         "plain-hint",
         "HintSize.swift",
         "guard size > 0 else",
@@ -841,6 +862,14 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("../fonts/NormalBox.swift"));
     sources.push(manifest.join("../fonts/NormalLine.swift"));
     sources.push(manifest.join("../controls/HintSize.swift"));
+    sources.push(manifest.join("../controls/HintChoices.swift"));
+    let search = dir.join("LineSearchField.swift");
+    let (line, _) = include_str!("../../search/SearchField.swift")
+        .split_once("@MainActor func singleLineFieldType")
+        .unwrap();
+    fs::write(&search, line).unwrap();
+    sources.push(search);
+    sources.push(manifest.join("../search/InsetSearchTextField.swift"));
     sources.push(manifest.join("../controls/FieldLength.swift"));
     sources.push(manifest.join("../controls/FieldLimit.swift"));
     sources.push(manifest.join("../controls/FieldGraphemes.swift"));

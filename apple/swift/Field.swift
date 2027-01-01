@@ -35,6 +35,7 @@ struct FieldLine {
   var line: FieldLine { get set }
 }
 
+@inline(__always) private func fitHintChoices<T>(_ field: T) {}
 @inline(__always) private func sizedHint<T>(_ field: T) -> UIFont? { nil }
 
 extension FittedField {
@@ -53,6 +54,7 @@ extension FittedField {
   }
 
   func fitLine() {
+    fitHintChoices(self as UITextField)
     // Writing the paragraph style during composition would commit the marked text.
     guard markedTextRange == nil, let font else { return }
     if line.update == .deferred { resetLine() }
@@ -634,7 +636,10 @@ extension SessionView: UITextFieldDelegate {
         alignment: alignment)
     }
     applyHintSize(input, id, snapshot)
-    if let field { applyFieldSpacing(field, id) }
+    if let field {
+      applyFieldSpacing(field, id)
+      installHintChoices(field, id, snapshot)
+    }
     applyTextInputDirection(id, input)
   }
   func fieldFace(_ id: UInt32) {
@@ -764,4 +769,5 @@ extension SessionView: UITextFieldDelegate {
 @inline(__always) private func retireSearchTokens<T>(_: T) {}
 @inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}
 
+@inline(__always) private func installHintChoices<T>(_: T, _: UInt32, _: Snapshot) {}
 @inline(__always) private func applyHintSize<T>(_: T, _: UInt32, _: Snapshot) {}

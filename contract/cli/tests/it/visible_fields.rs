@@ -661,6 +661,35 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
 }
 
 #[test]
+fn placeholder_alternatives_need_a_fixed_input_in_an_ios_page() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    let field = r#"input aria-label="Catalog" placeholder=["Search by title", "Search"]"#;
+    let refusal = |body: &str, host| {
+        std::fs::write(&path, app("", body)).unwrap();
+        let errors = contract::compile_path_ported_for_target(&path, host).err()?;
+        Some(format!("{errors:?}"))
+    };
+    assert_eq!(refusal(field, "ios"), None);
+    for host in ["android", "linux", "macos", "web", "windows"] {
+        let said = refusal(field, host).expect(host);
+        assert!(said.contains("needs iOS"), "{host}: {said}");
+    }
+    // UIKit makes the field of an alert, so nothing of ours lays out its hint.
+    let prompt = |field: &str| {
+        format!(
+            "dialog id=\"ask\" role=\"alertdialog\"\n  text \"Find a book\"\n  {field}\n  button press=flip commandfor=\"ask\" command=\"close\"\n    text \"Find\"\n  button commandfor=\"ask\" command=\"close\"\n    text \"Cancel\""
+        )
+    };
+    let plain = r#"input aria-label="Catalog" placeholder="Search""#;
+    assert_eq!(refusal(&prompt(plain), "ios"), None);
+    for field in [field.to_owned(), format!("if on\n    {field}")] {
+        let said = refusal(&prompt(&field), "ios").expect("a prompt took alternatives");
+        assert!(said.contains("input in the page"), "{said}");
+    }
+}
+
+#[test]
 fn android_accepts_fixed_hint_sizes_for_text_editors() {
     let dir = crate::folder::Folder::new();
     let path = dir.join("app.contract");

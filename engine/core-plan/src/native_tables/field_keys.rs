@@ -1,0 +1,42 @@
+//! Reserved dataset keys that select a native field reader.
+#[cfg(not(exact_core_no_std))]
+use super::{NodeType, Plan};
+
+const HINT_SIZE_KEY: &str = "exact-placeholder-size";
+
+pub fn placeholder_size(data: &str) -> Option<u8> {
+    exact_core_eval::native_props::string_property(data, HINT_SIZE_KEY)?
+        .parse()
+        .ok()
+}
+
+#[cfg(not(exact_core_no_std))]
+pub fn hint_size(plan: &Plan) -> bool {
+    field_key(plan, HINT_SIZE_KEY)
+}
+
+#[cfg(any(
+    not(exact_core_no_std),
+    all(exact_native, any(not(exact_core_product), exact_apple_hint_choices))
+))]
+pub(super) const CHOICES: &str = "exact-placeholder-choices";
+
+#[cfg(not(exact_core_no_std))]
+pub fn hint_choices(plan: &Plan) -> bool {
+    field_key(plan, CHOICES)
+}
+
+#[cfg(not(exact_core_no_std))]
+fn field_key(plan: &Plan, key: &str) -> bool {
+    plan.strings.iter().any(|s| s == key)
+        && plan.nodes.iter().any(|node| {
+            node.node_type == NodeType::TextInput as u8
+                && crate::presentation::may_have_dataset_key(plan, &node, key)
+        })
+}
+
+/// A reserved dataset key selects the field reader even on a plain textarea.
+#[cfg(not(exact_core_no_std))]
+pub fn editor_find(plan: &Plan) -> bool {
+    field_key(plan, "exact-find")
+}

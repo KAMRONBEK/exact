@@ -458,32 +458,8 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
             && column == Some(crate::StyleColumn::Ios))
 }
 
-const HINT_SIZE_KEY: &str = "exact-placeholder-size";
-
-pub fn placeholder_size(data: &str) -> Option<u8> {
-    exact_core_eval::native_props::string_property(data, HINT_SIZE_KEY)?
-        .parse()
-        .ok()
-}
-
-#[cfg(not(exact_core_no_std))]
-pub fn hint_size(plan: &Plan) -> bool {
-    plan.strings.iter().any(|s| s == HINT_SIZE_KEY)
-        && plan.nodes.iter().any(|node| {
-            node.node_type == NodeType::TextInput as u8
-                && crate::presentation::may_have_dataset_key(plan, &node, HINT_SIZE_KEY)
-        })
-}
-
-/// A reserved dataset key selects the field reader even on a plain textarea.
-#[cfg(not(exact_core_no_std))]
-pub fn editor_find(plan: &Plan) -> bool {
-    plan.strings.iter().any(|s| s == "exact-find")
-        && plan.nodes.iter().any(|node| {
-            node.node_type == NodeType::TextInput as u8
-                && crate::presentation::may_have_dataset_key(plan, &node, "exact-find")
-        })
-}
+mod field_keys;
+pub use field_keys::*;
 
 pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
     #[cfg(not(exact_core_no_std))]
@@ -495,7 +471,7 @@ pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
                 .iter()
                 .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
-        let field = mask & FIELD != 0 || editor_find(plan) || hint_size(plan);
+        let field = mask & FIELD != 0 || editor_find(plan) || hint_size(plan) || hint_choices(plan);
         mask | (u8::from(presentation) * PRESENTATION) | (u8::from(field) * FIELD)
     }
     #[cfg(exact_core_no_std)]

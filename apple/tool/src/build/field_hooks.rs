@@ -95,7 +95,10 @@ impl SwiftHooks {
         );
         let textarea = self.field && enabled(selection::textarea);
         config.hint_size = self.field && enabled(exact_core_plan::native_tables::hint_size);
+        config.uikit.hint_choices =
+            self.field && enabled(exact_core_plan::native_tables::hint_choices);
         sources.swift(config.hint_size, "controls/HintSize");
+        sources.swift(config.uikit.hint_choices, "controls/HintChoices");
         config.editor_find = textarea && enabled(exact_core_plan::native_tables::editor_find);
         if config.editor_find {
             sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
@@ -261,6 +264,49 @@ fn inline_search_links_cancel_only_for_a_handler_or_reload() {
                 .iter()
                 .any(|path| path.ends_with("InlineSearch.swift")),
             expected
+        );
+    }
+}
+
+#[test]
+fn only_placeholder_choices_or_reload_link_fitting() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.contract");
+    for (value, choices) in [
+        (r#""Search""#, false),
+        (r#"["Search notes", "Search"]"#, true),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    input aria-label=\"Notes\" placeholder={value}\n"
+        );
+        std::fs::write(&file, &source).unwrap();
+        let check = contract::CompileSession::new().check_path_source_for_target(
+            &file,
+            &source,
+            Some("ios"),
+        );
+        assert!(check.ok, "{:?}", check.diagnostics);
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&file, "ios").unwrap()
+        else {
+            unreachable!()
+        };
+        let linked = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("HintChoices.swift"));
+        for reload in [false, true] {
+            let (config, files, hooks) = field_sources(&plan, false, reload);
+            assert_eq!(config.uikit.hint_choices, choices || reload);
+            assert_eq!(hooks.padded_fields, reload);
+            assert_eq!(linked(&files), choices || reload);
+        }
+        let host = crate::build::native_session::Host::default()
+            .field()
+            .native_hints()
+            .emit(&plan)
+            .unwrap();
+        assert_eq!(linked(&host.required_sources), choices);
+        assert_eq!(
+            host.required_cfgs.contains(&"exact_apple_hint_choices"),
+            choices
         );
     }
 }

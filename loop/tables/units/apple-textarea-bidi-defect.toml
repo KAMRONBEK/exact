@@ -7,7 +7,7 @@ gate = false
 daily = true
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apple/swift", "apple/controls/HintSize.swift", "apple/fold", "apple/fonts/FaceOptionsStub.swift", "apple/fonts/NormalBox.swift", "apple/fonts/NormalLine.swift", "apple/keyboard", "apple/accessibility", "apple/panes", "apple/search", "apple/selection/TextReplacement.swift", "apple/selection/WaitingFormats.swift", "apple/selection/MarkdownEdit.swift", "apple/selection/MarkdownStyle.swift", "apple/selection/BlockMove.swift", "apple/selection/EditMenu.swift", "apple/glass/GlassHost.swift", "apple/tool", "scene"]
+paths = ["apple/swift", "apple/controls/HintSize.swift", "apple/controls/HintChoices.swift", "apple/fold", "apple/fonts/FaceOptionsStub.swift", "apple/fonts/NormalBox.swift", "apple/fonts/NormalLine.swift", "apple/keyboard", "apple/accessibility", "apple/panes", "apple/search", "apple/selection/TextReplacement.swift", "apple/selection/WaitingFormats.swift", "apple/selection/MarkdownEdit.swift", "apple/selection/MarkdownStyle.swift", "apple/selection/BlockMove.swift", "apple/selection/EditMenu.swift", "apple/glass/GlassHost.swift", "apple/tool", "scene"]
 requires = ["xcrun --find simctl", "xcrun --find swiftc", "xcrun --sdk iphonesimulator --show-sdk-path"]
 
 reason = "Drive UIKit editors in a standalone simulator process. A session double echoes the edit. Reject a textarea that collapses the mixed-direction selection on that echo."

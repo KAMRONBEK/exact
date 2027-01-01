@@ -343,6 +343,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             (plan.field_graphemes, "exact_field_graphemes"),
             (plan.editor_find, "exact_editor_find"),
             (plan.hint_size, "exact_apple_hint_size"),
+            (plan.uikit.hint_choices, "exact_apple_hint_choices"),
             (
                 product && (plan.visibility || plan.mac_dynamic(linked)),
                 "exact_canvas_visibility",
@@ -435,6 +436,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_field_graphemes"),
         (true, "exact_editor_find"),
         (true, "exact_apple_hint_size"),
+        (true, "exact_apple_hint_choices"),
         (true, "exact_apple_backdrop"),
         (true, "exact_backdrop_colour"),
         (true, "exact_platform_paint"),
@@ -630,6 +632,7 @@ pub struct UIKitFeatures {
     pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
     pub(super) inline_cancel: bool,
+    pub(super) hint_choices: bool,
     pub(super) number_field: bool,
     pub(super) orientationlock: bool,
     pub(super) brightness: bool,

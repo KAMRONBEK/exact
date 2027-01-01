@@ -230,8 +230,17 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
             }
         }
     }
-    #[cfg(any(not(exact_core_product), exact_editor_find, exact_apple_hint_size))]
+    #[cfg(any(
+        not(exact_core_product),
+        exact_editor_find,
+        exact_apple_hint_size,
+        exact_apple_hint_choices
+    ))]
     if let Some(data) = read(PropId::Dataset)? {
+        #[cfg(any(not(exact_core_product), exact_apple_hint_choices))]
+        if string_property(&data, super::field_keys::CHOICES).as_deref() == Some("true") {
+            row.editor_events |= 1 << 17;
+        }
         #[cfg(any(not(exact_core_product), exact_apple_hint_size))]
         if let Some(size @ 1..=127) = super::placeholder_size(&data) {
             row.editor_events |= u32::from(size) << 9;
