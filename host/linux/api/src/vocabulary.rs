@@ -33,6 +33,8 @@ pub(super) fn style(style: StyleId) -> bool {
             | ColumnGap
             | GridTemplateColumns
             | GridTemplateRows
+            | GridColumn
+            | GridRow
             | AspectRatio
             | Display
             | SafeArea

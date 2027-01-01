@@ -568,3 +568,22 @@ fn the_controls_guide_lists_the_set_roles_that_ios_refuses() {
         }
     }
 }
+
+#[test]
+fn a_custom_button_can_stack_its_titles_on_every_host() {
+    let guide = include_str!("../../../docs/site/pages/styles.md");
+    let (_, section) = guide
+        .split_once("### Keep a button as wide as its longest title\n")
+        .expect("button sizing section");
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Player","app":{"name":"Player","id":"org.example.player"}}"#,
+        ),
+        ("app.contract", block(section, "contract")),
+    ]);
+    for host in ["web", "ios", "android", "macos", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], &app.0);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+}

@@ -49,6 +49,8 @@ pub(super) const ANY: &[StyleId] = {
         ColumnGap,
         GridTemplateColumns,
         GridTemplateRows,
+        GridColumn,
+        GridRow,
         PositionType,
         Top,
         Right,
