@@ -146,8 +146,10 @@ pub(super) fn build(
     let actor_native = actor
         && matches!(options.target, Some("android" | "ios" | "linux" | "macos"))
         && options.map.is_none();
-    let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))
-        && options.map.is_none()
+    let stateless_native = matches!(
+        options.target,
+        Some("ios" | "android" | "macos" | "linux" | "windows")
+    ) && options.map.is_none()
         && !actor;
     // These builds have a secret store, so the bytecode keeps the `secret.keep` lines that the
     // account door and the request headers leave free.

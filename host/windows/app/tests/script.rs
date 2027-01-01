@@ -51,6 +51,20 @@ fn seeded_a_page_shows_what_its_function_returns() {
     page.says("Total 30");
 }
 
+/// The module writes a key that it computes, so its bytecode needs confinement.
+#[test]
+fn a_confined_module_starts_each_call_afresh() {
+    let source = "let calls = 0; const seen = {};
+export function price(n) { seen[n] = ++calls; return n * 100 + Object.keys(seen).length * 10 + calls }";
+    let module = exact_js_ibex_compile::compile_module("app.ts", source).unwrap();
+    let app = app(module.confined_stateless().bytes);
+    let plan = contract::compile(PAGE).unwrap();
+    let mut page = Page::open(|wake| launch(Path::new("."), app, plan, None, wake));
+    page.says("Total 211");
+    click(&mut page.display, "more");
+    page.says("Total 311");
+}
+
 #[test]
 fn seeded_a_failing_function_is_a_failure_the_page_can_show() {
     let source = "export function price(n) { if (n < 3) throw new Error('too few'); return n }";

@@ -543,7 +543,7 @@ esac
             .unwrap()
     };
 
-    for target in ["ios", "android", "macos"] {
+    for target in ["ios", "android", "macos", "linux", "windows"] {
         let stale = app.write(BUNDLE, "stale");
         assert!(diagnostics(&run(&["--target", target]), 0).is_empty());
         assert!(!stale.exists(), "{target}");
@@ -553,8 +553,6 @@ esac
     for args in [
         &[][..],
         &["--target", "web"],
-        &["--target", "linux"],
-        &["--target", "windows"],
         &["--target", "tvos"],
         &["--target", "ios", "--map"],
     ] {

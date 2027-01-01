@@ -52,28 +52,24 @@ fn seeded_only_confined_bytecode_admits_computed_keys() {
             &env,
         )
     };
-    let shared = [
-        app_bytecode(
-            req.app_dir,
-            req.contract_dts,
-            req.expected_sources,
-            req.mode,
-        ),
-        compile(true),
-        compile(false),
+    let refusal = app_bytecode(
+        req.app_dir,
+        req.contract_dts,
+        req.expected_sources,
+        req.mode,
+    )
+    .unwrap_err();
+    assert!(refusal.contains("[<dynamic>]"), "{refusal}");
+    let windows = |release| {
         exact_js_ts_build::calls::compile_windows(
             req.app_dir,
             req.contract_dts,
             req.expected_sources,
-            true,
+            release,
             &env,
             |_| false,
-        ),
-    ];
-    for result in shared {
-        let refusal = result.unwrap_err();
-        assert!(refusal.contains("[<dynamic>]"), "{refusal}");
-    }
+        )
+    };
     let device = |release, actor| {
         exact_js_ts_build::calls::compile_app(
             req.app_dir,
@@ -95,7 +91,12 @@ fn seeded_only_confined_bytecode_admits_computed_keys() {
             actor,
         )
     };
-    assert!(device(true, &[]).unwrap().starts_with(b"XSC1"));
+    for release in [true, false] {
+        let stateless = device(release, &[]).unwrap();
+        assert!(stateless.starts_with(b"XSC1"));
+        assert!(compile(release).unwrap() == stateless);
+        assert!(windows(release).unwrap().starts_with(b"XSC1"));
+    }
     let stateless = device(false, &[]).unwrap();
     let actor = device(false, req.expected_sources).unwrap();
     assert!(actor.starts_with(b"XAC1"));

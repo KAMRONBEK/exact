@@ -341,3 +341,39 @@ impl<const DURABLE: bool, S: Requests> Worker<DURABLE, S> {
             .give(Err("The application worker is busy or unavailable".into()));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::answer::{Mail, Mailbox};
+
+    /// The module writes a key that it computes, so its bytecode needs confinement.
+    #[test]
+    fn a_confined_module_starts_each_call_afresh() {
+        let source = "component App:
+  resource total = tally(\"tea\") as shape number
+  view:
+    text `${total}`
+";
+        let plan = contract::compile(source).unwrap();
+        let script = "let calls = 0; const seen = {};
+export function tally(word) { seen[word] = ++calls; return Object.keys(seen).length * 10 + calls; }";
+        let module = exact_js_ibex_compile::compile_module("app.ts", script).unwrap();
+        let module = module.confined_stateless().bytes;
+        let mut worker = Worker::verified(&plan, module, &[]).unwrap();
+        let mail = Arc::new(Mailbox::default());
+        let (notify, ready) = mpsc::channel();
+        mail.wake_with(Box::new(move || drop(notify.send(()))));
+        for (key, word) in [(1, "tea"), (2, "milk")] {
+            worker.call("tally", &[Value::str(word)], Answer::to(key, mail.clone()));
+            ready.recv_timeout(Duration::from_secs(30)).unwrap();
+            let [Mail::Called(answered, Ok(bytes))]: [Mail; 1] =
+                mail.take(true).try_into().ok().expect("one reply")
+            else {
+                panic!("expected a value of app.ts")
+            };
+            assert_eq!(answered, key);
+            assert_eq!(Value::from_bytes(&bytes).unwrap(), Value::Number(11.0));
+        }
+    }
+}
