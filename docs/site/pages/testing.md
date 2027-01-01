@@ -210,7 +210,7 @@ test "A search shows its skeleton":
   expect tree missing "search-skeleton"
 ```
 
-- `defer call` takes the exported name of a function in `app.ts` or of a package operation that `app.contract` calls. It holds the reply of the function itself, of `answer source`, `answer call` and `fail call`. The app still makes the call, and `expect sent` counts it.
+- `defer call` takes the same [source or operation name](#answer-a-source-or-module) as `answer call`. It holds the reply of the function itself, of `answer source`, `answer call` and `fail call`. The app still makes the call, and `expect sent` counts it.
 - A held reply stays as it was when it became ready. A later `answer source` changes only later calls.
 - `release call` delivers the replies in the order they became ready. A reply that a newer read replaced is dropped, as in the running app. Add `times 1` to deliver only the oldest and keep holding the rest.
 - To hold one mutation when several use the same source, use [`defer send`](#press-save-while-a-send-is-pending). A reply that both match waits for both releases.
@@ -306,21 +306,28 @@ test "A key opens the menu in the middle":
 
 ## Answer a source or module
 
-In `exact test`, use the source or operation's exported name, even when
-the app imports it under an alias. Put the answer before the first
-action that needs it. It stays in effect until the test replaces it.
+Use the exported name of a source or module operation. For a module
+operation you can also use its Contract import alias. For example, with
+`use normalize as convert from "local/item-code"`, the test can answer
+`"normalize"` or `"convert"`. Put the answer before the first action that
+needs it. It stays in effect until the test replaces it.
 
 ```contract-test
 test "Look up a label":
   answer source "load" with "Ready"
-  answer call "normalize" with "BAR"
+  answer call "convert" with "BAR"
   expect text "label" == "Ready"
   tap "run"
+  expect sent normalize.0.value == "bar"
   expect text "result" == "BAR"
   expect no failures
 ```
 
-To check what the app passed to an operation, add the argument's name after `.0`, as in `expect sent normalize.0.value == "bar"`.
+The `.0.value` check reads the argument named `value`. You can use either
+name for `answer call`, `fail call`, `defer call`, `release call` and `expect sent`.
+The name must identify one call across the files compiled for the target.
+If two files use the same alias for different operations, Exact names both.
+Use a unique exported name or give the imports different aliases.
 
 A source with a `url` or in an `api` block sends a request instead. Answer
 that with [`answer fetch`](#answer-requests), as in [Answer the server of
@@ -1282,7 +1289,16 @@ You can compare screenshots on either side of the join, even on a runner with on
 
 The test build replaces `local/screen-capture` for the whole case. Each capture returns fresh files, primary first, under the usual [screen capture grants](platforms/windows.md#take-a-picture-of-every-display). Release or the next capture closes them. Without an answer the call fails. The test never reads your desktop.
 
-For a test that also runs without a window, use the declared name `captureScreens` and steps both drivers support. Both forms of the answer work with `exact test --target windows`. That command supplies the snapshot data without drawing the images.
+To run the same test with `exact test windows` and `exact test --target windows`, omit `on windows` and use steps both drivers support. Both accept the single image or the list of displays. The second command supplies the snapshot data without drawing the images.
+
+For example, suppose the app imports `use Snapshot, captureScreens as snap from "local/screen-capture"`. A button with `testId="take"` calls `snap()` and a label with `testId="bounds"` shows the desktop's left edge, width and pointer coordinates. With two 720 × 900 PNGs, this test checks the snapshot under either driver.
+
+```contract-test
+test "Read the desktop bounds":
+  answer call "snap" with {"displays":[{"image":"left.png","left":-720,"top":0,"scale":1.5,"primary":false},{"image":"primary.png","left":0,"top":0,"scale":1,"primary":true}],"pointerX":-600,"pointerY":40}
+  tap "take"
+  expect text "bounds" == "-720 1440 -600 40"
+```
 
 Use a plain `tap` to press the center of a visible element by `testId`, including a Rust canvas. Check the text the window presented after the tap. For example, in the meter app, run this test.
 

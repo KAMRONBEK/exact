@@ -1,5 +1,6 @@
 //! Read one authored assertion against the running plan and its own committed values.
 use crate::api::{Op, TestComparison, TestFailure, TestValue};
+use crate::test_faults::Faults;
 use contract_syntax::{Expr, StateComparison, Step};
 use exact_core_engine::CoreEngine;
 use exact_plan::{Plan, SourcesRow, StrId, TypeKind, TypesId, Value};
@@ -301,7 +302,10 @@ impl Literal {
 }
 
 /// The name, path and comparison of a check on a committed value.
-pub(super) fn assertion(step: &Step) -> Result<(String, String, TestComparison), String> {
+pub(super) fn assertion(
+    step: &Step,
+    faults: &Faults,
+) -> Result<(String, String, TestComparison), String> {
     let (label, path, comparison) = match step {
         Step::ExpectSent { path, value, .. } => {
             ("sent", path, TestComparison::Sent(literal(value)?))
@@ -314,7 +318,14 @@ pub(super) fn assertion(step: &Step) -> Result<(String, String, TestComparison),
         } => ("state", name, state_comparison(*comparison, value)?),
         _ => return Err("expected a state or send assertion".into()),
     };
-    Ok((format!("{label} {path}"), path.clone(), comparison))
+    let label = format!("{label} {path}");
+    let mut path = path.clone();
+    if matches!(comparison, TestComparison::Sent(_)) {
+        let end = path.find('.').unwrap_or(path.len());
+        let source = faults.lock().plan_name(&path[..end]);
+        path.replace_range(..end, &source);
+    }
+    Ok((label, path, comparison))
 }
 
 pub(super) fn sound_request(step: &Step) -> (String, Op) {
@@ -364,8 +375,8 @@ pub(super) fn sound_request(step: &Step) -> (String, Op) {
     )
 }
 
-pub(super) fn request(step: &Step) -> Result<(String, Op), String> {
-    let (label, path, comparison) = assertion(step)?;
+pub(super) fn request(step: &Step, faults: &Faults) -> Result<(String, Op), String> {
+    let (label, path, comparison) = assertion(step, faults)?;
     Ok((label, Op::TestMatches { path, comparison }))
 }
 

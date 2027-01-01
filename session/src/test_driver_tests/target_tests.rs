@@ -729,3 +729,78 @@ test "shared":
         .message
         .contains("no declared tool \"macOnly\""));
 }
+
+#[test]
+fn a_module_alias_must_name_one_call_across_the_app() {
+    let dir = Dir::fresh().unwrap();
+    let write = |path, text: &str| std::fs::write(dir.0.join(path), text).unwrap();
+    std::fs::create_dir_all(dir.0.join("modules/desk")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.desk","name":"Desk"},"packages":["local/desk"]}"#,
+    );
+    write(
+        "modules/desk/module.contract",
+        "module:\n  async captureScreens() -> bool\n  async releaseScreens() -> bool\n",
+    );
+    write(
+        "app.contract",
+        r#"use captureScreens as snap from "local/desk"
+use Clear from "./Clear.contract" by platform
+component App:
+  mutation taken as shape bool
+  action take:
+    send taken = snap()
+  view:
+    column:
+      button "Take" press=take testId="take"
+      Clear()
+"#,
+    );
+    let clear = r#"use releaseScreens as snap from "local/desk"
+component Clear:
+  mutation released as shape bool
+  action clear:
+    send released = snap()
+  view:
+    button "Clear" press=clear
+"#;
+    let case = r#"test "by alias":
+  answer call "snap" with true
+  tap "take"
+  expect sent snap times == 1
+"#;
+    write("Clear.windows.contract", clear);
+    write(
+        "Clear.contract",
+        &clear.replace("releaseScreens", "captureScreens"),
+    );
+    let windows = |steps: &str| {
+        write("app.test.contract", steps);
+        on(&dir, None, &["windows"])
+    };
+    let outcome = windows(case);
+    let why = &outcome.findings[0].message;
+    for word in [
+        "2:3",
+        "ambiguous",
+        "snap",
+        "captureScreens",
+        "releaseScreens",
+    ] {
+        assert!(why.contains(word), "{why}");
+    }
+    let sent = windows(&case.replacen("snap", "captureScreens", 1));
+    let why = &sent.findings[0].message;
+    assert!(why.contains("4:3") && why.contains("ambiguous"), "{why}");
+    let export = windows(&case.replace("snap", "captureScreens"));
+    assert_eq!(
+        export.text, "windows: 1 tests, 0 failed",
+        "{:?}",
+        export.findings
+    );
+
+    write("app.test.contract", case);
+    let shared = on(&dir, None, &[]);
+    assert_eq!(shared.text, "1 tests, 0 failed", "{:?}", shared.findings);
+}

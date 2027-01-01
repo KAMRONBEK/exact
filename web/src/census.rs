@@ -28,6 +28,7 @@ pub(crate) struct Census {
         Box<exact_plan::Plan>,
         Option<contract::WebAuth>,
         Vec<String>,
+        Vec<(String, String)>,
     )>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,

@@ -399,7 +399,7 @@ pub(super) fn run_lines(
                 }
             }
             Step::ExpectState { .. } | Step::ExpectSent { .. } => {
-                let (label, request) = crate::test_value::request(step)?;
+                let (label, request) = crate::test_value::request(step, faults)?;
                 let Answer::TestMatches(result) = call(client, request)? else {
                     return Err("the session did not return a state assertion".into());
                 };

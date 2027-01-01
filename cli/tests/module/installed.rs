@@ -1392,6 +1392,17 @@ mod devices;
 
 #[test]
 fn capture_fixture_answers_with_desktop_pixels_without_a_window() {
+    capture_fixture("test --target windows --strict");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "builds and drives the Windows test program on a private desktop"]
+fn capture_fixture_answers_in_a_window() {
+    capture_fixture("test windows --strict");
+}
+
+fn capture_fixture(command: &str) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let run = |args: &str| {
@@ -1407,12 +1418,12 @@ fn capture_fixture_answers_with_desktop_pixels_without_a_window() {
     run("module install screen-capture");
     fs::write(
         app.join("app.contract"),
-        r#"use Snapshot, captureScreens from "local/screen-capture"
+        r#"use Snapshot, captureScreens as snap from "local/screen-capture"
 
 component App:
   mutation taken as shape Snapshot
   action take:
-    send taken = captureScreens()
+    send taken = snap()
   view:
     column:
       button "Take" testId="take" press=take
@@ -1434,16 +1445,16 @@ component App:
             .write_image_data(&vec![gray; 720 * 900])
             .unwrap();
     }
-    fs::write(
-        app.join("app.test.contract"),
-        r#"test "two screens":
+    let export = r#"test "two screens":
   answer call "captureScreens" with {"displays":[{"image":"left.png","left":-720,"top":0,"scale":1.5,"primary":false},{"image":"primary.png","left":0,"top":0,"scale":1,"primary":true}],"pointerX":-600,"pointerY":40}
   tap "take"
   expect text "bounds" == "-720 1440 -600 40"
   expect text "main" == "0 1"
   expect text "left" == "-720 1.5"
-"#,
-    )
-    .unwrap();
-    run("test --target windows --strict");
+"#;
+    let alias = export
+        .replace("two screens", "by alias")
+        .replace("captureScreens", "snap");
+    fs::write(app.join("app.test.contract"), format!("{export}{alias}")).unwrap();
+    run(command);
 }

@@ -131,8 +131,12 @@ impl TestFile {
         })
     }
 
-    fn admit(&self, mode: CompileMode, plan: Option<&exact_plan::Plan>) -> Result<(), Diagnostic> {
-        if let (Some(component), Some(plan)) = (&self.component, plan) {
+    fn admit(
+        &self,
+        mode: CompileMode,
+        plan: Option<(&exact_plan::Plan, &contract::SourceMap)>,
+    ) -> Result<(), Diagnostic> {
+        if let (Some(component), Some((plan, _))) = (&self.component, plan) {
             test_driver::standalone(component, plan).map_err(|why| refused(&self.name, &why))?;
         }
         test_driver::check_calls(&self.tests, &self.app, mode, plan)

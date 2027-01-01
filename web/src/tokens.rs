@@ -430,7 +430,8 @@ impl Design {
         }
         let settings = census
             .test_plan
-            .map(|(plan, auth, streams)| crate::TestSettings {
+            .map(|(plan, auth, streams, aliases)| crate::TestSettings {
+                aliases,
                 plan,
                 auth,
                 streams,

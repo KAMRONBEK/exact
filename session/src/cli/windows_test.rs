@@ -478,15 +478,20 @@ mod tests {
                 .write_image_data(&vec![gray; 720 * 900])
                 .unwrap();
         }
-        let case = Case {
+        let mut alias = test.clone();
+        if let Step::AnswerCall { source, .. } = &mut alias.steps[0] {
+            *source = "snap".into();
+        }
+        let cases = [&test, &alias].map(|test| Case {
             root: dir.path(),
             source: "",
-            test: &test,
-        };
+            test,
+        });
         let rows = run(
             |_, _| {
                 Ok(Box::new(|path| {
-                    let dir = path.unwrap().1;
+                    let (name, dir) = path.unwrap();
+                    assert!(matches!(name, "captureScreens" | "snap"));
                     let manifest: Value =
                         serde_json::from_slice(&std::fs::read(dir.join("screens.json")).unwrap())
                             .unwrap();
@@ -517,22 +522,21 @@ mod tests {
             },
             dir.path(),
             dir.path(),
-            &[case],
+            &cases,
             &mut Vec::new(),
         );
-        assert_eq!(rows[0].0.unknown, None);
-        assert_eq!(rows[0].1, ["drag stage", "tap Undo"]);
-        let failures = &rows[0].0.failures;
-        assert_eq!(failures.len(), 1, "{failures:?}");
-        assert_eq!(failures[0].0.line, 5);
-        assert!(
-            failures[0].1.contains("2 of 2 pixels differ"),
-            "{failures:?}"
-        );
-        if let Step::AnswerCall { source, .. } = &mut test.steps[0] {
-            *source = "snap".into();
+        assert_eq!(rows.len(), cases.len());
+        for (result, inputs) in rows {
+            assert_eq!(result.unknown, None);
+            assert_eq!(inputs, ["drag stage", "tap Undo"]);
+            let failures = result.failures;
+            assert_eq!(failures.len(), 1, "{failures:?}");
+            assert_eq!(failures[0].0.line, 5);
+            assert!(
+                failures[0].1.contains("2 of 2 pixels differ"),
+                "{failures:?}"
+            );
         }
-        assert!(admit(&test).is_ok());
         test.steps.reverse();
         assert!(admit(&test).is_err());
     }

@@ -398,10 +398,10 @@ impl<'a> SuitePlan<'a> {
     }
 
     /// `None` when only one session may open the build.
-    pub(super) fn shared_plan(&self) -> Option<&exact_plan::Plan> {
+    pub fn shared_plan(&self) -> Option<(&exact_plan::Plan, &contract::SourceMap)> {
         match &self.source {
-            Source::Shared(plan, _) => Some(plan),
-            Source::Collection(app) => Some(app.plan.plan()),
+            Source::Shared(plan, map) => Some((plan, map)),
+            Source::Collection(app) => Some((app.plan.plan(), &app.map)),
             Source::Single(_) => None,
         }
     }

@@ -276,7 +276,7 @@ pub(crate) fn prepare_for(
                     let auth = contract::web_auth(&manifest.json).ok().flatten();
                     let streams = map.event_streams().into_iter().flatten();
                     let streams = streams.map(|(name, _)| name.to_string()).collect();
-                    (Box::new(plan), auth, streams)
+                    (Box::new(plan), auth, streams, map.module_aliases().to_vec())
                 });
             }
             Ok(prepared)

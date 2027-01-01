@@ -28,8 +28,11 @@ pub(in crate::ops) fn publish(root: &Path, dir: &Path) -> Result<WindowsStart, U
     let calls = package.display_calls;
     Ok(Box::new(move |display| {
         let display = match display {
-            Some((name, path)) if calls.contains(name) => Some(path),
-            Some((name, _)) => return Err(format!("Cannot answer {name:?}. Use captureScreens from local/screen-capture in the app and name that call in the test.")),
+            Some((name, path)) => {
+                let admitted = calls.get(name).ok_or_else(|| format!("Cannot answer {name:?}. Use captureScreens from local/screen-capture in the app and name that call in the test."))?;
+                admitted.clone()?;
+                Some(path)
+            }
             None => None,
         };
         Ok(Box::new(

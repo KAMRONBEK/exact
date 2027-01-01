@@ -10,8 +10,9 @@ fn expected(test: &TestDecl) -> Result<(&str, &str, Option<Body>), String> {
 
 /// The tests of the app in `root`, read against its plan.
 fn read(root: &std::path::Path) -> Vec<TestDecl> {
-    let (plan, _) = contract::compile_path_for_verification(&root.join("app.contract")).unwrap();
-    super::read(root, None, &plan).unwrap()
+    let (plan, map) = contract::compile_path_for_verification(&root.join("app.contract")).unwrap();
+    let suite = exact_session::test_driver::SuitePlan::verification(&plan, map, None, None);
+    super::read(root, None, &suite).unwrap()
 }
 
 #[test]
@@ -22,12 +23,13 @@ fn a_step_for_another_platform_is_not_checked_against_the_app() {
     let suite = "test \"greets\"\n  on macos\n    answer call \"saveWord\" with true\n  \
         expect text \"title\" == \"Hello\"\n";
     std::fs::write(dir.0.join("app.test.contract"), suite).unwrap();
-    let (plan, _) = contract::compile_path_for_verification(&dir.0.join("app.contract")).unwrap();
+    let (plan, map) = contract::compile_path_for_verification(&dir.0.join("app.contract")).unwrap();
+    let suite = exact_session::test_driver::SuitePlan::verification(&plan, map, None, None);
     for platform in [None, Some("web")] {
-        let tests = super::read(&dir.0, platform, &plan).unwrap();
+        let tests = super::read(&dir.0, platform, &suite).unwrap();
         assert!(matches!(&tests[0].steps[..], [Step::ExpectText { .. }]), "{platform:?}");
     }
-    let Err(crate::Refusal::NoApp(why)) = super::read(&dir.0, Some("macos"), &plan) else {
+    let Err(crate::Refusal::NoApp(why)) = super::read(&dir.0, Some("macos"), &suite) else {
         panic!("the Mac app has no such call");
     };
     assert!(why.contains("saveWord"), "{why}");

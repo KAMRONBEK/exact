@@ -30,33 +30,19 @@ pub(super) fn stage_displays(
 pub(super) fn display_calls(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
-) -> std::collections::BTreeSet<String> {
-    let mut calls = std::collections::BTreeSet::new();
-    if !plan.modules.iter().any(|row| {
+) -> std::collections::BTreeMap<String, Result<(), String>> {
+    let mut calls = std::collections::BTreeMap::new();
+    let Some(capture) = plan.modules.iter().find(|row| {
         plan.str(row.package) == "local/screen-capture"
             && plan.str(row.declared) == "captureScreens"
-    }) {
+    }) else {
         return calls;
-    }
-    calls.insert("captureScreens".into());
-    // The plan keeps the declared name. Each source can import it under a different alias.
-    for (_, text) in map
-        .compiled_sources()
-        .filter(|(_, text)| text.contains("captureScreens"))
-    {
-        let Ok(file) = contract_syntax::parse(text) else {
-            continue;
-        };
-        for import in file
-            .uses
-            .iter()
-            .filter(|u| u.path == "local/screen-capture")
-        {
-            for name in &import.names {
-                if name.name == "captureScreens" {
-                    calls.extend(name.alias.iter().cloned());
-                }
-            }
+    };
+    let source = plan.str(plan.source(capture.source).name);
+    calls.insert("captureScreens".into(), Ok(()));
+    for (alias, call) in exact_session::test_driver::call_names(plan, map.module_aliases()) {
+        if !matches!(call, Ok(other) if other != source) {
+            calls.insert(alias.to_owned(), call.map(|_| ()));
         }
     }
     calls

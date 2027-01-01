@@ -16,7 +16,7 @@ use std::sync::Arc;
 pub use crate::origin::observed::start_observed_module_collection;
 pub use crate::origin::verification_collection;
 pub use crate::startup::SuitePlan;
-pub use crate::test_faults::offline_account;
+pub use crate::test_faults::{call_names, offline_account};
 pub use crate::test_faults::{Failure, Hit};
 pub use exact_js_ibex::LocalRequest;
 pub use fetch::checks_requests;
@@ -311,10 +311,10 @@ pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl
     Ok(tests)
 }
 
-pub(super) fn test_plan(compiled: &contract::PortCompiled) -> &Plan {
+pub(super) fn test_plan(compiled: &contract::PortCompiled) -> (&Plan, &contract::SourceMap) {
     match compiled {
-        contract::PortCompiled::Ordinary(plan, _) => plan,
-        contract::PortCompiled::Collection(app) => app.plan.plan(),
+        contract::PortCompiled::Ordinary(plan, map) => (plan, map),
+        contract::PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
     }
 }
 
@@ -341,17 +341,18 @@ pub fn check_calls(
     tests: &[TestDecl],
     app: &Path,
     mode: CompileMode,
-    plan: Option<&Plan>,
+    plan: Option<(&Plan, &contract::SourceMap)>,
 ) -> Result<(), String> {
     let compiled = std::cell::LazyCell::new(|| {
         (mode.compile_ported(&entry(app))).map_err(|error| error.to_string())
     });
-    let plan = || -> Result<&Plan, String> {
+    let plan = || -> Result<(&Plan, &contract::SourceMap), String> {
         match plan {
             Some(plan) => Ok(plan),
             None => compiled.as_ref().map(test_plan).map_err(Clone::clone),
         }
     };
+    let names = std::cell::OnceCell::new();
     let steps = tests
         .iter()
         .filter(|test| host_requirement_at(test, mode.platform()).is_none())
@@ -368,7 +369,7 @@ pub fn check_calls(
             ..
         } = step
         {
-            tools::arguments(plan()?, name, arguments).map_err(|why| format!("{span}: {why}"))?;
+            tools::arguments(plan()?.0, name, arguments).map_err(|why| format!("{span}: {why}"))?;
             if let Some(expected) = returns {
                 tools::unique_members(expected)
                     .map_err(|why| format!("{span}: tool {name:?} returns: {why}"))?;
@@ -383,12 +384,12 @@ pub fn check_calls(
             ..
         } = step
         {
-            emit::admit(plan()?, target, event, payload.as_deref())
+            emit::admit(plan()?.0, target, event, payload.as_deref())
                 .map_err(|why| format!("{span}: {why}"))?;
             continue;
         }
-        if named_call(step).is_some() {
-            let plan = plan()?;
+        if named_call(step).is_some() || matches!(step, Step::ExpectSent { .. }) {
+            let (plan, map) = plan()?;
             if let Some((span, source, json)) = host_answer(step) {
                 if (plan.resources.iter()).any(|row| plan.str(row.source) == source) {
                     if exact_core_plan::host_facts::admits_answer(plan, source, json) {
@@ -403,9 +404,11 @@ pub fn check_calls(
                 }
             }
             let modules = crate::test_faults::module_calls(plan);
-            if let Some((span, why)) = undeclared_call(std::slice::from_ref(step), plan, modules) {
-                let on = crate::test_faults::platforms_with_call(step, app);
-                return Err(format!("{span}: {why}{on}"));
+            let names = names.get_or_init(|| call_names(plan, map.module_aliases()));
+            if let Some((span, why)) =
+                undeclared_call(std::slice::from_ref(step), plan, names, modules, Some(app))
+            {
+                return Err(format!("{span}: {why}"));
             }
         }
     }
@@ -442,15 +445,25 @@ fn named_call(step: &Step) -> Option<(&str, &String)> {
 pub(crate) fn undeclared_call(
     steps: &[Step],
     plan: &Plan,
+    names: &BTreeMap<&str, Result<&str, String>>,
     modules: impl Iterator<Item = String>,
+    app: Option<&Path>,
 ) -> Option<(Span, String)> {
     let declared: Vec<_> = (exact_core_plan::app_sources(plan).into_iter())
         .chain(modules)
         .collect();
-    let renamed = crate::test_faults::renamed(plan);
     steps.iter().find_map(|step| {
+        if let Step::ExpectSent { path, .. } = step {
+            let root = path.split('.').next()?;
+            let why = names.get(root)?.as_ref().err()?;
+            return Some((step.span(), why.clone()));
+        }
         let (statement, source) = named_call(step)?;
-        let name = renamed.get(source.as_str()).copied().unwrap_or(source);
+        let name = match names.get(source.as_str()) {
+            Some(Err(why)) => return Some((step.span(), why.clone())),
+            Some(Ok(name)) => *name,
+            None => source,
+        };
         if declared.iter().any(|known| known == name) {
             return None;
         }
@@ -478,19 +491,21 @@ pub(crate) fn undeclared_call(
             return Some((step.span(), why));
         }
         let exported = |name: &String| {
-            let mut names = renamed.iter().filter(|(_, planned)| *planned == name);
-            names
-                .next()
+            if let Some(module) = plan.module_named(name) {
+                return plan.str(module.declared).to_owned();
+            }
+            names.iter().find(|(_, planned)| **planned == Ok(name.as_str()))
                 .map_or(name.clone(), |(own, _)| own.to_string())
         };
         let allowed = match declared.as_slice() {
             [] => "none".into(),
             names => names.iter().map(exported).collect::<Vec<_>>().join(", "),
         };
+        let on = app.map(|app| crate::test_faults::platforms_with_call(step, app)).unwrap_or_default();
         Some((
             step.span(),
             format!(
-            "{statement} names undeclared app source {source:?}; declared app sources: {allowed}"
+            "{statement} names undeclared app source {source:?}; declared app sources: {allowed}{on}"
         ),
         ))
     })
@@ -625,19 +640,16 @@ impl Case {
         platform: Option<&str>,
     ) -> Result<Self, String> {
         let mut table = self.faults.lock();
-        let plan = match app {
+        let (plan, map) = match app {
             AppPlan::Ordinary(plan, map) => {
-                table.prepare_streams(plan, map)?;
                 if matches!(platform, Some("ios" | "macos" | "android")) {
                     table.presents = contract::presenting_sources(plan, map);
                 }
-                plan
+                (plan, map)
             }
-            AppPlan::Collection(app) => {
-                table.prepare_streams(app.plan(), app.source_map())?;
-                app.plan()
-            }
+            AppPlan::Collection(app) => (app.plan(), app.source_map()),
         };
+        table.prepare_streams(plan, map)?;
         let zone = self.clock.as_ref().map_or("UTC", |(_, name)| name.as_str());
         table.time_zone = Some(Arc::new(
             tzdb::tz_by_name(zone).ok_or_else(|| format!("unknown time zone {zone:?}"))?,
@@ -669,7 +681,7 @@ impl Case {
             store.seed(name, text, restored.then_some(at));
         }
         table.active_step = opening;
-        table.prepare_calls(plan)?;
+        table.prepare_calls(plan, call_names(plan, map.module_aliases()))?;
         drop(table);
         Ok(self)
     }

@@ -310,7 +310,7 @@ fn walked(
     collection: bool,
 ) -> Result<Receipt, Refusal> {
     let plan = compiled.plan();
-    let tests = authored::read(app, options.platform, plan)?;
+    let tests = authored::read(app, options.platform, suite)?;
     let streams = suite.has_streams().map_err(Refusal::NoApp)?;
     let termination = if options.seed == Some(Seed::TerminationOmitsRender) {
         contract::check_app_termination_omitting_bindings(plan, app)

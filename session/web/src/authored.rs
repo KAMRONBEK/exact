@@ -19,6 +19,9 @@ impl Browser for Web {
         let settings = self.settings.as_ref();
         Ok(&settings.ok_or("the page has no plan")?.plan)
     }
+    fn module_aliases(&self) -> &[(String, String)] {
+        self.settings.as_ref().map_or(&[], |s| &s.aliases)
+    }
     fn streams(&self) -> &[String] {
         self.settings.as_ref().map_or(&[], |s| &s.streams)
     }

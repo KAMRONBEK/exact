@@ -15,7 +15,7 @@ use crate::test_driver::{
     undeclared_call, Request as Issued, TestResult,
 };
 use crate::test_faults::{
-    browser_calls, renamed, sends, DeferredReplies, DeferredSends, Faults, Hit, Release, SUBJECT,
+    browser_calls, call_names, sends, DeferredReplies, DeferredSends, Faults, Hit, Release, SUBJECT,
 };
 use contract_syntax::{Span, Step, StreamEvent, TestDecl};
 use exact_diag::Severity;
@@ -57,6 +57,7 @@ enum Action<'a> {
 
 pub trait Browser: Host {
     fn plan(&self) -> Result<&Plan, String>;
+    fn module_aliases(&self) -> &[(String, String)];
     /// The resources of the page that read a stream declared in `event_streams`.
     fn streams(&self) -> &[String];
     /// The storage key of a persisted state, whether it belongs to the window, and its text.
@@ -833,7 +834,7 @@ fn returned(plan: &Plan, source: &str, bytes: &[u8]) -> Result<Value, String> {
 
 /// Which calls wait for the runner: each one, or those of the sources that the case answers or
 /// defers.
-fn held_calls(test: &TestDecl, plan: Option<&Plan>) -> Value {
+fn held_calls(test: &TestDecl, faults: &Faults) -> Value {
     let holds = |s: &Step| {
         matches!(
             s,
@@ -849,8 +850,8 @@ fn held_calls(test: &TestDecl, plan: Option<&Plan>) -> Value {
         | Step::DeferCall { source, .. } => Some(source.as_str()),
         _ => None,
     });
-    let renamed = plan.map(renamed).unwrap_or_default();
-    let names = names.map(|name| renamed.get(name).copied().unwrap_or(name));
+    let table = faults.lock();
+    let names = names.map(|name| table.plan_name(name));
     json!(names.collect::<Vec<_>>())
 }
 
@@ -959,10 +960,28 @@ pub(super) fn run(
                 continue;
             }
         };
+        let mut requests = Requests::new(test, root);
+        let mut finished = true;
+        let failed = |(span, why)| (span, Problem::Failed(why));
+        let prepared = browser
+            .plan()
+            .map_err(|why| (test.span, Problem::Incomplete(why)));
+        if let Err((span, problem)) = prepared.and_then(|plan| {
+            let names = call_names(plan, browser.module_aliases());
+            undeclared_call(&test.steps, plan, &names, browser_calls(plan), None)
+                .map_or(Ok(()), |found| Err(failed(found)))?;
+            let mut table = requests.faults.lock();
+            table.root = if app.is_file() { root } else { app }.into();
+            table.secrets = Secrets::new(table.root.clone());
+            (table.prepare_browser(plan, names)).map_err(|why| failed((test.span, why)))
+        }) {
+            problem.record(span, result);
+            continue;
+        }
         let (launch, _) = Step::split_launch(&test.steps);
         let config = match settings(&**browser, launch) {
             Ok(mut settings) => {
-                let calls = held_calls(test, browser.plan().ok());
+                let calls = held_calls(test, &requests.faults);
                 if calls != json!([]) {
                     settings["calls"] = calls;
                 }
@@ -996,23 +1015,6 @@ pub(super) fn run(
             hint: &hint,
         };
         let mut journal = TestJournal::new("web", &config);
-        let mut requests = Requests::new(test, root);
-        let mut finished = true;
-        let failed = |(span, why)| (span, Problem::Failed(why));
-        let prepared = browser
-            .plan()
-            .map_err(|why| (test.span, Problem::Incomplete(why)));
-        if let Err((span, problem)) = prepared.and_then(|plan| {
-            undeclared_call(&test.steps, plan, browser_calls(plan))
-                .map_or(Ok(()), |found| Err(failed(found)))?;
-            let mut table = requests.faults.lock();
-            table.root = if app.is_file() { root } else { app }.into();
-            table.secrets = Secrets::new(table.root.clone());
-            (table.prepare_browser(plan)).map_err(|why| failed((test.span, why)))
-        }) {
-            problem.record(span, result);
-            continue;
-        }
         for (span, step) in steps {
             requests.faults.lock().active_step = span;
             let browser = &mut **browser;
