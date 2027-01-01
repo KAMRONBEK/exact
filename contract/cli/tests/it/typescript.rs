@@ -5,6 +5,16 @@ use crate::folder::Folder;
 use std::path::Path;
 use std::process::Command;
 
+fn cli(dir: &Path) -> impl Fn(&[&str]) -> std::process::Output + '_ {
+    move |args| {
+        Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap()
+    }
+}
+
 const CONTRACT: &str = r#"
 type Item = {
   id: string,
@@ -77,13 +87,7 @@ fn compress_image_is_declared_as_the_docs_give_it() {
 fn the_cli_emits_types_and_refuses_bad_inputs_without_touching_last_good_output() {
     let fixture = Folder::new();
     fixture.write("app.contract", CONTRACT);
-    let invoke = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_contract"))
-            .args(args)
-            .current_dir(&fixture)
-            .output()
-            .unwrap()
-    };
+    let invoke = cli(&fixture);
     let stdout = invoke(&["types", "app.contract"]);
     assert!(stdout.status.success());
     let written = invoke(&["types", "app.contract", "-o", "app.d.ts"]);
@@ -291,16 +295,88 @@ fn unknown_handlers_continue_through_siblings_children_and_timer_targets() {
 }
 
 #[test]
+fn declarations_cover_every_platform_arm_across_targeted_builds() {
+    let app = r#"type Host = { platform: string }
+type Item = { name: string }
+style Tiles:
+  display="grid"
+  grid-template-columns="repeat(auto-fill, minmax(calc(120px + 10%), 1fr))"
+
+component App:
+  resource host = exactPage() as shape Host
+  view:
+    column:
+      if host.platform == "web":
+        WebTiles()
+      if host.platform == "ios":
+        Panel()
+      text "All"
+
+component WebTiles:
+  resource item = load() as shape Item
+  state quote = ""
+  action pick(s: Selection):
+    quote = s.text
+  view:
+    view class=Tiles:
+      column data-markdown-source=item.name selectionchange=pick:
+        text item.name
+      iframe "/guest" title="Guest"
+
+component Panel:
+  mutation outcome as shape Item
+  action save:
+    send outcome = save("item")
+  view:
+    view backgroundMaterial="glass":
+      button "Save" press=save
+"#;
+    let fixture = Folder::new();
+    fixture.write(
+        "app.json",
+        r#"{"app":{"id":"org.example.tiles","name":"Tiles"},"data":["markdown-source"]}"#,
+    );
+    fixture.write("app.contract", app);
+    let run = cli(&fixture);
+    let types = || run(&["types", "app.contract", "-o", "app.contract.d.ts"]);
+    let generated = types();
+    assert!(generated.status.success(), "{generated:?}");
+    let read = || std::fs::read_to_string(fixture.join("app.contract.d.ts")).unwrap();
+    let all = read();
+    assert!(all.contains("export type Item = "));
+    assert!(all.contains(r#"export type ResourceSource = "load";"#));
+    assert!(all.contains(r#"export type MutationSource = "save";"#));
+
+    let build = |host| run(&["build", "app.contract", "--dev", "--target", host]);
+    for host in ["web", "ios", "macos", "android"] {
+        fixture.write("app.contract.d.ts", "stale");
+        let built = build(host);
+        assert!(built.status.success(), "{host}: {built:?}");
+        assert!(read() == all, "{host} changed the app's declarations");
+    }
+
+    fixture.write("app.contract", &app.replace(r#"== "web""#, r#"== "ios""#));
+    let refused = build("ios");
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let error = String::from_utf8(refused.stderr).unwrap();
+    assert!(
+        error.contains("Native grid tracks") && error.contains("selectionchange"),
+        "{error}"
+    );
+    assert!(read() == all);
+
+    fixture.write("app.contract", &app.replace("item.name", "item.price"));
+    let bad = types();
+    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("[type-unknown-field]"));
+    assert!(read() == all);
+}
+
+#[test]
 fn types_check_is_read_only_and_build_reports_only_changed_declarations() {
     let fixture = Folder::new();
     fixture.write("app.contract", CONTRACT);
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_contract"))
-            .args(args)
-            .current_dir(&fixture)
-            .output()
-            .unwrap()
-    };
+    let run = cli(&fixture);
     let check = || run(&["types", "--check", "app.contract"]);
     assert_eq!(check().status.code(), Some(1));
     assert!(!fixture.join("app.contract.d.ts").exists());

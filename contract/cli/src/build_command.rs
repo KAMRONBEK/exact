@@ -1,5 +1,6 @@
 //! The build CLI's human and structured diagnostics. @ref LLP 1035.005 D2.
 
+use crate::build_advice::{compile_in, Purpose};
 use crate::{cost_path, publication::write_output, request_costs};
 use contract_syntax::progress;
 use exact_plan::collection::CollectionPlan;
@@ -404,6 +405,35 @@ fn print_warnings(session: &crate::CompileSession, warnings: &[crate::CompileErr
     }
 }
 
+fn declaration_text(plan: &exact_plan::Plan, map: &crate::SourceMap) -> Result<String, String> {
+    map.publication_declarations(plan, true, false)
+        .map(|d| d.expect("requested TypeScript declarations").text)
+}
+
+/// Compile all the platform arms whose signatures `contract types` exports.
+pub fn compile_for_types(
+    path: &Path,
+    advise: impl FnOnce(Option<crate::SurfaceFindings>, Vec<crate::CompileError>),
+) -> Result<(exact_plan::Plan, String), String> {
+    let mut cx = crate::cx::CompileCx::empty();
+    let advised = compile_in(
+        &mut cx,
+        path,
+        true,
+        contract_lower::Profile::Web,
+        Purpose::Types,
+    )
+    .expect("declarations have no package preflight");
+    advise(advised.surfaces.ok(), advised.clocks);
+    let (plan, map) = advised
+        .compiled
+        .0
+        .map_err(|mut all| all.swap_remove(0).to_string())?;
+    declaration_text(&plan, &map.expect("requested source map"))
+        .map(|text| (plan, text))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Runs `contract build` with the arguments after its name.
 pub fn run(args: &[String]) -> ExitCode {
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
@@ -479,12 +509,20 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     if let Err(errors) = crate::lowered::costs::begin() {
         return report_all(session, &errors, &[], json, 1);
     }
+    let declaration = format!("{input}.d.ts");
+    let refresh_local = !stdin && Path::new(&declaration).is_file();
+    let mut local = None;
+    let mut capture = |plan: &exact_plan::Plan, map: &crate::SourceMap| {
+        local = Some(declaration_text(plan, map));
+    };
+    let purpose = Purpose::Build(target, refresh_local.then_some(&mut capture));
     // A game's surface arguments are checked apart: against a declaration older than the
     // game's Rust they are warnings, never hiding the compile's own refusals.
-    let advised = match session.compile_path_for_build(Path::new(input), profile, target) {
-        Ok(advised) => advised,
-        Err(errors) => return report_preflight(&errors, json),
-    };
+    let advised =
+        match session.with_cx(|cx| compile_in(cx, Path::new(input), true, profile, purpose)) {
+            Ok(advised) => advised,
+            Err(errors) => return report_preflight(&errors, json),
+        };
     let crate::Advised {
         compiled: (compiled, mut warnings),
         surfaces,
@@ -572,8 +610,6 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     // before touching declarations, the plan, or any bundle output (LLP 1207 D3).
     let dir = parent(Path::new(input));
     let module = dir.join("app.ts");
-    let declaration = format!("{input}.d.ts");
-    let refresh_local = !stdin && Path::new(&declaration).is_file();
     let has_module = module.exists();
     let source_map = map.as_ref().expect("build captures its source map");
     if let Some(host @ ("ios" | "macos" | "android")) = target {
@@ -600,13 +636,15 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     } else {
         Vec::new()
     };
-    let declarations = if has_module || refresh_local || output.is_some() {
-        match source_map.publication_declarations_excluding(
-            &plan,
-            has_module || refresh_local,
-            false,
-            &app_code_sources,
-        ) {
+    // The module and replay use the selected plan. The editor sees every platform arm.
+    let local = match local.transpose() {
+        Ok(text) => text,
+        Err(message) => return report(&error("contract-types", message, Some(input)), json, 1),
+    };
+    let needed = has_module || refresh_local && local.is_none();
+    let declarations = if needed || output.is_some() {
+        match source_map.publication_declarations_excluding(&plan, needed, false, &app_code_sources)
+        {
             Ok(mut types) => {
                 if target == Some("android") {
                     if let Some(types) = &mut types {
@@ -646,9 +684,9 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     } else {
         None
     };
-    let refresh = declarations
+    let refresh = local
         .as_ref()
-        .map(|declarations| &declarations.text)
+        .or_else(|| declarations.as_ref().map(|d| &d.text))
         .filter(|types| {
             refresh_local && std::fs::read(&declaration).ok().as_deref() != Some(types.as_bytes())
         });

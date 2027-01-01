@@ -517,19 +517,12 @@ fn declarations(
             options.value_crate = contract::ValueCrate::Plan;
             options.emit_sources = true;
         }
-        contract::rust_with_options(&plan, &records, &options).map(|text| (plan, text))
+        contract::rust_with_options(&plan, &records, &options)
+            .map(|text| (plan, text))
+            .map_err(|e| format!("{}: {e}", path.display()))
     } else {
-        let advised = contract::compile_path_advised(path, true, contract_lower::Profile::Web);
-        advice(advised.surfaces.ok(), advised.clocks);
-        let (plan, map) = advised
-            .compiled
-            .0
-            .map_err(|mut all| all.swap_remove(0).to_string())?;
-        map.expect("requested source map")
-            .publication_declarations(&plan, true, false)
-            .map(|decl| (plan, decl.expect("requested TypeScript declarations").text))
+        build::compile_for_types(path, advice)
     }
-    .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// `contract types` (TypeScript) or `contract rust` (Rust structs): the

@@ -109,15 +109,18 @@ fn overlap<'c, T>(
 /// program's errors still come first, and the selected program's result counts only when the whole
 /// one is accepted.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn compile_loaded_lowered_with_holes(
+pub(crate) fn compile_loaded_lowered(
     cx: &mut CompileCx<'_>,
     path: &Path,
     app_root: &Path,
     file: File,
     mut sources: sources::Sources,
     target: Target<'_>,
-    mut warned: Option<&mut Vec<CompileError>>,
-    holes_out: Option<&mut TypedHoles>,
+    Outputs {
+        mut warned,
+        holes: holes_out,
+        whole: observe,
+    }: Outputs<'_, '_>,
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     let checked = cx.checked.take();
@@ -206,7 +209,17 @@ pub(super) fn compile_loaded_lowered_with_holes(
             }
             return accept(whole?, refused);
         }
-        whole?;
+        let (plan, map, _) = whole?;
+        if let Some(observe) = observe {
+            let plan = match &plan {
+                LoweredPlan::Ordinary(plan) => plan,
+                LoweredPlan::Collection(app, _) => app.plan(),
+            };
+            observe(
+                plan,
+                &map.expect("a build captures the whole program's source map"),
+            );
+        }
         selected
     };
     // The whole program can still replace this one below, with the requests of the other arms.

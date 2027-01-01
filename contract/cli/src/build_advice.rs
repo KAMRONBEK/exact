@@ -1,5 +1,6 @@
 //! Compilation and advice share a loaded program while retaining separate diagnostics.
 
+use crate::lowered::{Outputs, WholePlan};
 use crate::PreflightDiagnostic;
 use crate::{
     app_root, read_source, sources, surface, warning_rank, CompileError, SurfaceFindings, Warned,
@@ -38,7 +39,8 @@ pub fn compile_path_advised(
     profile: contract_lower::Profile,
 ) -> Advised {
     let mut cx = crate::cx::CompileCx::empty();
-    compile_in(&mut cx, path, mapped, profile, None).expect("advice has no admission diagnostics")
+    compile_in(&mut cx, path, mapped, profile, Purpose::Advice)
+        .expect("advice has no admission diagnostics")
 }
 
 /// Run offline package preflight on the same source graph the build compiles.
@@ -48,7 +50,14 @@ pub fn compile_path_for_build(
     target: Option<&str>,
 ) -> Result<Advised, Vec<PreflightDiagnostic>> {
     let mut cx = crate::cx::CompileCx::empty();
-    compile_in(&mut cx, path, true, profile, Some(target))
+    compile_in(&mut cx, path, true, profile, Purpose::Build(target, None))
+}
+
+pub(crate) enum Purpose<'a> {
+    Advice,
+    #[cfg(feature = "ts-imports")]
+    Types,
+    Build(Option<&'a str>, Option<WholePlan<'a>>),
 }
 
 pub(crate) fn compile_in(
@@ -56,13 +65,13 @@ pub(crate) fn compile_in(
     path: &Path,
     mapped: bool,
     profile: contract_lower::Profile,
-    publication: Option<Option<&str>>,
+    purpose: Purpose<'_>,
 ) -> Result<Advised, Vec<PreflightDiagnostic>> {
     let mut refused = sources::Refused::default();
     let loaded = match app_root(path) {
         Ok(root) => {
-            let loaded = match publication {
-                Some(target) => match sources::read_entry_source(cx, &root, path) {
+            let loaded = match &purpose {
+                Purpose::Build(target, _) => match sources::read_entry_source(cx, &root, path) {
                     Ok(source) => sources::load_admitted(
                         cx,
                         path,
@@ -71,12 +80,12 @@ pub(crate) fn compile_in(
                         &root,
                         &root.join("app.ts"),
                         &mut refused,
-                        target,
+                        *target,
                         None,
                     )?,
                     Err(error) => Err(vec![error]),
                 },
-                None => crate::read_source_in(cx, path)
+                _ => crate::read_source_in(cx, path)
                     .map_err(|error| vec![error])
                     .and_then(|text| {
                         sources::load_partial_in(cx, path, &text, &root, &mut refused)
@@ -123,7 +132,14 @@ pub(crate) fn compile_in(
             ..sources.resolve(e)
         }));
     }
-    sources.allow_web_options = publication.flatten() == Some("web");
+    let (target, whole, types) = match purpose {
+        Purpose::Advice => (None, None, false),
+        #[cfg(feature = "ts-imports")]
+        Purpose::Types => (None, None, true),
+        Purpose::Build(target, whole) => (target, whole, false),
+    };
+    // Like the language check, declarations need every arm and have no host to draw it.
+    sources.allow_web_options = types || target == Some("web");
     let mut declaration = None;
     let compiled = crate::lowered::compile_loaded_lowered(
         cx,
@@ -136,11 +152,15 @@ pub(crate) fn compile_in(
             false,
             profile,
             // The Android host opens a collection beside the plan that every other step reads.
-            publication.flatten() == Some("android"),
+            target == Some("android"),
             contract_lower::ComponentTier::Frames,
-            publication.flatten(),
+            target,
         ),
-        Some(&mut warnings),
+        Outputs {
+            warned: (!types).then_some(&mut warnings),
+            whole,
+            holes: None,
+        },
         &mut refused,
     )
     .and_then(|(lowered, map)| match lowered {

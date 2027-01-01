@@ -19,8 +19,8 @@ mod selected;
 pub(crate) use host_checks::word;
 use host_checks::{alternates, multiple_selects, selection_actions, serving_origin, sidebar_tabs};
 use loaded::compile_loaded_once;
-use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
-pub(crate) use selected::{infer_selected_types, CheckedSelection};
+use selected::declare_inferred_types;
+pub(crate) use selected::{compile_loaded_lowered, infer_selected_types, CheckedSelection};
 
 type FinalizeAccount<'a> = dyn FnMut(&mut Plan) -> Result<(), contract_lower::LowerError> + 'a;
 
@@ -191,15 +191,18 @@ fn compile_path_lowered(
         let host = cx.page_target.clone();
         sources.allow_web_options = checking || cx.authored_test && host.as_deref() == Some("web");
         let target = (capture, surfaces, profile, checking, tier, host.as_deref());
-        compile_loaded_lowered_with_holes(
+        compile_loaded_lowered(
             cx,
             path,
             &app_root,
             file,
             sources,
             target,
-            warned,
-            holes,
+            Outputs {
+                warned,
+                holes,
+                whole: None,
+            },
             &mut refused,
         )
     });
@@ -322,7 +325,10 @@ pub(crate) fn compile_publication_in(
             file,
             sources,
             options,
-            collect,
+            Outputs {
+                warned: collect,
+                ..Default::default()
+            },
             &mut refused,
         );
         cx.publishing = false;
@@ -364,7 +370,10 @@ pub(crate) fn compile_loaded(
         file,
         sources,
         target,
-        warned,
+        Outputs {
+            warned,
+            ..Default::default()
+        },
         &mut refused,
     )
     .map(ordinary);
@@ -400,7 +409,7 @@ pub(crate) fn compile_loaded_plan(
         file,
         sources,
         options,
-        None,
+        Outputs::default(),
         &mut refused,
     )
     .map(|(lowered, _)| match lowered {
@@ -420,21 +429,15 @@ type Target<'a> = (
     Option<&'a str>,
 );
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn compile_loaded_lowered(
-    cx: &mut CompileCx<'_>,
-    path: &Path,
-    app_root: &Path,
-    file: File,
-    sources: sources::Sources,
-    target: Target<'_>,
-    warned: Option<&mut Vec<CompileError>>,
-    refused: &mut sources::Refused,
-) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
-    compile_loaded_lowered_with_holes(
-        cx, path, app_root, file, sources, target, warned, None, refused,
-    )
+/// Read the whole program before the compiler drops its plan on the way to the target.
+#[derive(Default)]
+pub(crate) struct Outputs<'a, 'b> {
+    pub(crate) warned: Option<&'a mut Vec<CompileError>>,
+    pub(crate) holes: Option<&'a mut TypedHoles>,
+    pub(crate) whole: Option<WholePlan<'b>>,
 }
+
+pub(crate) type WholePlan<'a> = &'a mut dyn FnMut(&Plan, &SourceMap);
 
 /// The plan of a compile whose target has no collection port: such a compile refuses a
 /// collection before lowering.
