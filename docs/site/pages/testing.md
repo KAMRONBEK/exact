@@ -1902,4 +1902,4 @@ ok: List · Dark, large text (5 nodes)
 2. `exact test` reports 0 failed.
 3. `exact verify` reports `verified (hostless)`, or each unknown claim is one you can explain.
 4. `contract verify` reports every property held, when the test file has properties.
-5. The app works on each host it ships to. `exact dev` runs it on the web, iOS, macOS, Linux and Windows. On a Mac or Linux computer, a CLI built from an Exact checkout also runs it on [Android](platforms/android.md). You can also [try a Mac app from a script](platforms/macos.md#try-the-app-from-a-script).
+5. The app works on each host it ships to. `exact dev` runs it on the web, iOS, macOS, Linux and Windows. On a Mac or Linux computer, `exact dev android` runs it on [Android](platforms/android.md#run-the-app), with a CLI built from an Exact checkout or an installed toolchain that includes a matching Android host. You can also [try a Mac app from a script](platforms/macos.md#try-the-app-from-a-script).

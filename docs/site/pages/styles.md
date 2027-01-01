@@ -1268,7 +1268,9 @@ row align-items="baseline" gap=6:
     text "km" font="-exact-body"
 ```
 
-On every host except Windows, each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text. On Windows, use `progress aria-label="Loading distance"` in the loading branch.
+Each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text.
+
+On Linux with the default renderer, some parts of an app rule out `visibility`, such as an action that calls `copyText`. [Animate a change with `transition`](motion.md#animate-a-change-with-transition) lists them. In such an app, use `progress aria-label="Loading distance"` in the loading branch.
 
 ### Keep a button as wide as its longest title
 

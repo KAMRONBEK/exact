@@ -353,7 +353,7 @@ On iOS, the type in `export_draw!` must match the type in `export!`. Exact links
 
 On iOS, a canvas whose surface is missing from `canvas_surfaces` shows only the elements inside it. The app then builds only if `draw_2d` draws another of its canvases.
 
-A [shader canvas](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader` needs no entry in `canvas_surfaces` and no `export_draw!`. Android draws it, and iOS and macOS draw it as a still picture. On all three, `exact check` refuses the app if it also has a canvas for `draw_2d`.
+A [shader canvas](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader` needs no entry in `canvas_surfaces` and no `export_draw!`. Android and standalone iOS and macOS apps draw it. On all three, `exact check` refuses the app if it also has a canvas for `draw_2d`.
 
 ### Use other crates
 
