@@ -676,6 +676,15 @@ fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     looks
 }
 
+/// A failed boot must join the font worker too. A page that never made a shaper has no worker.
+pub(crate) struct Opening;
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        uniform::finish_fonts();
+    }
+}
+
 /// Has the page say what the renderer reads: its text is measured in the fonts that are drawn, among them those
 /// of the app, and a symbol has the name of its drawing in the app's package.
 pub(crate) fn prepare(

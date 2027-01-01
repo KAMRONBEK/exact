@@ -1253,6 +1253,8 @@ impl<C: Sources> Display<C> {
         let surfaces = Box::new(surfaces::Canvases::new(wake.clone(), &calls));
         #[cfg(feature = "surfaces")]
         let wake = move || wake();
+        #[cfg(all(windows, feature = "uniform"))]
+        let _fonts = uniform::Opening;
         let host = if !program.needs_wake {
             Host::boot_window_with(
                 (&program.app, &program.admitted),

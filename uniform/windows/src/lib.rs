@@ -15,5 +15,5 @@ pub use exact_uniform::{
     Bytes, Colours, Drawn, Encoded, Known, LetterKey, Lines, Look, Other, Page, Picture, Pose,
     Reader, Scheme, Sheet, State, Use, Vectors, hovered,
 };
-pub use fonts::{Asked, Packed, Part as TextPart, letter, shaper};
+pub use fonts::{Asked, Packed, Part as TextPart, finish_fonts, letter, shaper};
 pub use view::{Part, Patch, Storey, Turned, Update, View};

@@ -20,7 +20,13 @@ use skrifa::{
     outline::{DrawSettings, OutlinePen},
     raw::{TableProvider, types::BoundingBox},
 };
-use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
 use windows::{
     Win32::Graphics::DirectWrite::*,
     core::{BOOL, HSTRING, Interface, PCWSTR, Result, implement},
@@ -35,7 +41,7 @@ const LEAN: f32 = 20. * std::f32::consts::PI / 180.;
 
 thread_local! {
     /// Those of the thread that has the engine, which numbers them.
-    static FONTS: Rc<RefCell<Fonts>> = Rc::new(RefCell::new(Fonts::new()));
+    static FONTS: OnceCell<Rc<RefCell<Fonts>>> = const { OnceCell::new() };
 }
 
 /// What a list of `font-family` asks for: its number in the app's plan, the weight, whether it is italic, and
@@ -54,7 +60,8 @@ pub trait Packed {
 /// Shapes in the renderer's fonts, and in the app's and the system's what those do not have. An app's fonts
 /// are those of the last call.
 pub fn shaper(packed: Option<Arc<dyn Packed>>) -> BundledShaper {
-    FONTS.with(|fonts| {
+    FONTS.with(|stored| {
+        let fonts = stored.get_or_init(|| Rc::new(RefCell::new(Fonts::new())));
         let mut all = fonts.borrow_mut();
         (all.packed, all.found) = (packed, HashMap::new());
         BundledShaper::with_platform(fonts.clone())
@@ -63,7 +70,12 @@ pub fn shaper(packed: Option<Arc<dyn Packed>>) -> BundledShaper {
 
 /// Draws a letter of one of the app's or the system's fonts.
 pub fn letter(key: LetterKey) -> Option<Drawn> {
-    FONTS.with(|fonts| fonts.borrow().draw(key))
+    FONTS.with(|fonts| fonts.get()?.borrow().draw(key))
+}
+
+/// Finish discovery on the window thread. Returns whether a worker was still to be joined.
+pub fn finish_fonts() -> bool {
+    FONTS.with(|fonts| fonts.get().is_some_and(|all| all.borrow_mut().ready()))
 }
 
 /// What reads a font's file, the file's name there, which font in it, what the system does to the letters, and
@@ -81,9 +93,12 @@ struct Face {
     widens: bool,
 }
 
+type System = (IDWriteFontCollection, IDWriteFontFallback);
+
 struct Fonts {
+    opening: Option<std::thread::JoinHandle<Option<System>>>,
     /// None where the system has no DirectWrite of its own, which no Windows since 8.1 lacks.
-    system: Option<(IDWriteFontCollection, IDWriteFontFallback)>,
+    system: Option<System>,
     faces: Vec<Face>,
     /// The number of each font whose file can be read, with the file, which keeps its reader's address.
     numbers: HashMap<Key, (IDWriteFontFile, Option<u32>)>,
@@ -113,7 +128,7 @@ fn slant(italic: bool) -> DWRITE_FONT_STYLE {
 }
 
 impl Fonts {
-    fn new() -> Self {
+    fn load_system() -> Option<System> {
         let open = || -> Result<_> {
             // SAFETY: Calls on live objects, whose results go to locals.
             unsafe {
@@ -127,8 +142,26 @@ impl Fonts {
         if let Err(why) = &system {
             eprintln!("Windows gives no fonts: {why}");
         }
+        system.ok()
+    }
+
+    fn ready(&mut self) -> bool {
+        let Some(opening) = self.opening.take() else {
+            return false;
+        };
+        self.system = opening.join().ok().flatten().or_else(Self::load_system);
+        true
+    }
+
+    fn new() -> Self {
+        // DirectWrite can discover the system fonts while the engine lays out bundled text.
+        let (opening, system) = match std::thread::Builder::new().spawn(Self::load_system) {
+            Ok(worker) => (Some(worker), None),
+            Err(_) => (None, Self::load_system()),
+        };
         Self {
-            system: system.ok(),
+            opening,
+            system,
             faces: vec![],
             numbers: HashMap::new(),
             languages: vec![],
@@ -196,6 +229,7 @@ impl Fonts {
             return packed.lead(asked).ok().and_then(|font| self.given(font));
         }
         let (family, weight, italic) = asked(style);
+        self.ready();
         let (fonts, _) = self.system.as_ref()?;
         let find = || -> Result<Option<IDWriteFont>> {
             let (mut at, mut there) = (0, BOOL::default());
@@ -660,6 +694,7 @@ impl Fonts {
         style: &FontStyle,
         lang: Lang,
     ) -> Vec<(Range<usize>, FontId)> {
+        self.ready();
         let primary = self.primary(style);
         let known = (lang.0 as usize).checked_sub(1);
         let language = known.and_then(|at| self.languages.get(at));
@@ -744,6 +779,17 @@ mod tests {
             lang: Default::default(),
         });
         run.glyphs.into_vec()
+    }
+
+    #[test]
+    fn seeded_discovery_finishes_before_a_later_label_can_need_fallback() {
+        let _shaper = shaper(None);
+        finish_fonts();
+        FONTS.with(|fonts| {
+            let all = fonts.get().unwrap().borrow();
+            assert!(all.opening.is_none());
+            assert!(all.system.is_some());
+        });
     }
 
     #[test]

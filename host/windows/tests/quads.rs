@@ -918,3 +918,14 @@ fn seeded_composed_scroll_keeps_every_target_but_visits_only_visible_rows() {
         );
     }
 }
+
+#[cfg(all(windows, feature = "uniform"))]
+#[test]
+fn seeded_open_waits_for_system_fonts() {
+    use exact_windows::{Display, Program};
+
+    let plan = contract::compile_native("component App:\n  view:\n    text \"Ready\"\n").unwrap();
+    let program = Program::admit(plan, "/").unwrap().with_directwrite();
+    let _window = Display::open(&program, (240, 192), 96, || {}).unwrap();
+    assert!(!exact_uniform_windows::finish_fonts());
+}
