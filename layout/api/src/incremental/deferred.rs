@@ -874,6 +874,17 @@ impl LayoutJob {
         }
     }
 
+    /// [`Self::drop_answers_below`] for the only root of the job, without a walk.
+    fn drop_cached_answers(&mut self, root: NodeKey) {
+        let boxes: Vec<_> = self.state.caches.nodes().map(|(key, _)| key).collect();
+        for key in boxes {
+            let asks = || key.is_anonymous_text() || !self.tree.children(key).is_empty();
+            if key == root || asks() {
+                self.state.drop_answers(key);
+            }
+        }
+    }
+
     /// The leaves answer in this environment from now on. A first layout of an earlier one does not
     /// settle, as it would come out as no host shows it. The next turn lays its root out whole.
     pub fn set_environment(&mut self, env: EnvRevision) {
@@ -955,7 +966,13 @@ impl LayoutJob {
             if !self.tree.contains(node) {
                 continue;
             }
-            self.drop_answers_below(node, false);
+            // A first layout caches few answers, so looking at those costs less than at every box.
+            // Where another root keeps its own, only a walk tells whose they are.
+            if self.state.accepted_roots.len() == 1 {
+                self.drop_cached_answers(node);
+            } else {
+                self.drop_answers_below(node, false);
+            }
             let space = self.state.arena.space(space_id);
             if self.state.deferred.env.is_some_and(|now| now != space.env) {
                 self.state.deferred.roots.push(node);
@@ -1018,3 +1035,7 @@ impl LayoutJob {
         self.state.drain_releases(usize::MAX);
     }
 }
+
+#[cfg(test)]
+#[path = "deferred_tests.rs"]
+mod tests;

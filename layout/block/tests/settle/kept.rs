@@ -220,3 +220,34 @@ fn a_trimmed_text_and_one_with_room_between_lines_settle_as_they_are() {
         assert_eq!(seen(&job, texts), seen(&fresh, new));
     }
 }
+
+/// A page that settles leaves another one its answers, so an edit there costs what it did. The
+/// general solver lays out the row in both, and asks each item for its width again.
+#[test]
+fn a_root_settles_beside_one_that_keeps_its_answers() {
+    let costs = [false, true].map(|beside| {
+        let mut tree = SimpleTree::default();
+        let page = tree.insert(None, block());
+        let mut row = styled(Display::Flex);
+        row.flex_wrap = FlexWrap::WrapReverse;
+        let row = tree.insert(Some(page), row);
+        let items = [(); 6].map(|()| {
+            let item = tree.insert(Some(row), styled(Display::Flex));
+            tree.insert(Some(item), sized(30., 10.))
+        });
+        let other = tree.insert(None, block());
+        tree.insert(Some(other), sized(30., 10.));
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+        for root in [Some(page), beside.then_some(other)].into_iter().flatten() {
+            job.begin_txn();
+            whole(&mut job, root);
+            accept(&mut job);
+            job.settle();
+        }
+        job.begin_txn();
+        job.txn_set_style(items[0], sized(35., 10.));
+        let (edit, spent) = revalidated(&mut job, page, true);
+        (edit.child_questions, spent)
+    });
+    assert_eq!(costs[0], costs[1]);
+}
