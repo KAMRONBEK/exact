@@ -698,6 +698,48 @@ test "Pacific":
     assert!(rows.iter().all(|row| row.2.is_empty()), "{rows:?}");
 }
 
+#[test]
+fn a_stateless_function_reads_each_tick_of_one_clock_step() {
+    let rows = reported_of(&[
+        ("grants.txt", "clock"),
+        (
+            "app.ts",
+            r#"function stamp() {
+  const ms = Date.now();
+  if (Date() !== new Date(ms).toString()) throw Error("Date and Date.now disagree");
+  return ms + "," + new Date().getHours();
+}
+export { stamp };"#,
+        ),
+        (
+            "app.contract",
+            r#"component App:
+  state log = ""
+  mutation sample as shape string then record
+  task pulse mount:
+    every(1000, tick)
+  action tick:
+    send sample = stamp()
+  action record(value: string):
+    log = log + value + ";"
+  view:
+    text log
+"#,
+        ),
+        (
+            "app.test.contract",
+            r#"test "the local hour skips two":
+  epoch "2026-03-08T06:59:58Z"
+  time-zone "America/New_York"
+  clock +3000
+  expect state log == "1772953199000,1;1772953200000,3;1772953201000,3;"
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].2.is_empty(), "{rows:?}");
+}
+
 /// A timer, a reply that the test held and a reload each read the date that the clock has reached.
 #[test]
 fn the_date_in_app_ts_follows_the_clock_of_the_test() {

@@ -23,7 +23,7 @@ use exact_js_value::Shape;
 use exact_plan::Value as PlanValue;
 use ibex_vm::{HostRoot, Vm, VmError};
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::BTreeSet,
     rc::Rc,
     sync::Arc,
@@ -98,7 +98,7 @@ struct Realm {
     exports: usize,
     rows: Rows,
     clock: bool,
-    now: Rc<RefCell<crate::clock::Clock>>,
+    system_clock: Rc<Cell<bool>>,
     local: Option<Rc<RefCell<Host>>>,
     /// The guest function that runs a timer or takes an event of a socket.
     run: Rc<OnceCell<HostRoot>>,
@@ -273,11 +273,13 @@ impl IbexActorRuntime {
             .as_ref()
             .zip(local.as_ref())
             .map(|(binding, host)| binding.bind(host.clone()));
-        let now = Rc::new(RefCell::new(engine.clock.clone()));
-        let read = now.clone();
+        let system_clock = Rc::new(Cell::new(matches!(
+            engine.clock,
+            crate::clock::Clock::System
+        )));
+        let read = system_clock.clone();
         let state = engine.host_state.clone();
-        let callbacks =
-            crate::prelude_callbacks(state.clone(), grants, move || read.borrow().fixed());
+        let callbacks = crate::prelude_callbacks(state.clone(), grants, move || read.get());
         let (mint, secrets) = kept.unzip();
         let mut http = None;
         if let Some(services) = services {
@@ -320,7 +322,7 @@ impl IbexActorRuntime {
             exports,
             rows,
             clock: grants.clock,
-            now,
+            system_clock,
             local,
             run,
             _binding: binding,
@@ -733,7 +735,7 @@ impl IbexActorRuntime {
         if let Some(engine) = &mut self.engine {
             if let Some(realm) = &self.realm {
                 engine.clock = crate::clock::Clock::Fixed(now);
-                *realm.now.borrow_mut() = engine.clock.clone();
+                realm.system_clock.set(false);
                 let vm = engine.pooled_vm.as_mut().unwrap();
                 crate::clock::bind(vm, realm.clock, &engine.clock, engine.counters.clone());
             } else {
