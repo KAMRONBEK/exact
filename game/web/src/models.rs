@@ -48,11 +48,19 @@ pub fn unload(s: &mut Session, uploads: &mut Uploads) -> u32 {
     s.done(done)
 }
 
-/// Leaves one byte in the output: one once the oldest load is on the device. A
-/// refusal ends that load too.
+/// Leaves one byte in the output: one once the oldest load is on the device. Each
+/// of the model's animations follows it: the length in ticks, the bytes of the
+/// name and the name. A refusal ends that load too.
 pub fn step(s: &mut Session, uploads: &mut Uploads) -> u32 {
     let done = s.shared().step_model(uploads);
-    let done = done.map(|shown| s.output = vec![u8::from(shown)]);
+    let done = done.map(|shown| {
+        s.output = vec![u8::from(shown.is_some())];
+        for (name, ticks) in shown.into_iter().flatten() {
+            let numbers = [ticks, name.len() as u32].map(u32::to_le_bytes);
+            s.output.extend_from_slice(numbers.as_flattened());
+            s.output.extend_from_slice(name.as_bytes());
+        }
+    });
     s.done(done)
 }
 

@@ -18,6 +18,8 @@ struct App {
     gpu: WgpuDevice,
     generation: u32,
     submitted: u64,
+    /// The animations that the last load to finish answered with.
+    clips: Vec<(String, u32)>,
 }
 
 impl App {
@@ -52,6 +54,7 @@ impl App {
             gpu: device::device().expect("late models need an adapter"),
             generation: 1,
             submitted: 0,
+            clips: Vec::new(),
         };
         // A step writes a part of a picture, so a load takes several frames.
         app.session.layer_bound(BOUND).unwrap();
@@ -69,7 +72,10 @@ impl App {
     }
     fn step(&mut self) -> Result<bool, String> {
         let done = self.session.step_model(&mut self.uploads);
-        done.map_err(String::from)
+        let clips = done.map_err(String::from)?;
+        let shown = clips.is_some();
+        self.clips = clips.unwrap_or_default();
+        Ok(shown)
     }
     fn draw(&mut self, frame: Frame) -> Vec<Vec<u8>> {
         self.submitted += 1;
@@ -177,10 +183,17 @@ fn an_animated_place_takes_models_that_move_and_keeps_them() {
     let mut app = App::new(plan);
     app.load(RIGHT, plain(RIGHT)).unwrap();
     app.finish();
+    assert_eq!(app.clips, []);
     for model in [arm(LEFT), smiling(LEFT)] {
         let expected = made(plan, &[model.clone(), plain(RIGHT)]);
+        let clips = model
+            .clips
+            .iter()
+            .map(|c| (c.name().to_owned(), c.length()));
+        let clips: Vec<_> = clips.collect();
         app.load(LEFT, model).unwrap();
         same(&app.finish().1, &expected, "a model that moves");
+        assert_eq!(app.clips, clips);
         app.lose_the_device();
         same(&app.frame(), &expected, "after a lost device");
     }

@@ -184,6 +184,9 @@ pub const PERMISSION_SEND: &str = "@requestPermission";
 pub const LOAD_MODEL_SEND: &str = "@loadModel";
 /// The source of `send shown = unloadModel("world", "stage")`, which empties the place.
 pub const UNLOAD_MODEL_SEND: &str = "@unloadModel";
+/// The built-in record that either send answers a mutation of this shape with: whether a model is
+/// shown, and its animations.
+pub const LOADED_MODEL: &str = "LoadedModel";
 
 /// The sends that a mounted game answers.
 pub const GAME_SENDS: [&str; 3] = [PERMISSION_SEND, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND];

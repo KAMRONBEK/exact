@@ -10,7 +10,7 @@ use crate::refusal::refusals;
 use crate::{Refusal, Session};
 use exact_game_asset::model_picture::Encoding;
 use exact_game_asset::{AssetBundle, Refused};
-use exact_game_render_core::{Adding, Loading, PlaceRefused, Places};
+use exact_game_render_core::{Adding, Clips, Loading, PlaceRefused, Places};
 use exact_gpu_device::Frame;
 use std::collections::VecDeque;
 #[cfg(not(target_arch = "wasm32"))]
@@ -139,17 +139,17 @@ impl<V: crate::ViewStorage> Session<V> {
     }
 
     /// Writes a step of the oldest load, before each frame while
-    /// [`Uploads::loading`]. True once its model is on the device, and a refusal
-    /// if it was replaced: either ends that load. A load goes on after its device
-    /// was lost.
-    pub fn step_model(&mut self, uploads: &mut Uploads) -> Result<bool, Refusal> {
+    /// [`Uploads::loading`]. Gives the model's animations once it is on the device,
+    /// and a refusal if it was replaced: either ends that load. A load goes on
+    /// after its device was lost.
+    pub fn step_model(&mut self, uploads: &mut Uploads) -> Result<Option<Clips>, Refusal> {
         call!(self, |s| {
             s.ready()?;
             let Some(load) = uploads.loads.front_mut().filter(|_| !s.arriving) else {
-                return Ok(false);
+                return Ok(None);
             };
             let done = load.step(s.renderer.as_mut().expect("checked ready"));
-            if done != Ok(false) {
+            if !matches!(done, Ok(None)) {
                 uploads.loads.pop_front();
             }
             s.nudged = true;

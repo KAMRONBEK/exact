@@ -21,10 +21,15 @@ pub trait Places: 'static {
     fn unload(&self, renderer: &mut Renderer, place: &str) -> Result<(), PlaceRefused>;
 }
 
+/// The name of each of a model's animations and its length in ticks, in the
+/// file's order. A still model has none.
+pub type Clips = Vec<(String, u32)>;
+
 /// A model on its way into a place.
 pub trait Loading {
-    /// Writes one step before a frame: true once the device has the whole model.
-    fn step(&mut self, renderer: &mut Renderer) -> Result<bool, PlaceRefused>;
+    /// Writes one step before a frame. Gives the model's animations once the device
+    /// has the whole model.
+    fn step(&mut self, renderer: &mut Renderer) -> Result<Option<Clips>, PlaceRefused>;
 }
 
 /// Why a place did not take a model.

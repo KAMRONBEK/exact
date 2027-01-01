@@ -89,13 +89,67 @@ ${['red', 'blue', 'green', 'large', 'missing', 'slow'].map(name => `      button
       text match failure(shown) { case some(why) => why.message, case none => "" } testId="why"
       text match failure(aside) { case some(why) => why.message, case none => "" } testId="aside"
 `;
+// The app offers a model's animations and plays the chosen one, or the first of a new model.
+const MOVING = `type Play = { name: string, duration: number }
+component App:
+  mutation model as shape LoadedModel then begin
+  mutation plain as shape bool
+  action begin(loaded: LoadedModel):
+    match first(loaded.clips)
+      case some(clip):
+        play(clip)
+      case none:
+        postMessage("rest", "world")
+  action play(clip: ModelClip):
+    sendGameMessage("world", "play", Play(name=clip.name, duration=clip.duration))
+  action load(url: string):
+    send model = loadModel("world", "stage", url)
+  action clear:
+    send model = unloadModel("world", "stage")
+  action simple:
+    send plain = loadModel("world", "stage", "/models/still.model")
+  view:
+    column:
+      canvas surface=world(allowFallback=true) width=240 height=240
+${['moving', 'still', 'other', 'large'].map(name => `      button "${name}" press=load("/models/${name}.model") testId="${name}"\n`).join('')}      button "Clear" press=clear testId="clear"
+      button "Simple" press=simple testId="simple"
+      text (failed(model) ? "refused" : pending(model) ? "loading" : "ready") testId="state"
+      text ((plain ?? false) ? "shown" : "") testId="plain"
+      text match failure(model) { case some(why) => why.message, case none => "" } testId="why"
+      match model
+        case some(loaded):
+          text (loaded.shown ? "shown" : "empty") testId="answer"
+          for clip in loaded.clips key=clip.name:
+            button \`\${clip.name} \${clip.duration} s\` press=play(clip) testId="clip"
+        case none:
+          text "nothing" testId="answer"
+`;
+// Each row has a mutation of its own.
+const ROWS = `component App:
+  view:
+    column:
+      canvas surface=world(allowFallback=true) width=240 height=240
+      for file in ["moving", "other"] key=file:
+        Row(file=file)
+component Row(file: string):
+  mutation model as shape LoadedModel
+  action load:
+    send model = loadModel("world", "stage", \`/models/\${file}.model\`)
+  action clear:
+    send model = unloadModel("world", "stage")
+  view:
+    row:
+      button "Load" press=load testId=\`load-\${file}\`
+      button "Clear" press=clear testId=\`clear-\${file}\`
+      text match model { case some(loaded) => \`\${loaded.shown} \${loaded.clips.map(c => c.name).join(", ")}\`, case none => "" } testId=\`answer-\${file}\`
+`;
 const PICKER = `export const implementation = () => ({
   pickFiles: files => files.map(file => ({ path: URL.createObjectURL(file), name: file.name, type: file.type, size: file.size })),
 });
 `;
 
 /** A `.glb` with one flat grid of `cells` by `cells`, two units wide, that faces the camera. */
-function grid(cells, { colour = [1, 1, 1, 1], picture, moves } = {}) {
+function grid(cells, { colour = [1, 1, 1, 1], picture, moves, clips = moves ? { [moves]: [1, [0, 0, 0], [1, 0, 0]] } : {} } = {}) {
   const side = cells + 1, positions = [], normals = [], uvs = [], indices = [];
   for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
     positions.push(x / cells * 2 - 1, y / cells * 2 - 1, 0);
@@ -133,10 +187,11 @@ function grid(cells, { colour = [1, 1, 1, 1], picture, moves } = {}) {
     json.textures = [{ source: 0 }];
     pbrMetallicRoughness.baseColorTexture = { index: 0 };
   }
-  if (moves) {
-    const input = accessors.push({ bufferView: floats([0, 1]), componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [1] }) - 1;
-    const output = accessors.push({ bufferView: floats([0, 0, 0, 1, 0, 0]), componentType: 5126, count: 2, type: 'VEC3' }) - 1;
-    json.animations = [{ name: moves, samplers: [{ input, output }], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] }];
+  // Each animation moves the grid from one place to another in a number of seconds.
+  for (const [name, [seconds, from, to]] of Object.entries(clips)) {
+    const input = accessors.push({ bufferView: floats([0, seconds]), componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [seconds] }) - 1;
+    const output = accessors.push({ bufferView: floats([...from, ...to]), componentType: 5126, count: 2, type: 'VEC3' }) - 1;
+    (json.animations ??= []).push({ name, samplers: [{ input, output }], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] });
   }
   json.buffers = [{ byteLength: length }];
   const text = Buffer.from(JSON.stringify(json)), padded = Buffer.concat([text, Buffer.alloc(-text.length & 3, ' ')]);
@@ -161,15 +216,15 @@ function png(side, colour) {
   return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array(side).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
 }
 
-let dir, browser, app;
+let dir, browser, app, moving, rows;
 function run(command, env = {}) {
   const ran = Bun.spawnSync(command, { cwd: root, env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' });
   expect(ran.exitCode, `${command.join(' ')}\n${ran.stdout}${ran.stderr}`).toBe(0);
 }
 const convert = files => run(['cargo', 'run', '-q', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-model-preview', '--example', 'convert', '--', ...files]);
-function publish(name, manifest = {}) {
+function publish(name, manifest = {}, source = APP) {
   const home = join(dir, 'app'), site = join(dir, name);
-  writeFileSync(join(home, 'app.contract'), APP);
+  writeFileSync(join(home, 'app.contract'), source);
   mkdirSync(join(home, 'modules/web'), { recursive: true });
   writeFileSync(join(home, 'modules/web/index.mjs'), PICKER);
   writeFileSync(join(home, 'app.json'), JSON.stringify({
@@ -186,12 +241,19 @@ beforeAll(async () => {
   const files = {
     red: grid(1, { colour: [1, 0, 0, 1] }), blue: grid(1, { colour: [0, 0, 1, 1] }),
     green: grid(1, { picture: png(256, [0, 255, 0]) }), large: grid(64),
+    moving: grid(1, { colour: [1, 0, 0, 1], clips: { Left: [0.5, [-1.5, 0, 0], [-1.5, 0, 0]], 'Look up ↑': [1.25, [0, 1.5, 0], [0, 1.5, 0]], Right: [2, [1.5, 0, 0], [1.5, 0, 0]] } }),
+    still: grid(1, { colour: [0, 1, 0, 1] }), other: grid(1, { colour: [0, 0, 1, 1], clips: { Down: [3, [0, -1.5, 0], [0, -1.5, 0]] } }),
   };
   for (const [name, bytes] of Object.entries(files)) writeFileSync(join(models, `${name}.glb`), bytes);
   convert(Object.keys(files).map(name => join(models, `${name}.glb`)));
   run([process.execPath, 'game/web/build.mjs', '--game', 'model-preview'], { GAME_WEB_DIST: join(dir, 'app/preview') });
   app = publish('site');
   expect(app.passed, app.text).toBe(true);
+  run([process.execPath, 'game/web/build.mjs', '--game', 'animated-preview'], { GAME_WEB_DIST: join(dir, 'app/animated') });
+  moving = publish('moving', { web_worlds: { world: { dir: 'animated' } } }, MOVING);
+  expect(moving.passed, moving.text).toBe(true);
+  rows = publish('rows', { web_worlds: { world: { dir: 'animated' } } }, ROWS);
+  expect(rows.passed, rows.text).toBe(true);
   browser = await suiteBrowser('chromium', { args: SOFTWARE });
 }, 600_000);
 afterAll(async () => {
@@ -498,6 +560,76 @@ test('a picked file loads by its blob: URL under a content policy', async () => 
     await choose('blue.glb', grid(1, { colour: [0, 0, 1, 1] }));
     await answers('shown');
     await draws('blue');
+  });
+});
+
+test('an app lists the animations of the model in its place and plays the one a person chooses', async () => {
+  await opened(moving, async ({ page, press }) => {
+    const text = id => page.getByTestId(id).allTextContents();
+    const becomes = (state, answer) => page.waitForFunction(([state, answer]) => {
+      const text = id => document.querySelector(`[data-testid=${id}]`)?.textContent;
+      return text('state') === state && text('answer') === answer;
+    }, [state, answer]).catch(async () => { throw Error(`${await text('state')} ${await text('answer')} ${await text('why')}`); });
+    // A model at rest covers only the middle.
+    const at = { left: [0.1, 0.5], up: [0.5, 0.1], right: [0.9, 0.5], down: [0.5, 0.9], middle: [0.5, 0.5] };
+    /** Waits until each side of the canvas has the colour wanted there, and no other side has one. */
+    const draws = async wanted => {
+      let now;
+      for (const end = Date.now() + 15_000; Date.now() < end && !Bun.deepEquals(now, wanted); await Bun.sleep(50)) {
+        const { width, height, data } = decodePng(await page.locator('canvas').screenshot());
+        now = Object.fromEntries(Object.entries(at).flatMap(([side, [x, y]]) => {
+          const pixel = (Math.floor(height * y) * width + Math.floor(width * x)) * 4;
+          const colour = ['red', 'green', 'blue'].filter((_, i) => data[pixel + i] > 60).join(' ');
+          return colour ? [[side, colour]] : [];
+        }));
+      }
+      expect(now).toEqual(wanted);
+    };
+    const three = ['Left 0.5 s', 'Look up ↑ 1.25 s', 'Right 2 s'];
+    await press('moving');
+    await becomes('ready', 'shown');
+    expect(await text('clip')).toEqual(three);
+    await draws({ left: 'red' });
+    await page.getByTestId('clip').nth(1).click();
+    await draws({ up: 'red' });
+    await page.getByTestId('clip').nth(2).click();
+    await draws({ right: 'red' });
+    // A refused model leaves the old one, and the list stays its list.
+    await press('large');
+    await becomes('refused', 'shown');
+    expect(await text('clip')).toEqual(three);
+    await draws({ right: 'red' });
+    await press('other');
+    await becomes('ready', 'shown');
+    expect(await text('clip')).toEqual(['Down 3 s']);
+    await draws({ down: 'blue' });
+    await press('still');
+    await becomes('ready', 'shown');
+    expect(await text('clip')).toEqual([]);
+    await draws({ middle: 'green' });
+    await press('moving');
+    await becomes('ready', 'shown');
+    expect(await text('clip')).toEqual(three);
+    await press('clear');
+    await becomes('ready', 'empty');
+    expect(await text('clip')).toEqual([]);
+    await draws({});
+    // A mutation of a bool in the same app hears only that the model is shown.
+    await press('simple');
+    await page.waitForFunction(() => document.querySelector('[data-testid=plain]').textContent === 'shown');
+  });
+});
+
+test('each row of a list hears the animations of the model it loads', async () => {
+  await opened(rows, async ({ page, press }) => {
+    const hears = (row, answer) => page.waitForFunction(([row, answer]) => document.querySelector(`[data-testid=answer-${row}]`).textContent === answer, [row, answer]);
+    await press('load-moving');
+    await hears('moving', 'true Left, Look up ↑, Right');
+    await press('load-other');
+    await hears('other', 'true Down');
+    await hears('moving', 'true Left, Look up ↑, Right');
+    await press('clear-moving');
+    await hears('moving', 'false ');
   });
 });
 

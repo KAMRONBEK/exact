@@ -2,7 +2,9 @@
 //! (LLP 1183.007 L6): the model in a place that a mounted game reserves.
 use super::Plan;
 use crate::routes::select_template;
-use exact_plan::{bytecode::Instruction, Opcode, StrId, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND};
+use exact_plan::bytecode::{instructions, Instruction};
+use exact_plan::{Opcode, StrId};
+use exact_plan::{LOADED_MODEL, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND};
 
 /// Whether `op` fills or empties a place for a mutation, which hears how it ended.
 pub(crate) fn sent(plan: &Plan, op: &Instruction) -> bool {
@@ -27,11 +29,38 @@ pub(crate) fn check(plan: &Plan, source: &str, args: &[String]) -> Result<(), St
     }
 }
 
+/// The mutations that hear the animations of the model they load. Contract takes no type of the
+/// app for that, so the name is enough here.
+fn listed(plan: &Plan) -> Vec<u64> {
+    let bodies = plan.actions.iter().map(|action| plan.code(action.body));
+    let mut listed: Vec<_> = bodies
+        .flat_map(|body| instructions(body).flatten())
+        .filter(|op| sent(plan, op))
+        .map(|op| op.args[0])
+        .filter(|&id| plan.str(plan.type_(plan.mutations[id as usize].ty).name) == LOADED_MODEL)
+        .collect();
+    listed.sort_unstable();
+    listed.dedup();
+    listed
+}
+
 pub(crate) fn script(plan: &Plan) -> String {
     let account = crate::admission::auth::declared(plan);
     let script = select_template(include_str!("world-model.js"), "account", account);
-    let call = "moveModel(model,args)";
-    let answer = crate::test_hooks::source_call(plan, "model", "args", call, "entry");
+    let listed = listed(plan);
+    let script = select_template(&script, "clips", !listed.is_empty());
+    // A mutation of a repeated component runs as a copy that names its declaration.
+    let sender = match plan.repeated_mutations() {
+        true => "mutations[entry.mutation].base??entry.mutation",
+        false => "entry.mutation",
+    };
+    let hears = format!("{listed:?}.includes({sender})");
+    let script = script.replace("hearsClips", &hears);
+    let call = match listed.is_empty() {
+        true => "moveModel(model,args)".to_owned(),
+        false => format!("moveModel(model,args,{hears})"),
+    };
+    let answer = crate::test_hooks::source_call(plan, "model", "args", &call, "entry");
     script.replace(&format!("{call}.then"), &format!("{answer}.then"))
 }
 

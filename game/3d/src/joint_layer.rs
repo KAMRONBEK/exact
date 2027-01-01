@@ -11,7 +11,7 @@ pub(super) type At<'a> = (Option<ViewId>, &'a Owner);
 
 /// What the evaluator asks of the looks laid over the clips. The unit layer has
 /// none, and its calls compile to nothing.
-pub trait Layer: Default + 'static {
+pub trait Layer: Clone + Default + 'static {
     const ENABLED: bool = false;
     /// Whether models have morph weights, in the matrix rows after their joints.
     const MORPHS: bool = false;

@@ -232,15 +232,25 @@ const refusedModel = MODELS && (async why => {
   if (!why.bytes || wasm.panicked(pointer)) throw why;
   return String(await describe(why));
 });
+// The animations that follow the first byte of a step's output, with lengths in seconds.
+const modelClips = MODELS && (() => {
+  const bytes = output(), view = new DataView(bytes.buffer, bytes.byteOffset), names = new TextDecoder('utf-8', { ignoreBOM: true }), clips = [];
+  for (let at = 1, end; at < bytes.length; at = end) {
+    end = at + 8 + view.getUint32(at + 4, true);
+    clips.push({ name: names.decode(bytes.subarray(at + 8, end)), duration: view.getUint32(at, true) / tickRate });
+  }
+  return clips;
+});
 const stepModel = MODELS && (async () => {
-  let error = '';
+  let error = '', result;
   try {
     invoke('models_step', uploads);
     if (!output()[0]) return;
+    result = modelClips();
   } catch (why) {
     error = await refusedModel(why);
   }
-  loaded.push({ id: loads.shift(), result: undefined, error });
+  loaded.push({ id: loads.shift(), result, error });
 });
 const answerModels = MODELS && (async () => {
   for (const reply of loaded.splice(0)) postMessage(record('reply', reply));

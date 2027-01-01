@@ -91,6 +91,21 @@ fn plant_life_builds_on_static_web_with_world_surface() {
 }
 
 #[test]
+fn only_a_page_that_hears_a_models_animations_lists_them() {
+    let app = "component App:\n  mutation shown as shape bool\n  mutation kept as shape LoadedModel\n  action open:\n    send shown = loadModel(\"world\", \"stage\", \"/a.model\")\n  view:\n    column:\n      canvas surface=world() width=40 height=40\n      button \"Open\" press=open\n";
+    let lists = |source: &str| {
+        let compiled = contract::compile(source).unwrap();
+        model::script(&Plan::new(&compiled)).contains("clips")
+    };
+    assert!(lists(&app.replace("send shown", "send kept")));
+    // The mutation of that shape loads no model, with the built-in type or the app's own.
+    assert!(!lists(app));
+    assert!(!lists(&format!(
+        "type LoadedModel = {{ id: string }}\n{app}"
+    )));
+}
+
+#[test]
 fn measuring_visits_requires_a_router_and_a_live_reader() {
     let routed = include_str!("../tests/support/route-allocations.contract");
     for (source, reason) in [

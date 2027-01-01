@@ -374,5 +374,13 @@
       {"bytes": 2560, "for": "Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
     ],
     "tierAllowance": {"bytes": 12288, "for": "the lit renderer and the catalogue reader are what a previewer is for. Reuse the look declarations that an edit of every instance leaves alone, and replay only the new keys of a sorted batch (LLP 1183.008.004)."}
+  },
+  "animated-preview-nightly": {
+    "total": 271190,
+    "grow": []
+  },
+  "animated-preview-stable": {
+    "total": 292932,
+    "grow": []
   }
 }

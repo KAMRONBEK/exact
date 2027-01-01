@@ -380,11 +380,70 @@ the `send` under `if page.platform == "web":`, where `page` is `exactPage()`.
 
 **From a page's own script,** the handle that `mount` or `open` returns has
 `loadModel(place, bytes)` and `unloadModel(place)`. Each promise settles as the
-mutation does.
+mutation does. A load resolves to the [model's
+animations](#offer-the-animations-of-a-model), such as
+`[{ name: 'Walk', duration: 0.7 }]`.
 
 A lost device needs nothing from the app: the world keeps every loaded model in
 ordinary memory and writes it to the new device before the next frame. A page
 whose game does not call `export_models!` has none of this code.
+
+### Offer the animations of a model
+
+An app can list the animations of the model it loaded and let a person choose
+one. Declare the mutation as `shape LoadedModel` in place of `shape bool`:
+
+| Record | Fields |
+|---|---|
+| `LoadedModel` | `shown: bool`, `clips: ModelClip[]` |
+| `ModelClip` | `name: string`, `duration: number` (seconds at the game's tick rate) |
+
+```contract
+type Play = { name: string, duration: number }
+
+component App:
+  mutation model as shape LoadedModel then begin
+  action open(url: string):
+    send model = loadModel("world", "stage", url)
+  action begin(loaded: LoadedModel):
+    match first(loaded.clips)
+      case some(clip):
+        play(clip)
+      case none:
+        postMessage("rest", "world")
+  action play(clip: ModelClip):
+    sendGameMessage("world", "play", Play(name=clip.name, duration=clip.duration))
+  view:
+    column:
+      canvas surface=world() width=320 height=320 aria-label="Preview"
+      button "Fox" press=open("/uploads/fox.model") disabled=pending(model)
+      for clip in (model?.clips ?? []) key=clip.name:
+        button `${clip.name}, ${clip.duration.toFixed(2)} s` press=play(clip)
+      text match failure(model) { case some(why) => why.message, case none => "" }
+```
+
+The list comes with the answer that says the model is drawn, in the order of the
+file. It is empty for a model with no animations and after `unloadModel`. A load
+that is refused leaves the old model in place, and its list too. Only the web
+answers with the list. For Android, keep a mutation of `shape bool` and choose
+between the two by the `platform` field of `exactPage()`.
+
+The game plays the one that the app names. The [animated
+preview](../fixtures/model-preview/animated/src/lib.rs) is a whole game for this
+app. It reserves its place with `Solids::animated_models`, takes the `play`
+message, and gives the model's look an `Animate` of that name and length:
+
+```rust,ignore
+let clip = Clip::build(&name, (duration * hz + 0.5) as u32).finish()?;
+let library = Library::new(vec![clip], vec![])?;
+let mut playing = Playing::new(library.id(&name)?, Mode::Loop);
+playing.seek(ticks_played << 16);
+let animate = Animate(FrameClips::read(&library, Playback::Playing(&playing)));
+```
+
+Both values must be those that `loadModel` answered. The look keeps its rest pose
+when the model has no animation of that name and length, so choose again after
+each load.
 
 ### Take a GLB that a person chooses
 
@@ -432,8 +491,8 @@ the converter, about 155 KB after Brotli, with the first `.glb`. A page without
 
 The file must hold everything it uses. PNG, JPEG and KTX2 pictures inside it are
 read. A model with joints, animations or morph targets needs a place that [draws
-moving models](#load-a-model-into-a-running-world), and the game says which
-animation plays: the page is not told their names. Draco and Meshopt compression are
+moving models](#load-a-model-into-a-running-world), and the app can [offer its
+animations](#offer-the-animations-of-a-model). Draco and Meshopt compression are
 refused. A file that is damaged, too large or not a GLB fails the mutation in
 words, and the old model stays:
 

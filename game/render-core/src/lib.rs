@@ -130,7 +130,7 @@ pub use keyed::PreparedKeys;
 pub use keys::text_key;
 pub use keys::{text_digest, Row, Selection, ShaderKeys, TableBuilder, PIXEL_CLEAR};
 pub use looks::{list, Place};
-pub use places::{Loading, PlaceRefused, Places};
+pub use places::{Clips, Loading, PlaceRefused, Places};
 pub use producer::{
     Batch, Blend, Changes, Draw, GeometryId, OrderedChange, Pass, PayloadId, Pipeline, PipelineId,
     PixelView, Placed, PoseRange, Posed, PreparedMesh, Producer, Records, Registrar, Rejected,

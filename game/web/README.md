@@ -111,8 +111,8 @@ and gesture retries, 5 for device bindings, 17 for startup and frame pacing,
 pointer capture, 3 for text, 19 for render scale, 8 for optional pipeline
 hints, 12 for retiring a worker with pending requests, 7 for typed input
 refusals, 14 for capacity signals, 10 for multi-touch, 10 for optional half
-precision in game shaders, 73 for models that an app loads and 9 for a GLB
-that the page converts. The combined limit is 684 lines.
+precision in game shaders, 73 for models that an app loads, 9 for a GLB
+that the page converts and 10 for the animations of a loaded model. The combined limit is 694 lines.
 The build and embed tests read both the combined and shipped script
 limits from `runtimeCeilings`.
 
@@ -131,6 +131,7 @@ checks for `host.mjs` and `worker.mjs` measure the templates before generation.
 |---|---:|---:|---:|
 | Optional half precision in game shaders | | 10 | |
 | Models that an app loads into reserved places, on pages that export them | 71 | 78 | 3 |
+| The names and lengths of a loaded model's animations, on pages that export places | 8 | 10 | |
 | A GLB that the page converts, on pages with `glb` (LLP 1183.007 L6) | | 73 | 13 |
 | A shake of the phone as a control, on pages that export it | 31 | 86 | 1 |
 | Word in `bridge.json` that a mounted game reads the motion of the device | | | 2 |

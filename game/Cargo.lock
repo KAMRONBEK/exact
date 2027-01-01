@@ -700,6 +700,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-animated-preview"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-asset",
+ "exact-game-clips",
+ "exact-game-core",
+ "exact-game-post",
+ "exact-game-web",
+]
+
+[[package]]
 name = "exact-game-arena-shooter"
 version = "0.1.0"
 dependencies = [

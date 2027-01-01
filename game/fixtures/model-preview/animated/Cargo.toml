@@ -1,0 +1,17 @@
+[package]
+name = "exact-game-animated-preview"
+description = "A previewer for models that move: the app names the animation that plays."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+exact-game-3d.workspace = true
+exact-game-asset.workspace = true
+exact-game-clips.workspace = true
+exact-game-core.workspace = true
+exact-game-post.workspace = true
+exact-game-web.workspace = true

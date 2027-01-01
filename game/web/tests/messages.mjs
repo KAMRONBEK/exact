@@ -301,7 +301,7 @@ export const messageDrivers = {
     fields: ['id', 'place', 'bytes'],
     async run(ctx) {
       const load = place => ctx.page.evaluate(async ([place, bytes]) => (await window.game).loadModel(place, Uint8Array.from(bytes)), [place, [...ctx.model]]);
-      assert.equal(await load('stage'), undefined, 'a load settles once its model is drawn');
+      assert.deepEqual(await load('stage'), [], 'a load answers the animations of its model once it is drawn');
       await assert.rejects(load('attic'), /the game reserves no place of this name/, 'the place is read by its name');
       await assert.rejects(call(ctx.page, 'loadModel', 'stage', 'text'), /invalid upload/, 'the page refuses what is not bytes');
       return { bytes: ctx.model.length };

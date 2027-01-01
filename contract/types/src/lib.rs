@@ -876,6 +876,7 @@ pub fn check_declarations(
     geometry::declare_grapheme(file, &mut shapes);
     decorations::declare(&mut shapes);
     text_ranges::declare(file, &mut shapes);
+    checks::models::declare(file, &mut shapes);
     failure::declare(&mut shapes);
     for s in &file.shapes {
         if shapes.map.contains_key(&s.name) {

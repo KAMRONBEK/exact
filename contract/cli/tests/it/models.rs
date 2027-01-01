@@ -1,5 +1,5 @@
 //! `send shown = loadModel("world", place, url)` and `unloadModel("world", place)` (LLP 1183.007 L6).
-use exact_plan::{LOAD_MODEL_SEND, UNLOAD_MODEL_SEND};
+use exact_plan::{LOADED_MODEL, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND};
 use std::path::Path;
 
 const APP: &str = r#"type Page = { platform: string }
@@ -35,6 +35,11 @@ fn a_mutation_fills_and_empties_a_place_of_a_canvas() {
         (r#""stage")"#, "2)", "the name of a place"),
         ("shape bool", "shape string", "mutation shown as shape bool"),
         (
+            "shape bool",
+            "shape ModelClip",
+            "mutation shown as shape LoadedModel",
+        ),
+        (
             r#""world", "stage", url"#,
             r#""moon", "stage", url"#,
             "moon",
@@ -45,6 +50,30 @@ fn a_mutation_fills_and_empties_a_place_of_a_canvas() {
         assert_eq!(error.id, "type-model-argument", "{new}: {error}");
         assert!(error.message.contains(part), "{new}: {error}");
     }
+}
+
+#[test]
+fn a_mutation_hears_the_animations_of_the_model() {
+    let listed = APP.replace("shape bool", "shape LoadedModel");
+    let listed = listed.replace(
+        "      canvas",
+        "      for clip in (shown?.clips ?? []) key=clip.name:\n        text `${clip.name} ${clip.duration} s`\n      canvas",
+    );
+    let plan = contract::compile(&listed).unwrap();
+    let answers = plan
+        .mutations
+        .iter()
+        .map(|m| plan.str(plan.type_(m.ty).name));
+    assert_eq!(answers.collect::<Vec<_>>(), [LOADED_MODEL]);
+    // An app's own type keeps its name, and a model's answer does not fit it.
+    let own = format!("type {LOADED_MODEL} = {{ id: string }}\n");
+    contract::compile(&format!("{own}{APP}")).unwrap();
+    let error = contract::compile(&format!(
+        "{own}{}",
+        APP.replace("shape bool", "shape LoadedModel")
+    ))
+    .unwrap_err();
+    assert_eq!(error.id, "type-model-argument", "{error}");
 }
 
 #[test]
@@ -81,4 +110,11 @@ fn a_host_without_uploads_refuses_each_send_that_can_run_there() {
         assert!(errors[0].message.contains(host) && errors[0].message.contains("`platform`"));
         assert!(refused(&guarded, host).is_empty(), "{host}");
     }
+    // Android answers without the model's animations.
+    let listed = |app: &str| app.replace("shape bool", "shape LoadedModel");
+    let errors = refused(&listed(APP), "android");
+    let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
+    assert_eq!(lines, [6, 8], "{errors:?}");
+    assert!(errors[0].message.contains("shape bool"), "{errors:?}");
+    assert!(refused(&listed(&guarded), "android").is_empty());
 }

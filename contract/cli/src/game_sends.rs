@@ -4,7 +4,7 @@ use crate::share::{each_send, refused_at};
 use crate::{CompileError, SourceMap};
 use contract_syntax::{Expr, File};
 use exact_plan::{ActionsId, Opcode, Plan, StrId};
-use exact_plan::{GAME_SENDS, LOAD_MODEL_SEND, PERMISSION_SEND, UNLOAD_MODEL_SEND};
+use exact_plan::{GAME_SENDS, LOADED_MODEL, LOAD_MODEL_SEND, PERMISSION_SEND, UNLOAD_MODEL_SEND};
 use exact_plan_analysis::page::skips_command;
 
 /// Tell `requestPermission("accelerometer", "world")`, `loadModel("world", place, url)` and
@@ -39,9 +39,6 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
         return Vec::new();
     }
     let sent = GAME_SENDS.into_iter().filter(|send| {
-        if target == "android" && *send != PERMISSION_SEND {
-            return false;
-        }
         let mut sources = plan.sources.iter();
         sources.any(|s| plan.str(s.name) == *send)
     });
@@ -67,6 +64,9 @@ fn refused(
             if !sends || skips_command(plan, &ops, at, target) {
                 return None;
             }
+            if target == "android" && send != PERMISSION_SEND && !lists_clips(plan, op.args[0]) {
+                return None;
+            }
             if send == PERMISSION_SEND && map.is_some_and(|map| map.motion_game(action, op.pc)) {
                 return None;
             }
@@ -81,9 +81,22 @@ fn refused(
         let message = r#"For `requestPermission("accelerometer", …)`, declare the canvas name under `worlds` in app.json with the game's package."#;
         return refused_at(sites, "permission-target", message);
     }
+    if target == "android" {
+        let message = format!(
+            r#"`android` answers `{}` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"`."#,
+            &send[1..]
+        );
+        return refused_at(sites, "model-target", &message);
+    }
     let message = format!(
         r#"`{target}` does not answer `{}` yet. Call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`."#,
         &send[1..]
     );
     refused_at(sites, "model-target", &message)
+}
+
+/// Whether the mutation takes the animations of the model it loads.
+fn lists_clips(plan: &Plan, mutation: u64) -> bool {
+    let row = &plan.mutations[mutation as usize];
+    plan.str(plan.type_(row.ty).name) == LOADED_MODEL
 }
