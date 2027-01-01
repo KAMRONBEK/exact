@@ -11,13 +11,21 @@ use windows_sys::Win32::{
 
 /// The smallest rectangle around all displays, in physical pixels.
 fn displays() -> [i32; 4] {
-    [
-        SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN,
-        SM_CXVIRTUALSCREEN,
-        SM_CYVIRTUALSCREEN,
-    ]
-    .map(|edge| unsafe { GetSystemMetrics(edge) })
+    let system = || {
+        [
+            SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+            SM_CXVIRTUALSCREEN,
+            SM_CYVIRTUALSCREEN,
+        ]
+        .map(|edge| unsafe { GetSystemMetrics(edge) })
+    };
+    #[cfg(feature = "authored-tests")]
+    {
+        crate::authored::displays(|key| std::env::var(key).ok(), system)
+    }
+    #[cfg(not(feature = "authored-tests"))]
+    system()
 }
 
 /// Change the hidden window of a new app into an overlay.

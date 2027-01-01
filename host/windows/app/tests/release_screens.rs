@@ -83,14 +83,23 @@ mod authored {
         let folder = dir.path().join("modules/screen-capture");
         let mut provider = Provider::default();
         let take = |p: &mut Provider| p.take(dir.path(), &folder);
-        assert!(take(&mut provider).err().unwrap().contains("answer call"));
+        let hint = take(&mut provider).err().unwrap();
+        assert!(
+            hint.contains("answer call") && hint.contains("image") && hint.contains("displays"),
+            "{hint}"
+        );
         let mut bytes = Vec::new();
         png::Encoder::new(&mut bytes, 2, 1)
             .write_header()
             .unwrap()
             .write_image_data(&[17, 94])
             .unwrap();
-        fs::write(dir.path().join("display.png"), &bytes).unwrap();
+        fs::write(dir.path().join("0.png"), &bytes).unwrap();
+        fs::write(
+            dir.path().join("screens.json"),
+            "[[0,0,2,1],[1,0.5],[[[0,0,2,1],1]]]",
+        )
+        .unwrap();
         let snapshot = take(&mut provider).unwrap();
         assert_eq!((snapshot.width, snapshot.height), (2., 1.));
         let display = &snapshot.displays[0];
@@ -109,8 +118,50 @@ mod authored {
         drop(reader);
         assert!(!file.exists());
         take(&mut provider).unwrap();
-        fs::remove_file(dir.path().join("display.png")).unwrap();
+        fs::remove_file(dir.path().join("0.png")).unwrap();
         assert!(take(&mut provider).is_err());
         assert!(!folder.join("2-0.png").exists());
+    }
+
+    #[test]
+    fn both_pngs_last_until_release_or_the_next_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("modules/screen-capture");
+        let mut provider = Provider::default();
+        fs::write(
+            dir.path().join("screens.json"),
+            "[[-720,0,1440,900],[-600,40],[[[0,0,720,900],1],[[-720,0,0,900],1.5]]]",
+        )
+        .unwrap();
+        for (i, gray) in [94, 17].into_iter().enumerate() {
+            let image = fs::File::create(dir.path().join(format!("{i}.png"))).unwrap();
+            png::Encoder::new(image, 720, 900)
+                .write_header()
+                .unwrap()
+                .write_image_data(&vec![gray; 720 * 900])
+                .unwrap();
+        }
+        let snapshot = provider.take(dir.path(), &folder).unwrap();
+        assert_eq!(
+            (snapshot.left, snapshot.width, snapshot.height),
+            (-720., 1440., 900.)
+        );
+        assert_eq!((snapshot.pointer_x, snapshot.pointer_y), (-600., 40.));
+        assert_eq!(snapshot.displays.len(), 2);
+        for (i, d) in snapshot.displays.iter().enumerate() {
+            assert_eq!(d.primary, i == 0);
+            assert_eq!((d.left, d.scale), [(0., 1.), (-720., 1.5)][i]);
+            let file = dir.path().join(d.image.strip_prefix("app:/data/").unwrap());
+            assert_eq!(
+                fs::read(file).unwrap(),
+                fs::read(dir.path().join(format!("{i}.png"))).unwrap()
+            );
+        }
+        assert!(provider.release().unwrap());
+        assert_eq!(folder.read_dir().unwrap().count(), 0);
+        provider.take(dir.path(), &folder).unwrap();
+        fs::remove_file(dir.path().join("1.png")).unwrap();
+        assert!(provider.take(dir.path(), &folder).is_err());
+        assert_eq!(folder.read_dir().unwrap().count(), 0);
     }
 }

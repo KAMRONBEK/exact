@@ -86,7 +86,7 @@ pub fn windows_test(request: &Request, publish: Publish) -> Outcome {
 }
 
 enum Action<'a> {
-    Display(&'a str, String),
+    Display(&'a str, &'a str),
     Input(&'a str, WindowsInput<'a>),
     Check(&'a str, &'a Step),
     Screenshot(&'a str, [u32; 4], &'a str, Option<(u8, u16)>),
@@ -197,16 +197,10 @@ fn admit(
     test.steps.iter().enumerate().map(|(index, step)| {
         match step {
             Step::AnswerCall { source, body, span } => {
-                #[derive(serde::Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Display {
-                    image: String,
-                }
                 if index != 0 {
                     return Err((*span, format!("Put the answer for {source:?} first so captureScreens can run at startup.")));
                 }
-                let display: Display = serde_json::from_str(body).map_err(|_| (*span, format!(r#"Windows tests can answer only captureScreens. Give {source:?} a PNG beside the test, for example `with {{"image":"display.png"}}`."#)))?;
-                Ok(Action::Display(source, display.image))
+                Ok(Action::Display(source, body))
             }
             _ => action(step),
         }
@@ -329,20 +323,20 @@ pub(super) fn run(
                 continue;
             }
         };
-        let display = if let Some(Action::Display(source, image)) = steps.first() {
-            let Some(path) = case
-                .root
-                .canonicalize()
-                .ok()
-                .and_then(|root| crate::test_driver::fixture(&root, image))
-            else {
-                result.unknown = Some((
-                    test.steps[0].span(),
-                    format!("Put {image:?} beside the test file."),
-                ));
-                continue;
-            };
-            Some((*source, path))
+        let display = if let Some(Action::Display(source, body)) = steps.first() {
+            let staged = tempfile::tempdir()
+                .map_err(|e| e.to_string())
+                .and_then(|dir| {
+                    crate::test_driver::screens::prepare(case.root, body, Some(dir.path()))?;
+                    Ok((*source, dir))
+                });
+            match staged {
+                Ok(pair) => Some(pair),
+                Err(why) => {
+                    result.unknown = Some((test.steps[0].span(), why));
+                    continue;
+                }
+            }
         } else {
             None
         };
@@ -351,9 +345,8 @@ pub(super) fn run(
         let mut window = match published
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|(start, _)| {
-                start(display.as_ref().map(|(name, path)| (*name, path.as_path())))
-            }) {
+            .and_then(|(start, _)| start(display.as_ref().map(|(name, path)| (*name, path.path()))))
+        {
             Ok(window) => window,
             Err(why) => {
                 result.unknown = Some((test.span, why));
@@ -412,18 +405,79 @@ fn tell(result: &mut TestResult, ended: Ended, errors: &Path) {
 mod tests {
     use super::*;
 
+    /// The two pixels on either side of the join in a window at 100%.
+    struct Join {
+        pixels: [u8; 2],
+        edited: bool,
+    }
+
+    impl WindowsTestHost for Join {
+        fn end(&mut self, _: Option<&Path>) -> Ended {
+            Ended::default()
+        }
+
+        fn input(&mut self, id: &str, input: WindowsInput<'_>) -> Result<(), Problem> {
+            match (id, input) {
+                (
+                    "stage",
+                    WindowsInput::Drag(Step::Drag {
+                        from: Some((x, y)),
+                        dx,
+                        mouse: true,
+                        ..
+                    }),
+                ) => {
+                    assert!(*x < 720. && x + dx >= 720. && *y == 40.);
+                    self.edited = true;
+                }
+                ("Undo", WindowsInput::Tap) => self.edited = false,
+                _ => panic!("unexpected input"),
+            }
+            Ok(())
+        }
+
+        fn expect(
+            &mut self,
+            _: &str,
+            _: &dyn Fn(&str, bool, bool) -> Option<String>,
+        ) -> Result<(), Problem> {
+            unreachable!()
+        }
+
+        fn screenshot(&mut self, id: &str, rect: [u32; 4]) -> Result<Shot, Problem> {
+            assert_eq!(id, "stage");
+            assert_eq!(rect, [719, 40, 2, 1]);
+            let pixels = if self.edited { [0, 0] } else { self.pixels };
+            Ok(Shot {
+                width: 2,
+                rgb: pixels.into_iter().flat_map(|gray| [gray; 3]).collect(),
+            })
+        }
+    }
+
     #[test]
     fn screen_answer_precedes_launch() {
         let file = contract_syntax::parse(
             r#"test "overlay" on windows:
-  answer call "captureScreens" with {"image":"display.png"}
-  tap "stage" drag 360 220 from 40 40 mouse
+  answer call "captureScreens" with {"displays":[{"image":"left.png","left":-720,"top":0,"scale":1.5,"primary":false},{"image":"display.png","left":0,"top":0,"scale":1,"primary":true}],"pointerX":-600,"pointerY":40}
+  remember screenshot "stage" at 719 40 size 2 1 as before
+  tap "stage" drag 800 0 from 120 40 mouse
+  expect screenshot "stage" at 719 40 size 2 1 matches before
+  tap "Undo"
+  expect screenshot "stage" at 719 40 size 2 1 matches before
 "#,
         )
         .unwrap();
         let mut test = file.tests.into_iter().next().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("display.png"), b"fixture").unwrap();
+        for (name, gray) in [("display.png", 94), ("left.png", 17)] {
+            let file = std::fs::File::create(dir.path().join(name)).unwrap();
+            png::Encoder::new(file, 720, 900)
+                .write_header()
+                .unwrap()
+                .write_image_data(&vec![gray; 720 * 900])
+                .unwrap();
+        }
         let case = Case {
             root: dir.path(),
             source: "",
@@ -432,8 +486,33 @@ mod tests {
         let rows = run(
             |_, _| {
                 Ok(Box::new(|path| {
-                    assert_eq!(std::fs::read(path.unwrap().1).unwrap(), b"fixture");
-                    Ok(Box::new(Meter(0)))
+                    let dir = path.unwrap().1;
+                    let manifest: Value =
+                        serde_json::from_slice(&std::fs::read(dir.join("screens.json")).unwrap())
+                            .unwrap();
+                    assert_eq!(
+                        manifest,
+                        json!([
+                            [-720, 0, 1440, 900],
+                            [-600., 40.],
+                            [[[0, 0, 720, 900], 1.], [[-720, 0, 0, 900], 1.5]]
+                        ])
+                    );
+                    let pixel = |i, x: usize| {
+                        let bytes = std::fs::read(dir.join(format!("{i}.png"))).unwrap();
+                        let mut png = png::Decoder::new(std::io::Cursor::new(bytes))
+                            .read_info()
+                            .unwrap();
+                        let mut pixels = vec![0; 720 * 900];
+                        png.next_frame(&mut pixels).unwrap();
+                        pixels[40 * 720 + x]
+                    };
+                    let pixels = [pixel(1, 719), pixel(0, 0)];
+                    assert_eq!(pixels, [17, 94]);
+                    Ok(Box::new(Join {
+                        pixels,
+                        edited: false,
+                    }))
                 }))
             },
             dir.path(),
@@ -442,7 +521,14 @@ mod tests {
             &mut Vec::new(),
         );
         assert_eq!(rows[0].0.unknown, None);
-        assert_eq!(rows[0].1, ["drag stage"]);
+        assert_eq!(rows[0].1, ["drag stage", "tap Undo"]);
+        let failures = &rows[0].0.failures;
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert_eq!(failures[0].0.line, 5);
+        assert!(
+            failures[0].1.contains("2 of 2 pixels differ"),
+            "{failures:?}"
+        );
         if let Step::AnswerCall { source, .. } = &mut test.steps[0] {
             *source = "snap".into();
         }

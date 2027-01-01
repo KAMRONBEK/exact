@@ -47,6 +47,7 @@ mod lines;
 mod menu;
 mod midi;
 mod request;
+pub(crate) mod screens;
 pub(crate) mod secrets;
 pub(crate) mod unarranged;
 

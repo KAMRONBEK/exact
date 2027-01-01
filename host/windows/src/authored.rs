@@ -3,6 +3,27 @@ use crate::{Display, Input, Message, Sources};
 use display::host::TerminalNodeMeta;
 use exact_scene::Kind;
 
+pub(super) fn displays(
+    read: impl FnOnce(&str) -> Option<String>,
+    system: impl FnOnce() -> [i32; 4],
+) -> [i32; 4] {
+    read("EXACT_TEST_DESKTOP_BOUNDS")
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_else(system)
+}
+
+#[test]
+fn overlay_uses_the_fixture_in_place_of_the_system_desktop() {
+    let read = |key: &str| match key {
+        "EXACT_TEST_DESKTOP" => Some("ExactTest-private".into()),
+        "EXACT_TEST_DESKTOP_BOUNDS" => Some("[-720,0,1440,900]".into()),
+        _ => None,
+    };
+    let system = || [0, 0, 1920, 1080];
+    assert_eq!(displays(read, system), [-720, 0, 1440, 900]);
+    assert_eq!(displays(|_| None, system), system());
+}
+
 /// Moving the page turns a release into a lift. A lift ends a drag but cannot activate a tap.
 pub(super) fn observe<C: Sources>(
     display: &Display<C>,

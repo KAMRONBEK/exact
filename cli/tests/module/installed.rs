@@ -1389,3 +1389,61 @@ fn window_resize_finishes_without_another_size() {
 
 #[path = "devices.rs"]
 mod devices;
+
+#[test]
+fn capture_fixture_answers_with_desktop_pixels_without_a_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let run = |args: &str| {
+        let args: Vec<_> = args.split_whitespace().map(str::to_owned).collect();
+        let out = exact_cli::run(&args, app);
+        assert_eq!(out.exit_code, 0, "{:?} {:?}", out.findings, out.result);
+    };
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.capture","name":"Capture"},"grants":["device.screen-capture"]}"#,
+    )
+    .unwrap();
+    run("module install screen-capture");
+    fs::write(
+        app.join("app.contract"),
+        r#"use Snapshot, captureScreens from "local/screen-capture"
+
+component App:
+  mutation taken as shape Snapshot
+  action take:
+    send taken = captureScreens()
+  view:
+    column:
+      button "Take" testId="take" press=take
+      match taken:
+        some(all):
+          text `${all.left} ${all.width} ${all.pointerX} ${all.pointerY}` testId="bounds"
+          for d in all.displays key=d.image:
+            text `${d.left} ${d.scale}` testId=(d.primary ? "main" : "left")
+        none:
+          text "Ready"
+"#,
+    )
+    .unwrap();
+    for (name, gray) in [("primary.png", 94), ("left.png", 17)] {
+        let file = fs::File::create(app.join(name)).unwrap();
+        png::Encoder::new(file, 720, 900)
+            .write_header()
+            .unwrap()
+            .write_image_data(&vec![gray; 720 * 900])
+            .unwrap();
+    }
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "two screens":
+  answer call "captureScreens" with {"displays":[{"image":"left.png","left":-720,"top":0,"scale":1.5,"primary":false},{"image":"primary.png","left":0,"top":0,"scale":1,"primary":true}],"pointerX":-600,"pointerY":40}
+  tap "take"
+  expect text "bounds" == "-720 1440 -600 40"
+  expect text "main" == "0 1"
+  expect text "left" == "-720 1.5"
+"#,
+    )
+    .unwrap();
+    run("test --target windows --strict");
+}

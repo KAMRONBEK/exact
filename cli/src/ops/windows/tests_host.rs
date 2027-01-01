@@ -104,9 +104,8 @@ const LIMIT: Duration = Duration::from_secs(15);
 impl Window {
     fn open(exe: &Path, display: Option<&Path>) -> io::Result<Self> {
         let data = tempfile::tempdir()?;
-        if let Some(path) = display {
-            receipt::prepare_display(path, data.path())?;
-        }
+        let mut vars: Vec<_> = std::env::vars_os().collect();
+        receipt::stage_displays(display, data.path(), &mut vars)?;
         let mut name: Vec<_> = format!(
             "ExactTest-{}",
             data.path().file_name().unwrap().to_string_lossy()
@@ -115,7 +114,6 @@ impl Window {
         .chain([0])
         .collect();
         let program: Vec<_> = exe.as_os_str().encode_wide().chain([0]).collect();
-        let mut vars: Vec<_> = std::env::vars_os().collect();
         for key in ["LOCALAPPDATA", "APPDATA", "EXACT_TEST_DIRECTORY"] {
             vars.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
             vars.push((key.into(), data.path().as_os_str().to_owned()));

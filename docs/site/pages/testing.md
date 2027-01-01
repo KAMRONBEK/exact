@@ -1223,7 +1223,21 @@ test "Select part of the display" on windows:
   tap "stage" drag 360 220 from 40 40 mouse
 ```
 
-The test build replaces `local/screen-capture` for the whole case. Every call returns the same picture as one primary display at (0, 0), with scale 1 and the pointer at its center. The PNG dimensions are physical pixels. The window keeps its own size and scale, so use a picture the size of the desktop for a full-screen overlay. Without an answer the call fails. Neither case reads the desktop.
+The single PNG gives one primary display at (0, 0), with scale 1 and the pointer at its center. For several displays, give each one a PNG. With two 720 × 900 PNGs, this example puts the pointer 120 pixels from the left edge of a 1440 × 900 desktop.
+
+```contract-test
+test "Select across displays" on windows:
+  answer call "captureScreens" with {"displays":[{"image":"left.png","left":-720,"top":0,"scale":1.5,"primary":false},{"image":"primary.png","left":0,"top":0,"scale":1,"primary":true}],"pointerX":-600,"pointerY":40}
+  tap "stage" drag 800 0 from 120 40 mouse
+```
+
+Use physical desktop pixels for `left`, `top`, `pointerX` and `pointerY`. The PNG gives the display's size. If you supply `width` or `height`, it must match. Put exactly one primary display at (0, 0). Give each display a positive scale. The rectangles may touch but cannot overlap. Keep the pointer on a display and the desktop within 16,384 pixels per side.
+
+An overlay covers the rectangle around the displays. Windows assigns the window one scale on the runner. The synthetic scales are values in the reply. A drag sends mouse down, moves and mouse up in the same window coordinates across the join. On a full-window stage at 100%, the example moves from desktop x = −600 to x = 200. The pointer in the reply does not move the mouse.
+
+The test build replaces `local/screen-capture` for the whole case. Each capture returns fresh files, primary first, under the usual [screen capture grants](platforms/windows.md#take-a-picture-of-every-display). Release or the next capture closes them. Without an answer the call fails. The test never reads your desktop.
+
+For a test that also runs without a window, use the declared name `captureScreens`, omit `on windows` and use steps both drivers support. Both forms of the answer work with `exact test --target windows`. That command supplies the snapshot data without drawing the images.
 
 Use a plain `tap` to press the center of a visible element by `testId`, including a Rust canvas. Check the text the window presented after the tap. For example, in the meter app, run this test.
 

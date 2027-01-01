@@ -16,6 +16,8 @@ pub use exact_windows::reminders;
 #[cfg(windows)]
 pub use exact_windows::{app_window, copy_screenshot, hold_shape, shaped};
 pub use exact_windows_api::Runner;
+#[cfg(feature = "authored-tests")]
+pub use serde_json;
 use std::path::PathBuf;
 
 #[cfg(feature = "query-files")]

@@ -653,7 +653,7 @@ pub(crate) struct Table {
     /// While any response is armed, every live request needs a local reply.
     active_answers: usize,
     permission: Option<contract::test_permission::Permission>,
-    call_shapes: HashMap<String, Option<Shape>>,
+    call_shapes: HashMap<String, Option<(Shape, bool)>>,
     granted: Option<bool>,
     accounts: HashMap<String, Reply>,
     signed_in: Option<Reply>,
@@ -916,7 +916,11 @@ impl Table {
                 .iter()
                 .find(|s| plan.str(s.name) == source)
                 .ok_or_else(|| format!("No source declared for {name}"))?;
-            *shape = Some(Shape::from_plan(plan, row.ty)?);
+            let capture = plan.module_named(source).is_some_and(|m| {
+                plan.str(m.package) == "local/screen-capture"
+                    && plan.str(m.declared) == "captureScreens"
+            });
+            *shape = Some((Shape::from_plan(plan, row.ty)?, capture));
         }
         Ok(())
     }
@@ -986,12 +990,19 @@ impl Table {
                 return true;
             }
             Step::AnswerCall { source, body, span } => {
-                let Some(Some(shape)) = self.call_shapes.get(source) else {
+                let Some(Some((shape, capture))) = self.call_shapes.get(source) else {
                     self.error(format!("{span}: no ordinary source for {source}"));
                     return true;
                 };
                 let word = format!("answer call {source:?}");
-                let reply = match call_reply(shape, body) {
+                let reply = call_reply(shape, body).or_else(|why| {
+                    if !capture {
+                        return Err(why);
+                    }
+                    let value = crate::test_driver::screens::prepare(&self.fixtures, body, None)?;
+                    call_reply(shape, &value.to_string())
+                });
+                let reply = match reply {
                     Ok(reply) => reply,
                     Err(why) => {
                         self.error(format!("{span}: {word}: {why}"));
