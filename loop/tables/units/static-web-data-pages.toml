@@ -31,6 +31,7 @@ paths = [
   "app-library/web/direct.mjs",
   "app-library/web/direct_pool.mjs",
   "app-library/kotlin/web/adapter.mjs",
+  "app-library/swift/web/adapter.mjs",
   "apps",
   "contract/reference/docs/patterns/site/app.contract",
   "contract/reference/docs/recipes/corner-overlay.md",

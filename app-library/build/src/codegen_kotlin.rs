@@ -433,7 +433,12 @@ fn emit_wasm_direct_export(out: &mut String, f: &DirectFnIr) {
     out.push_str("}\n\n");
 }
 
-fn emit_generated_app(out: &mut String, class_name: &str, ir: &AppIr, with_jvm_exports: bool) {
+pub(crate) fn emit_generated_app(
+    out: &mut String,
+    class_name: &str,
+    ir: &AppIr,
+    with_jvm_exports: bool,
+) {
     let _ = writeln!(
         out,
         "class {class_name}(afterFailure: Boolean) : exact.app.App {{"

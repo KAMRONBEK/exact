@@ -1,8 +1,8 @@
 # Write app logic in Kotlin
 
-An app's `app.kt` holds Kotlin `suspend` methods and synchronous direct functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.kt` to Android DEX running directly on Android's runtime (ART) with full access to `android.*`, `kotlinx.coroutines`, and Maven packages, to WebAssembly on the web, and to JVM bytecode in hostless `exact test`. An app with `app.kt` and no `app.ts` contains no JavaScript engine.
+Write Kotlin `suspend` methods and synchronous direct functions in `app.kt`. Contract calls them by name. Exact compiles Kotlin to Android DEX, WebAssembly in the browser, and native code on iOS, macOS, Linux and Windows. A native app without `app.ts` ships no JavaScript engine.
 
-Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. On Android and the web, you can combine `app.kt` with `app.ts` and [compiled code](compiled-app-code.md) in Rust, C, C++, Zig, or Laser S. On the web you can also include Blood. Each source or direct function belongs to one file. Kotlin and [Alien](alien.md) each bring a collector, so an app cannot include both.
+Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. An app can combine `app.kt` with `app.ts` and other [compiled languages](compiled-app-code.md). On Windows, Kotlin cannot be in one app with Swift or Blood. Each source or direct function belongs to one file.
 
 `app.kt` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -107,7 +107,7 @@ class App {
 val exactApp = exactExport(::App, "trips", "summarize", "addTrip")
 ```
 
-You need a JDK 17+ pointed to by `EXACT_JAVA_HOME`, Kotlin pointed to by `EXACT_KOTLIN_HOME` (Kotlin 2.5+ with `kotlinc-js` and `kotlin-stdlib-wasm-js.klib` for web builds), and the Android SDK for Android builds. After [building the CLI](start.md), run:
+For this Android example, install a JDK, Kotlin and the Android SDK as described under [Where it runs](#where-it-runs). After [building the CLI](start.md), run:
 
 ```sh
 target/debug/exact dev android ../trips
@@ -115,7 +115,7 @@ target/debug/exact dev android ../trips
 
 The screen shows **Trips: 2, 22 km, fastest: Forest**. Select **Only long trips** to see **Trips: 1, 18 km**. Select **Add 12 km** with an empty field to see **Not saved: E_EMPTY**. When you save an edit of `app.kt`, Exact compiles only your changed Kotlin sources in a warm compiler worker to a new DEX file, restarts the app, and stays on the same screen.
 
-To test the app, add `app.test.contract` and run `target/debug/exact test ../trips` (hostless JVM) or `target/debug/exact test web ../trips` (WebAssembly in Chrome):
+To test the app, add `app.test.contract` and run `target/debug/exact test ../trips` (hostless) or `target/debug/exact test web ../trips` (WebAssembly in Chrome):
 
 ```contract-test app.test.contract
 test "Adds a trip and refuses an empty name":
@@ -484,7 +484,7 @@ On Android, Exact schedules tasks through `JobScheduler` (`LibraryBackgroundServ
 
 ## Call device packages
 
-Declare packages under `packages` in `app.json` (and any grants they require), then import from `exact.packages`. Exact generates typed Kotlin bindings on both Android and WebAssembly only for the packages your app actually uses, so unused packages add zero bytecode or Wasm size:
+Declare packages under `packages` in `app.json` (and any grants they require), then import from `exact.packages`. Exact generates typed Kotlin bindings only for the packages your app uses. The same imports work on Kotlin/Native, Android and the web.
 
 ```kotlin
 import exact.app.*
@@ -507,6 +507,8 @@ val density = Platform.mainThread { handles ->
     handles.activity?.resources?.displayMetrics?.density ?: 1.0f
 }
 ```
+
+With Kotlin/Native, import `exact.app.*` to use the same closure with `windowScene`, `window` and `viewController` on iOS, `window` on macOS, `gtkWindow` on Linux or `hwnd` on Windows. Each handle is nullable. Use it only while the closure runs.
 
 ## Stream values to a screen and wake resources
 
@@ -602,7 +604,7 @@ test "Streams values and refreshes owned resources":
 
 ## Call Kotlin from TypeScript
 
-`app.ts` can call a synchronous top-level Kotlin function directly over zero-copy tables on Android, the web, and hostless `exact test`. List the function in `direct = listOf(...)`:
+`app.ts` can call a synchronous top-level Kotlin function directly over zero-copy tables on Android, iOS, macOS, Linux, Windows, the web and in hostless `exact test`. List the function in `direct = listOf(...)`:
 
 ```json app.json
 {
@@ -670,11 +672,44 @@ A `Rows<T>` parameter passed to a direct function (and any row read from it) is 
 
 ## Where it runs
 
-| Host | `app.kt` | Notes |
-| --- | --- | --- |
-| Android (API 29+) | Yes | Runs directly on ART with `import android.*`, `kotlinx.coroutines`, Maven `.jar`/`.aar` packages, and R8 keep rules |
-| Web (`exact build web`, `exact test web`) | Yes | Compiles to browser-kind WebAssembly (`wasmJs`) with typed sources, tables, and direct functions; `android.*` and JVM-only Maven JARs are Android-only |
-| `exact test` (hostless) | Yes | Runs via `dlopen(libjvm)` with an isolated class loader per opening |
-| macOS, iOS, watchOS, Linux, Windows | Gap (2026-12-31) | Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped on macOS (1.30 MB static archive on `ios_simulator_arm64`) with 3.9–4.2 ms warm `dlopen` and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a separate ~1.0 GB `konanc` + LLVM distribution beyond `kotlinc`, and lacks JVM/Android APIs. Use [`app.swift`](swift.md), [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), or [`app.zig`](zig.md) on those hosts |
+Set `EXACT_JAVA_HOME` or `JAVA_HOME` to a JDK 17 or later. The examples use JDK 21. For Android and the browser, unpack `kotlin-compiler-2.5.0.zip` from [Kotlin 2.5.0](https://github.com/JetBrains/kotlin/releases/tag/v2.5.0) and set `EXACT_KOTLIN_HOME` to the `kotlinc` folder. Android also needs the Android SDK under `ANDROID_HOME`.
 
-Current limits for `app.kt` follow [the compiled-code limits](rust.md#platform-and-packaging-limits).
+**Android and the browser.** Android runs DEX on ART with access to Android APIs, Maven libraries and compiler plugins. The browser runs Kotlin/Wasm with garbage collection. Its import check allows the Kotlin runtime and Exact imports. A page has no JVM, native UI handles, raw TCP or UDP sockets, system secret store or closed-tab background work. Use HTTP and WebSockets while the tab is open. Static pages have no Contract collections. Keep each WebAssembly turn within 16 MiB.
+
+**Native toolchain.** From the same release download the Kotlin/Native 2.5.0 archive for the build machine. Check the archive against the release checksum and point `EXACT_KOTLIN_NATIVE_HOME` to the unpacked folder containing `bin/konanc`. Kotlin/Native keeps target dependencies under `KONAN_DATA_DIR` or its default cache. Populate that cache before building offline.
+
+| Build machine | Archive |
+| --- | --- |
+| Apple silicon | `kotlin-native-prebuilt-macos-aarch64-2.5.0.tar.gz` |
+| Linux x64 | `kotlin-native-prebuilt-linux-x86_64-2.5.0.tar.gz` |
+| Windows x64 | `kotlin-native-prebuilt-windows-x86_64-2.5.0.zip` |
+
+**Native dependencies.** Put a prebuilt library for the target in its own section, for example `"macos": {"libraries": ["libs/calc.klib"]}` inside `code.kotlin`. To bind C, use `cinterop`. The following entry generates `demo.calc` bindings for iOS and compiles the implementation with the app. It also accepts a Kotlin/Native definition file. Keep Android Maven dependencies under `code.kotlin.android`. Their JVM bytecode needs a JVM or ART. Use platform imports such as `platform.UIKit` in sources for that target.
+
+```json
+{
+  "code": {
+    "kotlin": {
+      "ios": {
+        "cinterop": [{
+          "name": "Calc",
+          "package": "demo.calc",
+          "headers": ["clib/calc.h"],
+          "headerFilter": ["clib/*"],
+          "sources": ["clib/calc.c"]
+        }]
+      }
+    }
+  }
+}
+```
+
+**Mac and iPhone.** Install Xcode for the platform SDKs. A one-source release produced a 0.84 MB stripped Mac library and a 2.39 MB iOS Simulator archive before the app's final link. A development session keeps the compiler JVM alive between saves. The first build compiles the kit and generated types. After that, editing one line took 2.27 s on Mac and 1.65 s for the Simulator. Kotlin/Native still generates machine code and links each changed library.
+
+**Linux.** Use the x64 toolchain on Linux. The release has no Linux ARM64 build compiler. Cross-compile `linux_arm64` on a supported build machine using Kotlin/Native's LLVM tools and target sysroot. The ARM64 release library with tables and direct functions took 1.45 MB. An edit cross-compiled on a Mac took 29.07 s.
+
+**Windows.** Use the x64 toolchain and its MinGW dependencies. The same release library took 1.55 MB. A warm edit took 29.79 s. The desktop compiler starts a fresh JVM per build even when the library caches are warm. Kotlin/Native links with the C runtime of MinGW, so on Windows `app.kt` cannot share an app with `app.swift` or `app.blood`, which use Microsoft's. Windows has no Contract collections.
+
+**Testing.** `exact test` uses a JVM on Mac and Linux and Kotlin/Native on Windows. A JVM cannot load code that imports UIKit or another native SDK. Exercise those calls on the target. `exact test web` uses the browser. watchOS support remains open as of 2026-12-31 because the kit lacks Watch bindings and a verified watchOS build.
+
+Sizes are decimal MB, excluding the host. Times are the median of three one-line development rebuilds with warm caches, excluding launch. See the [capability table](../../@main/app-library/CAPABILITIES.md) and [compiled-code limits](rust.md#platform-and-packaging-limits).

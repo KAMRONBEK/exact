@@ -51,9 +51,8 @@ pub(crate) fn collect_swift_sources(
     main_source: &Path,
     cfg: &swift_pkg::SwiftConfig,
 ) -> Result<Vec<PathBuf>, String> {
-    let main_canon = main_source
-        .canonicalize()
-        .unwrap_or_else(|_| main_source.to_path_buf());
+    let clean = |p: PathBuf| crate::c::msvc_path(&p.canonicalize().unwrap_or(p));
+    let main_canon = clean(main_source.to_path_buf());
     let mut out = vec![main_canon.clone()];
     let mut siblings = Vec::new();
     if let Ok(entries) = fs::read_dir(app) {
@@ -63,7 +62,7 @@ pub(crate) fn collect_swift_sources(
                 if p.file_name().and_then(|n| n.to_str()) == Some("Package.swift") {
                     continue;
                 }
-                let canon = p.canonicalize().unwrap_or(p);
+                let canon = clean(p);
                 if canon != main_canon {
                     siblings.push(canon);
                 }
@@ -77,7 +76,7 @@ pub(crate) fn collect_swift_sources(
         }
     }
     for s in &cfg.sources {
-        let canon = s.canonicalize().unwrap_or_else(|_| s.clone());
+        let canon = clean(s.clone());
         if !out.contains(&canon) {
             out.push(canon);
         }
@@ -91,12 +90,20 @@ pub(crate) fn render_swift_generated(
     app: &Path,
     plans: &ContractPlans,
 ) -> Result<(String, String, Option<String>), String> {
+    render_swift_generated_for(app, plans, "aarch64-apple-darwin")
+}
+
+pub(crate) fn render_swift_generated_for(
+    app: &Path,
+    plans: &ContractPlans,
+    target: &str,
+) -> Result<(String, String, Option<String>), String> {
     let swift_path = app.join(Language::Swift.file_name());
     let text =
         fs::read_to_string(&swift_path).map_err(|e| format!("{}: {e}", swift_path.display()))?;
     let mut decl = direct_swift::parse_swift_export_header(&text)?;
     let shapes = direct::contract_shapes(app)?;
-    let cfg = swift_pkg::load_swift_config(app, "aarch64-apple-darwin")?;
+    let cfg = swift_pkg::load_swift_config(app, target)?;
     let sources = collect_swift_sources(app, &swift_path, &cfg)?;
     let mut combined = text;
     for extra in sources.iter().skip(1) {
@@ -136,6 +143,15 @@ pub fn swift_types_source(app: &Path, plans: &ContractPlans) -> Result<String, S
 
 impl Package<'_> {
     pub(crate) fn check_swift(&self, source: &Path, release: bool) -> Result<(), String> {
+        if self.target.contains("android") {
+            return self.check_swift_android(source, release);
+        }
+        if self.target.starts_with("wasm32") {
+            return self.check_swift_wasm(source, release);
+        }
+        if self.target.contains("linux") || self.target.contains("windows") {
+            return self.check_swift_desktop(source, release);
+        }
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
         })?;
@@ -228,6 +244,15 @@ impl Package<'_> {
     }
 
     pub(crate) fn build_swift(&self, release: bool, source: &Path) -> Result<Built, String> {
+        if self.target.contains("android") {
+            return self.build_swift_android(release, source);
+        }
+        if self.target.starts_with("wasm32") {
+            return self.build_swift_wasm(release, source);
+        }
+        if self.target.contains("linux") || self.target.contains("windows") {
+            return self.build_swift_desktop(release, source);
+        }
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
         })?;

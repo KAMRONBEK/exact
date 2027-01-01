@@ -5,16 +5,6 @@
 
 import CExactLibrary
 
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Android)
-  import Android
-#elseif canImport(Musl)
-  import Musl
-#endif
-
 // MARK: - Time, Timers, Clock, Random
 
 /// Monotonic point in time following Exact's session or `exact test` clock (`EXACT_CLOCK`).
@@ -251,11 +241,10 @@ public func nowDuration() -> Duration {
       attosecondsComponent: Int64(runtime.wallNanos) * 1_000_000_000
     )
   }
-  var tv = timeval()
-  gettimeofday(&tv, nil)
+  let (secs, nanos) = exactWallTime()
   return Duration(
-    secondsComponent: Int64(tv.tv_sec),
-    attosecondsComponent: Int64(tv.tv_usec) * 1_000_000_000_000
+    secondsComponent: secs,
+    attosecondsComponent: Int64(nanos) * 1_000_000_000
   )
 }
 
@@ -265,9 +254,8 @@ public func nowMs() -> UInt64 {
   if runtime.hasClock {
     return runtime.wallSecs &* 1000 &+ UInt64(runtime.wallNanos / 1_000_000)
   }
-  var tv = timeval()
-  gettimeofday(&tv, nil)
-  return UInt64(max(0, tv.tv_sec)) &* 1000 &+ UInt64(max(0, tv.tv_usec) / 1000)
+  let (secs, nanos) = exactWallTime()
+  return UInt64(max(0, secs)) &* 1000 &+ UInt64(max(0, nanos) / 1_000_000)
 }
 
 /// Current monotonic nanoseconds since library open following the host or `exact test` clock.
@@ -347,8 +335,7 @@ internal struct ServiceDataReply: Sendable {
 }
 
 private final class LifeSubscriptionBox: @unchecked Sendable {
-  private var mutex = pthread_mutex_t()
-  private var closed = false
+  private let closed = ExactLockedBox(false)
   let subId: UInt64
   let shared: SharedState
   unowned let runtime: Runtime
@@ -357,23 +344,20 @@ private final class LifeSubscriptionBox: @unchecked Sendable {
     self.subId = subId
     self.shared = shared
     self.runtime = runtime
-    pthread_mutex_init(&mutex, nil)
   }
 
   func unsubscribe() {
-    pthread_mutex_lock(&mutex)
-    if closed {
-      pthread_mutex_unlock(&mutex)
-      return
+    let alreadyClosed = closed.withLock { flag -> Bool in
+      if flag { return true }
+      flag = true
+      return false
     }
-    closed = true
-    pthread_mutex_unlock(&mutex)
+    if alreadyClosed { return }
     shared.scheduleUnsubscribeLife(subId)
   }
 
   deinit {
     unsubscribe()
-    pthread_mutex_destroy(&mutex)
   }
 }
 
@@ -422,14 +406,12 @@ public final class BackgroundTask: @unchecked Sendable {
   public let id: UInt64
   public let remainingMs: UInt64?
   private let shared: SharedState
-  private var mutex = pthread_mutex_t()
-  private var ended = false
+  private let ended = ExactLockedBox(false)
 
   internal init(id: UInt64, remainingMs: UInt64?, shared: SharedState) {
     self.id = id
     self.remainingMs = remainingMs
     self.shared = shared
-    pthread_mutex_init(&mutex, nil)
   }
 
   public var remaining: Duration? {
@@ -438,19 +420,17 @@ public final class BackgroundTask: @unchecked Sendable {
 
   /// Explicitly finishes the background task early. Idempotent and safe from any thread.
   public func end() {
-    pthread_mutex_lock(&mutex)
-    if ended {
-      pthread_mutex_unlock(&mutex)
-      return
+    let alreadyEnded = ended.withLock { flag -> Bool in
+      if flag { return true }
+      flag = true
+      return false
     }
-    ended = true
-    pthread_mutex_unlock(&mutex)
+    if alreadyEnded { return }
     shared.scheduleLifeEndTask(id)
   }
 
   deinit {
     end()
-    pthread_mutex_destroy(&mutex)
   }
 }
 
@@ -812,31 +792,27 @@ public enum Files {
     public let path: String?
     public let fd: Int32?
     private let shared: SharedState
-    private var mutex = pthread_mutex_t()
-    private var closed = false
+    private let closed = ExactLockedBox(false)
 
     internal init(leaseId: UInt64, path: String?, fd: Int32?, shared: SharedState) {
       self.leaseId = leaseId
       self.path = path
       self.fd = fd
       self.shared = shared
-      pthread_mutex_init(&mutex, nil)
     }
 
     public func close() {
-      pthread_mutex_lock(&mutex)
-      if closed {
-        pthread_mutex_unlock(&mutex)
-        return
+      let alreadyClosed = closed.withLock { flag -> Bool in
+        if flag { return true }
+        flag = true
+        return false
       }
-      closed = true
-      pthread_mutex_unlock(&mutex)
+      if alreadyClosed { return }
       shared.scheduleClosePicked(leaseId)
     }
 
     deinit {
       close()
-      pthread_mutex_destroy(&mutex)
     }
   }
 
@@ -865,8 +841,7 @@ public enum Files {
   }
 
   private final class WatcherBox: @unchecked Sendable {
-    private var mutex = pthread_mutex_t()
-    private var stopped = false
+    private let stopped = ExactLockedBox(false)
     let watchId: UInt64
     let shared: SharedState
     unowned let runtime: Runtime
@@ -875,23 +850,20 @@ public enum Files {
       self.watchId = watchId
       self.shared = shared
       self.runtime = runtime
-      pthread_mutex_init(&mutex, nil)
     }
 
     func stop() {
-      pthread_mutex_lock(&mutex)
-      if stopped {
-        pthread_mutex_unlock(&mutex)
-        return
+      let alreadyStopped = stopped.withLock { flag -> Bool in
+        if flag { return true }
+        flag = true
+        return false
       }
-      stopped = true
-      pthread_mutex_unlock(&mutex)
+      if alreadyStopped { return }
       shared.scheduleStopWatch(watchId)
     }
 
     deinit {
       stop()
-      pthread_mutex_destroy(&mutex)
     }
   }
 

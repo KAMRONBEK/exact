@@ -168,7 +168,7 @@ fn check_suite_layout(dir: &Path) -> Result<(), String> {
 
 /// Stages one `(capability, language)` cell into an isolated temporary folder by explicit file
 /// names (never directory iteration order).
-fn stage_cell(cap: &str, lang: &str) -> tempfile::TempDir {
+pub(crate) fn stage_cell(cap: &str, lang: &str) -> tempfile::TempDir {
     let src = suite_root().join(cap);
     let tmp = tempfile::tempdir().unwrap();
     for name in SHARED_FILES {
@@ -178,6 +178,20 @@ fn stage_cell(cap: &str, lang: &str) -> tempfile::TempDir {
     let file = lang_file(lang);
     fs::copy(src.join(file), tmp.path().join(file))
         .unwrap_or_else(|e| panic!("copy {cap}/{file}: {e}"));
+    if cap == "tcp_udp" && lang == "kotlin" {
+        let sockets = if cfg!(windows) {
+            "SocketsWindows.kt"
+        } else {
+            "SocketsJvm.kt"
+        };
+        fs::copy(
+            repo_root()
+                .join("app-library/kotlin/fixture/src")
+                .join(sockets),
+            tmp.path().join("Sockets.kt"),
+        )
+        .unwrap();
+    }
     for extra in manifest_extra_files(&src, Some(lang)) {
         fs::copy(src.join(&extra), tmp.path().join(&extra))
             .unwrap_or_else(|e| panic!("copy {cap}/{extra}: {e}"));

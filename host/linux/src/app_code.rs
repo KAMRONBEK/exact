@@ -315,8 +315,10 @@ fn load_entry(path: &Path) -> Result<&'static AppLibraries, String> {
             fn LoadLibraryExW(file: *const u16, reserved: Handle, flags: u32) -> Handle;
             fn GetProcAddress(library: Handle, name: *const std::ffi::c_char) -> Handle;
         }
+        const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x100;
         const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+        let wide: Vec<u16> = absolute.as_os_str().encode_wide().chain([0]).collect();
         let found = |p: Handle, what: &str| {
             if p.is_null() {
                 Err(format!(
@@ -329,10 +331,15 @@ fn load_entry(path: &Path) -> Result<&'static AppLibraries, String> {
             }
         };
         // SAFETY: The host verified this DLL against its package SHA-256 (or a test just built it).
-        // `LOAD_LIBRARY_SEARCH_SYSTEM32` restricts dependencies to Windows system DLLs.
+        // Swift ships its runtime beside the library. Keep the working directory and PATH
+        // out of the dependency search.
         unsafe {
             let handle = found(
-                LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32),
+                LoadLibraryExW(
+                    wide.as_ptr(),
+                    ptr::null_mut(),
+                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+                ),
                 "LoadLibraryExW",
             )?;
             let sym = found(

@@ -21,7 +21,10 @@ use wasmparser::{ExternalKind, Parser as WasmParser, Payload, Validator};
 
 #[path = "app_data_code_link.rs"]
 mod link;
-pub(crate) use link::{build_direct_module, combine_all_modules};
+pub(crate) use link::{
+    build_direct_module, check_swift_wasm, combine_all_modules, stage_kotlin_browser_assets,
+    stage_swift_wasm_assets,
+};
 
 const CARRIER_JS: &str = include_str!("../../app-library/web/carrier.mjs");
 const ABI_JS: &[u8] = include_bytes!("../../app-library/web/abi.mjs");
@@ -29,12 +32,9 @@ const SERVICES_JS: &str = include_str!("../../app-library/web/services.mjs");
 const NET_JS: &str = include_str!("../../app-library/web/net.mjs");
 const DIRECT_RUNTIME_JS: &str = include_str!("../../app-library/web/direct.mjs");
 const DIRECT_POOL_JS: &str = include_str!("../../app-library/web/direct_pool.mjs");
-const KOTLIN_ADAPTER_JS: &[u8] = include_bytes!("../../app-library/kotlin/web/adapter.mjs");
-const KOTLIN_HOST_STUB_JS: &[u8] =
-    b"export function wake(){}\nexport function read(){return 1;}\nexport function grow(){return 0;}\n";
 const TARGET: &str = "wasm32-unknown-unknown";
 
-const REQUIRED_EXPORTS: &[(&str, ExternalKind)] = &[
+pub(super) const REQUIRED_EXPORTS: &[(&str, ExternalKind)] = &[
     ("memory", ExternalKind::Memory),
     ("exact_library", ExternalKind::Func),
     ("exact_reserve", ExternalKind::Func),
@@ -53,11 +53,12 @@ const REQUIRED_KOTLIN_EXPORTS: &[(&str, ExternalKind)] = &[
     ("exact_close", ExternalKind::Func),
 ];
 
-/// Compiled WebAssembly output for the browser: plain Wasm (`app.rs`, `app.c`) or browser Wasm-GC
-/// (`app.kt` with compiler-emitted JS import object and string builtins).
+/// Compiled WebAssembly output for the browser: plain Wasm (`app.rs`, `app.c`), Swift WASI
+/// reactor (`app.swift`), or browser Wasm-GC (`app.kt` with compiler-emitted JS import object).
 #[derive(Clone)]
 pub(crate) enum CompiledCode {
     Plain(Vec<u8>),
+    SwiftWasi(Vec<u8>),
     KotlinBrowser {
         wasm: Vec<u8>,
         import_object: Vec<u8>,
@@ -439,9 +440,9 @@ fn compile_types_digest(
         Language::Zig => exact_library_build::zig_types_source(app, plans).ok()?,
         Language::Laser => exact_library_build::laser_types_source(app, plans).ok()?,
         Language::Blood => exact_library_build::blood_types_source(app, plans).ok()?,
+        Language::Swift => exact_library_build::swift_types_source(app, plans).ok()?,
         Language::Kotlin => exact_library_build::kotlin_types_source(app, plans).ok()?,
         Language::Alien => exact_library_build::alien_types_source(app, plans).ok()?,
-        _ => return None,
     };
     Some(Sha256::digest(src.as_bytes()).into())
 }
@@ -472,12 +473,15 @@ pub(crate) fn compile_code_lang(
         | Language::Zig
         | Language::Laser
         | Language::Blood
-        | Language::Alien => digest(&app.join("app.json")),
+        | Language::Alien
+        | Language::Swift => digest(&app.join("app.json")),
         _ => None,
     };
-    let current_lock = (lang == Language::Rust)
-        .then(|| digest(&app.join("Cargo.lock")))
-        .flatten();
+    let current_lock = match lang {
+        Language::Rust => digest(&app.join("Cargo.lock")),
+        Language::Swift => digest(&app.join("Package.resolved")),
+        _ => None,
+    };
     let last = cache.as_deref().and_then(|cache| cache.entries.get(&lang));
     if let Some(last) = last.filter(|last| {
         last.app == app
@@ -540,6 +544,9 @@ pub(crate) fn compile_code_lang(
             import_object,
             js_builtins,
         }
+    } else if lang == Language::Swift {
+        check_swift_wasm(&wasm)?;
+        CompiledCode::SwiftWasi(wasm)
     } else {
         check_plain_wasm(&wasm, lang)?;
         CompiledCode::Plain(wasm)
@@ -711,23 +718,6 @@ pub(crate) fn check_kotlin_wasm(module: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_kotlin_js(source: &str, allowed_imports: &[&str], label: &str) -> Result<(), String> {
-    let alloc = Allocator::default();
-    let parsed = OxcParser::new(&alloc, source, SourceType::mjs()).parse();
-    if let Some(error) = parsed.diagnostics.first() {
-        return Err(format!("app.kt generated invalid {label}: {error}"));
-    }
-    for specifier in parsed.module_record.requested_modules.keys() {
-        let spec = specifier.as_str();
-        if !allowed_imports.contains(&spec) {
-            return Err(format!(
-                "app.kt imports `{spec}`, which Exact does not allow on the web; remove the `@WasmImport` declaration."
-            ));
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn hash12(bytes: &[u8]) -> String {
     let hex = format!("{:x}", Sha256::digest(bytes));
     hex[..12].to_owned()
@@ -778,53 +768,6 @@ pub(super) fn add_carrier_assets(
     add("exact-library", carrier_src.into_bytes())
 }
 
-pub(super) fn stage_kotlin_browser_assets(
-    import_object: &[u8],
-    js_builtins: &[u8],
-    assets: &mut BTreeMap<String, Vec<u8>>,
-    extra_modules: &mut Vec<String>,
-) -> Result<(String, String), String> {
-    let adapter_file = add_mjs_asset(
-        assets,
-        extra_modules,
-        "exact-kotlin",
-        KOTLIN_ADAPTER_JS.to_vec(),
-    );
-    let host_file = add_mjs_asset(
-        assets,
-        extra_modules,
-        "exact-host",
-        KOTLIN_HOST_STUB_JS.to_vec(),
-    );
-    let builtins_str = std::str::from_utf8(js_builtins)
-        .map_err(|_| "Kotlin/Wasm js-builtins is not UTF-8".to_owned())?;
-    verify_kotlin_js(builtins_str, &[], "js-builtins")?;
-    let builtins_file = add_mjs_asset(assets, extra_modules, "app-builtins", js_builtins.to_vec());
-
-    let raw_imports = std::str::from_utf8(import_object)
-        .map_err(|_| "Kotlin/Wasm import object is not UTF-8".to_owned())?;
-    let host_spec = format!("./{host_file}");
-    let builtins_spec = format!("./{builtins_file}");
-    let rewritten_imports = raw_imports
-        .replace("from './exact-host.mjs'", &format!("from '{host_spec}'"))
-        .replace(
-            "from './exact_app_code.js-builtins.mjs'",
-            &format!("from '{builtins_spec}'"),
-        );
-    verify_kotlin_js(
-        &rewritten_imports,
-        &[host_spec.as_str(), builtins_spec.as_str()],
-        "import object",
-    )?;
-    let imports_file = add_mjs_asset(
-        assets,
-        extra_modules,
-        "app-imports",
-        rewritten_imports.into_bytes(),
-    );
-    Ok((adapter_file, imports_file))
-}
-
 /// Generates the ES module for compiled app code sources alongside content-addressed assets.
 /// `rust_sources` are the exports exposed to the web plan; `rust_offered` are every source the
 /// compiled file exports, verified when the library opens.
@@ -843,10 +786,15 @@ pub(crate) fn build_code_module(
     let mut extra_modules = Vec::new();
     let carrier_file = add_carrier_assets(&mut assets, &mut extra_modules);
 
-    let (wasm_bytes, wasm_file, kotlin_files) = match code {
+    let (wasm_bytes, wasm_file, kotlin_files, swift_adapter) = match code {
         CompiledCode::Plain(wasm) => {
             let file = format!("{wasm_prefix}.{}.wasm", hash12(&wasm));
-            (wasm, file, None)
+            (wasm, file, None, None)
+        }
+        CompiledCode::SwiftWasi(wasm) => {
+            let file = format!("{wasm_prefix}.{}.wasm", hash12(&wasm));
+            let adapter = stage_swift_wasm_assets(&mut assets, &mut extra_modules);
+            (wasm, file, None, Some(adapter))
         }
         CompiledCode::KotlinBrowser {
             wasm,
@@ -860,7 +808,7 @@ pub(crate) fn build_code_module(
                 &mut assets,
                 &mut extra_modules,
             )?;
-            (wasm, wasm_file, Some(pair))
+            (wasm, wasm_file, Some(pair), None)
         }
     };
 
@@ -878,6 +826,7 @@ pub(crate) fn build_code_module(
         kotlin_files
             .as_ref()
             .map(|(adapter, imports)| (adapter.as_str(), imports.as_str())),
+        swift_adapter.as_deref(),
         grants,
         account,
     )?;
@@ -917,6 +866,7 @@ fn generate_esm(
     carrier_file: &str,
     runtime_file: &str,
     kotlin: Option<(&str, &str)>,
+    swift_adapter: Option<&str>,
     grants: &FetchGrants,
     account: bool,
 ) -> Result<(String, bool), String> {
@@ -1009,6 +959,14 @@ fn generate_esm(
         )
         .unwrap();
     }
+    if let Some(adapter_file) = swift_adapter {
+        writeln!(
+            js,
+            "import {{adaptSwiftWasm as $SA}} from {};",
+            quote(&format!("./{adapter_file}"))
+        )
+        .unwrap();
+    }
     let expected_list = rust_offered
         .iter()
         .map(|s| quote(s))
@@ -1033,6 +991,10 @@ fn generate_esm(
     if kotlin.is_some() {
         js.push_str(
             "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W),$KO).then($m=>$KA($m,$KI)).catch(e=>{$mod=null;throw e;});\n",
+        );
+    } else if swift_adapter.is_some() {
+        js.push_str(
+            "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W)).then($m=>$SA($m)).catch(e=>{$mod=null;throw e;});\n",
         );
     } else {
         js.push_str(

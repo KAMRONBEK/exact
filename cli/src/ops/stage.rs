@@ -48,8 +48,7 @@ impl Surfaces {
     }
 }
 
-/// Checks compiled app code for a desktop host, refusing `app.swift` and `app.kt`. Shared by
-/// Linux and Windows.
+/// Checks the compiled sources and services used by the desktop plan.
 pub(super) fn check_app_code(
     root: &Path,
     host: exact_library_build::Host,
@@ -64,8 +63,7 @@ pub(super) fn check_app_code(
     exact_library_build::check_desktop(root, host, &manifest, &exact_core_plan::app_sources(plan))
 }
 
-/// Builds `app.rs` or `app.c` into the desktop shared library at `out_lib`, returning watched
-/// source files (including C headers). Shared by Linux and Windows.
+/// Links the desktop library and returns the files to watch, including C headers.
 pub(super) fn build_app_code(
     root: &Path,
     work: &Path,

@@ -6,7 +6,7 @@ pub(super) fn check_libraries(folder: &Path) -> Result<(), String> {
     let entries = fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("{}: {e}", folder.display()))?;
-        if super::is_library(entry.file_name().as_encoded_bytes()) {
+        if super::is_library(entry.file_name().as_encoded_bytes(), false) {
             check_file(&entry.path())?;
         }
     }

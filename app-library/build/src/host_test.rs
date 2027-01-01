@@ -28,6 +28,11 @@ pub fn build_host_libraries(
     root: &Path,
     plans: Option<&ContractPlans>,
 ) -> Result<Vec<BuiltHostLibrary>, String> {
+    // Swift resolves relative header paths and MinGW parses drive letters using Win32 syntax.
+    #[cfg(windows)]
+    let (app, root) = (c::msvc_path(app), c::msvc_path(root));
+    #[cfg(windows)]
+    let (app, root) = (app.as_path(), root.as_path());
     let langs = crate::detect_all_for(app, Host::Hostless)?;
     if langs.is_empty() {
         return Err(format!("no compiled app code file in {}", app.display()));
@@ -43,9 +48,6 @@ pub fn build_host_libraries(
 
     let mut results = Vec::with_capacity(langs.len());
     for (lang, source) in langs {
-        if lang == Language::Swift && !cfg!(target_os = "macos") {
-            return Err("exact test can build app.swift only on macOS.".into());
-        }
         let source_canon = source.canonicalize().unwrap_or(source);
         let cache_dir = work.join("host-test").join(lang.id());
         let stamp_path = cache_dir.join("stamp.txt");
@@ -189,6 +191,9 @@ pub fn build_host_libraries(
         })?;
         fs::rename(&tmp_lib, &cached_lib)
             .map_err(|e| format!("rename {}: {e}", cached_lib.display()))?;
+        if lang == Language::Swift && !cfg!(target_os = "macos") {
+            crate::swift_desktop::stage_swift_desktop_runtime(&target, &cached_lib, &[])?;
+        }
 
         if let Ok(entries) = fs::read_dir(&cache_dir) {
             for entry in entries.flatten() {
@@ -373,6 +378,9 @@ fn compute_stamp(
         }
     }
     if lang == Language::Swift {
+        if cfg!(any(target_os = "linux", target_os = "windows")) {
+            meta.push(root.join("app-library/build/src/swift_desktop.rs"));
+        }
         if let Ok(sdk_files) =
             crate::collect_ext(&root.join("app-library/swift/Sources/ExactApp"), "swift")
         {
@@ -383,14 +391,20 @@ fn compute_stamp(
         for sub in [
             "app-library/kotlin/src/common",
             "app-library/kotlin/src/jvm",
+            "app-library/kotlin/src/native",
         ] {
             if let Ok(sdk_files) = crate::collect_ext(&root.join(sub), "kt") {
                 meta.extend(sdk_files);
             }
         }
-        let shim = root.join("app-library/kotlin/shim/exact_kotlin_app.c");
-        if shim.is_file() {
-            meta.push(shim);
+        for shim_rel in [
+            "app-library/kotlin/shim/exact_kotlin_app.c",
+            "app-library/kotlin/shim/exact_kotlin_native.c",
+        ] {
+            let shim = root.join(shim_rel);
+            if shim.is_file() {
+                meta.push(shim);
+            }
         }
     }
     let meta_refs: Vec<&Path> = meta.iter().map(PathBuf::as_path).collect();

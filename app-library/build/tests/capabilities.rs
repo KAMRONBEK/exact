@@ -223,22 +223,10 @@ fn seeded_nonexistent_test_name_is_refused() {
 
 #[test]
 fn table_drives_host_and_direct_refusals() {
-    assert!(Language::Kotlin
-        .check_host(Host::Macos)
-        .unwrap_err()
-        .contains("macOS cannot build app.kt"));
-    assert!(Language::Kotlin
-        .check_host(Host::Ios)
-        .unwrap_err()
-        .contains("iOS cannot build app.kt"));
-    assert!(Language::Swift
-        .check_host(Host::Android)
-        .unwrap_err()
-        .contains("Android cannot build app.swift"));
-    assert!(Language::Swift
-        .check_host(Host::Web)
-        .unwrap_err()
-        .contains("The web cannot build app.swift"));
+    assert!(Language::Kotlin.check_host(Host::Macos).is_ok());
+    assert!(Language::Kotlin.check_host(Host::Ios).is_ok());
+    assert!(Language::Swift.check_host(Host::Android).is_ok());
+    assert!(Language::Swift.check_host(Host::Web).is_ok());
     assert!(Language::Kotlin.check_host(Host::Hostless).is_ok());
     assert!(Language::Rust.check_host(Host::Hostless).is_ok());
     assert!(Language::C.check_host(Host::Hostless).is_ok());
@@ -267,17 +255,13 @@ fn table_drives_host_and_direct_refusals() {
     assert!(Language::Rust.check_host(Host::Windows).is_ok());
     assert!(Language::C.check_host(Host::Linux).is_ok());
     assert!(Language::C.check_host(Host::Windows).is_ok());
-    assert!(Language::Swift
-        .check_host(Host::Linux)
-        .unwrap_err()
-        .contains("Linux cannot build app.swift"));
-    assert!(Language::Kotlin
-        .check_host(Host::Windows)
-        .unwrap_err()
-        .contains("Windows cannot build app.kt"));
+    assert!(Language::Swift.check_host(Host::Linux).is_ok());
+    assert!(Language::Swift.check_host(Host::Windows).is_ok());
+    assert!(Language::Kotlin.check_host(Host::Linux).is_ok());
+    assert!(Language::Kotlin.check_host(Host::Windows).is_ok());
 
-    let err = capabilities::check_capability("direct", "kotlin", Host::Macos).unwrap_err();
-    assert!(err.contains("macOS cannot build app.kt"), "kotlin: {err}");
+    assert!(capabilities::check_capability("direct", "kotlin", Host::Macos).is_ok());
+    assert!(capabilities::check_capability("direct", "kotlin", Host::Ios).is_ok());
     assert!(capabilities::check_capability("direct", "kotlin", Host::Hostless).is_ok());
     assert!(capabilities::check_capability("direct", "kotlin", Host::Android).is_ok());
     assert!(capabilities::check_capability("direct", "kotlin", Host::Web).is_ok());

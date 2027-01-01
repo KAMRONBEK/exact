@@ -4021,11 +4021,88 @@
             "minLength": 1
           }
         },
+        "cinterop": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeKotlinCinterop"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "manifestPlaceholders": {
           "$ref": "#/$defs/kotlinManifestPlaceholders"
         }
       },
       "additionalProperties": false
+    },
+    "codeKotlinCinterop": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "def": {
+              "type": "string",
+              "minLength": 1
+            },
+            "package": {
+              "type": "string",
+              "minLength": 1
+            },
+            "headers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "headerFilter": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "compilerOpts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "linkerOpts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     },
     "kotlinManifestPlaceholders": {
       "type": "object",
@@ -4101,6 +4178,19 @@
             "minLength": 1
           }
         },
+        "cinterop": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeKotlinCinterop"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "manifestPlaceholders": {
           "$ref": "#/$defs/kotlinManifestPlaceholders"
         },
@@ -4108,6 +4198,21 @@
           "$ref": "#/$defs/codeKotlinOverride"
         },
         "web": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "macos": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "ios": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "watchos": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "linux": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "windows": {
           "$ref": "#/$defs/codeKotlinOverride"
         }
       },
@@ -4254,6 +4359,18 @@
           "$ref": "#/$defs/codeSwiftOverride"
         },
         "watchos": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "android": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "web": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "linux": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "windows": {
           "$ref": "#/$defs/codeSwiftOverride"
         }
       },

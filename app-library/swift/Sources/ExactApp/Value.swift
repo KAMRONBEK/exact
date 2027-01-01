@@ -228,7 +228,7 @@ internal func appendLittleEndian(_ value: UInt64, to out: inout [UInt8]) {
 }
 
 private func appendCount(_ tag: UInt8, _ length: Int, to out: inout [UInt8]) {
-  precondition(length >= 0 && length <= Int(UInt32.max), "a value of at most 4 GB")
+  precondition(length >= 0 && UInt64(length) <= UInt64(UInt32.max), "a value of at most 4 GB")
   out.append(tag)
   appendLittleEndian(UInt32(length), to: &out)
 }
@@ -255,7 +255,7 @@ private func readUInt32(_ bytes: UnsafeRawBufferPointer, cursor: inout Int) -> I
   guard bytes.count - cursor >= 4 else { return nil }
   let value = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: cursor, as: UInt32.self))
   cursor += 4
-  return Int(value)
+  return Int(exactly: value)
 }
 
 private func readDouble(_ bytes: UnsafeRawBufferPointer, cursor: inout Int) -> Double? {

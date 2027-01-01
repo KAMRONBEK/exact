@@ -216,7 +216,7 @@ fn an_error_in_app_rs_is_the_compilers_own() {
     };
     let lock = exact_library_build::lock_work(&build.work).unwrap();
     let error = build
-        .compile_all(&[Language::Rust], false, &lock)
+        .compile_all(&[Language::Rust], false, &lock, None)
         .err()
         .unwrap();
     assert!(

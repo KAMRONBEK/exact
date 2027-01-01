@@ -249,15 +249,10 @@ extension Runtime {
     var out: [[UInt8]] = []
     out.reserveCapacity(places.count)
     for p in places {
-      guard let idx = p.whole, idx < UInt64(views.count) else { return nil }
-      let vb = views[Int(idx)].bytes
-      if vb.length == 0 {
-        out.append([])
-      } else if let ptr = vb.data {
-        out.append(Array(UnsafeBufferPointer(start: ptr, count: vb.length)))
-      } else {
-        return nil
-      }
+      guard let idx = p.whole, idx < UInt64(views.count),
+        let data = readEventViewBytes(views[Int(idx)])
+      else { return nil }
+      out.append(data)
     }
     return out
   }

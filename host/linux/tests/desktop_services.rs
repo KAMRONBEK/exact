@@ -1,5 +1,5 @@
 //! Linux integration tests and direct-vs-Exact benchmarks for the five compiled app-code
-//! services (`timers`, `life`, `secrets`, `files`, `background`) in Rust and C (LLP 1279 step 5d).
+//! services (`timers`, `life`, `secrets`, `files`, `background`) (LLP 1279 step 5d).
 #![cfg(target_os = "linux")]
 
 #[path = "desktop_services/common.rs"]
@@ -15,7 +15,7 @@ use common::{
     BuiltSuiteApp,
 };
 use dbus_mock::{dir_contains_bytes, PrivateDbusMock};
-use exact_library_build::Host as BuildHost;
+use exact_library_build::{Host as BuildHost, Language};
 use exact_linux::{
     app_code_services::{
         linux_background, linux_files, linux_secrets, linux_tpm,
@@ -311,7 +311,7 @@ fn linux_five_services_and_benchmarks() {
     assert!(linux_secrets::probe_secret_service()
         .unwrap_err()
         .contains("org.freedesktop.secrets"));
-    let secrets_rs = build_suite_row("secrets", "rust", BuildHost::Linux, "linux", release);
+    let secrets_rs = build_suite_row("secrets", Language::Rust, BuildHost::Linux, release);
     {
         let mut app = open_suite_app(&secrets_rs, None);
         let err = app
@@ -412,22 +412,10 @@ fn linux_five_services_and_benchmarks() {
     }
 
     let (mut rust_life_built, mut rust_bg_built) = (None, None);
-    use exact_library_build::Language as L;
-    let langs = [L::Rust, L::C, L::Cpp, L::Zig, L::Laser, L::Blood, L::Alien];
-    for lang in langs
-        .into_iter()
-        .filter(|&l| exact_library_build::test_compiler(l))
-    {
-        let lang = lang.id();
-        verify_timers_row(&build_suite_row(
-            "timers",
-            lang,
-            BuildHost::Linux,
-            "linux",
-            release,
-        ));
+    for lang in common::suite_languages() {
+        verify_timers_row(&build_suite_row("timers", lang, BuildHost::Linux, release));
 
-        let life = build_suite_row("life", lang, BuildHost::Linux, "linux", release);
+        let life = build_suite_row("life", lang, BuildHost::Linux, release);
         {
             let mut app = open_suite_app(&life, None);
             let before = mock.state().inhibit_count;
@@ -447,27 +435,27 @@ fn linux_five_services_and_benchmarks() {
             app.window_active(true);
             assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "foreground");
         }
-        if lang == "rust" {
+        if lang == Language::Rust {
             rust_life_built = Some(life);
         }
 
-        let secrets_c;
-        let secrets = if lang == "rust" {
+        let other_secrets;
+        let secrets = if lang == Language::Rust {
             &secrets_rs
         } else {
-            secrets_c = build_suite_row("secrets", lang, BuildHost::Linux, "linux", release);
-            &secrets_c
+            other_secrets = build_suite_row("secrets", lang, BuildHost::Linux, release);
+            &other_secrets
         };
         verify_secrets_roundtrip(secrets, linux_tpm::probe_tpm().is_ok(), || {
             // A compiler keeps the program's own text in the cache folder.
             assert_eq!(dir_contains_bytes(&data_home, b"after-reload"), None);
         });
         verify_files_row(
-            &build_suite_row("files", lang, BuildHost::Linux, "linux", release),
+            &build_suite_row("files", lang, BuildHost::Linux, release),
             Some(&data_home.join("exact/apps/dev.exact.suite.files/private/notes/hello.txt")),
         );
 
-        let bg = build_suite_row("background", lang, BuildHost::Linux, "linux", release);
+        let bg = build_suite_row("background", lang, BuildHost::Linux, release);
         let _ = fs::remove_file(
             data_home.join("exact/apps/dev.exact.suite.background/private/bg-status.txt"),
         );
@@ -496,9 +484,10 @@ fn linux_five_services_and_benchmarks() {
             },
             || assert!(!svc_u.exists() && !tmr_u.exists()),
         );
-        if lang == "rust" {
+        if lang == Language::Rust {
             rust_bg_built = Some(bg);
         }
+        let lang = lang.id();
         println!("[LINUX_SUITE] lang={lang} mode={mode} timers=ok life=ok secrets=ok files=ok background=ok");
     }
 

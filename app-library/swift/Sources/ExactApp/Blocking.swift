@@ -6,74 +6,21 @@
 
 import CExactLibrary
 
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Android)
-  import Android
-#elseif canImport(Musl)
-  import Musl
-#endif
-
 private let idleTimeoutSecs: Int = 10
-
-private final class BlockingWorkerArg: @unchecked Sendable {
-  let pool: BlockingPool
-  var firstJob: (@Sendable () -> Void)?
-
-  init(pool: BlockingPool, firstJob: @escaping @Sendable () -> Void) {
-    self.pool = pool
-    self.firstJob = firstJob
-  }
-}
-
-#if canImport(Darwin)
-  private let blockingWorkerEntry:
-    @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? = { raw in
-      let arg = Unmanaged<BlockingWorkerArg>.fromOpaque(raw).takeRetainedValue()
-      let first = arg.firstJob
-      arg.firstJob = nil
-      arg.pool.workerLoop(firstJob: first)
-      return nil
-    }
-#else
-  private let blockingWorkerEntry:
-    @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? = { raw in
-      guard let raw else { return nil }
-      let arg = Unmanaged<BlockingWorkerArg>.fromOpaque(raw).takeRetainedValue()
-      let first = arg.firstJob
-      arg.firstJob = nil
-      arg.pool.workerLoop(firstJob: first)
-      return nil
-    }
-#endif
 
 /// Per-opening warm worker pool (zero process-wide state, P12; unbounded concurrency).
 internal final class BlockingPool: @unchecked Sendable {
-  private var mutex = pthread_mutex_t()
-  private var cond = pthread_cond_t()
+  private let mutex = ExactMutex()
+  private let cond = ExactCondVar()
   private var jobs: [@Sendable () -> Void] = []
   private var jobHead = 0
   private var idle = 0
   private var closed = false
   private var activeWorkers = 0
-  #if canImport(Darwin)
-    private var threads: [pthread_t] = []
-  #else
-    private var threads: [pthread_t] = []
-  #endif
-  private var finishedThreads: [pthread_t] = []
+  private var threads: [ExactThreadHandle] = []
+  private var finishedThreads: [ExactThreadHandle] = []
 
-  init() {
-    pthread_mutex_init(&mutex, nil)
-    pthread_cond_init(&cond, nil)
-  }
-
-  deinit {
-    pthread_cond_destroy(&cond)
-    pthread_mutex_destroy(&mutex)
-  }
+  init() {}
 
   private func popJobLocked() -> (@Sendable () -> Void)? {
     guard jobHead < jobs.count else { return nil }
@@ -94,121 +41,99 @@ internal final class BlockingPool: @unchecked Sendable {
   }
 
   func submit(_ job: @escaping @Sendable () -> Void) throws {
-    var toJoin: [pthread_t] = []
-    pthread_mutex_lock(&mutex)
+    var toJoin: [ExactThreadHandle] = []
+    mutex.lock()
     if !finishedThreads.isEmpty {
       toJoin = finishedThreads
       finishedThreads.removeAll(keepingCapacity: true)
     }
     if closed {
-      pthread_mutex_unlock(&mutex)
-      for h in toJoin { pthread_join(h, nil) }
+      mutex.unlock()
+      for h in toJoin { exactJoinThread(h) }
       throw ExactError.code("E_CANCELLED", "library is closing")
     }
     if idle > pendingJobCountLocked() {
       jobs.append(job)
-      pthread_cond_signal(&cond)
-      pthread_mutex_unlock(&mutex)
-      for h in toJoin { pthread_join(h, nil) }
+      cond.signal()
+      mutex.unlock()
+      for h in toJoin { exactJoinThread(h) }
       return
     }
     activeWorkers += 1
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
 
-    for h in toJoin { pthread_join(h, nil) }
+    for h in toJoin { exactJoinThread(h) }
 
     // No idle worker available: spawn a fresh worker handing `job` directly so concurrent
     // blocking calls run concurrently without an artificial cap.
-    let arg = BlockingWorkerArg(pool: self, firstJob: job)
-    let raw = Unmanaged.passRetained(arg).toOpaque()
-    #if canImport(Darwin)
-      var handle: pthread_t?
-    #else
-      var handle = pthread_t()
-    #endif
-    let rc = pthread_create(&handle, nil, blockingWorkerEntry, raw)
-    if rc != 0 {
-      Unmanaged<BlockingWorkerArg>.fromOpaque(raw).release()
-      pthread_mutex_lock(&mutex)
-      activeWorkers -= 1
-      pthread_mutex_unlock(&mutex)
-      throw ExactError.code("E_THREAD", "pthread_create failed with code \(rc)")
-    }
-    #if canImport(Darwin)
-      if let handle {
-        pthread_mutex_lock(&mutex)
-        threads.append(handle)
-        pthread_mutex_unlock(&mutex)
+    let handle: ExactThreadHandle
+    do {
+      handle = try exactSpawnThread { [self] in
+        self.workerLoop(firstJob: job)
       }
-    #else
-      pthread_mutex_lock(&mutex)
-      threads.append(handle)
-      pthread_mutex_unlock(&mutex)
-    #endif
+    } catch {
+      mutex.lock()
+      activeWorkers -= 1
+      mutex.unlock()
+      throw error
+    }
+    mutex.lock()
+    threads.append(handle)
+    mutex.unlock()
   }
 
   fileprivate func workerLoop(firstJob: (@Sendable () -> Void)?) {
     firstJob?()
-    let me = pthread_self()
-    pthread_mutex_lock(&mutex)
+    let me = exactSelfThread()
+    mutex.lock()
     while true {
       if let next = popJobLocked() {
-        pthread_mutex_unlock(&mutex)
+        mutex.unlock()
         next()
-        pthread_mutex_lock(&mutex)
+        mutex.lock()
         continue
       }
       if closed {
         break
       }
       idle += 1
-      var ts = timespec()
-      #if canImport(Darwin)
-        var tv = timeval()
-        gettimeofday(&tv, nil)
-        ts.tv_sec = tv.tv_sec + idleTimeoutSecs
-        ts.tv_nsec = Int(tv.tv_usec) * 1000
-      #else
-        clock_gettime(CLOCK_REALTIME, &ts)
-        ts.tv_sec += idleTimeoutSecs
-      #endif
-      let waitRc = pthread_cond_timedwait(&cond, &mutex, &ts)
+      let timedOut = cond.timedWait(mutex, seconds: idleTimeoutSecs)
       idle -= 1
       if let next = popJobLocked() {
-        pthread_mutex_unlock(&mutex)
+        mutex.unlock()
         next()
-        pthread_mutex_lock(&mutex)
+        mutex.lock()
         continue
       }
-      if closed || waitRc == ETIMEDOUT {
+      if closed || timedOut {
         break
       }
     }
     activeWorkers -= 1
     if !closed {
-      if let idx = threads.firstIndex(where: { pthread_equal($0, me) != 0 }) {
+      if let idx = threads.firstIndex(where: { exactThreadsEqual($0, me) }) {
         let removed = threads.remove(at: idx)
         finishedThreads.append(removed)
       }
     }
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
   }
 
   func shutdown() {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     closed = true
-    pthread_cond_broadcast(&cond)
+    cond.broadcast()
     let live = threads
     let done = finishedThreads
     threads.removeAll()
     finishedThreads.removeAll()
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
 
     for h in done {
-      pthread_join(h, nil)
+      exactJoinThread(h)
     }
     for h in live {
-      pthread_join(h, nil)
+      exactJoinThread(h)
     }
   }
 }
@@ -221,6 +146,9 @@ public func blocking<T: Sendable>(
   guard let runtime = currentRuntimeOnTurnThread() else {
     throw ExactError.code(
       "E_CONTEXT", "only the code of a source can do this, on the library's thread")
+  }
+  if exactIsWasm {
+    return try work()
   }
   let waiter = Waiter<T>()
   try runtime.submitBlocking {

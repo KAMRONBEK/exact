@@ -1,8 +1,8 @@
 # Write app logic in Swift
 
-An app's `app.swift` holds Swift `async` methods and synchronous direct functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.swift` to machine code on macOS 14.0+, iOS 16.0+, watchOS 26.0+, and Apple widgets (iPhone, Apple Watch, and Mac), and runs it natively in `exact test` on a Mac. An app with `app.swift` and no `app.ts` contains no JavaScript engine.
+Write Swift `async` methods and synchronous direct functions in `app.swift`. Contract calls them by name. Exact compiles Swift to native code on Apple platforms, Android, Linux and Windows, and to WebAssembly in a browser. A native app without `app.ts` ships no JavaScript engine.
 
-Use it when you want Swift's concurrency, Swift packages, or Apple system frameworks such as `CryptoKit`, `Accelerate`, `CoreML`, `HealthKit`, or `UIKit`. Combine `app.swift` with `app.ts` and other [compiled languages](compiled-app-code.md) that support your Apple target. Each source or direct function belongs to one file.
+Use it when you want Swift's concurrency, Swift packages, or Apple system frameworks such as `CryptoKit`, `Accelerate`, `CoreML`, `HealthKit`, or `UIKit`. An app can combine `app.swift` with `app.ts` and other [compiled languages](compiled-app-code.md). On Windows, Swift and Kotlin cannot be in one app. Each source or direct function belongs to one file.
 
 `app.swift` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -109,7 +109,7 @@ final class App {
 let exactApp = exactExport(App.self, "trips", "summarize", "addTrip")
 ```
 
-You need Xcode (Swift 6) on a Mac and a clone of the Exact repository. After [building the CLI](start.md), run this from the clone with the path of your folder:
+For this Mac example, use Xcode with Swift 6 and a clone of the Exact repository. For other hosts, see [Where it runs](#where-it-runs). After [building the CLI](start.md), run this from the clone with the path of your folder:
 
 ```sh
 target/debug/exact dev macos ../trips
@@ -370,12 +370,12 @@ To use Swift packages, add either a standard `Package.swift` beside `app.swift` 
 }
 ```
 
-- `exact check` and `exact dev` resolve packages and write `Package.resolved` beside `app.swift`. Commit `Package.resolved`; `--release` builds refuse to run without it.
+- For remote packages, `exact check` and `exact dev` write `Package.resolved` beside `app.swift`. Commit that file so a release can use the same revisions.
 - Local SwiftPM packages are inspected via `swift package dump-package`, so edits inside custom target `path:` directories, resources, headers, or binary artifacts trigger rebuilds.
-- SwiftPM packages with resources (`Bundle.module` `.bundle`s), multi-slice dynamic or static `.xcframework` binary targets, C/C++ targets, and Swift macro compiler plugins are built, embedded, signed, and linked automatically. `-lc++` is linked only when a package contains C++ sources.
-- System frameworks listed in `code.swift.frameworks` (plus optional `libraries` and `flags`, with optional `ios`, `macos`, and `watchos` overrides) link into the app and into hostless `exact test`.
+- On Apple hosts, SwiftPM packages with resources (`Bundle.module` `.bundle`s), multi-slice dynamic or static `.xcframework` binary targets, C/C++ targets, and Swift macro compiler plugins are built, embedded, signed, and linked automatically. `-lc++` is linked only when a package contains C++ sources.
+- Select dependencies for one target under `code.swift.ios`, `macos`, `watchos`, `android`, `web`, `linux` or `windows`. A package for Android, web, Linux or Windows must provide a library product that builds for that SDK. An Apple binary framework cannot link on those systems. Hostless `exact test` uses the build machine’s SDK.
 - `code.swift.infoPlist` and `code.swift.entitlements` (top-level or under `ios`, `macos`, and `watchos`) merge into the app's `Info.plist` and code-signing entitlements on device and Simulator builds without duplicate keys: array keys (`UIBackgroundModes`, `LSApplicationQueriesSchemes`, `BGTaskSchedulerPermittedIdentifiers`, `UIAppFonts`, `com.apple.security.application-groups`, `keychain-access-groups`, `com.apple.developer.associated-domains`) union with Exact's entries, and scalar or dictionary keys override Exact's default. Any string value can read a build-time environment variable with `{"env": "VAR"}` so API keys stay out of `app.json`; an unset variable fails the build.
-- You can `import UIKit`, `import SwiftUI`, `import CoreML`, `import HealthKit`, `import CryptoKit`, `import Accelerate`, or any other Apple SDK framework directly in `app.swift`, and access active window and view-controller handles on the main thread through `Platform.mainThread`.
+- On supported Apple hosts, you can `import UIKit`, `import SwiftUI`, `import CoreML`, `import HealthKit`, `import CryptoKit`, `import Accelerate`, or any other Apple SDK framework directly in `app.swift`, and access active window and view-controller handles on the main thread through `Platform.mainThread`.
 
 ## Timers, clock, and randomness
 
@@ -516,6 +516,8 @@ let scale: Double = try await Platform.mainThread { handles in
 
 On iOS, `handles.windowScene`, `handles.window`, and `handles.viewController` provide the active `UIWindowScene`, `UIWindow`, and root `UIViewController`; on macOS, `handles.macosWindow` provides the active `NSWindow`.
 
+On Android, use `rawJavaVM`, `rawClassLoader`, `rawAndroidApplication` and `rawAndroidActivity` with JNI. On Linux use `rawLinuxGtkWindow`, and on Windows use `rawWindowsHWND`. A handle can be absent when no window is showing. Keep all access inside the closure.
+
 ## Stream values to a screen and wake resources
 
 To push live updates to a Contract resource without polling, take a trailing `Stream<T>` (write `ExactApp.Stream<T>` in files that also `import Foundation` to disambiguate from `Foundation.Stream`) or `EveryStream<T>` (every-value, lossless with bounded backpressure) parameter. Both handles are `Sendable` and can emit from any thread (`push` / `trySend` / `send` / `sendBlocking`), transfer `Table<R>` without copying, and transfer `Bytes` by borrowed handle into a `string` resource. Keep a `Stream` handle on `self` to leave the feed open after the method returns; dropping the last reference closes the stream cleanly.
@@ -612,7 +614,7 @@ test "Streams values and refreshes owned resources":
 
 ## Use threads and the system
 
-`app.swift` is ordinary native Swift code. It can call Apple frameworks, open sockets, or run CPU work on background threads (`DispatchQueue.global()` or `Thread`), calling `try ExactApp.waker().wake()` to notify Exact when off-thread work completes. `grants` cover requests sent through Exact (`HTTP.get`, etc.) and do not confine native code directly.
+On a native host, `app.swift` is ordinary Swift code. It can call Apple frameworks, open sockets, or run CPU work on background threads (`DispatchQueue.global()` or `Thread`), calling `try ExactApp.waker().wake()` to notify Exact when off-thread work completes. `grants` cover requests sent through Exact (`HTTP.get`, etc.) and do not confine native code directly.
 
 ## Call Swift from TypeScript
 
@@ -759,12 +761,21 @@ For a comparison with Chrome 159, the picker maximized and minimized 46 tags and
 
 ## Where it runs
 
-| Host | `app.swift` | Notes |
-| --- | --- | --- |
-| macOS 14.0+, iOS 16.0+, watchOS 26.0+, Apple widgets | Yes | Requires Xcode (Swift 6) on a Mac |
-| `exact test` (hostless on macOS) | Yes | Builds and loads `app.swift` natively |
-| Android | Gap (2026-12-31) | Official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode `swiftc`) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use [`app.kt`](kotlin.md), [`app.rs`](rust.md), or [`app.c`](c.md) on Android |
-| Web (`exact test web`) | Gap (2026-12-31) | Official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain, standard `wasm32-unknown-wasip1` links 11 MB `libswiftCore.a` + 1.1 MB `libswift_Concurrency.a` + 3.9 MB `libc`/`libc++`, and Embedded Swift forbids untyped `throws` and existential protocols used by `ExactApp`. Use [`app.kt`](kotlin.md), [`app.rs`](rust.md), or [`app.c`](c.md) on the web |
-| Linux, Windows | Gap (2026-12-31) | Neither OS ships the Swift runtime, so standalone releases must bundle ~8.3 MB stripped core (~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux or Windows build hosts. Use [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), or [`app.zig`](zig.md) |
+Use Xcode with Swift 6 for Apple apps and widgets. For Android, web, Linux and Windows install [Swift 6.4.4](https://www.swift.org/download/) and set `EXACT_SWIFT_TOOLCHAIN` to its toolchain directory. The Android and WebAssembly SDKs need the matching swift.org compiler. Xcode's compiler uses a different SDK layout. Run the command for the target you need with the swift.org toolchain on your path.
 
-Current limits for `app.swift` follow [the compiled-code limits](rust.md#platform-and-packaging-limits).
+```sh
+swift sdk install https://download.swift.org/swift-6.4.4-release/android-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_android.artifactbundle.tar.gz --checksum 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
+swift sdk install https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz --checksum 01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734
+```
+
+For an unpacked SDK set `EXACT_SWIFT_ANDROID_SDK` or `EXACT_SWIFT_WASM_SDK` to its `.artifactbundle`. Keep Apple frameworks under `code.swift.ios` or `code.swift.macos`. A SwiftPM package must compile for the target SDK. Guard system imports with `#if canImport(...)`. Commit `Package.resolved` before a release with remote dependencies.
+
+**Android.** Install the Android SDK and NDK 27 or later under `ANDROID_HOME`. The ARM64 measurements used API 29 and NDK 29.0.14206865. Exact links Swift statically into `libexact_app_code.so` for each ABI and discards unused sections. The APK stores the aligned library uncompressed so Android can load it directly. A source returning a string added 6.63 MB stripped. Reading a Foundation date cost another 4 KB. Asking `Locale` for a localized language name pulled in ICU and brought the total to 54.63 MB. For a compressed download, the small library deflated to 2.48 MB and the localized one to 21.28 MB. Check the final library size in the build output. A warm edit took 0.49 s.
+
+**Web.** The SDK builds a `wasm32-unknown-wasip1` module. The adapter supplies the browser imports. The same source added 4.13 MB of Wasm, 1.47 MB gzipped, and a warm edit took 0.47 s. Localized language names brought the module to 46.82 MB, 18.37 MB gzipped. `print` writes to the browser console. Swift keeps its stack across an `await` whose answer is ready, so a loop over thousands of ready answers, such as the results of a task group, can use up the 1 MB stack. Call `await Task.yield()` in such a loop. Use HTTP or WebSockets in a tab. The browser cannot open raw TCP or UDP sockets, lend a native window, access the system secret store, or resume background work after the tab closes. Static pages have no Contract collections. A WebAssembly turn holds at most 16 MiB.
+
+**Linux.** Install the native Swift toolchain, a C linker and `readelf`. Keep the runtime libraries beside the app library. On ARM64 a release with tables and direct calls used 0.80 MB for the library and 11.80 MB for its dependencies, or 79.52 MB of dependencies with Foundation and ICU. A warm edit took 0.55 s.
+
+**Windows.** Install the Swift toolchain, Windows SDK and Visual Studio C++ Build Tools. If the Swift platform SDK is outside the installation, point `SDKROOT` to `Windows.sdk`. Choose a folder for `--out` and distribute it or its zip. A single executable cannot carry the adjacent runtime DLLs. On x64 the library used 1.74 MB and its DLLs 7.59 MB, or 54.89 MB of DLLs with Foundation and ICU. A warm edit took 1.52 s.
+
+Sizes are decimal MB of release code, excluding the host. Compressed sizes use level 9. Times are the median of three one-line development rebuilds with the kit cached, excluding launch. Run `exact test` on Mac, Linux or Windows to exercise the same sources without opening a window. Run `exact test web` to check browser behavior. See the [capability table](../../@main/app-library/CAPABILITIES.md) for host restrictions.

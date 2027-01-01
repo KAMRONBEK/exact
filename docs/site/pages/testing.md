@@ -945,9 +945,9 @@ In `exact test`, `app.ts` has no global `fetch`. A test of a function that calls
 
 ### Answer a request from compiled app code
 
-`exact test` runs the [compiled app code](compiled-app-code.md) files beside `app.contract` (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift` on macOS, `app.kt` through the JVM, and `app.aln`), alone or combined alongside `app.ts` (with at most one large-runtime language, `app.kt` or `app.aln`). `app.ts` can call [direct functions](compiled-app-code.md#call-compiled-code-from-contract-and-typescript) exported by any of them. A second run without an edit skips compilation.
+`exact test` runs the [compiled app code](compiled-app-code.md) files beside `app.contract` (`app.kt` through the JVM on macOS and Linux), alone or combined alongside `app.ts` (with at most one large-runtime language, `app.kt` or `app.aln`). `app.ts` can call [direct functions](compiled-app-code.md#call-compiled-code-from-contract-and-typescript) exported by any of them. A second run without an edit skips compilation.
 
-`exact test web` runs the WebAssembly build of `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.kt`, or `app.aln` in Chrome. There, [the same steps answer its requests](#answer-the-requests-of-appts-in-a-browser).
+`exact test web` runs the WebAssembly build of each in Chrome. There, [the same steps answer its requests](#answer-the-requests-of-appts-in-a-browser).
 
 In `exact test`:
 
@@ -1505,7 +1505,7 @@ After the file runs, Exact closes the browser and server and removes the private
 
 #### Answer the requests of `app.ts` in a browser
 
-A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) or [compiled app code](compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.kt`, or `app.aln`) can send `fetch` requests, and a trusted browser source can also call `XMLHttpRequest` or `navigator.sendBeacon`. `answer fetch`, `fail fetch`, `pass fetch` and `defer fetch` match these requests, and `expect fetch` and `expect request` check them.
+A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) or [compiled app code](compiled-app-code.md) can send `fetch` requests, and a trusted browser source can also call `XMLHttpRequest` or `navigator.sendBeacon`. `answer fetch`, `fail fetch`, `pass fetch` and `defer fetch` match these requests, and `expect fetch` and `expect request` check them.
 
 ```contract-test
 test "Save a note and log the visit" on web:

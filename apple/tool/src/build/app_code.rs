@@ -9,7 +9,7 @@ use exact_library_build::{
 pub use exact_library_build::{
     capabilities, check_all_sources, check_service_grants, delivery_digest, detect_all,
     detect_all_for, direct, drawing_only_module, file, sends, services_need, sources, Host,
-    Language,
+    KotlinNativeDevCompiler, Language,
 };
 use std::{process::Command, result::Result};
 
@@ -295,10 +295,18 @@ impl<'a> Build<'a> {
 
     /// The library of a development app. The linker signs it.
     pub fn compile_bundle(&self) -> Result<Built, String> {
+        self.compile_bundle_for_edit(None)
+    }
+
+    /// The development session keeps its compiler across saves. It starts on the first Kotlin edit.
+    pub fn compile_bundle_for_edit(
+        &self,
+        compiler: Option<&mut KotlinNativeDevCompiler>,
+    ) -> Result<Built, String> {
         let lock = lock_work(&self.work)?;
         let langs = self.languages()?;
         let expected = sources(self.app)?;
-        let built_all = self.compile_all(&langs, false, &lock)?;
+        let built_all = self.compile_all(&langs, false, &lock, compiler)?;
         let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
         let entry = write_entry(&self.work, self.manifest, &symbols, &expected)?;
         let library = self.work.join("AppCode.dylib");
@@ -520,7 +528,7 @@ impl<'a> Build<'a> {
         let lock = lock_work(&self.work)?;
         let langs = self.languages()?;
         let expected = sources(self.app)?;
-        let built_all = self.compile_all(&langs, release, &lock)?;
+        let built_all = self.compile_all(&langs, release, &lock, None)?;
         let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
         let entry = self.work.join("entry.o");
         let mut compile = self.clang()?;
@@ -614,6 +622,7 @@ impl<'a> Build<'a> {
         langs: &[Language],
         release: bool,
         lock: &WorkLock,
+        mut compiler: Option<&mut KotlinNativeDevCompiler>,
     ) -> Result<Vec<(Language, Built)>, String> {
         let plans = if langs.iter().any(|l| l.needs_plans()) {
             let host = if self.target.ends_with("-darwin") {
@@ -630,7 +639,11 @@ impl<'a> Build<'a> {
         self.package(plans.as_ref(), |package| {
             let mut out = Vec::with_capacity(langs.len());
             for &lang in langs {
-                out.push((lang, package.build_lang_with_lock(lang, release, lock)?));
+                let built = match (lang, compiler.as_deref_mut()) {
+                    (Language::Kotlin, Some(dev)) => package.build_kotlin_edit(dev, lock)?,
+                    _ => package.build_lang_with_lock(lang, release, lock)?,
+                };
+                out.push((lang, built));
             }
             Ok(out)
         })
@@ -645,7 +658,7 @@ impl<'a> Build<'a> {
     fn package<T>(
         &self,
         plans: Option<&exact_library_build::ContractPlans>,
-        act: impl Fn(Package) -> Result<T, String>,
+        act: impl FnOnce(Package) -> Result<T, String>,
     ) -> Result<T, String> {
         act(Package {
             app: self.app,

@@ -151,6 +151,9 @@ pub fn check_android(app: &Path, plan: &Plan, _has_collection: bool, has_pack: b
     if langs.iter().any(|(l, _)| *l == Language::Kotlin) {
         check_kotlin_tools()?;
     }
+    if langs.iter().any(|(l, _)| *l == Language::Swift) {
+        exact_library_build::check_swift_android_tools()?;
+    }
     let mut remaining = contract_sources;
     remaining.retain(|name| !exported.contains(name));
     if !remaining.is_empty() && !app.join("app.ts").is_file() && !has_rust_module_queries(app)? {
@@ -404,6 +407,7 @@ pub fn build_with_root_unstripped(
             (format!("CC_{lower}"), text(&clang)?),
             (format!("CXX_{lower}"), text(&cxx)?),
             (format!("AR_{lower}"), text(ar)?),
+            ("ANDROID_API_LEVEL".to_owned(), api_level.to_string()),
         ];
     }
     let plans = if langs.iter().any(|l| l.needs_plans()) {
@@ -437,7 +441,12 @@ pub fn build_with_root_unstripped(
             ) {
                 let reloc = work.join(format!("app_code_{}.o", lang.id()));
                 let mut ld = Command::new(lld_bin);
-                ld.args(["-r", "--gc-sections", "-u", lang.entry_symbol()])
+                ld.arg("-r");
+                // Swift metadata (`swift5_*`) is retained by `swiftrt.o` at final link time.
+                if lang != Language::Swift {
+                    ld.arg("--gc-sections");
+                }
+                ld.args(["-u", lang.entry_symbol()])
                     .arg(&built.library)
                     .arg("-o")
                     .arg(&reloc);
@@ -466,12 +475,15 @@ pub fn build_with_root_unstripped(
             "-Wl,--build-id=sha1",
             "-Wl,--exclude-libs,ALL",
             "-Wl,--as-needed",
-        ])
-        .arg(&entry)
-        .args(&link_inputs)
-        .args(&all_flags)
-        .args(["-lm", "-ldl", "-llog", "-o"])
-        .arg(&unstripped);
+        ]);
+        if langs.contains(&Language::Swift) {
+            link.arg("-Wl,-z,defs");
+        }
+        link.arg(&entry)
+            .args(&link_inputs)
+            .args(&all_flags)
+            .args(["-lm", "-ldl", "-llog", "-o"])
+            .arg(&unstripped);
     } else if target.contains("apple-darwin") {
         link.args([
             "-dynamiclib",
@@ -517,6 +529,15 @@ pub fn build_with_root_unstripped(
         } else {
             fs::copy(&unstripped, out_so).map_err(|e| format!("{}: {e}", out_so.display()))?;
         }
+    }
+    if langs.contains(&Language::Swift) {
+        // The linker can discard ICU even when Foundation autolinks it.
+        let size = fs::metadata(out_so)
+            .map_err(|e| format!("{}: {e}", out_so.display()))?
+            .len();
+        eprintln!(
+            "note: Android app code including Swift ({target}) is {size} bytes after linking."
+        );
     }
     Ok(all_files)
 }
@@ -946,6 +967,245 @@ pub const App = struct {
         let out = Command::new(&nm)
             .args(["--dynamic", "--defined-only", "--format=posix"])
             .arg(&out_so)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut names: Vec<_> = crate::verify::export_names(&stdout).collect();
+        names.sort_unstable();
+        assert_eq!(names, [EXPORT]);
+    }
+
+    #[test]
+    fn builds_app_swift_shared_library_for_android_exporting_only_exact_app_libraries() {
+        if exact_library_build::check_swift_android_tools().is_err() {
+            assert!(
+                std::env::var_os("EXACT_REQUIRE_ALL_LANGS").is_none_or(|v| v != "1"),
+                "EXACT_REQUIRE_ALL_LANGS=1 requires Swift 6.4.4 Android SDK"
+            );
+            return;
+        }
+        let Ok(bin) = ndk_bin() else {
+            return;
+        };
+        let nm = bin.join("llvm-nm");
+        let readelf = bin.join("llvm-readelf");
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.swift","name":"Swift"},"grants":["net.fetch http://127.0.0.1:4799"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.contract"),
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.swift"),
+            r#"import ExactApp
+import ExactTypes
+final class App {
+  func greeting() async throws -> String { "swift-android-ok" }
+}
+let exactApp = exactExport(App.self, "greeting")
+"#,
+        )
+        .unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let out_so = work.path().join("libexact_app_code.so");
+        build(
+            dir.path(),
+            work.path(),
+            "aarch64-linux-android",
+            29,
+            true,
+            &out_so,
+        )
+        .unwrap();
+        assert!(out_so.is_file());
+        let out = Command::new(&nm)
+            .args(["--dynamic", "--defined-only", "--format=posix"])
+            .arg(&out_so)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut names: Vec<_> = crate::verify::export_names(&stdout).collect();
+        names.sort_unstable();
+        assert_eq!(names, [EXPORT]);
+
+        // Static Swift runtime leaves only Android platform NDK libraries in DT_NEEDED.
+        let dyn_out = Command::new(&readelf)
+            .args(["-d"])
+            .arg(&out_so)
+            .output()
+            .unwrap();
+        assert!(dyn_out.status.success());
+        let needed_text = String::from_utf8_lossy(&dyn_out.stdout);
+        crate::game::check_needed(LIB, &needed_text, &crate::hybrid_verify::native::PLATFORM)
+            .unwrap();
+
+        // Also verify `import Foundation` compiles and links cleanly into one self-contained `.so`.
+        fs::write(
+            dir.path().join("app.swift"),
+            r#"import ExactApp
+import ExactTypes
+import Foundation
+final class App {
+  func greeting() async throws -> String {
+    let locale = Locale(identifier: "de")
+    let name = locale.localizedString(forLanguageCode: "ja") ?? "ja"
+    let data = Data(name.utf8)
+    return "\(name):\(data.count)"
+  }
+}
+let exactApp = exactExport(App.self, "greeting")
+"#,
+        )
+        .unwrap();
+        let foundation_so = work.path().join("libexact_app_code_foundation.so");
+        build(
+            dir.path(),
+            work.path(),
+            "aarch64-linux-android",
+            29,
+            true,
+            &foundation_so,
+        )
+        .unwrap();
+        assert!(foundation_so.is_file());
+        let f_dyn = Command::new(&readelf)
+            .args(["-d"])
+            .arg(&foundation_so)
+            .output()
+            .unwrap();
+        assert!(f_dyn.status.success());
+        crate::game::check_needed(
+            LIB,
+            &String::from_utf8_lossy(&f_dyn.stdout),
+            &crate::hybrid_verify::native::PLATFORM,
+        )
+        .unwrap();
+        assert!(
+            fs::metadata(&foundation_so).unwrap().len() > fs::metadata(&out_so).unwrap().len(),
+            "Foundation build should be larger than core-only build"
+        );
+    }
+
+    #[test]
+    fn swift_android_all_suite_apps_and_mixed_c_build() {
+        if exact_library_build::check_swift_android_tools().is_err() {
+            assert!(
+                std::env::var_os("EXACT_REQUIRE_ALL_LANGS").is_none_or(|v| v != "1"),
+                "EXACT_REQUIRE_ALL_LANGS=1 requires Swift 6.4.4 Android SDK"
+            );
+            return;
+        }
+        let Ok(bin) = ndk_bin() else {
+            return;
+        };
+        let root = crate::workspace().unwrap();
+        let shared_work = tempfile::tempdir().unwrap();
+        let suite_dir = root.join("app-library/suite");
+        let mut rows: Vec<PathBuf> = fs::read_dir(&suite_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.join("app.swift").is_file())
+            .collect();
+        rows.sort();
+        assert!(
+            rows.len() >= 20,
+            "expected >=20 Swift suite rows, got {}",
+            rows.len()
+        );
+
+        let cc = bin.join("aarch64-linux-android29-clang");
+        let ar = bin.join("llvm-ar");
+        let cc_s = cc.display().to_string();
+        let ar_s = ar.display().to_string();
+        let env = [
+            ("CC_aarch64_linux_android", cc_s.as_str()),
+            ("AR_aarch64_linux_android", ar_s.as_str()),
+            ("ANDROID_API_LEVEL", "29"),
+        ];
+
+        for row in &rows {
+            let name = row.file_name().unwrap().to_str().unwrap();
+            let app_copy = tempfile::tempdir().unwrap();
+            for entry in fs::read_dir(row).unwrap().flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    let fname = entry.file_name();
+                    let s = fname.to_string_lossy();
+                    // Keep only contract, manifest, assets, and app.swift (exclude other languages).
+                    if s == "app.swift"
+                        || !s.starts_with("app.")
+                        || s == "app.contract"
+                        || s == "app.json"
+                    {
+                        fs::copy(&p, app_copy.path().join(&fname)).unwrap();
+                    }
+                }
+            }
+            let plans = contract::app_code_plans(app_copy.path(), None, Some("android"))
+                .unwrap_or_else(|e| panic!("plans for suite/{name}: {e}"));
+            Package {
+                app: app_copy.path(),
+                root: &root,
+                work: shared_work.path(),
+                target: "aarch64-linux-android",
+                crate_type: CrateType::StaticLib,
+                env: &env,
+                plans: Some(&plans),
+            }
+            .check_all(false)
+            .unwrap_or_else(|e| panic!("check_swift_android failed for suite/{name}: {e}"));
+        }
+
+        // Mixed app.swift + app.c links cleanly on Android and exports only exact_app_libraries.
+        let mixed = tempfile::tempdir().unwrap();
+        fs::write(
+            mixed.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.swiftc","name":"SwiftC"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            mixed.path().join("app.contract"),
+            "component App:\n  resource a = fromSwift() as shape string\n  resource b = fromC() as shape string\n  view:\n    column:\n      text a\n      text b\n",
+        )
+        .unwrap();
+        fs::write(
+            mixed.path().join("app.swift"),
+            "import ExactApp\nfinal class S { func fromSwift() -> String { \"s\" } }\nlet exactApp = exactExport(S.self, \"fromSwift\")\n",
+        )
+        .unwrap();
+        fs::write(
+            mixed.path().join("app.c"),
+            r#"#include "exact_types.h"
+typedef struct { int unused; } CApp;
+static void fromC(CApp *app, exact_call *call) {
+  (void)app;
+  exact_answer_fromC(call, (exact_str){"c", 1});
+}
+EXACT_EXPORT(CApp, fromC);
+"#,
+        )
+        .unwrap();
+        let mixed_so = shared_work.path().join("libmixed_swift_c.so");
+        build(
+            mixed.path(),
+            shared_work.path(),
+            "aarch64-linux-android",
+            29,
+            true,
+            &mixed_so,
+        )
+        .unwrap();
+        let out = Command::new(bin.join("llvm-nm"))
+            .args(["--dynamic", "--defined-only", "--format=posix"])
+            .arg(&mixed_so)
             .output()
             .unwrap();
         assert!(out.status.success());

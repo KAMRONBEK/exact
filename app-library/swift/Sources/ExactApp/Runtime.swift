@@ -3,16 +3,6 @@
 
 import CExactLibrary
 
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Android)
-  import Android
-#elseif canImport(Musl)
-  import Musl
-#endif
-
 /// Maximum job waves per `exact_turn`, bounding a task that yields forever while letting normal
 /// calls with multiple structured hops settle in one turn.
 private let maxWavesPerTurn = 16
@@ -31,6 +21,26 @@ internal func currentRuntimeOnTurnThread() -> Runtime? {
     return nil
   }
   return runtime
+}
+
+/// Copies the bytes of an event `exact_view` delivered in `exact_turn`. On native hosts the bytes
+/// are inline in `view.bytes.data`; on WebAssembly `carrier.mjs` sets `data == nil` and serves
+/// them via the imported `exact.read` function.
+internal func readEventViewBytes(_ view: exact_view) -> [UInt8]? {
+  let len = view.bytes.length
+  if len == 0 { return [] }
+  if let ptr = view.bytes.data {
+    return Array(UnsafeBufferPointer(start: ptr, count: len))
+  }
+  if exactIsWasm {
+    var out = [UInt8](repeating: 0, count: len)
+    let ok = out.withUnsafeMutableBufferPointer { buf in
+      guard let base = buf.baseAddress else { return false }
+      return exactWasmRead(handle: view.handle, from: 0, length: len, into: base)
+    }
+    return ok ? out : nil
+  }
+  return nil
 }
 
 /// Maximum records emitted per batch before continuing in the next turn with `EXACT_AGAIN`.
@@ -116,6 +126,7 @@ private final class OutBuffer {
   private var viewsData: UnsafeMutablePointer<exact_view>?
   private var viewsCapacity = 0
   private var bodies: [UnsafeMutableBufferPointer<UInt8>] = []
+  private var wasmOwnedTables: [SlabBox] = []
 
   deinit {
     freeAll()
@@ -162,11 +173,19 @@ private final class OutBuffer {
             )
           }
         case .ownedTable(let box):
-          let handle = UInt64(UInt(bitPattern: Unmanaged.passRetained(box).toOpaque()))
-          viewsPtr[index] = exact_view(
-            handle: handle,
-            bytes: exact_bytes(data: box.data, length: box.length)
-          )
+          if exactIsWasm {
+            wasmOwnedTables.append(box)
+            viewsPtr[index] = exact_view(
+              handle: 0,
+              bytes: exact_bytes(data: box.data, length: box.length)
+            )
+          } else {
+            let handle = UInt64(UInt(bitPattern: Unmanaged.passRetained(box).toOpaque()))
+            viewsPtr[index] = exact_view(
+              handle: handle,
+              bytes: exact_bytes(data: box.data, length: box.length)
+            )
+          }
         }
       }
     }
@@ -211,6 +230,7 @@ private final class OutBuffer {
       body.deallocate()
     }
     bodies.removeAll(keepingCapacity: true)
+    wasmOwnedTables.removeAll(keepingCapacity: true)
   }
 }
 
@@ -296,7 +316,7 @@ internal final class Runtime: @unchecked Sendable {
       if threads[index].isFinished {
         let tracked = threads.remove(at: index)
         if let handle = tracked.handle {
-          pthread_join(handle, nil)
+          exactJoinThread(handle)
         }
       } else {
         index += 1
@@ -309,7 +329,7 @@ internal final class Runtime: @unchecked Sendable {
     threads.removeAll()
     for tracked in all {
       if let handle = tracked.handle {
-        pthread_join(handle, nil)
+        exactJoinThread(handle)
       }
     }
     if let pool = blockingPool {
@@ -323,6 +343,10 @@ internal final class Runtime: @unchecked Sendable {
     if keeping[handle] != nil {
       keeping[handle]?.waiters.append(waiter)
     } else {
+      if exactIsWasm && keeps.count >= maxRecordsPerBatch / 2 {
+        throw ExactError.code(
+          "E_MEMORY", "WebAssembly memory limit: Exact cannot keep another table")
+      }
       keeps.append(handle)
       keeping[handle] = KeepEntry(bytes: bytes, waiters: [waiter])
     }
@@ -845,25 +869,33 @@ internal final class OpenSession {
 
     var more = false
     var emittedWork = 0
+    var viewsBytes = 0
+    // A table that arrived must be kept in the same turn, so its record has a place before the work.
+    let batchRecordCap =
+      exactIsWasm
+      ? max(count + 1, maxRecordsPerBatch - 64 - runtime.shared.arrivedTables())
+      : maxRecordsPerBatch
+    let wasmByteCap = 16_777_216 - 4_096
     while let item = runtime.work.popFront() {
-      if emittedWork >= maxRecordsPerBatch {
+      if emittedWork >= batchRecordCap || (exactIsWasm && count >= batchRecordCap) {
         runtime.work.pushFront(item)
         more = true
         break
       }
       let start = recordsScratch.count
+      let viewsStart = views.count
+      var addedViewBytes = 0
       switch item.payload {
       case .answerTable(let box):
         let place = views.count
         views.append(.ownedTable(box))
+        addedViewBytes = box.length
         let fields: [Value] = [
           .number(Double(EXACT_ANSWER_VIEW)),
           .number(Double(item.call)),
           .number(Double(place)),
         ]
         _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
-        count += 1
-        emittedWork += 1
 
       case .answerHandle(let handle, _, _):
         let fields: [Value] = [
@@ -872,14 +904,14 @@ internal final class OpenSession {
           .number(Double(handle)),
         ]
         _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
-        count += 1
-        emittedWork += 1
       // Any `Kept` or `ExactHoldBox` attached to this item drops as `item` leaves scope.
 
       case .platformMain(let closure):
         guard let req = item.request else { continue }
         let place = views.count
-        views.append(.body(closure.takeBytes()))
+        let closureBytes = closure.takeBytes()
+        addedViewBytes = closureBytes.count
+        views.append(.body(closureBytes))
         let fields: [Value] = [
           .number(Double(EXACT_PLATFORM_MAIN)),
           .number(Double(item.call)),
@@ -887,8 +919,6 @@ internal final class OpenSession {
           .number(Double(place)),
         ]
         _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
-        count += 1
-        emittedWork += 1
 
       case .httpOpen(var fields, let bodyBytes):
         if let bodyBytes {
@@ -907,6 +937,7 @@ internal final class OpenSession {
             )
             continue
           }
+          addedViewBytes = bodyBytes.count
           views.append(.body(bodyBytes))
         } else {
           if !Value.list(fields).tryEncode(into: &recordsScratch, depth: 1) {
@@ -920,8 +951,6 @@ internal final class OpenSession {
             continue
           }
         }
-        count += 1
-        emittedWork += 1
 
       case .packageOp(let kind, let opId, let pkg, let name, let args, let sideViews):
         let basePlace = views.count
@@ -950,14 +979,14 @@ internal final class OpenSession {
           continue
         }
         for v in sideViews {
+          addedViewBytes += v.count
           views.append(.body(v))
         }
-        count += 1
-        emittedWork += 1
 
       case .streamEmitView(let box, let isBytes):
         let place = views.count
         views.append(.ownedTable(box))
+        addedViewBytes = box.length
         let fields: [Value] = [
           .number(Double(EXACT_STREAM_EMIT_VIEW)),
           .number(Double(item.call)),
@@ -965,8 +994,6 @@ internal final class OpenSession {
           .bool(isBytes),
         ]
         _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
-        count += 1
-        emittedWork += 1
 
       case .streamEmitHandle(let handle, _, let isBytes):
         let fields: [Value] = [
@@ -976,8 +1003,6 @@ internal final class OpenSession {
           .bool(isBytes),
         ]
         _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
-        count += 1
-        emittedWork += 1
 
       case .record(var fields):
         if let viewIdx = item.viewIndex {
@@ -994,17 +1019,38 @@ internal final class OpenSession {
           )
           continue
         }
-        count += 1
-        emittedWork += 1
         if let body = item.body {
+          addedViewBytes = body.count
           views.append(.body(body))
         }
       }
+
+      if exactIsWasm && (recordsScratch.count + viewsBytes + addedViewBytes > wasmByteCap) {
+        recordsScratch.removeSubrange(start..<recordsScratch.count)
+        views.removeSubrange(viewsStart..<views.count)
+        if emittedWork > 0 {
+          runtime.work.pushFront(item)
+          more = true
+          break
+        }
+        runtime.refuse(
+          call: item.call,
+          request: item.request,
+          code: "E_MEMORY",
+          why: "WebAssembly batch exceeds 16 MiB"
+        )
+        continue
+      }
+      viewsBytes += addedViewBytes
+      count += 1
+      emittedWork += 1
     }
 
     // Finish the turn under a single lock: emit `EXACT_KEEP` for any incoming typed `Table<Row>`
     // still alive after this turn's work, emit `EXACT_RELEASE` for freed holds, and end the turn.
-    let done = runtime.shared.finishTurn()
+    // The carrier of a page takes 4,096 records in a turn. The last one can ask for another turn.
+    let done = runtime.shared.finishTurn(
+      records: exactIsWasm ? maxRecordsPerBatch - 1 - count : Int.max)
     for handle in done.autoKeeps {
       appendControlRecord(UInt8(EXACT_KEEP), handle: handle, to: &recordsScratch)
       count += 1

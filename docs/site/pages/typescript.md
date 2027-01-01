@@ -390,7 +390,7 @@ An app that also has a [collection](data.md) opens in this presenter instead:
 cargo install --locked --profile linux --path host/linux --features origin,script-actor --bin exact-linux-origin-script-actor
 ```
 
-Add `wall-clock` or another [presenter feature](platforms/linux.md#install-the-tools) to `--features` if the app needs it. Apps without `dataActor` use neither presenter. An app with [compiled app code](compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, or `app.aln`) or a package that runs Rust on Linux, such as `local/<slug>`, `@exact/clipboard` or `@exact/notifications`, needs neither, because `exact build linux` compiles its window.
+Add `wall-clock` or another [presenter feature](platforms/linux.md#install-the-tools) to `--features` if the app needs it. Apps without `dataActor` use neither presenter. An app with [compiled app code](compiled-app-code.md) or a package that runs Rust on Linux, such as `local/<slug>`, `@exact/clipboard` or `@exact/notifications`, needs neither, because `exact build linux` compiles its window.
 
 This app follows prices over a WebSocket and keeps a login token. Replace the two example addresses with your server.
 
@@ -1659,7 +1659,7 @@ The web build accepts both names, although it does not carry `share.ts`. A name 
 
 - A short calculation over state: a `derive` in Contract.
 - A longer calculation, parsing or formatting: a function in `app.ts`.
-- Heavy compute, zero-JS builds, or native libraries and frameworks: [compiled app code](compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, `app.kt`, or `app.aln`), called directly from Contract or synchronously from `app.ts` via `exact:app`.
+- Heavy compute, zero-JS builds, or native libraries and frameworks: [compiled app code](compiled-app-code.md), called directly from Contract or synchronously from `app.ts` via `exact:app`.
 - A request to a server: a `source` in Contract.
 - A platform feature, such as the camera or a file: a standard package or an [app-owned module](../../@main/modules/AUTHORING.md).
 

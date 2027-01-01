@@ -7,6 +7,9 @@
  * Threading: each native thread attaches to the JVM/ART once as a daemon and detaches only in its
  * pthread TLS exit destructor, never in `close`, so concurrent openings on one thread never detach
  * each other and Java-owned threads are never detached. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "exact_library.h"
 
 #include <jni.h>

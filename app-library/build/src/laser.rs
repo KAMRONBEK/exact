@@ -473,7 +473,8 @@ impl Package<'_> {
                     "-Wl,--no-entry",
                     "-Wl,--export-dynamic",
                     "-Wl,--gc-sections",
-                ]);
+                ])
+                .args(crate::WASM_STACK.map(|arg| format!("-Wl,{arg}")));
                 if release {
                     cmd.arg("-Wl,--strip-all");
                 }

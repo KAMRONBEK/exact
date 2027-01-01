@@ -433,17 +433,19 @@ fn detect_all_allows_multiple_compiled_files_and_refuses_duplicate_sources() {
         "let exactApp = exactExport(Notes.self, \"notes\")\n",
     )
     .unwrap();
-    assert!(detect_all_for(dir.path(), Host::Macos).is_ok());
-    assert!(detect_all_for(dir.path(), Host::Ios).is_ok());
-    assert!(detect_all_for(dir.path(), Host::Android)
-        .unwrap_err()
-        .contains("app.swift"));
-    assert!(detect_all_for(dir.path(), Host::Web)
-        .unwrap_err()
-        .contains("app.swift"));
-    for (host, name) in [(Host::Linux, "Linux"), (Host::Windows, "Windows")] {
-        let err = detect_all_for(dir.path(), host).unwrap_err();
-        assert!(err.contains("app.swift") && err.contains(name), "{err}");
+    let hosts = [
+        Host::Macos,
+        Host::Ios,
+        Host::Android,
+        Host::Web,
+        Host::Linux,
+        Host::Windows,
+    ];
+    for host in hosts {
+        assert_eq!(
+            detect_all_for(dir.path(), host).unwrap()[0].0,
+            Language::Swift
+        );
     }
 
     fs::remove_file(dir.path().join("app.swift")).unwrap();
@@ -452,18 +454,27 @@ fn detect_all_allows_multiple_compiled_files_and_refuses_duplicate_sources() {
         "val exactApp = exactExport(::Notes, \"notes\")\n",
     )
     .unwrap();
-    assert!(detect_all_for(dir.path(), Host::Android).is_ok());
-    assert!(detect_all_for(dir.path(), Host::Web).is_ok());
-    assert!(detect_all_for(dir.path(), Host::Macos)
-        .unwrap_err()
-        .contains("app.kt"));
-    assert!(detect_all_for(dir.path(), Host::Ios)
-        .unwrap_err()
-        .contains("app.kt"));
-    for (host, name) in [(Host::Linux, "Linux"), (Host::Windows, "Windows")] {
-        let err = detect_all_for(dir.path(), host).unwrap_err();
-        assert!(err.contains("app.kt") && err.contains(name), "{err}");
+    for host in hosts {
+        assert_eq!(
+            detect_all_for(dir.path(), host).unwrap()[0].0,
+            Language::Kotlin
+        );
     }
+    assert!(detect_all_for(dir.path(), Host::Watchos)
+        .unwrap_err()
+        .contains("app.kt"));
+    let swift = dir.path().join("app.swift");
+    fs::write(
+        &swift,
+        "let exactApp = exactExport(Other.self, \"other\")\n",
+    )
+    .unwrap();
+    let pair = detect_all_for(dir.path(), Host::Windows).unwrap_err();
+    assert!(
+        pair.contains("app.swift") && pair.contains("MinGW"),
+        "{pair}"
+    );
+    assert_eq!(detect_all_for(dir.path(), Host::Linux).unwrap().len(), 2);
     assert_eq!(
         CrateType::StaticLib.artifact("x86_64-pc-windows-msvc"),
         "exact_app_code.lib"
@@ -886,7 +897,8 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
         env: &[],
         plans: Some(&plans),
     };
-    let first = pkg.build(false).unwrap();
+    let build = || pkg.build_kotlin_jvm(false, &app.path().join("app.kt"));
+    let first = build().unwrap();
     assert!(first.library.is_file());
     assert!(work.path().join("kotlin/exact-app.jar").is_file());
     assert!(work.path().join("kotlin/exact-types.jar").is_file());
@@ -900,7 +912,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
         app_kt.replace("fun notes() {}", "fun notes() { val x = 1; val _ = x }"),
     )
     .unwrap();
-    let second = pkg.build(false).unwrap();
+    let second = build().unwrap();
     assert!(second.library.is_file());
     let after = fs::metadata(&sdk_jar).unwrap().modified().unwrap();
     assert_eq!(before, after, "exact-app.jar should be reused on edit");
@@ -909,14 +921,14 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     // `package` line is refused with one sentence.
     let annotated_kt = format!("@file:Suppress(\"UNUSED_PARAMETER\")\n{app_kt}");
     fs::write(app.path().join("app.kt"), &annotated_kt).unwrap();
-    let annotated = pkg.build(false).unwrap();
+    let annotated = build().unwrap();
     assert!(annotated.library.is_file());
     fs::write(
         app.path().join("app.kt"),
         format!("package demo.notes\n{app_kt}"),
     )
     .unwrap();
-    let pkg_err = pkg.build(false).err().unwrap();
+    let pkg_err = build().err().unwrap();
     assert!(pkg_err.contains("package"), "{pkg_err}");
 
     // Production `exact_library_kotlin` takes the first class loader, encodes exports once, and
@@ -1020,7 +1032,7 @@ int main(int argc, char **argv) {
         app_kt.replace("fun notes() {}", "fun notes() { missing() }"),
     )
     .unwrap();
-    let error = pkg.build(false).err().unwrap();
+    let error = build().err().unwrap();
     assert!(error.starts_with("compile app.kt:\n"), "{error}");
     assert!(error.contains("app.kt:"), "{error}");
 }

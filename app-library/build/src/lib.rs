@@ -20,6 +20,7 @@ pub mod codegen_c;
 pub mod codegen_cpp;
 pub mod codegen_kotlin;
 mod codegen_kotlin_jni;
+mod codegen_kotlin_native;
 mod codegen_kotlin_table;
 pub mod codegen_laser;
 pub mod codegen_packages;
@@ -46,15 +47,23 @@ mod kotlin;
 #[cfg(test)]
 mod kotlin_android_tests;
 mod kotlin_maven;
+pub mod kotlin_native;
+mod kotlin_native_desktop;
 mod laser;
 #[cfg(test)]
 mod random_tests;
 pub mod rust_naming;
 mod services;
 mod swift;
+#[cfg(test)]
+mod swift_android_tests;
+mod swift_cross;
+mod swift_desktop;
 mod swift_pkg;
 #[cfg(test)]
 mod swift_pkg_tests;
+pub mod swift_sdk;
+mod swift_wasm;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -104,9 +113,17 @@ pub use kotlin::{
     check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source, KotlinDevCompiler,
 };
 pub use kotlin_maven::{cmp_maven_version, kotlin_manifest_placeholders};
+pub use kotlin_native::{
+    build_kotlin_native_cdylib, check_kotlin_native_tools, KotlinNativeDevCompiler,
+    REQUIRED_KOTLIN_NATIVE_VERSION,
+};
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
 pub use services::{check_service_grants, services_need, ServicesNeed};
 pub use swift::swift_types_source;
+pub use swift_sdk::{
+    check_swift_android_tools, check_swift_wasm_tools, find_swift_android_sdk,
+    find_swift_org_toolchain, find_swift_wasm_sdk, REQUIRED_SWIFT_VERSION,
+};
 pub use zig::{find_zig, zig_types_source, REQUIRED_ZIG_VERSION};
 
 use oxc_allocator::Allocator;
@@ -148,10 +165,16 @@ pub fn test_compiler(language: Language) -> bool {
             if cfg!(target_os = "macos") {
                 Ok(())
             } else {
-                Err("Swift compiler requires macOS on this machine".into())
+                find_swift_org_toolchain(&[], false).map(|_| ())
             }
         }
-        Language::Kotlin => check_kotlin_tools(),
+        Language::Kotlin => {
+            if cfg!(windows) {
+                check_kotlin_native_tools(&[])
+            } else {
+                check_kotlin_tools()
+            }
+        }
         _ => return true,
     };
     let Err(why) = found else { return true };
@@ -348,8 +371,25 @@ pub fn detect_all_for(app: &Path, host: Host) -> Result<Vec<(Language, PathBuf)>
     for (lang, _) in &found {
         lang.check_host(host)?;
     }
+    let has = |language| found.iter().any(|(lang, _)| *lang == language);
+    if host == Host::Windows && has(Language::Kotlin) {
+        for other in [Language::Swift, Language::Blood]
+            .into_iter()
+            .filter(|&l| has(l))
+        {
+            return Err(format!(
+                "On Windows app.kt cannot be in one app with {}: Kotlin/Native links with MinGW's C runtime and {} with Microsoft's. Remove one of them.",
+                other.file_name(),
+                other.file_name()
+            ));
+        }
+    }
     Ok(found)
 }
+
+/// The linker gives WebAssembly 64 KB of stack, and can place it where too deep a call overwrites
+/// the library's data. This is `rustc`'s choice: 1 MB, below the data, so such a call traps.
+pub(crate) const WASM_STACK: [&str; 2] = ["-zstack-size=1048576", "--stack-first"];
 
 /// Any compiled code file present beside `app.contract`.
 pub fn file(app: &Path) -> Option<PathBuf> {
@@ -1037,7 +1077,12 @@ impl Package<'_> {
                     self.check_blood(&source)?;
                 }
                 Language::Swift => {
-                    if cfg!(target_os = "macos") && apple_target(self.target).is_ok() {
+                    if self.target.contains("android")
+                        || self.target.contains("linux")
+                        || self.target.contains("windows")
+                        || self.target.starts_with("wasm32")
+                        || (cfg!(target_os = "macos") && apple_target(self.target).is_ok())
+                    {
                         self.check_swift(&source, release)?;
                     }
                 }

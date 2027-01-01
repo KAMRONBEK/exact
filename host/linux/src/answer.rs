@@ -135,7 +135,12 @@ impl Mailbox {
         held(&self.mail).push(mail);
     }
 
-    #[cfg(any(feature = "app-code", feature = "data-actor", feature = "services"))]
+    #[cfg(any(
+        test,
+        feature = "app-code",
+        feature = "data-actor",
+        feature = "services"
+    ))]
     pub(crate) fn wake(&self) {
         if let Some(wake) = held(&self.wake).as_ref() {
             wake();

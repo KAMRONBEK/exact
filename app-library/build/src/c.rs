@@ -464,6 +464,7 @@ impl Package<'_> {
             let (mut link, _) = c_compiler(self.target, self.env, &out_dir)?;
             link.arg(if release { "-O2" } else { "-O0" })
                 .args(["-Wl,--no-entry", "-Wl,--gc-sections"])
+                .args(crate::WASM_STACK.map(|arg| format!("-Wl,{arg}")))
                 .args(release.then_some("-Wl,--strip-all"));
             for obj in &objects {
                 link.arg(obj);

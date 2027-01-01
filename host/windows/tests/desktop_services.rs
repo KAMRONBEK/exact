@@ -1,5 +1,5 @@
 //! Windows headless integration tests and direct-vs-Exact benchmarks for the five compiled
-//! app-code services (`timers`, `life`, `secrets`, `files`, `background`) in Rust and C
+//! app-code services (`timers`, `life`, `secrets`, `files`, `background`)
 //! (LLP 1279 step 5d). Opens ZERO visible windows on the signed-in desktop (LLP 1197.001).
 #![cfg(windows)]
 
@@ -12,7 +12,7 @@ use common::{
     verify_b6_bg_frame_latency, verify_bg_row, verify_files_row, verify_life_focus,
     verify_secrets_roundtrip, verify_timers_row, verify_watch_dirs, BuiltSuiteApp,
 };
-use exact_library_build::Host as BuildHost;
+use exact_library_build::{Host as BuildHost, Language};
 use exact_linux::{
     app_code_services::{
         clean_background_schedules,
@@ -253,21 +253,15 @@ fn windows_five_services_and_benchmarks() {
     println!("[WIN_PROBES] tpm={tpm_probe:?} hello={hello_probe:?}");
 
     let (mut rust_life_built, mut rust_bg_built) = (None, None);
-    use exact_library_build::Language as L;
-    for lang in [L::Rust, L::C, L::Cpp, L::Zig, L::Blood]
-        .into_iter()
-        .filter(|&l| exact_library_build::test_compiler(l))
-    {
-        let lang = lang.id();
+    for lang in common::suite_languages() {
         verify_timers_row(&build_suite_row(
             "timers",
             lang,
             BuildHost::Windows,
-            "windows",
             release,
         ));
 
-        let life = build_suite_row("life", lang, BuildHost::Windows, "windows", release);
+        let life = build_suite_row("life", lang, BuildHost::Windows, release);
         {
             let mut app = open_suite_app(&life, None);
             verify_life_focus(&mut app);
@@ -311,21 +305,21 @@ fn windows_five_services_and_benchmarks() {
             app.window_active(true);
             assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "foreground");
         }
-        if lang == "rust" {
+        if lang == Language::Rust {
             rust_life_built = Some(life);
         }
 
         verify_secrets_roundtrip(
-            &build_suite_row("secrets", lang, BuildHost::Windows, "windows", release),
+            &build_suite_row("secrets", lang, BuildHost::Windows, release),
             tpm_probe.is_ok(),
             || {},
         );
         verify_files_row(
-            &build_suite_row("files", lang, BuildHost::Windows, "windows", release),
+            &build_suite_row("files", lang, BuildHost::Windows, release),
             None,
         );
 
-        let bg = build_suite_row("background", lang, BuildHost::Windows, "windows", release);
+        let bg = build_suite_row("background", lang, BuildHost::Windows, release);
         let bg_f = windows_files::windows_app_folders("dev.exact.suite.background", false, None);
         let _ = fs::remove_file(bg_f.data.join("private/bg-status.txt"));
         verify_bg_row(
@@ -349,9 +343,10 @@ fn windows_five_services_and_benchmarks() {
                 .is_empty());
             },
         );
-        if lang == "rust" {
+        if lang == Language::Rust {
             rust_bg_built = Some(bg);
         }
+        let lang = lang.id();
         println!("[WIN_SUITE] lang={lang} mode={mode} timers=ok life=ok secrets=ok files=ok background=ok");
     }
 

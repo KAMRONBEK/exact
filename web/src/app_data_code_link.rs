@@ -2,13 +2,164 @@
 //! apps) into one browser ES module (LLP 1279 D1, D2, D4).
 
 use super::{
-    add_carrier_assets, direct_pool_js, direct_runtime_js, hash12, stage_kotlin_browser_assets,
-    verify_esm, CompiledCode, Language, CLOSE, HOST, WITH,
+    add_carrier_assets, add_mjs_asset, direct_pool_js, direct_runtime_js, hash12, verify_esm,
+    CompiledCode, Language, CLOSE, HOST, REQUIRED_EXPORTS, WITH,
 };
 use crate::app_data::esm::AppModule;
 use crate::resource::quote;
+use oxc_allocator::Allocator;
+use oxc_parser::Parser as OxcParser;
+use oxc_span::SourceType;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use wasmparser::{Parser as WasmParser, Payload, Validator};
+
+const KOTLIN_ADAPTER_JS: &[u8] = include_bytes!("../../app-library/kotlin/web/adapter.mjs");
+const SWIFT_ADAPTER_JS: &[u8] = include_bytes!("../../app-library/swift/web/adapter.mjs");
+const KOTLIN_HOST_STUB_JS: &[u8] =
+    b"export function wake(){}\nexport function read(){return 1;}\nexport function grow(){return 0;}\n";
+
+/// Validates a Swift 6.4.4 `wasm32-unknown-wasip1` reactor WebAssembly module. Allows only
+/// `exact.{wake, read}` and standard `wasi_snapshot_preview1` function imports.
+pub(crate) fn check_swift_wasm(module: &[u8]) -> Result<(), String> {
+    Validator::new()
+        .validate_all(module)
+        .map_err(|e| format!("app.swift built an invalid WebAssembly module: {e}"))?;
+    let mut memories = 0usize;
+    let mut exports = BTreeMap::new();
+    for payload in WasmParser::new(0).parse_all(module) {
+        match payload.map_err(|e| e.to_string())? {
+            Payload::ImportSection(section) => {
+                for import in section {
+                    let import = import.map_err(|e| e.to_string())?;
+                    let allowed = match import.module {
+                        "exact" => {
+                            matches!(import.name, "wake" | "read")
+                                && matches!(import.ty, wasmparser::TypeRef::Func(_))
+                        }
+                        "wasi_snapshot_preview1" => {
+                            matches!(import.ty, wasmparser::TypeRef::Func(_))
+                        }
+                        _ => false,
+                    };
+                    if !allowed {
+                        return Err(format!(
+                            "app.swift imports `{}.{}`, which Exact does not allow on the web; remove the host import or package dependency that requires it.",
+                            import.module, import.name
+                        ));
+                    }
+                }
+            }
+            Payload::MemorySection(section) => {
+                for memory in section {
+                    let memory = memory.map_err(|e| e.to_string())?;
+                    memories += 1;
+                    if memory.shared || memory.memory64 {
+                        return Err(
+                            "app.swift must use one private 32-bit WebAssembly memory.".into()
+                        );
+                    }
+                }
+            }
+            Payload::ExportSection(section) => {
+                for export in section {
+                    let export = export.map_err(|e| e.to_string())?;
+                    exports.insert(export.name.to_owned(), export.kind);
+                }
+            }
+            _ => {}
+        }
+    }
+    if memories != 1 {
+        return Err(format!(
+            "app.swift produced {memories} WebAssembly memories and requires one."
+        ));
+    }
+    for &(name, kind) in REQUIRED_EXPORTS {
+        if exports.get(name) != Some(&kind) {
+            return Err(format!(
+                "app.swift WebAssembly module does not export `{name}`; check exactExport in app.swift."
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_kotlin_js(source: &str, allowed_imports: &[&str], label: &str) -> Result<(), String> {
+    let alloc = Allocator::default();
+    let parsed = OxcParser::new(&alloc, source, SourceType::mjs()).parse();
+    if let Some(error) = parsed.diagnostics.first() {
+        return Err(format!("app.kt generated invalid {label}: {error}"));
+    }
+    for specifier in parsed.module_record.requested_modules.keys() {
+        let spec = specifier.as_str();
+        if !allowed_imports.contains(&spec) {
+            return Err(format!(
+                "app.kt imports `{spec}`, which Exact does not allow on the web; remove the `@WasmImport` declaration."
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn stage_swift_wasm_assets(
+    assets: &mut BTreeMap<String, Vec<u8>>,
+    extra_modules: &mut Vec<String>,
+) -> String {
+    add_mjs_asset(
+        assets,
+        extra_modules,
+        "exact-swift",
+        SWIFT_ADAPTER_JS.to_vec(),
+    )
+}
+
+pub(crate) fn stage_kotlin_browser_assets(
+    import_object: &[u8],
+    js_builtins: &[u8],
+    assets: &mut BTreeMap<String, Vec<u8>>,
+    extra_modules: &mut Vec<String>,
+) -> Result<(String, String), String> {
+    let adapter_file = add_mjs_asset(
+        assets,
+        extra_modules,
+        "exact-kotlin",
+        KOTLIN_ADAPTER_JS.to_vec(),
+    );
+    let host_file = add_mjs_asset(
+        assets,
+        extra_modules,
+        "exact-host",
+        KOTLIN_HOST_STUB_JS.to_vec(),
+    );
+    let builtins_str = std::str::from_utf8(js_builtins)
+        .map_err(|_| "Kotlin/Wasm js-builtins is not UTF-8".to_owned())?;
+    verify_kotlin_js(builtins_str, &[], "js-builtins")?;
+    let builtins_file = add_mjs_asset(assets, extra_modules, "app-builtins", js_builtins.to_vec());
+
+    let raw_imports = std::str::from_utf8(import_object)
+        .map_err(|_| "Kotlin/Wasm import object is not UTF-8".to_owned())?;
+    let host_spec = format!("./{host_file}");
+    let builtins_spec = format!("./{builtins_file}");
+    let rewritten_imports = raw_imports
+        .replace("from './exact-host.mjs'", &format!("from '{host_spec}'"))
+        .replace(
+            "from './exact_app_code.js-builtins.mjs'",
+            &format!("from '{builtins_spec}'"),
+        );
+    verify_kotlin_js(
+        &rewritten_imports,
+        &[host_spec.as_str(), builtins_spec.as_str()],
+        "import object",
+    )?;
+    let imports_file = add_mjs_asset(
+        assets,
+        extra_modules,
+        "app-imports",
+        rewritten_imports.into_bytes(),
+    );
+    Ok((adapter_file, imports_file))
+}
 
 /// Generates `assets/exact-direct.<hash>.mjs` for `exact:app` and `exact:table`, supporting both
 /// single-language (`openDirect`) and multi-language (`openDirectPool`) direct Wasm modules.
@@ -49,29 +200,41 @@ pub(crate) fn build_direct_module(
         }
     }
 
+    enum WasmAdapter {
+        Plain,
+        Swift(String),
+        Kotlin(String, String),
+    }
+
     let mut wasm_paths = Vec::with_capacity(used_langs.len());
     let mut lang_to_idx: BTreeMap<Language, usize> = BTreeMap::new();
-    let mut mod_entries: Vec<(String, Option<(String, String)>)> =
-        Vec::with_capacity(used_langs.len());
+    let mut mod_entries: Vec<(String, WasmAdapter)> = Vec::with_capacity(used_langs.len());
     for (idx, &lang) in used_langs.iter().enumerate() {
         let compiled_code = wasm_by_lang
             .iter()
             .find_map(|(l, c)| (*l == lang).then_some(*c))
             .ok_or_else(|| format!("missing compiled WebAssembly for {}", lang.file_name()))?;
-        let (bytes, kotlin_pair) = match compiled_code {
-            CompiledCode::Plain(b) => (b.as_slice(), None),
+        let (bytes, adapter) = match compiled_code {
+            CompiledCode::Plain(b) => (b.as_slice(), WasmAdapter::Plain),
+            CompiledCode::SwiftWasi(b) => {
+                let adapter_file = stage_swift_wasm_assets(&mut assets, &mut extra_modules);
+                (b.as_slice(), WasmAdapter::Swift(adapter_file))
+            }
             CompiledCode::KotlinBrowser {
                 wasm,
                 import_object,
                 js_builtins,
             } => {
-                let pair = stage_kotlin_browser_assets(
+                let (adapter_file, imports_file) = stage_kotlin_browser_assets(
                     import_object,
                     js_builtins,
                     &mut assets,
                     &mut extra_modules,
                 )?;
-                (wasm.as_slice(), Some(pair))
+                (
+                    wasm.as_slice(),
+                    WasmAdapter::Kotlin(adapter_file, imports_file),
+                )
             }
         };
         let h = hash12(bytes);
@@ -83,7 +246,7 @@ pub(crate) fn build_direct_module(
         let path = format!("assets/{file}");
         assets.insert(path.clone(), bytes.to_vec());
         wasm_paths.push(path);
-        mod_entries.push((file, kotlin_pair));
+        mod_entries.push((file, adapter));
         lang_to_idx.insert(lang, idx);
     }
 
@@ -171,36 +334,54 @@ pub(crate) fn build_direct_module(
     let mut js = String::new();
     let mut pool_asset: Option<(String, Vec<u8>)> = None;
     let mut kotlin_adapter_imported = false;
-    for (i, (_, kt)) in mod_entries.iter().enumerate() {
-        if let Some((adapter_file, imports_file)) = kt {
-            if !kotlin_adapter_imported {
+    let mut swift_adapter_imported = false;
+    for (i, (_, adapter)) in mod_entries.iter().enumerate() {
+        match adapter {
+            WasmAdapter::Plain => {}
+            WasmAdapter::Swift(adapter_file) => {
+                if !swift_adapter_imported {
+                    writeln!(
+                        js,
+                        "import {{adaptSwiftWasm}} from {};",
+                        quote(&format!("./{adapter_file}"))
+                    )
+                    .unwrap();
+                    swift_adapter_imported = true;
+                }
+            }
+            WasmAdapter::Kotlin(adapter_file, imports_file) => {
+                if !kotlin_adapter_imported {
+                    writeln!(
+                        js,
+                        "import {{adaptKotlinWasm,KOTLIN_WASM_OPTIONS}} from {};",
+                        quote(&format!("./{adapter_file}"))
+                    )
+                    .unwrap();
+                    kotlin_adapter_imported = true;
+                }
                 writeln!(
                     js,
-                    "import {{adaptKotlinWasm,KOTLIN_WASM_OPTIONS}} from {};",
-                    quote(&format!("./{adapter_file}"))
+                    "import {{importObject as $ki{i}}} from {};",
+                    quote(&format!("./{imports_file}"))
                 )
                 .unwrap();
-                kotlin_adapter_imported = true;
             }
-            writeln!(
-                js,
-                "import {{importObject as $ki{i}}} from {};",
-                quote(&format!("./{imports_file}"))
-            )
-            .unwrap();
         }
     }
-    let compile_expr = |i: usize, file: &str, kt: &Option<(String, String)>| -> String {
-        if kt.is_some() {
-            format!(
-                "WebAssembly.compileStreaming(fetch(new URL({},import.meta.url)),KOTLIN_WASM_OPTIONS).then(w=>adaptKotlinWasm(w,$ki{i}))",
-                quote(&format!("./{file}"))
-            )
-        } else {
-            format!(
+    let compile_expr = |i: usize, file: &str, adapter: &WasmAdapter| -> String {
+        match adapter {
+            WasmAdapter::Plain => format!(
                 "WebAssembly.compileStreaming(fetch(new URL({},import.meta.url)))",
                 quote(&format!("./{file}"))
-            )
+            ),
+            WasmAdapter::Swift(_) => format!(
+                "WebAssembly.compileStreaming(fetch(new URL({},import.meta.url))).then(adaptSwiftWasm)",
+                quote(&format!("./{file}"))
+            ),
+            WasmAdapter::Kotlin(_, _) => format!(
+                "WebAssembly.compileStreaming(fetch(new URL({},import.meta.url)),KOTLIN_WASM_OPTIONS).then(w=>adaptKotlinWasm(w,$ki{i}))",
+                quote(&format!("./{file}"))
+            ),
         }
     };
     if multi {

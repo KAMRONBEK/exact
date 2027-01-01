@@ -3,16 +3,6 @@
 
 import CExactLibrary
 
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Android)
-  import Android
-#elseif canImport(Musl)
-  import Musl
-#endif
-
 /// Default bounded capacity for `EveryStream` (`every-value` / lossless) streams.
 public let defaultEveryStreamCapacity: UInt32 = 64
 
@@ -47,7 +37,7 @@ public struct Bytes: Equatable, Sendable {
     return lhs.withUnsafeBytes { a in
       rhs.withUnsafeBytes { b in
         guard let pa = a.baseAddress, let pb = b.baseAddress else { return a.isEmpty && b.isEmpty }
-        return memcmp(pa, pb, a.count) == 0
+        return exactBytesEqual(pa, pb, count: a.count)
       }
     }
   }
@@ -95,7 +85,7 @@ internal final class LatestChannel<Element: ExactStreamPayload>: AnyStreamSource
 {
   private let call: UInt64
   private let shared: SharedState
-  private var mutex = pthread_mutex_t()
+  private let mutex = ExactMutex()
   private var pending: Element?
   private var notified = false
   private var closedByHost = false
@@ -104,30 +94,22 @@ internal final class LatestChannel<Element: ExactStreamPayload>: AnyStreamSource
   init(call: UInt64, shared: SharedState) {
     self.call = call
     self.shared = shared
-    pthread_mutex_init(&mutex, nil)
-  }
-
-  deinit {
-    pthread_mutex_destroy(&mutex)
   }
 
   var isClosed: Bool {
-    pthread_mutex_lock(&mutex)
-    let value = closedByHost || closedBySender
-    pthread_mutex_unlock(&mutex)
-    return value
+    mutex.withLock { closedByHost || closedBySender }
   }
 
   func trySend(_ value: Element) -> StreamTrySendResult {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closedByHost || closedBySender {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return .closed
     }
     pending = value
     let shouldWake = !notified
     notified = true
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake {
       shared.wakeStream(call)
     }
@@ -135,32 +117,32 @@ internal final class LatestChannel<Element: ExactStreamPayload>: AnyStreamSource
   }
 
   func closeFromSender() {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closedByHost || closedBySender {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     closedBySender = true
     let shouldWake = !notified
     notified = true
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake {
       shared.wakeStream(call)
     }
   }
 
   func drain(emit: (StreamSampleWire) -> Void) -> Bool {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     notified = false
     if closedByHost {
       pending = nil
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return false
     }
     let item = pending
     pending = nil
     let ended = closedBySender
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if let item {
       emit(item.intoStreamWire())
     }
@@ -170,10 +152,10 @@ internal final class LatestChannel<Element: ExactStreamPayload>: AnyStreamSource
   func grantDemand(_ credits: UInt32) {}
 
   func closeFromHost() {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     closedByHost = true
     pending = nil
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
   }
 }
 
@@ -182,8 +164,8 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
 {
   private let call: UInt64
   private let shared: SharedState
-  private var mutex = pthread_mutex_t()
-  private var spaceCond = pthread_cond_t()
+  private let mutex = ExactMutex()
+  private let spaceCond = ExactCondVar()
   private var queue: [Element] = []
   private var credits: Int
   private var notified = false
@@ -196,37 +178,27 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
     self.call = call
     self.credits = Int(max(1, capacity))
     self.shared = shared
-    pthread_mutex_init(&mutex, nil)
-    pthread_cond_init(&spaceCond, nil)
-  }
-
-  deinit {
-    pthread_cond_destroy(&spaceCond)
-    pthread_mutex_destroy(&mutex)
   }
 
   var isClosed: Bool {
-    pthread_mutex_lock(&mutex)
-    let value = closedByHost || closedBySender
-    pthread_mutex_unlock(&mutex)
-    return value
+    mutex.withLock { closedByHost || closedBySender }
   }
 
   func trySend(_ value: Element) -> StreamTrySendResult {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closedByHost || closedBySender {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return .closed
     }
     if credits == 0 {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return .full
     }
     credits -= 1
     queue.append(value)
     let shouldWake = !notified
     notified = true
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake {
       shared.wakeStream(call)
     }
@@ -240,9 +212,9 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
   }
 
   private func attemptSendOrWait(_ value: Element) -> SendStep {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closedByHost || closedBySender {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return .closed
     }
     if credits > 0 {
@@ -250,7 +222,7 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
       queue.append(value)
       let shouldWake = !notified
       notified = true
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return .sent(shouldWake: shouldWake)
     }
     nextWaiterId &+= 1
@@ -258,7 +230,7 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
     let wid = nextWaiterId
     let waiter = Waiter<Void>()
     waiters[wid] = waiter
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     return .wait(wid, waiter)
   }
 
@@ -286,40 +258,38 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
   }
 
   private func removeWaiter(_ wid: UInt64) {
-    pthread_mutex_lock(&mutex)
-    waiters.removeValue(forKey: wid)
-    pthread_mutex_unlock(&mutex)
+    mutex.withLock { _ = waiters.removeValue(forKey: wid) }
   }
 
   func sendBlocking(_ value: Element) throws {
-    if shared.isOnTurnThread() {
+    if exactIsWasm || shared.isOnTurnThread() {
       throw ExactError.code(
         "E_WOULD_DEADLOCK",
         "sendBlocking cannot run on the library turn thread; use `try await send(_:)` instead"
       )
     }
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     while !closedByHost && !closedBySender && credits == 0 {
-      pthread_cond_wait(&spaceCond, &mutex)
+      spaceCond.wait(mutex)
     }
     if closedByHost || closedBySender {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       throw ExactError.code("E_CLOSED", "the stream closed")
     }
     credits -= 1
     queue.append(value)
     let shouldWake = !notified
     notified = true
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake {
       shared.wakeStream(call)
     }
   }
 
   func closeFromSender() {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closedByHost || closedBySender {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     closedBySender = true
@@ -327,8 +297,8 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
     notified = true
     let pendingWaiters = Array(waiters.values)
     waiters.removeAll()
-    pthread_cond_broadcast(&spaceCond)
-    pthread_mutex_unlock(&mutex)
+    spaceCond.broadcast()
+    mutex.unlock()
     let err = ExactError.code("E_CLOSED", "the stream closed")
     for w in pendingWaiters { w.resolve(.failure(err)) }
     if shouldWake {
@@ -337,17 +307,17 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
   }
 
   func drain(emit: (StreamSampleWire) -> Void) -> Bool {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     notified = false
     if closedByHost {
       queue.removeAll()
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return false
     }
     let items = queue
     queue.removeAll(keepingCapacity: true)
     let ended = closedBySender
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     for item in items {
       emit(item.intoStreamWire())
     }
@@ -355,27 +325,27 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
   }
 
   func grantDemand(_ delta: UInt32) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closedByHost || closedBySender {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     credits += Int(delta)
     let pendingWaiters = Array(waiters.values)
     waiters.removeAll()
-    pthread_cond_broadcast(&spaceCond)
-    pthread_mutex_unlock(&mutex)
+    spaceCond.broadcast()
+    mutex.unlock()
     for w in pendingWaiters { w.resolve(.success(())) }
   }
 
   func closeFromHost() {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     closedByHost = true
     queue.removeAll()
     let pendingWaiters = Array(waiters.values)
     waiters.removeAll()
-    pthread_cond_broadcast(&spaceCond)
-    pthread_mutex_unlock(&mutex)
+    spaceCond.broadcast()
+    mutex.unlock()
     let err = ExactError.code("E_CLOSED", "the stream closed")
     for w in pendingWaiters { w.resolve(.failure(err)) }
   }

@@ -23,8 +23,8 @@ Each compiled language uses a fixed file name beside `app.contract`:
 | [Zig](zig.md) | `app.zig` | macOS, iOS, watchOS, widgets, Android, Web, Linux, Windows, `exact test` | None |
 | [Laser S](laser-s.md) | `app.lsr` | macOS, iOS, watchOS, widgets, Android, Web, Linux, `exact test` | Refused: Windows |
 | [Blood](blood.md) | `app.blood` | macOS, iOS, watchOS, widgets, Web, Linux, Windows, `exact test` | Refused: Android |
-| [Swift](swift.md) | `app.swift` | macOS 14.0+, iOS 16.0+, watchOS 26.0+, Apple widgets, `exact test` (macOS) | Not yet: Android, Web, Linux, Windows |
-| [Kotlin](kotlin.md) | `app.kt` | Android (API 29+), Web (Wasm-GC), `exact test` (JVM) | Not yet: macOS, iOS, watchOS, Linux, Windows |
+| [Swift](swift.md) | `app.swift` | macOS 14.0+, iOS 16.0+, watchOS 26.0+, widgets, Android, Web, Linux, Windows, `exact test` | None |
+| [Kotlin](kotlin.md) | `app.kt` | macOS, iOS, Android (API 29+), Web (Wasm-GC), Linux, Windows, `exact test` | Not yet: watchOS |
 | [Alien](alien.md) | `app.aln` | macOS, iOS, Android (`arm64-v8a`), Web, Linux, `exact test` | Refused: `armeabi-v7a`; not yet: watchOS, Windows |
 
 - **Apple minimum versions for `app.swift`:** requires macOS 14.0+, iOS 16.0+,
@@ -37,9 +37,8 @@ Each compiled language uses a fixed file name beside `app.contract`:
 - **Android ABIs:** `app.kt` runs on ART on Android API 29+. `app.aln` builds
   for `arm64-v8a` only and refuses `armeabi-v7a`.
 - **Host refusals:** `exact check <host>` stops when an app includes a language
-  that host does not support (for example, `web.app-code` on the web for
-  `app.swift`, or `check.finding` on Android for `app.blood` and on Windows for
-  `app.lsr`).
+  that host does not support (for example, `check.finding` on Android for
+  `app.blood` and on Windows for `app.lsr`).
 
 ## Combine languages in one app
 
@@ -195,15 +194,15 @@ Android when scheduling background work).
 | Zig (`app.zig`) | Zig `0.15.2` on `PATH` or pointed to by `EXACT_ZIG` |
 | Laser S (`app.lsr`) | Python 3, a C compiler (`clang` with the `wasm32` target for web builds), and Laser S at commit `ccbb448` pointed to by `EXACT_LASER_S` |
 | Blood (`app.blood`) | Blood `0.0.28` on `PATH` or pointed to by `EXACT_BLOOD`, a C compiler for native hosts (LLVM `clang.exe` via `BLOOD_CC` or `PATH` on Windows), and `wasm-ld` (`lld` on `PATH` or `BLOOD_WASM_LD`) for web builds |
-| Swift (`app.swift`) | Xcode (Swift 6) on macOS |
-| Kotlin (`app.kt`) | JDK 17+ pointed to by `EXACT_JAVA_HOME`, Kotlin pointed to by `EXACT_KOTLIN_HOME` (Kotlin 2.5+ with `kotlinc-js` and `kotlin-stdlib-wasm-js.klib` for web builds), and Android SDK for Android builds |
+| Swift (`app.swift`) | Xcode (Swift 6) for Apple hosts. Android, web, Linux and Windows builds need Swift 6.4.4 pointed to by `EXACT_SWIFT_TOOLCHAIN`, as [the Swift guide](swift.md#where-it-runs) describes |
+| Kotlin (`app.kt`) | JDK 17+ pointed to by `EXACT_JAVA_HOME`. Android and web builds need Kotlin 2.5.0 pointed to by `EXACT_KOTLIN_HOME`, and Android also the Android SDK. macOS, iOS, Linux and Windows builds need Kotlin/Native 2.5.0 pointed to by `EXACT_KOTLIN_NATIVE_HOME`, as [the Kotlin guide](kotlin.md#where-it-runs) describes |
 | Alien (`app.aln`) | Alien `0.1.1` on `PATH` or pointed to by `EXACT_ALIEN`, plus a C compiler for native hosts (web compiles straight to plain WebAssembly) |
 
 ## Development, hot reload, and limits
 
 `exact check` type-checks compiled app code against `app.contract` and refuses
 missing grants, host mismatches, or duplicate source exports. `exact test` runs
-compiled app code natively (or on the JVM for `app.kt`), and `exact test web`
+compiled app code natively (or on the JVM for `app.kt` on macOS and Linux), and `exact test web`
 runs its WebAssembly build in Chrome. See
 [Answer a request from compiled app code](testing.md#answer-a-request-from-compiled-app-code).
 
@@ -243,7 +242,7 @@ runs its WebAssembly build in Chrome. See
 - **Build-time web rendering:** pure sources in `app.rs`, `app.c`, `app.cpp`,
   `app.zig`, `app.lsr`, `app.blood`, and `app.aln` evaluate at build time for
   `render=build` and `web.url_states` routes. An app that contains `app.kt`
-  cannot evaluate any compiled source at build time, including pure sources in
+  or `app.swift` cannot evaluate any compiled source at build time, including pure sources in
   its other compiled files, and `app.ts` sources that call direct `"exact:app"`
   functions cannot run on build-time routes; render routes that read those
   sources with `render=client`. For request rendering, `render_compiled` refuses

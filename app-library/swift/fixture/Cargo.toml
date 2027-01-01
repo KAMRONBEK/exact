@@ -1,6 +1,6 @@
 [package]
 name = "exact-library-swift-fixture"
-description = "The small app library in Swift, built with swiftc on Apple systems (LLP 1279, step 1)."
+description = "The small app library in Swift, built with swiftc on Apple, Android, Linux, and Windows (LLP 1279, step 1 & 6e)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,10 +11,10 @@ test = false
 bench = false
 doctest = false
 
-[target.'cfg(target_vendor = "apple")'.dependencies]
+[dependencies]
 exact-library-abi = { path = "../../abi" }
 
-[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+[dev-dependencies]
 exact-app = { path = "../../sdk" }
 exact-js-value = { path = "../../../js/value" }
 exact-library-carrier = { path = "../../carrier" }

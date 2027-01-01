@@ -9,6 +9,36 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) fn copy_libraries(
+    dir: &Path,
+    lib: &Path,
+    surfaces: bool,
+    app_code: bool,
+) -> std::io::Result<()> {
+    use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
+    for file in fs::read_dir(dir)? {
+        let file = file?;
+        let name = file.file_name();
+        let text = name.to_string_lossy();
+        // This private staging directory contains the runtime dependencies selected by the linker.
+        let runtime = app_code
+            && text.starts_with("lib")
+            && text.ends_with(".so")
+            && text != api::app_code::FILE
+            && file.file_type()?.is_file();
+        if runtime || text.starts_with(MODULE) {
+            fs::copy(dir.join(&name), lib.join(&name))?;
+        }
+    }
+    if surfaces {
+        fs::copy(dir.join(api::surfaces::FILE), lib.join(api::surfaces::FILE))?;
+    }
+    if app_code {
+        fs::copy(dir.join(api::app_code::FILE), lib.join(api::app_code::FILE))?;
+    }
+    Ok(())
+}
+
 pub(super) fn collection_inputs(
     root: &Path,
     map: &contract::SourceMap,
@@ -334,6 +364,24 @@ pub(super) fn systemd_timer_cleanup_scripts(root: &Path, app_id: &str) -> std::i
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn debian_keeps_the_swift_runtime_beside_the_app_library() {
+        let stage = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let files = [
+            super::api::app_code::FILE,
+            "libswiftCore.so",
+            "libdispatch.so",
+        ];
+        for name in files {
+            std::fs::write(stage.path().join(name), name).unwrap();
+        }
+        super::copy_libraries(stage.path(), dest.path(), false, true).unwrap();
+        for name in files {
+            assert!(dest.path().join(name).is_file(), "{name}");
+        }
+    }
+
     use ring::signature::{Ed25519KeyPair, KeyPair};
     use sha2::{Digest, Sha256};
 

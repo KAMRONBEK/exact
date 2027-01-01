@@ -478,6 +478,10 @@ name = "kotlin_phone_check_emulator"
 path = "tests/kotlin_phone_check_emulator.rs"
 
 [[test]]
+name = "swift_phone_check_emulator"
+path = "tests/swift_phone_check_emulator.rs"
+
+[[test]]
 name = "phone_check_emulator"
 path = "tests/phone_check_emulator.rs"
 

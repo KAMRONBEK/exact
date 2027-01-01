@@ -35,7 +35,7 @@ pub(crate) enum SwiftVersionReq {
 }
 
 impl SwiftVersionReq {
-    fn to_swift_decl(&self) -> String {
+    pub(crate) fn to_swift_decl(&self) -> String {
         match self {
             Self::From(v) => format!("from: {v:?}"),
             Self::Exact(v) => format!("exact: {v:?}"),
@@ -91,6 +91,14 @@ pub(crate) fn load_swift_config(app: &Path, target: &str) -> Result<SwiftConfig,
                 Some("watchos")
             } else if target.contains("-ios") {
                 Some("ios")
+            } else if target.contains("android") {
+                Some("android")
+            } else if target.starts_with("wasm32") {
+                Some("web")
+            } else if target.contains("linux") {
+                Some("linux")
+            } else if target.contains("windows") {
+                Some("windows")
             } else {
                 None
             };
@@ -388,10 +396,44 @@ fn resolve_swift_package_dir(app: &Path, rel: &str, field: &str) -> Result<PathB
     Ok(canon)
 }
 
-fn dump_package_json(pkg_dir: &Path) -> Result<Value, String> {
-    let out = Command::new("xcrun")
-        .args(["swift", "package", "--package-path"])
-        .arg(pkg_dir)
+fn dump_package_json_with(pkg_dir: &Path, swift_bin: Option<&Path>) -> Result<Value, String> {
+    let mut cmd = if let Some(bin) = swift_bin {
+        let mut c = Command::new(bin);
+        c.args(["package", "--package-path"]);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = Command::new("xcrun");
+        c.args(["swift", "package", "--package-path"]);
+        c
+    } else {
+        let tc = crate::swift_sdk::find_swift_org_toolchain(&[], false)?;
+        let mut c = Command::new(&tc.swift);
+        c.args(["package", "--package-path"]);
+        c
+    };
+    #[cfg(windows)]
+    {
+        if let Ok(tc) = crate::swift_sdk::find_swift_org_toolchain(&[], false) {
+            if let Ok(sdk) = crate::swift_sdk::find_windows_swift_sdk(&tc, &[]) {
+                cmd.env("SDKROOT", &sdk);
+            }
+            let rt_bins = crate::swift_sdk::find_windows_swift_runtime_bins(&tc, &[]);
+            if !rt_bins.is_empty() {
+                let mut merged = std::ffi::OsString::new();
+                for d in &rt_bins {
+                    merged.push(d);
+                    merged.push(";");
+                }
+                if let Some(cur) = std::env::var_os("PATH") {
+                    merged.push(cur);
+                }
+                cmd.env("PATH", merged);
+            }
+        }
+    }
+    let clean_pkg = crate::c::msvc_path(pkg_dir);
+    let out = cmd
+        .arg(&clean_pkg)
         .arg("dump-package")
         .output()
         .map_err(|e| format!("swift package dump-package ({}): {e}", pkg_dir.display()))?;
@@ -404,6 +446,10 @@ fn dump_package_json(pkg_dir: &Path) -> Result<Value, String> {
     }
     serde_json::from_slice(&out.stdout)
         .map_err(|e| format!("parse dump-package JSON for {}: {e}", pkg_dir.display()))
+}
+
+fn dump_package_json(pkg_dir: &Path) -> Result<Value, String> {
+    dump_package_json_with(pkg_dir, None)
 }
 
 /// Parses `<app>/Package.swift` via `swift package dump-package` so authors can declare Swift
@@ -540,10 +586,25 @@ fn parse_dump_requirement(val: Option<&Value>) -> Result<SwiftVersionReq, String
     Err("Package.swift remote dependency has an unsupported version requirement.".into())
 }
 
+pub(crate) fn local_package_identity_and_products_with(
+    pkg_dir: &Path,
+    swift_bin: &Path,
+) -> Result<(String, Vec<String>, Value), String> {
+    let dump = dump_package_json_with(pkg_dir, Some(swift_bin))?;
+    extract_local_identity_and_products(pkg_dir, dump)
+}
+
 fn local_package_identity_and_products(
     pkg_dir: &Path,
 ) -> Result<(String, Vec<String>, Value), String> {
     let dump = dump_package_json(pkg_dir)?;
+    extract_local_identity_and_products(pkg_dir, dump)
+}
+
+fn extract_local_identity_and_products(
+    pkg_dir: &Path,
+    dump: Value,
+) -> Result<(String, Vec<String>, Value), String> {
     let identity = pkg_dir
         .file_name()
         .and_then(|s| s.to_str())
@@ -574,9 +635,38 @@ fn local_package_identity_and_products(
 /// description: `Package.swift`, `Package.resolved`, custom and default target paths,
 /// `publicHeadersPath`, declared `resources`, local `binaryTarget` `.xcframework` paths, and
 /// nested local `fileSystem` package dependencies.
+pub(crate) fn collect_local_package_inputs_with(
+    pkg_dir: &Path,
+    dump: &Value,
+    swift_bin: &Path,
+    visited_pkgs: &mut BTreeSet<PathBuf>,
+    local_pkg_dirs: &mut Vec<PathBuf>,
+    out_files: &mut BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    collect_local_package_inputs_impl(
+        pkg_dir,
+        dump,
+        Some(swift_bin),
+        visited_pkgs,
+        local_pkg_dirs,
+        out_files,
+    )
+}
+
 fn collect_local_package_inputs(
     pkg_dir: &Path,
     dump: &Value,
+    visited_pkgs: &mut BTreeSet<PathBuf>,
+    local_pkg_dirs: &mut Vec<PathBuf>,
+    out_files: &mut BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    collect_local_package_inputs_impl(pkg_dir, dump, None, visited_pkgs, local_pkg_dirs, out_files)
+}
+
+fn collect_local_package_inputs_impl(
+    pkg_dir: &Path,
+    dump: &Value,
+    swift_bin: Option<&Path>,
     visited_pkgs: &mut BTreeSet<PathBuf>,
     local_pkg_dirs: &mut Vec<PathBuf>,
     out_files: &mut BTreeSet<PathBuf>,
@@ -676,10 +766,11 @@ fn collect_local_package_inputs(
                 canon_pkg.join(dep_path)
             };
             if full.join("Package.swift").is_file() {
-                let dep_dump = dump_package_json(&full)?;
-                collect_local_package_inputs(
+                let dep_dump = dump_package_json_with(&full, swift_bin)?;
+                collect_local_package_inputs_impl(
                     &full,
                     &dep_dump,
+                    swift_bin,
                     visited_pkgs,
                     local_pkg_dirs,
                     out_files,
@@ -736,7 +827,7 @@ fn collect_path_recursive(path: &Path, out: &mut BTreeSet<PathBuf>) {
     }
 }
 
-fn remote_package_identity(url: &str) -> String {
+pub(crate) fn remote_package_identity(url: &str) -> String {
     let trimmed = url.trim_end_matches('/').trim_end_matches(".git");
     trimmed
         .rsplit(['/', ':'])

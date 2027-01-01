@@ -95,8 +95,34 @@ pub fn render_swift_entry(ir: &AppIr, direct_labels: &SwiftDirectLabels) -> Stri
          \x20 _: UnsafePointer<exact_platform>?\n\
          ) -> UnsafePointer<exact_library> {\n\
          \x20 ExactAppEntry.table.pointer\n\
+         }\n\n\
+         #if arch(wasm32)\n\
+         @_cdecl(\"exact_library\")\n\
+         public func exactWasmLibrary() -> UnsafePointer<exact_library> {\n\
+         \x20 ExactAppEntry.table.pointer\n\
+         }\n\n\
+         @_cdecl(\"exact_open\")\n\
+         public func exactWasmOpenEntry(\n\
+         \x20 _ host: UnsafePointer<exact_host>?\n\
+         ) -> UnsafeMutableRawPointer? {\n\
+         \x20 ExactApp.exactWasmOpen(host, table: ExactAppEntry.table.pointer)\n\
          }\n",
     );
+    for f in &ir.direct_functions {
+        let ident = raw_ident(&f.name);
+        let _ = write!(
+            out,
+            "\n@_cdecl(\"exact_function_{}\")\n\
+             public func exactWasmDirect_{ident}(\n\
+             \x20 _ args: UnsafePointer<exact_direct_arg>?,\n\
+             \x20 _ out: UnsafeMutableRawPointer?\n\
+             ) -> Int32 {{\n\
+             \x20 exactDirect_{ident}(args, out)\n\
+             }}\n",
+            f.name
+        );
+    }
+    out.push_str("#endif\n");
     out
 }
 

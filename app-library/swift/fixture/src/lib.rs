@@ -1,8 +1,8 @@
-//! The notes app library in Swift, built on Apple systems only (LLP 1279, step 1).
-#[cfg(target_vendor = "apple")]
+//! The notes and test app libraries in Swift (LLP 1279, step 1 & 6e).
+#[cfg(exact_swift_fixture)]
 use exact_library_abi as abi;
 
-#[cfg(target_vendor = "apple")]
+#[cfg(exact_swift_fixture)]
 extern "C" {
     /// The notes library in Swift.
     pub fn exact_library_notes_swift(platform: *const abi::Platform) -> *const abi::Library;

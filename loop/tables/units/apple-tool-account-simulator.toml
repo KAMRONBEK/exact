@@ -12,6 +12,7 @@ paths = [
   "kernel/schema/tests/support/title_groups.rs",
   "contract/corpus/show-file.contract",
   "Cargo.lock",
+  "app-library/phone-check-swift",
   "apple",
   "apps/apple-appearance",
   "apps/apple-gestures/ink",

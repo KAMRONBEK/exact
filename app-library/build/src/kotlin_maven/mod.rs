@@ -1,10 +1,13 @@
 //! Gradle-free Maven/Gradle package resolver, AAR/JAR unpacker, lock file (`kotlin.lock.json`),
 //! and `code.kotlin` configuration loader for `app.kt` (LLP 1279 D6).
 
+mod cinterop;
 mod gradle_module;
 mod pom;
 mod unpack;
 mod version;
+
+pub(crate) use cinterop::KotlinCinterop;
 
 #[cfg(test)]
 mod tests;
@@ -49,6 +52,8 @@ pub(crate) struct KotlinConfig {
     pub(crate) plugins: Vec<String>,
     pub(crate) coroutines: Option<bool>,
     pub(crate) flags: Vec<String>,
+    pub(crate) cinterop: Vec<KotlinCinterop>,
+    pub(crate) frameworks: Vec<String>,
     pub(crate) manifest_placeholders: BTreeMap<String, ManifestPlaceholder>,
     pub(crate) watch: Vec<PathBuf>,
 }
@@ -214,6 +219,16 @@ pub(crate) fn load_kotlin_config(app: &Path, target: &str) -> Result<KotlinConfi
         Some("web")
     } else if target.contains("android") {
         Some("android")
+    } else if target.contains("-apple-darwin") {
+        Some("macos")
+    } else if target.contains("-apple-ios") {
+        Some("ios")
+    } else if target.contains("-apple-watchos") {
+        Some("watchos")
+    } else if target.contains("linux") {
+        Some("linux")
+    } else if target.contains("windows") {
+        Some("windows")
     } else {
         None
     };
@@ -304,7 +319,7 @@ fn merge_kotlin_layer(
             .ok_or_else(|| format!("app.json: `code.{ctx}.libraries` must be a list."))?;
         for item in arr {
             let rel = item.as_str().ok_or_else(|| {
-                format!("app.json: `code.{ctx}.libraries` entries must be .jar or .aar paths.")
+                format!("app.json: `code.{ctx}.libraries` entries must be paths to .klib files for Kotlin/Native or .jar or .aar files for the JVM or Android.")
             })?;
             let path = resolve_file(app, rel, &format!("code.{ctx}.libraries"))?;
             if !out.local_jars.contains(&path) {
@@ -352,6 +367,12 @@ fn merge_kotlin_layer(
             }
             out.flags.push(f.to_owned());
         }
+    }
+    if let Some(ci) = obj.get("cinterop") {
+        cinterop::parse_cinterop_entries(app, ctx, ci, &mut out.cinterop, &mut out.watch)?;
+    }
+    if let Some(fws) = obj.get("frameworks") {
+        cinterop::parse_frameworks(ctx, fws, &mut out.frameworks)?;
     }
     if let Some(phs) = obj.get("manifestPlaceholders") {
         let map = phs.as_object().ok_or_else(|| {

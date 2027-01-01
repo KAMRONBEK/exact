@@ -108,23 +108,18 @@ fn swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web() {
         ("refresh", true),
     ];
     for &(cap, kotlin_web_works) in rows {
-        let src = suite_root.join(cap);
         for &(lang, run_web, web_works) in &[
-            (Language::Swift, false, false),
+            (
+                Language::Swift,
+                exact_library_build::check_swift_wasm_tools().is_ok(),
+                kotlin_web_works,
+            ),
             (Language::Kotlin, true, kotlin_web_works),
         ] {
             if !exact_library_build::test_compiler(lang) {
                 continue;
             }
-            let dir = tempfile::tempdir().unwrap();
-            for shared in ["app.json", "app.contract", "app.test.contract"] {
-                fs::copy(src.join(shared), dir.path().join(shared)).unwrap();
-            }
-            fs::copy(
-                src.join(lang.file_name()),
-                dir.path().join(lang.file_name()),
-            )
-            .unwrap();
+            let dir = crate::app_code_suite::stage_cell(cap, lang.id());
             let hostless = exact(&["test", dir.path().to_str().unwrap()], dir.path());
             assert_all_tests_passed(&hostless, &format!("{cap}/{}/hostless", lang.file_name()));
             if run_web {
@@ -479,7 +474,12 @@ val exactApp = exactExport(direct = listOf("ping", "greet", "checkErr"))
     let cases: &[(&str, Language, &str, bool)] = &[
         ("rust", Language::Rust, rust_src, true),
         ("c", Language::C, c_src, true),
-        ("swift", Language::Swift, swift_src, false),
+        (
+            "swift",
+            Language::Swift,
+            swift_src,
+            exact_library_build::check_swift_wasm_tools().is_ok(),
+        ),
         ("kotlin", Language::Kotlin, kotlin_src, true),
         ("alien", Language::Alien, alien_src, true),
     ];

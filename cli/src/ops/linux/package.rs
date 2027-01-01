@@ -1,6 +1,5 @@
 //! Packs an app for Debian and the systems made from it.
 use super::{api, app_code, copy_fonts, copy_media};
-use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -138,23 +137,12 @@ pub(super) fn debian(
     }
     copy_fonts(dir, plan, &lib)?;
     copy_media(dir, plan, &lib).map_err(std::io::Error::other)?;
-    for file in fs::read_dir(dir)? {
-        let name = file?.file_name();
-        if name.to_string_lossy().starts_with(MODULE) {
-            fs::copy(dir.join(&name), lib.join(&name))?;
-        }
-    }
+    app_code::copy_libraries(dir, &lib, app.surfaces.is_some(), app.app_code.is_some())?;
     if dir.join("evolution.json").is_file() {
         fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
     }
     if api::live::receipt(app).is_some() && dir.join(api::live::FILE).is_file() {
         fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
-    }
-    if app.surfaces.is_some() {
-        fs::copy(dir.join(api::surfaces::FILE), lib.join(api::surfaces::FILE))?;
-    }
-    if app.app_code.is_some() {
-        fs::copy(dir.join(api::app_code::FILE), lib.join(api::app_code::FILE))?;
     }
     let (details, comment) = if let Some(profile) = app.regions {
         fs::copy(dir.join("regions.json"), lib.join("regions.json"))?;

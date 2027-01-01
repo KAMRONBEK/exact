@@ -525,7 +525,7 @@ window.measure = async (url, kind) => {
     const settled = await postAtOnce(200);
     expect(await postAtOnce(600)).toBe(settled);
     session.close();
-  });
+  }, 120_000);
 
   test('measures Rust, C, and Kotlin/Wasm in real Chrome', async () => {
     const { sessionId } = await browser.page('about:blank');

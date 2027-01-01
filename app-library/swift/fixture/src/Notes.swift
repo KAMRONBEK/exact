@@ -1,7 +1,6 @@
 // One small app library in Swift, matching `app-library/fixtures/src/lib.rs` and `notes.c`.
 
 import CExactLibrary
-import Darwin
 @_spi(ExactTesting) import ExactApp
 
 private let notesURL = "https://notes.test/notes"
@@ -28,28 +27,14 @@ private let sourceNames = [
 private struct Crash: Error {}
 
 private final class AtomicFlag: @unchecked Sendable {
-  private var mutex = pthread_mutex_t()
-  private var value = false
-
-  init() {
-    pthread_mutex_init(&mutex, nil)
-  }
-
-  deinit {
-    pthread_mutex_destroy(&mutex)
-  }
+  private let box = ExactLockedBox(false)
 
   func set() {
-    pthread_mutex_lock(&mutex)
-    value = true
-    pthread_mutex_unlock(&mutex)
+    box.withLock { $0 = true }
   }
 
   func get() -> Bool {
-    pthread_mutex_lock(&mutex)
-    let current = value
-    pthread_mutex_unlock(&mutex)
-    return current
+    box.withLock { $0 }
   }
 }
 

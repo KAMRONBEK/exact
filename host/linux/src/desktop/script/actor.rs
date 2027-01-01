@@ -163,8 +163,9 @@ pub fn run() -> Result<(), String> {
         let http = app.app_code.as_ref().is_some_and(|code| code.http);
         let folder = (dev && plan.router.is_some()).then(|| data_dir(&app).ok());
         let folder = folder.flatten();
+        let identity = crate::app_code::AppIdentity::new(&app.id, app.dev);
         let open = move |plan: &Plan| {
-            let code = AppCode::open_file(&path, Some(digest), plan, http)?;
+            let code = AppCode::open_file(&path, Some(digest), plan, http, identity.clone())?;
             let code = code.with_dev_nav(folder.clone());
             client.clone().beside(code, plan)
         };

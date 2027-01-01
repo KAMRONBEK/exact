@@ -15,6 +15,7 @@ struct PreviewKey {
 }
 
 pub(super) struct MacosRunner {
+    kotlin: app_code::KotlinNativeDevCompiler,
     pub(super) store: Option<preview::Store>,
     pub(super) data_dir: Option<PathBuf>,
     pub(super) sharing: Option<Sharing>,
@@ -78,6 +79,7 @@ impl MacosRunner {
             generation: 0,
             current_bundle: None,
             current_executable: None,
+            kotlin: Default::default(),
             code: None,
             running: None,
             preview_key: None,
@@ -293,7 +295,7 @@ impl MacosRunner {
             minimum: &state.minimum,
             plan: None,
         };
-        let built = match code_build.compile_bundle() {
+        let built = match code_build.compile_bundle_for_edit(Some(&mut self.kotlin)) {
             Ok(built) => built,
             Err(why) => return Some(Err(why.into())),
         };

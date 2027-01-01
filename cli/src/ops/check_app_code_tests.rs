@@ -1,3 +1,22 @@
+const SWIFT_GREETING: &str = r#"import ExactApp
+
+final class Notes {
+  func greeting() -> String { "hi" }
+}
+
+let exactApp = exactExport(Notes.self, "greeting")
+"#;
+
+fn sdk_available(tools: Result<(), String>) -> bool {
+    let Err(reason) = tools else { return true };
+    assert!(
+        std::env::var_os("EXACT_REQUIRE_ALL_LANGS").is_none_or(|v| v != "1"),
+        "{reason}"
+    );
+    eprintln!("skipped: {reason}");
+    false
+}
+
 #[test]
 fn android_app_rs_refuses_unsupported_combinations_and_admits_standalone() {
     let app = tempfile::tempdir().unwrap();
@@ -62,7 +81,7 @@ fn android_app_rs_refuses_unsupported_combinations_and_admits_standalone() {
     assert_eq!(collection.result["ok"], true, "{:?}", collection.findings);
     write("app.contract", contract);
 
-    // Standalone app.c passes check android; app.swift and duplicate source ownership are refused.
+    // Removing the duplicate owner leaves a standalone C source.
     write("app.json", app_json);
     write(
         "app.c",
@@ -88,26 +107,15 @@ EXACT_EXPORT(App, greeting);
     assert_eq!(c_rel.result["ok"], true, "{:?}", c_rel.findings);
 
     std::fs::remove_file(app.path().join("app.c")).unwrap();
-    write(
-        "app.swift",
-        "let exactApp = exactExport(Notes.self, \"greeting\")\n",
-    );
-    for verb in ["check", "build"] {
-        let swift = run(&[verb, "android"]);
-        assert_ne!(
-            swift.verdict,
-            exact_op::Verdict::Pass,
-            "{verb}: {:?}",
-            swift.findings
-        );
-        assert!(
-            swift
-                .findings
-                .iter()
-                .any(|f| f.message.contains("app.swift") && f.message.contains("Android")),
-            "{verb}: {:?}",
-            swift.findings
-        );
+    write("app.swift", SWIFT_GREETING);
+    if sdk_available(exact_library_build::check_swift_android_tools()) {
+        for args in [
+            &["check", "android"][..],
+            &["build", "android", "--plan"][..],
+        ] {
+            let swift = run(args);
+            assert_eq!(swift.exit_code, 0, "{args:?}: {:?}", swift.findings);
+        }
     }
 }
 
@@ -206,7 +214,7 @@ impl CheckApp {
         coll.findings
     );
 
-    // Restore clean contract and verify duplicate source ownership and `app.swift` are refused on web.
+    // Both verbs must name the two owners of greeting.
     std::fs::write(root.join("app.contract"), contract).unwrap();
     std::fs::write(
         root.join("app.c"),
@@ -234,21 +242,25 @@ EXACT_EXPORT(App, greeting);
 
     std::fs::remove_file(root.join("app.rs")).unwrap();
     std::fs::remove_file(root.join("app.c")).unwrap();
-    std::fs::write(
-        root.join("app.swift"),
-        "let exactApp = exactExport(CheckApp.self, \"greeting\")\n",
-    )
-    .unwrap();
+    if !sdk_available(exact_library_build::check_swift_wasm_tools()) {
+        return;
+    }
+    let file = root.join("app.swift");
     for verb in ["check", "build"] {
-        let swift = crate::run(&[verb.into(), "web".into()], root);
-        assert_ne!(swift.exit_code, 0, "{verb} web with app.swift must fail");
+        let args = [verb.into(), "web".into()];
+        std::fs::write(&file, SWIFT_GREETING).unwrap();
+        let ok = crate::run(&args, root);
+        assert_eq!(ok.exit_code, 0, "{verb}: {:?}", ok.findings);
+
+        std::fs::write(&file, SWIFT_GREETING.replace(r#""hi""#, "42")).unwrap();
+        let bad = crate::run(&args, root);
+        assert_ne!(bad.exit_code, 0);
         assert!(
-            swift
-                .findings
+            bad.findings
                 .iter()
-                .any(|f| f.message.contains("app.swift") && f.message.contains("web")),
+                .any(|f| f.message.contains("app.swift") && f.message.contains("String")),
             "{verb}: {:?}",
-            swift.findings
+            bad.findings
         );
     }
 }
@@ -887,8 +899,6 @@ impl FieldbookApp {
     write("app.json", app_json);
     write("app.contract", contract);
 
-    // Standalone app.c passes on both Linux and Windows; app.swift and app.kt are refused with
-    // one actionable sentence each.
     std::fs::remove_file(root.join("app.rs")).unwrap();
     write(
         "app.c",
@@ -913,27 +923,30 @@ impl FieldbookApp {
     }
     std::fs::remove_file(root.join("app.c")).unwrap();
 
-    for (file, body) in [
-        (
-            "app.swift",
-            "let exactApp = exactExport(Notes.self, \"greeting\")\n",
-        ),
+    let kotlin_greeting = r#"import exact.app.*
+
+class Notes {
+    fun greeting(): String = "hi"
+}
+
+val exactApp = exactExport(::Notes, "greeting")
+"#;
+    use exact_library_build::{check_kotlin_native_tools, test_compiler, Language};
+    for (file, body, available) in [
+        ("app.swift", SWIFT_GREETING, test_compiler(Language::Swift)),
         (
             "app.kt",
-            "val exactApp = exactExport(::Notes, \"greeting\")\n",
+            kotlin_greeting,
+            sdk_available(check_kotlin_native_tools(&[])),
         ),
     ] {
+        if !available {
+            continue;
+        }
         write(file, body);
-        for (host, label) in [("linux", "Linux"), ("windows", "Windows")] {
+        for host in ["linux", "windows"] {
             let out = run(&["check", host]);
-            assert_eq!(out.result["ok"], false, "{host} {file}");
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|f| f.message.contains(file) && f.message.contains(label)),
-                "{host} {file}: {:?}",
-                out.findings
-            );
+            assert_eq!(out.exit_code, 0, "{host} {file}: {:?}", out.findings);
         }
         std::fs::remove_file(root.join(file)).unwrap();
     }

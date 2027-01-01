@@ -1,7 +1,7 @@
 //! Protocol and runtime tests for Swift 5b (WebSockets, streaming HTTP, uploads, transfers)
 //! and 5c (device packages, @MainActor Platform.mainThread cancellation, streams + backpressure +
 //! sendBlocking deadlock guard + zero-copy Bytes, and refresh) (LLP 1279 steps 5b, 5c).
-#![cfg(target_vendor = "apple")]
+#![cfg(exact_swift_fixture)]
 
 use exact_library_abi as abi;
 use exact_library_carrier::{

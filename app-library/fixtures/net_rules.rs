@@ -4,8 +4,9 @@
 
 use exact_library_abi as abi;
 use exact_library_carrier::{
-    Carrier, ClockSample, Failure, HttpStreamEvent, Library, PackageEvent, PackageReply, Replies,
-    Request, ServiceError, ServiceOp, ServiceReply, Services, Table, Token, WsEventWire,
+    Carrier, ClockSample, Failure, HttpStreamEvent, Library, MainClosure, PackageEvent,
+    PackageReply, Replies, Request, ServiceError, ServiceOp, ServiceReply, Services, Table, Token,
+    WsEventWire,
 };
 use exact_plan::Value;
 use std::{
@@ -77,9 +78,13 @@ impl Host {
     }
 
     fn ask(&self, source: &str) -> Asked {
+        self.ask_tables(source, vec![])
+    }
+
+    fn ask_tables(&self, source: &str, tables: Vec<Table>) -> Asked {
         let (tx, rx) = channel();
         let args = Value::list(vec![]).to_bytes();
-        let id = self.carrier.ask(source, args, vec![], move |answer| {
+        let id = self.carrier.ask(source, args, tables, move |answer| {
             let _ = tx.send(match answer {
                 Ok(answer) => {
                     let value = Value::from_bytes(answer.bytes()).unwrap();
@@ -90,6 +95,27 @@ impl Host {
             });
         });
         Asked(id, rx)
+    }
+
+    /// The answer of a language's own source, which is none of the rules.
+    #[allow(dead_code)]
+    pub fn ask_with(&self, source: &str, tables: Vec<Table>) -> String {
+        self.ask_tables(source, tables).answer()
+    }
+
+    /// What `source` wants to run on the main thread.
+    #[allow(dead_code)]
+    pub fn main_closure(&self, source: &str) -> MainClosure {
+        let _ = self.ask(source);
+        let ServiceOp::PlatformMain { closure, .. } = self.next() else {
+            panic!("expected a closure for the main thread")
+        };
+        closure
+    }
+
+    #[allow(dead_code)]
+    pub fn close(self) {
+        self.carrier.close();
     }
 
     /// The next thing the library asks for. A timer it clears is not one.

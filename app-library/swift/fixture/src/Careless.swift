@@ -1,103 +1,71 @@
 // Test-only Swift apps exercising ExactApp's executor, batch limits, table rules, and value codec.
 
 import CExactLibrary
-import Darwin
 @_spi(ExactTesting) import ExactApp
 
 private func currentTid() -> UInt64 {
-  var tid: UInt64 = 0
-  pthread_threadid_np(nil, &tid)
-  return tid
+  exactCurrentThreadID()
 }
 
-private final class TestProbe: @unchecked Sendable {
-  private var mutex = pthread_mutex_t()
+private struct ProbeState {
   var readAtClose: Int32 = -1
   var deinitCount: UInt32 = 0
   var bgFinished: Bool = false
   var bgBytesOk: Bool = false
+}
 
-  init() {
-    pthread_mutex_init(&mutex, nil)
-  }
-
-  deinit {
-    pthread_mutex_destroy(&mutex)
-  }
+private final class TestProbe: @unchecked Sendable {
+  private let state = ExactLockedBox(ProbeState())
 
   func setReadAtClose(_ ok: Bool) {
-    pthread_mutex_lock(&mutex)
-    readAtClose = ok ? 1 : 0
-    pthread_mutex_unlock(&mutex)
+    state.withLock { $0.readAtClose = ok ? 1 : 0 }
   }
 
   func takeReadAtClose() -> Int32 {
-    pthread_mutex_lock(&mutex)
-    let value = readAtClose
-    readAtClose = -1
-    pthread_mutex_unlock(&mutex)
-    return value
+    state.withLock {
+      let value = $0.readAtClose
+      $0.readAtClose = -1
+      return value
+    }
   }
 
   func resetCloseProbes() {
-    pthread_mutex_lock(&mutex)
-    deinitCount = 0
-    bgFinished = false
-    bgBytesOk = false
-    pthread_mutex_unlock(&mutex)
+    state.withLock {
+      $0.deinitCount = 0
+      $0.bgFinished = false
+      $0.bgBytesOk = false
+    }
   }
 
   func recordDeinit() {
-    pthread_mutex_lock(&mutex)
-    deinitCount += 1
-    pthread_mutex_unlock(&mutex)
+    state.withLock { $0.deinitCount += 1 }
   }
 
   func loadDeinitCount() -> UInt32 {
-    pthread_mutex_lock(&mutex)
-    let value = deinitCount
-    pthread_mutex_unlock(&mutex)
-    return value
+    state.withLock { $0.deinitCount }
   }
 
   func recordBgDone(bytesOk: Bool) {
-    pthread_mutex_lock(&mutex)
-    bgFinished = true
-    bgBytesOk = bytesOk
-    pthread_mutex_unlock(&mutex)
+    state.withLock {
+      $0.bgFinished = true
+      $0.bgBytesOk = bytesOk
+    }
   }
 
   func loadBgStatus() -> Int32 {
-    pthread_mutex_lock(&mutex)
-    let status: Int32 = !bgFinished ? 0 : (bgBytesOk ? 2 : 1)
-    pthread_mutex_unlock(&mutex)
-    return status
+    state.withLock { !$0.bgFinished ? 0 : ($0.bgBytesOk ? 2 : 1) }
   }
 }
 
 private final class AtomicFlag: @unchecked Sendable {
-  private var mutex = pthread_mutex_t()
-  private var value = false
-
-  init() {
-    pthread_mutex_init(&mutex, nil)
-  }
-
-  deinit {
-    pthread_mutex_destroy(&mutex)
-  }
+  private let box = ExactLockedBox(false)
 
   func set() {
-    pthread_mutex_lock(&mutex)
-    value = true
-    pthread_mutex_unlock(&mutex)
+    box.withLock { $0 = true }
   }
 
   func get() -> Bool {
-    pthread_mutex_lock(&mutex)
-    let current = value
-    pthread_mutex_unlock(&mutex)
-    return current
+    box.withLock { $0 }
   }
 }
 

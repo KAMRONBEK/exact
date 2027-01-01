@@ -11,6 +11,12 @@ fn main() {
     println!("cargo::rerun-if-env-changed=EXACT_KOTLIN_HOME");
     println!("cargo::rerun-if-env-changed=ANDROID_HOME");
 
+    if cfg!(target_os = "windows") {
+        // Windows runs `app.kt` natively through Kotlin/Native (`kotlin_native_net_rules`), not
+        // the POSIX `dlopen(libjvm)` JNI fixture.
+        return;
+    }
+
     let (Some(java_home), Some(kotlin_home)) =
         (env_path("EXACT_JAVA_HOME"), env_path("EXACT_KOTLIN_HOME"))
     else {

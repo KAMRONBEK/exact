@@ -552,10 +552,12 @@ internal class ServiceRuntime(private val rt: Runtime) {
         val tIter = timers.entries.iterator()
         while (tIter.hasNext()) {
             val e = tIter.next()
-            if (e.value.first == callId) {
+            val timerId = e.key
+            val entry = e.value
+            if (entry.first == callId) {
                 tIter.remove()
-                e.value.second.cancelWith(dropErr)
-                emitTimerClear(e.key)
+                entry.second.cancelWith(dropErr)
+                emitTimerClear(timerId)
             }
         }
         val sIter = serviceReplies.entries.iterator()

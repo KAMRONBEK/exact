@@ -37,7 +37,7 @@ The first build from a source checkout compiles the Android host, which can take
 
 When you save an edit, Exact builds and installs the APK again and restarts the app.
 
-- An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.kt`, or `app.aln` on `arm64-v8a`) reopens at the page it showed. Other apps reopen at their starting screen.
+- An app with [compiled app code](../compiled-app-code.md) reopens at the page it showed. Other apps reopen at their starting screen.
 - An edit to compiled app code alone is faster: Exact compiles only that code (`libexact_app_code.so`, or a child-first DEX via a warm JVM worker for `app.kt`-only apps) and sends it to the installed app. If the edit changes which functions the file exports, or the signature of one that `app.ts` calls, Exact builds the whole APK. Omit `--host-pack` for apps with compiled app code.
 - If the check or build fails after an edit, the terminal shows the error and the installed app stays as it was. Save a fix to try again. A failure when the command starts ends it.
 
@@ -86,7 +86,7 @@ To package an APK on Windows from a prepared Android host stage, pass `--host-pa
 Windows Android builds refuse the following (build on macOS or Linux instead):
 
 - `--release` (except offline Play exports below), `--profile app-drop`, `--abis` and any `host.android.abis` other than `["arm64-v8a"]`. Signed updates (`delivery.json`) are left out with a warning.
-- `app.ts`, [compiled app code](../compiled-app-code.md) (such as `app.rs`, `app.c`, `app.kt`, or `app.aln`), `collection` declarations, embedded games (`worlds`), GPU canvases (`surfaces`), `rust.module.package` live queries and apps that read or offer home-screen widgets (declared home-screen widgets are omitted).
+- `app.ts`, [compiled app code](../compiled-app-code.md), `collection` declarations, embedded games (`worlds`), GPU canvases (`surfaces`), `rust.module.package` live queries and apps that read or offer home-screen widgets (declared home-screen widgets are omitted).
 - In a source build without `--host-pack`, features outside the plain Contract subset above, such as `routes`, `timers`, `keyframes`, `persist`, custom fonts, vectors, video, audio, native views, sign-in (`auth`), packages and composition events (`compositionstart`, `compositionend` and `isComposing`).
 - With `--host-pack`, `event_streams`, app sources, native views and `local/*` modules. Adding `--link-resources` also refuses custom fonts, vectors, video, audio, declared sounds, sign-in and package extensions.
 

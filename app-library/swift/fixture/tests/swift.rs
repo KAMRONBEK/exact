@@ -1,5 +1,5 @@
 //! The shared library tests plus Swift-specific executor, codec, and limit tests (LLP 1279).
-#![cfg(target_vendor = "apple")]
+#![cfg(exact_swift_fixture)]
 
 use exact_js_value::slab::{encode_rows, ColumnKind, SlabLayout, StringOffsetUnit};
 use exact_library_abi as abi;
@@ -890,7 +890,9 @@ fn swift_service_protocol_edge_cases_cleanup_same_batch_and_mismatch() {
     use exact_library_carrier::{
         BgReply, FileChangeEvent, FileReply, LifeTaskReply, ServiceOp, ServiceReply,
     };
+    #[cfg(unix)]
     use std::io::Read as _;
+    #[cfg(unix)]
     use std::os::unix::{io::IntoRawFd as _, net::UnixStream};
 
     enum SvcHeard {
@@ -953,34 +955,37 @@ fn swift_service_protocol_edge_cases_cleanup_same_batch_and_mismatch() {
     assert_eq!(task_id, 77);
 
     // 2. Early-cancel of Files.openPicked -> late reply emits FILE_CLOSE_PICKED AND closes fd.
-    let (mut peer_read, peer_write) = UnixStream::pair().unwrap();
-    peer_read
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .unwrap();
-    let raw_fd = peer_write.into_raw_fd();
-    let (id, _ans) = ask("svc open picked");
-    let ServiceOp::File { token, .. } = next_op() else {
-        panic!("expected File op for openPicked");
-    };
-    carrier.drop_call(id);
-    let meta = Value::list(vec![
-        Value::Number(88.0),
-        Value::some(Value::str("/tmp/picked.txt")),
-        Value::some(Value::Number(raw_fd as f64)),
-    ])
-    .to_bytes();
-    replies.give_service(
-        token,
-        ServiceReply::File(Ok(FileReply { data: None, meta })),
-    );
-    let ServiceOp::File { req, .. } = next_op() else {
-        panic!("expected File close-picked op");
-    };
-    assert_eq!(req.action, abi::file_action::CLOSE_PICKED);
-    assert_eq!(Value::from_bytes(&req.extra), Ok(Value::Number(88.0)));
-    // Peer EOF confirms `raw_fd` was genuinely closed by the SDK.
-    let mut b = [0u8; 1];
-    assert_eq!(peer_read.read(&mut b).unwrap(), 0, "fd should be closed");
+    #[cfg(unix)]
+    {
+        let (mut peer_read, peer_write) = UnixStream::pair().unwrap();
+        peer_read
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let raw_fd = peer_write.into_raw_fd();
+        let (id, _ans) = ask("svc open picked");
+        let ServiceOp::File { token, .. } = next_op() else {
+            panic!("expected File op for openPicked");
+        };
+        carrier.drop_call(id);
+        let meta = Value::list(vec![
+            Value::Number(88.0),
+            Value::some(Value::str("/tmp/picked.txt")),
+            Value::some(Value::Number(raw_fd as f64)),
+        ])
+        .to_bytes();
+        replies.give_service(
+            token,
+            ServiceReply::File(Ok(FileReply { data: None, meta })),
+        );
+        let ServiceOp::File { req, .. } = next_op() else {
+            panic!("expected File close-picked op");
+        };
+        assert_eq!(req.action, abi::file_action::CLOSE_PICKED);
+        assert_eq!(Value::from_bytes(&req.extra), Ok(Value::Number(88.0)));
+        // Peer EOF confirms `raw_fd` was genuinely closed by the SDK.
+        let mut b = [0u8; 1];
+        assert_eq!(peer_read.read(&mut b).unwrap(), 0, "fd should be closed");
+    }
 
     // 3. Early-cancel of Files.watch -> late reply emits FILE_WATCH_STOP.
     let (id, _ans) = ask("svc watch first");

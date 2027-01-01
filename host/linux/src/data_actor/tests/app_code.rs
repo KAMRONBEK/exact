@@ -1,6 +1,6 @@
 //! The client beside the compiled sources of app.rs.
 use super::*;
-use crate::app_code::{AppCode, ScriptWithAppCode};
+use crate::app_code::{AppCode, AppIdentity, ScriptWithAppCode};
 use exact_app::__private::{Answer as Given, Answering, App, RawTable, Value as Native};
 use exact_library_session::{abi, AppLibraries};
 use std::cell::Cell;
@@ -39,7 +39,8 @@ fn the_client_ends_once_while_compiled_code_is_still_at_work() {
     let libraries = Box::leak(Box::new(AppLibraries::linked(entries, "")));
     let open = || {
         let plan = contract::compile(APP).unwrap();
-        let app_code = AppCode::open_linked(libraries, &plan, false).unwrap();
+        let identity = AppIdentity::new("test.desktop.actor", false);
+        let app_code = AppCode::open_linked(libraries, &plan, false, identity).unwrap();
         let keep = app_code.lending(keeping(None));
         let files = Default::default();
         let network = Network::new(true);

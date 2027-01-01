@@ -1,14 +1,14 @@
 //! Times the calls of LLP 1279 D1 for Rust, C, and Swift side by side:
 //! `cargo run --release -p exact-library-swift-fixture --example cost_swift`.
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(not(exact_swift_fixture))]
 fn main() {}
 
-#[cfg(target_vendor = "apple")]
+#[cfg(exact_swift_fixture)]
 fn main() {
     apple::run();
 }
 
-#[cfg(target_vendor = "apple")]
+#[cfg(exact_swift_fixture)]
 mod apple {
     use exact_js_value::slab::{encode_rows, ColumnKind, SlabLayout, StringOffsetUnit};
     use exact_library_abi as abi;

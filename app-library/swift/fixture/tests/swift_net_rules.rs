@@ -1,5 +1,5 @@
 //! `app.swift` follows the rules of `app-library/fixtures/net_rules.rs`.
-#![cfg(target_vendor = "apple")]
+#![cfg(exact_swift_fixture)]
 
 use exact_library_abi as abi;
 use exact_library_carrier::Library;

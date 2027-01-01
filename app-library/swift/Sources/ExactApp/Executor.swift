@@ -3,24 +3,8 @@
 
 import CExactLibrary
 
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Android)
-  import Android
-#elseif canImport(Musl)
-  import Musl
-#endif
-
 internal func currentThreadID() -> UInt64 {
-  #if canImport(Darwin)
-    var tid: UInt64 = 0
-    pthread_threadid_np(nil, &tid)
-    return tid
-  #else
-    return UInt64(UInt(bitPattern: pthread_self()))
-  #endif
+  exactCurrentThreadID()
 }
 
 private struct AutoHoldEntry {
@@ -32,8 +16,8 @@ private struct AutoHoldEntry {
 /// Cross-thread state belonging to one open library. Nothing is shared across openings (P12).
 internal final class SharedState: @unchecked Sendable {
   let host: exact_host
-  private var mutex = pthread_mutex_t()
-  private var released = pthread_cond_t()
+  private let mutex = ExactMutex()
+  private let released = ExactCondVar()
   private var queue: [UnownedJob] = []
   private var turning = false
   private var closing = false
@@ -66,13 +50,6 @@ internal final class SharedState: @unchecked Sendable {
 
   init(host: exact_host) {
     self.host = host
-    pthread_mutex_init(&mutex, nil)
-    pthread_cond_init(&released, nil)
-  }
-
-  deinit {
-    pthread_cond_destroy(&released)
-    pthread_mutex_destroy(&mutex)
   }
 
   func wakeHost() {
@@ -80,17 +57,17 @@ internal final class SharedState: @unchecked Sendable {
   }
 
   func enqueue(_ job: UnownedJob) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     queue.append(job)
     if closing {
-      pthread_cond_broadcast(&released)
+      released.broadcast()
     }
     let shouldWake = !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake {
       wakeHost()
     }
@@ -98,58 +75,58 @@ internal final class SharedState: @unchecked Sendable {
 
   func prependJobs(_ jobs: ArraySlice<UnownedJob>) {
     guard !jobs.isEmpty else { return }
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if !closed {
       queue.insert(contentsOf: jobs, at: 0)
     }
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
   }
 
   func beginTurn(tid: UInt64) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     turning = true
     activeTid = tid
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
   }
 
   func isOnTurnThread() -> Bool {
     let tid = currentThreadID()
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     let matches = turning && activeTid == tid
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     return matches
   }
 
   func takeQueuedJobs() -> [UnownedJob] {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if queue.isEmpty {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return []
     }
     let batch = queue
     queue.removeAll(keepingCapacity: true)
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     return batch
   }
 
   func drainFree(limit: Int) -> [UInt64] {
     guard limit > 0 else { return [] }
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if free.isEmpty {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return []
     }
     let count = min(free.count, limit)
     let taken = Array(free[0..<count])
     free.removeFirst(count)
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     return taken
   }
 
   /// Registers an incoming typed `Table<Row>` so it emits `EXACT_KEEP` only if still live at turn
   /// end, costing zero ABI messages when dropped within the same turn.
   func acquireAutoHold(handle: UInt64) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if var existing = autoHeld[handle] {
       existing.count += 1
       autoHeld[handle] = existing
@@ -157,13 +134,13 @@ internal final class SharedState: @unchecked Sendable {
       autoHeld[handle] = AutoHoldEntry(count: 1, pendingKeep: true, keptSent: false)
       newAutoKeeps.append(handle)
     }
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
   }
 
   func releaseAutoHold(handle: UInt64) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     guard var existing = autoHeld[handle] else {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     existing.count -= 1
@@ -173,23 +150,23 @@ internal final class SharedState: @unchecked Sendable {
       if emitRelease {
         free.append(handle)
       }
-      pthread_cond_broadcast(&released)
+      released.broadcast()
       let shouldWake = emitRelease && !turning && !closing && !closed
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       if shouldWake {
         wakeHost()
       }
     } else {
       autoHeld[handle] = existing
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
     }
   }
 
   /// Collects handles that arrived in this turn and are still live as typed `Table<Row>` values.
   func takeAutoKeeps() -> [UInt64] {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     guard !newAutoKeeps.isEmpty else {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return []
     }
     var out: [UInt64] = []
@@ -203,14 +180,21 @@ internal final class SharedState: @unchecked Sendable {
       }
     }
     newAutoKeeps.removeAll(keepingCapacity: true)
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     return out
   }
 
+  /// How many tables of this turn can still need a record that keeps them.
+  func arrivedTables() -> Int {
+    mutex.lock()
+    defer { mutex.unlock() }
+    return newAutoKeeps.count
+  }
+
   /// Finishes the turn under a single mutex acquisition, collecting any pending auto-keeps,
-  /// released handles, and whether another turn is needed.
-  func finishTurn() -> (autoKeeps: [UInt64], freed: [UInt64], hasMoreWork: Bool) {
-    pthread_mutex_lock(&mutex)
+  /// released handles, and whether another turn is needed. Handles beyond `records` wait for it.
+  func finishTurn(records: Int) -> (autoKeeps: [UInt64], freed: [UInt64], hasMoreWork: Bool) {
+    mutex.lock()
     var autoKeeps: [UInt64] = []
     if !newAutoKeeps.isEmpty {
       for handle in newAutoKeeps {
@@ -224,13 +208,8 @@ internal final class SharedState: @unchecked Sendable {
       }
       newAutoKeeps.removeAll(keepingCapacity: true)
     }
-    let freed: [UInt64]
-    if free.isEmpty {
-      freed = []
-    } else {
-      freed = free
-      free.removeAll(keepingCapacity: true)
-    }
+    let freed = Array(free.prefix(max(0, records - autoKeeps.count)))
+    free.removeFirst(freed.count)
     turning = false
     activeTid = 0
     let hasMoreWork =
@@ -238,21 +217,21 @@ internal final class SharedState: @unchecked Sendable {
       || !closedPickedLeases.isEmpty || !stoppedWatches.isEmpty || !cancelledHttp.isEmpty
       || !closedUploads.isEmpty || !closedSockets.isEmpty || !unsubscribedPkgSubs.isEmpty
       || !readyStreams.isEmpty || refreshAllFlag || !refreshNames.isEmpty
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     return (autoKeeps, freed, hasMoreWork)
   }
 
   /// Consumes one `EXACT_KEPT` acknowledgment for an auto-kept typed `Table<Row>`.
   func consumeAutoKeepAck(handle: UInt64) -> Bool {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     let existed = pendingAutoKeeps.remove(handle) != nil
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     return existed
   }
 
   /// Ends the turn and returns whether queued jobs or pending releases need another turn.
   func endTurn() -> Bool {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     turning = false
     activeTid = 0
     let hasWork =
@@ -260,158 +239,158 @@ internal final class SharedState: @unchecked Sendable {
       || !closedPickedLeases.isEmpty || !stoppedWatches.isEmpty || !cancelledHttp.isEmpty
       || !closedUploads.isEmpty || !closedSockets.isEmpty || !unsubscribedPkgSubs.isEmpty
       || !readyStreams.isEmpty || refreshAllFlag || !refreshNames.isEmpty
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     return hasWork
   }
 
   func scheduleTimerClear(_ timerId: UInt64) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     cancelledTimers.append(timerId)
     let shouldWake = !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake { wakeHost() }
   }
 
   func scheduleLifeEndTask(_ taskId: UInt64) {
     guard taskId != 0 else { return }
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     endedLifeTasks.append(taskId)
     let shouldWake = !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake { wakeHost() }
   }
 
   func scheduleClosePicked(_ leaseId: UInt64) {
     guard leaseId != 0 else { return }
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     closedPickedLeases.append(leaseId)
     let shouldWake = !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake { wakeHost() }
   }
 
   func scheduleStopWatch(_ watchId: UInt64) {
     guard watchId != 0 else { return }
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     stoppedWatches.append(watchId)
     let shouldWake = !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake { wakeHost() }
   }
 
   func scheduleUnsubscribeLife(_ subId: UInt64) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if !closed {
       unsubscribedLifeSubs.append(subId)
     }
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
   }
 
   func scheduleHttpCancel(_ requestId: UInt64) {
     guard requestId != 0 else { return }
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     cancelledHttp.append(requestId)
     let shouldWake = !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake { wakeHost() }
   }
 
   func scheduleUploadClose(_ upload: UploadChannelState) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     closedUploads.append(upload)
     let shouldWake = !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake { wakeHost() }
   }
 
   func scheduleWsClose(_ socketId: UInt64) {
     guard socketId != 0 else { return }
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     closedSockets.append(socketId)
     let shouldWake = !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake { wakeHost() }
   }
 
   func scheduleUnsubscribeTransfer(_ subId: UInt64) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if !closed {
       unsubscribedTransfers.append(subId)
     }
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
   }
 
   func scheduleUnsubscribePackage(_ subId: UInt64) {
     guard subId != 0 else { return }
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     unsubscribedPkgSubs.append(subId)
     let shouldWake = !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake { wakeHost() }
   }
 
   func wakeStream(_ call: UInt64) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     let inserted = readyStreams.insert(call).inserted
     let shouldWake = inserted && !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake { wakeHost() }
   }
 
   func pushRefreshAll() {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     let needWake = !refreshAllFlag && refreshNames.isEmpty
     refreshAllFlag = true
     refreshNames.removeAll(keepingCapacity: true)
     let shouldWake = needWake && !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake { wakeHost() }
   }
 
   func pushRefreshNames(_ names: [String]) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if closed || refreshAllFlag {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     let wasEmpty = refreshNames.isEmpty
@@ -421,14 +400,14 @@ internal final class SharedState: @unchecked Sendable {
       }
     }
     let shouldWake = wasEmpty && !refreshNames.isEmpty && !turning && !closing
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     if shouldWake { wakeHost() }
   }
 
   func takeReadyStreamsAndRefreshes() -> (
     streams: [UInt64], refreshAll: Bool, refreshNames: [String]
   ) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     let streams: [UInt64]
     if readyStreams.isEmpty {
       streams = []
@@ -440,7 +419,7 @@ internal final class SharedState: @unchecked Sendable {
     refreshAllFlag = false
     let names = refreshNames
     if !names.isEmpty { refreshNames.removeAll(keepingCapacity: true) }
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     return (streams, all, names)
   }
 
@@ -449,7 +428,7 @@ internal final class SharedState: @unchecked Sendable {
     transferSubs: [UInt64],
     pkgSubs: [UInt64]
   ) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     let hc = cancelledHttp
     let cu = closedUploads
     let wc = closedSockets
@@ -460,7 +439,7 @@ internal final class SharedState: @unchecked Sendable {
     if !wc.isEmpty { closedSockets.removeAll(keepingCapacity: true) }
     if !ts.isEmpty { unsubscribedTransfers.removeAll(keepingCapacity: true) }
     if !ps.isEmpty { unsubscribedPkgSubs.removeAll(keepingCapacity: true) }
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     return (hc, cu, wc, ts, ps)
   }
 
@@ -468,7 +447,7 @@ internal final class SharedState: @unchecked Sendable {
     timers: [UInt64], lifeTasks: [UInt64], pickedLeases: [UInt64], watches: [UInt64],
     lifeSubs: [UInt64]
   ) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     let t = cancelledTimers
     let lt = endedLifeTasks
     let pl = closedPickedLeases
@@ -479,38 +458,38 @@ internal final class SharedState: @unchecked Sendable {
     if !pl.isEmpty { closedPickedLeases.removeAll(keepingCapacity: true) }
     if !w.isEmpty { stoppedWatches.removeAll(keepingCapacity: true) }
     if !ls.isEmpty { unsubscribedLifeSubs.removeAll(keepingCapacity: true) }
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     return (t, lt, pl, w, ls)
   }
 
   func beginClosing() {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     closing = true
     turning = false
     activeTid = 0
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
   }
 
   func markClosed() {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     closing = false
     closed = true
     queue.removeAll()
     pendingAutoKeeps.removeAll()
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
   }
 
   func addHolds(handle: UInt64, count: Int) {
     guard count > 0 else { return }
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     held[handle, default: 0] += count
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
   }
 
   func releaseHold(handle: UInt64) {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     guard let current = held[handle] else {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return
     }
     let next = current - 1
@@ -520,33 +499,36 @@ internal final class SharedState: @unchecked Sendable {
       if emitRelease {
         free.append(handle)
       }
-      pthread_cond_broadcast(&released)
+      released.broadcast()
       let shouldWake = emitRelease && !turning && !closing && !closed
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       if shouldWake {
         wakeHost()
       }
     } else {
       held[handle] = next
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
     }
   }
 
   func waitForAllHoldsReleased(drain: ([UnownedJob]) -> Void) {
+    if exactIsWasm {
+      return
+    }
     while true {
-      pthread_mutex_lock(&mutex)
+      mutex.lock()
       while (!held.isEmpty || !autoHeld.isEmpty) && queue.isEmpty {
-        pthread_cond_wait(&released, &mutex)
+        released.wait(mutex)
       }
       if held.isEmpty && autoHeld.isEmpty {
-        pthread_mutex_unlock(&mutex)
+        mutex.unlock()
         return
       }
       let batch = queue
       queue.removeAll(keepingCapacity: true)
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       drain(batch)
-      sched_yield()
+      exactYieldThread()
     }
   }
 }
@@ -781,17 +763,11 @@ internal final class ExecutorDriver: @unchecked Sendable {
 /// Bridges an asynchronous result or cancellation onto a `CheckedContinuation`, ensuring the
 /// continuation is resumed at most once even if cancellation races with completion across threads.
 internal final class Waiter<T: Sendable>: @unchecked Sendable {
-  private var mutex = pthread_mutex_t()
+  private let mutex = ExactMutex()
   private var continuation: CheckedContinuation<T, any Error>?
   private var resolved: Result<T, any Error>?
 
-  init() {
-    pthread_mutex_init(&mutex, nil)
-  }
-
-  deinit {
-    pthread_mutex_destroy(&mutex)
-  }
+  init() {}
 
   func wait() async throws -> T {
     try await wait(onCancel: nil)
@@ -800,13 +776,13 @@ internal final class Waiter<T: Sendable>: @unchecked Sendable {
   func wait(onCancel extraCancel: (@Sendable () -> Void)?) async throws -> T {
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
-        pthread_mutex_lock(&mutex)
+        mutex.lock()
         if let resolved {
-          pthread_mutex_unlock(&mutex)
+          mutex.unlock()
           continuation.resume(with: resolved)
         } else {
           self.continuation = continuation
-          pthread_mutex_unlock(&mutex)
+          mutex.unlock()
         }
       }
     } onCancel: {
@@ -818,22 +794,20 @@ internal final class Waiter<T: Sendable>: @unchecked Sendable {
 
   /// False once the wait has a result or was cancelled.
   var isWaiting: Bool {
-    pthread_mutex_lock(&mutex)
-    defer { pthread_mutex_unlock(&mutex) }
-    return resolved == nil
+    mutex.withLock { resolved == nil }
   }
 
   @discardableResult
   func resolve(_ result: Result<T, any Error>) -> Bool {
-    pthread_mutex_lock(&mutex)
+    mutex.lock()
     if resolved != nil {
-      pthread_mutex_unlock(&mutex)
+      mutex.unlock()
       return false
     }
     resolved = result
     let continuation = self.continuation
     self.continuation = nil
-    pthread_mutex_unlock(&mutex)
+    mutex.unlock()
     continuation?.resume(with: result)
     return true
   }
@@ -869,20 +843,14 @@ internal struct WaiterQueue<T: Sendable> {
   }
 }
 
-/// Tracks one POSIX thread started by `ExactApp.thread` so the library joins it before closing.
+/// Tracks one OS thread started by `ExactApp.thread` so the library joins it before closing.
 internal final class TrackedThread: @unchecked Sendable {
-  private var mutex = pthread_mutex_t()
-  private var finished = false
+  private let finished = ExactLockedBox(false)
   private var runBody: (@Sendable () -> (@Sendable () -> Void))?
-  var handle: pthread_t?
+  var handle: ExactThreadHandle?
 
   init(_ body: @escaping @Sendable () -> (@Sendable () -> Void)) {
     self.runBody = body
-    pthread_mutex_init(&mutex, nil)
-  }
-
-  deinit {
-    pthread_mutex_destroy(&mutex)
   }
 
   private func takeAndRun() -> (@Sendable () -> Void)? {
@@ -895,36 +863,14 @@ internal final class TrackedThread: @unchecked Sendable {
     // Destroy `runBody` and everything `work` captured (such as `Kept`) and mark `finished`
     // before resolving the waiter so the woken turn reaps the thread and releases the hold at once.
     let notify = takeAndRun()
-    pthread_mutex_lock(&mutex)
-    finished = true
-    pthread_mutex_unlock(&mutex)
+    finished.withLock { $0 = true }
     notify?()
   }
 
   var isFinished: Bool {
-    pthread_mutex_lock(&mutex)
-    let value = finished
-    pthread_mutex_unlock(&mutex)
-    return value
+    finished.withLock { $0 }
   }
 }
-
-#if canImport(Darwin)
-  private let threadEntry: @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? = {
-    raw in
-    let tracked = Unmanaged<TrackedThread>.fromOpaque(raw).takeRetainedValue()
-    tracked.execute()
-    return nil
-  }
-#else
-  private let threadEntry: @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? = {
-    raw in
-    guard let raw else { return nil }
-    let tracked = Unmanaged<TrackedThread>.fromOpaque(raw).takeRetainedValue()
-    tracked.execute()
-    return nil
-  }
-#endif
 
 /// Runs `work` on a new OS thread and returns its result on the library's turn thread.
 /// The library waits for all threads started through this function before `close` returns.
@@ -947,18 +893,9 @@ public func thread<T: Sendable>(
     }
     return { waiter.resolve(outcome) }
   }
-  #if canImport(Darwin)
-    var handle: pthread_t?
-  #else
-    var handle = pthread_t()
-  #endif
-  let raw = Unmanaged.passRetained(tracked).toOpaque()
-  let status = pthread_create(&handle, nil, threadEntry, raw)
-  if status != 0 {
-    Unmanaged<TrackedThread>.fromOpaque(raw).release()
-    throw ExactError.code("E_THREAD", "pthread_create failed with code \(status)")
+  tracked.handle = try exactSpawnThread {
+    tracked.execute()
   }
-  tracked.handle = handle
   runtime.registerThread(tracked)
   return try await waiter.wait()
 }

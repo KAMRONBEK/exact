@@ -752,3 +752,236 @@ component App:
         "expected app.cpp in dataActor overlap diagnostic: {diags:?}"
     );
 }
+
+#[test]
+fn app_swift_builds_wasm_module_direct_functions_and_packages() {
+    // 1. check_swift_wasm refuses invalid wasm and missing exports even without the SDK installed.
+    assert!(check_swift_wasm(b"not wasm").is_err());
+    let empty_wasm = b"\x00asm\x01\x00\x00\x00";
+    let err = check_swift_wasm(empty_wasm).unwrap_err();
+    assert!(err.contains("requires one"), "{err}");
+
+    if exact_library_build::check_swift_wasm_tools().is_err() {
+        assert!(
+            std::env::var_os("EXACT_REQUIRE_ALL_LANGS").is_none_or(|v| v != "1"),
+            "EXACT_REQUIRE_ALL_LANGS=1 requires Swift 6.4.4 WebAssembly SDK"
+        );
+        return;
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let pkg_dir = app.join("Packages/WasmKit");
+    fs::create_dir_all(pkg_dir.join("Sources/WasmCxx/include")).unwrap();
+    fs::create_dir_all(pkg_dir.join("Sources/WasmKit")).unwrap();
+
+    fs::write(
+        pkg_dir.join("Package.swift"),
+        r#"// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(
+  name: "WasmKit",
+  products: [.library(name: "WasmKit", targets: ["WasmKit"])],
+  targets: [
+    .target(name: "WasmCxx", publicHeadersPath: "include"),
+    .target(name: "WasmKit", dependencies: ["WasmCxx"]),
+  ]
+)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        pkg_dir.join("Sources/WasmCxx/include/wasm_cxx.h"),
+        "#ifdef __cplusplus\nextern \"C\" {\n#endif\nint wasm_cxx_sum(void);\n#ifdef __cplusplus\n}\n#endif\n",
+    )
+    .unwrap();
+    fs::write(
+        pkg_dir.join("Sources/WasmCxx/wasm_cxx.cpp"),
+        "#include \"wasm_cxx.h\"\nextern \"C\" int wasm_cxx_sum(void) { return 40 + 2; }\n",
+    )
+    .unwrap();
+    fs::write(
+        pkg_dir.join("Sources/WasmKit/WasmKit.swift"),
+        "import WasmCxx\npublic func wasmKitLabel() -> String { \"pkg=\\(wasm_cxx_sum())\" }\n",
+    )
+    .unwrap();
+
+    let contract = r#"type Order = {
+  price: number,
+  quantity: number,
+  active: bool,
+  name: string,
+}
+
+type DirectSummary = {
+  amount: number,
+  count: number,
+}
+
+component App:
+  resource greeting = greeting() as shape string
+  resource directReport = directReport() as shape string
+  view:
+    column:
+      text greeting
+      text directReport
+"#;
+    let manifest = json!({
+        "app": { "id": "dev.exact.swiftweb", "name": "SwiftWeb" },
+        "grants": ["net.fetch http://127.0.0.1:4799"],
+        "code": {
+            "swift": {
+                "packages": [{ "path": "Packages/WasmKit" }]
+            }
+        }
+    })
+    .to_string();
+    fs::write(app.join("app.json"), &manifest).unwrap();
+    fs::write(app.join("app.contract"), contract).unwrap();
+    fs::write(
+        app.join("app.ts"),
+        r#"import { summarizeDirect, pingDirect, greetDirect, checkDirectErr } from "exact:app";
+import { table } from "exact:table";
+
+export function directReport(): string {
+  const orders = table.Order([
+    { price: 20, quantity: 3, active: true, name: "cheap" },
+    { price: 55, quantity: 2, active: true, name: "alpha" },
+    { price: 60, quantity: 3, active: true, name: "beta" },
+  ]);
+  const out = summarizeDirect(orders, 50);
+  const u = pingDirect(1);
+  const g = greetDirect("web");
+  let err = false;
+  try { checkDirectErr(-1); } catch { err = true; }
+  return `${out.amount}:${out.count}:${typeof u}:${g}:${err}`;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.swift"),
+        r#"import ExactApp
+import ExactTypes
+import WasmKit
+
+func summarizeDirect(_ orders: Rows<Order>, _ least: Double) -> DirectSummary {
+  var amount = 0.0
+  var count = 0.0
+  for row in orders where row.active && row.price >= least {
+    amount += row.price * row.quantity
+    count += 1.0
+  }
+  return DirectSummary(amount: amount, count: count)
+}
+
+func pingDirect(_ n: Double) {}
+func greetDirect(_ name: String) -> String { name.isEmpty ? "" : "hi:\(name)" }
+func checkDirectErr(_ x: Double) throws { if x < 0.0 { throw DirectError(7) } }
+
+final class WebApp {
+  func greeting() async throws -> String {
+    "swift-web:\(wasmKitLabel())"
+  }
+}
+
+let exactApp = exactExport(
+  WebApp.self,
+  "greeting",
+  direct: "summarizeDirect", "pingDirect", "greetDirect", "checkDirectErr"
+)
+"#,
+    )
+    .unwrap();
+
+    // Release web build compiles Swift + SwiftPM C++ package to wasm32-unknown-wasip1 and stages adapter.
+    let out = temp.path().join("out-swift");
+    let built = crate::build(&Build {
+        app: app.clone(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.verdict, Verdict::Pass, "{built:?}");
+
+    let assets = out.join("assets");
+    let asset_names: Vec<String> = fs::read_dir(&assets)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        asset_names
+            .iter()
+            .any(|n| n.starts_with("exact-swift.") && n.ends_with(".mjs")),
+        "expected exact-swift adapter in assets: {asset_names:?}"
+    );
+    let entry = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            let n = p.file_name().unwrap().to_string_lossy();
+            n.starts_with("app.")
+                && n.ends_with(".mjs")
+                && fs::read_to_string(p)
+                    .is_ok_and(|s| s.contains("greeting") && s.contains("directReport"))
+        })
+        .unwrap();
+    let wasm = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "wasm"))
+        .unwrap();
+
+    let script = format!(
+        r#"
+import {{ readFileSync }} from 'node:fs';
+import {{ pathToFileURL }} from 'node:url';
+const wasmBytes = readFileSync({wasm_path});
+globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
+const mod = await import(pathToFileURL({entry_path}).href);
+console.log('G=' + await mod.greeting());
+console.log('D=' + await mod.directReport());
+mod['exact:close']();
+"#,
+        wasm_path = serde_json::to_string(&wasm.to_string_lossy().as_ref()).unwrap(),
+        entry_path = serde_json::to_string(&entry.to_string_lossy().as_ref()).unwrap(),
+    );
+    let stdout = String::from_utf8_lossy(&crate::tests::run_js(&script)).into_owned();
+    assert!(stdout.contains("G=swift-web:pkg=42"), "stdout:\n{stdout}");
+    assert!(
+        stdout.contains("D=290:2:undefined:hi:web:true"),
+        "stdout:\n{stdout}"
+    );
+
+    // P9: an app without app.swift emits zero exact-swift adapter bytes.
+    let plain_app = temp.path().join("plain-app");
+    fs::create_dir_all(&plain_app).unwrap();
+    fs::write(
+        plain_app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.plain","name":"Plain"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        plain_app.join("app.contract"),
+        "component App:\n  view:\n    text \"hi\"\n",
+    )
+    .unwrap();
+    let plain_out = temp.path().join("out-plain");
+    let plain_built = crate::build(&Build {
+        app: plain_app,
+        out: plain_out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(plain_built.verdict, Verdict::Pass, "{plain_built:?}");
+    let leaked_swift = fs::read_dir(plain_out.join("assets"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().contains("exact-swift"));
+    assert!(
+        !leaked_swift,
+        "P9 violated: exact-swift adapter leaked into non-Swift web app"
+    );
+}

@@ -16,7 +16,11 @@ public let exactErrUTF8: Int32 = -4
 @usableFromInline internal let slabFlagASCIIOnly: UInt32 = 1 << 0
 @usableFromInline internal let slabFlagStrOffsUTF16: UInt32 = 1 << 1
 @usableFromInline internal let slabFlagHasNullMask: UInt32 = 1 << 2
-@usableFromInline internal let slabMaxBytes: Int = 0xFFFF_FFF8
+#if _pointerBitWidth(_64)
+  @usableFromInline internal let slabMaxBytes: Int = 0xFFFF_FFF8
+#else
+  @usableFromInline internal let slabMaxBytes: Int = 0x7FFF_FFF8
+#endif
 
 /// Validated IBSL v1 header section bounds.
 public struct SlabHeader: Equatable, Sendable {
@@ -879,6 +883,31 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
       runtime.turn == raw.turn
     else {
       throw TableError(description: "this table was good for an earlier turn; keep it")
+    }
+    if exactIsWasm && raw.bytes.data == nil {
+      let len = raw.bytes.length
+      guard len >= slabHeaderBytes else {
+        throw ExactError.code(
+          "E_TABLE", "table schema or framing does not match \(Row.contractName)")
+      }
+      let mut = UnsafeMutablePointer<UInt8>.allocate(capacity: len)
+      defer { mut.deallocate() }
+      guard exactWasmRead(handle: raw.handle, from: 0, length: len, into: mut) else {
+        throw TableError(description: "Exact refused to read table handle \(raw.handle)")
+      }
+      let buf = UnsafeRawBufferPointer(start: mut, count: len)
+      guard
+        let header = SlabHeader.open(
+          buf,
+          schemaId: Row.schemaId,
+          rowStride: Row.rowStride,
+          hasNullMask: Row.hasNullMask
+        )
+      else {
+        throw ExactError.code(
+          "E_TABLE", "table schema or framing does not match \(Row.contractName)")
+      }
+      return Table(slabBox: SlabBox(copying: buf, header: header))
     }
     let buf =
       raw.bytes.length == 0

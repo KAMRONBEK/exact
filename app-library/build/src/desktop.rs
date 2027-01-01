@@ -249,7 +249,23 @@ pub fn build_shared(
         archives.push((lang, built.library));
     }
 
-    if target.contains("windows-msvc") {
+    if target.contains("windows-msvc") && langs.contains(&Language::Kotlin) {
+        let tools = crate::kotlin_native::find_kotlin_native_tools(env)?;
+        let objects: Vec<_> = archives.into_iter().map(|(_, lib)| lib).collect();
+        crate::kotlin_native_desktop::link_desktop_kn_cdylib(
+            target,
+            &tools,
+            env,
+            work,
+            release,
+            &entry,
+            &objects,
+            &[],
+            &link_flags,
+            EXPORT,
+            out_lib,
+        )?;
+    } else if target.contains("windows-msvc") {
         link_windows_msvc(
             work,
             target,
@@ -272,6 +288,10 @@ pub fn build_shared(
             &file_label,
         )?;
     }
+    if langs.contains(&Language::Swift) && (target.contains("linux") || target.contains("windows"))
+    {
+        crate::swift_desktop::stage_swift_desktop_runtime(target, out_lib, &[])?;
+    }
     Ok(files)
 }
 
@@ -291,8 +311,15 @@ fn link_unix(
         &map,
         &format!("{{\n  global: {EXPORT};\n  local: *;\n}};\n"),
     )?;
-    let cc = find_unix_cc(target, &[]);
-    let mut link = Command::new(&cc);
+    let mut link = if cfg!(target_os = "macos")
+        && target.contains("linux")
+        && archives.iter().any(|(lang, _)| *lang == Language::Kotlin)
+    {
+        let tools = crate::kotlin_native::find_kotlin_native_tools(&[])?;
+        crate::kotlin_native_desktop::desktop_kn_cc(target, &tools, &[])?
+    } else {
+        Command::new(find_unix_cc(target, &[]))
+    };
     link.args(["-shared", "-fPIC", if release { "-O2" } else { "-O0" }]);
     if target.contains("apple-darwin") {
         link.args([

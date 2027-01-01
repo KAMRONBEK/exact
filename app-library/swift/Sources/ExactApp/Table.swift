@@ -45,6 +45,9 @@ public struct RawTable: @unchecked Sendable {
     throws -> T
   {
     _ = try validatedRuntime()
+    if exactIsWasm && bytes.data == nil {
+      return try readRangeWasm(handle: handle, totalLength: bytes.length, range: range, body)
+    }
     let slice = try sliceBuffer(base: bytes.data, length: bytes.length, range: range)
     return try body(slice)
   }
@@ -93,7 +96,20 @@ public struct Kept: Sendable, Equatable {
   }
 
   public func withUnsafeBytes<T>(_ body: (UnsafeRawBufferPointer) throws -> T) rethrows -> T {
-    try withExtendedLifetime(hold) {
+    if exactIsWasm && hold.data == nil {
+      return try withExtendedLifetime(hold) {
+        if hold.length == 0 {
+          return try body(UnsafeRawBufferPointer(start: nil, count: 0))
+        }
+        let ptr = UnsafeMutablePointer<UInt8>.allocate(capacity: hold.length)
+        defer { ptr.deallocate() }
+        guard exactWasmRead(handle: hold.handle, from: 0, length: hold.length, into: ptr) else {
+          return try body(UnsafeRawBufferPointer(start: nil, count: 0))
+        }
+        return try body(UnsafeRawBufferPointer(start: ptr, count: hold.length))
+      }
+    }
+    return try withExtendedLifetime(hold) {
       let buffer =
         hold.length == 0
         ? UnsafeRawBufferPointer(start: nil, count: 0)
@@ -107,10 +123,38 @@ public struct Kept: Sendable, Equatable {
     throws -> T
   {
     try withExtendedLifetime(hold) {
+      if exactIsWasm && hold.data == nil {
+        return try readRangeWasm(
+          handle: hold.handle, totalLength: hold.length, range: range, body)
+      }
       let slice = try sliceBuffer(base: hold.data, length: hold.length, range: range)
       return try body(slice)
     }
   }
+}
+
+private func readRangeWasm<T>(
+  handle: UInt64,
+  totalLength: Int,
+  range: Range<Int>,
+  _ body: (UnsafeRawBufferPointer) throws -> T
+) throws -> T {
+  guard range.lowerBound >= 0 && range.upperBound <= totalLength else {
+    throw TableError(
+      description:
+        "range \(range.lowerBound)..<\(range.upperBound) is outside table of \(totalLength) bytes"
+    )
+  }
+  if range.isEmpty {
+    return try body(UnsafeRawBufferPointer(start: nil, count: 0))
+  }
+  let ptr = UnsafeMutablePointer<UInt8>.allocate(capacity: range.count)
+  defer { ptr.deallocate() }
+  guard exactWasmRead(handle: handle, from: range.lowerBound, length: range.count, into: ptr)
+  else {
+    throw TableError(description: "Exact refused to read table handle \(handle)")
+  }
+  return try body(UnsafeRawBufferPointer(start: ptr, count: range.count))
 }
 
 private func sliceBuffer(

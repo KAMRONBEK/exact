@@ -603,6 +603,7 @@ fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
 }
 
 struct IosRunner {
+    kotlin: app_code::KotlinNativeDevCompiler,
     preview: Option<String>,
     store: Option<preview::Store>,
     app: PathBuf,
@@ -639,6 +640,7 @@ impl IosRunner {
     fn new(app: PathBuf) -> Self {
         let run_root = dev_cache(&app, "dev-ios").join(format!("run-{}", run_id()));
         Self {
+            kotlin: Default::default(),
             app,
             run_root,
             preview: None,
@@ -791,7 +793,7 @@ impl IosRunner {
         }
         let work = self.run_root.join("app-code");
         let built = app_code::Build::for_simulator(&self.app, &installed.manifest, work);
-        let built = match built.compile_bundle() {
+        let built = match built.compile_bundle_for_edit(Some(&mut self.kotlin)) {
             Ok(built) => built,
             Err(why) => return refused(why),
         };
