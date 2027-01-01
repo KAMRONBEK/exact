@@ -1086,3 +1086,78 @@ component App:
     let refused = verify(app, &opts, exact_session::built_carrier(), None);
     assert!(refused.is_err(), "{:?}", refused.map(|r| r.to_string()));
 }
+
+/// Every rule is on the receipt, also one with a form that only `contract verify` checks and one
+/// that shares its name with another rule.
+#[test]
+fn every_authored_property_has_a_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = r#"component App:
+  state n = 1
+  derive half = floor(n / 2)
+  action dec:
+    n = n - 1
+  view:
+    column:
+      text `${n} ${half}`
+      button "Less" press=dec testId="less"
+"#;
+    let check = |source: &str, rules: &str| {
+        std::fs::write(app.join("app.contract"), source).unwrap();
+        std::fs::write(app.join("app.test.contract"), rules).unwrap();
+        receipt(app, &Options { depth: 2, ..Options::default() })
+    };
+    let verdicts = |r: &Receipt| {
+        let said = r.properties().iter().map(|p| serde_json::to_value(p).unwrap());
+        Vec::from_iter(said.map(|p| format!("{}: {}", p["fact"], p["verdict"]).replace('"', "")))
+    };
+
+    // None of these rules changes the exit status.
+    let r = check(
+        source,
+        r#"always "bound":
+  expect state n >= 1
+always "derived":
+  expect state half >= 0
+never refuses "dec"
+after "dec" "focus":
+  only writes n
+  command focus "less"
+always "twice":
+  expect n <= 1
+"#,
+    );
+    let want = [
+        "bound: not-proven",
+        "derived: not-proven",
+        "dec: not-proven",
+        "focus: not-proven",
+        "twice: held",
+    ];
+    assert_eq!(verdicts(&r), want, "{r}");
+    assert!(r.exit_ok(), "{r}");
+    assert!(r.to_string().contains("does not check `expect state`"), "{r}");
+
+    // A line that is checked decides the rule when it breaks.
+    let r = check(
+        source,
+        r#"always "twice":
+  expect n <= 1
+always "twice":
+  expect n >= 1
+after "dec" "focus":
+  expect n >= 1
+  command focus "less"
+always "no lines":
+"#,
+    );
+    let want = ["twice: held", "twice: false", "focus: false", "no lines: unknown"];
+    assert_eq!(verdicts(&r), want, "{r}");
+
+    // No command checks these forms inside a component.
+    let inline = "  never refuses \"dec\"\n  always \"bound\":\n    expect state n >= 1\n  view:\n";
+    let r = check(&source.replace("  view:\n", inline), "");
+    assert_eq!(verdicts(&r), ["dec: unknown", "bound: unknown"], "{r}");
+    assert!(!r.exit_ok(), "{r}");
+}
