@@ -729,7 +729,7 @@ fn simple_flex_intrinsic(
     env: EnvRevision,
     percent_basis_x: Option<U>,
     ignore_inline_bounds: bool,
-    enough: U,
+    mut enough: U,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
@@ -748,6 +748,18 @@ fn simple_flex_intrinsic(
         && (percent_basis_x.is_none() || (cold.resizes() || cold.edits()) && !reads_width());
     if memoizable {
         if let Some((max_only, sizes)) = cold.intrinsic_memos.get(&node) {
+            // A row wider than `enough` whose items each fit it is so with their widest sizes too, and
+            // would be asked again for its exact minimum. An edit keeps the items' widths, so that it
+            // adds them up once more for next to nothing.
+            if max_only && !cold.edits() && enough < sizes.max_content {
+                let s = tree.style(node);
+                let one_line = !s.flex_direction.is_column() && s.flex_wrap == FlexWrap::Nowrap;
+                let fits =
+                    |k| (cold.intrinsic_memos.get(k)).is_none_or(|m| m.1.max_content <= enough);
+                if one_line && tree.children(node).iter().all(fits) {
+                    enough = U::MIN;
+                }
+            }
             // Without the exact minimum, it holds one that is not less.
             if !max_only || sizes.min_content <= enough {
                 if let Some(c) = cost.as_deref_mut() {

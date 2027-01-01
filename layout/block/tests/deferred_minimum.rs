@@ -740,6 +740,35 @@ fn a_max_content_column_asks_no_minimum() {
     assert_eq!(minimums_asked(&grid, 400), 1);
 }
 
+/// A row as wide as its content reads its items for its widest size and, where that does not fit, once
+/// more for its least (CSS Sizing 3 §5.1). In a column, or a row that wraps, a text that fits is not
+/// asked for its longest word.
+#[test]
+#[cfg(debug_assertions)]
+fn a_row_that_does_not_fit_reads_its_items_once_more() {
+    let held = |direction, wrap, texts: [i32; 5]| {
+        let mut style = row(None);
+        style.size[0] = LengthValue::Keyword(SizeKeyword::FitContent);
+        (style.flex_direction, style.flex_wrap) = (direction, wrap);
+        let mut around = row(None);
+        around.flex_direction = FlexDirection::Column;
+        Node::Box(around, vec![Node::Box(style, texts.map(words).into())])
+    };
+    let read = |root, width| lay_out_and_count(FAST, root, width, true).2;
+    let chips = held(FlexDirection::Row, FlexWrap::Nowrap, [60; 5]);
+    assert_eq!(
+        [300, 200, 100].map(|width| read(&chips, width)),
+        [5, 10, 10]
+    );
+    for (direction, wrap) in [
+        (FlexDirection::Column, FlexWrap::Nowrap),
+        (FlexDirection::Row, FlexWrap::Wrap),
+    ] {
+        let texts = held(direction, wrap, [60, 60, 300, 60, 60]);
+        assert_eq!(minimums_asked(&texts, 200), 1, "{direction:?}");
+    }
+}
+
 /// Only the first row of a grid that does not fit is asked a second time, and none where one
 /// column takes the room.
 #[test]
