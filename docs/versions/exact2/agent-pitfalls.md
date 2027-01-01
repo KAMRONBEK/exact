@@ -907,6 +907,12 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   the top and bottom, draws its words under the side bar. Both show only where a side
   inset is not zero: check on an unfolded iPhone Duo or a phone held sideways. (On View,
   2026-11-29.)
+- **A row of tabs is too low when its items reach into the safe area.** Items that stretch, with
+  `-exact-safe-area-ignore="container bottom"` and no padding, give their row their content's height
+  less the inset: 40-point items over a 34-point inset make a row of 6 points. A `flex=1` box in a
+  column without a height does the same. Fix: pad each such item by the inset,
+  `padding-bottom="var(--exact-safe-area-inset-bottom)"`, or by the top inset at the top. In a
+  browser, a negative margin without that padding gives the same row.
 - **A banner at the root of a tabbed app stays under the status bar on iOS.** A
   root-level `position="absolute" top=0` box padded with `env(safe-area-inset-top)`
   is drawn at y 0, and one at `top="calc(env(safe-area-inset-top) + 8px)"` at y 8.
