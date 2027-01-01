@@ -41,6 +41,8 @@ const INPUTS: &[(&str, &[&str])] = &[
             "Shown",
             "Submit",
             "Text",
+            // Only an authored test calls a tool that the app declares.
+            "Tool",
             "Touch",
             "Traverse",
             "View",

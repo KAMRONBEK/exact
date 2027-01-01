@@ -61,6 +61,15 @@ pub fn builder_java() -> Result<[(&'static str, std::ffi::OsString); 2]> {
     Ok([("JAVA_HOME", home.into()), ("PATH", path)])
 }
 
+/// Rules for a range of R8 versions make their reader start R8, which needs the same JDK. A reader
+/// without one names what to install.
+pub(crate) fn rules_java(_reader: &mut std::process::Command) {
+    #[cfg(unix)]
+    if let Ok(java) = builder_java() {
+        _reader.envs(java);
+    }
+}
+
 pub(crate) const NO_SURFACES: &str =
     "Android builds on Windows do not draw app surfaces yet. Build this app on macOS or Linux.";
 

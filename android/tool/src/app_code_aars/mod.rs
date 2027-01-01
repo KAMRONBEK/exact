@@ -366,12 +366,10 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
                 include_str!("../../../hybrid/consumer_rules.py"),
                 include_str!("consumer.py"),
             );
-            run_cmd(
-                Command::new("python3")
-                    .args(["-I", "-c", script, "--kotlin"])
-                    .arg(&input),
-                "Read Kotlin consumer rules",
-            )?;
+            let mut read = Command::new("python3");
+            read.args(["-I", "-c", script, "--kotlin"]).arg(&input);
+            crate::rules_java(&mut read);
+            run_cmd(&mut read, "Read Kotlin consumer rules")?;
             proguard_list.push(out_dir.join("consumer.pro"));
         }
 

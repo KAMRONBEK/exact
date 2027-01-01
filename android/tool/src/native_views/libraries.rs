@@ -782,6 +782,7 @@ impl Libraries {
                     .map_err(|e| format!("{id}: {e}"))?;
             }
             let mut stage = std::process::Command::new("python3");
+            crate::rules_java(&mut stage);
             stage
                 .args(["-I", "-c", STAGE])
                 .arg(work)
