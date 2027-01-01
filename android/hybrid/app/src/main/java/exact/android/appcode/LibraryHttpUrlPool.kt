@@ -736,7 +736,7 @@ internal class UrlConnectionLibraryHttpPool(
             val url = URL(parsed.url)
             val uri = url.toURI()
             val https = url.protocol.equals("https", ignoreCase = true)
-            val port = if (url.port > 0) url.port else if (https) 443 else 80
+            val port = url.portOrDefault
             val timeout = when (timeoutKind) {
                 1 -> 0
                 2 -> timeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()

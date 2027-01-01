@@ -95,9 +95,48 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
     let script = super::BUILD;
     let block = &script[script.find("if [ \"$has_local_calls\" = 1 ] ||").unwrap()..];
     let block = &block[..block.find("if [ \"$profile\" = host-dev ]").unwrap()];
-    let probe = format!("set -eu\nrustflags=\n{block}echo $rustflags\n");
+    let policy = &script[script.find("[ \"$app_code_http\"").unwrap()..];
+    let policy = &policy[..policy.find("if [ \"$dev_host\"").unwrap()];
+    let (clients, _) = include_str!("../../host-sources.sh")
+        .split_once("for f in ")
+        .unwrap();
+    let probe = format!(
+        r#"set -eu
+rustflags= app_code_http=0 actor_modules=0 app_ibc=$has_ibc
+{policy}
+{block}
+{clients}
+[ "$has_ibex_http" = "$expected_client" ]
+echo $rustflags
+"#
+    );
     for (code, http, upload, download, secrets, flags) in [
         ("ts", "0", "0", "0", "0", ""),
+        (
+            "ts actor socket",
+            "0",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_actor_sockets --cfg exact_app_sockets --cfg exact_app_http --cfg exact_no_actor_modules \
+             --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
+        (
+            "ts actor",
+            "1",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_app_http --cfg exact_no_actor_modules --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
+        (
+            "ts actor",
+            "0",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_no_actor_modules --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
         ("ts", "0", "0", "0", "1", "--cfg exact_app_secrets"),
         ("ts calls", "0", "0", "0", "0", "--cfg exact_local_calls"),
         (
@@ -183,6 +222,16 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
             .envs([
                 ("has_local_calls", has("calls")),
                 ("has_ibc", has("ts")),
+                (
+                    "expected_client",
+                    if flags.contains("exact_app_http") {
+                        has("ts")
+                    } else {
+                        "0"
+                    },
+                ),
+                ("has_data_actor", has("actor")),
+                ("has_actor_sockets", has("socket")),
                 ("has_app_code", has("rust")),
                 ("app_code_dev", has("dev")),
                 ("dev_host", has("host")),

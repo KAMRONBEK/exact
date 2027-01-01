@@ -1274,9 +1274,9 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 ### Named TypeScript sources
 
-[`dataActor`](#data-build-and-run) is available on the web, on [Linux](../../docs/site/pages/typescript.md#keep-a-client-on-linux), in [standalone Android APKs](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) built from source, in standalone macOS builds and in iOS development builds. Android and Apple builds require omitting `delivery.json`.
+[`dataActor`](#data-build-and-run) is available on the web, on [Linux](../../docs/site/pages/typescript.md#keep-a-client-on-linux), in [standalone Android APKs](../../docs/site/pages/typescript.md#keep-a-client-on-android) built from source, in standalone macOS builds and in iOS development builds. Android and Apple builds require omitting `delivery.json`.
 
-For Android, run `exact build android` from a source checkout on macOS or Linux, without a host pack or the Play profile. Android refuses `dataActor` in an app with a collection. [Share TypeScript state across calls](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) lists what `app.ts` and its imports cannot use in an Android app with `dataActor`.
+For Android, run `exact build android` from a source checkout on macOS or Linux, without a host pack or the Play profile. Android refuses `dataActor` in an app with a collection. Release APKs refuse its WebSockets and secrets. [Share TypeScript state across calls](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) lists what `app.ts` and its imports cannot use in an Android app with `dataActor`.
 
 Mac releases require `wss://`. For Apple builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs `dataActor`. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 

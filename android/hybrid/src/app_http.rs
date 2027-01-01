@@ -417,11 +417,12 @@ impl Session {
     pub fn install_app_http(&mut self, client: HttpClient, wake: OwnerWake) {
         #[cfg(feature = "data-actor")]
         if let Some(actor) = &mut self.data_actor {
-            actor.install_http(Sender {
+            let http = Sender {
                 calls: Weak::new(),
                 client: client.clone(),
                 next: self.app_http.next.clone(),
-            });
+            };
+            actor.install_http(http, self.ibex.as_ref());
         }
         self.app_http.host = Some((client, wake));
         let next = self.app_http.next.clone();

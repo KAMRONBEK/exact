@@ -32,21 +32,58 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 ### D1. Version 2 Stateful Data-Actor Contract (`engine/wire/tables/actor_v2.toml` + `data/actor-api/`)
 
+When a native session actor retires, the runtime revokes access to secrets,
+HTTP and the turn host before calling `return()` on its iterators. Cleanup
+can release local state but cannot restore a token after sign-out, send a
+request or open another socket. Cancelling one reader in a live actor
+leaves the actor's grants in force.
+
 A session actor can coexist with prerendered routes. For each `render=build` route the compiler checks the app root, the selected screen and its ancestors, layout components and their transitive uses. Provider requests, fallback sources and page enumeration count. Any reachable app source may run the shared TypeScript module, so an uncertain call fails admission with the route and source. A static landing page loads no actor code (`bun test web/tests/app-client-browser.test.mjs -t "prerendered landing"`).
 
 #### Android session driver
 
-The Android Rust driver can supply the names of the retained sources and
-a wake callback at boot. One worker runs calls, timers and iterator pulls.
+The first call starts the worker. Only an app that uses the network waits
+for the launcher to install its clients. A queued call keeps the scope that
+issued it, so a reset before launch cancels it too. If the worker cannot start,
+the owner wakes and fails the calls already waiting. One worker runs calls, iterator pulls, replies
+and socket events. Between jobs it checks silent sockets and gives one due
+timer a turn, so a busy queue cannot starve either.
 The owner changes the reply queue on every navigation reset, before asking
 the engine to retry outstanding reads. A value already in the old queue
 cannot reach the next user. The worker retires the old realm before
-starting the next call. A standalone Android APK binds the source names at build time
-and wakes the window owner through the same callback as a login change.
-The actor dispatches each granted fetch on its own thread through the
-app’s HTTP client. One fetch may serve several callers. A reset or a fault that retires the realm closes
-every outstanding exchange. The runtime checks the instance on each
-completion. An app with signed updates cannot bind this list.
+starting the next call. A reset or the end of the session cancels the requests from
+the owner's thread and closes the sockets with code 1000. Once the reset returns,
+nothing that the old turn still asks for reaches the network. A read still
+in Keystore returns no secret to that turn. A reset and the final rename
+or removal of a secret take the same lock. Neither the lease wait nor
+encryption holds it.
+
+A standalone Android APK binds the source names at build time and wakes the window
+owner through the same callback as a login change. Each of up to eight HTTP requests
+uses a thread and the client of `exact:http`. One request may serve several callers.
+A reset revokes the request immediately. A thread inside a system name lookup
+can exit only once the lookup returns.
+
+Development APKs add WebSockets and `exact:secrets`. Release APKs refuse the
+`net.websocket` and `secret.keep` grants beside `dataActor` by name, until a run on a
+physical phone. Only a development APK whose module asks for
+`net.websocket` links the actor's socket client and checks for silence.
+Sockets use the WebSocket client of
+compiled libraries, which asks Rust for the addresses and port to dial. Rust resolves the
+name and applies the address check of `exact:http` with the `net.websocket`
+grants, so the connection cannot follow a second lookup or a proxy elsewhere.
+The client counts the fragments of a message and closes with code 1009 past 1 MiB,
+before it copies them. A write that fails closes only its own connection.
+The actor reports code 1006 with an empty reason when a connection ends
+without a closing handshake. A call can settle in the close handler even
+when the failed socket was its last source of events. At most one message of a socket waits for the worker. A socket that is silent
+for 60 seconds gets a ping, and ends when 60 more bring nothing. `exact:secrets`
+encrypts each saved secret with a key from Android Keystore. Rotation keeps
+the activity, so the session and its actor survive.
+
+Installed hosts, host packs, the Play profile and apps with signed updates
+refuse `dataActor`, because the APK binds the source names. An app with `auth`, compiled
+app code or `rust.module` cannot have WebSockets or secrets in the actor.
 
 The window owner sends the module calls of the actor to Kotlin, through the
 queue that the other calls of `app.ts` use. A call belongs to the realm, because
@@ -79,7 +116,7 @@ Android actor built with `exact_no_actor_modules` marks nothing.
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the
 generated bindings for `@exact/location` and `@exact/clipboard`, with
-`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_upload --cfg exact_app_download --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all -- data_actor:: --include-ignored`.
+`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_upload --cfg exact_app_download --cfg exact_app_sockets --cfg exact_actor_sockets --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all -- data_actor:: --include-ignored`.
 
 #### One Apple actor per session between navigation resets
 

@@ -536,8 +536,8 @@ impl Session {
         #[cfg(not(any(exact_collection, not(any(target_os = "android", exact_core_product)))))]
         let answered = false;
         #[cfg(all(feature = "data-actor", exact_local_calls))]
-        let answered = self.data_actor.as_mut().is_some_and(|actor| {
-            let drained = actor.drain(&mut self.engine, &mut self.local_calls);
+        let answered = self.data_actor.as_ref().is_some_and(|actor| {
+            let drained = actor.take_posted();
             #[cfg(not(exact_no_actor_modules))]
             let drained = drained || actor.revokes() || self.local_calls.has_pending();
             drained

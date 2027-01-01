@@ -134,6 +134,9 @@ component App:
     assert!(check_offline(&data, None).unwrap_err().contains("fetches"));
     let error = check_offline(&local, Some(&module(&PLAIN))).unwrap_err();
     assert!(error.contains("app.ts"), "{error}");
+    let socket = module(&["net.websocket wss://a.example.test"]);
+    let error = check_offline(&local, Some(&socket)).unwrap_err();
+    assert!(error.contains("WebSockets"), "{error}");
 }
 
 #[test]

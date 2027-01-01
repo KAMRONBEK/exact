@@ -77,7 +77,10 @@ class Socket extends EventTarget {
     }
     const callback = () => {
       try {
-        hear("error", `Add \`net.websocket ${new URL(address).origin}\` to the grants of app.ts to open this WebSocket`)
+        const url = new URL(address)
+        hear("error", url.port === "0"
+          ? "The WebSocket port must be between 1 and 65535"
+          : `Add \`net.websocket ${url.origin}\` to the grants of app.ts to open this WebSocket`)
       } finally {
         hear("close", "", 1006)
       }

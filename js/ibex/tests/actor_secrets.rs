@@ -50,6 +50,22 @@ function watch() {
   const values = ["first", token];
   return { next: async () => ({ done: false, value: values.shift() }), return: () => { at = 7; } };
 }
+function saveOnExit() {
+  const saved = token;
+  return {
+    next() { return new Promise(() => {}); },
+    return() {
+      let refused = 0;
+      try {
+        try { fetch("https://api.example.test/exit", { method: "POST" }); } catch { refused++; }
+        try { new Socket("wss://api.example.test/"); } catch { refused++; }
+      } finally {
+        write(NAME, saved).catch(() => {});
+      }
+      throw Error("cleanup refused " + refused);
+    }
+  };
+}
 async function count() { return String(at); }
 async function exchange() {
   const url = "https://api.example.test/refresh";
@@ -60,9 +76,22 @@ async function exchange() {
 function __exactLocalPump() { return false; }
 "#;
 
-const SOURCES: [&str; 14] = [
-    "started", "resume", "signIn", "renew", "change", "signOut", "other", "leak", "fling", "drop",
-    "watch", "count", "exchange", "pins",
+const SOURCES: [&str; 15] = [
+    "started",
+    "resume",
+    "signIn",
+    "renew",
+    "change",
+    "signOut",
+    "other",
+    "leak",
+    "fling",
+    "drop",
+    "watch",
+    "saveOnExit",
+    "count",
+    "exchange",
+    "pins",
 ];
 
 /// A session with an actor of its own over `store`.
@@ -102,7 +131,10 @@ impl Session {
         }
         let code = compile_bundle("app.bundle.mjs", &input, Some(range))
             .unwrap()
-            .with_fetch_grants(&["net.fetch https://api.example.test".into()])
+            .with_fetch_grants(&[
+                "net.fetch https://api.example.test".into(),
+                "net.websocket wss://api.example.test".into(),
+            ])
             .with_secret_grants(&["secret.keep session.refresh".into()])
             .confined_actor();
         let mut app =
@@ -260,6 +292,28 @@ impl HttpTransport for Renews {
             body: Box::new(&b"refresh-token-7"[..]),
         })
     }
+}
+
+#[test]
+fn retiring_an_iterator_cannot_restore_the_token_after_sign_out() {
+    let store = Arc::new(Store::default());
+    let (carried, _) = mpsc::sync_channel(1);
+    let mut session = Session::open(&store, Some(Arc::new(Renews(carried))));
+    session.says("signIn", "signed in");
+    session.start("saveOnExit");
+    let [(ticket, ActorRead::Open)] = &session.0.take_reads()[..] else {
+        panic!("expected a live iterator");
+    };
+    session.0.resume_read(ticket, false);
+    session.says("signOut", "signed out");
+    assert_eq!(kept(&store), None);
+    session.0.retire();
+    let [(_, fault)] = session.0.take_diagnostics().try_into().unwrap();
+    assert_eq!(kept(&store), None, "{fault}");
+    assert!(fault.to_string().contains("cleanup refused 2"), "{fault}");
+    assert!(session.0.take_fetch().is_none());
+    assert!(session.0.take_sockets().is_empty());
+    session.says("resume", "none");
 }
 
 #[test]

@@ -869,6 +869,6 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 ### Platform and packaging limits
 
 - Prebuilt host packs (`--host-pack`) on Apple hosts and Android cannot link compiled app code; omit `--host-pack` to build from source (or use an installed toolchain with `android-builder` without `--host-pack` on Android).
-- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Windows, and 2D `export_draw!` canvases on macOS).
+- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Windows, its WebSockets and secrets on Android beside compiled code, and 2D `export_draw!` canvases on macOS).
 - On Android, `dataActor` needs [a standalone APK built from source](typescript.md#share-typescript-state-across-calls), without a host pack or the Play profile. In that app, `app.ts` and the local files it imports cannot import `exact:app` or `exact:table`.
 - `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs on macOS or Linux from a source checkout or an installed Exact toolchain that includes `android-builder`.

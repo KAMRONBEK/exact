@@ -184,6 +184,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         "appcode/AppCodeDev.kt",
         "appcode/AppCodeKotlinDev.kt",
         "appcode/LibraryTransfersUnused.kt",
+        "appcode/LibraryHttpUnused.kt",
         "atoms/MarkdownLabels.kt",
     ];
     full_kt.retain(|p| !left_out.iter().any(|name| p.ends_with(name)));

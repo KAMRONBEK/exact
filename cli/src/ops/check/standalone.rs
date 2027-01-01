@@ -259,7 +259,10 @@ pub(super) fn check_standalone(
         {
             return Err("Android dataActor requires a standalone APK. Run `exact build android` from a source checkout on macOS or Linux without a host pack or the Play profile, or remove dataActor from app.json.".into());
         }
-        exact_apple_tool::build::actor::check_android_module(plan, map, release)?;
+        let module = exact_apple_tool::build::actor::check_android_module(plan, map, release)?;
+        if let Some(module) = module {
+            exact_android_tool::data_actor::admit(root, &module, !release)?;
+        }
     } else if host != "linux" {
         let mac_release =
             host == "macos" && release && (direct || profile.eq_ignore_ascii_case("app-store"));

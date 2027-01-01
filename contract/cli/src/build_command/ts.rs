@@ -154,7 +154,7 @@ pub(super) fn build(
     // These builds have a secret store, so the bytecode keeps the `secret.keep` lines that the
     // account door and the request headers leave free.
     let keeps = match options.target {
-        Some("android") => stateless_native,
+        Some("android") => stateless_native || actor_native,
         Some("linux") => actor_native,
         _ => false,
     };

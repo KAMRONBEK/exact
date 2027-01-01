@@ -1658,6 +1658,7 @@ dependencies = [
  "exact-delivery",
  "exact-engine-carrier",
  "exact-grants",
+ "exact-js-admit",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-library-build",

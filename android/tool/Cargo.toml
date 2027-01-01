@@ -28,6 +28,7 @@ exact-library-build = { path = "../../app-library/build" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-delivery = { path = "../../delivery" }
 exact-native-cache = { path = "../../js/native-cache" }
+exact-js-admit = { path = "../../js/admit" }
 exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
 exact-loader = { path = "../../loader" }
 exact-pkg-media = { path = "../../modules/packages/media" }

@@ -172,7 +172,7 @@ pub(super) fn app_module(
         return None;
     }
     let message = if ctx.host == "android" {
-        exact_apple_tool::build::actor::check_android_module(ctx.plan, ctx.map, release)
+        exact_apple_tool::build::actor::check_android_module(ctx.plan, ctx.map, release).map(drop)
     } else {
         check_module(ctx.plan, ctx.map, release, bundles)
     }

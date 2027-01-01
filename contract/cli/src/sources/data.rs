@@ -857,15 +857,10 @@ fn imported(
         };
         let mut refusal = None;
         if let Some(export) = script.grants.as_ref().filter(|_| file == module) {
-            if android_actor && (!export.sockets.is_empty() || !export.secrets.is_empty()) {
-                let at = oxc_span::Span::new(export.range.start as u32, export.range.end as u32);
-                refusal = Some(("Android dataActor cannot use WebSocket or exact:secrets. Remove net.websocket and secret.keep grants or move those operations out of the app.".into(), at));
-            } else {
-                secret_lines.clone_from(&export.secrets);
-                *grants = crate::grants::FetchGrants::read(export, text);
-            }
+            secret_lines.clone_from(&export.secrets);
+            *grants = crate::grants::FetchGrants::read(export, text);
         }
-        if let Some(host) = target.filter(|_| refusal.is_none()) {
+        if let Some(host) = target {
             refusal = script
                 .options
                 .iter()

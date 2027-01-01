@@ -21,7 +21,8 @@ use std::sync::{Arc, Mutex};
 pub const MAX_SECRET_BYTES: usize = 64 * 1024;
 
 /// A host store for `exact:secrets` (UTF-8 values, compare-and-swap writes, presence policies).
-/// A failure is the store's typed cause, never a value.
+/// A failure is the store's typed cause, never a value. A store that loses its
+/// session during an operation returns a cause starting with `secret EREVOKED`.
 pub trait SecretStore: Send + Sync {
     fn read(&self, name: &str) -> Result<Option<String>, String>;
 
@@ -173,7 +174,10 @@ impl ExactSecretCarrier {
 
     pub fn read(&self, principal: &str, name: &str) -> Result<Option<String>, SecretFailure> {
         self.admit(principal, name)?;
-        let value = self.store.read(name).map_err(unavailable)?;
+        let value = self
+            .store
+            .read(name)
+            .map_err(|e| self.store_failure(principal, e))?;
         if let Some(value) = &value {
             self.call.disclosed.record(name, value);
         }
@@ -211,7 +215,11 @@ impl ExactSecretCarrier {
         }
         let mut seen = self.call.seen.lock().unwrap_or_else(|e| e.into_inner());
         let read = seen.get(name).map(Option::as_deref);
-        if !self.store.write(name, read, value).map_err(unavailable)? {
+        if !self
+            .store
+            .write(name, read, value)
+            .map_err(|e| self.store_failure(principal, e))?
+        {
             return Err(SecretFailure::Coded(
                 "ECHANGED",
                 format!("another writer changed `{name}` after this call read or wrote it"),
@@ -220,15 +228,16 @@ impl ExactSecretCarrier {
         seen.insert(name.to_owned(), value.map(str::to_owned));
         Ok(())
     }
-}
 
-/// The failure of a store call: `PresenceRequired` when a protected name had no unlock that
-/// its policy accepts, `SecretUnavailable` otherwise.
-fn unavailable(cause: String) -> SecretFailure {
-    if cause.starts_with("secret EPRESENCE") {
-        return SecretFailure::Coded("PresenceRequired", cause);
+    fn store_failure(&self, principal: &str, cause: String) -> SecretFailure {
+        if cause.starts_with("secret EREVOKED") {
+            return self.deny(principal, cause);
+        }
+        if cause.starts_with("secret EPRESENCE") {
+            return SecretFailure::Coded("PresenceRequired", cause);
+        }
+        SecretFailure::Coded("SecretUnavailable", cause)
     }
-    SecretFailure::Coded("SecretUnavailable", cause)
 }
 
 #[cfg(feature = "leased-backend")]
