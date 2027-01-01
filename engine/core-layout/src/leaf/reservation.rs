@@ -11,6 +11,8 @@ pub(super) struct LeafExtras {
     pub(super) hint: Option<(u8, exact_core::style_ir::named::FontStart)>,
     pub(super) reservation: Option<Rc<str>>,
     pub(super) natural: Option<(f32, f32)>,
+    #[cfg(exact_native_measure)]
+    pub(super) native_slot: Option<SlotId>,
     pub(super) native_baseline: Option<LayoutUnit>,
     pub(super) button_chrome: Option<ButtonChrome>,
     pub(super) authored_ratio: Option<f64>,

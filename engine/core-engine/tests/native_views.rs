@@ -904,6 +904,10 @@ fn measured_field(source: &str) -> CoreEngine {
 }
 
 #[cfg(exact_native_measure)]
+#[path = "native_views/destination.rs"]
+mod destination;
+
+#[cfg(exact_native_measure)]
 #[test]
 fn native_view_fits_the_offer_before_the_first_placement() {
     let mut engine = measured_field(

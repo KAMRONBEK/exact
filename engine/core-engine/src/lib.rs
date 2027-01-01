@@ -975,8 +975,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Supply the selected native view factories before opening the session.
     #[cfg(exact_native_measure)]
-    pub fn set_native_view_measure(&mut self, measure: exact_core::layout_seam::NativeMeasure) {
-        self.host.native_measure = Some(measure);
+    pub fn set_native_view_measure(&mut self, measure: exact_core::layout_seam::NativeFit) {
+        self.host.native_measure =
+            Some(alloc::rc::Rc::new(exact_core::layout_seam::NativeMeasure {
+                fit: measure,
+                destination: Default::default(),
+            }));
+    }
+
+    #[cfg(exact_native_measure)]
+    pub fn bind_native_destination(
+        &mut self,
+        destination: Box<dyn exact_core::layout_seam::NativeDestination>,
+    ) {
+        let measure = self
+            .host
+            .native_measure
+            .as_ref()
+            .expect("native measurement link");
+        measure.destination.replace(Some(destination));
     }
 
     /// Install a host preference store before the first open. A store is

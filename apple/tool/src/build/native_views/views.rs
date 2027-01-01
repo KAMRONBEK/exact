@@ -90,6 +90,14 @@ public enum ExactSlotted: Identifiable {
 @MainActor class {class}: {base} {{
   static let tag = {:?}
   static func factory(
+    measureAtWidth fit: @escaping @MainActor (CGFloat, Props, ExactNativeFactory.MeasurementContext) -> ExactNativeFactory.Measurement?,
+    _ make: @escaping ({provider_type}, ExactNativeEvents) -> {class}
+  ) -> ExactNativeFactory {{
+    factory(measureAtWidth: {{ width, props in
+      fit(width, props, ExactNativeFactory.measurementContext)
+    }}, make)
+  }}
+  static func factory(
     measureAtWidth: (@MainActor (CGFloat, Props) -> ExactNativeFactory.Measurement?)? = nil,
     _ make: @escaping ({provider_type}, ExactNativeEvents) -> {class}
   ) -> ExactNativeFactory {{

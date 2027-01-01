@@ -314,7 +314,10 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
     // Both collection products enter the viewport through this SessionView method.
     let session = include_str!("../swift/SessionView.swift");
     let start = session.find("  func mountPreparedOriginSession(").unwrap();
-    let mount = session[start..].split_once("\n  }").unwrap().0;
+    let mount = session[start..]
+        .split_once("  private func sessionOpened(")
+        .unwrap()
+        .0;
     check_viewport(&[
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
@@ -322,7 +325,7 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
         include_str!("../swift/ScreenOrientation.swift"),
         "extension SessionView {",
         mount,
-        "  }\n}",
+        "}",
         include_str!("SystemScheme.swift"),
     ]);
 }

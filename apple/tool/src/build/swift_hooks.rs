@@ -596,6 +596,7 @@ pub(super) struct SwiftHooks {
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,
+    pub native_measure: bool,
     pub native_controllers: bool,
     pub widget_back: bool,
     pub bar_space: bool,

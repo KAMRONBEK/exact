@@ -338,6 +338,7 @@ pub(super) fn account_archive<'a>(
 ) -> delivery::AccountArchive<'a> {
     delivery::AccountArchive {
         app_modules: hooks.app_modules,
+        native_measure: hooks.native_measure,
         uniform: hooks.uniform,
         opening_display: hooks.owner.insets.opening_display,
         app_socket: hooks.app_socket,
@@ -454,6 +455,11 @@ pub(super) fn command(
         directory.as_mut_os_string().push("-gestures");
     }
     for (needed, suffix, flag) in [
+        (
+            hooks.native_measure,
+            "-native-measure",
+            "exact_native_measure",
+        ),
         (development, "-development", IOS_DEVELOPMENT),
         (development, "", "exact_preview_clock"),
         (selected.kept_mutations, "-kept", "exact_kept_mutations"),

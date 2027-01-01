@@ -1351,6 +1351,13 @@ fn native_measurement_selects_the_direct_mac_session() {
         let plan = &selected.archive_plan;
         assert_eq!(plan.native_measure, measure, "{source}");
         assert_eq!(selected.worker_engine, !measure, "{source}");
+        if measure {
+            let (_, swift) = crate::build::emit_links(&selected);
+            assert!(swift.contains("let macWindowOpensAtCreation = false"));
+            assert!(
+                swift.contains("let updateNativeDestination = exact_session_native_destination")
+            );
+        }
         let args = core_archive_recipe("out", plan, Some("links.rs")).unwrap();
         assert_eq!(args.join(" ").contains("exact_native_measure"), measure);
     }

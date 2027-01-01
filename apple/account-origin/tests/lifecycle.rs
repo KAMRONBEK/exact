@@ -1461,6 +1461,19 @@ fn the_account_view_measures_native_controls_before_placement() {
     let mut host = world.begin();
     host.presents = |_| false;
     host.settle();
+    // The door opens before Swift has a destination. The first revision must
+    // already use the fit supplied when the host attaches the account view.
+    unsafe {
+        use exact_apple_account_origin::{
+            exact_account_view_free, exact_account_view_native_destination,
+        };
+        let view = AccountOrigin::view((&mut host.origin).into());
+        assert!(exact_account_view_native_destination(
+            view,
+            &sizing_destination()
+        ));
+        exact_account_view_free(view);
+    }
     let revision = host.engine().take_revision().unwrap().unwrap();
     let field = revision
         .nodes

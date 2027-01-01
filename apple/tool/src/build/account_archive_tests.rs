@@ -315,3 +315,90 @@ fn choice_readers_have_matching_session_and_collection_archives() {
         .rust_flags(true, None)
         .contains("exact_choice_keys"));
 }
+
+#[test]
+fn ios_collections_link_the_destination_only_for_measuring_views() {
+    let account = account_app_with(&[(
+        "      button \"Sign in\"",
+        "      wrap-field width=130\n      button \"Sign in\"",
+    )]);
+    let local = tempfile::tempdir().unwrap();
+    fs::write(
+        local.path().join("app.json"),
+        r#"{"app":{"id":"test.wrap","name":"Wrap"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        local.path().join("app.contract"),
+        r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  view:
+    column:
+      wrap-field width=130
+      list virtualized=true height=240 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.id
+"#,
+    )
+    .unwrap();
+    let target = catalogue::target(true);
+    let mut missing = Vec::new();
+    for dir in [local.path(), account.path()] {
+        edit_manifest(dir, "modules", serde_json::json!(["wrap-field"]));
+        let manifest = contract::Manifest::read(dir).unwrap();
+        let modules = dir.join("modules/apple");
+        fs::create_dir_all(&modules).unwrap();
+        for measure in [false, true] {
+            let fit = if measure { "(measureAtWidth: fit)" } else { "" };
+            fs::write(
+                modules.join("Field.swift"),
+                format!("Field.factory{fit} {{ _, events in Field(events) }}"),
+            )
+            .unwrap();
+            let action = BuildAction::LinkPath {
+                core: true,
+                out: None,
+            };
+            let (own, admitted) = admit(dir, &manifest, action, Options::release(true)).unwrap();
+            let origin = admitted.origin.unwrap();
+            let ((plan, _), _, _) = admitted.compiled.unwrap();
+            let mut hooks = swift_hooks::SwiftHooks::default();
+            hooks.select_plan_readers(&plan, &own, false);
+            let mut header = String::new();
+            own.link_measurements(
+                false,
+                Some(&origin),
+                None,
+                false,
+                &mut Vec::new(),
+                &mut header,
+                &mut String::new(),
+            );
+            let symbol = format!("{}native_destination", origin.view_prefix());
+            assert_eq!(header.contains(&symbol), measure);
+            let (_, args) = if origin.account.is_some() {
+                let archive =
+                    origin_product::account_archive("rust-native", origin.archive, &origin, &hooks);
+                delivery::archive_command(target, "account-origin", Some(archive), false).unwrap()
+            } else {
+                origin_product::command(
+                    dir,
+                    (target, false),
+                    ("rust-native", "shown"),
+                    (false, origin.archive, &hooks),
+                )
+                .unwrap()
+            };
+            let folder = &args[args.iter().position(|arg| arg == "--target-dir").unwrap() + 1];
+            if args.iter().any(|arg| arg.contains("exact_native_measure")) != measure
+                || folder.contains("-native-measure") != measure
+            {
+                missing.push(symbol);
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:?}");
+}

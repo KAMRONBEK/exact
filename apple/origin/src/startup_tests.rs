@@ -155,6 +155,7 @@ fn started_with(
     start: Start,
     envelope: &[u8],
     registry: fn() -> OriginRegistry,
+    ready: impl FnOnce(exact_origin_start::Started<Boot>),
 ) -> (Option<StartRefused>, bool) {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("notebook");
@@ -183,7 +184,7 @@ fn started_with(
         match starting.pump() {
             Progress::Waiting(next) => starting = next,
             Progress::Ready(live) => {
-                drop(live);
+                ready(live);
                 return (None, path.exists());
             }
             Progress::Refused(why) => panic!("{}", why.message()),
@@ -195,7 +196,7 @@ fn started_with(
 /// Start `envelope` in a fresh directory with `start`, returning the refusal or pumping the
 /// start to ready; the directory exists afterwards only when the writer took its lease.
 fn started(start: Start, envelope: &[u8]) -> (Option<StartRefused>, bool) {
-    started_with(start, envelope, listing)
+    started_with(start, envelope, listing, drop)
 }
 
 #[cfg(not(feature = "startup-probe"))]
@@ -258,7 +259,7 @@ fn a_selection_that_disagrees_with_the_plan_is_refused_by_name_before_linking() 
         (projected, &eligible, lists_only as fn() -> OriginRegistry),
         (stamped, &ineligible, listing as fn() -> OriginRegistry),
     ] {
-        let (refused, leased) = started_with(start, &app.envelope, registry);
+        let (refused, leased) = started_with(start, &app.envelope, registry, drop);
         let refused = refused.expect("mismatched stamp links were accepted");
         assert_eq!(refused.name, "notes");
         assert!(
@@ -939,6 +940,13 @@ fn wall_correction_reaches_the_next_tick_without_moving_its_deadline() {
     );
 }
 
+#[cfg(all(
+    exact_native_measure,
+    not(any(feature = "windows", feature = "startup-probe"))
+))]
+#[path = "../tests/support/destination.rs"]
+mod destination;
+
 #[cfg(all(exact_native_measure, not(feature = "windows")))]
 #[test]
 fn a_local_collection_measures_native_views() {
@@ -989,4 +997,29 @@ fn a_local_collection_measures_native_views() {
         .find(|n| n.kind == exact_scene::Kind::NativeView as u32)
         .unwrap();
     assert_eq!((field.width, field.height), (45., 90.));
+
+    #[cfg(not(feature = "startup-probe"))]
+    {
+        use crate::presentation::*;
+        let projected: Start = |e, p, s, pl, v, si, w, r| {
+            collection::projected(collection::PROJECTED, e, p, s, pl, v, si, w, r)
+        };
+        let (refused, _) = started_with(projected, &app.envelope, listing, |live| unsafe {
+            let raw = Presentation::new(live);
+            let host = destination::sizing_destination();
+            assert!(!exact_origin_view_native_destination(raw, &host));
+            assert!(exact_origin_view_open(raw, b"/".as_ptr(), 1));
+            let frame = exact_origin_view_take(raw).cast::<exact_scene::Revision>();
+            assert!(!frame.is_null());
+            let frame = Box::from_raw(frame);
+            exact_origin_view_free(raw);
+            let field = frame
+                .nodes
+                .iter()
+                .find(|n| n.kind == exact_scene::Kind::NativeView as u32)
+                .unwrap();
+            assert_eq!((field.width, field.height), (45., 22.5));
+        });
+        assert!(refused.is_none());
+    }
 }

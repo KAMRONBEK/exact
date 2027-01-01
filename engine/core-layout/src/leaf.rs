@@ -244,10 +244,16 @@ impl CoreLeaf {
             // A declined offer has no positive width. Keep using the reported size.
             return (fit.width > 0).then_some(fit);
         }
-        let measure = self.measurer.borrow().native_measure?;
+        let source = self.measurer.borrow();
+        let measure = source.native_measure.as_ref()?;
         let tag = self.reservation()?;
         self.asked.host.set(self.asked.host.get() + 1);
-        let Some((height, baseline)) = measure(tag, &self.text, width.to_f64() as f32) else {
+        let points = width.to_f64() as f32;
+        let fit = match measure.destination.borrow().as_deref() {
+            Some(host) => host.measure(self.extras.as_ref()?.native_slot?, tag, &self.text, points),
+            None => (measure.fit)(tag, &self.text, points),
+        };
+        let Some((height, baseline)) = fit else {
             self.at_width
                 .set(Some((width.raw(), Measurement::default())));
             return None;
@@ -972,6 +978,10 @@ impl super::CoreLayoutDriver {
         if cfg!(any(not(exact_core_product), exact_native)) && kind == LayoutKind::NativeView {
             if let Some(extras) = &mut leaf.extras {
                 let meta = self.nodes.find(&super::slot_key(id));
+                #[cfg(exact_native_measure)]
+                {
+                    extras.native_slot = Some(id);
+                }
                 extras.native_baseline = meta.and_then(|meta| meta.native_baseline);
             }
         }
@@ -1003,8 +1013,8 @@ impl super::CoreLayoutDriver {
                 let key = meta.key?;
                 let kind = meta.kind;
                 let native = cfg!(exact_native_measure) && kind == LayoutKind::NativeView;
+                // Replacing the button metrics does not invalidate a native view's offer.
                 if !ALL
-                    && !native
                     && kind != LayoutKind::Button
                     && !(cfg!(exact_date_metrics) && kind == LayoutKind::Date)
                     && !(cfg!(exact_checkbox_control) && kind == LayoutKind::Checkbox)

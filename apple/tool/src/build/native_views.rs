@@ -15,6 +15,16 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Only measuring factories select the main-actor destination and its change observers.
+pub fn emit_destination(origin: Option<&str>, header: &mut String, swift: &mut String) {
+    let prefix = origin.unwrap_or("exact_session_");
+    header.push_str("typedef struct { void *owner; float (*fit)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, float, float *); bool (*changed)(void *, uint64_t); void (*retire)(void *, uint64_t); void (*release)(void *); } ExactNativeDestination;\n");
+    *header +=
+        &format!("bool {prefix}native_destination(void *, const ExactNativeDestination *);\n");
+    *swift += &format!("let updateNativeDestination = {prefix}native_destination\n");
+    *swift += include_str!("../../../native-views/NativeDestination.swift");
+}
+
 /// Loaded providers can decorate a title with or without an app-owned view.
 pub const NAVIGATION_ITEM_HOOK: &str = "@MainActor func projectNativeNavigationItem(_ host: SessionView, _ controller: UIViewController) {\n\
   AppModuleHost.attached(to: host)?.forEachModule { module in\n\
