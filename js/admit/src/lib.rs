@@ -181,10 +181,10 @@ fn intl_remedy(symbol: &str) -> &'static str {
     match symbol {
         "Intl.Locale" => {
             "This carrier cannot infer likely regions. Use Intl.Locale in a \
-                bundled app on iOS, macOS or Android, or import a direct function from exact:app."
+                bundled app on iOS, macOS, Android or Windows, or import a direct function from exact:app."
         }
         "Intl.DisplayNames" => {
-            "Use Intl.DisplayNames in a bundled app on iOS, macOS or Android, \
+            "Use Intl.DisplayNames in a bundled app on iOS, macOS, Android or Windows, \
                 or import a direct function from exact:app for localized names."
         }
         _ => INTL_UNAVAILABLE,

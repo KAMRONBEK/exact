@@ -2,6 +2,13 @@
 //! options live in the realm, including across template resets.
 use super::*;
 
+#[cfg(any(
+    windows,
+    all(test, target_os = "macos", system_locale, system_display_names)
+))]
+mod icu;
+#[cfg(windows)]
+use icu as system;
 #[cfg(system_display_names)]
 mod names;
 #[cfg(target_vendor = "apple")]
@@ -272,6 +279,29 @@ fn publish(vm: &mut Vm, target: HeapPtr32, name: &str) -> Result<(), VmError> {
     put_own_prop_unchecked(scope.vm(), target, atom, ctor).map_err(|_| VmError::OutOfMemory)
 }
 
+// A realm shares the first load result across both constructors. Array.prototype
+// keeps this private slot alive through collection and template resets.
+#[cfg(any(
+    windows,
+    all(test, target_os = "macos", system_locale, system_display_names)
+))]
+fn require_icu(vm: &mut Vm, load: impl FnOnce() -> bool) -> Result<(), Value> {
+    let key = Value::from_object(vm.roots.intrinsics.array_proto);
+    let loaded = match map_get(vm, vm.roots.host_slots, key).and_then(|v| v.as_bool()) {
+        Some(loaded) => loaded,
+        None => {
+            let loaded = load();
+            set_host_slot(vm, key, Value::from_bool(loaded)).map_err(|_| oom(vm))?;
+            loaded
+        }
+    };
+    if loaded {
+        Ok(())
+    } else {
+        Err(vm.make_type_error("Intl.Locale and Intl.DisplayNames require system ICU (Windows 10 version 1903 or later)"))
+    }
+}
+
 #[cfg(system_locale)]
 fn dispatch(vm: &mut Vm, this: Value, args: &[Value], op: u16) -> Result<Value, Value> {
     let mut scope = vm.root_scope();
@@ -286,6 +316,12 @@ fn dispatch(vm: &mut Vm, this: Value, args: &[Value], op: u16) -> Result<Value, 
             ));
         }
         let arg = args.first().copied().unwrap_or(Value::UNDEFINED);
+        #[cfg(any(windows, all(test, target_os = "macos", system_display_names)))]
+        let arg = {
+            let root = vm.push_root(arg);
+            require_icu(vm, icu::load)?;
+            vm.root_at(root)
+        };
         if !arg.is_string() && !arg.is_object() {
             return Err(vm.make_type_error("Expected a language tag"));
         }
@@ -349,4 +385,42 @@ fn locale_install_survives_collection_at_every_allocation() {
     let atom = vm.roots.atoms.intern("region");
     let region = get_prop_result(&mut vm, exports, atom, None).unwrap();
     assert_eq!(vm.format_value(region), "Japan");
+    #[cfg(any(windows, target_os = "macos"))]
+    require_icu(&mut vm, || panic!("reloaded ICU")).unwrap();
+}
+
+#[cfg(all(system_locale, system_display_names, any(windows, target_os = "macos")))]
+#[test]
+fn locale_missing_windows_icu_throws_at_first_use() {
+    let opts = ibex_compile::CompileOptions {
+        return_module_namespace: true,
+        ..Default::default()
+    };
+    let bytes = ibex_compile::compile_module_with_exports(
+        r#"
+        function error(call) {
+            try { call() } catch (e) { return e.name + " " + e.message }
+            return "no exception"
+        }
+        export const locale = error(() => new Intl.Locale('ja'))
+        export const names = error(() => new Intl.DisplayNames(['en'], {type:'region'}))
+        export const supported = error(() => Intl.DisplayNames.supportedLocalesOf(['en']))
+        "#,
+        &opts,
+    )
+    .unwrap();
+    let mut vm = Vm::new(Default::default()).unwrap();
+    install(&mut vm, &bytes).unwrap();
+    assert!(require_icu(&mut vm, || false).is_err());
+    assert!(require_icu(&mut vm, || panic!("retried the loader")).is_err());
+    let exports = vm.run_module(bytes).unwrap();
+    for name in ["locale", "names", "supported"] {
+        let atom = vm.roots.atoms.intern(name);
+        let value = get_prop_result(&mut vm, exports, atom, None).unwrap();
+        let text = vm.format_value(value);
+        assert!(
+            text.starts_with("TypeError ") && text.contains("Windows 10 version 1903"),
+            "{name}: {text}"
+        );
+    }
 }

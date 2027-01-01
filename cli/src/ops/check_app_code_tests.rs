@@ -1212,20 +1212,18 @@ fn locale_follows_the_target_even_when_the_development_cache_is_warm() {
     )
     .unwrap();
     let check = |host: &str| crate::run(&["check".into(), host.into()], app.path());
-    let ios = check("ios");
-    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
-    let android = check("android");
-    assert_eq!(android.exit_code, 0, "{:?}", android.findings);
-    for host in ["windows", "linux"] {
-        let refused = check(host);
-        assert_ne!(refused.exit_code, 0);
-        assert!(
-            refused
-                .findings
-                .iter()
-                .any(|f| f.message.contains("Intl.Locale")),
-            "{host}: {:?}",
-            refused.findings
-        );
+    for host in ["ios", "android", "windows"] {
+        let result = check(host);
+        assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
     }
+    let refused = check("linux");
+    assert_ne!(refused.exit_code, 0);
+    assert!(
+        refused
+            .findings
+            .iter()
+            .any(|f| f.message.contains("Intl.Locale")),
+        "{:?}",
+        refused.findings
+    );
 }

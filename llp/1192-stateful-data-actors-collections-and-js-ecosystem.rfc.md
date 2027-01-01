@@ -264,7 +264,7 @@ a private table of arrows (LLP 1192.001 D3). A symbol returned by
 the unmodified global `Symbol` or `Symbol.for` cannot name a formatter.
 Follow calls through a statically named `call` or `apply`. Parentheses, optional chaining and
 erased TypeScript assertions preserve a direct call such as `n[k]!()`.
-On iOS, macOS, Android and in a hostless session on macOS, a bundled app
+On iOS, macOS, Android, Windows and in a hostless session on macOS or Windows, a bundled app
 may read `Intl.Locale` and `Intl.DisplayNames` by their static names.
 Record the first such use separately so the carrier can admit these two
 constructors and still refuse a subsequent formatter. The development

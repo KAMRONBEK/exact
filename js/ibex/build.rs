@@ -8,7 +8,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(system_locale)");
     println!("cargo:rustc-check-cfg=cfg(system_display_names)");
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
-    if !matches!(os.as_str(), "ios" | "macos" | "android") {
+    if !matches!(os.as_str(), "ios" | "macos" | "android" | "windows") {
         return;
     }
     let mut sources = vec!["Language.swift"];
@@ -20,7 +20,7 @@ fn main() {
         println!("cargo:rustc-cfg=system_display_names");
         sources.push("DisplayNames.swift");
     }
-    if os == "android" || sources.len() == 1 {
+    if matches!(os.as_str(), "android" | "windows") || sources.len() == 1 {
         return;
     }
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
