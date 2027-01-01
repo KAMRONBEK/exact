@@ -554,8 +554,10 @@ fn compile_file_lowered_with_holes<'a>(
             cx.retention.clone_from(retention);
         }
         let designs = cx.retention.is_some();
+        // A result is several kilobytes, and an unoptimized build gives each move its own room on
+        // the stack.
         let mut once = |shared: &File| {
-            compile_file_as_shared(
+            Box::new(compile_file_as_shared(
                 cx,
                 (shared, file),
                 assets,
@@ -567,7 +569,7 @@ fn compile_file_lowered_with_holes<'a>(
                 targets,
                 declared_views.clone(),
                 costs.as_deref_mut(),
-            )
+            ))
         };
         // The design server keeps what one compile checked for the next, so its calls are apart.
         let shares = (!designs).then(|| once(shared));
@@ -578,7 +580,7 @@ fn compile_file_lowered_with_holes<'a>(
             once(&apart)
         });
         // No errors means that the build stopped where the design server asked.
-        match result {
+        match *result {
             Err(all) if !all.is_empty() => Err(all),
             done => Ok(done),
         }
