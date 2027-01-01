@@ -635,10 +635,12 @@ impl ObservedNode {
     #[inline(always)]
     fn kept_for(&self, caller: &Caller, pending: Option<(Epoch, u64, u8)>) -> Kept {
         if self.parent() != Some(caller.node) {
+            // A record whose parent was forgotten still holds the layout that it answered with.
+            let had = self.parent().is_some() || self.accepted().is_some();
             return Kept {
                 questions: 0,
                 same_run: false,
-                replaced: caller.joined && self.parent().is_some(),
+                replaced: caller.joined && had,
             };
         }
         let (epoch, run) = pending

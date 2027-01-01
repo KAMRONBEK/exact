@@ -159,3 +159,35 @@ fn an_edit_stays_in_a_popup_whose_new_layout_was_asked_for() {
     let spent = assert_fresh(page, &edits);
     assert_eq!(spent[0][2], spent[0][3]);
 }
+
+/// A row that is shown again and only measured has asked its items anew for their widths alone. An
+/// edit in an item still has to change the item's layout.
+#[test]
+fn an_edit_in_an_item_of_a_row_shown_again_reaches_the_text() {
+    let held = BoxStyle {
+        size: [px(90.), px(50.)],
+        ..flex(FlexDirection::Row)
+    };
+    let mut item = grid(Display::Grid, 0);
+    item.size[0] = px(80.);
+    item.min_size[0] = px(0.);
+    item.flex_basis = LengthValue::Percent(0.);
+    let item = node(item, vec![block(vec![text(style(Display::Block), 5)])]);
+    let mut wraps = column();
+    wraps.flex_wrap = FlexWrap::Wrap;
+    let around = row(vec![
+        block(vec![]),
+        node(held.clone(), vec![item, node(wraps, vec![])]),
+    ]);
+    let root = node(
+        sized(px(300.), LengthValue::Auto),
+        vec![block(vec![around])],
+    );
+    let edits = [
+        Edit::Style(4, style(Display::None)),
+        Edit::Style(4, held),
+        Edit::Style(1, flex(FlexDirection::Row)),
+        Edit::Text(7, 6),
+    ];
+    assert_fresh(root, &edits);
+}
