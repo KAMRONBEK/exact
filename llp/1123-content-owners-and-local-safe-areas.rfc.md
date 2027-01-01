@@ -270,6 +270,12 @@ leave the map under it. The insets and margins of an absolute box read
 the overlap of its containing block, because its own overlap changes as
 they move it. So `bottom="calc(12px + var(--exact-safe-area-inset-bottom, 0px))"`
 keeps a floating button 12 points above the home indicator.
+On a box in flow, a margin or relative offset that reads an inset is
+measured at the edge where the box would be without it. So
+`margin-left="max(16px, var(--exact-safe-area-inset-left, 0px))"` clears
+the band, as the same padding around the box would, and padding on the box
+takes only what that margin leaves. A negative margin reaches into the
+band, and its edge is measured where the box is.
 Use `env(safe-area-inset-top)` for a photo
 whose height should follow the window while the title collapses.
 Use the mounted native chain for raw ancestor measurements. A missing

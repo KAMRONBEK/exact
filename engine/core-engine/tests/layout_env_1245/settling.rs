@@ -229,19 +229,12 @@ fn a_box_that_swings_stays_clear_of_the_band() {
     for (elements, expected) in [
         (one(format!("margin-left=\"{left}\"")), [40., 0., 260., 16.]),
         (one(format!("position=\"relative\" top=\"{top}\"")), [0., 40., 300., 16.]),
-        // The box and the one around it swing together.
+        // The margin of the box around it has cleared the band.
         (
             format!(
                 "      view margin-left=\"{left}\"\n        view margin-left=\"{left}\" testId=\"box\"\n          text \"wwww\"\n"
             ),
-            [40., 0., 220., 16.],
-        ),
-        // It takes the inset of the box around it, which swings.
-        (
-            format!(
-                "      view position=\"relative\" top=\"{top}\" height=20\n        view position=\"absolute\" top=\"{top}\" left=0 testId=\"box\"\n          text \"wwww\"\n"
-            ),
-            [0., 40., 32., 16.],
+            [0., 0., 260., 16.],
         ),
     ] {
         let sized = |width, height, band| {
@@ -268,10 +261,10 @@ fn a_box_that_swings_stays_clear_of_the_band() {
     }
 }
 
-/// A box that its margin moves out of the band by as much as it needs swings between two places that
-/// depend on where it starts. It ends where the page opens, whatever the window was before.
+/// A box that its margin moves clear of the band ends where the page opens, whatever the window was
+/// before.
 #[test]
-fn a_swinging_box_does_not_depend_on_the_window_before() {
+fn a_box_moved_by_its_margin_does_not_depend_on_the_window_before() {
     let plan = page(
         "",
         "width=348 margin-left=\"calc(var(--exact-safe-area-inset-left, 0px) + 3%)\"",
@@ -282,9 +275,9 @@ fn a_swinging_box_does_not_depend_on_the_window_before() {
         sample
     };
     let turned = sized(228., 62.);
-    // 3% of the page is 6.84. A box that has no inset yet measures 55.16, and with that none.
+    // 3% of the page is 6.84.
     let opened = shown(&plan, &[turned]);
-    assert_eq!(opened[0], 62.);
+    assert_eq!(opened[0], 68.875);
     for before in [
         sized(402., 0.),
         sized(874., 62.),
@@ -294,6 +287,134 @@ fn a_swinging_box_does_not_depend_on_the_window_before() {
         assert_eq!(shown(&plan, &[before, turned]), opened);
         assert_eq!(shown(&plan, &[turned, before, turned]), opened);
     }
+}
+
+/// From the insets of the window before, these boxes come to rest wider than on a page that opens.
+#[test]
+fn nested_boxes_do_not_keep_the_insets_of_the_window_before() {
+    let inset = "padding-right=\"var(--exact-safe-area-inset-right, 0px)\"";
+    let plan = page_of(&format!(
+        "      view display=\"flex\"\n        view {inset} testId=\"box\"\n          view {inset}\n            view {inset}\n              view width=120 height=10\n"
+    ));
+    let sized = |left, right| {
+        let mut sample = sample_at(200., 200.);
+        (sample.safe_area.left, sample.safe_area.right) = (left, right);
+        sample
+    };
+    let turned = sized(100., 60.);
+    let opened = shown(&plan, &[turned]);
+    assert_eq!(shown(&plan, &[sized(60., 100.), turned]), opened);
+}
+
+/// A margin or relative offset that reads an inset is measured at the edge where the box would be
+/// without it (LLP 1123 D9). Every other length leaves the edge where it is.
+#[test]
+fn a_margin_is_measured_where_it_starts() {
+    let [top, right, bottom, left] = ["top", "right", "bottom", "left"]
+        .map(|edge| format!("var(--exact-safe-area-inset-{edge}, 0px)"));
+    let least = |inset: &str| format!("max(16px, {inset})");
+    let negative = |inset: &str| format!("calc(0px - max(16px, {inset}))");
+    for (style, expected) in [
+        (
+            format!("margin-left=\"{}\"", least(&left)),
+            [40., 0., 260., 16.],
+        ),
+        (
+            format!("margin-right=\"{}\"", least(&right)),
+            [0., 0., 270., 16.],
+        ),
+        (
+            format!("margin-top=\"{}\"", least(&top)),
+            [0., 50., 300., 16.],
+        ),
+        (
+            format!("margin-top=\"auto\" margin-bottom=\"{}\"", least(&bottom)),
+            [0., 364., 300., 16.],
+        ),
+        (
+            format!("margin-left=\"calc({left} + 16px)\""),
+            [56., 0., 244., 16.],
+        ),
+        // A percentage has its basis.
+        (
+            format!("margin-left=\"max(5%, {left})\""),
+            [40., 0., 260., 16.],
+        ),
+        (
+            format!("position=\"relative\" left=\"{}\"", least(&left)),
+            [40., 0., 300., 16.],
+        ),
+        (
+            format!("position=\"relative\" top=\"max(5%, {top})\""),
+            [0., 50., 300., 16.],
+        ),
+        // One inset moves the box clear of the opposite edge.
+        (
+            format!("position=\"relative\" right=\"{}\"", negative(&left)),
+            [40., 0., 300., 16.],
+        ),
+        // The start edge wins, which is the right one here.
+        (
+            format!(
+                "position=\"relative\" left=\"{}\" right=\"{}\"",
+                least(&left),
+                least(&right)
+            ),
+            [-30., 0., 300., 16.],
+        ),
+        // The padding takes what the margin leaves.
+        (
+            format!("margin-left=\"{}\" padding-left=\"{left}\"", least(&left)),
+            [40., 0., 260., 16.],
+        ),
+        (
+            format!("margin-left=20 padding-left=\"{left}\""),
+            [20., 0., 280., 16.],
+        ),
+        (
+            format!("margin-left=-16 padding-left=\"{}\"", least(&left)),
+            [-16., 0., 316., 16.],
+        ),
+        // Only the margin that reads an inset is left out, and not an offset beside it.
+        (
+            format!("margin-right=20 margin-left=\"{right}\""),
+            [10., 0., 270., 16.],
+        ),
+        (
+            format!(
+                "position=\"relative\" left=20 margin-left=\"{}\"",
+                least(&left)
+            ),
+            [40., 0., 280., 16.],
+        ),
+    ] {
+        let direction = if expected[0] == -30. { "rtl" } else { "ltr" };
+        let plan = page_of(&format!(
+            "      view direction=\"{direction}\" display=\"flex\" flex-direction=\"column\" height=400\n        view {style} testId=\"box\"\n          text \"wwww\"\n"
+        ));
+        let mut sample = sample_at(300., 400.);
+        sample.safe_area = SafeAreaInsets {
+            top: 50.,
+            right: 30.,
+            bottom: 20.,
+            left: 40.,
+        };
+        assert_eq!(
+            shown(&plan, &[sample_at(300., 400.), sample]),
+            expected,
+            "{style}"
+        );
+        assert_eq!(shown(&plan, &[sample]), expected, "{style}");
+    }
+    // A negative margin takes back the padding around the box, and its own reaches the edge.
+    let bleed = page_of(&format!(
+        "      view padding-left=\"{0}\"\n        view margin-left=\"{1}\" padding-left=\"{0}\" testId=\"box\"\n          text \"wwww\"\n",
+        least(&left),
+        negative(&left)
+    ));
+    let mut sample = sample_at(300., 400.);
+    sample.safe_area.left = 40.;
+    assert_eq!(shown(&bleed, &[sample]), [0., 0., 300., 16.]);
 }
 
 /// A centered box moves its own sides as the controller's margins that it reads make it wider.
