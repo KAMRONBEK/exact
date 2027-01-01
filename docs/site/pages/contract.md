@@ -1593,7 +1593,9 @@ component App:
           text `Reading from ${server}`
 ```
 
-- The argument is an `https` address with an optional port and path, such as `https://two.example:8443/base`. Use an ASCII host without empty labels or `xn--` labels, or an IP address. Enclose an IPv6 address in brackets. Use a port from 1 to 65535. In the path, follow each `%` with two hexadecimal digits. Exact removes one trailing `/`. A user name, a query or a path segment of `.` or `..` (even with `%2e` for a dot) makes the source fail with `error` before it sends anything.
+- The argument is an `https` address with an optional port and path, such as `https://two.example:8443/base`. Use an ASCII host without empty labels, or an IP address. Enclose an IPv6 address in brackets. Use a port from 1 to 65535. In the path, follow each `%` with two hexadecimal digits. Exact removes one trailing `/`. A user name, a query or a path segment of `.` or `..` (even with `%2e` for a dot) makes the source fail with `error` before it sends anything.
+- For an international name, pass its ASCII spelling (Punycode). For example, enter `https://xn--mller-kva.example` for `https://müller.example`. Exact refuses the unencoded name. Each `xn--` label can be at most 63 characters long, including the prefix.
+- An invalid server leaves a write's last successful answer in place. Check `failure` before showing that answer. With `queue`, the failure waits for earlier writes. Even with `keep`, Exact saves no request for the invalid server.
 - `body json` leaves the parameter out, as it does one that only a `header` names.
 - The app's grant is `net.fetch https:`, which allows every `https` server. If you declare `app App uses [...]`, include `http("https:")`. Leave `connect-src` out of `host.web.csp`, which takes only the addresses of servers you know.
 - On a page with `render=request`, the browser makes the request, and each request whose argument depends on its answer. A visitor could otherwise choose an address that only your server can reach.

@@ -1,5 +1,10 @@
 {
   "good": {
+    "https://xn--mller-kva.example": "https://xn--mller-kva.example",
+    "https://sub.XN--BCHER-KVA.example:444/v1/": "https://sub.XN--BCHER-KVA.example:444/v1",
+    "https://xn--mgbh0fb.example": "https://xn--mgbh0fb.example",
+    "https://xn--r8jz45g.xn--zckzah": "https://xn--r8jz45g.xn--zckzah",
+    "https://xn--tdaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example": "https://xn--tdaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example",
     "https://one.example": "https://one.example",
     "https://one.example/": "https://one.example",
     "https://Two.example:8443/base/v1.0/": "https://Two.example:8443/base/v1.0",
@@ -12,6 +17,11 @@
     "https://[::ffff:192.0.2.1]": "https://[::ffff:192.0.2.1]",
     "https://one.example/a%2eb": "https://one.example/a%2eb"
   },
+  "invalidIdna": [
+    "https://1a.xn--mgbh0fb.example",
+    "https://xn--1ug.example",
+    "https://sub.XN--ksa.example"
+  ],
   "bad": [
     "",
     "one.example",
@@ -48,7 +58,14 @@
     "https://one.example\n",
     "http://127.0.0.1",
     "http://[::1]",
+    "https://müller.example",
+    "https://xn--.example",
     "https://xn--a.example",
+    "https://xn--abc-.example",
+    "https://sub.XN--mller-9.example",
+    "https://xn--999999999999.example",
+    "https://xn--ib9b.example",
+    "https://xn--tdaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example",
     "https://one..example",
     "https://.example",
     "https://one.example..",

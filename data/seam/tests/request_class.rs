@@ -246,6 +246,21 @@ fn an_argument_can_name_the_server_and_its_grant_is_that_server() {
     for address in table["bad"].as_array().unwrap() {
         assert!(sent(address.as_str().unwrap()).is_err(), "{address}");
     }
+    for address in table["invalidIdna"].as_array().unwrap() {
+        let address = address.as_str().unwrap();
+        assert!(exact_grants::origin_of(address).is_err());
+        assert!(
+            matches!(
+                sent(address),
+                Err(exact_data_seam::source::DataError::Failed(
+                    exact_data_seam::failure::FailureCode::Error,
+                    _,
+                    _
+                ))
+            ),
+            "{address}"
+        );
+    }
 }
 
 #[test]

@@ -101,7 +101,17 @@ pub fn request_of(
     // Its own origin is its scope: a redirect elsewhere is refused as
     // for any request (D3).
     let origin = match server {
-        Some(_) => exact_plan::address_origin(&url),
+        Some(name) => {
+            let origin = exact_plan::address_origin(&url);
+            // The grant's URL parser also checks IDNA rules the engine cannot check.
+            exact_grants::origin_of(origin).map_err(|_| {
+                failed(
+                    FailureCode::Error,
+                    format!("{source}: {}", exact_plan::not_a_server(name)),
+                )
+            })?;
+            origin
+        }
         None => plan.str(row.origin),
     };
     request.grants = Some(format!("net.fetch {origin}"));

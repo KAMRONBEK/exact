@@ -36,7 +36,7 @@ function model(seed, text = adapter) {
     }
   };
   w.aborted = (tab, tx) => {
-    for (const p of w.presses.values()) if (p.cancelTab === tab && p.pendingCancel && !p.cancelDurable && tx.pending.some(t => t.name === 'fences' && t.kind === 'put' && JSON.parse(t.key)[1] === p.owner)) interrupt(p, 'launch failed');
+    for (const p of w.presses.values()) if (p.cancelTab === tab && p.pendingCancel && !p.cancelDurable && tx.pending.some(t => t.name === 'fences' && t.kind === 'put' && !t.key.startsWith('forget:') && JSON.parse(t.key)[1] === p.owner)) interrupt(p, 'launch failed');
   };
   w.onEnd = tab => {
     for (const [id, p] of w.presses) if ((p.memory ?? p.tab) === tab && !p.durable && !p.requests && !w.heard.has(id)) p.abandoned = true;
@@ -106,6 +106,11 @@ function model(seed, text = adapter) {
   };
   w.written = (tab, writes) => {
     for (const {name, key, value} of writes) if (name === 'fences') {
+      if (key.startsWith('forget:')) {
+        const holder = w.fences.get(key.slice('forget:'.length));
+        if (holder?.tab !== tab || holder.value !== value) w.bad(statements[7], 'stale queue clear', key);
+        continue;
+      }
       w.fences.set(key, {tab, value});
       if (!w.launches.has(tab)) w.launches.set(tab, new Map());
       w.launches.get(tab).set(JSON.parse(key)[1], w.now);

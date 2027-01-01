@@ -527,9 +527,9 @@ component App:
       return route.fulfill({headers, json: {id: request.url()}});
     });
     const text = id => page.getByTestId(id).textContent();
-    const {good, bad} = JSON.parse(readFileSync(resolve(root, 'plan/tests/server_addresses.json')));
+    const {good, bad, invalidIdna} = JSON.parse(readFileSync(resolve(root, 'plan/tests/server_addresses.json')));
     const why = ': `server` is not the address of a server, such as https://example.com';
-    for (const [address, server] of [...Object.entries(good), ...bad.map(address => [address])]) {
+    for (const [address, server] of [...Object.entries(good), ...bad.concat(invalidIdna).map(address => [address])]) {
       sent.length = 0;
       await page.getByTestId('server').fill(address);
       await page.getByTestId('save').click();
@@ -598,27 +598,33 @@ component App:
   }
 }, 120000);
 
-test('an invalid server fails only the kept write', async () => {
+for (const mode of ['keep', 'queue keep', 'queue']) test('an invalid server fails only its write with ' + mode, async () => {
+  const kept = mode.includes('keep'), queue = mode.includes('queue');
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-kept-server-'));
   let browser;
   try {
     writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"com.example.orders","name":"Orders"}}');
     writeFileSync(resolve(dir, 'app.contract'), `source buy(server: string) -> string:
   method "POST"
-  url "{server}/orders/{operation}"
+  url "{server}/orders${kept ? '/{operation}' : ''}"
 component App:
   state note = ""
   state code = ""
-  mutation bought as shape string
-    keep 5m
+  mutation bought as shape string${queue ? ' queue' : ''}${kept ? '\n    keep 5m' : ''}
     on failed(e):
       code = e.code
+  action valid:
+    code = ""
+    send bought = buy("https://xn--mller-kva.example")
   action buyNow:
     note = "ordered"
     send bought = buy("nowhere")
   view:
     column:
       button "Buy" press=buyNow testId="buy"
+      button "Valid" press=valid testId="valid"
+      text (match bought { case some(v) => v, case none => "none" }) testId="value"
+      text (failed(bought) ? "failed" : "ok") testId="failed"
       text note testId="note"
       text code testId="code"
       text pending(bought) ? "pending" : "idle" testId="status"
@@ -632,14 +638,55 @@ component App:
         return put.apply(this, args);
       };
     }});
-    const requests = [];
-    page.on('request', request => requests.push(request.url()));
-    await page.getByTestId('buy').click();
-    expect(await page.getByTestId('note').textContent()).toBe('ordered');
-    await until(() => page.getByTestId('code').textContent(), 'error');
-    await until(() => page.getByTestId('status').textContent(), 'idle');
-    expect(await page.evaluate(() => window.saves)).toBe(0);
-    expect(requests).toEqual([]);
+    const requests = [], held = Promise.withResolvers();
+    await page.route('**/*', async route => {
+      const headers = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'};
+      if (route.request().method() === 'OPTIONS') return route.fulfill({headers});
+      requests.push(route.request().url());
+      if (requests.length === 2) await held.promise;
+      return route.fulfill({headers, json: requests.length === 1 ? 'first' : 'second'});
+    });
+    const click = id => page.getByTestId(id).click();
+    const text = id => page.getByTestId(id).textContent();
+    const displays = (id, value) => page.getByTestId(id).getByText(value, {exact: true}).waitFor();
+    const saves = () => page.evaluate(() => window.saves);
+    const invalid = async value => {
+      const before = await saves();
+      await click('buy');
+      await displays('code', 'error');
+      await displays('status', 'idle');
+      expect(await text('note')).toBe('ordered');
+      expect(await text('failed')).toBe('failed');
+      expect(await text('value')).toBe(value);
+      expect(await saves()).toBe(before);
+    };
+    await invalid('none');
+    expect(await saves()).toBe(0);
+    expect(requests).toHaveLength(0);
+    await click('valid');
+    await displays('value', 'first');
+    await displays('status', 'idle');
+    await invalid('first');
+    expect(requests).toHaveLength(1);
+
+    await Promise.all([
+      page.waitForRequest(request => request.method() === 'POST'),
+      click('valid')
+    ]);
+    try {
+      await click('buy');
+      expect(await text('status')).toBe('pending');
+      expect(await text('failed')).toBe('ok');
+      expect(await text('code')).toBe('');
+    } finally {
+      held.resolve();
+    }
+    await displays('value', 'second');
+    if (queue) await displays('code', 'error');
+    await displays('status', 'idle');
+    expect(await text('failed')).toBe(queue ? 'failed' : 'ok');
+    expect(requests).toHaveLength(2);
+    for (const url of requests) expect(url).toStartWith('https://xn--mller-kva.example/orders');
   } finally {
     await browser?.close();
     rmSync(dir, {recursive: true, force: true});
