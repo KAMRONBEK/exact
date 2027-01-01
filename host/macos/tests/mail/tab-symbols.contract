@@ -1,0 +1,42 @@
+routes nav:
+  home "/"
+component App:
+  state tab = "saved"
+  state small = false
+  action pick(name: string):
+    tab = name
+  action resize:
+    small = !small
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Events"
+            row role="tablist" aria-label="Show":
+              button role="tab" aria-label="Saved" aria-selected=(tab == "saved") press=pick("saved"):
+                image "symbol:star" width=16 height=16 aria-hidden=true
+              button role="tab" aria-selected=(tab == "top") press=pick("top"):
+                image "symbol:star" font-size=(small ? 16 : 24)
+                text "Top"
+              button role="tab" aria-label="More" aria-selected=(tab == "more") press=pick("more"):
+                image "symbol:ellipsis"
+              button role="tab" appearance="auto" aria-selected=(tab == "rated") press=pick("rated"):
+                text "Rated" font-size=12
+                image "symbol:star" width=24 height=24 aria-hidden=true
+              button role="tab" aria-selected=(tab == "chart") press=pick("chart"):
+                row:
+                  image "symbol:star" font-size=(small ? 16 : 24)
+                  text "Chart"
+              button role="tab" aria-label="New" appearance="none" aria-selected=(tab == "new") press=pick("new"):
+                row display="none":
+                  image "symbol:star" font-size=12
+                image "assets/sender.png" alt=""
+                column:
+                  image "symbol:star" font-size=(small ? 16 : 24)
+          text tab testId="panel"
+          button "Resize" press=resize testId="resize"
+          list virtualized=true listStyle="none" width="100%" height=160 estimated-item-height=40:
+            for i in range(12) key=i:
+              row height=40:
+                text `Event ${i}`

@@ -1,12 +1,58 @@
 //! The words and symbols of a native bar button (LLP 1252, LLP 1069.011.001).
 
-use crate::{controls, err, menus::BUTTON_ROLE, LowerError, Lowerer};
+use crate::{
+    controls, err, menu_rows::literal, menus::BUTTON_ROLE, routes::NavPlace, LowerError, Lowerer,
+};
 use contract_syntax::Nodes;
 use contract_syntax::{Attr, Expr, Node, Span};
 use contract_types::{Scope, Ty};
 
 pub(crate) const FALLBACK_TITLE: &str = "-exact-fallback-title";
 pub(crate) const NEEDS_ROLE: &str = "`-exact-fallback-title` stands in for the words of a system toolbar button, so it needs an `-exact-button-role` beside it. Give any other button a title: `button \"Done\"`";
+
+/// Only the first tab list supplies the header's segments (LLP 1252 D3).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum HeaderTabs {
+    Outside,
+    First(Span, u32),
+    Inside,
+}
+
+impl HeaderTabs {
+    pub(crate) fn enter(self, tag: &str, children: &[Node], span: Span, instance: u32) -> Self {
+        if tag != "header" {
+            return match self {
+                Self::First(list, i) if (list, i) == (span, instance) => Self::Inside,
+                _ => self,
+            };
+        }
+        let mut pending: Vec<_> = children.iter().rev().collect();
+        while let Some(node) = pending.pop() {
+            if let Node::Element {
+                tag,
+                attrs,
+                span,
+                instance,
+                ..
+            } = node
+            {
+                if tag == "dialog"
+                    || attrs.iter().any(|a| a.name == "popover")
+                    || literal(attrs, "display") == Some("none")
+                {
+                    continue;
+                }
+                if literal(attrs, "role") == Some("tablist") {
+                    return Self::First(*span, *instance);
+                }
+            }
+            for list in node.child_lists().rev() {
+                pending.extend(list.iter().rev());
+            }
+        }
+        Self::Outside
+    }
+}
 
 impl Lowerer<'_> {
     /// The attributes and children of a header button as this target shows it. With a title of
@@ -78,20 +124,32 @@ impl Lowerer<'_> {
         if self.menu_parent.is_some() || !self.platform_presents() {
             return Ok(None);
         }
-        let [Node::Element {
-            tag,
-            positional,
-            attrs,
-            ..
-        }] = children
-        else {
-            return Ok(None);
-        };
-        if tag != "image"
-            || !matches!(positional.as_slice(), [Expr::Str(s, _)] if s.starts_with("symbol:"))
+        // AppKit can show a header tab's symbol alongside its text.
+        if children.len() != 1
+            && !(self.cx.shortcut_platform == Some("macos")
+                && matches!(
+                    self.nav_place,
+                    NavPlace::InRoute {
+                        header_tabs: HeaderTabs::Inside,
+                        ..
+                    }
+                )
+                && literal(button, "role") == Some("tab"))
         {
             return Ok(None);
         }
+        let symbol = children.iter().enumerate().find_map(|(index, node)| match node {
+            Node::Element { tag, positional, attrs, .. }
+                if tag == "image"
+                    && matches!(positional.as_slice(), [Expr::Str(s, _)] if s.starts_with("symbol:")) =>
+            {
+                Some((index, attrs))
+            }
+            _ => None,
+        });
+        let Some((index, attrs)) = symbol else {
+            return Ok(None);
+        };
         let attr = |key: &str| attrs.iter().rfind(|a| a.name == key);
         let hidden = attr("aria-hidden").filter(|a| {
             matches!(a.value, Expr::Bool(true, _))
@@ -110,7 +168,7 @@ impl Lowerer<'_> {
             return Ok(None);
         }
         let mut face = children.to_vec();
-        let Node::Element { attrs, .. } = &mut face[0] else {
+        let Node::Element { attrs, .. } = &mut face[index] else {
             unreachable!()
         };
         attrs.retain_mut(|a| match a.name.as_str() {
@@ -124,7 +182,7 @@ impl Lowerer<'_> {
         });
         if let Some(a) = hidden {
             if !controls::button_labelled(button)
-                && self.check_native_face(button, &face, a.span).is_ok()
+                && matches!(self.check_native_face(button, &face, a.span), Ok(true))
             {
                 return err("lower-button-content", "An `image` with `aria-hidden=true` cannot name its bar button. Give the `button` an `aria-label` that is never empty.", a.span);
             }

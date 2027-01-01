@@ -758,9 +758,19 @@ impl Lowerer<'_> {
         let sheet_page = self.nav_place.sheet_page(expanded, *span);
         let expanded = sheet_page.as_deref().unwrap_or(expanded);
         self.nav_place.sheet_edge(self.b.plan(), expanded)?;
-        let nav_place = self
+        let mut nav_place = self
             .nav_place
             .enter(first, tag, expanded, children, *span)?;
+        if self.cx.shortcut_platform == Some("macos") {
+            if let routes::NavPlace::InRoute {
+                in_toolbar: true,
+                header_tabs,
+                ..
+            } = &mut nav_place
+            {
+                *header_tabs = header_tabs.enter(tag, children, *span, *instance);
+            }
+        }
         let is_route = self.nav_place.is_route(expanded);
         self.check_route_parts(is_route, tag, expanded)?;
         let root = parent_tag.is_none() && arm.is_none() && order == 0;

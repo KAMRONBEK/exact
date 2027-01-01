@@ -2,6 +2,38 @@
 use super::exercise_list_fixture;
 
 #[test]
+fn only_the_header_segments_take_square_symbols_beside_text() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    let tabs = include_str!("tab-symbols.contract");
+    let list = r#"row role="tablist" aria-label="Show":"#;
+    let second = r#"row role="tablist":
+              button "One" role="tab" press=pick("one")
+            row role="tablist":"#;
+    for other in ["row:", second] {
+        std::fs::write(&path, tabs.replace(list, other)).unwrap();
+        let Err(errors) = contract::compile_path_ported_for_target(&path, "macos") else {
+            panic!("accepted a square symbol outside the header segments: {other}");
+        };
+        assert_eq!(errors[0].id, "lower-button-style-attr", "{errors:?}");
+        assert!(errors[0].message.contains("font-size"), "{errors:?}");
+    }
+}
+
+#[test]
+#[ignore = "reads symbol sizes from a header in an AppKit window"]
+fn header_tab_symbol_sizes() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "TabSymbols",
+            include_str!("tab-symbols.contract"),
+            include_str!("TabSymbolsWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "pushes pages that hide the navigation bar in an AppKit window"]
 fn a_hidden_bar_removes_back_from_the_toolbar() {
     exercise_list_fixture(

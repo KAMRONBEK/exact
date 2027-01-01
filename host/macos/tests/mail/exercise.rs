@@ -21,7 +21,14 @@ pub(in super::super) fn exercise_list_fixture(
     fs::write(dir.join("app.contract"), contract).unwrap();
     if matches!(
         case,
-        "Spring" | "Share" | "Atoms" | "FieldAtoms" | "PaperTitle" | "Title" | "AutoTitle"
+        "Spring"
+            | "Share"
+            | "Atoms"
+            | "FieldAtoms"
+            | "PaperTitle"
+            | "Title"
+            | "AutoTitle"
+            | "TabSymbols"
     ) {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(

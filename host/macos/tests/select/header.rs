@@ -100,10 +100,9 @@ component Tab(add: action()):
     ] {
         let selected = check(&page(header), true);
         assert_eq!(selected.archive_plan.title_segments, segments);
-        assert_eq!(
-            emit_links(&selected).1.contains("class MacTitleSegments"),
-            segments
-        );
+        let links = emit_links(&selected).1;
+        assert_eq!(links.contains("class MacTitleSegments"), segments);
+        assert!(!links.contains("ExactSceneImageSource"), "{header}");
     }
     let button = page("h1 \"A\"\nbutton \"Add\" press=go");
     let titles = page("for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"");

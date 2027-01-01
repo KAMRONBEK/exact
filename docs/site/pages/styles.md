@@ -1355,6 +1355,33 @@ On iOS and macOS, a symbol that points along the line, such as `symbol:forward-c
 
 To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. On the web, the name can also come from [a state, a record](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) or a function call. To choose between a symbol and a file, use two images and an `if`, because the web can refuse a source that lists both.
 
+On macOS, the first `role="tablist"` in a route’s `header` puts the tabs in the window toolbar. Set `font-size` on the symbol to choose its point size, even when a row wraps the symbol and its text. Leave the size out to use the system size. Selecting a tab keeps each symbol at its own size.
+
+A native `button role="tab"` can also take equal positive numbers for `width` and `height` on a fixed symbol directly inside the button. Write both roles as literals for this form. Use `font-size` if the symbol changes or appears inside an `if`.
+
+Here the 16-point star stands alone, so `aria-label` names its tab. The 18-point calendar appears beside its tab’s text.
+
+```contract
+routes nav:
+  home "/"
+component App:
+  state tab = "saved"
+  action pick(name: string):
+    tab = name
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      column navigationKey=`${top(nav).id}`:
+        header:
+          h2 "Events"
+          row role="tablist" aria-label="Show":
+            button role="tab" aria-label="Saved" aria-selected=(tab == "saved") press=pick("saved"):
+              image "symbol:star" width=16 height=16 aria-hidden=true
+            button role="tab" aria-selected=(tab == "today") press=pick("today"):
+              image "symbol:calendar" font-size=18
+              text "Today"
+        text (tab == "today" ? "Today’s events" : "Saved events")
+```
+
 On iOS and macOS, set `-exact-symbol-variant="fill"` on a container to request filled symbols for its images. A component can take an icon without knowing the name of its filled form.
 
 ```contract
