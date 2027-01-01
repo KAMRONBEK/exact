@@ -4,13 +4,22 @@ use exact_core::{
     style_ir::{Direction, Display as CoreDisplay},
 };
 
-/// Every character is as wide as its font size. Says whether its glyphs show every text.
+/// Every character is as wide as its font size, but an accent has no width. Says whether its glyphs
+/// show every text.
 pub(super) struct Square(pub(super) bool);
 
 impl Shaper for Square {
     fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
         let em = req.font.size();
-        DeterministicShaper { em }.shape(req)
+        let mut run = DeterministicShaper { em }.shape(req);
+        let glyphs = run.glyphs.iter().cloned().map(|mut glyph| {
+            if glyph.id == u32::from('\u{301}') {
+                glyph.advance = 0.;
+            }
+            glyph
+        });
+        run.glyphs = glyphs.collect();
+        run
     }
     fn metrics(&mut self, font: FontId) -> FontMetrics {
         DeterministicShaper { em: font.size() }.metrics(font)

@@ -69,6 +69,9 @@ pub struct OwnedTextRun {
     pub placed: [f32; 2],
     /// `placed` begins at the right.
     pub turned: bool,
+    /// The elements that start with this run and have room beside them: how many runs each has,
+    /// its room at the left and right, and whether it goes from right to left.
+    pub elements: alloc::vec::Vec<(usize, [f32; 2], bool)>,
     /// An image, with its width and height, for the lines that Exact breaks. `room` has the width
     /// too, for a host that measures the image as a letter.
     pub image: Option<(SlotId, [f32; 2])>,

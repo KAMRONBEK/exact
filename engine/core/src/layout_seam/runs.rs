@@ -193,6 +193,16 @@ impl Runs {
             self.list[first].image = Some((element, sides));
         }
         let [before, after] = run_room(kind, style).map(|[border, padding]| border + padding);
+        if kind != LayoutKind::Image && before + after > 0 {
+            let rtl = style.direction == crate::style_ir::Direction::Rtl;
+            let sides = if rtl {
+                [after, before]
+            } else {
+                [before, after]
+            };
+            let element = (own.len(), sides.map(points), rtl);
+            self.list[own.start].elements.push(element);
+        }
         // The first of several texts is at the start side of the element only if they read in its
         // direction. One text can have one direction for the rooms of all elements around it.
         let own = style.direction == crate::style_ir::Direction::Rtl;
