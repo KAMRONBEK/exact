@@ -1,5 +1,5 @@
 use super::*;
-use crate::style::{theme_batch, THEME_BUILDS};
+use crate::style::{theme_batch, ACCENT_SCANS, THEME_BUILDS};
 use exact_core::layout_seam::Constraints;
 use exact_kernel_style::style::theme;
 
@@ -77,6 +77,20 @@ fn admission_builds_the_theme_once_and_releases_it_between_plans() {
         THEME_BUILDS.set(0);
         check(&themed).unwrap();
         assert_eq!(THEME_BUILDS.get(), 1);
+    }
+}
+
+#[test]
+fn a_link_pass_looks_for_an_accent_scope_once() {
+    for scope in ["", " accent-color=\"#ff0000\""] {
+        let mut source = format!("component App:\n  view:\n    column{scope}:\n");
+        for i in 0..16 {
+            source += &format!("      text \"{i}\" color=\"AccentColor\"\n");
+        }
+        let p = contract::compile(&source).unwrap();
+        ACCENT_SCANS.set(0);
+        crate::emit_uikit(&p, false, false, true, false).unwrap();
+        assert_eq!(ACCENT_SCANS.get(), 1, "{scope}");
     }
 }
 

@@ -20,6 +20,7 @@ struct Batch {
     /// The tuple of modes the pass reads now, and the table of each it has read.
     now: (usize, Read),
     tables: Vec<((usize, Read, bool), theme::Table)>,
+    accent_scope: Option<bool>,
 }
 
 thread_local! {
@@ -41,6 +42,7 @@ pub(crate) fn enter(plan: &Plan) -> Option<Guard> {
         plan,
         now: Default::default(),
         tables: Vec::new(),
+        accent_scope: None,
     };
     (!ACTIVE.with_borrow(|active| active.as_ref().is_some_and(|b| std::ptr::eq(b.plan, plan))))
         .then(|| Guard(ACTIVE.replace(Some(batch()))))
@@ -70,6 +72,21 @@ pub(super) fn bind_paint(plan: &Plan, gradient: bool) -> theme::ThemeScope {
         });
         theme::bind(&batch.tables[at].1)
     })
+}
+
+/// Whether the plan sets `accent-color`. Each declaration that names a role asks.
+pub(super) fn has_accent_scope(plan: &Plan) -> bool {
+    let scan = || {
+        #[cfg(test)]
+        super::ACCENT_SCANS.set(super::ACCENT_SCANS.get() + 1);
+        crate::plan_uses_accent_color(plan)
+    };
+    ACTIVE.with_borrow_mut(
+        |active| match active.as_mut().filter(|b| std::ptr::eq(b.plan, plan)) {
+            Some(batch) => *batch.accent_scope.get_or_insert_with(scan),
+            None => scan(),
+        },
+    )
 }
 
 /// The original spelling of a platform colour, before substitution of its fallback.

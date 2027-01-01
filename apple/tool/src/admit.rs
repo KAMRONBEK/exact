@@ -719,8 +719,12 @@ pub fn admit_ios_plan(
 
 /// Apply the same whole-plan checks to a scroll view for builds and target checks.
 pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
-    map.select_native_scroll_views(plan, "ios", |p, linked| {
-        check_ios_plan(p, map.compiled_app_root(), false, linked)
+    map.select_presented_scroll_views(plan, "ios", |p, linked, site| {
+        let checked = check_ios_plan(p, map.compiled_app_root(), false, linked);
+        for refusal in checked.as_ref().err().into_iter().flatten() {
+            refusal.sites().for_each(|id| site(id, &refusal.message));
+        }
+        checked
     });
 }
 

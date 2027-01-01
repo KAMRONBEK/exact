@@ -310,16 +310,12 @@ impl Roles {
                         && roles::role_of(id).is_some_and(|role| !role.ios.starts_with('@')))
             }
             Self::Accent { macos } => {
-                accent_use(id, macos).is_some() && !recoloured(plan, id) && has_accent_scope(plan)
+                accent_use(id, macos).is_some()
+                    && !recoloured(plan, id)
+                    && theme_batch::has_accent_scope(plan)
             }
         }
     }
-}
-
-fn has_accent_scope(plan: &Plan) -> bool {
-    plan.bindings
-        .unique_iter()
-        .any(|b| b.is_style(StyleId::AccentColor))
 }
 
 /// How a role follows `accent-color` on Apple's platforms; `None` for a role that does not.
@@ -989,7 +985,7 @@ pub(super) fn parse_in_column(
                 && (value.as_str())
                     .and_then(|name| roles::role(name.trim()))
                     .is_some_and(terminal_accent)
-                && has_accent_scope(plan) =>
+                && theme_batch::has_accent_scope(plan) =>
         {
             Roles::pairs(false)
         }
@@ -1261,6 +1257,7 @@ pub fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
 #[cfg(test)]
 thread_local! {
     pub(super) static THEME_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static ACCENT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 // A calculation can keep its spelling when one of its theme inputs changes.

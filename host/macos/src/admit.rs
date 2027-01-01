@@ -28,7 +28,14 @@ pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
         false,
         false,
     );
-    map.select_native_scroll_views(plan, "macos", inspect);
+    map.select_presented_scroll_views(plan, "macos", |p, linked, site| {
+        let checked = inspect(p, linked);
+        for refusal in checked.as_ref().err().into_iter().flatten() {
+            let sites = refusal.sites.iter();
+            sites.for_each(|&id| site(id, &refusal.message));
+        }
+        checked
+    });
 }
 
 /// The warning for an app whose `persist` states macOS neither saves nor reads.

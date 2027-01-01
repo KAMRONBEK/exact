@@ -1,7 +1,8 @@
+use super::popover_ids::id_pattern_with_budget;
 use super::*;
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
-use exact_plan::{BindingKind, TypeKind, Value};
+use exact_plan::{BindingKind, Stdlib, TypeKind, Value};
 
 fn binding_for(build: impl FnOnce(&mut PlanBuilder, &mut Asm)) -> (Plan, BindingsRow) {
     let mut builder = PlanBuilder::new(0, 0);
@@ -536,4 +537,39 @@ component Panel(name: string):
             "{invalid}"
         );
     }
+}
+
+#[test]
+fn fixed_menus_share_the_scans_for_ids_and_openers() {
+    let mut source = String::from(
+        "component App:\n  state on = false\n  action turn:\n    on = !on\n  view:\n    main:\n",
+    );
+    let menus = 32;
+    for i in 0..menus {
+        source += &format!(
+            r#"      column:
+        button "Open" popovertarget="menu{i}"
+        column id="menu{i}" popover="auto" role="menu":
+          button "Turn" press=turn popovertarget="menu{i}" popovertargetaction="hide"
+"#
+        );
+    }
+    let plan = contract::compile(&source).unwrap();
+    let mut cache = Default::default();
+    let mounts = Mounts::new(&plan, &mut cache);
+    let visits = std::cell::Cell::new(0usize);
+    let accepted = collect_menu_nodes(
+        &mounts,
+        |_, _| false,
+        &mut BTreeSet::new(),
+        || visits.set(visits.get() + 1),
+    );
+    assert_eq!(accepted.len(), menus * 3);
+    // One pass for context menus and one per index, then one bucket per lookup.
+    assert!(
+        visits.get() <= 3 * plan.nodes.len() + 2 * menus,
+        "{} visits for {} nodes",
+        visits.get(),
+        plan.nodes.len()
+    );
 }
