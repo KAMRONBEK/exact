@@ -89,27 +89,40 @@ pub fn write(fields: &str) {
     if std::thread::current().name() == Some(SELECTED) {
         let _ = write!(line, ",\"program\":\"{SELECTED}\"");
     }
-    if let Some(mib) = resident_kib().map(|kib| kib / 1024) {
-        let _ = write!(line, ",\"rss_mib\":{mib}");
+    if let Some((rss, peak)) = resident_kib() {
+        let _ = write!(line, ",\"rss_mib\":{}", rss / 1024);
+        if let Some(peak) = peak {
+            let _ = write!(line, ",\"peak_rss_mib\":{}", peak.max(rss) / 1024);
+        }
     }
     line.push_str("}\n");
     let _ = std::io::stderr().write_all(line.as_bytes());
 }
 
-/// The resident memory of this process. Windows gives it only to unsafe code.
-fn resident_kib() -> Option<u64> {
+/// Current and peak resident memory of this process, where available.
+fn resident_kib() -> Option<(u64, Option<u64>)> {
     let first = |text: &str| text.split_whitespace().next()?.parse().ok();
     if cfg!(target_os = "linux") {
         let status = std::fs::read_to_string("/proc/self/status").ok()?;
-        status
-            .lines()
-            .find_map(|l| first(l.strip_prefix("VmRSS:")?))
+        let read = |key: &str| status.lines().find_map(|l| first(l.strip_prefix(key)?));
+        Some((read("VmRSS:")?, read("VmHWM:")))
     } else if cfg!(unix) {
         let pid = std::process::id().to_string();
         let ps = std::process::Command::new("ps")
             .args(["-o", "rss=", "-p", &pid])
             .output();
-        first(&String::from_utf8(ps.ok()?.stdout).ok()?)
+        let rss = first(&String::from_utf8(ps.ok()?.stdout).ok()?)?;
+        #[cfg(target_os = "macos")]
+        let peak = {
+            use nix::sys::resource::{getrusage, UsageWho};
+            // Darwin reports ru_maxrss in bytes.
+            getrusage(UsageWho::RUSAGE_SELF)
+                .ok()
+                .map(|usage| usage.max_rss() as u64 / 1024)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let peak = None;
+        Some((rss, peak))
     } else {
         None
     }

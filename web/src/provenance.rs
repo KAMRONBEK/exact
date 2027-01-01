@@ -2,11 +2,13 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use contract_syntax::Span;
 use exact_diag::{Diagnostic, Range};
 use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
@@ -282,12 +284,99 @@ pub(crate) fn site_css(id: exact_kernel_style::StyleId) -> bool {
     )
 }
 
+/// Workers change only the fields a view decides. The source ranges and
+/// origins are the same for every document of a publication.
+#[derive(Clone, Default)]
+pub(crate) struct Site {
+    source: Option<Arc<Source>>,
+    pub patch: Patch,
+}
+
+enum Source {
+    Node(Node),
+    Document(Json),
+}
+
+struct Node {
+    at: contract::DevelopmentLocation,
+    origins: Origins,
+    declaration: Option<usize>,
+    selections: Json,
+    style_css: Json,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Patch {
+    pub button_layout: Option<Option<&'static str>>,
+    pub tuple: Option<String>,
+    pub tokens: Option<Vec<(&'static str, String)>>,
+}
+
+impl Site {
+    fn node(&self) -> Option<&Node> {
+        match self.source.as_deref()? {
+            Source::Node(node) => Some(node),
+            Source::Document(_) => None,
+        }
+    }
+
+    pub fn has_selections(&self) -> bool {
+        self.node().is_some_and(|node| !node.selections.is_null())
+    }
+
+    pub fn omitted(&self) -> Option<(&contract::DevelopmentLocation, &Json)> {
+        let node = self.node()?;
+        (!node.origins.omitted.is_null()).then_some((&node.at, &node.origins.omitted))
+    }
+}
+
+// Keep the field order of the sorted JSON maps in the inspector script and its digest.
+impl Serialize for Site {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        if let Some(Source::Document(document)) = self.source.as_deref() {
+            return document.serialize(serializer);
+        }
+        let node = self.node();
+        if node.is_none() && self.patch.tokens.is_none() {
+            return serializer.serialize_none();
+        }
+        let mut row = serializer.serialize_map(None)?;
+        if let Some(layout) = self.patch.button_layout {
+            row.serialize_entry("button_layout", &layout)?;
+        }
+        let mut site =
+            serde_json::json!({"tokens":self.patch.tokens.as_deref().unwrap_or_default()});
+        if let Some(node) = node {
+            row.serialize_entry("file", &node.at.path)?;
+            row.serialize_entry("origins", &node.origins)?;
+            row.serialize_entry("position", &node.at.position)?;
+            if !node.selections.is_null() {
+                row.serialize_entry("selections", &node.selections)?;
+            }
+            let [start, end] = node.at.range;
+            site["source"] = serde_json::json!({"file":0,"start":start,"end":end});
+            if let Some(id) = node.declaration {
+                site["declaration"] = id.into();
+            }
+        }
+        row.serialize_entry("site", &site)?;
+        if let Some(node) = node.filter(|n| !n.style_css.is_null()) {
+            row.serialize_entry("style_css", &node.style_css)?;
+        }
+        if let Some(tuple) = &self.patch.tuple {
+            row.serialize_entry("tuple", tuple)?;
+        }
+        row.end()
+    }
+}
+
 pub(crate) fn sites(
     plan: &crate::plan::Plan,
     map: &contract::SourceMap,
     app: &Path,
     session_selection: bool,
-) -> Result<(Vec<serde_json::Value>, Selections), String> {
+) -> Result<(Vec<Site>, Selections), String> {
     #[cfg(test)]
     crate::census::record_visit(&plan.facts.publication_work.selection_tables);
     let table = &{
@@ -327,38 +416,47 @@ pub(crate) fn sites(
         .enumerate()
         .map(|(id, node)| {
             if !plan.baked_site(&node) {
-                return Ok(serde_json::Value::Null);
+                return Ok(Site::default());
             }
             let at = table
                 .get(0, id as u64)
                 .ok_or("A node has no development site; rebuild the mapped plan")?;
-            let mut site = serde_json::json!({"file":at.path,"position":at.position,
-            "origins":style_origins(table,map,id),
-            "site":{"source":{"file":0,"start":at.range[0],"end":at.range[1]},"tokens":[]}});
-            if session_selection {
-                site["site"]["declaration"] = serde_json::json!(id);
-            }
             let css = crate::plan::bindings(plan, &node)
                 .filter(|b| b.kind == exact_plan::BindingKind::Style)
                 .filter_map(|b| exact_kernel_style::StyleId::from_bit(b.id.into()))
                 .filter(|&id| site_css(id))
                 .map(|id| (id.name(), crate::projection::styles::css_name(id)))
                 .collect::<BTreeMap<_, _>>();
-            if !css.is_empty() {
-                site["style_css"] = serde_json::json!(css);
-            }
-            Ok(site)
+            let node = Node {
+                at: at.clone(),
+                origins: style_origins(table, map, id),
+                declaration: session_selection.then_some(id),
+                selections: Json::Null,
+                style_css: if css.is_empty() {
+                    Json::Null
+                } else {
+                    serde_json::json!(css)
+                },
+            };
+            Ok(Site {
+                source: Some(Arc::new(Source::Node(node))),
+                ..Default::default()
+            })
         })
         .collect::<Result<Vec<_>, String>>()?;
     for key in map.selection_keys() {
         let id = (key >> 32) as usize;
-        let Some(site) = sites.get_mut(id).filter(|site| !site.is_null()) else {
+        let Some(source) = sites.get_mut(id).and_then(|s| s.source.as_mut()) else {
             continue;
+        };
+        let Source::Node(site) = Arc::get_mut(source).expect("workers start after selection")
+        else {
+            unreachable!("document metadata follows selection");
         };
         let style = exact_kernel_style::StyleId::from_bit(key as u32)
             .ok_or("Unknown style in the selection table. Rebuild the mapped plan")?;
         let record = table.selection(key).ok_or("missing style selection")?;
-        site["selections"][style.name()] = serde_json::json!({"candidates":record["candidates"]});
+        site.selections[style.name()] = serde_json::json!({"candidates":record["candidates"]});
         selection_rows
             .entry(id)
             .or_default()
@@ -377,7 +475,10 @@ pub(crate) fn sites(
         document["uses"] = uses.into();
     }
     if !document.is_null() {
-        sites.push(document);
+        sites.push(Site {
+            source: Some(Arc::new(Source::Document(document))),
+            ..Default::default()
+        });
     }
     let programs = Selections {
         program: table.selection_program()?.map(std::sync::Arc::new),
@@ -465,21 +566,31 @@ fn style_range(s: &contract::DevelopmentLocation) -> serde_json::Value {
     serde_json::json!({"file":s.path,"start":s.range[0],"end":s.range[1],"line":s.position[0],"col":s.position[1],"end_line":s.position[2],"end_col":s.position[3]})
 }
 
+#[derive(Serialize)]
+struct Origins {
+    // A binding has several nested ranges. Only the inspector reads them.
+    bindings: Box<serde_json::value::RawValue>,
+    #[serde(skip_serializing_if = "Json::is_null")]
+    omitted: Json,
+    tokens: BTreeMap<String, Json>,
+}
+
 fn style_origins(
     table: &exact_style::SelectionTable,
     map: &contract::SourceMap,
     site: usize,
-) -> serde_json::Value {
+) -> Origins {
     use serde_json::json;
-    let mut origins = json!({"bindings": {}, "tokens": {}});
+    let mut bindings = json!({});
+    let mut omitted = Json::Null;
     for row in map.style_rows(site) {
         let key = ((site as u64) << 32) | row as u64;
         match table.omitted(key) {
             Ok(Some(record)) => {
-                origins["omitted"][row.name()] = json!({"record":record});
+                omitted[row.name()] = json!({"record":record});
             }
             Err(refused) => {
-                origins["omitted"][row.name()] = json!({"refused":refused});
+                omitted[row.name()] = json!({"refused":refused});
             }
             Ok(None) => {}
         }
@@ -492,9 +603,13 @@ fn style_origins(
         } else {
             continue;
         };
-        origins["bindings"][row.name()] = origin;
+        bindings[row.name()] = origin;
     }
-    origins
+    Origins {
+        bindings: serde_json::value::to_raw_value(&bindings).unwrap(),
+        omitted,
+        tokens: BTreeMap::new(),
+    }
 }
 
 /// Read a compiler decision through the page's expression emitter.

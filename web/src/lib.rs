@@ -248,7 +248,9 @@ fn prepare_inner(
     (admitted, manifest_bytes, title): (&contract::Manifest, &[u8], &str),
     publication: &build_inputs::Publication,
     resolve: &mut ResolveInput,
+    preparing: contract_syntax::progress::Phase,
 ) -> Result<Prepared, Box<Diagnostic>> {
+    use contract_syntax::progress::phase;
     use diagnostic::{input_error, invalid, refusal, INPUT};
     census.development = options.development;
     census.fragment.clone_from(&options.fragment);
@@ -708,6 +710,7 @@ fn prepare_inner(
     if let (Some(edit), Some(cache)) = (&edit, &mut census.dev_site) {
         if let Some(site) = cache.reuse(edit, &hash, &plan, manifest, &collected.head_sources) {
             let witness = witness::build_witness_for_files(&compiled, &site.files, &hash);
+            preparing.end(|| [("reused_files", site.files.len())]);
             return Ok(Prepared {
                 plan: encoded_plan,
                 assets: collected.fingerprints,
@@ -761,6 +764,7 @@ fn prepare_inner(
         paint.delta = delta.ok();
         paint.draft = Some((compiled.clone(), environment, census.pointer.css.clone()));
         if paint.delta.is_some() {
+            preparing.end(|| [("paint_edits", 1)]);
             return Ok(Prepared {
                 inputs_sha256: hash,
                 assets: collected.fingerprints,
@@ -1018,6 +1022,16 @@ fn prepare_inner(
         files,
         ..Default::default()
     };
+    preparing.end(|| {
+        [
+            ("routes", plan.routes.len()),
+            ("documents", routes.len()),
+            ("assets", collected.fingerprints.len()),
+        ]
+    });
+    let views = phase("web_views", || {
+        [("nodes", plan.nodes.len()), ("regions", plan.regions.len())]
+    });
     let threads = route_documents::threads(
         &plan,
         census,
@@ -1096,6 +1110,20 @@ fn prepare_inner(
     if cache_session && census.shell_codec.is_none() {
         output::cache_session(&mut files, &activations, census.shell_entry.as_deref());
     }
+    // Only projection evaluates the selection program. A split shell includes
+    // fixed styles in the views and needs just the source table from here on.
+    census.selections = None;
+    if census.development && census.data_regions {
+        census.styles.clear();
+    }
+    views.end(|| {
+        [
+            ("views", document_files.len()),
+            ("activations", activations.len()),
+            ("bytes", files.values().map(Vec::len).sum()),
+        ]
+    });
+    let regions = phase("web_regions", || [("regions", plan.regions.len())]);
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
@@ -1115,6 +1143,15 @@ fn prepare_inner(
         census,
         &mut import_map,
     )?;
+    regions.end(|| {
+        [
+            ("files", files.len()),
+            ("scripted", split.scripted.len()),
+            ("bytes", files.values().map(Vec::len).sum()),
+        ]
+    });
+    let document_count = document_files.len();
+    let documents = phase("web_documents", || [("documents", document_count)]);
     tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
     if publishes {
         startup_modules::request(&plan, &routes, &mut files);
@@ -1379,6 +1416,13 @@ fn prepare_inner(
     if let (Some(edit), Some(cache)) = (edit, &mut census.dev_site) {
         cache.keep(edit, &prepared);
     }
+    documents.end(|| {
+        [
+            ("documents", document_count),
+            ("files", prepared.files.len()),
+            ("bytes", prepared.files.values().map(Vec::len).sum()),
+        ]
+    });
     Ok(prepared)
 }
 

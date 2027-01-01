@@ -908,6 +908,7 @@ version = "0.1.0"
 dependencies = [
  "exact-motion",
  "exact-num",
+ "nix",
 ]
 
 [[package]]

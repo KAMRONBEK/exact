@@ -214,6 +214,7 @@ fn mapped_style_choices_stay_with_their_node_in_both_profiles() {
             matches!(capture, CaptureSites::Selection),
         )
         .unwrap();
+        let sites = serde_json::to_value(sites).unwrap();
         assert!(sites[0].get("selections").is_none());
         assert!(sites[1]["selections"]["opacity"]["candidates"].is_array());
         assert!(sites[2].get("selections").is_none());

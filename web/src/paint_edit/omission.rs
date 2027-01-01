@@ -1,26 +1,26 @@
 //! Restore a direct colour reader without projecting the route again.
 use super::{same_code, same_tables, value, Delta, Publication, Record};
+use crate::provenance::Site;
 use crate::{census::Census, paint_ranges::Shift, plan::Plan as WebPlan};
 use exact_kernel_style::{style::theme::Kind, Color, ColorValue, StyleId};
 use exact_plan::{BindingsRow, Code, Plan, Value};
-use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(super) type Omitted = BTreeMap<String, BTreeMap<usize, String>>;
 const COLOR: StyleId = StyleId::TextColor;
 
-pub(crate) fn direct(site: &Json) -> Option<(&str, &str)> {
-    let record = site["origins"]["omitted"][COLOR.name()].get("record")?;
+pub(crate) fn direct(site: &Site) -> Option<(&str, &str)> {
+    let (node, omitted) = site.omitted()?;
+    let record = omitted[COLOR.name()].get("record")?;
     let applying = &record["applying"];
-    let node = &site["site"]["source"];
     // A shared or imported declaration requires the full provenance publisher.
     (applying["file"] == "app.contract"
         && record["declaration"]["file"] == "app.forma"
         && record["alias"]["file"] == "app.forma"
-        && site["file"] == applying["file"]
-        && applying["start"].as_u64()? >= node["start"].as_u64()?
-        && applying["end"].as_u64()? <= node["end"].as_u64()?
-        && site.get("selections").is_none())
+        && applying["file"] == node.path
+        && applying["start"].as_u64()? >= u64::from(node.range[0])
+        && applying["end"].as_u64()? <= u64::from(node.range[1])
+        && !site.has_selections())
     .then_some(())?;
     Some((record["dial"].as_str()?, record["token"].as_str()?))
 }

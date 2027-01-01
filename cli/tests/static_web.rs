@@ -593,3 +593,96 @@ fn seeded_typescript_tools_that_cannot_install_or_start_are_no_fault_of_the_app(
     }));
     refused("absent", "toolchain.archive-unavailable");
 }
+
+#[test]
+fn dev_reports_publication_after_lowering_only_on_request() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"test.gallery","name":"Gallery"},"web_routes":{"client_shell":true}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  home "/" Home
+  story "/story" Story
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    link "Gallery" href="/story"
+component Story:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    button n.toString() press=add
+"#,
+    )
+    .unwrap();
+    let build = |setting| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args(["dev", "web", "--once", "--no-interactive"])
+            .env("EXACT_FRAMING_CENSUS", setting)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(!build("1").contains("EXACT_FRAMING_PROGRESS"));
+    let log = build("progress");
+    let mut events = vec![];
+    for line in log.lines() {
+        let Some(json) = line.strip_prefix("EXACT_FRAMING_PROGRESS ") else {
+            continue;
+        };
+        let row: serde_json::Value = serde_json::from_str(json).unwrap();
+        let end = row["ended"].is_string();
+        let name = row[if end { "ended" } else { "phase" }]
+            .as_str()
+            .unwrap_or("");
+        if !name.starts_with("web_") {
+            continue;
+        }
+        assert_eq!(row["provisional"], true);
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            let rss = row["rss_mib"].as_u64().unwrap();
+            assert!(
+                rss > 0 && row["peak_rss_mib"].as_u64().unwrap() >= rss,
+                "{row}"
+            );
+        }
+        if end {
+            assert!(row["ms"].is_u64());
+            let key = match name {
+                "web_prepare" => "routes",
+                "web_views" => "views",
+                "web_regions" => "files",
+                "web_documents" => "documents",
+                "web_assets" => "bytes",
+                _ => panic!("{row}"),
+            };
+            assert!(row[key].as_u64() > Some(0), "{row}");
+        }
+        events.push((name.to_owned(), end));
+    }
+    let expected = [
+        "web_prepare",
+        "web_views",
+        "web_regions",
+        "web_documents",
+        "web_assets",
+    ];
+    assert_eq!(
+        events,
+        expected
+            .into_iter()
+            .flat_map(|name| [(name.to_owned(), false), (name.to_owned(), true)])
+            .collect::<Vec<_>>(),
+        "{log}"
+    );
+}

@@ -160,10 +160,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         &select_template(
             &callers(include_str!("host-dev-style.js")),
             "selection",
-            census
-                .sites
-                .iter()
-                .any(|site| site.get("selections").is_some()),
+            census.sites.iter().any(|site| site.has_selections()),
         ),
         "token-links",
         !plan.theme.is_empty() || census.paint.is_some(),
@@ -212,7 +209,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         runtime.push_str(include_str!("host-mode-stamp-end.js"));
         runtime.push_str(include_str!("host-mode-trace.js"));
         let tuple = pick(
-            census.sites.iter().any(|s| s.get("tuple").is_some()),
+            census.sites.iter().any(|s| s.patch.tuple.is_some()),
             "hostSites[node.dataset.site].tuple??",
         );
         let _ = writeln!(runtime, "    const node=nodes[row.node], tuple={tuple}(node.closest('[data-exact-mode]')??r.host)?.dataset.exactMode;");
@@ -652,7 +649,7 @@ impl Inspector {
     }
 
     fn new(
-        sites: &[serde_json::Value],
+        sites: &[crate::provenance::Site],
         styles: &std::collections::BTreeMap<usize, String>,
         documents: usize,
         edit_only: bool,

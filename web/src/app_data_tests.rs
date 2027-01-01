@@ -206,7 +206,7 @@ fn baked_guard_browser_publications() {
         let mut census = crate::census::Census::default();
         let prepared = crate::prepare_checked(&request, &mut census, Some(&(plan, map))).unwrap();
         if development {
-            assert!(census.sites[0].is_null());
+            assert!(serde_json::to_value(&census.sites[0]).unwrap().is_null());
         }
         crate::output::publish(&request.out, prepared.files).unwrap();
     }

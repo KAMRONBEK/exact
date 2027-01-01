@@ -1,12 +1,12 @@
 //! A development publication keeps the positions of its editable CSS declarations.
 use crate::plan::style_literal as value;
+use crate::provenance::Site;
 use crate::{census::Census, paint_ranges::Shift, plan::Plan as WebPlan};
 use exact_kernel_style::{
     style::theme::{self, Kind},
     Color, PropId, StyleId,
 };
 use exact_plan::{BindingKind, BindingsRow, Code, Operand, Plan, StrId, Value};
-use serde_json::Value as Json;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     ops::Range,
@@ -113,7 +113,7 @@ impl Preparation {
             .or_insert(Some(record));
     }
 
-    pub fn finish(self, sites: &[Json]) -> Update {
+    pub fn finish(self, sites: &[Site]) -> Update {
         let Some((plan, environment, pointer)) = self.draft else {
             return Update::Replace(None);
         };
@@ -149,9 +149,7 @@ impl Preparation {
             environment,
             pointer,
             records: self.records,
-            has_omitted_sites: sites
-                .iter()
-                .any(|site| site["origins"].get("omitted").is_some()),
+            has_omitted_sites: sites.iter().any(|site| site.omitted().is_some()),
             readers: Arc::new(readers),
             omitted,
             retired: false,

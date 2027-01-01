@@ -668,10 +668,7 @@ fn column(plan: &Plan, proof: &Plan, census: &Census, id: usize) -> Option<Colum
         if node.node_type != kind as u8
             || node.surface.is_some()
             || node.handlers.len != u32::from(level == 1)
-            || census
-                .sites
-                .get(site)
-                .is_some_and(|s| s.get("selections").is_some())
+            || census.sites.get(site).is_some_and(|s| s.has_selections())
         {
             return None;
         }

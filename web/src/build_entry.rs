@@ -312,6 +312,12 @@ fn publish(
         Ok(mut prepared) => {
             #[cfg(test)]
             crate::unbound_tests::check(&prepared.files);
+            let packing = contract_syntax::progress::phase("web_assets", || {
+                [
+                    ("files", prepared.files.len()),
+                    ("assets", prepared.assets.len()),
+                ]
+            });
             let published = output::emit_plan(&options.out, &prepared.plan).and_then(|()| {
                 output::publish_recorded(
                     &options.out,
@@ -323,6 +329,15 @@ fn publish(
             });
             match published {
                 Ok(mut outcome) => {
+                    packing.end(|| {
+                        [
+                            ("files", outcome.artifacts.len()),
+                            (
+                                "bytes",
+                                outcome.artifacts.iter().map(|a| a.bytes as usize).sum(),
+                            ),
+                        ]
+                    });
                     if census.asset_cache.is_some() || census.paint.is_some() {
                         census.asset_cache = Some(std::sync::Arc::new(prepared.assets));
                     }
