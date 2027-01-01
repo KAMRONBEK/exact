@@ -1176,3 +1176,65 @@ echo "uses-permission: name='$permission'"
         None,
     );
 }
+
+#[test]
+fn standalone_actor_binds_the_manifest_sources_to_one_apk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"test.actor","name":"Reader"},"dataActor":{"scope":"session-reset","sources":["notes","count"]}}"#).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Reader\"\n").unwrap();
+    fs::write(app.join("app.plan"), plan.encode()).unwrap();
+    let staged = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
+        .current_dir(app)
+        .args(["stage-native-views", "app.plan", ".", "providers"])
+        .output()
+        .unwrap();
+    assert!(staged.status.success(), "{staged:?}");
+    fs::write(app.join("providers.meta"), staged.stdout).unwrap();
+
+    let build = include_str!("../../hybrid/build.sh");
+    let calls = &build[build.find("if [ \"$has_local_calls\" = 1 ] ||").unwrap()
+        ..build.find("host_app_code=0").unwrap()];
+    let options = &build[..build.find("jni_map_file=").unwrap()];
+    let options = &options[options.rfind("for option in").unwrap()..];
+    let probe = format!(
+        r#"set -e
+stage=. drawn= all_features=1 has_local_calls=0 has_ibc=1 has_app_http=0
+. "$1"
+{calls}
+{options}
+sh -c 'echo "$EXACT_ANDROID_ACTOR"'
+echo "$all_features $rustflags $cargo_feature_flags"
+"#
+    );
+    for installed in ["0", "1"] {
+        let out = std::process::Command::new("/bin/sh")
+            .current_dir(app)
+            .env("installed", installed)
+            .env_remove("EXACT_ANDROID_ACTOR")
+            .args([
+                "-c",
+                &probe,
+                "probe",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../hybrid/provider-flags.sh"),
+            ])
+            .output()
+            .unwrap();
+        if installed == "1" {
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("source checkout"),
+                "{out:?}"
+            );
+        } else {
+            assert!(out.status.success(), "{out:?}");
+            let flags = String::from_utf8(out.stdout).unwrap();
+            assert!(flags.starts_with("notes,count\n0 "), "{flags}");
+            assert!(
+                flags.contains("--cfg exact_local_calls")
+                    && flags.contains("--features data-actor"),
+                "{flags}"
+            );
+        }
+    }
+}

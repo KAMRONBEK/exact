@@ -1,7 +1,6 @@
 #!/bin/sh
 set -eu
 
-# Build a release ARM Android APK for any Exact Contract app using the hybrid HWUI host.
 # Usage: ./android/hybrid/build.sh <app-dir> [--abis <list>] [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--offline] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]
 # `--offline` omits both network permissions and refuses features that require them.
 # `--all-features` builds a development host that later edits reuse. Do not share its APK.
@@ -756,7 +755,7 @@ if [ "$has_native_views" = "1" ]; then
     rustflags="--cfg exact_native_views $rustflags"
 fi
 # Requests of `app.ts` share the queue of the calls to app-owned modules.
-if [ "$has_local_calls" = 1 ] || { [ "$has_ibc" = 1 ] && [ "$has_app_http" = 1 ]; }; then
+if [ "$has_local_calls" = 1 ] || [ "${has_data_actor:-0}" = 1 ] || { [ "$has_ibc" = 1 ] && [ "$has_app_http" = 1 ]; }; then
     rustflags="--cfg exact_local_calls $rustflags"
     [ "$has_local_calls" = 1 ] || rustflags="--cfg exact_no_module_calls $rustflags"
 fi
@@ -811,6 +810,7 @@ if [ "$has_tier2" = "1" ]; then
 fi
 for option in \
     "$has_paragraphs:inline-text" \
+    "$has_data_actor:data-actor" \
     "$has_ibc:ibex-carrier" \
     "$has_clipboard:clipboard-writer" \
     "$has_clipboard_html:clipboard-html" \
@@ -1054,7 +1054,7 @@ if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sy
 # All packages build and copy the same Cargo cdylib.
 android_lock="$root/target/android/android-target.lock"
 # Cargo compiles the host again for flags it has not seen.
-compiled="$storage/compiled-$(printf '%s\n' "${CARGO_TARGET_DIR:-}" "$profile" "$rustflags" "$cargo_feature_flags" | cksum | tr ' ' -)"
+compiled="$storage/compiled-$(printf '%s\n' "${CARGO_TARGET_DIR:-}" "$profile" "$rustflags" "$cargo_feature_flags" ${EXACT_ANDROID_ACTOR:+"$EXACT_ANDROID_ACTOR"} | cksum | tr ' ' -)"
 # A flag can carry another name than the property or element that asks for it, so both are listed.
 # shellcheck disable=SC2086
 {

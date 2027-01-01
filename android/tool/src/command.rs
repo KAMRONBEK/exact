@@ -319,7 +319,11 @@ fn command(args: Vec<OsString>) -> Result<()> {
             flag("lossless_changes", exact_core_plan::lossless_changes(&plan));
             flag("shared_streams", shares_streams(&plan));
             let manifest = host::hybrid_verify::app_manifest(Path::new(app_dir))?;
-            flag("has_data_actor", !manifest.data_actor().is_empty());
+            let sources = manifest.data_actor();
+            flag("has_data_actor", !sources.is_empty());
+            if !sources.is_empty() {
+                println!("actor_sources={}", sources.join(","));
+            }
         }
         [command, app, stage, target, profile, features @ ..] if command == "build-queries" => {
             host::queries::build(

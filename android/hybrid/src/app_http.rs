@@ -1,9 +1,9 @@
 //! Calls of an app whose TypeScript imports `exact:http` (LLP 1209.001 D1) or whose compiled
 //! Rust library holds a `net.fetch` grant (LLP 1279).
 //!
-//! JavaScript waits in the call for each response. A mutation that an action sends therefore runs
-//! on a worker, with a carrier of its own. Every other call may not send a request and keeps its
-//! synchronous answer on the owner thread.
+//! A retained actor awaits replies on its own queue. A stateless mutation waits inside
+//! the call, so it runs on a separate worker. Other stateless calls run on the owner
+//! thread and cannot send requests.
 use crate::http::{decode_http_headers, encode_http_requests, PendingHttp};
 use crate::Session;
 use exact_core_engine::ibex_carrier::{IbexAppCarrier, LocalCall, LocalRequest};
@@ -101,7 +101,8 @@ impl JsHttpTransport for NoRequests {
     }
 }
 
-struct Sender<T: Send + Sync + 'static> {
+#[derive(Clone)]
+pub(crate) struct Sender<T: Send + Sync + 'static> {
     calls: Weak<HttpCalls<T>>,
     client: HttpClient,
     next: Arc<AtomicU64>,
@@ -131,6 +132,16 @@ impl<T: Send + Sync + 'static> Read for Body<T> {
             self.part = std::io::Cursor::new(part.ok_or_else(ended)?);
         }
         self.part.read(buf)
+    }
+}
+
+#[cfg(feature = "data-actor")]
+impl Sender<()> {
+    pub(crate) fn owned_by(&self, owner: &Arc<HttpCalls<()>>) -> Self {
+        Self {
+            calls: Arc::downgrade(owner),
+            ..self.clone()
+        }
     }
 }
 
@@ -404,6 +415,14 @@ impl Session {
     /// Give the calls that can send a request the host's client. `wake` runs on the worker, and
     /// the host then calls [`Session::wake_app_http`] on the owner thread.
     pub fn install_app_http(&mut self, client: HttpClient, wake: OwnerWake) {
+        #[cfg(feature = "data-actor")]
+        if let Some(actor) = &mut self.data_actor {
+            actor.install_http(Sender {
+                calls: Weak::new(),
+                client: client.clone(),
+                next: self.app_http.next.clone(),
+            });
+        }
         self.app_http.host = Some((client, wake));
         let next = self.app_http.next.clone();
         #[cfg(exact_app_direct)]

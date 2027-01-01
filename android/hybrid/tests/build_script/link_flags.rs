@@ -203,3 +203,21 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
         assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), flags);
     }
 }
+
+#[test]
+fn actor_sources_change_the_compiled_host_key() {
+    let line = super::BUILD
+        .lines()
+        .find(|line| line.starts_with("compiled="))
+        .unwrap();
+    let key = |sources: &str| {
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-ec", &format!("{line}\necho \"$compiled\"")])
+            .env("EXACT_ANDROID_ACTOR", sources)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        out.stdout
+    };
+    assert_ne!(key("notes"), key("tasks"));
+}

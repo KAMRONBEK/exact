@@ -10571,7 +10571,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-To read the stream `…` from `…` in app.ts on Android, use an app without dataActor.
+To call `…` from `…` on Android, use Contract or remove dataActor from app.json.
 To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without dataActor or collections.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
@@ -10651,7 +10651,7 @@ Remove `…` on … or use it in a macOS entry.
 Remove actions from scheduleLocal on …. iOS, macOS, Linux and Windows support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove delivery.json or dataActor. Apple updates cannot change the shared sources or WebSocket transport linked into the app.
+Remove delivery.json or dataActor. Updates cannot change the shared sources or WebSocket transport linked into the app.
 Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
@@ -10797,7 +10797,7 @@ component A:
 ### `contract-ts-driver`
 
 ```text
-A confined dataActor needs bytecode alone for iOS, Linux or macOS. Rebuild without --map.
+A confined dataActor needs bytecode alone for Android, iOS, Linux or macOS. Rebuild without --map.
 The installed exact-ts-build does not match this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal

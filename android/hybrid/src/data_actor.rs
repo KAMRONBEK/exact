@@ -17,7 +17,16 @@ use std::time::Duration;
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
+#[cfg(exact_app_http)]
+use crate::app_http::Sender;
+#[cfg(exact_app_http)]
+use exact_service_http::HttpCalls;
+
 enum Job {
+    #[cfg(exact_app_http)]
+    Install(Sender<()>),
+    #[cfg(exact_app_http)]
+    Fetched(exact_js_ibex::actor::http::FetchReply),
     Reset(u64, mpsc::Sender<Vec<Event>>),
     Call(Call<Capability>),
     Pull(ActorTicket, bool),
@@ -36,7 +45,9 @@ struct Pending {
 
 struct Worker {
     epoch: u64,
-    jobs: mpsc::Sender<Job>,
+    jobs: Arc<mpsc::Sender<Job>>,
+    #[cfg(exact_app_http)]
+    requests: Arc<Requests>,
     events: mpsc::Receiver<Vec<Event>>,
     pending: BTreeMap<u64, Pending>,
     current: Arc<AtomicU64>,
@@ -45,10 +56,59 @@ struct Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         self.current.fetch_add(1, Ordering::Release);
+        #[cfg(exact_app_http)]
+        self.requests.cancel();
+    }
+}
+
+#[cfg(exact_app_http)]
+#[derive(Default)]
+struct Requests(std::sync::Mutex<Vec<std::sync::Weak<HttpCalls<()>>>>);
+
+#[cfg(exact_app_http)]
+impl Requests {
+    fn cancel(&self) {
+        for request in self.0.lock().unwrap().drain(..).filter_map(|r| r.upgrade()) {
+            request.retain(|_| false);
+        }
+    }
+
+    fn dispatch(
+        &self,
+        fetch: exact_js_ibex::actor::http::Fetch,
+        sender: &Sender<()>,
+        post: std::sync::Weak<mpsc::Sender<Job>>,
+        active: &AtomicU64,
+        epoch: u64,
+    ) -> std::io::Result<()> {
+        // A single fetch can serve several callers. Only retiring the realm cancels it.
+        let owner = Arc::new(HttpCalls::default());
+        owner.issue(0, ());
+        {
+            let mut live = self.0.lock().unwrap();
+            if active.load(Ordering::Acquire) != epoch {
+                return Ok(());
+            }
+            live.retain(|r| r.strong_count() != 0);
+            live.push(Arc::downgrade(&owner));
+        }
+        let transport = Arc::new(sender.owned_by(&owner));
+        std::thread::Builder::new()
+            .name("exact-actor-http".into())
+            .spawn(move || {
+                fetch.dispatch(transport, owner, |reply| {
+                    if let Some(jobs) = post.upgrade() {
+                        let _ = jobs.send(Job::Fetched(reply));
+                    }
+                });
+            })?;
+        Ok(())
     }
 }
 
 pub(crate) struct Actor {
+    #[cfg(exact_app_http)]
+    sender: Option<Sender<()>>,
     sources: Vec<String>,
     wake: Wake,
     worker: Option<Worker>,
@@ -68,7 +128,17 @@ impl Actor {
             sources,
             wake,
             worker: None,
+            #[cfg(exact_app_http)]
+            sender: None,
         })
+    }
+
+    #[cfg(exact_app_http)]
+    pub fn install_http(&mut self, sender: Sender<()>) {
+        if let Some(worker) = &self.worker {
+            let _ = worker.jobs.send(Job::Install(sender.clone()));
+        }
+        self.sender = Some(sender);
     }
 
     pub fn owns(&self, name: &str) -> bool {
@@ -81,10 +151,24 @@ impl Actor {
         app: &IbexAppCarrier,
         call: Call<Capability>,
     ) -> bool {
+        #[cfg(exact_app_http)]
+        if call.capability.info().kind() != exact_engine_api::Kind::OneShot {
+            engine.deliver(
+                &call.capability,
+                failed("Use a one-shot call for actor HTTP"),
+            );
+            return true;
+        }
         let progressed = self.reconcile(engine);
         if self.worker.is_none() {
             match Worker::open(engine.navigation_epoch(), app, self.wake.clone()) {
-                Ok(worker) => self.worker = Some(worker),
+                Ok(worker) => {
+                    #[cfg(exact_app_http)]
+                    if let Some(sender) = &self.sender {
+                        let _ = worker.jobs.send(Job::Install(sender.clone()));
+                    }
+                    self.worker = Some(worker);
+                }
                 Err(error) => {
                     engine.deliver(&call.capability, failed(&error.to_string()));
                     return true;
@@ -128,6 +212,8 @@ impl Actor {
         };
         worker.epoch = engine.navigation_epoch();
         worker.current.store(worker.epoch, Ordering::Release);
+        #[cfg(exact_app_http)]
+        worker.requests.cancel();
         let (tx, rx) = mpsc::channel();
         worker.events = rx;
         let pending = std::mem::take(&mut worker.pending);
@@ -166,19 +252,19 @@ impl Actor {
         disconnected
     }
 
-    pub fn drain(&mut self, engine: &mut CoreEngine) {
+    pub fn drain(&mut self, engine: &mut CoreEngine) -> bool {
         if self.reconcile(engine) {
-            return;
+            return true;
         }
         let Some(worker) = &mut self.worker else {
-            return;
+            return false;
         };
         let batch = match worker.events.try_recv() {
             Ok(batch) => batch,
-            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Empty) => return false,
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.close(engine);
-                return;
+                return true;
             }
         };
         // Collect only what was waiting on entry. A pull can immediately post another value.
@@ -200,7 +286,7 @@ impl Actor {
                             && worker.jobs.send(Job::Pull(ticket, true)).is_err()
                         {
                             self.close(engine);
-                            return;
+                            return true;
                         }
                         continue;
                     };
@@ -237,7 +323,7 @@ impl Actor {
                         && worker.jobs.send(Job::Pull(ticket, cancel)).is_err()
                     {
                         self.close(engine);
-                        return;
+                        return true;
                     }
                 }
             }
@@ -246,6 +332,7 @@ impl Actor {
             }
         }
         self.reset(engine);
+        true
     }
 }
 
@@ -268,6 +355,11 @@ fn retire(vm: &mut IbexActorRuntime) {
 impl Worker {
     fn open(epoch: u64, app: &IbexAppCarrier, wake: Wake) -> std::io::Result<Self> {
         let (jobs, rx) = mpsc::channel();
+        let jobs = Arc::new(jobs);
+        #[cfg(exact_app_http)]
+        let requests = Arc::new(Requests::default());
+        #[cfg(exact_app_http)]
+        let (owners, resume) = (requests.clone(), Arc::downgrade(&jobs));
         let (tx, events) = mpsc::channel();
         let plan = app.plan().clone();
         let code = app.bytecode().to_vec();
@@ -279,6 +371,9 @@ impl Worker {
                 let digest = Sha256::digest(&code).into();
                 let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default())
                     .map(IbexAppCarrier::with_local_arrays);
+                #[cfg(exact_app_http)]
+                let app = app
+                    .and_then(|app| app.with_http_transport(Arc::new(crate::app_http::NoRequests)));
                 let vm = IbexActorRuntime::new(
                     EngineConfig::default(),
                     epoch,
@@ -290,6 +385,10 @@ impl Worker {
                     wake();
                     return;
                 };
+                #[cfg(exact_app_http)]
+                vm.enable_http();
+                #[cfg(exact_app_http)]
+                let mut sender = None;
                 let mut calls = BTreeMap::new();
                 let mut epoch = epoch;
                 let mut tx = tx;
@@ -307,6 +406,8 @@ impl Worker {
                             Err(_) => break,
                         },
                     };
+                    #[cfg(exact_app_http)]
+                    let instance = vm.instance();
                     let mut batch = Vec::new();
                     match job {
                         Some(Job::Reset(next, events)) => {
@@ -316,7 +417,16 @@ impl Worker {
                             tx = events;
                             continue;
                         }
+                        #[cfg(exact_app_http)]
+                        Some(Job::Install(client)) => {
+                            sender = Some(client);
+                            if active.load(Ordering::Acquire) != epoch {
+                                continue;
+                            }
+                        }
                         _ if active.load(Ordering::Acquire) != epoch => continue,
+                        #[cfg(exact_app_http)]
+                        Some(Job::Fetched(reply)) => vm.complete_fetch(reply),
                         Some(Job::Call(call)) => {
                             let info = call.capability.info();
                             vm.bind(ActorIdentity {
@@ -353,6 +463,23 @@ impl Worker {
                     if !vm.take_requests().is_empty() || !vm.take_sockets().is_empty() {
                         vm.retire();
                     }
+                    #[cfg(exact_app_http)]
+                    if instance != vm.instance() {
+                        owners.cancel();
+                    }
+                    #[cfg(exact_app_http)]
+                    if let Some(sender) = &sender {
+                        while let Some(fetch) = vm.take_fetch() {
+                            if owners
+                                .dispatch(fetch, sender, resume.clone(), &active, epoch)
+                                .is_err()
+                            {
+                                vm.retire();
+                                owners.cancel();
+                                break;
+                            }
+                        }
+                    }
                     for (_, fault) in vm.take_diagnostics() {
                         eprintln!("dataActor: {fault}");
                     }
@@ -378,6 +505,8 @@ impl Worker {
         Ok(Self {
             epoch,
             jobs,
+            #[cfg(exact_app_http)]
+            requests,
             events,
             pending: BTreeMap::new(),
             current,
@@ -452,7 +581,7 @@ fn intercept(disconnect: bool) {
     };
     // Intercept the pulls and supply a malformed sample after the open.
     let (jobs, pulls) = mpsc::channel();
-    worker.jobs = jobs;
+    worker.jobs = Arc::new(jobs);
     let (tx, events) = mpsc::channel();
     worker.events = events;
     tx.send(vec![Event::Read(id, ticket.clone(), ActorRead::Open)])

@@ -39,12 +39,16 @@ a wake callback at boot. One worker runs calls, timers and iterator pulls.
 The owner changes the reply queue on every navigation reset, before asking
 the engine to retry outstanding reads. A value already in the old queue
 cannot reach the next user. The worker retires the old realm before
-starting the next call. The APK launcher still refuses `dataActor` until
-it can supply the wake callback and the network transports.
+starting the next call. A standalone Android APK binds the source names at build time
+and wakes the window owner through the same callback as a login change.
+The actor dispatches each granted fetch on its own thread through the
+app’s HTTP client. One fetch may serve several callers. A reset or a fault that retires the realm closes
+every outstanding exchange. The runtime checks the instance on each
+completion. An app with signed updates cannot bind this list.
 
 Run the [sign-in and live resource examples](../android/hybrid/tests/data_actor.rs)
 through the Android session and inspect the deltas sent to the view with
-`RUSTFLAGS="--cfg exact_local_calls" cargo test -p exact-android --features data-actor --test all data_actor`.
+`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --test all data_actor`.
 
 #### One Apple actor per session between navigation resets
 

@@ -264,8 +264,8 @@ than the beta still needs that reason answered.
   pending owner ratification, for the session client port. It covers one
   actor in standalone iOS development apps and standalone macOS apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
-  `exact test` runs it. The owner also released the Android session worker
-  for development. APK builds still refuse `dataActor`.
+  `exact test` runs it. Under the same waiver the owner released retained
+  sources with grant-scoped HTTP in standalone Android APKs built from source.
   In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
@@ -293,10 +293,9 @@ than the beta still needs that reason answered.
   Linux too, in development and release builds, with secrets in the desktop
   keyring. The owner also released computed keys in app and package code
   and deferred browser reads in confined native builds under the waiver
-  of 2026-12-23 (LLP 1192 D3). This includes confined actors on iOS, macOS and Linux and in `exact test` (LLP 1192.001 D2).
-  Android actors remain closed.
+  of 2026-12-23 (LLP 1192 D3). This includes confined actors on Android, iOS, macOS and Linux and in `exact test` (LLP 1192.001 D2).
   Under that waiver the owner also released streaming source results.
-  Actor resources can return async iterators on the web, on Linux, in standalone iOS
+  Actor resources can return async iterators on the web, on Linux, in standalone Android APKs, standalone iOS
   development apps, standalone macOS apps and `exact test` (LLP 1209.001 D1).
   Other new globals, durable state and heap migration remain deferred.
 

@@ -131,7 +131,8 @@ pub(super) fn build(
         manifest
             .admit_data_actor(
                 true,
-                options.dev || matches!(options.target, Some("linux" | "macos" | "web")),
+                options.dev
+                    || matches!(options.target, Some("android" | "linux" | "macos" | "web")),
             )
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }
@@ -142,8 +143,9 @@ pub(super) fn build(
     }
     let driver = crate::ts_driver()
         .map_err(|missing| error(&missing.id, missing.message, module.to_str()))?;
-    let actor_native =
-        actor && matches!(options.target, Some("ios" | "linux" | "macos")) && options.map.is_none();
+    let actor_native = actor
+        && matches!(options.target, Some("android" | "ios" | "linux" | "macos"))
+        && options.map.is_none();
     let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))
         && options.map.is_none()
         && !actor;
@@ -276,7 +278,7 @@ pub(super) fn build(
             let ibc = if bundle.is_none() || CompiledModule::has_profile(&bytes) {
                 if bytes.starts_with(CompiledModule::ACTOR_PROFILE) {
                     if !actor_native || bundle.is_some() {
-                        return Err(io_error("A confined dataActor needs bytecode alone for iOS, Linux or macOS. Rebuild without --map.".into()));
+                        return Err(io_error("A confined dataActor needs bytecode alone for Android, iOS, Linux or macOS. Rebuild without --map.".into()));
                     }
                 } else if !stateless_native || !bytes.starts_with(CompiledModule::STATELESS_PROFILE)
                 {

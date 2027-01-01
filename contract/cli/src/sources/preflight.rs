@@ -188,19 +188,22 @@ impl Loader<'_, '_> {
             );
         }
         if let Err(reason) = manifest.admit_data_actor(
-            matches!(target, None | Some("ios" | "linux" | "macos" | "web")),
+            matches!(
+                target,
+                None | Some("android" | "ios" | "linux" | "macos" | "web")
+            ),
             true,
         ) {
             issues.add("contract-module-target-unsupported", "/dataActor", reason);
         }
-        if matches!(target, Some("ios" | "macos"))
+        if matches!(target, Some("android" | "ios" | "macos"))
             && !manifest.data_actor().is_empty()
             && crate::delivery_file(app_root).exists()
         {
             issues.add(
                 "contract-module-target-unsupported",
                 "/dataActor",
-                "Remove delivery.json or dataActor. Apple updates cannot change the shared sources or WebSocket transport linked into the app.",
+                "Remove delivery.json or dataActor. Updates cannot change the shared sources or WebSocket transport linked into the app.",
             );
         }
         if let Some(host) =

@@ -11,6 +11,7 @@ paths = [
     "android/hybrid",
     "tools/browser/cargo.rs",
     "js/ts-build/src/exact-actor.mjs",
+    "js/ts-build/src/exact-fetch.mjs",
     "apple/glass/ButtonConfiguration.swift",
     "apple/glass/GlassHost.swift",
     "apple/tool/tests/navigation/visit_picker.contract",

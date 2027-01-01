@@ -231,7 +231,17 @@ pub(super) fn check_standalone(
             return Err(format!("The watch app `{watch}` needs its own provisioning profile, and local signing covers only iOS bundles. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
         }
     }
-    if host != "linux" {
+    if host == "android" && !manifest.data_actor().is_empty() {
+        if cfg!(windows)
+            || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
+            || arg("host-pack").is_some()
+            || flag("export-host-pack")
+            || profile.eq_ignore_ascii_case("play")
+        {
+            return Err("Android dataActor requires a standalone APK. Run `exact build android` from a source checkout on macOS or Linux without a host pack or the Play profile, or remove dataActor from app.json.".into());
+        }
+        exact_apple_tool::build::actor::check_android_module(plan, map, release)?;
+    } else if host != "linux" {
         let mac_release =
             host == "macos" && release && (direct || profile.eq_ignore_ascii_case("app-store"));
         manifest.admit_data_actor(standalone, mac_release || !release && direct)?;

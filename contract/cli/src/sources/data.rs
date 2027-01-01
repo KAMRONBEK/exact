@@ -81,22 +81,14 @@ impl Loader<'_, '_> {
     ) -> Result<(), Vec<crate::CompileError>> {
         let directory = module.parent().unwrap_or(self.app_root);
         let mut grants = self.sources.fetch_grants.take();
-        let names = imported(
-            module,
-            directory,
-            &mut grants,
-            target,
-            self,
-            manifest.or(self.sources.manifest.as_ref()),
-        );
+        let manifest = manifest.or(self.sources.manifest.as_ref());
+        let names = imported(module, directory, &mut grants, target, self, manifest);
         self.sources.fetch_grants = grants;
         let mut names = names?;
         if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
             return Err(vec![error]);
         }
-        let actor = manifest
-            .or(self.sources.manifest.as_ref())
-            .is_some_and(|m| !m.data_actor().is_empty());
+        let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
         if (target == Some("android") && actor)
             || (matches!(target, Some("ios" | "macos"))
                 && (actor || self.units.iter().any(|u| !u.file.collections().is_empty())))
@@ -520,14 +512,16 @@ impl Loader<'_, '_> {
             .collect();
         let read = |op: &str| imported.is_some_and(|b| b.reads(op)) || names.contains(op);
         if !compiled {
+            let shared = imported.is_some_and(|b| b.shared_session);
+            let android_actor = shared && target == Some("android");
             if let Some(m) = file
                 .modules
                 .iter()
-                .find(|m| streams(m) && (read(&m.declared) || read(WHOLE)))
+                .find(|m| (android_actor || streams(m)) && (read(&m.declared) || read(WHOLE)))
             {
-                if imported.is_some_and(|b| b.shared_session) {
+                if shared {
                     let message = if target == Some("android") {
-                        format!("To read the stream `{}` from `{name}` in app.ts on Android, use an app without dataActor.", m.declared)
+                        format!("To call `{}` from `{name}` on Android, use Contract or remove dataActor from app.json.", m.declared)
                     } else {
                         format!("To read the stream `{}` from `{name}` in app.ts on iOS or macOS, use a standalone app without dataActor or collections.", m.declared)
                     };
@@ -821,6 +815,8 @@ fn imported(
             .map(|(name, _)| name.to_owned())
             .collect(),
     });
+    let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
+    let android_actor = actor && target == Some("android");
     let mut next = vec![module.to_path_buf()];
     while let Some(file) = next.pop() {
         if !seen.insert(file.clone()) || file.components().any(|c| c.as_os_str() == "node_modules")
@@ -839,6 +835,12 @@ fn imported(
                 if let Ok(Some(mut export)) =
                     exact_js_admit::app_grant_export(program, &mut Default::default())
                 {
+                    if android_actor && (!export.sockets.is_empty() || !export.secrets.is_empty()) {
+                        let at =
+                            oxc_span::Span::new(export.range.start as u32, export.range.end as u32);
+                        refusal = Some(("Android dataActor cannot use WebSocket or exact:secrets. Remove net.websocket and secret.keep grants or move those operations out of the app.".into(), at));
+                        return;
+                    }
                     secret_lines = std::mem::take(&mut export.secrets);
                     *grants = crate::grants::FetchGrants::read(export, &text);
                 }
@@ -852,6 +854,14 @@ fn imported(
         });
         if let Some(grants) = grants.as_mut().filter(|_| file == module) {
             grants.exports.clone_from(&own.names);
+        }
+        if android_actor {
+            if let Some((spec, _, at)) = imports
+                .iter()
+                .find(|(s, _, _)| matches!(s.as_str(), "exact:app" | "exact:table"))
+            {
+                refusal = Some((format!("Android dataActor cannot import {spec}. Remove the import from the TypeScript module or remove dataActor from app.json."), *at));
+            }
         }
         if let Some((message, at)) = refusal {
             let mut error = super::name_error(
@@ -925,7 +935,6 @@ fn imported(
         let mut collections = loader.units.iter().flat_map(|u| u.file.collections());
         let collection = collections.clone().next().is_some();
         let account = collections.any(|c| c.partition.is_some());
-        let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
         if let Some(error) = secret_refusal(
             module,
             &walked,

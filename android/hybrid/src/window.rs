@@ -336,6 +336,17 @@ impl Session {
             >(ibc)
             .map_err(|error| format!("Cannot load the update's app.ts: {error}"))?;
         }
+        #[cfg(all(feature = "data-actor", exact_local_calls))]
+        let wake = {
+            let callback = std::sync::Arc::new(wake);
+            if let Some(names) = option_env!("EXACT_ANDROID_ACTOR") {
+                inputs.data_actor = Some((
+                    names.split(',').map(String::from).collect(),
+                    callback.clone(),
+                ));
+            }
+            move || callback()
+        };
         let mut engine = crate::core_engine::boot_in_app(
             app,
             session_id,
@@ -491,6 +502,15 @@ impl Session {
         }
         #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
         if self.engine.take_answers() {
+            self.pump_loader(now_ms);
+            return true;
+        }
+        #[cfg(all(feature = "data-actor", exact_local_calls))]
+        if self
+            .data_actor
+            .as_mut()
+            .is_some_and(|actor| actor.drain(&mut self.engine))
+        {
             self.pump_loader(now_ms);
             return true;
         }

@@ -17,6 +17,17 @@ for name in child_order material_backdrop text_root tap_positions gestures bound
 do
     eval "$name=\$(provider_flag $name)"
 done
+if [ "$has_data_actor" = 1 ]; then
+    if [ "$installed" = 1 ]; then
+        echo "Build an Android dataActor from a source checkout or remove dataActor from app.json." >&2
+        exit 1
+    fi
+    EXACT_ANDROID_ACTOR=$(sed -n 's/^actor_sources=//p' "$stage/providers.meta")
+    : "${EXACT_ANDROID_ACTOR:?Update exact-android-tool to report the retained sources}"
+    export EXACT_ANDROID_ACTOR
+    # The APK binds these names, so a development host cannot be reused across apps.
+    all_features=0
+fi
 api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 

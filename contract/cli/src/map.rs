@@ -479,7 +479,7 @@ impl SourceMap {
     /// the verifier's walk cannot restore one.
     pub fn admit_hostless_calls(&self) -> Result<(), String> {
         match self.admitted_manifest() {
-            Some((manifest, _)) if !manifest.data_actor().is_empty() => Err("app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`, or build the app with `exact build linux`, `exact build ios --sdk simulator` or `exact build macos`.".into()),
+            Some((manifest, _)) if !manifest.data_actor().is_empty() => Err("app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`, or build the app with `exact build android`, `exact build linux`, `exact build ios --sdk simulator` or `exact build macos`.".into()),
             _ => Ok(()),
         }
     }

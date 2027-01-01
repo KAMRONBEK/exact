@@ -237,7 +237,45 @@ fn seeded_data_actor_admission() {
     manifest(json!({"scope":"session-reset","sources":["count","count"]}));
     refused(dir, "ios", "duplicate");
     manifest(actor.clone());
-    refused(dir, "android", "standalone");
+    write(
+        "app.ts",
+        r#"import { fetch } from "exact:http";
+export const grants = "net.fetch https://api.example.test";
+export async function count() {
+  return (await fetch("https://api.example.test/", { method: "GET" })).status;
+}"#,
+    );
+    if cfg!(windows) {
+        refused(dir, "android", "source checkout");
+    } else {
+        assert_eq!(findings(dir, &["check", "android"]), [""; 0]);
+        write(
+            "app.ts",
+            r#"import { fetch } from "exact:fetch";
+export const grants = "net.fetch https://api.example.test";
+export async function count() {
+  const reply = await fetch("https://api.example.test/");
+  await reply.body.cancel();
+  return reply.status;
+}"#,
+        );
+        assert_eq!(findings(dir, &["check", "android"]), [""; 0]);
+    }
+    write(
+        "app.ts",
+        r#"export const grants = "secret.keep token"
+export function count() { return 1 }"#,
+    );
+    refused(dir, "android", "secret.keep");
+    write(
+        "app.ts",
+        r#"export const grants = "net.websocket wss://api.example.test";
+export function count() { return 1 }"#,
+    );
+    assert!(findings(dir, &["check", "android"])
+        .iter()
+        .any(|s| s.contains("net.websocket")));
+    write("app.ts", "export function count() { return 1 }");
     assert_eq!(findings(dir, &["check", "linux"]), [""; 0]);
     // Another system refuses a release build before it reads the app.
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
@@ -276,8 +314,14 @@ fn seeded_data_actor_admission() {
         &format!("use count from \"local/localdata\"\n{APP}"),
     );
     refused(dir, "ios", "app source");
-    manifest(actor.clone());
+    write(
+        "modules/localdata/module.contract",
+        "module:\n  async read() -> number\n",
+    );
     write("app.contract", APP);
+    write("app.ts", "import {read} from 'local/localdata'; export async function count() { return await read() }");
+    refused(dir, "android", "remove dataActor");
+    manifest(actor.clone());
     fs::remove_file(dir.join("app.ts")).unwrap();
     write("app.ibc", "stale");
     refused(dir, "ios", "app.ts");
@@ -524,7 +568,10 @@ component App:
     let said = String::from_utf8_lossy(&verify.stdout);
     let refusal =
         "app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`";
-    assert!(said.contains(refusal), "{said}");
+    assert!(
+        said.contains(refusal) && said.contains("exact build android"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -624,10 +671,45 @@ fn seeded_data_actor_product_admission() {
 }
 
 #[test]
+fn android_actor_requires_a_source_apk() {
+    let root = actor_socket_app("wss://a.example.test", false);
+    let dir = root.path();
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    for args in [
+        &["check", "android", "--profile", "play"][..],
+        &["check", "android", "--host-pack", "pack"],
+        &[
+            "build",
+            "android",
+            "--profile",
+            "play",
+            "--release",
+            "--plan",
+        ],
+    ] {
+        let issues = findings(dir, args);
+        assert!(
+            issues
+                .iter()
+                .any(|s| s.contains("Android dataActor") && s.contains("standalone APK")),
+            "{args:?} {issues:?}"
+        );
+    }
+    let installed = Command::new(exact_bin())
+        .current_dir(dir)
+        .env("EXACT_TOOLCHAIN_ROOT", dir)
+        .args(["check", "android", "--json"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&installed.stdout);
+    assert!(said.contains("source checkout"), "{said}");
+}
+
+#[test]
 fn seeded_data_actor_delivery() {
     let root = actor_socket_app("wss://a.example.test", true);
     fs::write(root.path().join("delivery.json"), "{}").unwrap();
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android"] {
         refused(root.path(), host, "delivery.json or dataActor");
     }
 }
@@ -720,5 +802,52 @@ fn seeded_data_actor_socket() {
                 }
             }
         }
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn android_actor_refuses_direct_imports() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"name":"Counter","id":"dev.exact.counter"},"dataActor":{"scope":"session-reset","sources":["count"]}}"#,
+    );
+    write(
+        "app.contract",
+        &APP.replace(
+            "component App:",
+            "component App:\n  resource b = banner() as shape string else empty()",
+        ),
+    );
+    write(
+        "app.rs",
+        r#"#[derive(Default)]
+struct Mixed;
+exact_app::export!(Mixed: banner; scale);
+impl Mixed {
+    async fn banner(&self) -> Result<String, exact_app::Error> { Ok("hello".into()) }
+}
+fn scale(x: f64) -> f64 { x * 10.0 }
+"#,
+    );
+    for (module, name, value) in [
+        ("exact:app", "scale", "scale(1)"),
+        ("exact:table", "table", "table ? 1 : 0"),
+    ] {
+        write(
+            "app.ts",
+            &format!(
+                r#"import {{ {name} }} from "{module}";
+export function count() {{ return {value} }}"#
+            ),
+        );
+        refused(
+            dir,
+            "android",
+            &format!("Android dataActor cannot import {module}"),
+        );
     }
 }
