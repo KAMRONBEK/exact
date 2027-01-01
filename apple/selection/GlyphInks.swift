@@ -18,6 +18,26 @@ extension Snapshot {
     }
   }
 
+  // A shaped run has the bytes of a leaf. Its nearest painted wrapper can supply the fill.
+  @MainActor func glyphBackground(
+    _ host: SessionView, _ child: UInt32, in paragraph: UInt32,
+    literal: (UInt32, UInt32) -> (UInt32, UInt32) = { ($0, $1) }
+  ) -> (UInt32, UInt32)? {
+    var node = child
+    while node != paragraph {
+      if let paint: ExactScenePaint = row(node, .paint) {
+        if let pair = platformPair(host, self, node, false) {
+          if (pair.0 | pair.1) & 255 != 0 { return pair }
+        } else if (paint.background_light | paint.background_dark) & 255 != 0 {
+          return literal(paint.background_light, paint.background_dark)
+        }
+      }
+      guard let parent = UInt32(exactly: parent(node)) else { break }
+      node = parent
+    }
+    return nil
+  }
+
   @MainActor func glyphInks(
     _ host: SessionView, _ id: UInt32, _ pair: (UInt32, Range<Int>) -> (UInt32, UInt32)?
   ) -> [ExglWire.Ink] {

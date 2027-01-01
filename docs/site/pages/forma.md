@@ -124,6 +124,18 @@ text user-select="text":
 
 Set `color` on the button or its title. A subtitle can have its own colour. UIKit and AppKit resolve each name again when the appearance or contrast changes. If a named asset is missing, the light or dark fallback applies.
 
+On iOS and macOS, put a background on a group of words by wrapping them in `text`. A word can supply its own background. Here “Grid” takes the wrapper’s magenta and “dots” takes cyan, even when Exact balances the lines.
+
+```contract
+component Grid:
+  view:
+    column:
+      text text-wrap-style="balance" width=240 font-size=30:
+        text background-color="#ff00ff":
+          text "Grid"
+          text " dots" background-color="#00ffff"
+```
+
 In an SVG, the web, iOS and macOS draw a system colour written as a literal `fill`, `stroke` or `color`, except that iOS refuses `SelectedItem` and `SelectedItemText`. Android, Linux and Windows refuse a system colour written that way, also through a token. For those hosts, write a hex colour or a pair such as `light-dark(#ffffff, #1c1c1e)`.
 
 iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a label. To share the colour between labels, define a token with a fixed colour for each scheme, such as `ink.shadow = light-dark(#00000066, #000000cc)`, and write `text-shadow="0 1px 3px ink.shadow"` on each label. iOS refuses the colour token if it has `when` lines. See [Cast a shadow from text or artwork](styles.md#cast-a-shadow-from-text-or-artwork).

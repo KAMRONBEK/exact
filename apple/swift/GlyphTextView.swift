@@ -94,15 +94,9 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
     var inks: [ExglWire.Ink] = []
     #if APPEARANCE
       inks = snapshot.glyphInks(host, id) { child, bytes in
-        if let pair = platformWordBackground(host, snapshot, child, in: id) {
-          if (pair.0 | pair.1) & 255 != 0 {
-            highlights.append(.init(bytes: bytes, light: pair.0, dark: pair.1))
-          }
-        } else if let paint: ExactScenePaint = snapshot.row(child, .paint),
-          (paint.background_light | paint.background_dark) & 255 != 0
-        {
-          let pair = systemPair(host, paint.background_light, paint.background_dark)
-          highlights.append(.init(bytes: bytes, light: pair.0, dark: pair.1))
+        if paintsInlineBackgrounds(host) {
+          let fill = snapshot.glyphBackground(host, child, in: id) { systemPair(host, $0, $1) }
+          if let (light, dark) = fill { highlights.add(bytes, light, dark) }
         }
         let ink: ExactSceneTextColour? = snapshot.row(child, .textcolour)
         return platformPair(host, snapshot, child, true)
@@ -357,9 +351,8 @@ extension SessionView {
   }
 }
 
-@inline(__always) private func platformWordBackground<T>(
-  _: T, _: Snapshot, _: UInt32, in _: UInt32
-) -> (UInt32, UInt32)? { nil }
+// Only a plan with decorated runs links InlinePill.swift and its concrete overload.
+@inline(__always) private func paintsInlineBackgrounds<T>(_: T) -> Bool { false }
 
 private func systemPair(_: some UIView, _ light: UInt32, _ dark: UInt32) -> (UInt32, UInt32) {
   (light, dark)

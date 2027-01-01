@@ -38,8 +38,9 @@ fn check_paint(shaped: bool) {
       text testId="short" font-size=30 color="#000000":
         text "I" font-size=60 background-color="dot"
       text testId="literal" font-size=30 color="#000000":
-        text "Grid" background-color="#ff00ff"
-        text " dots"
+        text background-color="#ff00ff":
+          text "Grid"
+          text " dots" background-color="#00ffff"
       button "Literal" color="#123456" testId="literalTitle" press=flip
       button "Accent" color="-exact-platform-color(macos controlAccentColor, #ff00ff)" testId="accentTitle" font-size=20 press=flip
       button buttonStyle="plain" flex-direction="column" testId="stack" press=flip:
@@ -105,6 +106,83 @@ fn check_paint(shaped: bool) {
         &workspace_root().join(output),
         "Board",
         include_str!("PlatformPaintWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "reads shaped word backgrounds in an offscreen AppKit window"]
+fn shaped_words_without_platform_colours() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.grid","name":"Grid"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r##"component Grid:
+  view:
+    column:
+      text testId="literal" text-wrap-style="balance" width=240 font-size=30:
+        text background-color="#ff00ff":
+          text "Grid"
+          text " dots" background-color="#00ffff"
+"##,
+    )
+    .unwrap();
+    exercise_window(
+        app,
+        &workspace_root().join("target/macos-word-paint"),
+        "Grid",
+        r#"
+extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    func fail(_ message: String) -> Never {
+      FileHandle.standardError.write(Data(message.utf8))
+      exit(1)
+    }
+    guard let window, let host = sessionView else { fail("missing session") }
+    window.layoutIfNeeded()
+    window.displayIfNeeded()
+    guard let id = host.testIds.first(where: { $0.value == "literal" })?.key else { fail("missing id") }
+    guard let view = host.views[id] as? MacGlyphTextView else { fail("missing shaped text") }
+    view.updateLayer()
+    guard let contents = view.layer?.contents else { fail("no bitmap") }
+    let text = NSMutableAttributedString(
+      string: "Grid dots", attributes: [.font: NSFont.systemFont(ofSize: 30)])
+    text.addAttribute(.backgroundColor, value: NSColor.magenta, range: NSRange(location: 0, length: 4))
+    text.addAttribute(.backgroundColor, value: NSColor.cyan, range: NSRange(location: 4, length: 5))
+    let label = NSTextField(labelWithAttributedString: text)
+    label.sizeToFit()
+    let reference = label.bitmapImageRepForCachingDisplay(in: label.bounds)!
+    label.cacheDisplay(in: label.bounds, to: reference)
+    for image in [reference.cgImage!, contents as! CGImage] {
+      let (w, h) = (image.width, image.height)
+      let ctx = CGContext(
+        data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+      let pixels = ctx.data!.assumingMemoryBound(to: UInt8.self)
+      var pink = [Int]()
+      var cyan = [Int]()
+      // AppKit can lighten the label's magenta to #ff40ff.
+      for i in 0..<(w * h) {
+        let p = pixels.advanced(by: i * 4)
+        guard p[2] > 240 && p[3] == 255 else { continue }
+        if p[0] > 240 && p[1] < 75 { pink.append(i % w) }
+        if p[1] > 240 && p[0] < 75 { cyan.append(i % w) }
+      }
+      if pink.count < 100 || cyan.count < 100 || pink.max()! >= cyan.min()! {
+        fail("Grid \(pink.count), dots \(cyan.count), width \(w)")
+      }
+    }
+  }
+}
+"#,
         false,
     );
 }

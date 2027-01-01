@@ -598,7 +598,7 @@ extension SceneLinkTextView {
   var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
-    swift_sources!(swift; selected.tier2 && selected.inline_pills && selected.archive_plan.platform_paint && !selected.uniform => [
+    swift_sources!(swift; selected.tier2 && selected.inline_pills && !selected.uniform => [
         include_str!("../swift/GlyphBackgrounds.swift")
     ]);
     swift_sources!(swift; selected.links && selected.inline_paragraphs && selected.tier2 => [

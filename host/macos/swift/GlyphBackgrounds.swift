@@ -16,9 +16,7 @@
 ) {
   var ranges: [ExglWire.Ink] = []
   scene.visitGlyphTexts(id) { child, bytes in
-    guard let (light, dark) = platformWordBackground(host, scene, child, in: id),
-      (light | dark) & 255 != 0
-    else { return }
+    guard let (light, dark) = scene.glyphBackground(host, child, in: id) else { return }
     ranges.add(bytes, light, dark)
   }
   setGlyphBackgrounds(view, ranges)

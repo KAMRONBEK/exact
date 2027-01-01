@@ -131,6 +131,7 @@ extension ExactMacAppDelegate {
             mismatches.append("old word background")
           }
           check("wrapped", host.views[id("wrapped")]!, [teal, orange])
+          check("literal", host.views[id("literal")]!, [0xff00ff, 0x00ffff])
           check("stack", face("stack"), [teal, orange])
           check("accent", face("accentTitle"), [rgb(.controlAccentColor)])
           for i in 0..<12 {
@@ -166,10 +167,6 @@ extension ExactMacAppDelegate {
     }
     let words = host.views[id("words")]!
     if isMacGlyphTextView(words) {
-      let literal = pixels(host.views[id("literal")]!)
-      if literal.keys.contains(where: { near($0, 0xff00ff) }) {
-        mismatches.append("unrelated colour enabled a literal word fill")
-      }
       // The selection rectangle includes the advance beyond the ink of the final letter.
       let short = host.views[id("short")]!
       short.updateLayer()

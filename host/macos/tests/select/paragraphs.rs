@@ -1,20 +1,26 @@
 use super::{select_for_plan, MacosAppConfig};
 
 #[test]
-fn named_word_backgrounds_link_only_for_shaped_paragraphs_that_use_them() {
+fn word_backgrounds_link_only_for_shaped_paragraphs_that_use_them() {
     let config = MacosAppConfig::defaults_for("Board");
     for (style, colour, linked) in [
-        ("balance", "red", false),
+        ("balance", "red", true),
+        ("balance", "", false),
         ("auto", "dot", false),
         ("balance", "dot", true),
     ] {
+        let fill = if colour.is_empty() {
+            String::new()
+        } else {
+            format!(r#" background-color="{colour}""#)
+        };
         let plan = contract::compile(&format!(
             r#"theme:
   dot="-exact-platform-color(macos systemTealColor, red)"
 component Board:
   view:
     text text-wrap-style="{style}":
-      text "Grid" background-color="{colour}"
+      text "Grid"{fill}
       text " dots"
 "#
         ))

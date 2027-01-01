@@ -23,6 +23,8 @@ final class InlinePill: NSObject {
 }
 
 #if APPEARANCE
+  @inline(__always) func paintsInlineBackgrounds(_: SessionView) -> Bool { true }
+
   @MainActor func inlinePill(
     _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, in outer: NSObject?
   ) -> NSObject? {

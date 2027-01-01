@@ -5,7 +5,7 @@ extension Snapshot {
   }
   func font(_: UInt32) -> Float? { nil }
   func displayNone(_: UInt32) -> Bool { false }
-  func text(_ id: UInt32) -> String { id == 17 ? "" : "A" }
+  func text(_ id: UInt32) -> String { id == 17 || id == 18 ? "" : "A" }
 }
 
 typealias SceneButtonBase = UIButton
@@ -67,7 +67,7 @@ extension SessionView {
     get { false }
     set {}
   }
-  var session: UnsafeMutableRawPointer? { nil }
+  var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   func take() {}
   func platformFont(_: UInt32) -> UIFont { .systemFont(ofSize: 16) }
   func lineColour(_ id: UInt32, _ name: String? = nil) -> UIColor {
@@ -100,6 +100,36 @@ extension SessionView {
 extension GlyphTextView {
   var wordBackground: UInt32? { highlights.first?.light }
 
+  static let wordFont = UIFont.systemFont(ofSize: 18)
+
+  func checkWordPixels() {
+    var letter: UniChar = 65
+    var glyph: CGGlyph = 0
+    CTFontGetGlyphsForCharacters(Self.wordFont, &letter, &glyph, 1)
+    let run = ExglWire.GlyphRun(
+      faceIndex: 0, sizeBits: Float(18).bitPattern, colorRgba: 0, decorations: 0,
+      glyphs: [glyph], positions: [CGPoint(x: 0, y: 22)], advances: [13],
+      sourceStarts: [0], sourceEnds: [1])
+    let line = DecodedLine(originX: 0, originY: 4, baseline: 22, used: 13, height: 22, runs: [run])
+    document = .init(version: 1, lines: [line], sourceText: "A", isRTL: false)
+    let label = UILabel(frame: CGRect(x: 0, y: 0, width: 40, height: 30))
+    label.attributedText = NSAttributedString(
+      string: "A",
+      attributes: [.font: Self.wordFont, .backgroundColor: UIColor.magenta])
+    for view in [label, self] {
+      let ctx = CGContext(
+        data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 160,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      UIGraphicsPushContext(ctx)
+      view.draw(label.bounds)
+      UIGraphicsPopContext()
+      let pixels = ctx.data!.assumingMemoryBound(to: UInt32.self)
+      let count = (0..<1200).filter { UInt32(bigEndian: pixels[$0]) == 0xff00_ffff }.count
+      precondition(count > 80, "missing wrapper pixels on \(type(of: view)): \(count)")
+    }
+  }
+
   func platformInks() -> ([Int], UInt32) {
     (SystemBackground.rgba(inkColor), inlineInks[0].light)
   }
@@ -119,8 +149,10 @@ extension UIBarButtonItem {
 }
 
 func exact_snapshot_side_text(_: Int, _: UInt32, _: UInt64, _: Int) -> String { "" }
-func exact_session_font_ref(_: UnsafeMutableRawPointer, _: UInt32, _: UInt32) -> UnsafeRawPointer? {
-  nil
+@MainActor func exact_session_font_ref(_: UnsafeMutableRawPointer, _: UInt32, _: UInt32)
+  -> UnsafeRawPointer?
+{
+  UnsafeRawPointer(Unmanaged.passUnretained(GlyphTextView.wordFont).toOpaque())
 }
 func exact_session_tier2_invalidate_env(_: UnsafeMutableRawPointer) {}
 
@@ -392,6 +424,17 @@ func systemBackground(_ light: UInt32, _ dark: UInt32) -> UIColor? {
     scene.paints[17] = ExactScenePaint()
     host.syncGlyphTextFace(10)
     precondition(named.wordBackground == 0x0000_ffff, "missing wrapper background")
+
+    text.node = 18
+    scene.nodes[18] = text
+    scene.childIDs[17] = [18]
+    scene.childIDs[18] = [13]
+    var literal = ExactScenePaint()
+    literal.background_light = 0xff00_ffff
+    literal.background_dark = 0xff00_ffff
+    scene.paints[18] = literal
+    host.syncGlyphTextFace(10)
+    named.checkWordPixels()
 
     let tinted = UILabel()
     host.addSubview(tinted)

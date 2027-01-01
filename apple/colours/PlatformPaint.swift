@@ -20,26 +20,6 @@ func platformPaintName(_ snapshot: Snapshot, _ node: UInt32, _ ink: Bool) -> Str
   stringBytes { exact_snapshot_platform_paint(snapshot.raw, node, ink, $0) }
 }
 
-// A shaped run has the bytes of a leaf. Its background can belong to a wrapper.
-@MainActor func platformWordBackground(
-  _ host: SessionView, _ snapshot: Snapshot, _ child: UInt32, in paragraph: UInt32
-) -> (UInt32, UInt32)? {
-  var node = child
-  while node != paragraph {
-    if let paint: ExactScenePaint = snapshot.row(node, .paint) {
-      let name = platformPaintName(snapshot, node, false)
-      if !name.isEmpty {
-        return resolvedPaint(host, snapshot, node, name)
-          ?? (paint.background_light, paint.background_dark)
-      }
-      if (paint.background_light | paint.background_dark) & 255 != 0 { return nil }
-    }
-    guard let parent = UInt32(exactly: snapshot.parent(node)) else { break }
-    node = parent
-  }
-  return nil
-}
-
 private func paintRGBA(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat) -> UInt32 {
   func byte(_ c: CGFloat) -> UInt32 { UInt32((min(max(c, 0), 1) * 255).rounded()) }
   return byte(r) << 24 | byte(g) << 16 | byte(b) << 8 | byte(a)
