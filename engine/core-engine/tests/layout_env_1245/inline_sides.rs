@@ -79,3 +79,93 @@ component App:
         }
     }
 }
+
+/// A box that reaches into the safe area at the side takes as much of a row or column that is as
+/// wide as its content as the same box that does not (LLP 1123 D4).
+#[test]
+fn reaching_into_the_side_keeps_the_width_of_what_is_around() {
+    for side in ["left", "right"] {
+        for around in ["row", "column"] {
+            for item in [
+                "width=50",
+                "min-width=50",
+                "flex=1",
+                "max-width=40",
+                "width=\"100%\"",
+                "padding-SIDE=\"var(--exact-safe-area-inset-SIDE)\"",
+                "",
+            ] {
+                let item = item.replace("SIDE", side);
+                let end = side == "right";
+                let peer = r#"view testId="peer" width=30 height=10"#;
+                let [pack, first, last] = if end {
+                    [r#"justify-content="flex-end""#, peer, ""]
+                } else {
+                    ["", "", peer]
+                };
+                let source = format!(
+                    r#"
+routes nav
+  home "/"
+component App
+  state on = false
+  action toggle
+    on = !on
+  view
+    main viewport-fit="cover" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${{e.id}}` position="absolute" inset=0 testId="page"
+          button "T" press=toggle testId="toggle" height=10
+          row {pack}
+            row testId="outer"
+              {first}
+              {around} testId="around"
+                column {item} testId="item" -exact-safe-area-ignore=(on ? "container {side}" : "none")
+                  view width=30 height=10
+              {last}
+"#
+                );
+                let at = format!("{side} {around} {item}");
+                let sample = sample_at(402., 874.);
+                let mut engine =
+                    CoreEngine::new(&compile(&source), 1, host(sample.viewport())).unwrap();
+                engine.open("/").unwrap();
+                let mut scene = Snapshot::default();
+                sync_snapshot(&mut engine, &mut scene);
+                let page = mounted(&mut engine, &scene, "page");
+                let mut owner = |engine: &mut CoreEngine, scene: &mut Snapshot, by: f32| {
+                    let [left, right] = if end { [0., by] } else { [by, 0.] };
+                    let safe_area = SafeAreaInsets {
+                        left,
+                        right,
+                        ..Default::default()
+                    };
+                    let sample = OwnerSample {
+                        width: 402.,
+                        height: 874.,
+                        cover: 0,
+                        safe_area,
+                    };
+                    engine.update_owner_with_keyboard(page, Some(sample), 0.);
+                    sync_snapshot(engine, scene);
+                };
+                let read = |engine: &mut CoreEngine, scene: &Snapshot| {
+                    ["outer", "around", "peer", "item"].map(|id| node_frame(engine, scene, id))
+                };
+                owner(&mut engine, &mut scene, 20.);
+                let plain = read(&mut engine, &scene);
+                for _ in 0..2 {
+                    inspector::press(&mut engine, &mut scene, "toggle");
+                    let reaches = read(&mut engine, &scene);
+                    assert_eq!(reaches[..3], plain[..3], "{at}");
+                    assert!(reaches[3].2 > plain[3].2, "{at}");
+                    owner(&mut engine, &mut scene, 0.);
+                    owner(&mut engine, &mut scene, 20.);
+                    assert_eq!(read(&mut engine, &scene), reaches, "{at}");
+                    inspector::press(&mut engine, &mut scene, "toggle");
+                    assert_eq!(read(&mut engine, &scene), plain, "{at}");
+                }
+            }
+        }
+    }
+}

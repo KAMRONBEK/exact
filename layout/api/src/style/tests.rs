@@ -857,6 +857,7 @@ fn styles_that_differ_in_one_field_are_unequal() {
         flex_shrink: 0.,
         flex_basis: px,
         flex_outset: Some(Box::new(FlexOutset {
+            unheld: LayoutUnit::ZERO,
             by: [LayoutUnit::ZERO; 4],
             fixed: LayoutUnit::ZERO,
         })),

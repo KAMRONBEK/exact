@@ -71,6 +71,10 @@ impl Intrinsic {
         if shrinks {
             sizes.min_content = sizes.max_content;
         }
+        if let Some(outset) = &s.flex_outset {
+            sizes.min_content = sizes.min_content + outset.unheld;
+            sizes.max_content = sizes.max_content + outset.unheld;
+        }
         let mut contribution = sizes;
         if c.main == 0 && !orthogonal {
             if !replaced && item.metrics.has_ratio() && !item.has_definite_height() {
@@ -235,6 +239,9 @@ impl Intrinsic {
                         input.max_content_only = self.input.max_content_only
                             && !parent.uses_intrinsic_keyword(0)
                             && item.max_content_suffices(s, &self.c);
+                        // The limits of such an item include what its content lacks.
+                        input.ignore_inline_bounds |=
+                            s.flex_outset.as_ref().is_some_and(|o| o.unheld != ZERO);
                     }
                     self.pending = Some(item);
                     return FrameStep::Ask(question);
@@ -844,6 +851,7 @@ fn simple_flex_intrinsic(
             || cs.flex_item_keywords != FlexItemKeywords::default()
             || cs.leaf_sizing.is_replaced() && !image_width_is_simple(cs, s)
             || cs.gutter_extent(0) != ZERO
+            || cs.flex_outset.is_some()
             || cold.declines_text(&cinfo)
             || cinfo.deps.nan_lengths != 0
             || (bounds_height && holds_wrapping_column(tree, ctx.arena, ch))

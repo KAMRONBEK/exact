@@ -1255,6 +1255,7 @@ impl CoreLayoutDriver {
             style.flex_outset = Some(Box::new(FlexOutset {
                 by: by.map(LayoutUnit::from_raw),
                 fixed: LayoutUnit::ZERO,
+                unheld: LayoutUnit::ZERO,
             }));
         } else {
             for (i, amount) in by.into_iter().enumerate() {
@@ -1285,7 +1286,7 @@ impl CoreLayoutDriver {
                 let credit = raw_px(style.padding[i], self.job.tree().calc_table())?;
                 // Only padding gained from this extension has already
                 // reduced the original border-box shrink weight.
-                if main && border && credit > 0 && by[i] > 0 {
+                if credit > 0 && by[i] > 0 {
                     if let Some(input) = authored.padding[i].math_input() {
                         let original = self
                             .resolve_before_extension(input, false, LengthValue::Px(0.), None, by)?
@@ -1300,9 +1301,25 @@ impl CoreLayoutDriver {
                     (by[i] - credit).max(0)
                 };
             }
+            let pads = size.is_auto_or_intrinsic() && !based && uncovered > 0 && {
+                // Stretch already fills the released space. In an intrinsic
+                // direction reserve the unused part after the content.
+                if style.position == Position::Absolute {
+                    indices.iter().any(|&i| style.inset[i] == LengthValue::Auto)
+                } else {
+                    expansion
+                        .main
+                        .map_or(axis == 1, |_| main || !expansion.stretch)
+                }
+            };
             // Definite border-box constraints include padding even when the
-            // preferred size is automatic. Only content lengths get credit.
-            let extra = LayoutUnit::from_raw(if border { full } else { uncovered });
+            // preferred size is automatic. Only content lengths get credit, and
+            // none where padding holds the extension.
+            let extra = LayoutUnit::from_raw(match (border, pads) {
+                (true, _) => full,
+                (false, true) => 0,
+                (false, false) => uncovered,
+            });
             for length in [
                 &mut style.size[axis],
                 &mut style.min_size[axis],
@@ -1310,6 +1327,12 @@ impl CoreLayoutDriver {
             ] {
                 if !length.is_auto_or_intrinsic() {
                     *length = self.job.add_length(*length, extra, LayoutUnit::ZERO);
+                }
+            }
+            let calc = self.job.tree().calc_table();
+            if axis == 0 && !pads && (size.is_auto_or_intrinsic() || size.reads_basis(calc)) {
+                if let Some(outset) = &mut style.flex_outset {
+                    outset.unheld = LayoutUnit::from_raw(fixed);
                 }
             }
             if main && (based || !size.is_auto_or_intrinsic()) {
@@ -1320,22 +1343,10 @@ impl CoreLayoutDriver {
                     let basis = style.flex_basis;
                     style.flex_basis = self.job.add_length(basis, extra, LayoutUnit::ZERO);
                 }
-            } else if size.is_auto_or_intrinsic() && uncovered > 0 {
+            } else if pads {
                 let extra = LayoutUnit::from_raw(uncovered);
-                // Stretch already fills the released space. In an intrinsic
-                // direction reserve the unused part after the content.
-                let end = indices[1];
-                let intrinsic = if style.position == Position::Absolute {
-                    indices.iter().any(|&i| style.inset[i] == LengthValue::Auto)
-                } else {
-                    expansion
-                        .main
-                        .map_or(axis == 1, |_| main || !expansion.stretch)
-                };
-                if intrinsic {
-                    let padding = style.padding[end];
-                    style.padding[end] = self.job.add_length(padding, extra, LayoutUnit::ZERO);
-                }
+                let padding = &mut style.padding[indices[1]];
+                *padding = self.job.add_length(*padding, extra, LayoutUnit::ZERO);
             }
         }
         Ok(())
