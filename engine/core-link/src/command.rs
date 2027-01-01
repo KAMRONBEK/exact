@@ -192,6 +192,7 @@ const FLAGS: &[(&str, Predicate)] = &[
                 .any(|b| b.is_prop(PropId::NavigationSource))
     }),
     ("--has-routes", |plan| plan.router.is_some()),
+    ("--has-rtl-strip", features::lists::uses_rtl_strip),
     ("--has-scene-overflow", link::plan_uses_android_overflow),
     ("--has-screen-turn", |plan| {
         let mut resources = plan.resources.iter();

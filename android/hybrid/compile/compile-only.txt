@@ -124,6 +124,7 @@ RevealResultsStubKt.class
 RoundedClipsStubKt.class
 RouteSheetsStubKt.class
 RouteZoomStubKt.class
+RtlStripStubKt.class
 RustSourcesStubKt.class
 SceneOverflowStubKt.class
 ScreenDumpStubKt.class

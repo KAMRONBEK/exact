@@ -212,3 +212,18 @@ fn only_a_list_that_keeps_keys_needs_pins() {
     kept.retain(|q| q != "--has-list-pins");
     assert_eq!(kept, plain);
 }
+
+#[test]
+fn only_a_strip_that_can_run_left_links_right_edge_placement() {
+    for direction in ["ltr", "rtl"] {
+        let linked = features(&format!(
+            "list virtualized=true display=\"flex\" direction=\"{direction}\" height=40 estimated-item-width=40:\n        for i in range(9) key=i:\n          box width=40 height=40"
+        ));
+        assert!(linked.iter().any(|q| q == "--has-list-strip"));
+        assert_eq!(
+            linked.iter().any(|q| q == "--has-rtl-strip"),
+            direction == "rtl",
+            "{linked:?}"
+        );
+    }
+}

@@ -579,19 +579,33 @@ fn a_snapping_strip_describes_the_stops_it_has_not_built() {
 }
 
 #[test]
-fn a_strip_read_from_the_right_is_refused_by_name() {
-    let page = |list: &str| {
-        let page = r#"column width="100%""#;
-        let source = strip("").replace(page, &format!(r#"{page} direction="rtl""#));
-        contract::compile(&source.replace("virtualized=true estimated-item-width=w", list)).unwrap()
-    };
-    let refused =
-        exact_core_link::emit(&page("virtualized=true estimated-item-width=w")).unwrap_err();
-    assert!(
-        format!("{refused:?}").contains("list.window-axis"),
-        "{refused:?}"
-    );
-    exact_core_link::emit(&page("")).expect("without a window the strip builds every card");
+fn a_strip_read_from_the_right_keeps_key_order_and_anchors_from_the_right() {
+    let source = strip(r#"overflow-x="scroll" scroll-snap-type="x mandatory""#)
+        .replace("column width", r#"column direction="rtl" width"#);
+    let mut chat = Chat::boot(&source);
+    chat.take();
+    let feed = chat.target("feed").node;
+    let scene = chat.session.snapshot();
+    let (_, runs) = scene.row::<exact_scene::SnapPort>(feed).unwrap();
+    assert_eq!(runs.as_str(), "2 0 0 -8 2000 104");
+    let end = 2000. * 104. - 8. - 320.;
+    for (at, key) in [(end, 0), (0., 1999), (end - 1500. * 104., 1500)] {
+        chat.scroll(at, end, false);
+        let cards = chat.cards();
+        assert!(cards.len() < 20 && cards.is_sorted_by_key(|card| card.0));
+        assert!(
+            cards.contains(&(key, (1999 - key) as f32 * 104.)),
+            "{cards:?}"
+        );
+    }
+    chat.press("prepend");
+    let row = chat.row().unwrap();
+    assert_eq!((row.kind, row.total), (1, -104.));
+    let at = end - 1500. * 104.;
+    chat.answer(Some(row), 0, at, false);
+    chat.scroll(at, end + 104., false);
+    assert_eq!(chat.row(), None);
+    assert!(chat.cards().contains(&(1500, 499. * 104.)));
 }
 
 #[test]

@@ -84,6 +84,7 @@ echo "$f"
             "scroll/SnapChanges.kt",
         ),
         ("PinchesStub.kt", "has_pinch", "gestures/Pinches.kt"),
+        ("RtlStripStub.kt", "has_rtl_strip", "placement/RtlStrip.kt"),
         (
             "LoadSizesStub.kt",
             "has_load_sizes",

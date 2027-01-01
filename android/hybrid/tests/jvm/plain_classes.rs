@@ -66,6 +66,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
         "ListStripStubKt.class",
+        "RtlStripStubKt.class",
         "LiveUpdateStubKt.class",
         "FieldToolbarStubKt.class",
         "MarkdownFieldStubKt.class",

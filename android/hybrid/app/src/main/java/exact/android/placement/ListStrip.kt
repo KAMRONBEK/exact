@@ -1,6 +1,6 @@
 package exact.android
 
-/** Whether the app has a virtualized list that runs from left to right (LLP 1070 H6). */
+/** Whether the app has a virtualized list that runs horizontally (LLP 1070 H6). */
 internal const val LIST_STRIP = true
 
 /** Core reports each virtualized list along its own axis. */

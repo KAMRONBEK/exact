@@ -165,13 +165,18 @@ internal fun pickCanvasScrollAxisLock(
 }
 
 // Forward and backward prefer a vertical page. A directional request never switches axes.
+// Forward follows reading order. Left and right always name physical directions.
+@Suppress("NOTHING_TO_INLINE")
+private inline fun SceneNode.towardRight(forward: Boolean, axis: Int) =
+    if (RTL_STRIP && axis == ExactCanvasView.SCROLL_AXIS_NONE && placesAcross && leftward) !forward else forward
+
 internal fun computeCanvasAccessibilityScrollAxis(node: SceneNode, forward: Boolean, axis: Int): Int {
     if (axis != ExactCanvasView.SCROLL_AXIS_X && node.canScrollY) {
         val remaining = if (forward) node.maxScrollY - node.scrollY else node.scrollY
         if (remaining > 0.5f) return ExactCanvasView.SCROLL_AXIS_Y
     }
     if (axis != ExactCanvasView.SCROLL_AXIS_Y && node.canScrollX) {
-        val remaining = if (forward) node.maxScrollX - node.scrollX else node.scrollX
+        val remaining = if (node.towardRight(forward, axis)) node.maxScrollX - node.scrollX else node.scrollX
         if (remaining > 0.5f) return ExactCanvasView.SCROLL_AXIS_X
     }
     return ExactCanvasView.SCROLL_AXIS_NONE
@@ -194,7 +199,7 @@ internal fun computeCanvasAccessibilityScrollStep(
         ExactCanvasView.SCROLL_AXIS_X -> {
             val page = (node.shownWidth * 0.8f).coerceAtLeast(1f)
             ExactCanvasView.ScrollStepResult(
-                (node.scrollX + direction * page).coerceIn(0f, node.maxScrollX),
+                (node.scrollX + if (node.towardRight(forward, axis)) page else -page).coerceIn(0f, node.maxScrollX),
                 node.scrollY,
             )
         }

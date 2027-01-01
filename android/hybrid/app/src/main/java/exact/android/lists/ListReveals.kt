@@ -65,6 +65,7 @@ private class RowReveal(
                     val left = when {
                         offset == null -> aligned(node.scrollX, node.width, x, x + width,
                             padding?.get(3) ?: 0f, padding?.get(1) ?: 0f, inline)
+                        RTL_STRIP && across && node.placesAcross && node.leftward -> x + width - node.width - offset
                         across -> x + offset
                         else -> node.scrollX
                     }.coerceIn(0f, node.maxScrollX)

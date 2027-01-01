@@ -127,7 +127,7 @@ preserves its position and its editor.
 `lists::can_run_left` tells whether a strip can start at the right: its own
 `direction` or the nearest one around it can be `rtl`, or neither is written and
 the app has a strings table for a right-to-left language. The web, the test
-runner and Windows apps window such a strip, and so do iOS and macOS when it has
+runner, Android and Windows apps window such a strip, and so do iOS and macOS when it has
 `reorderdrop` (LLP 1215.004 D4). The other hosts report `list.window-axis` for it
 until each has been checked in that direction. A `direction` elsewhere in the app
 counts only if the app uses components, whose content can stand inside it.
@@ -142,7 +142,10 @@ right, emit the last key first and exchange start and end alignment.
 
 An Android build compiles the horizontal axis into its scroll code
 (`placement/ListStrip.kt`) only for a plan with a horizontal window. Other
-builds get `ListStripStub.kt`, whose constant removes it.
+builds get `ListStripStub.kt`, whose constant removes it. Only a plan with a
+strip that can run left selects `placement/RtlStrip.kt`. During a drag the
+host measures a surviving card from the right edge of the viewport, including
+when the viewport changes width in the same update as the cards.
 
 On Linux, GTK shows every plan with a horizontal window, and the presenter that
 draws straight to a Wayland surface leaves such a plan to GTK. One GTK scroller

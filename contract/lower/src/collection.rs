@@ -9,7 +9,7 @@ use exact_kernel_style::style::{
 };
 use exact_kernel_style::{StyleId, StyleMask, StyleProps};
 
-/// Removing the grip alone can leave a right-to-left strip that Android and Linux do not window.
+/// Removing the grip alone can leave a right-to-left strip that Linux does not window.
 pub fn strip_reorder_refusal(target: &str, span: Span) -> LowerError {
     LowerError {
         id: "lower-collection-reorder",
@@ -17,7 +17,7 @@ pub fn strip_reorder_refusal(target: &str, span: Span) -> LowerError {
         message: format!(
             "{target} cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. \
              To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. \
-             On Android and Linux, a strip that stays virtualized needs `direction=\"ltr\"` if the app can run from right to left."
+             On Linux, a strip that stays virtualized needs `direction=\"ltr\"` if the app can run from right to left."
         ),
     }
 }

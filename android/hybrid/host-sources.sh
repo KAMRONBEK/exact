@@ -125,6 +125,7 @@ for f in "$host_dir"/*.kt; do
         LaunchQueueStub.kt) [ "$has_share_pictures$has_show_file" = 00 ] || f="$host_dir/url/LaunchQueue.kt" ;;
         SharePicturesStub.kt) [ "$has_share_pictures" = 0 ] || f="$host_dir/url/SharePictures.kt" ;;
         ListStripStub.kt) [ "$has_list_strip" = 0 ] || f="$host_dir/placement/ListStrip.kt" ;;
+        RtlStripStub.kt) [ "$has_rtl_strip" = 0 ] || f="$host_dir/placement/RtlStrip.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         DialogBackdropStub.kt) [ "$has_dialog_backdrop" = 0 ] || f="$host_dir/dialogs/DialogBackdrop.kt" ;;

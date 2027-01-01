@@ -409,6 +409,12 @@ fn a_host_that_does_not_mirror_a_strip_refuses_only_one_that_can_start_at_the_ri
             (exact_core_link::DYNAMIC, Column::Web, Host::Gtk, false),
             (exact_core_link::DYNAMIC, Column::Mac, Host::AppKit, false),
             (exact_core_link::DYNAMIC, Column::Ios, Host::UIKit, false),
+            (
+                exact_core_link::DYNAMIC,
+                Column::Web,
+                Host::AndroidHybrid,
+                true,
+            ),
             (windows, Column::Neutral, Host::Portable, true),
         ] {
             let missing = (links.in_column(column).admit_on(host, &plan, |_, _| {}))
