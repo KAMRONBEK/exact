@@ -281,6 +281,7 @@ pub(crate) struct Facts {
     pub(crate) development: bool,
     pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
+    pub(crate) svg_definitions: OnceCell<crate::svg_refs::Definitions>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
     argument_proofs: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<crate::projection::props::idref::ComponentCopies>>,

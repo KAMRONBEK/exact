@@ -952,8 +952,8 @@ pub(crate) fn value(
         (Printer::Text, RowValue::PositionTryFallbacks(v)) => v.css(),
         (Printer::Text, RowValue::BackdropFilter(v)) => v.css(),
         (Printer::Text, RowValue::ClipPath(clip)) => {
-            if clip.url().is_some() {
-                return Err("clip-path requires a resolved SVG definition for url(#id)".into());
+            if let Some(name) = clip.url() {
+                return crate::svg_refs::clip(plan, name);
             }
             clip.css()
         }

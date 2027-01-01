@@ -172,8 +172,8 @@ pub(crate) fn names(plan: &Plan) -> Option<String> {
     (!names.is_empty()).then(|| Vec::from_iter(names.into_iter().copied()).join("|"))
 }
 
-/// A method call that turns the published id of a field into the authored one. A mount without a
-/// shadow root gives each id a prefix.
+/// A method call that turns the published id of a field, or of a copy of a drawing, into the
+/// authored one. A mount without a shadow root gives each id a prefix.
 pub(crate) fn authored_field(plan: &Plan) -> Option<String> {
     let mount = plan
         .facts
@@ -181,7 +181,9 @@ pub(crate) fn authored_field(plan: &Plan) -> Option<String> {
         .embedded
         .then(|| ".replace(__own,'')".to_owned());
     let field = names(plan).map(|names| format!(".replace(/^({names}){SUFFIX}$/,'$1')"));
-    let calls = Vec::from_iter([mount, field].into_iter().flatten());
+    // A copy of a drawing's definition outside rows has its site after the id.
+    let copy = crate::svg_refs::copies(plan).then(|| r".replace(/@\d+:$/,'')".to_owned());
+    let calls = Vec::from_iter([mount, field, copy].into_iter().flatten());
     (!calls.is_empty()).then(|| calls.concat())
 }
 
@@ -194,7 +196,13 @@ pub(crate) fn authored(plan: &Plan) -> Option<String> {
             .dynamic
             .iter()
             .any(|&site| super::repeated_id(plan, site).is_some());
-    let rows = rows.then(|| r".replace(/@\d+:%5B\S*%5D$/,'')".to_owned());
+    // A row's definition that a drawing names has `:` for `%` in its key.
+    let percent = if crate::svg_refs::rows(plan) {
+        "[:%]"
+    } else {
+        "%"
+    };
+    let rows = rows.then(|| format!(r".replace(/@\d+:{percent}5B\S*{percent}5D$/,'')"));
     let calls = Vec::from_iter([authored_field(plan), rows].into_iter().flatten());
     (!calls.is_empty()).then(|| calls.concat())
 }

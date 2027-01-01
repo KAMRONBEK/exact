@@ -183,6 +183,7 @@ pub(crate) fn class_split(
         }
         if exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
             && !follows_animation(plan, site, style)
+            && !crate::svg_refs::follows_row(plan, site, &b)
         {
             continue;
         }

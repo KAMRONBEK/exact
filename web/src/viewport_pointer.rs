@@ -133,6 +133,8 @@ fn declaration(
     (names.is_empty() && !styles::root_value(&patch) && !styles::paired_shadow(&patch))
         .then_some(())?;
     let text = styles::declaration(&patch, style, plan).ok()?;
+    // Only the page's own styles name the id of a copy.
+    (!crate::svg_refs::names_copy(plan, site as usize, &text)).then_some(())?;
     if style == StyleId::TextStrokeWidth {
         if let Some(order) =
             crate::native_caption::stroke_order(plan, &plan.node(NodesId(site)), style, &text)

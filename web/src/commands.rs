@@ -1084,6 +1084,9 @@ pub(crate) fn wire(
                 .replace("REFERENCE_RULES", &idref::mounted_rules(plan));
             let references = select_template(&references, "covered", covers);
             let references = select_template(&references, "copies", copied);
+            // The style of a row names the id of its definition.
+            let drawings = crate::svg_refs::rows(plan);
+            let references = select_template(&references, "drawings", drawings);
             let names = idref::field::names(plan);
             let references = select_template(&references, "form", names.is_some());
             script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));

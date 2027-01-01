@@ -567,8 +567,9 @@ impl Site<'_> {
             {
                 css.push_str(&artwork::tint(&css));
             }
-            let css = quote(&css);
-            Ok(if share {
+            let css = crate::svg_refs::live(plan, node_site, &css);
+            // A string with the id of its row stays in the row.
+            Ok(if share && !css.contains("$ids") {
                 census.view_functions.literal(&css)
             } else {
                 css
