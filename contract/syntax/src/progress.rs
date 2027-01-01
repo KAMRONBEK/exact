@@ -40,7 +40,16 @@ pub fn phase<const N: usize>(
     name: &'static str,
     counts: impl FnOnce() -> [(&'static str, usize); N],
 ) -> Phase {
-    Phase(asked().then(|| {
+    phase_for(false, name, counts)
+}
+
+/// A caller sharing the process can request a phase without changing the environment.
+pub fn phase_for<const N: usize>(
+    requested: bool,
+    name: &'static str,
+    counts: impl FnOnce() -> [(&'static str, usize); N],
+) -> Phase {
+    Phase((requested || asked()).then(|| {
         record("phase", name, &counts(), "");
         (name, Instant::now())
     }))

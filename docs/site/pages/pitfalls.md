@@ -657,6 +657,17 @@ If a constant removes a branch, the publisher first checks the full plan for err
 grep -E '"phase":"web_prepare"|"ended":"web_views"' progress.txt
 ```
 
+On a large site, you can start fixing errors while the check runs. In a terminal, `exact check web` shows the number found so far and the latest error. Use `--progress` to keep a record on standard error, even with `--json`.
+
+```sh
+exact check web --progress 2> progress.txt
+grep -E '"finding"|"web_recheck"' progress.txt
+```
+
+Each `finding` gives the error ID and message. Look for `file` and `line` when the error has a source location. A page error also names the first `page` that reported it. A width the publisher cannot compute can appear before it checks any page. The `exact dev web` command above writes the same records when you set `EXACT_FRAMING_CENSUS=progress`.
+
+These errors are provisional. A second check can clear an error that depends on state inside a constant condition such as `if true`. The `web_recheck` phase starts with the pages that had errors and stops if one still fails. When the second check passes, the terminal clears the notice and the ending record has `"cleared":1`. Use the command's final result to tell whether the app passed.
+
 In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. Compare `peak_rss_mib` on the two `web_views` lines: the second is higher only if publishing needs more than the check did. The check keeps its pages if the app uses server-driven screens. In a release it also keeps them if the build splits a page or a client shell into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
 
 Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.

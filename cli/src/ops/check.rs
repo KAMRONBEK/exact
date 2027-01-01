@@ -7,9 +7,12 @@ use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_op::{Next, Outcome, Request};
 use serde_json::{json, Value};
+use std::io::IsTerminal;
 use std::path::Path;
 
 use super::check_admit::{self as admit, rel_display};
+#[path = "check_line.rs"]
+mod line;
 #[path = "check_overlays.rs"]
 pub(super) mod overlays;
 mod report;
@@ -538,10 +541,17 @@ pub(super) fn check_source(
             .or_else(|| std::fs::read_to_string(&path).ok())
     };
     let check = |session: &mut contract::CompileSession| {
+        // An embedded caller cannot set the compiler's process-wide option for one request.
+        let local =
+            request.flags.get("progress") == Some(&true) && !contract_syntax::progress::asked();
+        let compiling = local.then(|| contract_syntax::progress::phase_for(true, "compile", || []));
         let mut report = match &source {
             Some(text) => session.check_path_source_for_target(&path, text, request.host),
             None => contract::check_path(&path),
         };
+        if let Some(phase) = compiling {
+            phase.end(|| [("errors", report.error_count())]);
+        }
         check_report(request, target, path.clone(), session, &mut report)
     };
     session.took_whole = false;
@@ -568,7 +578,11 @@ fn check_web(
         .and_then(|_| request.integer("jobs"))
         .and_then(|n| usize::try_from(n).ok())
         .and_then(std::num::NonZeroUsize::new);
+    jobs.progress = request.flags.get("progress") == Some(&true);
+    let line = line::terminal(request, std::io::stderr().is_terminal());
+    jobs.listen = line.as_ref().map(line::Line::listen);
     let mut findings = exact_static_web::check_session_with_jobs(path, session, &jobs);
+    drop(line);
     if request.flag("strict") {
         findings.retain(|d| {
             d.id != ids::CHECK_WARNING.name || d.actual.as_deref() != Some(exact_plan::FRAMES)

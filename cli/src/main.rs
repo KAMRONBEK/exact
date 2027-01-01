@@ -43,7 +43,8 @@ fn choose_build_options() {
     contract::budget::clear_inherited();
     if contract::variant().is_none()
         && !args.iter().any(|word| {
-            word.starts_with("--variant")
+            word == "--progress"
+                || word.starts_with("--variant")
                 || word.starts_with("--costs")
                 || word.starts_with("--max-")
         })
@@ -55,6 +56,9 @@ fn choose_build_options() {
         .and_then(|cwd| exact_cli::parse::parse(&exact_cli::grammar(), &args, &cwd).ok());
     // The word can also be the value of another argument of a verb without this one.
     let Some((_, request)) = parsed else { return };
+    if request.verb == "check" && request.flag("progress") {
+        contract_syntax::progress::ask();
+    }
     let mut limits = contract::budget::Limits::default();
     for name in ["max-sites", "max-memory"] {
         if let Some(Some(exact_op::Arg::String(value))) = request.args.get(name) {

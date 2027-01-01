@@ -2464,6 +2464,7 @@ without_host = "checks Contract and configured hosts"
 target = { name = "path", required = false, help = "File or app folder (default app.contract)." }
 flags = [
   { name = "release", help = "Check release providers, streams and packaging. Compile app.ts for release." },
+  { name = "progress", help = "Write compiler progress and provisional web findings to stderr." },
   { name = "unsigned", help = "Unsigned device build." },
   { name = "stdin", help = "Contract on stdin." },
   { name = "overlays-stdin", help = "Web buffers as JSON on stdin." },

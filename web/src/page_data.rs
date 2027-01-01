@@ -66,14 +66,22 @@ pub(crate) fn enabled(plan: &Plan, shared: &crate::route_documents::Shared<'_>) 
 }
 
 impl Selected {
-    pub(crate) fn new(plan: &Plan, documents: &[(String, String)]) -> Self {
+    pub(crate) fn new(plan: &Plan, documents: &[(String, String)], total: usize) -> Self {
         let select = |arms: &Option<BTreeMap<u32, usize>>| {
             let mut view = plan.selection();
             view.facts.route_arms = Some(arms.clone()?).into();
             let reads = Reads::of(&view);
             Some((reads.keep(&view), reads.sources))
         };
-        let routes = regions::route_selections(plan, documents);
+        // A worker or a retry can see only some documents. Its selections must not populate
+        // the cache that the final accounting reads for the whole site.
+        let subset;
+        let routes = if documents.len() < total {
+            subset = regions::document_selections(plan, documents);
+            &subset[..]
+        } else {
+            regions::route_selections(plan, documents)
+        };
         Self(routes.iter().map(select).collect())
     }
 

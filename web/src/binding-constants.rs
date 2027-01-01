@@ -302,8 +302,9 @@ pub(crate) fn constant_arm(plan: &Plan, region: &exact_plan::RegionsRow) -> Opti
 
 /// Give what the arms of a constant condition declare to the arm around the condition, or to the
 /// page, as the emitted plan has it. Only a check reads the result, and a state that cannot start
-/// does not end that check, so an arm that never shows is treated alike.
-pub(crate) fn lift_constant_arms(compiled: &mut exact_plan::Plan) {
+/// does not end that check, so an arm that never shows is treated alike. Returns whether the plan
+/// changed.
+pub(crate) fn lift_constant_arms(compiled: &mut exact_plan::Plan) -> bool {
     let plan = Plan::new(compiled);
     let mut around = BTreeMap::new();
     for region in plan.regions.iter() {
@@ -311,12 +312,15 @@ pub(crate) fn lift_constant_arms(compiled: &mut exact_plan::Plan) {
             around.extend(region.arms.iter().map(|arm| (arm, region.arm)));
         }
     }
+    let mut changed = false;
     let slots = compiled.slots.iter_mut().map(|s| &mut s.owner);
     for owner in slots.chain(compiled.derives.iter_mut().map(|d| &mut d.owner)) {
         while let Some(outer) = owner.and_then(|arm| around.get(&arm)) {
             *owner = *outer;
+            changed = true;
         }
     }
+    changed
 }
 
 pub(crate) fn fixed_style(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {

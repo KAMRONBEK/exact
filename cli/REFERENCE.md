@@ -1451,7 +1451,7 @@ Its result, when it passes:
 ```text
 exact check: Check Contract and hosts.
 
-Usage: exact check [host] [path] [--variant <string>] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
+Usage: exact check [host] [path] [--variant <string>] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--progress] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
 
 Preview with --strict. Check buffers with --stdin --stdin-as.
 
@@ -1466,6 +1466,7 @@ Optional arguments:
   --stdin-as <string>  Virtual path for relative imports.
 Flags:
   --release             Check release providers, streams and packaging. Compile app.ts for release.
+  --progress            Write compiler progress and provisional web findings to stderr.
   --unsigned            Unsigned device build.
   --stdin               Contract on stdin.
   --overlays-stdin      Web buffers as JSON on stdin.

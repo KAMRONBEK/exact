@@ -32,10 +32,14 @@ pub(crate) fn measure_brotli_parallel(
     Ok((sizes.collect::<Result<_, _>>()?, total_bytes))
 }
 
-/// The concurrency budget of a web check, shared by every admission attempt.
+/// The concurrency budget and the listener of a web check, shared by every admission attempt.
 #[derive(Clone, Default)]
 pub struct CheckJobs {
     pub limit: Option<std::num::NonZeroUsize>,
+    /// Hears the findings as the check comes to them.
+    pub listen: Option<crate::Listen>,
+    /// Report progress for this check even when the caller shares a process with other checks.
+    pub progress: bool,
     #[cfg(feature = "worker-counts")]
     pub counts: Option<std::sync::Arc<std::sync::Mutex<Vec<(&'static str, usize)>>>>,
 }

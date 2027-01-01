@@ -13,6 +13,8 @@ pub(crate) use crate::census_tests::RouterWork;
 pub(crate) use crate::census_tests::{record_visit, PublicationWork};
 
 type ActionSite = (exact_plan::ActionsId, Option<usize>);
+/// The site of a refusal, its message and the command that it is about.
+pub(crate) type RefusalKey = (String, String, Option<ActionSite>);
 
 /// The records by item. Each worker, each document and each cached script has most items of a large
 /// app, so they share the names.
@@ -162,7 +164,10 @@ pub(crate) struct Census {
     pub emitted_live: bool,
     pub local_turn: bool,
     pub(crate) image_requests: BTreeSet<(String, usize)>,
-    pub refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
+    pub refusals: BTreeMap<RefusalKey, exact_diag::Diagnostic>,
+    /// How often this thread refused something, also what `refusals` already has.
+    pub(crate) refused: usize,
+    pub(crate) findings: Arc<crate::provisional::Findings>,
     pub native: bool,
     pub fragment_mode: Option<String>,
     pub title: String,
@@ -260,7 +265,7 @@ pub(crate) struct WorkerCensusDelta {
     emitted_handlers: usize,
     route_selectors: BTreeMap<(String, String), usize>,
     image_requests: BTreeSet<(String, usize)>,
-    refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
+    refusals: BTreeMap<RefusalKey, exact_diag::Diagnostic>,
     emitted: Records,
     document_handlers: Records,
     row_tables: BTreeSet<u32>,
@@ -383,6 +388,7 @@ impl Census {
             pointer,
             edit_scheme,
             mixed,
+            findings,
         )
     }
 
@@ -577,6 +583,7 @@ impl Census {
     }
 
     pub fn record_refusal(&mut self, site: impl Into<String>, diagnostic: exact_diag::Diagnostic) {
+        self.refused += 1;
         self.refusals
             .insert((site.into(), diagnostic.message.clone(), None), diagnostic);
     }
@@ -584,6 +591,7 @@ impl Census {
         self.refuse_at(site.into(), message.into(), None);
     }
     fn refuse_at(&mut self, site: String, message: String, action: Option<ActionSite>) {
+        self.refused += 1;
         self.refusals
             .entry((site.clone(), message.clone(), action))
             .or_insert_with(|| {
@@ -608,6 +616,7 @@ impl Census {
                 owner
             },
         );
+        self.refused += 1;
         self.refusals
             .entry((owner, diagnostic.message.clone(), None))
             .or_insert(diagnostic);

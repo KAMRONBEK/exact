@@ -409,21 +409,28 @@ pub(crate) fn route_selections<'a>(
     plan: &'a Plan,
     documents: &[(String, String)],
 ) -> &'a [Option<BTreeMap<u32, usize>>] {
-    plan.facts.route_selections.get_or_init(|| {
-        let mut selections = vec![None; plan.routes.len()];
-        for (url, _) in documents {
-            let route = plan
-                .route_pattern(url)
-                .or_else(|| plan.route_index().fallback());
-            let Some(selected) = route.map(|route| &mut selections[route]) else {
-                continue;
-            };
-            if selected.is_none() {
-                *selected = plan.boot(url).ok().map(|page| selection(plan, &page));
-            }
+    plan.facts
+        .route_selections
+        .get_or_init(|| document_selections(plan, documents))
+}
+
+pub(crate) fn document_selections(
+    plan: &Plan,
+    documents: &[(String, String)],
+) -> Vec<Option<BTreeMap<u32, usize>>> {
+    let mut selections = vec![None; plan.routes.len()];
+    for (url, _) in documents {
+        let route = plan
+            .route_pattern(url)
+            .or_else(|| plan.route_index().fallback());
+        let Some(selected) = route.map(|route| &mut selections[route]) else {
+            continue;
+        };
+        if selected.is_none() {
+            *selected = plan.boot(url).ok().map(|page| selection(plan, &page));
         }
-        selections
-    })
+    }
+    selections
 }
 
 /// The view that each route selects. A route without a document decides only the guards that name

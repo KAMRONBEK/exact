@@ -408,7 +408,7 @@ impl ActivationCache {
 
 /// Adds the records of one script. Each page that repeats a script adds most records of the app
 /// again, so this walks the two sorted tables side by side instead of searching for each record.
-fn include(into: &mut Records, from: &Records) {
+pub(crate) fn include(into: &mut Records, from: &Records) {
     let mut known = into.iter_mut().peekable();
     let mut new = Vec::new();
     for (key, classes) in from {
