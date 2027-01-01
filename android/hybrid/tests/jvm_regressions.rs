@@ -284,6 +284,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                 && !file.ends_with("atoms/Atoms.kt")
                 && !file.ends_with("atoms/FieldAtoms.kt")
                 && !file.ends_with("text/TextDecoration.kt")
+                && !file.ends_with("text/TextLineInk.kt")
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -294,6 +295,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         host.join("world/SurfaceKeyboard.kt"),
         host.join("atoms/MarkdownLabels.kt"),
         host.join("TextDecorationStub.kt"),
+        host.join("TextLineInkStub.kt"),
         root.join("android/hybrid/tests/jvm/MarkdownLabelsTest.kt"),
     ]);
     surfaces.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
