@@ -75,12 +75,19 @@ pub enum StackMember {
     Generic(u8),
 }
 
+/// The rounded font of the system in the weight and slant of the one given.
+pub type Rounded = fn(&CtFont) -> Option<CtFont>;
+
 pub struct Fonts {
     faces: Vec<Face>,
     /// System faces keyed by CSS weight and italic. Regular upright is face zero.
     system_faces: FastHashMap<(u16, bool), u32>,
     /// Lazily interned generic `(family: 0..4, italic: 0..2, bold: 0..2)` face indices.
     generic_faces: [Option<u32>; 16],
+    /// AppKit and UIKit have the system's rounded font and Core Text does not, so a host lends it.
+    pub rounded: Option<Rounded>,
+    /// Rounded faces by CSS weight and italic.
+    rounded_faces: FastHashMap<(u16, bool), u32>,
     /// Custom font stacks keyed by plan stack index (`>= 8`).
     custom_stacks: FastHashMap<u16, Vec<StackMember>>,
     /// Bundled font face sources keyed by declared family alias name (`Wave 5a B6`).
@@ -118,6 +125,8 @@ impl Fonts {
             faces: vec![Face::new(name, font)],
             system_faces: FastHashMap::default(),
             generic_faces: [None; 16],
+            rounded: None,
+            rounded_faces: FastHashMap::default(),
             custom_stacks: FastHashMap::default(),
             bundled_families: FastHashMap::default(),
             bundled_face_ids: FastHashMap::default(),
@@ -295,6 +304,18 @@ impl Fonts {
         id
     }
 
+    fn rounded_face(&mut self, weight: u16, italic: bool) -> Option<FontId> {
+        let key = (weight.clamp(100, 900), italic);
+        if let Some(&index) = self.rounded_faces.get(&key) {
+            return Some(FontId(index));
+        }
+        let style = FontWeight::System(weight_trait(key.0), italic);
+        let font = self.rounded?(&self.faces[0].font.with_weight(style))?;
+        let id = self.push(font.postscript_name(), font);
+        self.rounded_faces.insert(key, id.0);
+        Some(id)
+    }
+
     /// Resolve a portable face or a registered stack before measuring and painting.
     pub(crate) fn resolve_font(&mut self, base: FontId, size: f32, weight: u16) -> FontId {
         let weight = if weight == 0 { 400 } else { weight };
@@ -323,6 +344,11 @@ impl Fonts {
         if let Some((family, italic)) = base.generic_spec() {
             if family == 0 {
                 return self.system_face(weight, italic).at_size(size);
+            }
+            if family == 3 {
+                if let Some(id) = self.rounded_face(weight, italic) {
+                    return id.at_size(size);
+                }
             }
             let fam = (family as usize).min(3);
             let slot = (fam << 2) | (usize::from(italic) << 1) | usize::from(bold);
@@ -379,6 +405,7 @@ impl Fonts {
         self.metrics_cache = FastHashMap::default();
         self.met = FastHashMap::default();
         self.generic_faces = [None; 16];
+        self.rounded_faces = FastHashMap::default();
         self.custom_resolved = FastHashMap::default();
         self.capitals = FastHashMap::default();
         let sys = CtFont::system(16.);

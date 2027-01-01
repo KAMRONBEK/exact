@@ -8,7 +8,7 @@
 use alloc::{boxed::Box, rc::Rc};
 use core::{cell::RefCell, ffi::c_void, ptr};
 use exact_layout::{FontId, Shaper};
-use exact_text_coretext::{CoreTextShaper, StackMember};
+use exact_text_coretext::{ffi::CtFont, CoreTextShaper, StackMember};
 
 pub(crate) type SharedCoreTextShaper = Rc<RefCell<CoreTextShaper>>;
 
@@ -78,6 +78,46 @@ fn register_plan_stacks(shaper: &mut CoreTextShaper, plan: &exact_plan::Plan) {
     }
 }
 
+/// [`fontDescriptorWithDesign:`](https://developer.apple.com/documentation/uikit/uifontdescriptor/withdesign(_:))
+/// for the rounded design. A `CTFont` is an `NSFont` or a `UIFont`.
+fn rounded(font: &CtFont) -> Option<CtFont> {
+    use core::{ffi::c_char, mem::transmute};
+    type Object = *const c_void;
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> Object;
+        fn sel_registerName(name: *const c_char) -> Object;
+        fn objc_msgSend();
+        #[cfg_attr(target_os = "macos", link_name = "NSFontDescriptorSystemDesignRounded")]
+        #[cfg_attr(
+            not(target_os = "macos"),
+            link_name = "UIFontDescriptorSystemDesignRounded"
+        )]
+        static ROUNDED: Object;
+    }
+    let class = match cfg!(target_os = "macos") {
+        true => c"NSFont",
+        false => c"UIFont",
+    };
+    let send = objc_msgSend as *const ();
+    // SAFETY: each method takes and returns what its type here says. The objects they return live until
+    // the thread's pool is emptied, and `clone` keeps the font.
+    unsafe {
+        let get: unsafe extern "C" fn(Object, Object) -> Object = transmute(send);
+        let design: unsafe extern "C" fn(Object, Object, Object) -> Object = transmute(send);
+        let make: unsafe extern "C" fn(Object, Object, Object, f64) -> Object = transmute(send);
+        let plain = get(font.as_ptr(), sel_registerName(c"fontDescriptor".as_ptr()));
+        let with_design = sel_registerName(c"fontDescriptorWithDesign:".as_ptr());
+        let round = design(plain, with_design, ROUNDED);
+        if round.is_null() {
+            return None;
+        }
+        let with_descriptor = sel_registerName(c"fontWithDescriptor:size:".as_ptr());
+        let class = objc_getClass(class.as_ptr());
+        let round = make(class, with_descriptor, round, font.size());
+        CtFont::borrow(round).map(|font| (*font).clone())
+    }
+}
+
 /// The index in the platform's catalogue of a face that lines of glyphs name. The uniform
 /// renderer's own font is none of the platform's, whose first stands for it.
 #[cfg(feature = "uniform-text")]
@@ -96,6 +136,7 @@ fn catalogued(face: u32) -> u32 {
 /// `driver_all_with_inline` on dynamic hosts (`LLP 1236.000` D1, `P12`).
 pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
     let mut raw_shaper = CoreTextShaper::default();
+    raw_shaper.fonts.rounded = Some(rounded);
     register_plan_stacks(&mut raw_shaper, plan);
     let shaper: SharedCoreTextShaper = Rc::new(RefCell::new(raw_shaper));
     #[cfg(not(feature = "uniform-text"))]

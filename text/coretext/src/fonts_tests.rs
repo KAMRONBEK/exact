@@ -79,3 +79,25 @@ fn system_text_uses_the_css_weight_on_the_variable_axis() {
         fonts.clear_environment_caches();
     }
 }
+
+#[test]
+fn a_host_lends_the_rounded_font() {
+    let rounded = FontId::generic(3, false);
+    let mut fonts = Fonts::new();
+    let without = fonts.resolve_font(rounded, 16., 400);
+    fonts.rounded = Some(|font| CtFont::named(&CfString::of("Menlo-Regular"), font.size()));
+    let name = |fonts: &mut Fonts, id| fonts.font(id).postscript_name();
+    assert_ne!(name(&mut fonts, without), "Menlo-Regular");
+    let regular = fonts.resolve_font(rounded, 16., 400);
+    let bold = fonts.resolve_font(rounded, 16., 700);
+    assert_eq!(name(&mut fonts, regular), "Menlo-Regular");
+    assert_eq!(name(&mut fonts, bold), "Menlo-Regular");
+    assert_ne!(regular, bold);
+    assert_eq!(fonts.resolve_font(rounded, 16., 400), regular);
+    let system = fonts.resolve_font(FontId(0), 16., 400);
+    assert_eq!(system.at_size(0.), FontId(0).at_size(0.));
+
+    fonts.rounded = Some(|_| None);
+    fonts.clear_environment_caches();
+    assert_eq!(fonts.resolve_font(rounded, 16., 400), without);
+}
