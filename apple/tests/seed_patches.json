@@ -689,8 +689,8 @@
         "skips-sibling-outlet-order"
       ],
       "infrastructure": false,
-      "find": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole && (orderSet.contains(id) || tailSet.contains(id)),\n            let outlet = navigation[id]?.view, let parent = outlet.superview\n",
-      "replace": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole && (orderSet.contains(id) || tailSet.contains(id))\n            && !seeded(\"skips-sibling-outlet-order\"),\n            let outlet = navigation[id]?.view, let parent = outlet.superview\n"
+      "find": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole, case let at = entryByNode[id]?.outlet ?? id,\n            orderSet.contains(at) || tailSet.contains(at),\n            let outlet = navigation[at]?.view, let parent = outlet.superview, parent !== views[at]\n          {\n",
+      "replace": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole, !seeded(\"skips-sibling-outlet-order\"), case let at = entryByNode[id]?.outlet ?? id,\n            orderSet.contains(at) || tailSet.contains(at),\n            let outlet = navigation[at]?.view, let parent = outlet.superview, parent !== views[at]\n          {\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -2242,11 +2242,12 @@
     {
       "file": "Navigation.swift",
       "seeds": [
-        "lifts-stack-outside-wrapper"
+        "lifts-stack-outside-wrapper",
+        "root-paint-lifts-scroll"
       ],
       "infrastructure": false,
-      "find": "      #else\n        let target = placed?.0 ?? self\n      #endif\n",
-      "replace": "      #else\n        let target = seeded(\"lifts-stack-outside-wrapper\") ? self : placed?.0 ?? self\n      #endif\n"
+      "find": "      #else\n        var target = placed?.0 ?? self\n      #endif\n      if placed != nil, let own",
+      "replace": "      #else\n        var target = seeded(\"lifts-stack-outside-wrapper\") ? self : placed?.0 ?? self\n      #endif\n      if !seeded(\"lifts-stack-outside-wrapper\"), !seeded(\"root-paint-lifts-scroll\"), placed != nil,\n        let own"
     },
     {
       "file": "Navigation.swift",

@@ -744,8 +744,9 @@ extension SessionView {
           if let scroll = scrollPort(previousParent) { scrolls.insert(UInt32(scroll.tag)) }
         #endif
         #if NAVIGATION && NATIVE_HINTS
-          if !whole && (orderSet.contains(id) || tailSet.contains(id)),
-            let outlet = navigation[id]?.view, let parent = outlet.superview
+          if !whole, case let at = entryByNode[id]?.outlet ?? id,
+            orderSet.contains(at) || tailSet.contains(at),
+            let outlet = navigation[at]?.view, let parent = outlet.superview, parent !== views[at]
           {
             worked("ordered", id)
             parent.bringSubviewToFront(outlet)

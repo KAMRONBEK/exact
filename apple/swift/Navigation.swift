@@ -1030,11 +1030,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             if content.isOpaque == clear { content.isOpaque = !clear }
           }
         } else {
-          target = nav.view.superview ?? target
+          if let held = nav.view.superview, held.isDescendant(of: self) { target = held }
         }
       #else
-        let target = placed?.0 ?? self
+        var target = placed?.0 ?? self
       #endif
+      if placed != nil, let own = views[outlet] { target = own }
       let inserting = nav.view.superview !== target
       if inserting || !tabbedDelta { orderParents.insert(ObjectIdentifier(target)) }
       if inserting {
@@ -1079,11 +1080,13 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             }
           #endif
         }
-        guard let nav = navigation[id], !tabBarOwnsOutletHook(self, id) else { continue }
-        if splitColumnCount(id) > 1 {
+        // What stands after the pages in the outlet, like a message, is drawn over them.
+        let outlet = entryByNode[id]?.outlet ?? id
+        guard let nav = navigation[outlet], !tabBarOwnsOutletHook(self, outlet) else { continue }
+        if splitColumnCount(outlet) > 1 {
           guard orderParents.contains(ObjectIdentifier(self)) else { continue }
           if nav.view.superview === self { bringSubviewToFront(nav.view) }
-          for sec in splitColumnNavs() where splitColumnOwner(sec)?.outlet == id {
+          for sec in splitColumnNavs() where splitColumnOwner(sec)?.outlet == outlet {
             let container = columnContainer(sec)
             container.view.superview?.bringSubviewToFront(container.view)
           }
