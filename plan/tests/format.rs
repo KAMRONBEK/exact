@@ -768,6 +768,11 @@ fn router_format_round_trips_and_checks_semantic_links() {
         ("open", vec!["Router", "string"], "Router"),
         ("push", vec!["Router", "string"], "Router"),
         ("replace", vec!["Router", "string"], "Router"),
+        (
+            "replaceCovered",
+            vec!["Router", "number", "string"],
+            "Router",
+        ),
         ("back", vec!["Router"], "Router"),
         ("select", vec!["Router", "string"], "Router"),
         ("go", vec!["Router", "string"], "Router"),
@@ -983,14 +988,14 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 /// The roster appends `formatShortcut` with its hidden platform argument, then `firstGraphemes`,
 /// `formatDateRange`, `scrollMetrics`, `timestampAt`, `formatDuration`, `relativeTime`,
 /// `canonicalLocale`, `langOf` with its hidden page language, `normalize`, `foldAccents`,
-/// `graphemes`, `isIdeographic` and `foldLatinAccents`.
+/// `graphemes`, `isIdeographic`, `foldLatinAccents` and `replaceCovered`.
 /// The opcode roster holds `CallActionProp`, which every reader has, before the opcodes of extensions.
 /// The event roster appends `pointerdowncapture` after `-exact-detent-change`.
 /// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x9ccbdc6e46a41f83,
+        FORMAT_DIGEST, 0xaf0a5ae0b2b16a85,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

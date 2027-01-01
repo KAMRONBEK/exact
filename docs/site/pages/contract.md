@@ -1222,6 +1222,7 @@ A router is a value. An action moves to another screen by assigning a new router
 | `push(nav, location)` | Adds a screen unless its URL is already on top. `push(nav, path(...), result=action)` names the action that receives a choice from `back(nav, result=value)`. |
 | `back(nav)` | Removes the top screen if there is a screen below it. `back(nav, result=value)` can also [return a choice](navigation.md#return-a-choice-from-a-sheet) to the screen that opened it. |
 | `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. Another query value [keeps the visit](navigation.md#change-a-filter-or-section). At the root, stay on the same route or switch between the tab and its [declared peers](navigation.md#change-a-filter-or-section). |
+| `replaceCovered(nav, visit, location)` | Changes the screen whose visit ID is `visit` while other screens cover it. See [Replace a screen under the current one](navigation.md#replace-a-screen-under-the-current-one). |
 | `reset(nav, location)` | Replaces the whole stack with the screens that lead to `location`. Without tabs, the first of them is the first route in the table. For a sign-in or sign-out only: it also clears every [`restore` state](data.md#keep-a-value-with-its-window). |
 | `go(nav, location)` | Goes to an open screen, or else pushes one. Use it for links and `navigate`. |
 | `open(nav, location)` | Opens `location` in the tab that declares its route. |

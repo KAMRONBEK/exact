@@ -281,6 +281,8 @@ def routing (env : Env) (f : String) (args : List Value) : Result Value :=
   | "open", [r, .str l] => Route.verb env.prog.routes r (Route.open env.prog.routes · l)
   | "push", [r, .str l] => Route.verb env.prog.routes r (Route.push env.prog.routes · l)
   | "replace", [r, .str l] => Route.verb env.prog.routes r (Route.replaceEntity env.prog.routes · l)
+  | "replaceCovered", [r, .num v, .str l] =>
+    Route.verb env.prog.routes r (Route.replaceCovered env.prog.routes · v l)
   | "back", [r] => Route.verb env.prog.routes r (.ok ∘ Route.back)
   | "dismiss", [r] => Route.verb env.prog.routes r (.ok ∘ Route.dismiss env.prog.routes)
   | "select", [r, .str n] => Route.verb env.prog.routes r (Route.select · n)

@@ -26,7 +26,15 @@ use wrapper::build_wrapper_file;
 const MAX_ASSERT_TURNS: usize = 64;
 
 const NAV_VERBS: &[&str] = &[
-    "go", "back", "select", "replace", "push", "pop", "reset", "open",
+    "go",
+    "back",
+    "select",
+    "replace",
+    "replaceCovered",
+    "push",
+    "pop",
+    "reset",
+    "open",
 ];
 
 /// Pure hostless state-transition executor over `exact_core_eval` for compile-time

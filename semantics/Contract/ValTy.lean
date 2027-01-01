@@ -460,6 +460,10 @@ theorem ValTyL.cons_inv {vs : List Value} {t ts} (h : ValTyL p vs (t :: ts)) :
     ∃ w ws, vs = w :: ws ∧ ValTy p w t ∧ ValTyL p ws ts := by
   cases vs <;> simp_all [ValTyL]
   exact ⟨_, _, ⟨rfl, rfl⟩, h⟩
+theorem ValTyL.length : ∀ {vs : List Value} {ts : List Ty}, ValTyL p vs ts → vs.length = ts.length
+  | [], [], _ => rfl
+  | _ :: _, _ :: _, h => by simp only [ValTyL] at h; simp [ValTyL.length h.2]
+  | [], _ :: _, h | _ :: _, [], h => by simp [ValTyL] at h
 /-- A list literal's items, each of its own type, are of the type they meet in. -/
 theorem ValTyL.unifyAll : ∀ {vs : List Value} {ts : List Ty} {u : Ty},
     ValTyL p vs ts → Ty.unifyAll ts = .some u → ValTys p vs u

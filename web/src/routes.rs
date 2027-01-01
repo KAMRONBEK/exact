@@ -872,6 +872,10 @@ pub(crate) fn call(
             let (entry, name) = (first, arg(1)?);
             query_param(entry, name)
         }
+        ReplaceCovered => {
+            let (visit, address) = (arg(1)?, arg(2)?);
+            format!("{}('replaceCovered',{first},[{visit},{address}])", step())
+        }
         Push | Replace | Go | Open | Reset => {
             format!(r#"{}("{}", {first}, {})"#, step(), f.name(), arg(1)?)
         }

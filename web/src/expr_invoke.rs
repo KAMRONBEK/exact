@@ -93,7 +93,12 @@ pub(super) fn lower(
             if let Some(nav) = navigation {
                 if matches!(
                     function,
-                    Stdlib::Go | Stdlib::Push | Stdlib::Replace | Stdlib::Open | Stdlib::Reset
+                    Stdlib::Go
+                        | Stdlib::Push
+                        | Stdlib::Replace
+                        | Stdlib::ReplaceCovered
+                        | Stdlib::Open
+                        | Stdlib::Reset
                 ) {
                     if let Some(address) = stack.last() {
                         hint_values(address, nav.hints);

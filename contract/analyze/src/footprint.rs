@@ -9,7 +9,16 @@
 use contract_syntax::{Action, Component, Expanded, Expr, File, Node, PropertyKind, Stmt};
 use std::collections::{BTreeMap, BTreeSet};
 
-const NAV_VERBS: &[&str] = &["go", "push", "pop", "back", "open", "replace", "select"];
+const NAV_VERBS: &[&str] = &[
+    "go",
+    "push",
+    "pop",
+    "back",
+    "open",
+    "replace",
+    "replaceCovered",
+    "select",
+];
 const FOCUS_COMMANDS: &[&str] = &[
     "focus",
     "blur",

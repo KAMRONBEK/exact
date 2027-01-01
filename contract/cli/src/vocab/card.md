@@ -35,6 +35,7 @@ formatDuration: formatDuration(ms, "short"|"long", units?) -> string
 formatNumber: formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatTime: formatTime(ms, offset|zone, "short"|"2-digit") -> string  (min east | IANA)
 frame: (action)
+go: go(r, url) -> Router
 graphemes: graphemes(text) -> {segment, index}[]
 includes: s.includes(x) -> bool  (text|list)
 indexOf: s.indexOf(x) -> number
@@ -44,11 +45,15 @@ length: s.length -> number  (text|list)
 map: xs.map(x => U) -> U[]
 measure: (action)
 normalize: text.normalize("NFKC"?) -> string
+open: open(r, url) -> Router
 params: params(router, name) -> string[]
 parseNumber: parseNumber(text) -> number?  ("12px": none)
 performanceNow: (since launch)
+push: push(r, url) -> Router
 rangeFrame: (action)
 relativeTime: relativeTime(ms, unit?) -> string
+replace: replace(r, url) -> Router
+replaceCovered: replaceCovered(r, visit, url) -> Router
 reset: reset(r, url) -> Router
 round: (half up)
 scrollMetrics: scrollMetrics(id) -> ScrollMetrics?

@@ -114,6 +114,10 @@ def routerTy (name : String) (ts : List Ty) : Option Ty :=
     match ts with
     | [.record r, .string] => if r = "Router" then .some (.record "Router") else .none
     | _ => .none
+  else if name = "replaceCovered" then
+    match ts with
+    | [.record r, .number, .string] => if r = "Router" then .some (.record "Router") else .none
+    | _ => .none
   else if name = "back" then
     match ts with | [.record r] => if r = "Router" then .some (.record "Router") else .none | _ => .none
   else if name = "stack" then

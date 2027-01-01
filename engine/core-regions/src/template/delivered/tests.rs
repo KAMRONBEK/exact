@@ -83,7 +83,7 @@ fn a_call_that_answers_from_more_than_its_arguments_is_not_its_items_own() {
         .collect();
     assert_eq!(refused, CALLS);
 }
-const CALLS: [&str; 26] = [
+const CALLS: [&str; 27] = [
     "performanceNow",
     "open",
     "push",
@@ -110,4 +110,5 @@ const CALLS: [&str; 26] = [
     "fragment",
     "scrollMetrics",
     "langOf",
+    "replaceCovered",
 ];

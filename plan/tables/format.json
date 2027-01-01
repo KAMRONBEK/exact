@@ -2483,6 +2483,12 @@
       "params": ["string"],
       "returns": "string",
       "_comment": "@ref LLP 1088 D2. Remove nonspacing marks after Latin bases in NFD and return NFC bounded by MAX_STRING."
+    },
+    {
+      "name": "replaceCovered",
+      "params": ["Router", "number", "string"],
+      "returns": "Router",
+      "_comment": "@ref LLP 1212 D1. `replace` for the visit of this id below the top of the selected stack. Any other id changes nothing."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

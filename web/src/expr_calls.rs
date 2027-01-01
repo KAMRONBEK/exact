@@ -119,7 +119,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Log => Lowered("$log({0})"),
         F::Pow => Lowered("$pow({0},{1})"),
         F::Map | F::Filter => Refused("never a call: the compiler writes the Map and Filter operations"),
-        F::Push | F::Replace | F::Go | F::Open | F::Reset | F::Stack | F::Top | F::Depth | F::SearchParam | F::EncodeRouteSegment
+        F::Push | F::Replace | F::ReplaceCovered | F::Go | F::Open | F::Reset | F::Stack | F::Top | F::Depth | F::SearchParam | F::EncodeRouteSegment
         | F::Params | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
         F::UtcOffsetAt => Lowered("$utcOffsetAt({0},{1})"),
         F::FormatShortcut => Lowered("$shortcut({0},{1})"),
@@ -169,13 +169,13 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         | LangOf => Refuses,
         // Route verbs return the previous value and report a declined move
         // through the router, separately from the expression evaluator.
-        Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
-        | FormatShortcut | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
-        | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | FormatDateRange
-        | FormatDuration | RelativeTime | StartsWith | EndsWith | ParseNumber | Ceil | Round
-        | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | FormatDay | Sin | Cos | Sqrt
-        | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | CanonicalLocale | IsIdeographic
-        | Fragment => Total,
+        Open | Push | Replace | ReplaceCovered | Back | Select | Go | Reset | SharedFiles
+        | PerformanceNow | FormatShortcut | FormatTime | Length | IsEmpty | ToString | Floor
+        | Max | Min | Stack | Top | Depth | Params | SearchParam | Trim | First | At
+        | FormatDate | FormatDateRange | FormatDuration | RelativeTime | StartsWith | EndsWith
+        | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt
+        | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes
+        | CanonicalLocale | IsIdeographic | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Graphemes | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase

@@ -857,13 +857,12 @@ pub(super) fn location(
         }
         _ => {}
     }
-    if !matches!(
-        f,
-        Stdlib::Open | Stdlib::Push | Stdlib::Replace | Stdlib::Go | Stdlib::Reset
-    ) {
-        return Ok(());
-    }
-    check_route_location(&args[1], scope, shapes)
+    let at = match f {
+        Stdlib::Open | Stdlib::Push | Stdlib::Replace | Stdlib::Go | Stdlib::Reset => 1,
+        Stdlib::ReplaceCovered => 2,
+        _ => return Ok(()),
+    };
+    check_route_location(&args[at], scope, shapes)
 }
 
 /// Type-check `openWindow(location[, reuse=bool])` (`LLP 1212.000` D3).

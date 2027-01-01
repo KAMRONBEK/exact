@@ -41,7 +41,7 @@ formatShortcut(chord) -> string
 formatTime(ms, offset|zone, "short"|"2-digit") -> string  (min east | IANA)
 fragment(entry) -> string
 frame(id) -> Geometry  (action)
-go(router, location) -> Router
+go(r, url) -> Router
 graphemes(text) -> {segment, index}[]
 s.includes(x) -> bool  (text|list)
 s.indexOf(x) -> number
@@ -56,18 +56,19 @@ max(a, b) -> number
 measure("id") -> Geometry  (action)
 min(a, b) -> number
 text.normalize("NFKC"?) -> string
-open(router, location) -> Router
+open(r, url) -> Router
 params(router, name) -> string[]
 parseNumber(text) -> number?  ("12px": none)
 performanceNow() -> number  (since launch)
 pow(x, y) -> number
-push(router, location) -> Router
+push(r, url) -> Router
 querySelectorAll(selector) -> string[]
 range(n) -> number[]
 rangeFrame(id, start, end) -> Geometry  (action)
 relativeTime(ms, unit?) -> string
-replace(router, location) -> Router
+replace(r, url) -> Router
 text.replaceAll(find, with) -> string
+replaceCovered(r, visit, url) -> Router
 reset(r, url) -> Router
 round(n) -> number  (half up)
 scrollMetrics(id) -> ScrollMetrics?

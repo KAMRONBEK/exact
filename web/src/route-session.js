@@ -35,18 +35,25 @@ function routeMove(op,live,raw,d,arrival){
 }/*}else{*//*}router-store*/
 function routeNext(op,live,raw,d,arrival,capture){
   /*}else{*//*}project-router*/
-  /*guard-reset{*/if(op!=='preview'){/*}else{*//*}guard-reset*/
+/*cover{*/  let cover;
+  if(op==='replaceCovered'){
+    [cover,raw]=raw;op='replace';
+    if(!live.stack.slice(0,-1).some(e=>e[0]===cover)){routeURL(raw);return live;}
+  }
+  /* The screen on top stays, so nothing leaves it. */
+  if(cover===undefined){
+/*}else{*//*}cover*/  /*guard-reset{*/if(op!=='preview'){/*}else{*//*}guard-reset*/
   /*sheets{*/if(published)sheetShown.add(published.stack.at(-1)[0]);
   /*}else{*//*}sheets*//*document-scroll{*/routePageLeave();
   /*}else{*//*}document-scroll*//*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*continuation{*//*}else{*//*route-scroll{*/d||(fresh=0);/*}else{*//*}route-scroll*//*}continuation*//*project-router{*/if(capture)/*}else{*//*}project-router*/routeCapture();
-  /*guard-reset{*/}/*}else{*//*}guard-reset*/
+  /*guard-reset{*/}/*}else{*//*}guard-reset*//*cover{*/}/*}else{*//*}cover*/
   const out=/*tabs{*/routeShape({tabs:live.tabs.map(t=>[...t]),tab:live.tab,next:live.next})/*}else{*/{...live},routeRoot=/*fallback.root*//*}tabs*/;
-  /*saved-router{*/out.next=Math.max(live.next,nav.next);/*}else{*//*}saved-router*/
+  /*cover{*/out.was=op==='reset'?void 0:live.was;/*}else{*//*}cover*//*saved-router{*/out.next=Math.max(live.next,nav.next);/*}else{*//*}saved-router*/
   const mint=(row,url/*visit-params{*/,params/*}else{*//*}visit-params*//*tabs{*/,tab=out.tab/*}else{*//*}tabs*/,frag/*mint-id{*/,id=out.next++/*}else{*//*}mint-id*/)=>[/*mint-id{*/id/*}else{*/out.next++/*}mint-id*/,row.name,url,/*tabs{*/tab/*}else{*/routeRoot.name/*}tabs*/,/*path-params{*/paramNames.map(n=>params?.[n]||'')/*}else{*/[]/*}path-params*/,frag];
   /*redo{*/if(arrival){
     /*other-tabs{*/const tab=routeTab(out.tabs,arrival.tab);if(tab)out.tab=tab[0];/*}else{*//*}other-tabs*/
-    const saved=arrival.stack,stack=out.stack,top=saved.at(-1),id=top?.[0],index=stack.findLastIndex(e=>e[0]===id);
-    if(index>=0&&stack[index][2]===raw){out.stack=stack.slice(0,index+1);return out;}
+    const saved=arrival.stack,stack=out.stack,top=saved.at(-1),id=top?.[0],index=stack.findLastIndex(e=>e[0]===id/*cover{*/||routeTook(live,top,e)/*}else{*//*}cover*/);
+    if(index>=0&&/*cover{*/(routeTook(live,top,stack[index])||/*}else{*//*}cover*/stack[index][2]===raw/*cover{*/)/*}else{*//*}cover*/){out.stack=stack.slice(0,index+1);return out;}
     if(id!=null&&index<0&&saved.length===stack.length+1&&current().scope===routeScope&&top[2]===raw
       &&stack.every((e,i)=>{const v=saved[i];return v?.[0]===e[0]&&v?.[2]===e[2];})
       /*other-tabs{*/&&!out.tabs.some(([,rows])=>rows.some(visit=>visit[0]===id))/*}else{*//*}other-tabs*/)
@@ -57,7 +64,7 @@ function routeNext(op,live,raw,d,arrival,capture){
       {d??=routeURL(raw);out.stack=[...stack.slice(0,-1),mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,d.fragment||'',id)];out.next=Math.max(out.next,id+1);/*owner-kept{*/keptLoad(id);/*}else{*//*}owner-kept*/return out;}/*}else{*//*}split-push*/
   }
   /*}else{*/if(arrival){
-    const id=arrival.stack.at(-1)?.[0],index=out.stack.findLastIndex(e=>e[0]===id&&e[2]===raw);
+    const id=arrival.stack.at(-1)?.[0],index=out.stack.findLastIndex(e=>e[0]===id&&e[2]===raw/*cover{*/||routeTook(live,arrival.stack.at(-1),e)/*}else{*//*}cover*/);
     if(index>=0){out.stack=out.stack.slice(0,index+1);return out;}
     /*split-push{*/const saved=arrival.stack,stack=out.stack;if(id!=null&&saved.length===stack.length&&stack.length>1&&saved.at(-1)?.[2]===raw&&stack.slice(0,-1).every((e,i)=>saved[i]?.[0]===e[0]&&saved[i]?.[2]===e[2])){d??=routeURL(raw);out.stack=[...stack.slice(0,-1),mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,d.fragment||'')];return out;}/*}else{*//*}split-push*/
   }/*}redo*/
@@ -82,13 +89,18 @@ function routeNext(op,live,raw,d,arrival,capture){
     /*opened{*/if(op==='open')routeOpened.add(out.stack);/*}else{*//*}opened*//*split-push{*/if(op==='open'&&out.stack.length>1&&out.stack.length===/*tabs{*/previous/*}else{*/stack/*}tabs*/.length&&/*tabs{*/previous/*}else{*/stack/*}tabs*/.at(-1)?.[0]!==out.stack.at(-1)?.[0])routeSplitPush=true;/*}else{*//*}split-push*/
   }
   /*replace{*/else if(op==='replace'){
-    const last=stack.length-1,old=stack[last];
+    const last=/*cover{*/cover!==undefined?stack.slice(0,-1).findIndex(e=>e[0]===cover):/*}else{*//*}cover*/stack.length-1,old=stack[last];
     /*peers{*/const belongs=row=>row.name===out.tab||row.peer&&routeRows[row.parent].name===out.tab;
     /*}else{*//*}peers*/if(last===0&&old[1]!==d.row.name/*peers{*/&&!(belongs(d.row)&&belongs(routeRows.find(row=>row.name===old[1])))/*}else{*//*}peers*/)throw Error('replace cannot change the root route');
     const next=mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,old[3]/*}else{*//*}tabs*/,d.fragment||'',old[0]);
     if(old[1]!==next[1]/*path-params{*/||next[4].some((v,i)=>v!==old[4][i])/*}else{*//*}path-params*//*id-queries{*/||d.row.idQ?.some(([k,def])=>(routeQ(old[2],k)??def)!==(routeQ(d.url,k)??def))/*}else{*//*}id-queries*/)next[0]=out.next++;
-    out.stack=stack.slice();out.stack[last]=next;
-  }/*}else{*//*}replace*/
+/*cover{*/    if(cover!==undefined&&next[2]===old[2]&&next[5]===old[5])return live;
+/*}else{*//*}cover*/    out.stack=stack.slice();out.stack[last]=next;
+/*cover{*/    if(cover!==undefined){
+      const was=(out.was||[]).filter(w=>w[0]!==old[0]||w[1]!==old[2]).map(([id,url,to])=>[id,url,to===old[0]?next[0]:to]);
+      out.was=[...was,[old[0],old[2],next[0]]].filter(w=>routeVisits(out).some(e=>e[0]===w[2]));
+    }
+/*}else{*//*}cover*/  }/*}else{*//*}replace*/
   else if(found>=0){out.stack=stack.slice(0,found+1);const f=d.fragment||'';if((found===stack.length-1||f)&&out.stack[found][5]!==f)out.stack[found]=[...out.stack[found].slice(0,5),f];}
   else if(stack.at(-1)[2]!==d.url)/*owner-kept{*/{
     const visit=mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,d.fragment||''),saved=arrival?.stack.at(-1);
@@ -203,10 +215,26 @@ function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*c
 /*startup{*/let routeScope;const routeAddress=/*embed{*/routeEmbedAddress/*}else{*/()=>location.pathname+location.search/*}embed*/;/*}else{*/const start=current(),routeScope=start.scope||scopeKey+Math.random(),routeAddress=/*embed{*/routeEmbedAddress/*}else{*/()=>location.pathname+location.search/*}embed*/;/*}startup*/
 /*stack-hash{*/function routeReadHash(){/*own-hash*/
   const entry=routeTop();
-  if(entry[5]!==location.hash.slice(1))nav=routeMove('go',nav,entry[2]+location.hash);
+  /*cover{*/if(entry[2]!==routeAddress())return;
+  /*}else{*//*}cover*/if(entry[5]!==location.hash.slice(1))nav=routeMove('go',nav,entry[2]+location.hash);
 }
-/*}else{*//*}stack-hash*/function stamp(url,push/*retry-receipt{*/,received/*}else{*//*}retry-receipt*/){
-  /*commit-blur{*/const arrival=url&&(traversing===true||traversing==='link')?readRecord():null;/*}else{*//*keep-arrival{*/const arrival=traversing===true&&url?current():null;/*}else{*//*}keep-arrival*//*}commit-blur*//*commit-blur{*//*private-rows{*/
+/*}else{*//*}stack-hash*//*cover{*//* The browser cannot change a history entry under the current one. `was` holds the ID and address
+of each visit that `replaceCovered` changed, and the ID of the visit in its place. */
+const routeVisits=router=>router.tabs?router.tabs.flatMap(t=>t[1]):router.stack;
+const routeTook=(router,old,e)=>router.was?.some(w=>w[0]===old?.[0]&&w[1]===old[2]&&w[2]===e[0]);
+const routeEntryVisit=()=>current().router?.stack?.at(-1);
+const routeHeir=()=>nav.was&&routeVisits(nav).find(e=>routeTook(nav,routeEntryVisit(),e));
+/* Whether the page on top is a new visit in place of the one that the history entry records. */
+const routeAnew=()=>{const heir=routeHeir();return heir===routeTop()&&heir[0]!==routeEntryVisit()[0];};
+let routeStart;
+/*}else{*//*}cover*/function stamp(url,push/*retry-receipt{*/,received/*}else{*//*}retry-receipt*/){
+/*cover{*/  const anew=!push&&routeAnew();
+  if(anew)[routeStart,,url]=routeTop();
+/*}else{*//*}cover*//*cover-place{*/  /* A visit that only changed its address keeps the place and focus that its entry recorded. */
+  const stays=url&&!push&&!anew&&routeHeir()===routeTop(),
+    {focus,focusVisit,focusFrame,scroll}=stays?/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/():{};
+/*}else{*//*}cover-place*//*private-rows{*//*cover{*/  if(anew)captures.delete(historyEntry().key);
+/*}else{*//*}cover*//*}else{*//*}private-rows*/  /*commit-blur{*/const arrival=/*cover{*/!anew&&/*}else{*//*}cover*/url&&(traversing===true||traversing==='link')?readRecord():null;/*}else{*//*keep-arrival{*/const arrival=/*cover{*/!anew&&/*}else{*//*}cover*/traversing===true&&url?current():null;/*}else{*//*}keep-arrival*//*}commit-blur*//*commit-blur{*//*private-rows{*/
   const key=arrival&&historyEntry().key,paths=arrival&&captures.get(key);/*}else{*//*}private-rows*//*}else{*//*}commit-blur*/
   /*stacked{*/const presenters=sheetPresenters(url);
   /*}else{*//*}stacked*/if(url){/*embed{*/routeEmbedStamp(url,push);/*}else{*//*authored-link{*/try{/*}else{*//*}authored-link*/history[push?'pushState':'replaceState'](/*commit-blur{*/arrival&&globalThis.navigation?history.state:null/*}else{*/null/*}commit-blur*/,'',/*stack-hash{*/url+(routeTop()[5]?'#'+routeTop()[5]:'')/*}else{*//*continuation{*/url+(traversing===true/*commit-blur{*/&&!routeBlur.arrival?.redirected/*}else{*//*}commit-blur*/?location.hash:'')/*}else{*/published?url:url+location.hash/*}continuation*//*}stack-hash*/);/*authored-link{*/}
@@ -218,8 +246,9 @@ function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*c
   if(paths)captures.set(key,paths);/*}else{*//*}private-rows*//*}else{*//*}commit-blur*/
   /*stamp-skip{*/if(!url&&published&&record?.router===nav/*local-fence{*/&&!routeFenceNext/*}else{*//*}local-fence*//*owner-kept{*/&&!keptVersion/*}else{*//*}owner-kept*/)return;
   /*}else{*//*}stamp-skip*//*owner-kept{*/const router=nav,version=keptVersion,kept=keptCopy();/*}else{*//*}owner-kept*/
-  writeRecord({/*commit-blur{*//*}else{*//*keep-arrival{*/...arrival,/*}else{*//*}keep-arrival*//*}commit-blur*/scope:routeScope,router:nav/*stacked{*/,presenters/*}else{*//*}stacked*//*owner-kept{*/,kept/*}else{*//*}owner-kept*/}/*retry-stamp{*/,published&&(url||traversing/*retry-receipt{*/||received/*}else{*//*}retry-receipt*/)/*}else{*//*}retry-stamp*//*commit-blur{*/,arrival/*}else{*//*}commit-blur*/);
-  /*local-fence{*/if(routeFenceNext)routeFenceCommit();/*}else{*//*}local-fence*/
+  writeRecord({/*commit-blur{*//*}else{*//*keep-arrival{*/...arrival,/*}else{*//*}keep-arrival*//*}commit-blur*//*cover{*/...anew&&{focus:void 0,scroll:void 0},/*}else{*//*}cover*/scope:routeScope,router:nav/*stacked{*/,presenters/*}else{*//*}stacked*//*owner-kept{*/,kept/*}else{*//*}owner-kept*/}/*retry-stamp{*/,published&&(url||traversing/*retry-receipt{*/||received/*}else{*//*}retry-receipt*/)/*}else{*//*}retry-stamp*//*commit-blur{*/,arrival/*}else{*//*}commit-blur*/);
+  /*cover-place{*/if(stays)/*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/({focus,focusVisit,focusFrame,scroll});
+  /*}else{*//*}cover-place*//*local-fence{*/if(routeFenceNext)routeFenceCommit();/*}else{*//*}local-fence*/
   /*owner-kept{*/if(keptVersion===version){
     keptVersion=0;
     if(nav===router)for(const id in keptRows){

@@ -3,5 +3,5 @@ hourly_seconds = 97.0
 gate = false
 platform = "macos"
 package = "exact-core-engine"
-paths = ["apps/apple-list/outline"]
+paths = ["docs/site/pages/navigation.md", "apps/apple-list/outline"]
 reason = "Run the tests of the engine, the plan and the layout as a Mac app links them, with AppKit's rules, native dialogs, list selection, listbox and tree keys and live edits, and the census of what AppKit admits. The oracle comparisons stay with the generated and field-event rows."

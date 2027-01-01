@@ -950,6 +950,158 @@ fn replacing_a_covered_visit_keeps_the_author_draft() {
     }
 }
 
+/// The app of the guide's "Replace a screen under the current one".
+fn guide_draft() -> String {
+    const GUIDE: &str = include_str!("../../../../docs/site/pages/navigation.md");
+    let (_, section) = GUIDE
+        .split_once("### Replace a screen under the current one\n")
+        .unwrap();
+    let (_, app) = section.split_once("```contract\n").unwrap();
+    let (app, _) = app.split_once("\n```").unwrap();
+    [
+        (r#""New draft""#, "new"),
+        (r#""Save""#, "save"),
+        (r#""Contact" href"#, "contact"),
+        (r#"aria-label="Note""#, "note"),
+        (r#"h1 "Draft""#, "draft"),
+        ("h1 `Document ${id}`", "document"),
+    ]
+    .into_iter()
+    .fold(format!("{app}\n"), |app, (part, id)| {
+        assert_eq!(app.matches(part).count(), 1, "{part}");
+        let named = match part.strip_suffix(" href") {
+            Some(label) => format!(r#"{label} testId="{id}" href"#),
+            None => format!(r#"{part} testId="{id}""#),
+        };
+        app.replace(part, &named)
+    })
+}
+
+fn find(engine: &mut CoreEngine, id: &str) -> Answered {
+    engine.sync(Question::Find { test_id: id.into() }).unwrap()
+}
+
+/// Save the draft and take the request.
+fn save(engine: &mut CoreEngine) -> exact_core_engine::Capability {
+    post(engine, "save", None);
+    let mut work = engine.take_work();
+    assert_eq!(work.len(), 1);
+    work.pop().unwrap().capability
+}
+
+fn saved() -> Reply {
+    Reply::Response {
+        status: 200,
+        headers: vec![],
+        body: br#"{"id":"7"}"#.to_vec(),
+    }
+}
+
+#[test]
+fn back_previews_the_document_that_a_covered_draft_became() {
+    let mut engine = visit_engine(&guide_draft());
+    engine.open("/").unwrap();
+    present(&mut engine);
+    dispatch(&mut engine, "new", None);
+    let opened = engine.take_revision().unwrap().unwrap();
+    ack(&mut engine, &opened);
+    let draft = engine.back_top_visit().unwrap();
+    let place = opened.entries.iter().find(|e| e.visit == draft).unwrap();
+    let request = save(&mut engine);
+    post(&mut engine, "contact", None);
+    let contact = engine.back_top_visit().unwrap();
+    post(&mut engine, "note", Some("Call at six"));
+    let note = find(&mut engine, "note");
+
+    assert_eq!(engine.deliver(&request, saved()), Verdict::Accepted);
+    // The revision before any Back mounts the document in the draft's place, so an
+    // interactive gesture uncovers it from its first frame.
+    let preview = engine.take_revision().unwrap().unwrap();
+    let document = preview
+        .entries
+        .iter()
+        .find(|e| e.order == place.order)
+        .unwrap();
+    assert_ne!(document.visit, draft);
+    assert_text(&mut engine, "document", "Document 7");
+    assert_eq!(find(&mut engine, "draft"), Answered::Node(None));
+    ack(&mut engine, &preview);
+
+    // A cancelled gesture posts nothing. The contact and its field are the same.
+    assert_eq!(engine.url(), "/contact");
+    assert_eq!(engine.back_top_visit(), Some(contact));
+    assert_eq!(find(&mut engine, "note"), note);
+    assert!(engine.take_revision().unwrap().is_none());
+
+    let under = document.visit;
+    assert_eq!(engine.post_back_fenced(Some(contact)), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.url(), "/documents/7");
+    assert_eq!(engine.back_top_visit(), Some(under));
+}
+
+#[test]
+fn a_late_save_leaves_a_later_draft_and_a_draft_on_top_alone() {
+    let mut engine = visit_engine(&guide_draft());
+    engine.open("/").unwrap();
+    present(&mut engine);
+    post(&mut engine, "new", None);
+    let first = engine.back_top_visit();
+    let request = save(&mut engine);
+    assert_eq!(engine.post(Event::Back), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine);
+    post(&mut engine, "new", None);
+    let second = engine.back_top_visit();
+    assert_ne!(first, second);
+    post(&mut engine, "contact", None);
+    assert_eq!(engine.deliver(&request, saved()), Verdict::Accepted);
+    present(&mut engine);
+    assert_eq!(engine.url(), "/contact");
+    assert_eq!(engine.post(Event::Back), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine);
+    assert_eq!(engine.url(), "/draft");
+    assert_eq!(engine.back_top_visit(), second);
+
+    let request = save(&mut engine);
+    assert_eq!(engine.deliver(&request, saved()), Verdict::Accepted);
+    present(&mut engine);
+    assert_eq!(engine.url(), "/draft");
+    assert_eq!(engine.back_top_visit(), second);
+}
+
+/// The commit reads the location of the top visit alone, so the call has to read this one.
+#[test]
+fn a_covered_location_with_a_refused_parameter_changes_nothing() {
+    let source = LIBRARY
+        .replace(
+            "component App:\n",
+            "component App:\n  action change(url: string):\n    nav = replaceCovered(nav, 1, url)\n",
+        )
+        .replace(
+            "    main navigationKey=`${top(nav).id}`:\n",
+            r#"    main navigationKey=`${top(nav).id}`:
+      button "Bad" press=change("/books/abc") testId="bad"
+      button "Good" press=change("/books/12") testId="good"
+"#,
+        );
+    let mut engine = visit_engine(&source);
+    engine.open("/author").unwrap();
+    let initial = engine.take_revision().unwrap().unwrap();
+    assert_eq!(initial.entries[1].visit, 1);
+    ack(&mut engine, &initial);
+    for (press, url) in [("bad", "/preview"), ("good", "/books/12")] {
+        post(&mut engine, press, None);
+        assert_eq!(engine.url(), "/author");
+        assert_eq!(engine.post(Event::Back), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(engine.url(), url);
+        engine.open("/author").unwrap();
+        present(&mut engine);
+    }
+}
+
 #[test]
 fn refused_covered_destination_keeps_back_available() {
     for url in ["/books/abc", "/books/1?q=a&q=b", "/tags/a%2Fb"] {

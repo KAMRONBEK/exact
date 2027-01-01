@@ -554,29 +554,39 @@ def replace (t : Table) (r : Router) (location : String) : Verb :=
                      fragment := fragmentOf location }
   return setStack r index fun s => s.dropLast ++ [e]
 
-/-- Rewrite the top visit at the same stack depth, minting a fresh id when the
-route, any path parameter, or any declared identity query parameter changes
-(LLP 1212 D1). -/
-def replaceEntity (t : Table) (r : Router) (location : String) (identityQueries : List String := []) : Verb :=
-  if r.tabs.isEmpty then «open» t r location else do
+/-- Rewrite the visit that `target` picks from the selected stack, minting a
+fresh id when the route, any path parameter, or any declared identity query
+parameter changes (LLP 1212 D1). No pick leaves the router alone. -/
+def replaceAt (t : Table) (r : Router) (location : String) (identityQueries : List String)
+    (target : List Entry → Option Nat) : Verb := do
   let d ← destination t r location
   let index ← selected r
-  let .some tab := r.tabs[index]? | throw "router has no top"
-  let .some root := tab.stack.head? | throw "router has no top"
-  if tab.stack.length == 1 && d.name != root.name &&
-      !(tabRoot t r.tab root.name && tabRoot t r.tab d.name) then
+  let stack := ((r.tabs[index]?).map (·.stack)).getD []
+  let .some position := target stack | return r
+  let .some old := stack[position]? | return r
+  if position == 0 && d.name != old.name &&
+      !(tabRoot t r.tab old.name && tabRoot t r.tab d.name) then
     throw "replace cannot change the tab's root route"
-  let .some old := tab.stack.getLast? | throw "router has no top"
   let routeIdQueries := ((t.find? (·.name == d.name)).map (·.identityQueries)).getD []
   let effectiveQueries := if identityQueries.isEmpty then routeIdQueries else identityQueries
-  let sameEntity := sameEntity old d effectiveQueries
   let fragment := fragmentOf location
-  if sameEntity then
+  if sameEntity old d effectiveQueries then
     let e : Entry := { id := old.id, name := d.name, url := d.url, tab := d.tab, params := d.params, fragment }
-    return setStack r index fun s => s.dropLast ++ [e]
+    return setStack r index (·.set position e)
   else
     let (e, out) ← mint r d
-    return setStack out index fun s => s.dropLast ++ [{ e with fragment }]
+    return setStack out index (·.set position { e with fragment })
+
+/-- Rewrite the top visit at the same stack depth. -/
+def replaceEntity (t : Table) (r : Router) (location : String) (identityQueries : List String := []) : Verb :=
+  if r.tabs.isEmpty then «open» t r location else
+  replaceAt t r location identityQueries fun s => if s.isEmpty then .none else .some (s.length - 1)
+
+/-- Rewrite `visit` below the top of the selected stack. Any other id, the
+top's included, leaves the router alone. -/
+def replaceCovered (t : Table) (r : Router) (visit : F64) (location : String)
+    (identityQueries : List String := []) : Verb :=
+  replaceAt t r location identityQueries fun s => s.dropLast.findIdx? (F64.ofNat ·.id == visit)
 
 /-- Discard every retained tab stack and open `location` with fresh visit ids
 continuing from `r.next` (LLP 1172.007 step 3, LLP 1209 D1). -/

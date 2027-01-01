@@ -280,6 +280,7 @@ fn roster() -> Vec<(String, Case)> {
                 | "back"
                 | "searchParam"
                 | "replace"
+                | "replaceCovered"
                 | "encodeRouteSegment"
                 | "depth"
                 | "params"

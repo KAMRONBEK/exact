@@ -975,7 +975,7 @@ impl Pass<'_> {
                 Value::measured(size, Form::Text, input)
             }
             Stack => self.visits(),
-            Top | Open | Push | Replace | Back | Select | Go | Reset | Depth => {
+            Top | Open | Push | Replace | ReplaceCovered | Back | Select | Go | Reset | Depth => {
                 self.opaque(Input::Route)
             }
             Params | SearchParam => {

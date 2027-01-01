@@ -605,13 +605,13 @@ fn replace_at(
         Ok(index) => index,
         Err(err) => return (r, Some(err)),
     };
-    let stack = &r.tabs[index].stack;
-    let Some(position) = target(stack) else {
-        return (r, None);
-    };
     let d = match destination(table, &r, location) {
         Ok(d) => d,
         Err(err) => return (r, Some(err)),
+    };
+    let stack = &r.tabs[index].stack;
+    let Some(position) = target(stack) else {
+        return (r, None);
     };
     let old = &stack[position];
     if position == 0

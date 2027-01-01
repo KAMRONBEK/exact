@@ -99,7 +99,7 @@ function routeGuardEnforce(hop=0,asked){
         }
       }
     }
-    if(cloned)nav=routeShape({tabs,tab:nav.tab,next:nav.next});
+    if(cloned)nav=routeShape({tabs,tab:nav.tab,next:nav.next/*cover{*/,was:nav.was/*}else{*//*}cover*/});
     /*signals{*/routeRefused=refused;/*}else{*//*}signals*/
   }
   /*settles{*/routeSetHold(false);/*}else{*//*}settles*/

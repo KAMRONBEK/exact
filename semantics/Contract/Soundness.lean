@@ -255,6 +255,19 @@ theorem routing_good {env : Env} {p : Program} {name : String} {vs : List Value}
     subst hp
     rcases hn with rfl | rfl | rfl | rfl | rfl <;> simp only [routing] <;> exact verb_good H hw
   rw [ite_neg hn] at h
+  by_cases hn : name = "replaceCovered"
+  · subst hn; rw [ite_pos rfl] at h
+    split at h <;> simp at h
+    next r =>
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨w, ws, rfl, hw, hws⟩ := hv.cons_inv
+    obtain ⟨w', ws', rfl, hw', hws'⟩ := hws.cons_inv
+    obtain ⟨w'', ws'', rfl, hw'', hws''⟩ := hws'.cons_inv; rw [hws''.nil_inv]
+    obtain ⟨_, rfl⟩ := hw'.num_inv; obtain ⟨_, rfl⟩ := hw''.str_inv
+    have H := hshape hw
+    subst hp
+    simp only [routing]; exact verb_good H hw
+  rw [ite_neg hn] at h
   by_cases hn : name = "back"
   · subst hn; rw [ite_pos rfl] at h
     split at h <;> simp at h
@@ -869,11 +882,6 @@ theorem binop_good {p : Program} {op : BinOp} {va vb : Value} {ta tb t : Ty}
 theorem ListTy.length {p : Program} {G Γ} : ∀ {es ts}, ListTy p G Γ es ts → es.length = ts.length
   | _, _, .nil => rfl
   | _, _, .cons _ h => by simp [ListTy.length h]
-
-theorem ValTyL.length {p : Program} : ∀ {vs : List Value} {ts : List Ty}, ValTyL p vs ts → vs.length = ts.length
-  | [], [], _ => rfl
-  | _ :: _, _ :: _, h => by simp only [ValTyL] at h; simp [ValTyL.length h.2]
-  | [], _ :: _, h | _ :: _, [], h => by simp [ValTyL] at h
 
 theorem ValTyL.mem {p : Program} : ∀ {vs : List Value} {ts : List Ty} {P : Ty → Prop},
     ValTyL p vs ts → (∀ t ∈ ts, P t) → ∀ v ∈ vs, ∃ t, P t ∧ ValTy p v t

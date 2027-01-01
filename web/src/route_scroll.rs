@@ -264,9 +264,11 @@ pub(crate) fn scrolls(plan: &Plan) -> bool {
 }
 
 /// Browser restoration alone can run before a fade reveals the page. A stack of sheets
-/// can also keep the page in the window across several history entries.
+/// can also keep the page in the window across several history entries. A covered visit takes
+/// its new address as the person arrives, which ends the restoration in Firefox.
 pub(crate) fn places(plan: &Plan) -> bool {
     plan.facts.route_options.page_fade
+        || crate::routes::operations(plan).cover
         || !plan.scroll_sites().automatic.is_empty()
         || crate::routes::split::stacked_sheets(plan) && crate::output::page_in_flow(plan)
 }
@@ -528,7 +530,7 @@ pub(crate) fn scroll_session(
                 crate::list_window::route_restore(&runtime, keep_rows, document_window, split)?
             },
             format!("let fields=focus.length?{FOCUS}:null;{key}if(/*scroll-peers{{*/movedPanes||/*}}else{{*//*}}scroll-peers*/{ready}){scroll}{waiting}if(fields){SAVE}(fields);"),
-            "routeScrollRestore(/*continuation{*/sameVisit?'same':/*}else{*//*}continuation*/true);",
+            "routeScrollRestore(/*cover{*/routeStart!==routeTop()[0]&&(/*}else{*//*}cover*//*continuation{*/sameVisit?'same':/*}else{*//*}continuation*/true/*cover{*/)/*}else{*//*}cover*/);/*cover{*/routeStart=null;/*}else{*//*}cover*/",
             if task {
                 // A first link installs the continuation before later panes can mount.
                 "if(moved/*native-pop{*/&&!target/*}else{*//*}native-pop*/&&traversing!==true){/*split-placement{*/routeScrollKeep=now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/&&old[0][0]===now[0][0]&&old[0][2]===now[0][2]&&/*split-decl{*/routeSplitShown/*}else{*/matchMedia(routeSplitMedia.media).matches/*}split-decl*/&&routeSplitRetained;/*}else{*//*}split-placement*/if(published&&r.isConnected/*split-placement{*/&&!routeScrollKeep/*}else{*//*split-top{*/&&!(routeSplitRetained&&now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/)/*}else{*//*}split-top*//*}split-placement*/){routeScrollRestore(false,true);}/*continuation{*//*}else{*/if(place)/*}continuation*/routeScrollRestore(!published&&!foreign);}"
@@ -609,10 +611,14 @@ function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||
         &disabled_guard(&slide_script, slide && !plan.disabled_fieldsets().is_empty()),
     ]
     .concat();
+    // Other alternatives enclose these, and an enclosed one is chosen first.
+    let covers = crate::routes::operations(plan).cover;
+    let source = select_template(&source, "cover", covers);
     let simple = !private && !shell_travel && plan.route_guards.is_empty() && back_or_select(plan);
     let source = select_template(&source, "focus-only", simple && !places);
     let source = select_template(&source, "recent-push", simple && (!places || single));
     let source = select_template(&source, "private-rows", paths.is_some());
+    let source = select_template(&source, "cover-place", covers);
     let embed = places && plan.facts.embed_non_doc.get();
     let source = select_template(&source, "embed-leave", embed);
     let claims = crate::commands::selected(plan).claims_focus;

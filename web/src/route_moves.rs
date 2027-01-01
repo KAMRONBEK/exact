@@ -8,7 +8,7 @@ fn shortens(f: Stdlib) -> bool {
 }
 
 pub(crate) fn moves_router(f: Stdlib) -> bool {
-    matches!(f, Stdlib::Push | Stdlib::Replace) || shortens(f)
+    matches!(f, Stdlib::Push | Stdlib::Replace | Stdlib::ReplaceCovered) || shortens(f)
 }
 
 pub(super) fn statement(op: Opcode) -> bool {
@@ -23,6 +23,8 @@ pub(super) fn statement(op: Opcode) -> bool {
 pub(crate) struct Operations {
     pub(super) back: bool,
     pub(super) replace: bool,
+    /// `replaceCovered` shares the code of `replace`.
+    pub(crate) cover: bool,
     pub(super) select: bool,
     pub(crate) reset: bool,
     pub(super) shorten: bool,
@@ -56,7 +58,8 @@ pub(crate) fn declared<'a>(plan: &'a Plan) -> &'a Operations {
                 };
                 ops.capture_on_write |= moves_router(f) && written(i).is_none();
                 ops.back |= f == Stdlib::Back;
-                ops.replace |= f == Stdlib::Replace;
+                ops.cover |= f == Stdlib::ReplaceCovered;
+                ops.replace |= matches!(f, Stdlib::Replace | Stdlib::ReplaceCovered);
                 ops.select |= f == Stdlib::Select;
                 ops.reset |= f == Stdlib::Reset;
                 ops.shorten |= shortens(f);

@@ -36,7 +36,8 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `utcOffsetAt(ms, time.timeZone)` looks up
   the offset at that instant, and `timestampAt(day, "05:00", time.timeZone) -> number?`
   gives the instant of a local time on a day ([dates and days](dates-and-days.md)).
-- **Routes:** `push(nav, location)` · `replace(nav, location)` · `back(nav)` ·
+- **Routes:** `push(nav, location)` · `replace(nav, location)` ·
+  `replaceCovered(nav, visit, location)` · `back(nav)` ·
   `go(nav, location)` · `open(nav, location)` · `select(nav, tab)` · `stack(nav) -> Entry[]` ·
   `top(nav) -> Entry` · `depth(nav)` · `params(nav, name) -> string[]` ·
   `searchParam(entry, name)` · `path("route", args…)` · `encodeRouteSegment(s)`.

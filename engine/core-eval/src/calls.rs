@@ -203,6 +203,7 @@ roster! {
     }
     Top => top, Push => push, Go => go, Select => select, Stack => stack, Open => open,
     Back => back, SearchParam => search_param, Replace => replace, Reset => reset,
+    ReplaceCovered => replace_covered,
     PerformanceNow => performance_now,
     Depth => depth,
     Params => params,
@@ -313,6 +314,26 @@ impl Args<'_> {
         self.verb("replace", |table, router| {
             let refs: Vec<&str> = id_queries.iter().map(String::as_str).collect();
             exact_route::replace_entity(table, router, &arg, &refs)
+        })
+    }
+    fn replace_covered(&mut self) -> Result<Value, Trap> {
+        let id = self.number(1)?;
+        // No visit has the id `u64::MAX`.
+        let visit = if id as u64 as f64 == id {
+            id as u64
+        } else {
+            u64::MAX
+        };
+        let routes = self.routing()?;
+        // The commit checks only the top, which stays in place.
+        let url = routes.canonical_url(self.text(2)?);
+        let id_queries = routes.identity_queries().to_vec();
+        self.verb("replaceCovered", |table, router| match url {
+            Ok(url) => {
+                let refs: Vec<&str> = id_queries.iter().map(String::as_str).collect();
+                exact_route::replace_covered(table, router, visit, &url, &refs)
+            }
+            Err(message) => (router, Some(exact_route::Refusal { message })),
         })
     }
     fn reset(&mut self) -> Result<Value, Trap> {
