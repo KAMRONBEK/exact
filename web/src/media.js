@@ -4,7 +4,7 @@ const mediaStates = new Map();
 const mediaErrorCodes = [null, 'aborted', 'network', 'decode', 'src-not-supported'];
 // What an element does before its first command. A person can have changed it since.
 const mediaInitial = { volume: 1, playbackRate: 1, currentTime: 0 };
-let mediaHidden = false, mediaVisibilityHooked = false;
+let mediaHidden = false;
 
 /*media.listed{*/
 // A browser chooses among several files once. It has to choose again after a turn that gave one of
@@ -639,6 +639,14 @@ function mediaJumps(el, st) {
 }
 /*}else{*//*}media.jump*/
 
+// A listener made in `mediaState` would keep that call's element for as long as the document lives.
+// The document adds this one only once.
+function mediaVisibility() {
+  mediaHidden = document.visibilityState === 'hidden';
+  /*media.auto-picture{*/mediaLeave();/*}else{*//*}media.auto-picture*/
+  mediaSyncAll();
+}
+
 function mediaState(el) {
   let st = mediaStates.get(el);
   if (!st) {
@@ -676,14 +684,7 @@ function mediaState(el) {
       el.addEventListener('leavepictureinpicture', pictureChanged);
     }
     /*}else{*//*}picture*/
-    if (!mediaVisibilityHooked && typeof document === 'object') {
-      mediaVisibilityHooked = true;
-      document.addEventListener('visibilitychange', () => {
-        mediaHidden = document.visibilityState === 'hidden';
-        /*media.auto-picture{*/mediaLeave();/*}else{*//*}media.auto-picture*/
-        mediaSyncAll();
-      });
-    }
+    document.addEventListener('visibilitychange', mediaVisibility);
   }
   return st;
 }

@@ -1,7 +1,7 @@
 import {expect, test} from 'bun:test';
 import {join, resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {publishedPage, withBrowserApp} from './support/browser.mjs';
+import {publishedPage, until, withBrowserApp} from './support/browser.mjs';
 import {importMap, policyOf} from './route-loading/publication-host.mjs';
 import {
   doubled, heading, press, publishedPages, requested, rows, sections, tabbed, text,
@@ -31,6 +31,42 @@ ${counter}`);
   // The graph keeps the rows of its last patch on their parent.
   expect(html).not.toContain('_rows');
 });
+
+published('the browser frees the fields and players that a condition removes', 'removed-controls', `component App:
+  state shown = false
+  state value = ""
+  action toggle:
+    shown = !shown
+  action edit(next: string):
+    value = next
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        column testId="group":
+          input aria-label="Title" value=value input=edit
+          textarea aria-label="Notes" value=value input=edit
+        column testId="group":
+          video src="assets/none.mp4" width=64 height=64
+`, '/',
+  async page => {
+    const session = await page.context().newCDPSession(page);
+    await page.evaluate(() => { globalThis.removed = []; });
+    for (let round = 0; round < 2; round++) {
+      await press(page, 'Toggle');
+      if (round) await page.getByLabel('Notes').focus();
+      await page.evaluate(() => {
+        for (const group of document.querySelectorAll('[data-testid=group]')) removed.push(new WeakRef(group));
+      });
+      await press(page, 'Toggle');
+      await page.getByTestId('group').first().waitFor({state: 'detached'});
+    }
+    // The browser can hold the last player for a moment while it drops its file.
+    await until(async () => {
+      await session.send('HeapProfiler.collectGarbage');
+      return page.evaluate(() => removed.length === 4 && removed.every(group => !group.deref()));
+    }, 'release of the removed fields and players');
+  }, [], {'assets/none.mp4': 'no film'});
 
 published('a component that a condition removes starts afresh when it returns',
   'fresh-component', `component App:

@@ -1,7 +1,8 @@
 let caretResize;
 function watchCaret(n){
   if(typeof ResizeObserver!=='function')return;
-  caretResize??=new ResizeObserver(entries=>{for(const {target} of entries)keepCaret(target);});
+  // A callback made here would keep the first field for as long as the observer lives.
+  caretResize??=new ResizeObserver(keepCarets);
   const start=()=>{n._caret=caretView(n);caretResize.observe(n);};
   n.addEventListener('focus',start);
   n.addEventListener('blur',()=>{caretResize.unobserve(n);n._caret=null;});
@@ -34,14 +35,16 @@ function caretLine(n,{mirror,height,extent,value}){
   mirror.remove();
   return line&&[end?extent+(line.top-box.bottom)/scale:(line.top-box.top)/scale,line.height/scale];
 }
-function keepCaret(n){
-  if(!n.isConnected){caretResize.unobserve(n);n._caret=null;}
-  if(!n.clientHeight)return;
-  const seen=n._caret,view=caretView(n);
-  if(seen&&!n.readOnly&&(seen.mirror.style.cssText!==view.mirror.style.cssText||seen.height!==view.height)&&view.extent>view.height){
-    const old=caretLine(n,seen),middle=old&&old[0]+old[1]/2-seen.top,line=middle>=0&&middle<seen.height&&caretLine(n,view);
-    if(line)n.scrollTo({top:Math.min(line[0],Math.max(n.scrollTop,line[0]+line[1]-view.height)),behavior:'instant'});
+function keepCarets(entries){
+  for(const {target:n} of entries){
+    if(!n.isConnected){caretResize.unobserve(n);n._caret=null;}
+    if(!n.clientHeight)continue;
+    const seen=n._caret,view=caretView(n);
+    if(seen&&!n.readOnly&&(seen.mirror.style.cssText!==view.mirror.style.cssText||seen.height!==view.height)&&view.extent>view.height){
+      const old=caretLine(n,seen),middle=old&&old[0]+old[1]/2-seen.top,line=middle>=0&&middle<seen.height&&caretLine(n,view);
+      if(line)n.scrollTo({top:Math.min(line[0],Math.max(n.scrollTop,line[0]+line[1]-view.height)),behavior:'instant'});
+    }
+    view.top=n.scrollTop;
+    n._caret=view;
   }
-  view.top=n.scrollTop;
-  n._caret=view;
 }
