@@ -488,23 +488,30 @@ impl CoreLayoutDriver {
         kind: LayoutKind,
         style: &ComputedStyle,
     ) -> Result<(Rc<ComputedStyle>, Rc<BoxStyle>), CoreFault> {
-        let Some(state) = self
-            .observations
-            .as_mut()
-            .filter(|s| s.views.contains_key(&id))
-        else {
-            return self.styled_for(id, kind, style);
-        };
-        let views = &mut Rc::make_mut(state).views;
-        views.get_mut(&id).unwrap().edges = 0;
+        let state = self.observations.as_deref();
+        let read = state.is_some_and(|s| s.readers.contains_key(&id));
+        let views = state.is_some_and(|s| s.views.contains_key(&id));
+        if views {
+            let views = &mut Rc::make_mut(self.observations.as_mut().unwrap()).views;
+            views.get_mut(&id).unwrap().edges = 0;
+        }
+        self.reads_insets = false;
         let result = self.styled_for(id, kind, style)?;
-        let views = &mut Rc::make_mut(self.observations.as_mut().unwrap()).views;
-        let reader = views.get_mut(&id).unwrap();
-        reader.measured_edges &= reader.edges;
-        if reader.edges == 0 && !reader.reads_guide {
-            views.remove(&id);
-        } else if reader.measured_edges == 0 {
-            reader.measured = None;
+        if views {
+            let views = &mut Rc::make_mut(self.observations.as_mut().unwrap()).views;
+            let reader = views.get_mut(&id).unwrap();
+            reader.measured_edges &= reader.edges;
+            if reader.edges == 0 && !reader.reads_guide {
+                views.remove(&id);
+            } else if reader.measured_edges == 0 {
+                reader.measured = None;
+            }
+        }
+        // Still measured, it would put off what the boxes inside it measure. A hidden box has not
+        // solved its lengths.
+        if read && !self.reads_insets && result.1.display != Display::None {
+            let state = self.observations.as_mut().unwrap();
+            Rc::make_mut(state).readers.remove(&id);
         }
         Ok(result)
     }
@@ -531,6 +538,7 @@ impl CoreLayoutDriver {
         view_edges: u16,
         margins: bool,
     ) {
+        self.reads_insets = true;
         let state = self.observations.get_or_insert_with(Default::default);
         let observed = state.views.get(&slot).map_or(0, |v| v.edges);
         if view_edges & !observed != 0 {

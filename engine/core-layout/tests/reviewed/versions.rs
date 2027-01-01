@@ -56,13 +56,14 @@ fn page(
 }
 
 /// Half the window's width, the left and the top inset at the box's own place, and
-/// `max(50%, 60px)`.
+/// `max(50%, 60px)`, and the right inset.
 const HALF: StyleValue = StyleValue::Math(1);
 const INSET: StyleValue = StyleValue::Math(2);
 const TOP: StyleValue = StyleValue::Math(3);
 const HALF_OR_60: StyleValue = StyleValue::Math(4);
+const RIGHT: StyleValue = StyleValue::Math(5);
 const TABLE: MathTable = MathTable {
-    roots: &[0, 1, 2, 5],
+    roots: &[0, 1, 2, 5, 6],
     ops: &[
         MathOp::Viewport(ViewportAxis::Width, 50.),
         MathOp::LocalInset(3),
@@ -70,6 +71,7 @@ const TABLE: MathTable = MathTable {
         MathOp::Percent(50.),
         MathOp::Points(60.),
         MathOp::Max(3, 2),
+        MathOp::LocalInset(1),
     ],
 };
 
@@ -1124,4 +1126,54 @@ fn a_peer_keeps_its_fallback_while_a_long_label_is_measured_again() {
     };
     // Neither edit needs to lay out the other control's hidden version.
     assert_eq!(work(90), work(110));
+}
+
+/// A box whose style no longer reads the inset measures none. Otherwise a box inside it waits a round
+/// with its own, and the page needs one more than a new one.
+#[test]
+fn a_box_that_no_longer_reads_an_inset_does_not_hold_back_another() {
+    let band = |on: bool| OwnerBlock {
+        size: window(181),
+        band: if on { [0, 24 * 64, 0, 50 * 64] } else { [0; 4] },
+        cover: true,
+        ..Default::default()
+    };
+    let inset = [(StylePropId::PAD_LEFT, INSET)];
+    let page = |outer: &[_], on| {
+        let mut s = session_with_math();
+        let ids = s.turn(|t| {
+            let root = t.layout_node("", None, LayoutKind::Container, window(181), site(&[]))?;
+            t.set_owner(root, Some(band(on)), None)?;
+            let mut add = |parent, style: &[_]| {
+                t.layout_node("", Some(parent), LayoutKind::Container, NONE, site(style))
+            };
+            let flex = (StylePropId::DISPLAY, StyleValue::Display(Display::Flex));
+            let to_left = (
+                StylePropId::DIRECTION,
+                StyleValue::Direction(Direction::Rtl),
+            );
+            let row = add(root, &[flex, to_left])?;
+            let chooses = add(row, &[CHOOSES])?;
+            let first = add(chooses, &[(StylePropId::PAD_RIGHT, RIGHT)])?;
+            add(first, &[width(16), height(10)])?;
+            add(chooses, &[height(5)])?;
+            add(row, &[width(80)])?;
+            let other = add(row, &[CHOOSES])?;
+            let outer = add(other, outer)?;
+            let inner = add(outer, &inset)?;
+            add(inner, &[width(40), height(10)])?;
+            Ok([root, chooses, other, outer])
+        });
+        (s, ids.unwrap())
+    };
+    let (mut kept, ids) = page(&inset, false);
+    kept.turn(|t| t.set_layout_style(ids[3], site(&[])))
+        .unwrap();
+    kept.turn(|t| t.set_owner(ids[0], Some(band(true)), None))
+        .unwrap();
+    let (new, new_ids) = page(&[], true);
+    assert_eq!(
+        [1, 2].map(|i| rect(&kept, ids[i])),
+        [1, 2].map(|i| rect(&new, new_ids[i]))
+    );
 }

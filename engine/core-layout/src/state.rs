@@ -53,6 +53,7 @@ impl CoreLayoutDriver {
             asides,
             math,
             math_slot: _,
+            reads_insets: _,
             inset_changes: _,
             refused_style: _, // Read after the rollback, for the message of the turn.
             observations: _,

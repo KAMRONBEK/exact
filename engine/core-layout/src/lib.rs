@@ -180,6 +180,8 @@ pub struct CoreLayoutDriver {
     asides: Vec<aside::Aside>,
     math: Option<Box<math::BoxMath>>,
     math_slot: Option<(SlotId, bool)>,
+    /// Whether a length of the style solved last has read an inset.
+    reads_insets: bool,
     // `()`, and so unread, unless the core selects layout diagnostics.
     #[allow(dead_code)]
     inset_changes: exact_core::layout_seam::driver::InsetChanges,
@@ -516,6 +518,7 @@ impl CoreLayoutDriver {
             asides: Vec::new(),
             math: None,
             math_slot: None,
+            reads_insets: false,
             inset_changes: Default::default(),
             refused_style: None,
             observations: None,
