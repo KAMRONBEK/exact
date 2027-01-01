@@ -393,7 +393,14 @@ In `base.zip`, look for `assets/org/threeten/bp/TZDB.dat`, `lib/arm64-v8a/libpl_
 
 Play builds accept JNI libraries from Kotlin dependencies only for `arm64-v8a`. If a dependency ships native code, keep the default `host.android.abis` value of `["arm64-v8a"]`.
 
-Within one AAR, keep all providers for a service in one descriptor. If `classes.jar` and a JAR under `libs/` both declare the same service, only the last descriptor extracted survives.
+An AAR can have a `classes.jar` with no classes. Exact combines service providers from `classes.jar` and every JAR under `libs/`. For example, if two JARs register `demo.First` and `demo.Second` in `META-INF/services/demo.Spi`, use the interface’s class loader to find both providers from `app.kt`. The calling thread’s default loader may lack access to the APK.
+
+```kotlin
+java.util.ServiceLoader.load(demo.Spi::class.java, demo.Spi::class.java.classLoader)
+    .map { it.name() }.sorted()
+```
+
+Here `demo.Spi` declares a `String name()` method. Exact limits a dependency’s `-keep class **` to its own classes. A rule that names your callback, its annotation or its library interface can still keep the callback in `app.kt`. If a dependency disables obfuscation, optimisation or shrinking for the app, the Android build reports the dependency, rule file and line. Choose a version that uses a scoped keep rule instead.
 
 - **Manifest merging and your own `AndroidManifest.xml`:** Place an `AndroidManifest.xml` beside `app.kt` whenever an SDK needs a `<meta-data>` key, extra permissions, `<queries>`, `<application>` attributes (such as `android:networkSecurityConfig` or `android:largeHeap`), components, or Android manifest merger `tools:` rules (`tools:node="remove"`, `tools:node="replace"`, `tools:node="merge"`, `tools:replace`, `tools:remove`). It works with or without Maven dependencies, merges last with higher priority than AAR manifests and Exact's base manifest, and expands `${applicationId}` plus any values in `code.kotlin.manifestPlaceholders` (or `code.kotlin.android.manifestPlaceholders`), where values are literal strings or `{"env": "VAR"}` build-time environment lookups. AAR manifest merging is order-independent, merges standard root elements and `<application>` attributes, enforces `<uses-sdk android:maxSdkVersion>`, compares components against Exact's base manifest and modules so none is declared twice, keeps `activity-alias` targets across R8, and refuses unknown root elements, unresolved `${placeholder}` references, or conflicting attributes naming the packages.
 - **Compiler plugins:** `code.kotlin.plugins` accepts bundled zero-cost compiler plugins shipped with `kotlinc` (`serialization`, `parcelize`, `allopen`, `noarg`, `sam-with-receiver`, `atomicfu`, `power-assert`). KSP is not included because it requires a separate annotation-processing compiler pass and runtime toolchain.

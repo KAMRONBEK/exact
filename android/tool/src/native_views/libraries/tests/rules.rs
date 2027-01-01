@@ -1068,3 +1068,48 @@ fn seeded_r8_keeps_only_the_sanitizers_that_an_app_calls() {
         }
     }
 }
+
+#[test]
+fn classless_aar_keeps_its_metadata() {
+    let (tmp, plan) = super::resource_app();
+    let root = tmp.path().join("app");
+    let jar = zip(
+        &[
+            ("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n", 0),
+            ("ads-lite.properties", b"version=1", 0),
+        ],
+        false,
+        None,
+    );
+    let aar = zip(
+        &[
+            (
+                "AndroidManifest.xml",
+                br#"<manifest package="sdk.one"/>"#,
+                0,
+            ),
+            ("classes.jar", &jar, 0),
+            ("proguard.txt", b"-dontobfuscate", 0),
+        ],
+        false,
+        None,
+    );
+    let file = root.join("modules/one/android/ads.aar");
+    fs::write(&file, aar).unwrap();
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(error.contains("ads.aar!/proguard.txt:1:"), "{error}");
+    let aar = zip(
+        &[
+            (
+                "AndroidManifest.xml",
+                br#"<manifest package="sdk.one"/>"#,
+                0,
+            ),
+            ("classes.jar", &jar, 0),
+        ],
+        false,
+        None,
+    );
+    fs::write(file, aar).unwrap();
+    super::stage_android_native_views(&plan, &root, &tmp.path().join("stage")).unwrap();
+}

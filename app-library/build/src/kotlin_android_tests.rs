@@ -334,8 +334,10 @@ val exactApp = exactExport(::CoroApp, "checkCoroutines")
         "missing kotlinx-coroutines-core-jvm.jar in {staged:?}"
     );
     assert!(
-        work.join("kotlin/proguard/pg-00.pro").is_file(),
-        "expected extracted coroutines ProGuard rules"
+        fs::read_to_string(work.join("kotlin/kotlin-deps.json"))
+            .unwrap()
+            .contains("kotlinx-coroutines-core-jvm.jar"),
+        "the Android merge must inspect the coroutines JAR"
     );
 
     // Run a tiny C dlopen driver calling `checkCoroutines` across multiple turns (waking from
@@ -649,11 +651,10 @@ val exactApp = exactExport(::MavenApp, "answer")
         work.join("kotlin/jni/arm64-v8a/libmid_native.so").is_file(),
         "AAR jni .so must be staged"
     );
-    let pg_count = fs::read_dir(work.join("kotlin/proguard"))
+    assert!(!work.join("kotlin/proguard").exists());
+    assert!(fs::read_to_string(work.join("kotlin/kotlin-deps.json"))
         .unwrap()
-        .flatten()
-        .count();
-    assert_eq!(pg_count, 2, "expected proguard rules from both AAR and JAR");
+        .contains("proguard.txt"));
 
     // 3. Release build now passes using the locked artifacts.
     let rel_built = pkg.build_lang(Language::Kotlin, true).unwrap();
