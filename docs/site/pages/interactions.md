@@ -2205,7 +2205,44 @@ component Words:
 
 ### Restore a virtualized list after opening a row
 
-A list under a [pushed screen](navigation.md) stays mounted and keeps its position. A list that an `if` removes starts again at the top. To bring it back to the same row, save the key of the first visible row and the offset within it. The key still names that row when others arrive above it.
+A list under a [pushed screen](navigation.md) stays mounted and keeps its position. When switching segments removes a list, keep a `RestoringList` in the view and change its `shown` prop. It removes the list while the other segment is open and remembers the first visible row, how much was clipped and the order of the keys.
+
+```contract
+use RestoringList, RestoringRow from "exact:lists"
+
+component Entries:
+  state keys: string[500] = range(400).map(i => `entry-${i}`)
+  state detail = ""
+
+  action openEntry(key: string):
+    detail = key
+
+  action removeEntry:
+    keys = keys.filter(k => k != detail)
+    detail = ""
+
+  action back:
+    detail = ""
+
+  view:
+    column:
+      RestoringList(name="entries", keys=keys, shown=(detail == ""), height=240, estimate=80):
+        for k in keys key=k:
+          RestoringRow(item=k):
+            button k height=80 press=openEntry(k)
+      if detail != "":
+        text detail
+        button "Delete and return" press=removeEntry
+        button "Back" press=back
+```
+
+- Give each list a unique `name`. It sets the list's `id` and `testId`. Supply up to 2,000 distinct string keys in display order. Use the same key for the loop and `RestoringRow`. Give the list its height and an estimate of a row's height.
+- If rows arrive above the saved row, it keeps its place. The list measures that row on return. If the old offset would hide the entire row, the row starts at the top.
+- If the row disappeared, the list shows the first surviving row after it in the old order, then tries the closest one before it. A replacement starts at its top, as far as the scroll range allows. With no surviving row the list starts at the beginning.
+- To discard a position when the search changes, pass `reset=query` with the current search string. Removing the component itself also discards the position.
+- Use these components on the web, macOS, Android and [iOS with resize events](contract-grammar.md#scrolling-and-layout). Linux and Windows refuse the scroll completion the list uses to release the measured row.
+
+For direct control over a scroll offset, save the key and offset yourself. This example returns to the top if the key is gone and applies the saved offset even if the row became shorter.
 
 ```contract
 component Entries:

@@ -13,6 +13,7 @@ use std::{
 const BUILTINS: &[(&str, &str)] = &[
     ("exact:motion", include_str!("../../lib/motion.contract")),
     ("exact:content", include_str!("../../lib/content.contract")),
+    ("exact:lists", include_str!("../../lib/lists.contract")),
 ];
 
 /// Where a loaded source came from: what bounds its own relative uses, and

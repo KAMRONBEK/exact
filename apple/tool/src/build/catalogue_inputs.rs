@@ -49,6 +49,7 @@ fn declared_sources(package: &str) -> &'static [&'static str] {
         "contract" => &[
             "canvas/types.d.ts",
             "contract/lib/content.contract",
+            "contract/lib/lists.contract",
             "contract/lib/motion.contract",
             "contract/reference/docs/contract-grammar.md",
             "contract/reference/docs/recipes",

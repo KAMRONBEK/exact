@@ -1,0 +1,87 @@
+// Escape both the separator and the escape character so a key can contain either.
+fn token(key: string) -> string = key.replaceAll("%", "%25").replaceAll("|", "%7C")
+
+// Text membership keeps the list steps linear even if every old key disappeared.
+fn neighbor(order: string[2000], at: number, live: string) -> string?:
+  match order.slice(at + 1).find(k => live.includes(`|${token(k)}|`)) {
+    case some(k) => some(k),
+    case none => order.slice(0, at).filter(k => live.includes(`|${token(k)}|`)).at(-1)
+  }
+
+component RestoringList(name: string, keys: string[2000], shown: bool, height: number, estimate: number, reset: string = ""):
+  state previous: string[2000] = []
+  state anchor: string? = none
+  state within = 0
+  state saved = ""
+  state pending = false
+  state placing = false
+
+  action remember(x: number, y: number, e: ScrollEvent):
+    if shown && !pending:
+      previous = keys
+      anchor = e.firstVisibleKey
+      within = e.firstVisibleOffset
+      saved = reset
+
+  action hide:
+    if saved != reset:
+      anchor = none
+      saved = reset
+    elif match anchor {
+      case some(k) => keys.includes(k),
+      case none => false
+    }:
+      previous = keys
+    pending = true
+    placing = false
+  task save when !shown key=reset:
+    change(hide)
+
+  derive target = !shown || !pending || saved != reset ? none : match anchor {
+    case none => none,
+    case some(k) => keys.includes(k) ? anchor : neighbor(previous, previous.indexOf(k), `|${keys.map(key => token(key)).join("|")}|`)
+  }
+  action resume:
+    if saved != reset || (pending && target == none):
+      saved = reset
+      anchor = none
+      pending = false
+      placing = false
+  task restore when shown key=reset:
+    change(resume)
+
+  derive pinned = match (placing ? anchor : target) {
+    case some(k) => [k],
+    case none => []
+  }
+
+  action finished(result: string):
+    placing = false
+
+  action measured(item: string, size: number):
+    if pending && shown && size > 0:
+      let goal = target
+      if goal == some(item):
+        let depth = anchor == goal && within >= 0 && within < size ? within : 0
+        previous = keys
+        anchor = goal
+        within = depth
+        pending = false
+        placing = true
+        scrollIntoView(name, item, block="start", offset=depth, behavior="instant", then=finished)
+  slot:
+    reportSize = measured
+  view:
+    if shown:
+      list id=name testId=name virtualized=true keep-mounted=pinned listStyle="none" height=height estimated-item-height=estimate scroll=remember:
+        children
+
+component RestoringRow(item: string):
+  inject:
+    reportSize: action(string, number)
+  slot
+  action resized(w: number, h: number):
+    reportSize(item, h)
+  view:
+    column resize=resized:
+      children
