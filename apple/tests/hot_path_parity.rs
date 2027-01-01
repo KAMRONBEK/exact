@@ -292,6 +292,38 @@ struct ParityMain {
     let stepped = MotionEasingSpec.steps(2, 1)
     precondition(stepped.evaluate(at: 0.499) == 0 && stepped.evaluate(at: 0.5) == 0.5)
     precondition(stepped.reversed() == .steps(2, 0))
+    let red: UInt32 = 0xff0000ff
+    let blue: UInt32 = 0x0000ffff
+    func colors(_ easing: MotionEasingSpec, _ stops: [UInt32], reverse: Bool = false)
+      -> ResolvedTrack<UInt32> {
+      let spec = MotionAnimSpec(
+        name: "ink", durationMs: 1000, delayMs: 0, iterations: 2, infinite: false, paused: false,
+        direction: reverse ? 3 : 2, fillMode: 0, easing: easing,
+        stops: stops.enumerated().map { i, value in
+          MotionStopSpec(offset: Float(i) / Float(stops.count - 1), easing: nil, opacity: nil,
+            translate: nil, scale: nil, rotate: nil, background: (value, value))
+        })
+      let raw = host.buildTrack(spec: spec, reverse: reverse, resting: UInt32(0),
+        extract: { $0.background?.0 }, lerp: TrackHost.lerpPackedRGBA)!
+      let frames = TrackHost.colorFrames(raw)
+      precondition(frames.timings.count == (spec.discrete ? 0 : frames.values.count - 1))
+      return frames
+    }
+    for reverse in [false, true] {
+      let fade = colors(.linear, [red, 0, blue], reverse: reverse)
+      let hues = [red, red & ~255, blue & ~255, blue]
+      precondition(fade.times == [0, 0.5, 0.5, 1])
+      precondition(fade.values == (reverse ? Array(hues.reversed()) : hues))
+    }
+    let steps = colors(stepped, [0, red])
+    precondition(steps.times == [0, 0.5, 1] && steps.values == [0, 0xff000080, red])
+    let discontinuous = colors(jump, [0, blue])
+    precondition(discontinuous.times.filter { $0 == 0.5 }.count == 2)
+    precondition(discontinuous.values.contains(0x0000ff40) && discontinuous.values.contains(0x0000ffbf))
+    let cubic = colors(.cubicBezier(0.25, 0, 0.75, 1), [0xff000055, blue])
+    let middle = cubic.times.firstIndex(of: 0.5)!
+    precondition(cubic.values[middle] == 0x4000bfaa)
+
     let mixed = MotionAnimSpec(
       name: "mixed", durationMs: 200, delayMs: 0, iterations: 1, infinite: false, paused: false,
       direction: 0, fillMode: 0, easing: .linear, stops: [

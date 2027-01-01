@@ -57,6 +57,16 @@ final class MacBoxContent: SceneIdentifiedView {
   }
 }
 
+@MainActor func configureGradient<T>(_: T, _ view: AnyObject, _ scene: Snapshot, _ id: UInt32) {
+  NativeGradient.configure(view, scene, id)
+}
+
+@inline(__always) func refreshKeyframeFills<T>(
+  _: T, _: Snapshot, _: some Collection<UInt32>
+) {}
+
+@inline(__always) private func macKeyframeFill<T>(_: T) -> Bool { false }
+
 /// Layer-backed box view (`wantsUpdateLayer = true` for uniform backgrounds, borders, and continuous
 /// corner radii so AppKit allocates zero backing bitmaps on ordinary boxes; `LLP 1252` D3.4).
 class SceneBoxView: SceneLayerNode {
@@ -270,6 +280,10 @@ class SceneBoxView: SceneLayerNode {
   }
 
   override func updateLayer() {
+    updateLayer(animatingFill: macKeyframeFill(self))
+  }
+
+  func updateLayer(animatingFill: @autoclosure () -> Bool) {
     guard !macosIsUniform, let layer = paintSurface.layer else { return }
     let dark = macViewIsDark(self)
     let scale = macRasterScale(
@@ -307,7 +321,8 @@ class SceneBoxView: SceneLayerNode {
       let clampedR = min(border.maxRadius, min(bounds.width, bounds.height) * 0.5)
       let width = uniformWidth(p, dark, scale, in: bounds)
       let bColor = width > 0 ? packedCGColor(border.colors[0]) : nil
-      if clampedR > 0 && !clips && (bgColor != nil || bColor != nil || hasLayerExtras) {
+      let draws = clampedR > 0 && (bgColor != nil || bColor != nil || hasLayerExtras)
+      if !clips && border.maxRadius > 0 && (draws || animatingFill()) {
         MacBoxBorder.paintUniform(layer)
         _ = plainFill(in: layer, scale: scale)
       } else {
@@ -319,9 +334,9 @@ class SceneBoxView: SceneLayerNode {
       return
     }
     MacBoxBorder.paintUniform(layer)
-    if bgColor != nil || backgroundTransition.active || NativeGradient.current(self) != nil,
-      bounds.width > 0, bounds.height > 0
-    {
+    let draws = bgColor != nil || backgroundTransition.active || NativeGradient.current(self) != nil
+    // A collapsed box still owns its running animation and its clock.
+    if (draws && !bounds.isEmpty) || animatingFill() {
       if border.anyRadius {
         let shape = attachFill(
           (fillLayer as? CAShapeLayer) ?? MacBoxBorder.suppress(CAShapeLayer()), in: layer,
@@ -739,6 +754,11 @@ final class MacButtonFace: SceneBitmapView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func isAccessibilityElement() -> Bool { false }
 }
+
+@inline(__always) func macButtonDrawsDisabled<T>(_: T, _: UInt32) -> Bool { false }
+@inline(__always) func macButtonShape<T>(_: T, _: Snapshot, _: UInt32) {}
+@inline(__always) func macButtonRole<T>(_: T, _: Snapshot, _: UInt32) {}
+@inline(__always) func macButtonEnable<T>(_: T, _: Bool, _: inout Bool) {}
 
 @inline(__always) private func macButtonFocus<T>(_: T) -> Bool { false }
 

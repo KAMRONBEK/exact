@@ -1,3 +1,12 @@
+keyframes scheme:
+  from background-color="light-dark(red, blue)"
+  to background-color="light-dark(red, blue)"
+keyframes tint:
+  from background-color="red"
+  to background-color="blue"
+keyframes restore:
+  from background-color="green"
+  to background-color="red"
 keyframes stretch:
   from transform="skewX(2deg) scaleY(2)"
   to transform="skewX(2deg) scaleY(1)"
@@ -67,6 +76,15 @@ component App:
       button "Toggle" testId="toggle" press=toggle
       box testId="holder" width=100 height=60 overflow="hidden" border-radius=4:
         if shown:
+          box testId="outlined" width=39 height=10 background-color="red" border-radius="5px 0 0 0" border-left="1px solid black" animation="restore 30s linear" -exact-exit-animation="tint 2s linear both"
+          box testId="shape" width=38 height=10 border-radius=4 border-left="1px solid black" animation="restore 30s linear" -exact-exit-animation="tint 2s linear both"
+          text "Tap" testId="tap" role="link" press=tick width=35 height=20 background-color="red" animation="restore 30s linear" -exact-exit-animation="tint 2s linear both"
+          text "Hit" testId="hit" role="button" press=tick width=36 height=20 background-color="red" text-shadow="1px 1px 2px black" animation="restore 30s linear" -exact-exit-animation="tint 2s linear both"
+          box testId="clip" width=34 height=10 overflow="hidden" border-radius=5 animation="restore 30s linear" -exact-exit-animation="tint 2s linear both":
+            box width=10 height=10 background-color="black"
+          box testId="changing" width=33 height=10 border-radius=4 background-color="light-dark(red, blue)" -exact-exit-animation=(wide ? "none" : "tint 2s linear both")
+          text "Ink" testId="ink" width=41 height=20 background-color="red" text-shadow="1px 1px 2px black" animation="restore 30s linear" -exact-exit-animation="tint 2s linear both"
+          box testId="tint" width=43 height=10 background-color="red" animation="restore 2s linear" -exact-exit-animation="tint 2s linear both"
           text "Tooltip" id="tip" testId="tip" width=(wide ? 90 : 70) -exact-exit-animation="leave 2s linear both"
           text "Slide" testId="slide" width=65 -exact-exit-animation="away 2s linear both"
           text "Enter" testId="enter" width=61 animation="appear 400ms linear 100ms, appear 100ms linear 500ms" -exact-exit-animation="leave 2s linear both"
@@ -130,3 +148,5 @@ component App:
       box testId="parent" width=80 height=10 overflow="hidden" border-radius=4:
         if !moved.includes("gone"):
           box id="gone" testId="gone" width=40 height=10 background-color="red" -exact-exit-animation="grow 600ms linear both"
+      box testId="plain" width=32 height=10 border-radius=4 animation="appear 30s linear"
+      box testId="scheme" background-color="Canvas" width=40 height=10 border-radius=4 animation="scheme 30s linear forwards"

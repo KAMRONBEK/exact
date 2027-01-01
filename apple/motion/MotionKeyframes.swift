@@ -456,21 +456,6 @@ extension MotionHost: AppleKeyframeTracks {
     return pose
   }
 
-  /// Premultiplied sRGB RGBA linear interpolation matching `motion/src/property.rs` (CSS Color 4).
-  static func lerpPackedRGBA(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
-    let aa = Double(a & 0xff) / 255.0
-    let ba = Double(b & 0xff) / 255.0
-    let pa = min(max(aa + (ba - aa) * t, 0.0), 1.0)
-    if pa <= 0.0 { return 0 }
-    func ch(_ shift: UInt32) -> UInt32 {
-      let av = Double((a >> shift) & 0xff) / 255.0 * aa
-      let bv = Double((b >> shift) & 0xff) / 255.0 * ba
-      return UInt32(min(max(round(((av + (bv - av) * t) / pa) * 255.0), 0.0), 255.0))
-    }
-    let qa = UInt32(min(max(round(pa * 255.0), 0.0), 255.0))
-    return (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | qa
-  }
-
   func makeExitDelayDelegate(
     _ spec: MotionAnimSpec, index idx: Int, ghost: CALayer, basis: KeyframeBasis,
     restingTransform: CATransform3D, restingBg: CGColor?, isDark: Bool
@@ -674,6 +659,7 @@ extension MotionHost: AppleKeyframeTracks {
         resting: (isDark ? basis.background?.1 : basis.background?.0) ?? 0,
         extract: { $0.background.map { isDark ? $0.1 : $0.0 } }, lerp: Self.lerpPackedRGBA)
     {
+      let tr = Self.colorFrames(tr)
       attach(
         "backgroundColor", times: tr.times, values: tr.values.map(packedCGColor),
         timings: tr.timings,

@@ -810,6 +810,7 @@ selection_flags! {
         press_look: true [hint] from exact_core_link::plan_uses_press_feedback(plan),
         press_cues: true [hint] from selection::press_haptics(plan),
         haptic_commands: true from exact_core_plan::haptic_commands_required(plan),
+        fill_keyframes: true => "macFillKeyframes" derived(base.fades && exact_core_link::appkit_fill_keyframes(plan)),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
         scale_pairs: true => "macScalePairs" derived(base.fades && exact_core_link::appkit_scale_pairs(plan)),
         transitions: true,

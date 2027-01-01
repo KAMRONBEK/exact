@@ -419,6 +419,18 @@ component Status:
 
 `exact check` refuses such a choice when it contains a name without `keyframes` (`lower-animation-name`). A name from state or data is read while the app runs, and one without `keyframes` plays nothing. In a longhand, write each choice as CSS does: `animation-direction=(back ? "reverse" : "normal")`, and a time with its unit.
 
+To fade a box to its platform colour, put the colour name on the box and leave the last stop out. A keyframe takes a CSS colour or a `light-dark()` pair. On macOS the animation changes the box’s fill. Choose text that contrasts with the fill in both appearances throughout the animation.
+
+```contract
+keyframes settle:
+  from background-color="light-dark(#ffdf91, #684711)"
+
+component App:
+  view:
+    box background-color="Canvas" padding=12 animation="settle 900ms ease-out":
+      text "Saved" color="CanvasText"
+```
+
 A `translate` in a keyframe takes pixels and percentages of the box. For a distance that follows the window, bind a state to the box’s `translate`.
 
 A keyframe also takes a `transform` list. Give each stop the same functions in the same order, or `none`. Exact can split these lists into individual properties if they use only `translate()`, `rotate()` and `scale()`, each at most once and in that order. The boxes that play them must have no `transform`, `translate`, `rotate` or `scale` of their own, no `gesture` and no other animation that sets different ones. The app must also not use `reorderdrop`, `reorderFor`, `transformDragFor` or a state block that scales a named child, because each can move any box. A computed `animation`, such as a template with a duration, can name any keyframes, so an app with one keeps the list too.
@@ -446,7 +458,7 @@ component App:
 - Android plays `opacity`, `visibility`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks. Use [visibility stops](#hide-a-panel-after-it-has-closed) on a box around an SVG drawing to hide the whole drawing. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks.
 - iOS and macOS also play a `visibility` track, [on its own or beside `opacity`](#hide-a-panel-after-it-has-closed). Those keyframes cannot set any other property.
-- macOS plays `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
+- macOS plays `background-color`, `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
 - Linux plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks, and refuses an `animation` or `-exact-exit-animation` whose `keyframes` have any other.
 - Windows plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks. It refuses `keyframes` with any other property, `opacity` keyframes on an `iframe` and an `animation` on a text field.
 
@@ -1051,7 +1063,7 @@ component App:
         text "Hint" animation="appear 300ms ease-out both" -exact-exit-animation="leave 2s linear both"
 ```
 
-- An entrance that plays once in the normal direction picks up the current value of each property the exit animates. On Android, iOS and macOS these are opacity, `translate`, `scale` and `rotate`. iOS also picks up background color. On macOS, leave `-exact-animation-start-time` off the entrance. On iOS and macOS a `transform` list and an entrance driven by a timeline start from their first keyframe. On Android and macOS a negative delay starts the return partway through the entrance. The box moves from its displayed value to the next stop in the time left. If a drag controls the entrance, Android returns to the current position of the drag. On Linux and Windows an entrance that has an `-exact-animation-start-time` or follows a drag keeps its own keyframes. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
+- An entrance that plays once in the normal direction picks up the current value of each property the exit animates. On Android, iOS and macOS these are opacity, `translate`, `scale` and `rotate`. iOS and macOS also pick up background color. On macOS, leave `-exact-animation-start-time` off the entrance. On iOS and macOS a `transform` list and an entrance driven by a timeline start from their first keyframe. On Android and macOS a negative delay starts the return partway through the entrance. The box moves from its displayed value to the next stop in the time left. If a drag controls the entrance, Android returns to the current position of the drag. On Linux and Windows an entrance that has an `-exact-animation-start-time` or follows a drag keeps its own keyframes. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
 - If several entrances animate one property, the last one that has started or fills its delay continues from the screen, as in CSS. If all of them wait without a fill, the property holds its value until the first one starts.
 - Each property the entrance leaves alone returns with its exit's easing, over the time that animation has played, up to one iteration. A delay counts if the exit holds an explicit first frame of that property during it. Remove `animation` in the example and a hint that faded for one second takes one second to come back.
 - The returning element is new. State inside it, such as typed text, starts again.
@@ -1534,7 +1546,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `prop.gesture.haptic` | Linux | Omit `haptic` or use `haptic=none`. |
 | `value.style.press_haptic` | Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, macOS, Android, Linux | A computed `animation` value on iOS, or a computed `touch-action` on macOS, Android or Linux. |
-| `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
+| `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `border-color`. |
 | `host.macos.touch-action` | macOS | A combination such as `pan-y pinch-zoom` on an element with `pan` or on a `canvas`. Omit `pinch-zoom` to keep the directions. |
 
 An id appears in the finding's message or in its `actual` field. Linux reports some refusals as plain messages, such as "Linux turns a box about the z axis only. Remove the other axis from rotate".

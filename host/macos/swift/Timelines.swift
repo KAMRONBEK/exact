@@ -61,6 +61,8 @@ extension MacFades {
     }
     state.clear(keepingReturn: true)
     states[id] = state
-    play(state.enter, layer, state.basis, 0, clocks: state.clocks, channels: state.channels)
+    play(
+      state.enter, layer, state.basis, 0, fill: state.fill, clocks: state.clocks,
+      channels: state.channels)
   }
 }

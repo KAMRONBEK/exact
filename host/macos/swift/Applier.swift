@@ -1355,7 +1355,7 @@ extension SessionView {
     syncAppCaret(self)
   }
 
-  func refreshAppearances<IDs: Sequence>(in ids: IDs) where IDs.Element == UInt32 {
+  func refreshAppearances(in ids: some Collection<UInt32>) {
     guard let snapshot else { return }
     let ap = window?.appearance ?? appearance
     var fonts = MacUpdateFonts()
@@ -1379,11 +1379,8 @@ extension SessionView {
         if isMacScrollView(view) { applyAppBoxShadow(view, id, snapshot, self) }
       }
     }
+    refreshKeyframeFills(self, snapshot, ids)
   }
-}
-
-@MainActor func configureGradient<T>(_: T, _ view: AnyObject, _ scene: Snapshot, _ id: UInt32) {
-  NativeGradient.configure(view, scene, id)
 }
 
 func macTextAlignment(_ style: ExactSceneTextStyle?) -> NSTextAlignment {
@@ -1438,11 +1435,6 @@ private func boxEdges<T>(_: T, _: UInt32) -> UInt32 { 0 }
 private func syncMacMeter<T>(_: T, _: Snapshot, _: NSAccessibility.Role) {}
 private func withMeters<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
-
-@inline(__always) private func macButtonDrawsDisabled<T>(_: T, _: UInt32) -> Bool { false }
-@inline(__always) private func macButtonShape<T>(_: T, _: Snapshot, _: UInt32) {}
-@inline(__always) private func macButtonRole<T>(_: T, _: Snapshot, _: UInt32) {}
-@inline(__always) private func macButtonEnable<T>(_: T, _: Bool, _: inout Bool) {}
 
 @inline(__always) private func captureLabels(_: some NSView, _: Snapshot, _: Bool) -> (() -> Void)?
 {

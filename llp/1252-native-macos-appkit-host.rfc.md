@@ -1502,9 +1502,21 @@ These offscreen checks do not establish frontmost VoiceOver behavior.
 #### Opacity and transform keyframes
 
 Select the shared Apple track builder only for a plan that uses keyframes.
-AppKit accepts opacity, translation, scale and planar rotation tracks. Check every
+AppKit accepts background colour, opacity, translation, scale and planar rotation tracks. Check every
 choice of each entry and exit animation. Report the authored binding if
 any choice uses an unsupported track.
+
+Animate the layer that paints the background, including the separate
+fill behind shadowed text. A rounded fill keeps its path and clock even
+when the box starts transparent or shrinks to zero. When the appearance
+changes, resolve the colours again on the same clock.
+
+For an exit that changes the background, capture the contents with the
+fill cleared. Keep the fill’s outline on the layer behind the picture so
+it cannot clip the captured borders or children. An implicit stop takes
+the displayed colour on exit and the new model colour on return. The
+motion results window checks the alpha of the picture and samples the
+presentation colour before and after interruption.
 
 Placement applies the static transform. Rotate and scale about the placed
 centre. Divide each scale stop by the signed scale already on the layer.

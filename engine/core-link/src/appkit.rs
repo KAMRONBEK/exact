@@ -33,6 +33,11 @@ pub fn appkit_workspace_refusal(
     })
 }
 
+pub fn appkit_fill_keyframes(plan: &Plan) -> bool {
+    crate::animation_bindings(plan)
+        .any(|id| !all_stops(plan, &plan.binding(id), |s| s.background.is_none()))
+}
+
 pub fn appkit_scale_keyframes(plan: &Plan) -> bool {
     crate::animation_bindings(plan)
         .any(|id| !all_stops(plan, &plan.binding(id), |s| s.scale.is_none()))
@@ -348,12 +353,12 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
     );
     let animations = report(
         crate::animation_bindings(plan)
-            .filter(|id| !all_stops(plan, &plan.binding(*id), |s| s.background.is_none()))
+            .filter(|id| !all_stops(plan, &plan.binding(*id), |_| true))
             .map(AdmissionSite::Binding)
             .collect(),
         "host.macos.keyframe-animations",
-        "macOS native host supports only opacity, scale, translate and planar rotate tracks in CSS keyframe animations (`Table::KeyframeAnim`)",
-        "use opacity, scale, translate or rotate keyframes with fixed timing choices or target iOS",
+        "macOS native host supports only background-color, opacity, scale, translate and planar rotate tracks in CSS keyframe animations (`Table::KeyframeAnim`)",
+        "use background-color, opacity, scale, translate or rotate keyframes with fixed timing choices",
     );
     if !is_origin {
         out.extend(crate::native::length_refusals(

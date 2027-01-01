@@ -9,7 +9,7 @@ fn macos_accepts_press_feedback_and_refuses_unsupported_keyframes() {
         text "Tap"
 "#;
     let anim_src = r#"keyframes fadeIn:
-  from background-color="blue"
+  from color="blue"
   to opacity=1
 
 component App:
@@ -50,7 +50,7 @@ component App:
                 && r.message.contains(needle)
                 && r.guidance
                     .as_deref()
-                    .is_some_and(|g| g.ends_with("or target iOS") && !g.contains("/ web"))
+                    .is_some_and(|g| g.contains("background-color") && g.contains("fixed timing"))
         ),
         "admit_plan must refuse the keyframes, got: {refusals:?}"
     );
@@ -147,14 +147,14 @@ component App:
         );
         assert_eq!(swift.contains("resumeTimedAnimations"), expected);
     }
-    let bad = contract::compile(
-        &source.replace("from opacity=0", "from opacity=0 background-color=\"blue\""),
-    )
+    let fill = contract::compile(&source.replace(
+        "from opacity=0",
+        r#"from opacity=0 background-color="light-dark(transparent, color(display-p3 1 0 0))""#,
+    ))
     .unwrap();
-    let errors = exact_macos::admit::admit_plan(&bad, dir.path(), false).unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|r| r.key.as_deref() == Some("host.macos.keyframe-animations")));
+    exact_macos::admit::admit_plan(&fill, dir.path(), false).unwrap();
+    let (_, swift) = emit_links(&select_for_plan(&fill, &config, true));
+    assert!(swift.contains("let macFillKeyframes: Bool = true"));
 }
 
 #[test]
@@ -214,15 +214,12 @@ component App:
             "{scale}"
         );
     }
-    for unsupported in [
+    for supported in [
         source.replace("scale=0.5", "background-color=\"green\""),
         source.replace("to opacity=0", "to opacity=0 background-color=\"red\""),
     ] {
-        let plan = contract::compile(&unsupported).unwrap();
-        let errors = exact_macos::admit::admit_plan(&plan, dir.path(), false).unwrap_err();
-        assert!(errors
-            .iter()
-            .any(|r| r.key.as_deref() == Some("host.macos.keyframe-animations")));
+        let plan = contract::compile(&supported).unwrap();
+        exact_macos::admit::admit_plan(&plan, dir.path(), false).unwrap();
     }
     // Keyframes carry only planar angles. Contract refuses an axis before any host.
     for axis in ["rotate=\"x 360deg\"", "transform=\"rotateX(360deg)\""] {

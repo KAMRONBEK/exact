@@ -754,6 +754,15 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   private var boxPaint: LabelPaint?
 
+  func withoutTextBackground(_ capture: () -> Void) {
+    guard let boxPaint else { return capture() }
+    let saved = boxPaint.row
+    defer { boxPaint.row = saved }
+    boxPaint.row.background_light = 0
+    boxPaint.row.background_dark = 0
+    capture()
+  }
+
   func resetForRecycle(live: Bool = false) {
     removeMacTextShadow(self)
     clearMacCollection()
