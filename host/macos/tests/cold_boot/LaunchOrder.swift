@@ -31,6 +31,7 @@ let macosCanHideButtons = true
 let macosHasHiddenTitle = false
 let macosHasWindowBackground = false
 let macosUsesOrigin = false
+let macosHasSharedApp = false
 let macosIsUniform = false
 let macosHasMultiWindow = false
 let macOpensStore = false

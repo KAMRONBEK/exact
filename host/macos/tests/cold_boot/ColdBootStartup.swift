@@ -18,6 +18,7 @@ let macosHasHiddenTitle = true
 let macosHasWindowBackground = true
 let macosUsesOrigin = false
 let macosHasMultiWindow = CommandLine.arguments.contains("--fail-app")
+let macosHasSharedApp = macosHasMultiWindow
 let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false

@@ -39,6 +39,9 @@ final class FakeWeb: URLProtocol {
     if url.path == "/disk" { request.setValue("1", forHTTPHeaderField: "Returned") }
     request.url = URL(string: next)!
     client?.urlProtocol(self, wasRedirectedTo: request, redirectResponse: moved)
+    // The end of this answer can overtake a redirect that the session follows. It is for a
+    // session that refuses one: for an address without TLS, or after five of them.
+    if next.hasPrefix("https:") && trace.asked.count < 6 { return }
     client?.urlProtocol(self, didReceive: moved, cacheStoragePolicy: .notAllowed)
     client?.urlProtocolDidFinishLoading(self)
   }

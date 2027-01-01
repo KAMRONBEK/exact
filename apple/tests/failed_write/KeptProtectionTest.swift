@@ -7,7 +7,13 @@ import Foundation
     try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
     precondition(exactKeptProtect(folder as CFString))
     let record = folder + "/record"
-    try Data("record".utf8).write(to: URL(fileURLWithPath: record))
+    do {
+      try Data("record".utf8).write(to: URL(fileURLWithPath: record))
+    } catch {
+      // A folder with complete protection takes no new file while the Mac is locked.
+      print("FAIL protection \(error)")
+      exit(1)
+    }
     for path in [folder, record] {
       let attributes = try FileManager.default.attributesOfItem(atPath: path)
       guard
