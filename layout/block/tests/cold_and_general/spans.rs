@@ -408,6 +408,33 @@ fn an_edit_in_a_block_of_a_former_span_reaches_the_box_around_it() {
     }
 }
 
+/// A `display: contents` box makes no box to place, whatever its `position`: an edit in it reaches
+/// the box around it, and does not go on to a containing block.
+#[test]
+fn a_box_in_positioned_contents_shows_again_after_it_was_hidden() {
+    let still = |display| (display, Position::Static);
+    let [block, flex, span, none] = [
+        Display::Block,
+        Display::Flex,
+        Display::Inline,
+        Display::None,
+    ]
+    .map(still);
+    for position in [Position::Absolute, Position::Fixed] {
+        let contents = (Display::Contents, position);
+        for words in ["", "one two"] {
+            let mut page: Page = vec![(0, block, ""), (0, block, ""), (1, contents, "")];
+            page.extend([(2, flex, ""), (3, block, words), (1, span, "")]);
+            let mut hidden = page.clone();
+            hidden[3].1 = none;
+            let [mut row, mut shown] = [hidden.clone(), page.clone()];
+            (row[1].1, shown[1].1) = (flex, flex);
+            assert_turns(&[&page, &hidden, &page]);
+            assert_turns(&[&page, &hidden, &row, &shown]);
+        }
+    }
+}
+
 /// Lays out all `pages` in one turn after the first, and compares the last layout with a new job's.
 fn assert_layouts_of_a_turn(pages: &[&Page]) {
     let (first, last) = (pages[0], pages[pages.len() - 1]);

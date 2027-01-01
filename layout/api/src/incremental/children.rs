@@ -1279,7 +1279,9 @@ impl LayoutJob {
             return asked_by;
         }
         let position = self.tree.style(node).position;
-        let positioned = matches!(position, Position::Absolute | Position::Fixed);
+        // A `display: contents` box is no box to place.
+        let positioned = matches!(position, Position::Absolute | Position::Fixed)
+            && self.tree.style(node).display != Display::Contents;
         let (mut inside, mut above) = (node, self.tree.parent(node)?);
         while positioned && !contains_positioned(&self.tree, above, inside, position) {
             slices.charge().await;
