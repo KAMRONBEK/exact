@@ -124,7 +124,8 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
   -> (UIView, CGPoint?)
 {
   guard let node = top == 0 ? host.mountedRoots.first : top else { return (view, nil) }
-  var corner = host.placement(node)?.1.origin
+  let frame = host.placement(node)?.1
+  var corner = frame?.origin
   var isPage = top == 0
   #if NAVIGATION
     // What stands beside the pages begins under their bar, and the scene does not say so.
@@ -137,10 +138,11 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
   #endif
   // A page's own view holds its ground. A scroll view would move the drawing.
   if let own = host.views[node], !(own is UIScrollView), own !== view, own.isDescendant(of: view) {
-    // Under a bar, the view of a page that a list fills begins higher than the page.
-    guard isPage, let at = corner, CATransform3DIsIdentity(own.transform3D) else {
-      return (own, .zero)
-    }
+    // Under a bar, the view of a page that a list fills begins higher than the page, and is higher. A
+    // page that UIKit presents has its safe area later, and its view stays where it was.
+    guard isPage, let at = corner, CATransform3DIsIdentity(own.transform3D),
+      top == 0 || own.frame.size != frame?.size
+    else { return (own, .zero) }
     return (own, CGPoint(x: at.x - own.frame.minX, y: at.y - own.frame.minY))
   }
   // The ground of a scroll view is a layer beside it, and what does not scroll is drawn over that.

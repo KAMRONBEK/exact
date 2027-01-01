@@ -1,7 +1,12 @@
 routes nav:
-  tab home "/" Home
+  tab home "/" Home:
+    full "/full" fullscreen Full
 
 component App:
+  action open:
+    nav = push(nav, path("full"))
+  provide:
+    open
   view:
     main viewport-fit="auto" navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column":
       column flex=1 min-height=0 position="relative":
@@ -11,6 +16,8 @@ component App:
           text "Home"
 
 component Home:
+  inject:
+    open: action()
   view:
     column navigationScroll="rows" position="absolute" inset=0 display="flex" flex-direction="column" background-color="#e0ffe0":
       header:
@@ -18,3 +25,10 @@ component Home:
       list id="rows" flex=1 min-height=0:
         row height=50 background-color="#ff0000":
           text "Red"
+        button "Open" press=open testId="open"
+
+component Full:
+  view:
+    column navigationPresentation="fullscreen" navigationBar="none" position="absolute" inset=0 padding=60 background-color="#ffffff":
+      row height=50 background-color="#008080":
+        text "Teal"

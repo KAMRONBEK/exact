@@ -1238,7 +1238,6 @@ impl View {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
                 casts: surface.layers.moves && self.casters.contains(&top),
-                pages_under: cfg!(target_os = "ios"),
                 varied: &varied,
                 materials: Some(&materials),
                 ..Part::default()
@@ -1253,6 +1252,9 @@ impl View {
                     };
                     read.display
                         .retain(|it| it.unread != Some(APART) || !covers(it.node));
+                    if cfg!(target_os = "ios") {
+                        read.place_pages(&self.scene);
+                    }
                     read.raise();
                     if links {
                         self.mark(&mut read, scheme);

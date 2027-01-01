@@ -336,47 +336,139 @@ fn each_part_of_a_page_is_read_apart_from_the_others() {
     assert!(text.faded.is_none() && text.within.is_none());
 }
 
+/// The texts of a page, with "Page" for the first page of its navigation.
+fn beside_the_pages(source: &str, in_uikit: bool) -> String {
+    let page = support::source(source);
+    let s = page.snapshot();
+    let mut entries = s.rows::<exact_scene::Entry>().values();
+    let apart = [entries.next().unwrap().0.node];
+    let part = Part {
+        apart: &apart,
+        ..Part::default()
+    };
+    let mut read = read_part(s, part).unwrap();
+    if in_uikit {
+        read.place_pages(s);
+    }
+    let face = |d: &Drawing| match d.unread {
+        Some(APART) => Some("Page".to_owned()),
+        _ => d.text.as_deref().map(str::to_owned),
+    };
+    let faces: Vec<_> = read.display.iter().filter_map(face).collect();
+    faces.join(" ")
+}
+
 /// UIKit's view of a navigation covers the whole outlet, also where the pages have no box.
 #[test]
-fn a_page_can_be_under_the_rest_of_its_outlet() {
-    let page = support::source(
-        r#"routes nav:
-  tab home "/" Home
-  tab more "/more" Home
+fn a_page_can_be_where_uikit_has_it_in_its_outlet() {
+    let faces = |root: &str, in_uikit: bool| {
+        let source = format!(
+            r#"routes nav:
+  home "/" Home
 
 component App:
-  action pick(name: string):
-    nav = select(nav, name)
+  action goBack:
+    nav = back(nav)
   view:
-    main navigationKey=`${top(nav).id}`:
-      text "Behind" position="absolute" z-index=-1
-      column position="relative":
-        outlet
-        text "Beside"
-      row role="tablist":
-        button role="tab" aria-controls="panel-home" press=pick("home"):
-          text "Tabs"
+    {root}main navigationBack="back" position="relative":
+        text "Behind" position="absolute" z-index=-1
+        text "Before"
+        column position="relative":
+          text "Under" position="absolute"
+          outlet
+          text "Beside"
+        text "After"
 
 component Home:
   view:
     text "Page"
+"#
+        );
+        beside_the_pages(&source, in_uikit)
+    };
+    // A root has no rank.
+    let inner = "column:\n      ";
+    assert_eq!(faces("", false), "Behind Before After Page Beside Under");
+    assert_eq!(faces("", true), "Behind Before Page After Beside Under");
+    assert_eq!(faces(inner, true), "Behind Before After Under Page Beside");
+}
+
+/// The view with UIKit's tabs is after the list of them, or over the box around the pages if that has a view.
+#[test]
+fn the_pages_of_tabs_are_where_uikit_has_its_tabs() {
+    let faces = |ground: &str, in_uikit: bool| {
+        let source = format!(
+            r##"routes nav:
+  tab first "/"
+  tab second "/second"
+
+component App:
+  action pick(tab: string):
+    nav = select(nav, tab)
+  view:
+    main navigationKey=`${{top(nav).id}}` navigationBack="back" position="relative":
+      text "Before"
+      column {ground}:
+        text "Under"
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${{t.name}}`:
+            for e in t.stack key=e.id:
+              column navigationKey=`${{e.id}}`:
+                text "Page"
+        text "Beside"
+      text "Between"
+      row role="tablist":
+        button role="tab" aria-controls="panel-first" aria-selected=(nav.tab == "first") press=pick("first"):
+          image "symbol:book"
+          text "First"
+        button role="tab" aria-controls="panel-second" aria-selected=(nav.tab == "second") press=pick("second"):
+          image "symbol:book"
+          text "Second"
+      text "After"
+"##
+        );
+        beside_the_pages(&source, in_uikit)
+    };
+    let ground = "background-color=\"#ffffff\" accent-color=\"#ff0000\"";
+    assert_eq!(faces("", false), "Before Under Page Beside Between After");
+    assert_eq!(faces("", true), "Before Under Beside Between Page After");
+    assert_eq!(
+        faces(ground, true),
+        "Before Under Beside Page Between After"
+    );
+}
+
+/// UIKit presents such a page over the whole window.
+#[test]
+fn a_presented_page_has_no_place_among_what_is_beside_it() {
+    let mut page = support::source(
+        r#"routes nav:
+  home "/"
+  note "/note" fullscreen
+
+component App:
+  action open:
+    nav = push(nav, "/note")
+  view:
+    main navigationKey=`${top(nav).id}` position="relative":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          button "Open" press=open testId=`open-${e.name}`
+      text "Beside"
 "#,
     );
+    support::press(&mut page, "open-home");
     let s = page.snapshot();
-    let mut entries = s.rows::<exact_scene::Entry>().values();
-    let apart = [entries.next().unwrap().0.node];
-    let faces = |pages_under| {
-        let part = Part {
-            apart: &apart,
-            pages_under,
-            ..Part::default()
-        };
-        let read = read_part(s, part).unwrap();
-        let face = |d: &Drawing| d.unread.or(d.text.as_deref()).map(str::to_owned);
-        read.display.iter().filter_map(face).collect::<Vec<_>>()
+    let pages = s.rows::<exact_scene::Entry>().values();
+    let apart: Vec<u32> = pages.map(|(row, _)| row.node).collect();
+    let part = Part {
+        apart: &apart,
+        ..Part::default()
     };
-    assert_eq!(faces(false), ["Behind", "Tabs", "Beside", APART]);
-    assert_eq!(faces(true), ["Behind", APART, "Beside", "Tabs"]);
+    let mut read = read_part(s, part).unwrap();
+    read.place_pages(s);
+    let placed = read.display.iter().filter(|it| it.unread == Some(APART));
+    assert_eq!(placed.map(|it| it.node).collect::<Vec<_>>(), apart[..1]);
 }
 
 /// The page around a turned box shows it, so it clips and fades it, and the box's own page does neither.

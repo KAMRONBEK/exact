@@ -251,6 +251,8 @@ final class UniformTests: XCTestCase {
     XCTAssertEqual(
       try colour(at: beside, of: XCUIScreen.main.screenshot().image), "ffa500",
       "in a tab list beside the pages")
+    app.buttons["open"].tap()
+    try expect("Teal", "008080", "on a page over the whole screen")
   }
 
   /// A note that the page adds is a row, with its words.
