@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {inBrowser, publishLiteral} from './route-loading/literal-browser.mjs';
 import {prose, publishedPages} from './support/published-pages.mjs';
-import {editors, exitingSelect, selectEditor} from './support/command-autofocus.mjs';
+import {departingEditor, editors, exitingSelect, selectEditor, trace, warning} from './support/command-autofocus.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 // The browser confirms a Back, or refuses it, when the test says so.
@@ -182,15 +182,6 @@ component App:
 describe('autofocus during a browser command', () => {
   const {published} = publishedPages();
   const manifest = {app: {id: 'dev.example.editor', name: 'Editor'}, web_mounted_references: true};
-  const trace = () => {
-    window.targets = [];
-    document.addEventListener('beforetoggle', e => window.requested = e.target.autofocus,
-      {capture: true, once: true});
-    document.addEventListener('focusin', ({target}) => {
-      if (target.closest('dialog') || target.matches('input,select'))
-        targets.push(target.ariaLabel ?? target.textContent);
-    });
-  };
   const checkFocus = async (page, ...names) => {
     await settled(page);
     expect(await page.evaluate(() => targets)).toEqual(names);
@@ -210,6 +201,29 @@ describe('autofocus during a browser command', () => {
         await checkFocus(page, 'Kind', 'Edit');
       }, [], shell, engine);
     }
+
+    published(`departing field opens a dialog in ${engine}`, 'departing', departingEditor, '/', async page => {
+      await page.evaluate(trace);
+      await page.getByLabel('Search').press('Enter');
+      await page.waitForURL('**/detail');
+      await checkFocus(page, 'Search', 'Edit');
+    }, [], {}, engine);
+
+    published(`show-modal focuses the dialog in ${engine}`, 'notice', warning, '/', async page => {
+      const read = page.getByRole('button', {name: 'Read'});
+      const dialog = page.locator('dialog');
+      await dialog.evaluate(d => d.addEventListener('beforetoggle', e => e.preventDefault(), {once: true}));
+      await read.press('Enter');
+      await settled(page);
+      expect(await dialog.evaluate(d => [d.open, d.inert])).toEqual([false, false]);
+
+      await page.evaluate(trace);
+      await read.press('Enter');
+      await checkFocus(page, 'Notice');
+      expect(await page.evaluate(() => window.invoker)).toBe('Read');
+      await page.getByText('Dismiss').click();
+      expect(await page.evaluate(focusedName)).toBe('Read');
+    }, [], {}, engine);
 
     const files = name => name === 'mounted' ? {'app.json': JSON.stringify(manifest)} : {};
     for (const [name, source] of Object.entries(editors)) {

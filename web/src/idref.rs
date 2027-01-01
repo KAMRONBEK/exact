@@ -12,6 +12,14 @@ pub(crate) mod field;
 
 pub(crate) const ALERT_PREFIX: &str = "_exact_alert_";
 
+pub(crate) fn opens_modal(plan: &Plan, site: usize) -> bool {
+    super::has_prop(plan, site, PropId::Commandfor)
+        && binding(plan, site, PropId::Command).is_some_and(|binding| {
+            crate::plan::literal_string(plan, binding.expr)
+                .is_none_or(|command| command.eq_ignore_ascii_case("show-modal"))
+        })
+}
+
 /// A route can mount a reference absent from the first document.
 pub(crate) fn mounted_rules(plan: &Plan) -> String {
     use super::Disposition::Attribute;

@@ -63,6 +63,37 @@ fn only_an_open_command_for_a_page_with_dialog_autofocus_needs_the_helper() {
 }
 
 #[test]
+fn only_an_invoker_that_can_open_a_dialog_with_its_own_autofocus_needs_script() {
+    let build = |command, target, panel, field| {
+        crate::expr_tests::build(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Open" commandfor="{target}" command="{command}"
+      dialog id="panel" aria-label="Panel"{panel}:
+        button "Close" commandfor="panel" command="close"
+        input aria-label="Name"{field}
+      dialog id="other" aria-label="Other":
+        button "Done" commandfor="other" command="close"
+"#
+        ))
+        .unwrap()
+    };
+    let focus = " autofocus=true";
+    let plain = build("show-modal", "panel", "", "");
+    assert_eq!(plain, build("show-modal", "panel", " autofocus=false", ""));
+    for page in [
+        plain,
+        build("show-modal", "panel", "", focus),
+        build("close", "panel", focus, ""),
+        build("show-modal", "other", focus, ""),
+    ] {
+        assert!(!page.contains("<script"), "{page}");
+    }
+    assert!(build("show-modal", "panel", focus, "").contains("<script"));
+}
+
+#[test]
 fn an_embedded_module_stops_watching_when_it_ends() {
     let (_dir, mut request) = crate::regressions_tests::fixture(&editor(FIELD));
     request.development = false;

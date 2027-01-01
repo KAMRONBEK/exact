@@ -87,7 +87,19 @@ component App:
         input autofocus=true aria-label="Custom name"
 ```
 
-If the same action shows a field and calls `showModal("editor")`, the field with `autofocus=true` in that dialog gets focus even when a button comes first. To focus the dialog itself, put `autofocus=true` on the `dialog` instead.
+On the web, if an action shows a field and calls `showModal("editor")`, the field with `autofocus=true` gets focus even when a button comes first. This also works when leaving a page runs a field’s `blur` action.
+
+To let someone read a notice before choosing a button, put `autofocus=true` on the `dialog` itself. Here, pressing Enter on Read focuses the notice. Choosing Dismiss returns focus to Read.
+
+```contract
+component App:
+  view:
+    column:
+      button "Read" commandfor="notice" command="show-modal"
+      dialog id="notice" autofocus=true aria-label="Notice":
+        text "Changes take effect when you save."
+        button "Dismiss" commandfor="notice" command="close"
+```
 
 - The web, iOS, Android, macOS, Linux and Windows send `focus` and `blur`. On Windows only a text `input` and a `textarea` send them, also when the person switches to another window and back. On iOS a text field sends them. A button, link, checkbox, switch or `view` with `press` there sends them when [keyboard focus](contract-grammar.md#focus) reaches or leaves it, for example on iPad with a hardware keyboard. Use `press` to hear a tap on a button. On Android a text field and a [canvas or box that takes keys](#type-into-a-canvas) send them.
 - On iOS only a text field starts with `autofocus`. On Android a canvas or box that takes keys does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, the [canvases and boxes that take keys](#type-into-a-canvas) and, [under some conditions](accessibility.md#focus), a button, link, checkbox or switch. On both hosts, the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.

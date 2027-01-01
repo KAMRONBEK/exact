@@ -932,7 +932,12 @@ pub(crate) fn turn_template(plan: &Plan, template: &str, popovers: bool) -> Resu
             && (selection.dialog || selection.popover || plan.facts.mounted_refs)
             && crate::autofocus::mounts_later(plan, true)
         {
-            let pending = choose(transaction, "_d.length", "browserCommands?.length");
+            // A departing field hands its dialogs to the navigation's command queue.
+            let pending = match (transaction, selection.departing_dialog(plan)) {
+                (true, true) => "_d.length||browserCommands?.length",
+                (true, false) => "_d.length",
+                (false, _) => "browserCommands?.length",
+            };
             code.insert_str(
                 0,
                 &format!("if({pending})for(const n of r.querySelectorAll('[data-exact-af]'))if(n.closest('dialog,[popover]'))n.autofocus=true;"),

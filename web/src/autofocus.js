@@ -1,7 +1,24 @@
 {
+const root=/*root*/null/*mounts{*/,asks='[data-exact-af]'/*}else{*//*}mounts*/;
+/*invoker{*/
+// Keep the native command and its source. Suppress child focus only until the
+// browser sets open. A canceled beforetoggle makes no mutation to observe.
+root.addEventListener('beforetoggle',({target:d,source,newState})=>{
+  if(source?.command!=='show-modal'||newState!=='open'||!d.matches('dialog[autofocus]:not([inert])'))return;
+  d.inert=true;
+  const release=()=>{
+    observer.disconnect();
+    clearTimeout(cancel);
+    d.inert=false;
+    if(d.open)d.focus({preventScroll:true});
+  };
+  const observer=new MutationObserver(release),cancel=setTimeout(release);
+  observer.observe(d,{attributeFilter:['open']});
+},/*embed{*/{capture:true,signal:routeEmbedAc.signal}/*}else{*/true/*}embed*/);
+/*}else{*//*}invoker*/
+/*mounts{*/
 // The DOM writer marks new controls before insertion. Set autofocus once they are
 // connected so native autofocus cannot take the next key from another editor.
-const root=/*root*/null,asks='[data-exact-af]';
 const text='textarea,[contenteditable],input:not([type=checkbox],[type=radio],[type=range],[type=file])';
 let used/*dialog{*/,outside,turn=0/*}else{*//*}dialog*/;
 const settle=(fresh,used/*dialog{*/,box,opener,request/*}else{*//*}dialog*/)=>{
@@ -45,4 +62,5 @@ for(const type of ['click','keydown'/*select{*/,'input','change'/*}else{*//*}sel
   /*late-field{*/root._pressEvent=event;/*}else{*//*}late-field*/
 },/*embed{*/{capture:true,signal:routeEmbedAc.signal}/*}else{*/true/*}embed*/);
 /*embed{*/routeEmbedAc.signal.addEventListener('abort',()=>mounts.disconnect(),{once:true});/*}else{*//*}embed*/
+/*}else{*//*}mounts*/
 }
