@@ -96,22 +96,35 @@ fn reorder_past_recycled_rows() {
 #[test]
 #[ignore = "lifts the selected rows of a list in an offscreen AppKit window"]
 fn a_grip_lifts_the_selected_rows_together() {
+    lift_selected_rows(
+        "platform",
+        "target/macos-reorder-selection",
+        "@MainActor func movesAlone(_: NSView?) -> Bool { true }",
+    );
+}
+
+#[test]
+#[ignore = "lifts rows that the uniform renderer draws in an offscreen AppKit window"]
+fn a_grip_lifts_rows_that_the_uniform_renderer_draws() {
+    // The view that AppKit moves has the row's drawing in its layer.
+    let moves = r#"@MainActor func movesAlone(_ row: NSView?) -> Bool {
+  row?.layer?.sublayers?.contains { $0.zPosition == uniformDepth } == true
+}"#;
+    lift_selected_rows("uniform", "target/macos-reorder-uniform", moves);
+}
+
+fn lift_selected_rows(renderer: &str, out: &str, moves: &str) {
     let ws = workspace_root();
     let app = tempfile::tempdir().unwrap();
     let source = ws.join("apple/tool/tests/gestures/lift-selection/app.contract");
     fs::copy(source, app.path().join("app.contract")).unwrap();
     fs::write(
         app.path().join("app.json"),
-        r#"{"app":{"name":"Tasks","id":"org.example.tasks"}}"#,
+        format!(r#"{{"app":{{"name":"Tasks","id":"org.example.tasks"}},"renderer":"{renderer}"}}"#),
     )
     .unwrap();
-    exercise_window(
-        app.path(),
-        &ws.join("target/macos-reorder-selection"),
-        "Tasks",
-        include_str!("Selection.swift"),
-        false,
-    );
+    let exercise = [include_str!("Selection.swift"), moves].concat();
+    exercise_window(app.path(), &ws.join(out), "Tasks", &exercise, false);
 }
 
 #[test]

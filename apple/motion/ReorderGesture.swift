@@ -316,6 +316,10 @@ extension GestureSessionHost {
   func reorderImage(_ originRow: UInt32, _ size: CGSize, in sv: SessionView) -> CALayer? {
     guard size.width > 0, size.height > 0 else { return nil }
     let img = UIGraphicsImageRenderer(size: size).image { ctx in
+      #if UNIFORM
+        let scale = sv.traitCollection.displayScale
+        uniformStill(sv, originRow, size, scale, whole: true)?.draw(at: .zero)
+      #endif
       for case let layer? in [sv.reorderPaintLayer(originRow), sv.views[originRow]?.layer] {
         let saved = layer.opacity
         layer.opacity = 1

@@ -217,12 +217,17 @@ private func selectedRows(
   -> [UInt32]
 { [] }
 
+/// The uniform renderer has its own in place of this.
+@MainActor @inline(__always)
+private func liftViews<T>(_: T, _: Set<UInt32>) -> AnyObject? { nil }
+
 @MainActor final class ReorderPreview {
   var overlay: CALayer?
   var row: UInt64 = 0
   var scrolling: UInt32?
   var last = 0.0
   var displaced: Set<CALayer> = []
+  private var (rows, lift) = (Set<UInt32>(), nil as AnyObject?)
 
   func clear() {
     overlay?.removeFromSuperlayer()
@@ -255,10 +260,11 @@ private func selectedRows(
         layer.add(effect, forKey: key)
       }
     }
+    let moved = offsets.filter { abs($1.x) > 0.01 || abs($1.y) > 0.01 }
+    let taken = Set(hidden).union(moved.keys)
+    if rows != taken { (rows, lift) = (taken, liftViews(host, taken)) }
     for id in hidden { apply(id, offset: nil) }
-    for (id, offset) in offsets where abs(offset.x) > 0.01 || abs(offset.y) > 0.01 {
-      apply(id, offset: offset)
-    }
+    for (id, offset) in moved { apply(id, offset: offset) }
     for layer in displaced where !next.contains(layer) { layer.removeAnimation(forKey: key) }
     displaced = next
   }

@@ -944,6 +944,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     clearDismissEpoch(for: ObjectIdentifier(controller))
     let animate = shouldAnimateTransition(requestedAnimated, in: owner.viewIfLoaded)
     if !(controller.viewIfLoaded is Banner) { interruptPointer(host) }
+    sheetComesHook(host)
     if let banner = controller.viewIfLoaded as? Banner {
       guard let (container, frame) = bannerPlacement(id, in: host, on: owner) else {
         removePendingShow(id)
@@ -1491,3 +1492,5 @@ extension SessionView {
 
 private func listDialogChanged(_: some UIView) {}
 private func refreshComboboxes(_: some UIView) {}
+
+@MainActor private func sheetComesHook(_: some UIView) {}

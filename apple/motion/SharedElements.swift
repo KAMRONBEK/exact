@@ -185,6 +185,9 @@ private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
   private let paint: CALayer?
   private let background: CALayer?
   private var hiddenLayers = [CALayer]()
+  #if UNIFORM
+    private var lift: UniformLift?
+  #endif
   private weak var parent: UIView?
   private let slot = UIView()
   private let pages: (above: UIView, beneath: UIView)
@@ -263,12 +266,35 @@ private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
       view.frame = bounds
       view.layer.cornerRadius = radius / scale
     }
+    #if UNIFORM
+      coverElement(size)
+    #endif
     if let mask = element.layer.mask {
       mask.setAffineTransform(CGAffineTransform(scaleX: 1, y: size.height / home.frame.height))
       mask.position = CGPoint(
         x: maskPosition.x, y: maskPosition.y * size.height / home.frame.height)
     }
   }
+
+  #if UNIFORM
+    /// The renderer drew the element at its own size, which now covers the box, as a photo does.
+    private func coverElement(_ size: CGSize) {
+      guard let drawing = element.layer.sublayers?.first(where: { $0.zPosition == uniformDepth })
+      else { return }
+      let own = home.frame.size
+      let scale = max(1, size.height / own.height)
+      let middle = element is UIImageView ? 0.5 : 0
+      let at = drawing.position
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      defer { CATransaction.commit() }
+      drawing.setAffineTransform(
+        CGAffineTransform(
+          a: scale, b: 0, c: 0, d: scale,
+          tx: middle * (size.width - scale * own.width) + (scale - 1) * at.x,
+          ty: middle * (size.height - scale * own.height) + (scale - 1) * at.y))
+    }
+  #endif
 
   /// At rest each page fills the transition container. Convert within each page so UIKit's
   /// slide does not move the element a second time.
@@ -307,12 +333,19 @@ private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
     if picture.image == nil {
       let format = UIGraphicsImageRendererFormat(for: source.traitCollection)
       picture.image = UIGraphicsImageRenderer(bounds: source.bounds, format: format).image {
+        #if UNIFORM
+          let (size, scale) = (source.bounds.size, source.traitCollection.displayScale)
+          uniformStill(host, sourceID, size, scale, whole: true)?.draw(at: source.bounds.origin)
+        #endif
         background?.render(in: $0.cgContext)
         source.layer.render(in: $0.cgContext)
       }
       picture.contentMode = .scaleAspectFill
       picture.clipsToBounds = true
     }
+    #if UNIFORM
+      lift = UniformLift(host, [node, sourceID], now: true)
+    #endif
     // A slot preserves both orders even when adjacent views leave and return together.
     parent.insertSubview(slot, aboveSubview: element)
     parent.layer.insertSublayer(slot.layer, above: element.layer)
@@ -330,12 +363,18 @@ private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
   /// Return the element to its place among the views and the bare layers of its parent.
   func land() {
     guard superview != nil else { return }
+    #if UNIFORM
+      lift = nil
+    #endif
     for layer in hiddenLayers { layer.isHidden = false }
     hiddenLayers.removeAll()
     if let parent = slot.superview, element.superview === self {
       parent.insertSubview(element, belowSubview: slot)
       parent.layer.insertSublayer(element.layer, below: slot.layer)
       element.frame = home.frame
+      #if UNIFORM
+        coverElement(home.frame.size)
+      #endif
       element.layer.cornerRadius = home.radius
       element.clipsToBounds = home.clips
       if let mask = element.layer.mask {

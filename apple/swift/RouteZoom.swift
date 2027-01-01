@@ -18,7 +18,7 @@ import UIKit
     $0.willBegin && host?.entryByNode[entry.node]?.backGuarded != true
   }
   // Without a view on the screen, UIKit uses the middle of the page.
-  page.preferredTransition = .zoom(options: options) { [weak host] _ in
+  page.preferredTransition = .zoom(options: options) { [weak host] zoom in
     // A box that paints nothing has no view. The first element in it stands for it.
     var source = row.source
     while host?.views[source] == nil, let first = host?.snapshot?.children(source).first {
@@ -27,6 +27,7 @@ import UIKit
     guard let view = host?.views[source], let window = view.window,
       window.bounds.intersects(view.convert(view.bounds, to: window))
     else { return nil }
+    if let host { liftPreview(host, source, zoom.zoomedViewController) }
     return view
   }
 }
@@ -53,3 +54,5 @@ import UIKit
   let page = nav.viewControllers.contains(from) ? top : from
   return page.preferredTransition == nil ? nil : top
 }
+
+@MainActor private func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}

@@ -548,6 +548,11 @@ impl Layers {
         !self.flying.is_empty()
     }
 
+    /// Whether the host has the root in a layer of its own.
+    pub fn is_up(&self) -> bool {
+        self.root.superlayer().is_some()
+    }
+
     /// Hears from [`Gpu::poll`] what is done.
     pub fn hear(&mut self, tiles: &mut Tiles, done: u64) {
         while let Some((number, _)) = self.flying.pop_front_if(|(_, work)| *work <= done) {

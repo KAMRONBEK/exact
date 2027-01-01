@@ -72,6 +72,7 @@ import UIKit
     objc_setAssociatedObject(preview, key, fill, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
   host.holdRow(row, opening)
+  liftPreview(host, id, preview)
   return preview
 }
 
@@ -150,3 +151,5 @@ extension SessionView {
     return preview?.view === interaction.view ? nil : preview
   }
 }
+
+@MainActor private func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}
