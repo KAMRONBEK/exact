@@ -77,7 +77,7 @@ list.scroll-overflow	Visible or clipped vertical overflow on an eager list leave
 list.content-alignment	Aligning overflowing list content at the center or end can change the origin of its rows.	Start the rows at the block start.
 list.collapsing-margin	A list's vertical margins can collapse through one or more block ancestors and change the parent's submitted frame.	Use a flex parent to contain the margin or move the spacing inside a row.
 list.percentage-box	A percentage flex basis, horizontal flex padding or percentage corner can resolve against a different list box or rounded dimension.	Give these list lengths in points.
-list.window-axis	A window has a flex, grid or changing display, and its host windows vertical block rows only. Standalone UIKit, AppKit and Android apps, Linux and Windows apps, the web and the test runner also window one row of items from left to right.	Use a vertical block list.
+list.window-axis	A window has a flex, grid or changing display, and its host windows vertical block rows only. Standalone UIKit, AppKit and Android apps, Linux and Windows apps, the web and the test runner also window one row of items in either direction.	Use a vertical block list.
 list.window-insets	A window declares nonzero padding or gaps between rows. These change the position at which the port meets the rows.	Put the spacing inside the measured row.
 list.window-slot	A windowed row renders children supplied to a component outside the window.	Use an eager list or create the component call inside each row.
 list.window-policy	A window requests an unsupported start, scroll restoration or an estimate for the other axis.	Use the default scroll origin and retained-row policy, or select the host collection implementation.

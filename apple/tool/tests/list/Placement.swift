@@ -647,8 +647,28 @@ shorten()
   applyListPlacementsHook(view)
   check(scroll.contentOffset == CGPoint(x: 350, y: 7), "strip lost the visible card")
   view.leftward = true
+  let resize = ExactSceneScrollPlacement(sequence: 3, kind: 1, input_epoch: 0, run: 2)
+  captureListPlacementsHook(view, Revision(scroll_placements: [resize]))
+  snapshot.row = resize
+  snapshot.wrappers[10]!.x -= 50
+  snapshot.wrappers[10]!.width += 50
+  noteListPlacementsHook(view, Revision())
+  applyListPlacementsHook(view)
+  check(scroll.contentOffset.x == 350, "the right edge of the card did not move")
+
+  scroll.contentOffset.x = 812
+  snapshot.wrappers[10] = .init(x: 900, width: 100)
+  let insert = ExactSceneScrollPlacement(sequence: 4, kind: 1, input_epoch: 0, run: 3, total: 0)
+  captureListPlacementsHook(view, Revision(scroll_placements: [insert]))
+  snapshot.row = insert
+  scroll.contentSize.width += 100
+  scroll.contentOffset.x += 100
+  noteListPlacementsHook(view, Revision())
+  stageListPlacementsHook(view)
+  applyListPlacementsHook(view)
+  check(scroll.contentOffset.x == 912, "lost the right edge on insertion at the start")
   scroll.adjustedContentInset.left = 10
-  snapshot.row = ExactSceneScrollPlacement(sequence: 3, kind: 0, input_epoch: 0, run: 0)
+  snapshot.row = ExactSceneScrollPlacement(sequence: 5, kind: 0, input_epoch: 0, run: 0)
   noteListPlacementsHook(view, Revision())
   applyListPlacementsHook(view)
   check(scroll.contentOffset == CGPoint(x: -10, y: 7), "the last clip is at the left edge")

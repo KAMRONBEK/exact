@@ -69,3 +69,17 @@ extension SnapRest {
     return extent?.report_axis != 1
   }
 }
+
+/// A relative scroll has a direction and a destination (CSS Scroll Snap 1, section 6.1).
+@MainActor func snapRelativeScroll(
+  _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ point: CGPoint
+) -> CGPoint {
+  guard let port: ExactSceneSnapPort = snapshot.row(id, .snapport),
+    let rest = snapRest(host, snapshot, id, liveOffset: true)
+  else { return point }
+  func direction(_ delta: CGFloat) -> CGFloat { delta == 0 ? 0 : delta > 0 ? 1 : -1 }
+  let way = CGPoint(x: direction(point.x - rest.at.x), y: direction(point.y - rest.at.y))
+  let stop = snapshot.snapAreas.target(
+    id, port, point, range: rest.range, visible: rest.visible, dragOrigin: rest.at, flick: way)
+  return CGPoint(x: way.x == 0 ? point.x : stop.x, y: way.y == 0 ? point.y : stop.y)
+}

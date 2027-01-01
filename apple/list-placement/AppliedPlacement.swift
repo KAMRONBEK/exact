@@ -73,17 +73,18 @@ struct ShownRows {
   mutating func clear() { rows.removeAll(keepingCapacity: true) }
 
   private var depth = 0
-  private var across = false
+  private enum Axis { case down, right, left }
+  private var axis = Axis.down
 
   /// Grouped lists add three levels above the row wrappers (slot, section, card).
   /// Only wrappers with children count. Spacers are empty and nested content moves with its row.
   /// The rows within a viewport of the visible ones show whether one of those left its place.
   mutating func capture(
     _ snapshot: Snapshot, _ list: UInt32, from start: Float, to end: Float, origin: Float = 0,
-    inside: Bool = false, across: Bool = false
+    inside: Bool = false, across: Bool = false, leftward: Bool = false
   ) {
     clear()
-    self.across = across
+    axis = across ? (leftward ? .left : .right) : .down
     depth = inside ? 3 : 0
     let port = end - start
     func visit(_ parent: UInt32, _ y: Float, _ levels: Int) {
@@ -98,7 +99,8 @@ struct ShownRows {
           visit(child, startOfRow, levels - 1)
         } else {
           let visible = startOfRow < end && startOfRow + size > start
-          rows.append((child, node.generation, startOfRow - origin, visible))
+          let edge = leftward ? startOfRow + size : startOfRow
+          rows.append((child, node.generation, edge - origin, visible))
         }
       }
     }
@@ -113,14 +115,18 @@ struct ShownRows {
     guard rows.contains(where: \.visible) else { return nil }
     var kept = rows.compactMap { old -> (top: Float, shift: Float, visible: Bool)? in
       guard let node = snapshot.node(old.id), node.generation == old.generation else { return nil }
+      let across = axis != .down
       var (top, id) = (across ? node.x : node.y, old.id)
+      if axis == .left { top += node.width }
       for _ in 0..<depth {
         guard let parent = UInt32(exactly: snapshot.parent(id)), let box = snapshot.node(parent)
         else { return nil }
         top += across ? box.x : box.y
         id = parent
       }
-      return (top, ((top - origin - old.top) * 64).rounded() / 64, old.visible)
+      // Compare neighbours in key order, but move the native clip in screen coordinates.
+      let shift = ((top - origin - old.top) * 64).rounded() / 64
+      return (axis == .left ? -top : top, shift, old.visible)
     }
     if moved, kept.first?.shift == 0 { kept.removeFirst() }
     let shown = kept.indices.filter { kept[$0].visible }

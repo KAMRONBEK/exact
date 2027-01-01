@@ -183,10 +183,16 @@ extension SessionView {
     let held = earlier.flatMap {
       $0.sequence > state.sequence && !state.placesEnd($0) ? state.remainder($0) : nil
     }
-    state.start = start <= 0 ? held ?? 0 : nil
+    let across = listAcross(scroll)
+    let leftward = across && scrollsLeft(self, id)
     let end = start + Float(scroll.listPort - scroll.listLeading - scroll.listTrailing)
+    let atStart = leftward ? end >= Float(scroll.listSize) : start <= 0
+    state.start = atStart ? held ?? 0 : nil
+    // At the right edge, layout follows the new extent. Keep that movement when
+    // the list asks to stay at its start.
+    if leftward && state.start == state.remainder(row) { state.origin = nil }
     state.visible.capture(
-      snapshot, id, from: start, to: end, inside: row.kind == 2, across: listAcross(scroll))
+      snapshot, id, from: start, to: end, inside: row.kind == 2, across: across, leftward: leftward)
   }
 
   /// Track the lists whose placement rows a revision upserted or removed.

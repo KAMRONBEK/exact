@@ -21,7 +21,9 @@ extension SessionView {
     let dy = CGFloat(Float(bitPattern: y))
     guard dx.isFinite, dy.isFinite else { return }
     moveScroll(scroll, id: id) { current, _, _ in
-      (current.x + dx, current.y + dy)
+      let next = snapRelativeScroll(
+        self, snapshot, id, CGPoint(x: current.x + dx, y: current.y + dy))
+      return (next.x, next.y)
     }
   }
 
@@ -285,3 +287,7 @@ private func joinEndResize(_: some UIScrollView, from: CGPoint, owner: SessionVi
 }
 
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
+
+private func snapRelativeScroll<T>(_: T, _: Snapshot, _: UInt32, _ point: CGPoint) -> CGPoint {
+  point
+}

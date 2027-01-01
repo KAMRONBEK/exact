@@ -43,9 +43,10 @@ struct MacReveal {
   let clip = scroll.contentView
   let range = clip.scrollRange
   let current = clip.scrollPosition
-  let next = CGPoint(
+  let proposed = CGPoint(
     x: min(range.width, max(0, current.x + CGFloat(x))),
     y: min(range.height, max(0, current.y + CGFloat(y))))
+  let next = snapRelativeScroll(host, snapshot, id, proposed)
   if next != current { scroll.revealPosition(next) }
 }
 
@@ -181,4 +182,8 @@ extension RangeClipView {
     // Aligning the moved clip can still change the last digit, which cancels the animation too.
     super.scroll(to: scroll.backingAlignedRect(bounds, options: .alignAllEdgesNearest).origin)
   }
+}
+
+private func snapRelativeScroll<T>(_: T, _: Snapshot, _: UInt32, _ point: CGPoint) -> CGPoint {
+  point
 }

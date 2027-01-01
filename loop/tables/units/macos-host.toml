@@ -192,6 +192,7 @@ paths = [
     "apple/tool/tests/fields/vertical_input.contract",
     "apple/tool/tests/gestures/card-delete/app.contract",
     "apple/tool/tests/gestures/list-menu/app.contract",
+    "apple/tool/tests/gestures/rtl-window/app.contract",
     "apple/tool/tests/gestures/swipe-state/app.contract",
     "apple/tool/tests/images/LoadPhoto.swift",
     "apple/tool/tests/list/row_recycle/kana.contract",

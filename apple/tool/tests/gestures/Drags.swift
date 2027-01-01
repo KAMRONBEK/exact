@@ -1468,3 +1468,31 @@ final class Observe: XCTestCase {
     XCTAssertTrue(synthesize(event, send, nil), "XCTest refused the touches")
   }
 }
+
+extension Observe {
+  func testRightToLeftWindow() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func check(_ x: Int, _ key: Int) {
+      let offset = app.staticTexts["offset"]
+      XCTAssertTrue(offset.wait(for: \.label, toEqual: "Offset \(x)", timeout: 10), offset.label)
+      let card = app.staticTexts["Card \(key)"]
+      XCTAssertTrue(card.waitForExistence(timeout: 5))
+      XCTAssertTrue(card.isHittable)
+      XCTAssertEqual(card.frame.maxX, app.scrollViews["shelf"].frame.maxX, accuracy: 1)
+    }
+    check(0, 0)
+    app.buttons["jump"].tap()
+    check(-79800, 700)
+    app.buttons["insert"].tap()
+    check(-79914, 700)
+    app.buttons["wider"].tap()
+    check(-114964, 700)
+    app.buttons["step"].tap()
+    check(-115128, 701)
+    app.buttons["open"].tap()
+    app.buttons["return"].tap()
+    check(-115128, 701)
+  }
+}

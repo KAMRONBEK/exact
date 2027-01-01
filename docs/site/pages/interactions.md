@@ -2163,7 +2163,7 @@ component Groceries:
 
 ### Run a strip from right to left
 
-On the web, in Android, Linux and Windows apps and in `exact test`, a strip follows the direction of the layout. In an app with a [strings table](contract.md#translated-text) for a language such as Arabic, the first card stands at the right edge, and the next ones follow to its left.
+A virtualized strip follows the direction of the layout on every host that windows it. In an app with a [strings table](contract.md#translated-text) for a language such as Arabic, the first card stands at the right edge, and the next ones follow to its left.
 
 ```contract
 component App:
@@ -2197,12 +2197,26 @@ On Android, TalkBack’s forward action follows the cards to the left. To put ca
 
 To keep a strip running from left to right in every language, such as a timeline, write `direction="ltr"` on the list.
 
-Standalone iOS and macOS apps window a strip without `reorderdrop` only if it always runs from left to right. If the app has a strings table for a language that reads from right to left, or the nearest `direction` around the strip can be `"rtl"`, `exact check` reports `list.window-axis`. In an app with components, a `direction` anywhere counts if the list has none of its own. There, do one of these:
+To start at the right in every language, write `direction="rtl"` on the list. In this example, **Jump** puts card 700 at the right edge. **Wider** keeps it there as the cards grow.
 
-- Write `direction="ltr"` on the list.
-- Omit `virtualized=true`, `estimated-item-width` and whatever else only a virtualized list accepts, such as `reachend` and `scroll-start`. The list then builds every item, so keep it short.
+```contract
+component App:
+  state w = 100
+  action jump:
+    scrollIntoView("shelf", 700, inline="start", behavior="instant")
+  action wider:
+    w = 150
+  view:
+    column width=340:
+      button "Jump" press=jump
+      button "Wider" press=wider
+      list id="shelf" direction="rtl" virtualized=true display="flex" height=(w * 1.3) gap=14 estimated-item-width=w overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory":
+        for i in range(1000) key=i:
+          view width=w height=100 scroll-snap-align="start":
+            text `Card ${i}`
+```
 
-A [strip that people reorder](#drag-and-drop) runs in either direction on iOS and macOS. Every virtualized strip needs `flex-wrap="nowrap"`, the default.
+Every virtualized strip needs `flex-wrap="nowrap"`, the default.
 
 ### Know which rows show
 

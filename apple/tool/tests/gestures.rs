@@ -666,3 +666,17 @@ fn tilt_in_a_list() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "reads the offset of a virtualized strip on an owned iOS simulator"]
+fn a_windowed_strip_from_the_right() -> Result<()> {
+    for create in [Simulator::named_for_automation, Simulator::pad] {
+        drag_test_on(
+            "gestures/rtl-window",
+            "f3-rtl-strips-apple",
+            "testRightToLeftWindow",
+            create,
+        )?;
+    }
+    Ok(())
+}

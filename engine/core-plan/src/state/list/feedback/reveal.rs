@@ -159,7 +159,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let across = list.options.across();
         let axis = usize::from(!across);
         let (block, height) = (align[usize::from(across)], f64::from(size[axis]));
-        let within = within[axis];
+        // Frames count from the left. The index counts from the first card.
+        let leftward = self.strip_leftward(id);
+        let within = if leftward {
+            let Some([_, _, width, _]) = self.core.reader_frame(child) else {
+                return Ok(());
+            };
+            f64::from(width) - within[axis] - height
+        } else {
+            within[axis]
+        };
         let margins = if bare {
             [0.; 2]
         } else {
@@ -174,9 +183,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let start = self.clip_start(list);
         let laid_out = |session: &Self| {
             let port = session.list_port(id)?;
-            Some(f64::from(
-                session.core.reader_frame(child)?[axis] - port.top,
-            ))
+            let frame = session.core.reader_frame(child)?;
+            let at = f64::from(frame[axis] - port.top);
+            Some(if leftward {
+                port.maximum + f64::from(port.height) - at - f64::from(frame[2])
+            } else {
+                at
+            })
         };
         let place = |session: &Self, top: f64| {
             let top = top + within;

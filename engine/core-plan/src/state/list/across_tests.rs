@@ -494,3 +494,21 @@ fn fitted_slots_keep_their_share_when_the_child_is_hidden_or_narrow() {
         [(0, 0., 30.), (1, 41., 30.), (2, 82., 30.)]
     );
 }
+
+#[test]
+fn a_reveal_in_a_wide_card_counts_from_the_start_of_the_card() {
+    for direction in ["ltr", "rtl"] {
+        let source = strip(
+            100,
+            "height=96 estimated-item-width=1200",
+            r#"view width=1200 height=96
+          view width=40 height=40 testId=`target-${i}`"#,
+        );
+        let mut s = boot(&turned(&source, &format!("{direction:?}")));
+        let id = s.target("strip").unwrap();
+        settle(&mut s, id, 0.);
+        let target = s.target("target-0").unwrap();
+        s.prepare_reveal(target, ["start"; 2], false).unwrap();
+        assert_eq!(s.window_position(id).unwrap().0, 0., "{direction}");
+    }
+}

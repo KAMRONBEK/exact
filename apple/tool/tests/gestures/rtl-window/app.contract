@@ -1,0 +1,39 @@
+routes nav:
+  home "/":
+    detail "/detail"
+
+component App:
+  state cards = range(1000)
+  state w = 100
+  state at = 0
+  action moved(x: number, y: number, e: ScrollEvent):
+    at = x
+  action jump:
+    scrollIntoView("shelf", 700, inline="start", behavior="instant")
+  action insert:
+    cards = [1000].concat(range(1000))
+  action wider:
+    w = 150
+  action step:
+    scrollBy("shelf", -100, 0)
+  action open:
+    nav = push(nav, "/detail")
+  action close:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="close" width="100%" height="100%":
+      for page in stack(nav) key=page.id:
+        column navigationKey=`${page.id}` position="absolute" inset=0 padding-top=80:
+          if page.name == "home":
+            list id="shelf" testId="shelf" width=340 direction="rtl" virtualized=true display="flex" height=(w * 1.3) gap=14 estimated-item-width=w overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=moved:
+              for i in cards key=i:
+                view width=w height=100 background-color="#eeeeee" scroll-snap-align="start" testId=`card-${i}`:
+                  text `Card ${i}`
+            text `Offset ${at}` testId="offset"
+            button "Jump" press=jump testId="jump"
+            button "Insert" press=insert testId="insert"
+            button "Wider" press=wider testId="wider"
+            button "Step" press=step testId="step"
+            button "Open" press=open testId="open"
+          else:
+            button "Return" press=close testId="return"
