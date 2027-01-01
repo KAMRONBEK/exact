@@ -282,13 +282,11 @@ impl App {
             && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
         "check ios did not name missing NSFaceIDUsageDescription before build:\n{text}"
     );
+    // The web builds an app that uses a native service, and the call fails there. The check
+    // gets as far as the compiler.
     let web_secret = exact(&["check", "web"], dir.path());
-    assert_ne!(web_secret.exit_code, 0);
-    assert!(
-        findings_text(&web_secret).to_lowercase().contains("web"),
-        "{}",
-        findings_text(&web_secret)
-    );
+    let text = findings_text(&web_secret);
+    assert!(text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"), "{text}");
 
     fs::write(
         dir.path().join("app.rs"),
@@ -388,7 +386,7 @@ impl App {
     );
 
     // 5. app-library/phone-check declares every grant and setting it needs and checks clean
-    //    on native hosts, while web refuses its native-only secrets/background grants.
+    //    on native hosts. It doesn't build for the web: a thread of it blocks on a stream.
     //    Run against a temporary copy so the checkout's app-library/phone-check never gains `.exact/`.
     let phone_check_src = repo_root().join("app-library/phone-check");
     let ran_here = phone_check_src.join(".exact").exists();
@@ -413,7 +411,8 @@ impl App {
         );
     }
     let web_phone_check = exact(&["check", "web"], phone_check_copy.path());
-    assert_ne!(web_phone_check.exit_code, 0);
+    let text = findings_text(&web_phone_check);
+    assert!(text.contains("`send_blocking`"), "{text}");
     assert_eq!(
         phone_check_src.join(".exact").exists(),
         ran_here,
