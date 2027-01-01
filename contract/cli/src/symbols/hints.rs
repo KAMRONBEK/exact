@@ -18,6 +18,15 @@ pub(crate) fn authored_action_hints<E: Into<CompileError>>(
     // Only the handler establishes that a supplied value needs an action.
     // Its binding can precede the handler in the diagnostic list.
     for error in &mut errors {
+        if error.id == "route-shadowed" {
+            if let Some(first) = earlier_path(file, error.span) {
+                error.related = Box::new([RelatedLocation {
+                    span: first.span,
+                    file: None,
+                    note: format!("Route `{}` declares the same path", first.name),
+                }]);
+            }
+        }
         if matches!(
             error.id.as_str(),
             "type-unknown-name" | "type-unknown-function"
@@ -28,6 +37,14 @@ pub(crate) fn authored_action_hints<E: Into<CompileError>>(
         }
     }
     errors
+}
+
+fn earlier_path(file: &File, span: Span) -> Option<&contract_syntax::RouteDecl> {
+    let rows = &file.routes.as_ref()?.rows;
+    let i = rows.iter().position(|r| r.span == span)?;
+    rows[..i]
+        .iter()
+        .find(|r| !r.notfound && r.pattern == rows[i].pattern)
 }
 
 fn suggest(error: &mut CompileError, candidate: Option<&str>) {

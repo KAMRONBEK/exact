@@ -739,3 +739,60 @@ component Screen:
         );
     }
 }
+
+#[test]
+fn root_imports_one_ordered_route_table() {
+    let app = TempApp::new();
+    let view = "component App:\n  view:\n    text top(nav).name\n";
+    let routes = r#"routes nav:
+  tab home "/":
+    guide "/guide/:slug" render=build pages=["intro", "faq"]
+  tab help "/help"
+"#;
+    let entry = format!("use nav from \"./routes.contract\"\n{view}");
+    let path = app.write("app.contract", &entry);
+    let table = app.write("routes.contract", routes).canonicalize().unwrap();
+    let mut session = contract::CompileSession::new();
+    let (result, inputs) = session.observe_source_paths(|cx| cx.compile_path(&path));
+    let imported = result.unwrap();
+    assert!(inputs.contains(&table));
+    let inline = contract::compile(&format!("{routes}{view}")).unwrap();
+    let rows = |plan: &exact_plan::Plan| {
+        plan.routes
+            .iter()
+            .map(|row| {
+                (
+                    plan.str(row.name).to_owned(),
+                    plan.str(row.pattern).to_owned(),
+                    row.parent,
+                    row.tab,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&imported), rows(&inline));
+
+    app.write("routes.contract", &routes.replace("/help", "/about"));
+    let edited = session.compile_path(&path).unwrap();
+    assert_eq!(edited.str(edited.routes[2].pattern), "/about");
+    app.write("routes.contract", &routes.replace("/help", "/"));
+    let error = session.compile_path(&path).err().unwrap();
+    assert_eq!(error.file.as_deref(), Some(table.as_path()));
+    assert_eq!(error.span.line, 4);
+    assert_eq!(error.id, "route-shadowed");
+    assert_eq!(error.related.len(), 1, "{error}");
+    assert_eq!(error.related[0].span.line, 2);
+    assert_eq!(error.related[0].file.as_deref(), Some(table.as_path()));
+
+    app.write("routes.contract", routes);
+    for extra in [routes, "use nav from \"./routes.contract\"\n"] {
+        app.write(
+            "app.contract",
+            &entry.replace(view, &format!("{extra}{view}")),
+        );
+        assert_eq!(
+            session.compile_path(&path).err().unwrap().id,
+            "analyze-routes-not-root"
+        );
+    }
+}

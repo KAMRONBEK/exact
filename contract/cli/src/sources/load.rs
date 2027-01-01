@@ -67,7 +67,53 @@ impl Sources {
     }
 }
 
+pub(super) fn standalone_routes(file: &mut File) -> bool {
+    if file.routes.is_none()
+        || !file.collections().is_empty()
+        || file.vnext().is_some_and(|v| *v != Default::default())
+    {
+        return false;
+    }
+    let routes = file.routes.take();
+    let names = std::mem::take(&mut file.names);
+    let alone = *file == File::default();
+    file.names = names;
+    file.routes = routes;
+    alone
+}
+
 impl Loader<'_, '_> {
+    // Scope the table like inline rows, retaining the source ID of every span.
+    pub(super) fn import_routes(
+        &mut self,
+        index: usize,
+        used: usize,
+        line: &contract_syntax::UseDecl,
+    ) -> Result<(), Vec<CompileError>> {
+        let routes = self.units[used].file.routes.as_ref().unwrap();
+        if index != 0
+            || self.units[0].file.components.is_empty()
+            || self.units[0].file.routes.is_some()
+            || line.by_platform
+            || line.namespace.is_some()
+            || !matches!(&line.names[..], [n] if n.name == routes.slot && n.alias.is_none())
+        {
+            let message = format!(
+                "The app root needs one table. Declare it inline or import it once with `use {} from \"{}\"`",
+                routes.slot, line.path
+            );
+            return Err(vec![name_error(
+                "analyze-routes-not-root",
+                message,
+                routes.span,
+            )]);
+        }
+        self.units[0].file.routes = self.units[used].file.routes.take();
+        self.units[0].summary = None;
+        self.units[used].summary = None;
+        Ok(())
+    }
+
     /// The unit of the file `resolved` names, loaded and linked unless an
     /// earlier line loaded it. `described` is the line as a refusal names
     /// it, and `span` where it is written.
