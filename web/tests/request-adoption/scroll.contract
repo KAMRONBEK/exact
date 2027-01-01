@@ -1,0 +1,34 @@
+routes nav:
+  shop "/" render=build
+  product "/products/:id" render=request
+
+type Product = { name: string }
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{id}"
+
+component App:
+  resource item = product(top(nav).params.id) when top(nav).name == "product" as shape Product else empty()
+  state size = ""
+  state visible = ""
+  state result = ""
+  action sized(w: number, h: number):
+    size = h.toString()
+  action observed(entry: IntersectionObserverEntry):
+    visible = entry.isIntersecting ? "inside" : "outside"
+  action done(status: string):
+    result = status
+  action nudge:
+    scrollBy("items", 0, 10)
+  action reveal:
+    scrollIntoView("end", block="nearest", then=done)
+  view:
+    column:
+      text item.name role="heading" aria-level=1
+      button "Nudge" press=nudge
+      button "Reveal" press=reveal
+      scroll id="items" height=150 resize=sized:
+        box height=500 flex-shrink=0
+        text "End" id="end" intersect=observed
+      text size testId="size"
+      text visible testId="visible"
+      text result testId="result"

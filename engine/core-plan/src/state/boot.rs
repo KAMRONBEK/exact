@@ -201,6 +201,25 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
     ) -> Result<Self, String> {
         let input = p.into_input();
         let admission = links.inspect_input::<DATA, SELECT, DOCUMENT>(input.view())?;
+        if DOCUMENT && !admission.missing.is_empty() {
+            let features = admission
+                .missing
+                .keys()
+                .map(|key| match key.split_once('.') {
+                    Some(("routes", field))
+                        if field.starts_with("activate.") || field.starts_with("paint.") =>
+                    {
+                        field.replace('.', "=")
+                    }
+                    _ if key == "table.profiles" => "color-profile".into(),
+                    _ if key == "resources.stand-in" => {
+                        "resources.stand-in (reduce the nesting or size of the reply type)".into()
+                    }
+                    _ => key.clone(),
+                })
+                .collect::<Vec<_>>();
+            return Err(features.join(", "));
+        }
         crate::require_supported::<SELECT>(&admission)?;
         Ok(Self {
             plan: crate::IntoPlan::into_plan(input),

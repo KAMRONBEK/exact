@@ -101,6 +101,22 @@ for (const [session, asks] of Object.entries({component: again, root: again, laz
   }, {session}), 30000);
 }
 
+test('a request page observes its scroll box and reveals its last item', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), 'Lamp 7');
+  const box = page.locator('#items');
+  await reads('size', '150');
+  await reads('visible', 'outside');
+  assert.equal(await box.evaluate(e => e.scrollTop), 0);
+  await page.getByRole('button', {name: 'Nudge'}).click();
+  await page.waitForFunction(() => document.querySelector('#items').scrollTop === 10);
+  await page.getByRole('button', {name: 'Reveal'}).click();
+  await reads('result', 'arrived');
+  await reads('visible', 'inside');
+  assert.ok(await box.evaluate(e => e.scrollTop > 10));
+  assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')));
+  assert.deepEqual(asked, []);
+}, {session: 'scroll'}), 30000);
+
 test('a guard, a keyed family and `current` start from the answers', () => visit(async (page, reads) => {
   await opens(page, reads);
   await reads('more-2', '2');

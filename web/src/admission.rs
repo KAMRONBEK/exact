@@ -159,6 +159,16 @@ fn check_build(
     };
     let mut census = crate::census::Census::default();
     census.check_only = true;
+    // Reuse request preparation on the release publication, including editor overlays.
+    if !development
+        && compiled
+            .0
+            .routes
+            .iter()
+            .any(|r| r.render == exact_plan::RenderPolicy::Request)
+    {
+        census.prepare_requests = Some(Default::default());
+    }
     census.dev_previews = true;
     census.jobs = jobs.clone();
     census.app_code = Some(std::mem::take(app_code));

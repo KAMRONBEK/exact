@@ -931,6 +931,12 @@ path, query, fragment or credentials. Loopback also accepts HTTP. Never use `Hos
 another destination. Keep the GET anonymous even on the serving origin. In `exact dev web`
 the browser resolves the path against the page's own origin.
 
+Run `exact check web` before starting the server. For `render=request`, it checks whether
+the request renderer can prepare the release page. You can run the check before choosing a
+deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
+send the settled page with its scripts. The browser runs commands such as
+`scrollBy` and `scrollIntoView` and delivers `resize` and `intersect` events after activation.
+
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
 - An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A successful answer over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. An answer that a guard waits for is always in the document. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
