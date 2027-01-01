@@ -1,5 +1,6 @@
 //! A dynamic parse pass borrows one immutable plan. Keep its table for the
 //! pass, but bind it only during the row setter, just as for a single parse.
+use exact_core_plan::BindingKey;
 use exact_kernel_style::style::theme::{self, typeface};
 use exact_plan::Plan;
 use std::cell::RefCell;
@@ -79,7 +80,8 @@ pub(super) fn has_accent_scope(plan: &Plan) -> bool {
     let scan = || {
         #[cfg(test)]
         super::ACCENT_SCANS.set(super::ACCENT_SCANS.get() + 1);
-        crate::plan_uses_accent_color(plan)
+        // The tests of exact-core-plan include this file, so it cannot name `predicates`.
+        (plan.bindings.unique_iter()).any(|b| b.is_style(super::StyleId::AccentColor))
     };
     ACTIVE.with_borrow_mut(
         |active| match active.as_mut().filter(|b| std::ptr::eq(b.plan, plan)) {

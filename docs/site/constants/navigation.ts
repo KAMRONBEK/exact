@@ -776,6 +776,7 @@ export const sections: NavSection[] = [
           'elements-and-input': 'How a page resolves ID references, reads text input, moves focus, and prints buttons, data attributes and access hatches.',
           'requests-and-sign-in': 'Set up a cookie session on the web, and see how request bodies print numbers and what a refused reply leaves on the page.',
           viewport: 'The size, pointer, contrast, motion, posture and fold values a page can read, and how the first paint handles a different screen.',
+          'uniform-renderer-trial': 'Turn on the Uniform renderer for a web page in app.json, see which boxes it paints and when the browser keeps its own fill.',
           'lengths-and-paint': 'Bind lengths, calc() slots and grid tracks to state, repeat an SVG pattern, layer box shadows and see the browser defaults.',
         },
       },

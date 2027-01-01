@@ -240,6 +240,7 @@ routes nav:
   docsReferenceWebElementsAndInput "/docs/reference/web/elements-and-input" render=build
   docsReferenceWebRequestsAndSignIn "/docs/reference/web/requests-and-sign-in" render=build
   docsReferenceWebViewport "/docs/reference/web/viewport" render=build
+  docsReferenceWebUniformRendererTrial "/docs/reference/web/uniform-renderer-trial" render=build
   docsReferenceWebLengthsAndPaint "/docs/reference/web/lengths-and-paint" render=build
   gameInput "/docs/reference/game-input" render=build
   replay "/docs/reference/replay" render=build
