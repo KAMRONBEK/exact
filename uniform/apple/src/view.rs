@@ -70,7 +70,7 @@ fn wanted_soon() {
 const GIVEN: usize = 1 << 20;
 
 /// How many pixels are kept of pictures that the scene no longer names, for a list that is scrolled
-/// back. The host gives a picture that its file turns decoded, and these take 64 MB so.
+/// back. They would take 64 MB if the host had given each decoded.
 const SPARE: u64 = 1 << 24;
 
 /// How long a press takes to come and to go, in seconds. The host scales the pressed view as long.

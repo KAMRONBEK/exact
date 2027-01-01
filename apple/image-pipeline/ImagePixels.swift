@@ -38,17 +38,27 @@ enum ImagePixels {
   /// The box of the uniform renderer, whose threads decode a picture for each size that they show.
   static let whole = CGSize(width: 1 << 16, height: 1 << 16)
 
-  /// The picture as its file has it, with the bytes of that file, which are all that it keeps in memory.
-  /// Nil for one that its file turns.
+  /// The picture as its file has it, with the bytes of that file, which are all that it keeps in
+  /// memory. Without the uniform renderer, nil for one that its file turns.
   static func undecoded(_ source: CGImageSource?) -> (image: CGImage, size: CGSize, bytes: Int)? {
     // Each call needs the option: after one without it, ImageIO keeps the decoded pixels of an image
     // that was made with it.
     let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
     guard let source,
       let props = CGImageSourceCopyPropertiesAtIndex(source, 0, noCache) as? [CFString: Any],
-      props[kCGImagePropertyOrientation] as? Int ?? 1 == 1,
-      let image = CGImageSourceCreateImageAtIndex(source, 0, noCache)
+      var image = CGImageSourceCreateImageAtIndex(source, 0, noCache)
     else { return nil }
+    let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
+    if orientation != 1 {
+      #if TURNED_PICTURES
+        guard (1...8).contains(orientation),
+          let turned = TurnedPicture.image(image, orientation: orientation)
+        else { return nil }
+        image = turned
+      #else
+        return nil
+      #endif
+    }
     let file = CGImageSourceCopyProperties(source, noCache) as? [CFString: Any]
     let bytes = file?[kCGImagePropertyFileSize] as? Int ?? image.bytesPerRow * image.height
     return (image, CGSize(width: image.width, height: image.height), bytes)
@@ -147,3 +157,84 @@ enum ImagePixels {
     return result == kvImageNoError ? context.makeImage() : nil
   }
 }
+
+#if TURNED_PICTURES
+  /// A picture that its file turns, upright. It is decoded each time that Core Graphics reads its
+  /// pixels, and they are freed after the read.
+  private final class TurnedPicture {
+    private let stored: CGImage, orientation: Int, width: Int, height: Int, info: CGBitmapInfo
+    private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    private init(_ stored: CGImage, _ orientation: Int) {
+      (self.stored, self.orientation) = (stored, orientation)
+      let sides = (stored.width, stored.height)
+      (width, height) = orientation < 5 ? sides : (sides.1, sides.0)
+      let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(stored.alphaInfo)
+      let alpha: CGImageAlphaInfo = isOpaque ? .noneSkipLast : .premultipliedLast
+      info = CGBitmapInfo(rawValue: alpha.rawValue)
+    }
+
+    static func image(_ stored: CGImage, orientation: Int) -> CGImage? {
+      let picture = TurnedPicture(stored, orientation)
+      let (width, height) = (picture.width, picture.height)
+      var callbacks = CGDataProviderDirectCallbacks(
+        version: 0,
+        getBytePointer: {
+          Unmanaged<TurnedPicture>.fromOpaque($0!).takeUnretainedValue().pixels()
+        },
+        releaseBytePointer: { info, pixels in
+          let picture = Unmanaged<TurnedPicture>.fromOpaque(info!).takeUnretainedValue()
+          munmap(UnsafeMutableRawPointer(mutating: pixels), picture.width * picture.height * 4)
+        }, getBytesAtPosition: nil,
+        releaseInfo: { Unmanaged<TurnedPicture>.fromOpaque($0!).release() })
+      let held = Unmanaged.passRetained(picture)
+      guard
+        let provider = CGDataProvider(
+          directInfo: held.toOpaque(), size: off_t(width * height * 4), callbacks: &callbacks)
+      else {
+        held.release()
+        return nil
+      }
+      return CGImage(
+        width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+        bytesPerRow: width * 4, space: space, bitmapInfo: picture.info, provider: provider,
+        decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    /// Memory that the system has back at once. `malloc` keeps large blocks for a while.
+    private func pages() -> UnsafeMutableRawPointer? {
+      let size = width * height * 4
+      let pages = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
+      return pages == MAP_FAILED ? nil : pages
+    }
+
+    private func pixels() -> UnsafeRawPointer? {
+      guard let decoded = pages() else { return nil }
+      defer { munmap(decoded, width * height * 4) }
+      var format = vImage_CGImageFormat(
+        bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: .passUnretained(Self.space),
+        bitmapInfo: info, version: 0, decode: nil, renderingIntent: .defaultIntent)
+      var from = vImage_Buffer(
+        data: decoded, height: UInt(stored.height), width: UInt(stored.width),
+        rowBytes: stored.width * 4)
+      let error = autoreleasepool {
+        vImageBuffer_InitWithCGImage(
+          &from, &format, nil, stored, vImage_Flags(kvImageNoAllocate))
+      }
+      guard error == kvImageNoError, let upright = pages() else { return nil }
+      var to = vImage_Buffer(
+        data: upright, height: UInt(height), width: UInt(width), rowBytes: width * 4)
+      // Quarter turns to the left, by the orientations 1 to 8.
+      let turns: [UInt8] = [0, 0, 2, 2, 3, 3, 1, 1]
+      vImageRotate90_ARGB8888(&from, &to, turns[orientation - 1], [0, 0, 0, 0], 0)
+      if [2, 4, 5, 7].contains(orientation) {
+        let pixels = upright.assumingMemoryBound(to: UInt32.self)
+        for row in 0..<height {
+          var row = UnsafeMutableBufferPointer(start: pixels + row * width, count: width)
+          row.reverse()
+        }
+      }
+      return UnsafeRawPointer(upright)
+    }
+  }
+#endif

@@ -897,6 +897,7 @@ pub(super) fn host_defines(
         (flags.authored_inert, "AUTHORED_INERT"),
         (hooks.colour_scopes, "COLOUR_SCOPES"),
         (hooks.uniform, "UNIFORM"),
+        (hooks.uniform, "TURNED_PICTURES"),
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),

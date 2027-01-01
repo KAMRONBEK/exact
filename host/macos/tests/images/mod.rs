@@ -505,3 +505,23 @@ component App:
         false,
     );
 }
+
+#[test]
+#[ignore = "compiles the picture decoder"]
+fn a_picture_that_its_file_turns_is_upright_without_being_decoded() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("main.swift");
+    let program = concat!(
+        include_str!("../../../../apple/image-pipeline/ImagePixels.swift"),
+        include_str!("TurnedPictures.swift"),
+    );
+    fs::write(&source, program).unwrap();
+    let mut swift = Command::new("xcrun");
+    swift.args(["swift", "-D", "TURNED_PICTURES"]).arg(&source);
+    let output = swift.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
