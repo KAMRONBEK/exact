@@ -122,6 +122,47 @@ fn seeded_before_unload_can_keep_the_window_until_an_action_closes_it() {
 }
 
 #[test]
+fn seeded_before_unload_reads_the_reports_of_mounted_editors() {
+    let source = r#"component App:
+  collect:
+    saving: bool = any
+  state asked = false
+  action before:
+    if saving:
+      asked = true
+      preventDefault()
+  view:
+    column beforeunload=before:
+      text (asked ? "Still saving" : "Ready")
+      Editor()
+component Editor:
+  state busy = true
+  report:
+    saving = busy
+  action finish:
+    busy = false
+  view:
+    button (busy ? "Finish" : "Saved") press=finish
+"#;
+    page_worker(source, |input, pages| {
+        let frame = wait_for(input, pages, |f| target(f, "Finish").is_some());
+        input.send(Action::Presented(frame.receipt.id)).unwrap();
+        input.send(Action::RequestClose).unwrap();
+        let held = wait_for(input, pages, |f| {
+            f.closes || f.receipt.id != frame.receipt.id
+        });
+        assert!(!held.closes, "the close did not wait for the editor");
+        input.send(Action::Presented(held.receipt.id)).unwrap();
+        let finish = target(&held, "Finish").unwrap();
+        input.send(Action::Press(finish)).unwrap();
+        let saved = wait_for(input, pages, |f| target(f, "Saved").is_some());
+        input.send(Action::Presented(saved.receipt.id)).unwrap();
+        input.send(Action::RequestClose).unwrap();
+        wait_for(input, pages, |f| f.closes);
+    });
+}
+
+#[test]
 fn seeded_before_unload_hears_the_input_that_waits_for_a_paint() {
     let source = r#"component App:
   state edits = 0

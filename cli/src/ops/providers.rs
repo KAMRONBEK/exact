@@ -26,7 +26,7 @@ pub(super) const UNIFORM_FLAGS: &str = "--cfg exact_tier2_text --cfg exact_typog
     --cfg exact_canvas_images --cfg exact_vectors --cfg exact_box_paint --cfg exact_background_layers";
 
 /// Let Cargo rebuild just the engine and its dependents when a guard gains a reporter.
-fn select_reports(cargo: &mut Command, plan: &exact_plan::Plan) {
+pub(super) fn select_reports(cargo: &mut Command, plan: &exact_plan::Plan) {
     let reads = exact_core_plan::native_tables::mounted_reports(plan);
     cargo.env("EXACT_DESKTOP_REPORTS", if reads { "1" } else { "0" });
 }
