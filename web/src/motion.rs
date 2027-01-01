@@ -4,6 +4,7 @@ use crate::{control_emission::pick, projection::Page};
 use exact_kernel_style::{PropId, StyleId};
 use exact_motion::animation::{Animations, FillMode};
 use exact_plan::EventKind;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -106,7 +107,7 @@ pub(crate) fn check(
                         .into_iter()
                         .map(|(text, timing)| (text, timing.map(|timing| layouts.timing(timing))))
                         .collect();
-                    layouts.sites.insert(site, (id, moves));
+                    layouts.sites.insert(site, Choices(id, moves));
                 }
             }
             if choices.is_empty() {
@@ -123,7 +124,7 @@ pub(crate) fn check(
                     Ok(scrolls) => {
                         census.motion.exit_embed = census.embed.is_some();
                         census.motion.exit_fields |= scrolls;
-                        census.motion.exits.insert(site, (id, choices));
+                        census.motion.exits.insert(site, Choices(id, choices));
                     }
                     // The exit still plays when the dialog or popover closes in place.
                     Err(_) if closes => {}
@@ -155,11 +156,21 @@ fn layout_timing(transitions: &exact_motion::Transitions) -> Result<Option<Strin
         .then(|| format!("[{duration},{delay},'{easing}'{}]", pick(spring, ",1"))))
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "exact_plan::BindingsId")]
+struct Binding(u32);
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Choices<T>(
+    #[serde(with = "Binding")] exact_plan::BindingsId,
+    BTreeMap<String, T>,
+);
+
 /// The elements whose layout changes play, and the timings they share.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Layouts {
     /// The timing that each authored value selects. `None` moves the box at once.
-    sites: BTreeMap<usize, (exact_plan::BindingsId, BTreeMap<String, Option<usize>>)>,
+    sites: BTreeMap<usize, Choices<Option<usize>>>,
     timings: Vec<String>,
 }
 
@@ -173,13 +184,13 @@ impl Layouts {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Motion {
     pan: bool,
     /// The dialogs and popovers whose exit plays as they close.
     closing: BTreeMap<usize, Closing>,
     layouts: Layouts,
-    exits: BTreeMap<usize, (exact_plan::BindingsId, BTreeMap<String, String>)>,
+    exits: BTreeMap<usize, Choices<String>>,
     exit_fields: bool,
     exit_embed: bool,
     wasm: bool,
@@ -261,7 +272,7 @@ impl Motion {
         scope: &crate::expr::Scope,
         site: usize,
     ) -> Result<Option<String>, String> {
-        let Some((id, texts)) = self.layouts.sites.get(&site) else {
+        let Some(Choices(id, texts)) = self.layouts.sites.get(&site) else {
             return Ok(None);
         };
         number(plan, scope, *id, |text| texts.get(text).copied().flatten()).map(Some)
@@ -270,7 +281,7 @@ impl Motion {
     /// Whether `expr` is an exit that plays in place or a layout timing, and state can change it.
     pub(crate) fn live_choice(&self, plan: &Plan, expr: exact_plan::Code) -> bool {
         let exits = self.closing.values().map(|c| c.binding);
-        let mut ids = exits.chain(self.layouts.sites.values().map(|(id, _)| *id));
+        let mut ids = exits.chain(self.layouts.sites.values().map(|row| row.0));
         ids.any(|id| plan.binding(id).expr == expr) && crate::active::reads_state(plan, expr)
     }
 
@@ -378,7 +389,7 @@ impl Motion {
         site: usize,
         functions: &mut crate::shapes::ViewFunctions,
     ) -> Result<String, String> {
-        let Some((id, choices)) = self.exits.get(&site) else {
+        let Some(Choices(id, choices)) = self.exits.get(&site) else {
             return Ok(String::new());
         };
         let mut scope = scope.clone();
@@ -414,15 +425,13 @@ impl Motion {
         let modes = crate::mode::retained(plan)
             || matches!(plan.facts.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
         let tint = exact_motion::Property::TintColor.css_name();
-        let tints = plan
-            .keyframes
-            .iter()
-            .any(|rule| plan.str(rule.css).contains(tint))
-            && (self
-                .exits
-                .values()
-                .any(|(_, choices)| choices.values().any(|effect| effect.contains(tint)))
-                || crate::keyframes::stylesheet(plan, BTreeSet::new()).contains(tint));
+        let tints =
+            plan.keyframes
+                .iter()
+                .any(|rule| plan.str(rule.css).contains(tint))
+                && (self.exits.values().any(|Choices(_, choices)| {
+                    choices.values().any(|effect| effect.contains(tint))
+                }) || crate::keyframes::stylesheet(plan, BTreeSet::new()).contains(tint));
         let mut script = include_str!("exit.js").to_owned();
         for (key, selected) in [
             ("tints", tints),
@@ -640,8 +649,9 @@ fn number(
 }
 
 /// The exits of one dialog or popover, which play in place when it closes.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Closing {
+    #[serde(with = "Binding")]
     binding: exact_plan::BindingsId,
     dialog: bool,
     popover: bool,
@@ -652,7 +662,7 @@ struct Closing {
     names: BTreeSet<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct ClosingExit {
     /// The exit as authored.
     css: String,

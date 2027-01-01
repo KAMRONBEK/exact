@@ -6,8 +6,14 @@ use std::sync::Arc;
 
 pub(crate) const FIX: &str = "Correct `host.web.pictureCache` in app.json, or remove it";
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(remote = "SlotsId")]
+struct Account(u32);
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct KeptPictures {
     /// The root state that names the signed-in account.
+    #[serde(with = "Account")]
     pub account: SlotsId,
     sources: Vec<String>,
 }

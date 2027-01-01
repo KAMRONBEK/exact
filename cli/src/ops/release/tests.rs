@@ -162,7 +162,7 @@ fn a_web_bundle_measures_only_its_largest_page() {
             development,
             fragment: None,
         };
-        let site = publish_web(&options, "test");
+        let site = web::publish_web(&options, "test", None);
         let files = site.result["files"].as_array().unwrap();
         assert!(!files.is_empty());
         assert!(files.iter().all(|f| f.get("brotli").is_none()));
@@ -484,5 +484,69 @@ fn a_refused_build_names_the_app_of_an_earlier_one() {
             last,
             &format!("{} is from an earlier build.", old.display())
         );
+    }
+}
+
+#[test]
+fn only_a_web_release_exports_a_request_server() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    for name in ["app.contract", "app.json", "app.ts"] {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/tests/request-public");
+        std::fs::copy(fixture.join(name), root.join(name)).unwrap();
+    }
+    let run = |s: &str| {
+        let args = s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        crate::run(&args, root)
+    };
+    let built = run("build web --release --out dist --request-server --public-source lookup");
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let private = &built.result["request_server"];
+    let file = Path::new(private["path"].as_str().unwrap());
+    assert!(file.is_file() && !file.starts_with(root.join("dist")));
+    let pin = private["sha256"].as_str().unwrap();
+    assert_eq!(pin, exact_toolchain::digest(&std::fs::read(file).unwrap()));
+    use exact_static_web::request;
+    use std::time::Duration;
+    let server = request::load_public(&root.join("dist"), file, pin, &["lookup"]).unwrap();
+    let limits = request::Limits {
+        requests: 1,
+        waves: 1,
+        reply_bytes: 1024,
+        total_bytes: 1024,
+        fetch_timeout: Duration::from_secs(5),
+        render_timeout: Duration::from_secs(10),
+    };
+    let answer = request::render_public::<std::io::Empty>(
+        &server,
+        "/details/7",
+        limits,
+        |_| panic!("unexpected GET"),
+        |ask| {
+            assert_eq!(ask.source, "lookup");
+            Ok(json!({"title": "Seven"}))
+        },
+    )
+    .unwrap();
+    assert_eq!(answer.status, 200, "{answer:?}");
+    assert!(answer.html.contains(">Seven</h1>"));
+    assert!(
+        built.text.contains(&format!(
+            "Private request server {}\nSHA-256 {pin}",
+            file.display()
+        )),
+        "{}",
+        built.text
+    );
+
+    for command in [
+        "build web --public-source lookup",
+        "build web --request-server",
+        "build web --plan --release --request-server",
+        "build ios --release --request-server",
+    ] {
+        let refused = run(command);
+        assert_ne!(refused.exit_code, 0, "{command}");
+        assert!(refused.findings[0].message.contains("--request-server"));
     }
 }

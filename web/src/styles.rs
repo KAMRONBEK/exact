@@ -436,7 +436,7 @@ pub(crate) fn paired_shadow(style: &StyleProps) -> bool {
 /// What the colours of a page say about its scheme. A page follows the system when a colour has a
 /// `pair`, or when it takes `system` colours and none is `fixed`. A fixed colour was chosen for a
 /// light page.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Sides {
     pub pair: bool,
     pub system: bool,

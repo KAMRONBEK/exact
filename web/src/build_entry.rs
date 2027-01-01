@@ -323,13 +323,19 @@ fn publish(
                     ("assets", prepared.assets.len()),
                 ]
             });
-            let published = output::emit_plan(&options.out, &prepared.plan).and_then(|()| {
+            let server = prepared
+                .server
+                .map(|server| server.archive(census, &prepared.plan))
+                .transpose();
+            let published = server.and_then(|server| {
+                output::emit_plan(&options.out, &prepared.plan)?;
                 output::publish_recorded(
                     &options.out,
                     prepared.files,
                     prepared.receipt,
                     &mut prepared.assets,
                     measure,
+                    server,
                 )
             });
             match published {

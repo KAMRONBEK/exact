@@ -252,7 +252,7 @@ pub struct ChunkCapabilities {
 }
 
 /// The workers that the providers of an app's own modules can start.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Workers {
     /// From a file of `modules/web`.
     pub own: bool,

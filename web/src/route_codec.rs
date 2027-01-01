@@ -40,8 +40,9 @@ pub(crate) struct CodecSpec {
     has_open_window: bool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Options {
+    #[serde(with = "ExternalPaths")]
     pub(crate) external_paths: contract_syntax::ExternalPaths,
     pub(crate) client_shell: bool,
     /// The document of an embedded app stands for all of its routes.
@@ -71,6 +72,13 @@ pub(crate) struct Options {
     /// A `reset` in any tab ends them. In a tab that hears of it the keys go at once, because the
     /// turn can be deferred or refused. The next accepted turn clears the screen (`routeRestart`).
     pub(crate) restored: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(remote = "contract_syntax::ExternalPaths")]
+struct ExternalPaths {
+    prefixes: Vec<String>,
+    exact: Vec<String>,
 }
 
 pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), String> {

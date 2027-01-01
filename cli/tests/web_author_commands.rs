@@ -35,6 +35,14 @@ fn check(command: &str) -> Option<Result<(), String>> {
         }
         _ => return None,
     };
+    if exact.starts_with(&["build", "web"]) {
+        let args = exact.iter().copied().map(str::to_owned).collect::<Vec<_>>();
+        return Some(
+            exact_cli::parse::parse(&exact_cli::grammar(), &args, std::path::Path::new("."))
+                .map(|_| ())
+                .map_err(|errors| errors[0].message.clone()),
+        );
+    }
     let Some(("--static-web", args)) = exact.split_first().map(|(mode, args)| (*mode, args)) else {
         return Some(Err(
             "Use exact --static-web build APP --out DIRECTORY".into()
@@ -86,7 +94,8 @@ fn documented_web_builds_parse() {
 #[test]
 fn seeded_web_build_spellings_are_refused() {
     for (command, expected) in [
-        ("exact build web APP", "Use exact --static-web"),
+        ("exact build web APP", "takes no target"),
+        ("exact build web --public-source", "--public-source"),
         (
             "cargo run -p exact-static-web -- build APP",
             "package exact-cli",

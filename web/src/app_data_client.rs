@@ -6,7 +6,7 @@ use exact_plan::{ResourcesId, ResourcesRow};
 use std::path::Path;
 
 /// The instance of `app.ts` that `dataActor` keeps (LLP 1192 D1).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Client {
     sources: Vec<String>,
     /// What the `net.websocket` lines of `app.ts` allow, as sources of a content security policy.

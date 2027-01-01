@@ -22,8 +22,13 @@ use transport::Budget;
 #[path = "request_document.rs"]
 mod interactive;
 use interactive::{Answers, Recipe, Shell};
+#[path = "request_archive.rs"]
+mod archive;
 #[path = "request_public.rs"]
 mod public;
+pub(crate) use archive::Archive;
+use archive::Pages;
+pub use archive::{build_public, load_public, load_public_at};
 use public::Asked;
 pub use public::{Ask, Resolve};
 pub use transport::{Get, Limits, Upstream};
@@ -93,14 +98,10 @@ pub struct Server {
     interactive: BTreeMap<usize, (Policy, Option<Shell>)>,
     /// The rendered routes that a page with a script can open in place.
     opened: BTreeSet<usize>,
-    documents: Vec<(String, String)>,
+    pages: Pages,
     missing: String,
-    title: String,
     lang: Option<String>,
     scheme: &'static str,
-    fonts: String,
-    app_head: String,
-    viewport: String,
     options: crate::routes::codec::Options,
     asset_urls: Arc<BTreeMap<String, String>>,
     asset_dims: Arc<BTreeMap<String, (u32, u32)>>,
@@ -108,9 +109,7 @@ pub struct Server {
     data_symbols: bool,
     control_paint: BTreeMap<usize, String>,
     control_aliases: BTreeMap<usize, usize>,
-    mode_css: BTreeMap<(String, usize), String>,
     pointer: crate::viewport_pointer::Sheet,
-    sides: projection::styles::Sides,
     page_scroll: crate::page_scroll::Facts,
 }
 
@@ -120,7 +119,8 @@ pub fn prepare(app: &Path) -> Result<Server, Vec<Diagnostic>> {
 }
 
 /// Prepare as [`prepare`] does, for a host that answers the named sources of `app.ts` itself with
-/// [`render_public`]. Name only sources whose answer any visitor may read.
+/// [`render_public`]. Name only sources whose answer any visitor may read. To deploy without
+/// the app directory, use [`build_public`] at build time and [`load_public`] at startup.
 pub fn prepare_public(app: &Path, sources: &[&str]) -> Result<Server, Vec<Diagnostic>> {
     compile(app, sources, None)
 }
@@ -137,14 +137,13 @@ pub fn prepare_public_at(
     sources: &[&str],
     origin: &str,
 ) -> Result<Server, Vec<Diagnostic>> {
-    let origin = serving_origin(origin).ok_or_else(|| {
-        vec![Diagnostic::new(
-            crate::diagnostic::USAGE,
-            "Supply https://host[:port] without a path. HTTP is allowed only on loopback.",
-        )]
-    })?;
+    let origin = serving_origin(origin)
+        .ok_or_else(|| vec![Diagnostic::new(crate::diagnostic::USAGE, ORIGIN_USAGE)])?;
     compile(app, sources, Some(origin))
 }
+
+const ORIGIN_USAGE: &str =
+    "Supply https://host[:port] without a path. HTTP is allowed only on loopback.";
 
 fn serving_origin(input: &str) -> Option<String> {
     let (_, authority) = input.split_once("://")?;
@@ -166,6 +165,17 @@ fn serving_origin(input: &str) -> Option<String> {
 pub(crate) struct Preparation {
     public: BTreeSet<String>,
     origin: Option<String>,
+    export: bool,
+}
+
+impl Preparation {
+    fn for_export(sources: &[&str]) -> Box<Self> {
+        Box::new(Self {
+            public: archive::names(sources),
+            origin: None,
+            export: true,
+        })
+    }
 }
 
 fn compile(
@@ -181,8 +191,9 @@ fn compile(
     };
     let mut census = Census::default();
     census.prepare_requests = Some(Box::new(Preparation {
-        public: sources.iter().map(|name| name.to_string()).collect(),
+        public: archive::names(sources),
         origin,
+        export: false,
     }));
     let prepared = crate::prepare_recorded(&build, &mut census)?;
     Ok(*prepared.server.expect("request preparation selected"))
@@ -271,7 +282,7 @@ fn request_index(
             let name = exact_plan::authored_source(source);
             let message = format!(
                 "Source `{name}` needs the serving origin. Call request::prepare_at or \
-                 request::prepare_public_at with the deployment origin."
+                 request::prepare_public_at, or load a release with request::load_public_at."
             );
             return Err(Box::new(Diagnostic::new(crate::diagnostic::USAGE, message)));
         };
@@ -294,7 +305,19 @@ impl Server {
         census: &Census,
         shared: &route_documents::Shared,
         files: &BTreeMap<String, Vec<u8>>,
-        openers: &native_route::Openers,
+        openers: native_route::Openers,
+        keys: BTreeMap<String, crate::tab_keys::Selection>,
+    ) -> Result<Self, Box<Diagnostic>> {
+        let pages = Pages::new(shared, openers, keys)?;
+        Self::from_pages(plan, census, pages, files, false)
+    }
+
+    fn from_pages(
+        plan: &Plan,
+        census: &Census,
+        shared: Pages,
+        files: &BTreeMap<String, Vec<u8>>,
+        loading: bool,
     ) -> Result<Self, Box<Diagnostic>> {
         let routing = plan.shared_routing();
         let routes = routing
@@ -308,7 +331,6 @@ impl Server {
                 .transpose()
                 .map_err(|e| projection::unsupported(e.to_string()))?
                 .unwrap_or_default()
-                .replacen(crate::head::METADATA_END, "", 1)
         } else {
             String::new()
         };
@@ -316,13 +338,15 @@ impl Server {
             .prepare_requests
             .as_ref()
             .expect("request preparation selected");
+        let verify_all = loading || config.export;
         let public = &config.public;
         public::check(plan, public).map_err(projection::unsupported)?;
-        let recipe = Recipe::new(plan, census, shared, files, public);
+        let recipe = Recipe::new(plan, census, &shared, files, public);
         let packages = public::package_reads(plan);
         let mut policies = BTreeMap::new();
         let mut interactive = BTreeMap::new();
-        // The one document of a client shell has the markup of its root page.
+        // The one document of a client shell has the markup of its root page. It comes first, so that
+        // it is the shell of each request page: the host sends its policy with all of them.
         let one = (shared
             .client_shell
             .then(|| crate::routes::requests::samples(plan)))
@@ -333,30 +357,45 @@ impl Server {
             .routes
             .iter()
             .map(|(sample, file)| (sample.clone(), sample.as_str(), file.as_str()));
-        for (sample, published, file) in own.chain(one) {
-            if let Some(i) = plan.route_pattern(&sample) {
-                if plan.routes[i].render == RenderPolicy::Request && !policies.contains_key(&i) {
-                    policies.insert(i, policy(plan, &routes, &sample, None));
-                    let shell = |policy| {
-                        let html = std::str::from_utf8(files.get(file)?).ok()?;
-                        let page = (published, file);
-                        Some(
-                            match Shell::new(plan, census, &recipe, shared, page, html) {
-                                Ok(shell) => (policy, Some(shell)),
-                                Err(why) => (Policy::Refuse(why), None),
-                            },
-                        )
-                    };
-                    let row = match policy(plan, &routes, &sample, Some(public)) {
-                        policy @ Policy::Render(..) => {
-                            match public::required_package(plan, &packages, i) {
-                                Some(why) => Some((Policy::Refuse(why), None)),
-                                None => shell(policy),
-                            }
-                        }
-                        policy => Some((policy, None)),
-                    };
-                    interactive.extend(row.map(|row| (i, row)));
+        for (sample, published, file) in one.chain(own) {
+            let Some(i) = plan.route_pattern(&sample) else {
+                continue;
+            };
+            if plan.routes[i].render != RenderPolicy::Request {
+                continue;
+            }
+            policies
+                .entry(i)
+                .or_insert_with(|| policy(plan, &routes, &sample, None));
+            let (decision, shell) = interactive.entry(i).or_insert_with(|| {
+                let mut decision = policy(plan, &routes, &sample, Some(public));
+                if matches!(decision, Policy::Render(..)) {
+                    if let Some(why) = public::required_package(plan, &packages, i) {
+                        decision = Policy::Refuse(why);
+                    }
+                }
+                (decision, None)
+            });
+            // A pattern and its concrete entries share a policy and one rendering shell.
+            // Export and load also verify each entry and pages left to a browser guard.
+            let keep = matches!(decision, Policy::Render(..)) && shell.is_none();
+            if matches!(decision, Policy::Refuse(_)) || !keep && !verify_all {
+                continue;
+            }
+            let html = files
+                .get(file)
+                .and_then(|bytes| std::str::from_utf8(bytes).ok());
+            let page = html
+                .ok_or_else(|| "Missing request document".to_owned())
+                .and_then(|html| {
+                    Shell::new(plan, census, &recipe, &shared, (published, file), html)
+                });
+            match page {
+                Ok(page) if keep => *shell = Some(page),
+                Ok(_) => {}
+                Err(why) => {
+                    *decision = Policy::Refuse(format!("{why} ({file})"));
+                    *shell = None;
                 }
             }
         }
@@ -364,13 +403,13 @@ impl Server {
             .iter()
             .filter_map(|(&i, p)| matches!(p, Policy::Render(..)).then_some(i));
         let rendered: BTreeSet<usize> = rendered.collect();
-        let opened = |&route: &usize| openers.open(plan, Some(route), &rendered);
+        let opened = |&route: &usize| shared.openers.open(plan, Some(route), &rendered);
         let opened = rendered.iter().copied().filter(opened).collect();
         let serves = interactive.values().any(|(_, shell)| shell.is_some());
         let request = (serves || !rendered.is_empty())
             .then(|| {
-                // A check admits the graph before deployment. Only a server issues GETs.
-                let index = if census.check_only {
+                // Checks and exports admit the graph before the host binds the serving origin.
+                let index = if census.check_only || config.export {
                     routing.index
                 } else {
                     request_index(plan, routing.index, config.origin.as_deref())?
@@ -381,18 +420,12 @@ impl Server {
         Ok(Self {
             request,
             policies,
-            recipe,
             interactive,
             opened,
             routes,
-            documents: shared.routes.to_vec(),
             missing,
-            title: shared.title.into(),
             lang: census.lang.clone(),
             scheme: census.edit_scheme,
-            fonts: shared.fonts.into(),
-            app_head: shared.app_head.into(),
-            viewport: shared.viewport_meta.clone()?,
             options: plan.facts.route_options.clone(),
             asset_urls: plan.facts.asset_urls.clone(),
             asset_dims: plan.facts.asset_dims.clone(),
@@ -400,9 +433,9 @@ impl Server {
             data_symbols: plan.facts.data_symbols,
             control_paint: census.control_paint.clone(),
             control_aliases: census.control_aliases.clone(),
-            mode_css: shared.control_mode_css.clone(),
             pointer: census.pointer.clone(),
-            sides: shared.control_sides,
+            recipe,
+            pages: shared,
             page_scroll: crate::page_scroll::facts(plan),
         })
     }
@@ -481,7 +514,7 @@ impl Server {
             let document = match (shell, answers) {
                 (Some(shell), Some(answers)) => {
                     let address = (url, canonical.as_str());
-                    shell.document(&self.recipe, &settled, &self.documents, address, answers)?
+                    shell.document(&self.recipe, &settled, &self.pages.routes, address, answers)?
                 }
                 _ => self.document(&settled, self.opened.contains(&route), atom_css)?,
             };
@@ -511,13 +544,13 @@ impl Server {
         census.edit_scheme = self.scheme;
         census.control_paint.clone_from(&self.control_paint);
         census.control_aliases.clone_from(&self.control_aliases);
-        census.mode_css.clone_from(&self.mode_css);
+        census.mode_css.clone_from(&self.recipe.mode_css);
         census.pointer.clone_from(&self.pointer);
         let mut page = projection::project_plan(
             Plan::for_projection(&source, settled.plan()),
             settled,
             None,
-            &self.documents,
+            &self.pages.routes,
             &mut census,
             (false, false),
         )
@@ -534,7 +567,7 @@ impl Server {
             ));
         }
         page.part_style.push_str(atom_css);
-        page.app_head.clone_from(&self.app_head);
+        page.app_head.clone_from(&self.pages.app_head);
         if crate::grouped::selected(&source) {
             page.grouped_style = crate::grouped::document_sheet(&source, settled, false, false);
         }
@@ -543,19 +576,19 @@ impl Server {
             &source,
             &mut census,
             &page,
-            &self.fonts,
+            &self.pages.fonts,
             insets,
-            self.sides,
+            self.pages.control_sides,
             None,
             &source.facts.replies.icons,
         )
         .map_err(|d| Answer::refused(d.message))?;
         let html = output::open_document(
-            &self.title,
+            &self.pages.title,
             crate::texts::document(&source, self.lang.as_deref()),
             &page,
             (census.ink_order, &sheets.root_css, self.pointer.sheets().1),
-            &self.viewport,
+            &self.pages.viewport,
             false,
         );
         Ok(Answer::document(

@@ -1450,7 +1450,8 @@ fn request_document_styles_the_atom_icon() {
         r#"text id testId="detail""#,
         r#"text "Hi @ada there" markup="markdown" atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="symbol:person", title="", color="", backgroundColor="", direction="", ariaLabel="")]"#,
     );
-    let server = server(&format!("atom mention prefix=\"@\"\n{source}"));
+    let dir = app(&format!("atom mention prefix=\"@\"\n{source}"));
+    let server = prepare(dir.path()).unwrap();
     let (answer, _) = serve(&server, DETAIL, LIMITS, answers);
     assert!(
         answer.html.contains(r#"data-exact-icon="symbol:person""#),
@@ -1461,6 +1462,13 @@ fn request_document_styles_the_atom_icon() {
         .html
         .contains(r#"[data-exact-icon="symbol:person"]::before"#));
     assert!(answer.html.contains("[data-exact-atom]{border-radius"));
+    assert!(answer
+        .html
+        .contains("[data-exact-atom-press]{cursor:pointer}"));
+    let loaded = interactive_tests::load_release(dir.path());
+    let (page, _) = serve(&loaded, DETAIL, LIMITS, answers);
+    assert_eq!(page.status, 200, "{:?}", page.refusal);
+    assert!(page.html == answer.html);
 }
 
 #[test]

@@ -702,7 +702,7 @@ pub(crate) const RELOAD: &str = concat!("<script>", include_str!("back-reload.js
 
 /// The pages that can open another one in place: those with a script, if an action writes the
 /// address or the app follows its links itself. Each has its route and the routes it cannot draw.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Openers(Vec<(Option<usize>, BTreeSet<String>)>);
 
 impl Openers {

@@ -396,11 +396,15 @@ impl Sheet {
         }
     }
 
+    pub(crate) fn classes(&self) -> impl Iterator<Item = Class> + '_ {
+        self.entries
+            .iter()
+            .filter_map(|e| Some((e.class_name.clone()?, e.css.clone())))
+    }
+
     /// The classes that a published document declares.
     pub(crate) fn classes_in(&self, head: &str) -> Vec<Class> {
-        let class = |e: &Entry| Some((e.class_name.clone()?, e.css.clone()));
-        let classes = self.entries.iter().filter_map(class);
-        classes
+        self.classes()
             .filter(|(name, _)| head.contains(&format!(".{name}{{")))
             .collect()
     }

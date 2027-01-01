@@ -6,8 +6,10 @@ use exact_kernel_style::{NodeType, PropId, RoleAxis, ROLE_KEYS};
 use exact_plan::{ArmsId, EventKind, NodesId, NodesRow};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Selection {
+    // A request writes the markers. Its listener is already in the published script.
+    #[serde(skip)]
     pub(crate) script: Option<Script>,
     pub(crate) authored: BTreeSet<u32>,
     /// The groups marked with data-exact-arrows.
