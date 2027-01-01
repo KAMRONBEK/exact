@@ -689,6 +689,7 @@ impl Effect {
 }
 
 mod paint_scene;
+pub use paint_scene::part_of_source;
 pub(crate) use paint_scene::*;
 
 /// The open dialogs' nodes, in the order they were opened.

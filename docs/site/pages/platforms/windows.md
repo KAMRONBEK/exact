@@ -271,9 +271,28 @@ component App:
       text (open ? "Details are open" : "Details are closed") testId="state"
 ```
 
-A second call with another `source` moves the open panel there. Without a `source` or a `position-anchor`, the panel opens in the middle of the window. `togglePopover` opens a closed panel and closes an open one. These commands also open a menu with `role="menu"`, but not the menu of an icon in the notification area.
+A second call with another `source` moves the open panel there. To point at a part of the source, such as a word in a picture, add [`sourceRect`](../interactions.md#popovers). Without a `source` or a `position-anchor`, the panel opens in the middle of the window. `togglePopover` opens a closed panel and closes an open one. These commands also open a menu with `role="menu"`, but not the menu of an icon in the notification area.
 
-`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. iOS and Android refuse `toggle` on a popover, and Windows refuses it on a `dialog`. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
+`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. iOS and Android refuse `toggle` on a popover. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
+
+**Hear that a dialog opened.** A `dialog` runs `close` when it closes. Add `popover` and it also runs `toggle`, whether `showModal` or `showPopover` opens it. When a modal dialog closes, `close` runs first. If one action opens the dialog and closes it again, `toggle` does not run.
+
+```contract
+component App:
+  state state = "Closed"
+  action ask:
+    showModal("rename")
+  action done:
+    close("rename")
+  action changed(e: ToggleEvent):
+    state = (e.newState == "open" ? "Open" : "Closed")
+  view:
+    column gap=12:
+      button "Rename" press=ask
+      dialog id="rename" popover="auto" aria-label="Rename" toggle=changed:
+        button "Done" press=done
+      text state
+```
 
 ## Add a menu bar
 
@@ -727,7 +746,7 @@ $to.Dispose(); $copy.Dispose()
 | Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part or a list of cuts, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these transforms, `visibility`, `opacity` and `background-color`, also on exit. | Transitions and `keyframes` of other properties, `-exact-layout-transition`, `sharedElement`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
-| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, fields, pictures and links inside a system menu, and `sourceRect`, `selectionStart` and `selectionEnd` in `showPopover` |
+| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, fields, pictures and links inside a system menu, and `selectionStart` and `selectionEnd` in `showPopover` |
 | Commands | `copyText`, `openURL`, `saveFile` with text, [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file) from a press, `setScheme`, [`setMode`](../forma.md#app-modes), [`setDial`](../forma.md#let-a-person-change-a-dial), [`setLocale`](../contract.md#translated-text), [`setSelectionRange` and `setRangeText`](../contract-grammar.md#focus-and-selection), `motion(id, then=action)`, `motion(transition="none")`, `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `setSelectionRange` with `then=` and `openWindow` |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) | `keyup`, `keycapture` |

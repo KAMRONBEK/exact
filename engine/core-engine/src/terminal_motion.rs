@@ -32,6 +32,18 @@ pub struct MotionStyle {
     pub timeline: Option<Box<TimelineStyle>>,
 }
 
+impl MotionStyle {
+    /// Whether the box is styled to show away from its place in the layout, or an animation can
+    /// move it.
+    pub fn moves(&self) -> bool {
+        self.scale != [1.; 2]
+            || self.translate != [0.; 4]
+            || self.degrees != 0.
+            || self.list.as_deref().is_some_and(|list| list != "none")
+            || self.animation.is_some()
+    }
+}
+
 /// The drag timelines that a node names, each by the number that the plan gives its name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimelineStyle {

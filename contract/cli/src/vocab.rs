@@ -736,7 +736,7 @@ fn command_text(name: &str) -> String {
         "setSelectionRange" => r#"; `setSelectionRange(id, start, end[, direction])` selects a range in a field. Focus the field first on iOS, Android and Windows. iOS refuses the direction. For a textarea caret on iOS and macOS, use equal offsets and replace the direction with `affinity="upstream"` or `affinity="downstream"` to choose a line at a soft wrap"#,
         "removeAllRanges" => "; `removeAllRanges()` clears the document selection on the web, macOS and Linux",
         "showModal" => "; `showModal(id)` opens a `dialog` and `close(id)` closes it",
-        "showPopover" | "hidePopover" | "togglePopover" => "; `showPopover(id)` and `hidePopover(id)` open and close a popover on web, iOS, macOS, Windows and Linux. `togglePopover(id)` does either. On iOS, iPadOS and macOS, show and toggle take `source=\"page\", sourceRect=DOMRect(x=20, y=32, width=64, height=18)`",
+        "showPopover" | "hidePopover" | "togglePopover" => "; `showPopover(id)` and `hidePopover(id)` open and close a popover on web, iOS, macOS, Windows and Linux. `togglePopover(id)` does either. On iOS, iPadOS, macOS and Windows, show and toggle take `source=\"page\", sourceRect=DOMRect(x=20, y=32, width=64, height=18)`",
         "openWindow" => "; `openWindow(location)` opens a route in a window. The app needs `routes`",
         "showPane" | "hidePane" => "; `showPane(route)` and `hidePane(route)` show and hide the list of a route with `split`",
         "copyImage" => r##"; `copyImage("#chart")` copies a picture of the mounted element with `id="chart"` on iOS and macOS. Declare `clipboard.write` in app.json"##,

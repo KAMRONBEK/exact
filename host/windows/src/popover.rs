@@ -2,7 +2,12 @@
 //!
 //! The window's half, which shows it, is `win32/popover.rs`.
 use super::*;
-use display::{frame::Grid, host::menus::Opened, paint::Control, Rect};
+use display::{
+    frame::Grid,
+    host::menus::Opened,
+    paint::{part_of_source, Control},
+    Rect,
+};
 
 /// The part of a menu that stands at a coordinate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,8 +77,15 @@ impl<C: Sources> Display<C> {
         if opener.is_none() && menu.binding.command.is_none() {
             return None;
         }
-        let at = named.filter(shows).or(opener.filter(shows))?;
-        Some(place(menu, grid.rect(at.rect), button))
+        let opener = opener.filter(shows);
+        let at = match menu.binding.command.filter(|c| c.part.is_some()) {
+            Some(command) => {
+                let source = opener?;
+                part_of_source(&command, source.rect, source.rect.intersect(source.clip))?
+            }
+            None => named.filter(shows).or(opener)?.rect,
+        };
+        Some(place(menu, grid.rect(at), button))
     }
 
     /// The menu to show in the window. One that cannot show closes, so that it does not open later.

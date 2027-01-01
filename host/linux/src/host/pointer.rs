@@ -336,6 +336,8 @@ impl<
             });
             match action.as_str() {
                 "show-modal" if opens => {
+                    #[cfg(feature = "popover-actions")]
+                    self.moved.push(vec![(id.clone(), true)]);
                     self.engine.show_terminal_modal(&id);
                     self.settle()?;
                 }

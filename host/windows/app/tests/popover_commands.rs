@@ -527,3 +527,679 @@ fn a_menu_opens_beside_a_text_after_the_page_scrolled() {
     send(&mut d, Input::Wheel(10, 10, 200.));
     assert!(d.settle_popover(false).unwrap().is_some());
 }
+
+/// A `dialog` with `popover` sends `toggle` whichever command opens it. Chromium gives each of
+/// these orders, with `close` before or after `toggle` as its two tasks fall.
+#[test]
+fn a_dialog_with_popover_tells_the_app_when_it_opens_and_closes() {
+    let source = r##"component App:
+  state said = ""
+  action told(e: ToggleEvent):
+    said = said + "one:" + e.newState + " "
+  action told2(e: ToggleEvent):
+    said = said + "two:" + e.newState + " "
+  action closed:
+    said = said + "close "
+  action modal:
+    showModal("one")
+    showModal("one")
+  action panel:
+    showPopover("one")
+  action shut:
+    close("one")
+  action hide:
+    hidePopover("one")
+  action flash:
+    showModal("one")
+    close("one")
+  action both:
+    showModal("two")
+    showModal("one")
+  action swap:
+    close("one")
+    showModal("two")
+  action neither:
+    close("two")
+    close("one")
+  view:
+    column:
+      button "Modal" press=modal testId="modal"
+      button "Panel" press=panel testId="panel"
+      button "Flash" press=flash testId="flash"
+      button "Both" press=both testId="both"
+      text said testId="said"
+      dialog id="two" popover="auto" aria-label="Two" toggle=told2 testId="two":
+        button "None" press=neither testId="none2"
+      dialog id="one" popover="auto" aria-label="One" toggle=told close=closed testId="one":
+        button "Shut" press=shut testId="shut"
+        button "Hide" press=hide testId="hide"
+        button "Swap" press=swap testId="swap"
+        button "None" press=neither testId="none"
+"##;
+    for (presses, expected) in [
+        (&["modal", "shut"][..], "one:open close one:closed "),
+        (&["modal", "Escape"], "one:open close one:closed "),
+        (&["panel", "hide"], "one:open one:closed "),
+        (&["panel", "Escape"], "one:open one:closed "),
+        // It opens and closes before the app hears of it.
+        (&["flash"], "close "),
+        // The order of the commands.
+        (&["both"], "two:open one:open "),
+        (
+            &["both", "none"],
+            "two:open one:open close two:closed one:closed ",
+        ),
+        (&["modal", "swap"], "one:open close one:closed two:open "),
+    ] {
+        let mut d = open(source);
+        for &name in presses {
+            match name {
+                "Escape" => escape(&mut d),
+                _ => click(&mut d, name),
+            }
+        }
+        assert_eq!(said(&d), expected, "{presses:?}");
+    }
+}
+
+/// `PAGE` with a source of 60 by 20 at (0, 30), and a rectangle in it that the app computes.
+fn part_page() -> String {
+    PAGE.replace(
+        "  action show:",
+        "  state x = 10\n  state w = 8\n  action aim(nx: number, nw: number):\n    x = nx\n    w = nw\n  action part:\n    showPopover(\"info\", source=\"near\", sourceRect=DOMRect(x=x, y=5, width=w, height=6))\n  action flip:\n    togglePopover(\"info\", source=\"near\", sourceRect=DOMRect(x=x, y=5, width=w, height=6))\n  action show:",
+    )
+    .replace(
+        "      row:\n        button \"Move\"",
+        "      row:\n        button \"Part\" press=part testId=\"part\"\n        button \"Flip\" press=flip testId=\"flip\"\n        button \"Right\" press=aim(30, 8) testId=\"right\"\n      row:\n        button \"Wide\" press=aim(50, 90) testId=\"wide\"\n        button \"Out\" press=aim(61, 8) testId=\"out\"\n        button \"Flat\" press=aim(10, 0) testId=\"flat\"\n      row:\n        button \"Move\"",
+    )
+}
+
+#[test]
+fn a_panel_stands_at_a_rectangle_in_its_source() {
+    let mut d = open(&part_page());
+    click(&mut d, "part");
+    assert_eq!(corner(&d, "info"), Some((10, 41)));
+    // The rectangle counts from the source, so it moves with it.
+    click(&mut d, "grow");
+    assert_eq!(corner(&d, "info"), Some((10, 71)));
+    send(&mut d, Input::Wheel(10, 10, 30.));
+    show(&mut d);
+    assert_eq!(corner(&d, "info"), Some((10, 41)));
+
+    // Another rectangle moves the panel and tells the app nothing.
+    click(&mut d, "right");
+    click(&mut d, "part");
+    assert_eq!(corner(&d, "info"), Some((30, 41)));
+    // One that is outside the source or empty leaves it where it is.
+    for bad in ["out", "flat"] {
+        click(&mut d, bad);
+        click(&mut d, "part");
+        assert_eq!(corner(&d, "info"), Some((30, 41)), "{bad}");
+    }
+    // The whole source again.
+    click(&mut d, "move");
+    assert_eq!(corner(&d, "info"), Some((0, 50)));
+    assert_eq!(said(&d), "closed>open ");
+}
+
+#[test]
+fn a_toggle_takes_a_rectangle_and_a_wrong_one_opens_nothing() {
+    let mut d = open(&part_page());
+    for bad in ["out", "flat"] {
+        click(&mut d, bad);
+        click(&mut d, "flip");
+        click(&mut d, "part");
+        assert_eq!(rect(&d, "info"), None, "{bad}");
+    }
+    click(&mut d, "right");
+    click(&mut d, "flip");
+    assert_eq!(corner(&d, "info"), Some((30, 41)));
+    // A rectangle does not matter to what closes.
+    click(&mut d, "out");
+    click(&mut d, "flip");
+    assert_eq!(rect(&d, "info"), None);
+    assert_eq!(said(&d), "closed>open open>closed ");
+}
+
+#[test]
+fn a_rectangle_ends_at_its_source() {
+    let source = part_page().replace("id=\"info\"", "id=\"info\" position-area=\"bottom\"");
+    let mut d = open(&source);
+    click(&mut d, "wide");
+    click(&mut d, "part");
+    // Centred under the last 10 units of the source, and kept in the window.
+    assert_eq!(corner(&d, "info"), Some((0, 41)));
+    let source = source.replace("width=120 height=50", "width=4 height=50");
+    let mut d = open(&source);
+    click(&mut d, "wide");
+    click(&mut d, "part");
+    assert_eq!(corner(&d, "info"), Some((53, 41)));
+}
+
+/// The rectangle scrolls away while the rest of a tall source still shows.
+#[test]
+fn a_panel_stays_while_a_part_of_its_source_shows() {
+    let source = part_page().replace("id=\"near\" height=20", "id=\"near\" height=200");
+    let mut d = open(&source);
+    click(&mut d, "part");
+    assert_eq!(corner(&d, "info"), Some((10, 41)));
+    send(&mut d, Input::Wheel(10, 10, 30.));
+    show(&mut d);
+    assert_eq!(corner(&d, "info"), Some((10, 11)));
+    send(&mut d, Input::Wheel(10, 10, 50.));
+    show(&mut d);
+    assert_eq!(corner(&d, "info"), Some((10, 11)));
+    // It opens only at a rectangle that shows.
+    click(&mut d, "hide");
+    click(&mut d, "part");
+    assert_eq!(rect(&d, "info"), None);
+    send(&mut d, Input::Wheel(10, 10, -50.));
+    click(&mut d, "part");
+    assert_eq!(corner(&d, "info"), Some((10, 11)));
+    send(&mut d, Input::Wheel(10, 10, 250.));
+    show(&mut d);
+    assert_eq!(rect(&d, "info"), None);
+}
+
+#[test]
+fn a_system_menu_stands_at_a_rectangle_in_its_source() {
+    let source = part_page()
+        .replace("popover=\"manual\"", "popover=\"auto\" role=\"menu\"")
+        .replace(
+            "        input aria-label=\"Name\" testId=\"name\"",
+            "        button \"Copy\"",
+        );
+    let mut d = open(&source);
+    click(&mut d, "part");
+    let shown = d.popover().unwrap();
+    assert_eq!(
+        (shown.across, shown.down),
+        ((10, Edge::Near), (41, Edge::Near))
+    );
+}
+
+/// The action names the button that already opened the panel.
+#[test]
+fn a_rectangle_in_the_button_that_opened_a_panel_moves_it() {
+    let source = part_page().replace(
+        "text \"Near\" id=\"near\"",
+        "button \"Near\" popovertarget=\"info\" testId=\"near\" id=\"near\"",
+    );
+    let mut d = open(&source);
+    click(&mut d, "near");
+    assert_eq!(corner(&d, "info"), Some((0, 50)));
+    click(&mut d, "part");
+    assert_eq!(corner(&d, "info"), Some((10, 41)));
+    // The page changes around the open panel.
+    click(&mut d, "grow");
+    assert_eq!(corner(&d, "info"), Some((10, 71)));
+    click(&mut d, "near");
+    assert_eq!(rect(&d, "info"), None);
+    assert_eq!(said(&d), "closed>open open>closed ");
+}
+
+/// A source 200 tall whose upper end, with the rectangle in it, is scrolled away.
+fn scrolled(source: &str) -> Display<Standard> {
+    let source = source.replace("id=\"near\" height=20", "id=\"near\" height=200");
+    let mut d = open(&source);
+    send(&mut d, Input::Wheel(10, 10, 80.));
+    show(&mut d);
+    d
+}
+
+fn menu_page() -> String {
+    part_page()
+        .replace("popover=\"manual\"", "popover=\"auto\" role=\"menu\"")
+        .replace(
+            "        input aria-label=\"Name\" testId=\"name\"",
+            "        button \"Copy\"",
+        )
+}
+
+#[test]
+fn a_rectangle_that_is_scrolled_away_opens_nothing() {
+    for source in [part_page(), menu_page()] {
+        let mut d = scrolled(&source);
+        for command in ["part", "flip"] {
+            click(&mut d, command);
+            assert_eq!(d.settle_popover(false).unwrap(), None);
+            assert_eq!(rect(&d, "info"), None, "{command}");
+            assert_eq!(d.host.text("said"), None, "{command}");
+        }
+        send(&mut d, Input::Wheel(10, 10, -50.));
+        click(&mut d, "part");
+        assert_eq!(said(&d), "closed>open ");
+    }
+}
+
+/// A sticky box shows at the top of its port while its own place in the page is scrolled away.
+#[test]
+fn a_rectangle_in_a_sticky_source_shows() {
+    let source = part_page().replace(
+        "        row gap=20 align-items=\"start\":",
+        "        row gap=20 align-items=\"start\" position=\"sticky\" top=0:",
+    );
+    let mut d = open(&source);
+    send(&mut d, Input::Wheel(10, 10, 80.));
+    show(&mut d);
+    click(&mut d, "part");
+    assert_eq!(corner(&d, "info"), Some((10, 11)));
+    assert_eq!(said(&d), "closed>open ");
+}
+
+#[test]
+fn an_open_panel_stays_when_its_next_rectangle_is_scrolled_away() {
+    let source = part_page()
+        .replace(
+            "  action show:",
+            "  action low:\n    showPopover(\"info\", source=\"near\", sourceRect=DOMRect(x=20, y=100, width=8, height=6))\n  action other:\n    showPopover(\"info\", source=\"far\", sourceRect=DOMRect(x=5, y=5, width=8, height=6))\n  action show:",
+        )
+        .replace("id=\"far\" testId=\"far\" height=40", "id=\"far\" testId=\"far\" height=200")
+        .replace(
+            "        button \"Move\"",
+            "        button \"Low\" press=low testId=\"low\"\n        button \"Other\" press=other testId=\"other\"\n        button \"Move\"",
+        );
+    let mut d = scrolled(&source);
+    click(&mut d, "low");
+    assert_eq!(corner(&d, "info"), Some((20, 56)));
+    for hidden in ["part", "other"] {
+        click(&mut d, hidden);
+        assert_eq!(corner(&d, "info"), Some((20, 56)), "{hidden}");
+        // It still follows the rectangle that it stands at.
+        send(&mut d, Input::Wheel(10, 10, -80.));
+        show(&mut d);
+        assert_eq!(corner(&d, "info"), Some((20, 136)), "{hidden}");
+        send(&mut d, Input::Wheel(10, 10, 80.));
+        show(&mut d);
+    }
+    assert_eq!(said(&d), "closed>open ");
+}
+
+#[test]
+fn a_rectangle_smaller_than_a_pixel_has_a_place() {
+    let mut d = open(&part_page().replace("aim(30, 8)", "aim(30.1, 0.2)"));
+    click(&mut d, "right");
+    click(&mut d, "part");
+    assert_eq!(corner(&d, "info"), Some((30, 41)));
+    assert_eq!(said(&d), "closed>open ");
+}
+
+#[test]
+fn a_system_menu_follows_its_rectangle_and_closes_without_it() {
+    let source = menu_page().replace("id=\"near\" height=20", "id=\"near\" height=200");
+    let mut d = open(&source);
+    click(&mut d, "part");
+    let first = d.settle_popover(false).unwrap().unwrap();
+    assert_eq!((first.across.0, first.down.0), (10, 41));
+    // The same opening moves, so the window puts its menu up again.
+    send(&mut d, Input::Wheel(10, 10, 20.));
+    show(&mut d);
+    let moved = d.settle_popover(false).unwrap().unwrap();
+    assert_eq!((moved.across.0, moved.down.0), (10, 21));
+    assert!(moved.resumes(&first, true));
+    send(&mut d, Input::Wheel(10, 10, 60.));
+    show(&mut d);
+    assert_eq!(d.settle_popover(false).unwrap(), None);
+    assert_eq!(said(&d), "closed>open open>closed ");
+}
+
+#[test]
+fn another_rectangle_moves_an_open_system_menu() {
+    let call = "sourceRect=DOMRect(x=x, y=5, width=w, height=6))\n";
+    let source = menu_page().replacen(call, &format!("{call}    x = 30\n"), 1);
+    let mut d = open(&source);
+    click(&mut d, "part");
+    let first = d.settle_popover(false).unwrap().unwrap();
+    click(&mut d, "part");
+    let moved = d.settle_popover(false).unwrap().unwrap();
+    assert_eq!((first.across.0, moved.across.0), (10, 30));
+    assert!(moved.resumes(&first, true));
+    assert_eq!(said(&d), "closed>open ");
+}
+
+/// A button's `command` opens and closes the dialog, with a menu's role too.
+#[test]
+fn a_dialog_tells_the_app_when_its_buttons_open_and_close_it() {
+    let source = r##"component App:
+  state said = ""
+  action told(e: ToggleEvent):
+    said = said + e.oldState + ">" + e.newState + " "
+  action closed:
+    said = said + "close "
+  view:
+    column:
+      button "Ask" commandfor="one" command="show-modal" testId="ask"
+      text said testId="said"
+      dialog id="one" popover="auto" aria-label="One" closedby="any" toggle=told close=closed testId="one":
+        button "Close" commandfor="one" command="close" testId="close"
+        button "Request" commandfor="one" command="request-close" testId="request"
+"##;
+    for source in [
+        source.to_owned(),
+        source.replace("popover=\"auto\"", "popover=\"auto\" role=\"menu\""),
+    ] {
+        for way in ["close", "request", "outside", "Escape"] {
+            let mut d = open(&source);
+            click(&mut d, "ask");
+            assert_eq!(said(&d), "closed>open ", "{way}");
+            match way {
+                "Escape" => escape(&mut d),
+                "outside" => press(&mut d, 399, 399),
+                _ => click(&mut d, way),
+            }
+            assert_eq!(said(&d), "closed>open close open>closed ", "{way}");
+        }
+    }
+}
+
+/// A command that changes nothing does not count.
+#[test]
+fn toggles_follow_the_commands_that_did_something() {
+    let source = r##"component App:
+  state said = ""
+  action tell(name: string, e: ToggleEvent):
+    said = said + name + ":" + e.newState + " "
+  action repeat:
+    showModal("two")
+    showModal("one")
+    showModal("two")
+  action again:
+    showModal("two")
+    close("two")
+    showModal("one")
+    showModal("two")
+  action shut:
+    close("one")
+    close("two")
+    close("one")
+  view:
+    column:
+      button "Repeat" press=repeat testId="repeat"
+      button "Again" press=again testId="again"
+      text said testId="said"
+      dialog id="one" popover="auto" aria-label="One" toggle=tell("one") testId="one":
+        text "One"
+      dialog id="two" popover="auto" aria-label="Two" toggle=tell("two") testId="two":
+        button "Shut" press=shut testId="shut"
+"##;
+    for (first, opened) in [
+        ("repeat", "two:open one:open "),
+        ("again", "one:open two:open "),
+    ] {
+        let mut d = open(source);
+        click(&mut d, first);
+        assert_eq!(said(&d), opened, "{first}");
+        click(&mut d, "shut");
+        assert_eq!(
+            said(&d),
+            format!("{opened}one:closed two:closed "),
+            "{first}"
+        );
+    }
+}
+
+/// The `press` of a button runs before its `command`, and each dialog hears of its own change.
+#[test]
+fn a_button_with_an_action_and_a_command_reports_both_in_order() {
+    let mut d = open(
+        r##"component App:
+  state said = ""
+  action tell(name: string, e: ToggleEvent):
+    said = said + name + ":" + e.newState + " "
+  action both:
+    showModal("two")
+    showModal("one")
+  action shut:
+    close("two")
+  view:
+    column:
+      button "Both" press=both testId="both"
+      text said testId="said"
+      dialog id="two" popover="auto" aria-label="Two" toggle=tell("two"):
+        text "Two"
+      dialog id="one" popover="auto" aria-label="One" toggle=tell("one"):
+        button "Shut" press=shut commandfor="one" command="close" testId="shut"
+"##,
+    );
+    click(&mut d, "both");
+    click(&mut d, "shut");
+    assert_eq!(said(&d), "two:open one:open two:closed one:closed ");
+}
+
+/// Only what a command did counts: a rectangle outside the source opens nothing, and a popover
+/// that closes because another popover or a dialog opens does so then. Chromium gives these orders.
+#[test]
+fn toggles_follow_what_each_popover_command_did() {
+    let source = r##"component App:
+  state said = ""
+  action tell(name: string, e: ToggleEvent):
+    said = said + name + ":" + e.newState + " "
+  action late:
+    showPopover("one", source="near", sourceRect=DOMRect(x=90, y=0, width=5, height=5))
+    showPopover("two")
+    showPopover("one", source="near", sourceRect=DOMRect(x=1, y=1, width=5, height=5))
+  action first:
+    showPopover("a")
+  action replace:
+    showPopover("two")
+    showPopover("b")
+  action ask:
+    showModal("c")
+  action flip:
+    togglePopover("two")
+    togglePopover("one")
+    togglePopover("two")
+    togglePopover("two")
+  view:
+    column align-items="start":
+      text "Near" id="near" height=20 width=60
+      button "Late" press=late testId="late"
+      button "First" press=first testId="first"
+      button "Flip" press=flip testId="flip"
+      text said testId="said"
+      column id="one" popover="manual" toggle=tell("one"):
+        text "One"
+      column id="two" popover="manual" toggle=tell("two"):
+        text "Two"
+      column id="a" popover="auto" toggle=tell("a"):
+        button "Replace" press=replace testId="replace"
+        button "Ask" press=ask testId="ask"
+        button "Command" commandfor="c" command="show-modal" testId="command"
+      column id="b" popover="auto" toggle=tell("b"):
+        text "B"
+      dialog id="c" popover="auto" aria-label="C" toggle=tell("c"):
+        text "C"
+"##;
+    for (presses, expected) in [
+        (&["late"][..], "two:open one:open "),
+        (&["first", "replace"], "a:open two:open a:closed b:open "),
+        (&["first", "ask"], "a:open c:open a:closed "),
+        (&["first", "command"], "a:open c:open a:closed "),
+        (&["flip"], "one:open two:open "),
+    ] {
+        let mut d = open(source);
+        for name in presses {
+            let node = d.host.find(name).unwrap();
+            d.host.press(node).unwrap();
+            show(&mut d);
+        }
+        assert_eq!(said(&d), expected, "{presses:?}");
+    }
+}
+
+/// The commands of a `toggle` action wait for the frame that shows the popover.
+#[test]
+fn toggles_follow_the_commands_of_a_toggle_action() {
+    let source = r##"component App:
+  state said = ""
+  action tell(name: string, e: ToggleEvent):
+    said = said + name + ":" + e.newState + " "
+  action show:
+    said = "show "
+    showPopover("one")
+  action more(e: ToggleEvent):
+    said = said + "one:" + e.newState + " "
+    if e.newState == "open":
+      showModal("ask")
+      showPopover("two")
+  view:
+    column:
+      button "Show" press=show testId="show"
+      text said testId="said"
+      column id="one" popover="manual" toggle=more:
+        text "One"
+      dialog id="ask" popover="auto" aria-label="Ask" toggle=tell("ask"):
+        text "Ask"
+        column id="two" popover="manual" toggle=tell("two"):
+          text "Two"
+"##;
+    let mut d = open(source);
+    click(&mut d, "show");
+    assert_eq!(said(&d), "show one:open ask:open one:closed two:open ");
+}
+
+/// A `close` action that opens a popover runs after its dialog closed.
+#[test]
+fn a_popover_of_a_close_action_reports_after_the_dialog() {
+    let source = r##"component App:
+  state said = ""
+  action tell(name: string, e: ToggleEvent):
+    said = said + name + ":" + e.newState + " "
+  action next:
+    showPopover("two")
+  view:
+    column:
+      button "Ask" commandfor="one" command="show-modal" testId="ask"
+      text said testId="said"
+      column id="two" popover="manual" toggle=tell("two"):
+        text "Two"
+      dialog id="one" popover="auto" aria-label="One" toggle=tell("one") close=next:
+        button "Close" commandfor="one" command="close" testId="close"
+"##;
+    let mut d = open(source);
+    click(&mut d, "ask");
+    click(&mut d, "close");
+    assert_eq!(said(&d), "one:open one:closed two:open ");
+}
+
+/// A box that can move, but stands where the layout puts it, is clipped like any other.
+#[test]
+fn a_rectangle_that_is_scrolled_away_in_a_box_with_a_transition_opens_nothing() {
+    for (from, to) in [
+        (
+            "height=20 width=60",
+            "height=20 width=60 transition=\"translate 1s\"",
+        ),
+        (
+            "row gap=20 align-items=\"start\"",
+            "row gap=20 align-items=\"start\" transition=\"opacity 1s\"",
+        ),
+    ] {
+        let source = part_page().replacen(from, to, 1);
+        assert_ne!(source, part_page());
+        let mut d = scrolled(&source);
+        click(&mut d, "part");
+        assert_eq!(rect(&d, "info"), None, "{to}");
+        assert_eq!(d.host.text("said"), None, "{to}");
+    }
+}
+
+/// The place in the layout is scrolled away, and the box is drawn 60 lower.
+#[test]
+fn a_rectangle_in_a_translated_source_shows() {
+    let row = "row gap=20 align-items=\"start\"";
+    let source = part_page().replace(
+        row,
+        &format!("{row} translate=\"0px 60px\" transition=\"translate 1s\""),
+    );
+    let mut d = open(&source);
+    send(&mut d, Input::Wheel(10, 10, 60.));
+    show(&mut d);
+    click(&mut d, "part");
+    assert_eq!(corner(&d, "info"), Some((10, 41)));
+    assert_eq!(said(&d), "closed>open ");
+}
+
+/// A sticky box leaves with the box around it.
+#[test]
+fn a_rectangle_in_a_sticky_source_that_left_opens_nothing() {
+    let row = "        row gap=20 align-items=\"start\":\n          if present:\n            text \"Near\" id=\"near\" height=20 width=60\n          button \"Far\" id=\"far\" testId=\"far\" height=40 width=60\n";
+    let inner = row
+        .replace("\n  ", "\n    ")
+        .replacen(
+            "        row",
+            "        column height=100:\n          row",
+            1,
+        )
+        .replace("\"start\":", "\"start\" position=\"sticky\" top=0:");
+    let source = part_page().replace(row, &inner);
+    for (by, open_at) in [(60., Some((10, 11))), (200., None)] {
+        let mut d = open(&source);
+        send(&mut d, Input::Wheel(10, 10, by));
+        show(&mut d);
+        click(&mut d, "part");
+        assert_eq!(corner(&d, "info"), open_at, "{by}");
+        assert_eq!(d.host.text("said").is_some(), open_at.is_some(), "{by}");
+    }
+}
+
+/// The page scrolls after the command and before the next frame.
+#[test]
+fn a_panel_keeps_only_its_last_place() {
+    let source = part_page().replace("id=\"near\" height=20", "id=\"near\" height=200");
+    for whole in [false, true] {
+        let mut d = open(&source);
+        click(&mut d, "part");
+        assert_eq!(corner(&d, "info"), Some((10, 41)));
+        if whole {
+            click(&mut d, "move");
+            assert_eq!(corner(&d, "info"), Some((0, 230)));
+        }
+        click(&mut d, "right");
+        let part = d.host.find("part").unwrap();
+        d.host.press(part).unwrap();
+        send(&mut d, Input::Wheel(10, 10, 80.));
+        show(&mut d);
+        let place = corner(&d, "info");
+        assert_eq!(place, (!whole).then_some((10, 41)), "{whole}");
+    }
+}
+
+/// The page starts beside the sidebar, which hides as much at its other end.
+#[cfg(feature = "custom-sidebar")]
+#[test]
+fn a_rectangle_beyond_a_page_with_a_sidebar_opens_nothing() {
+    let source = r##"component App:
+  state said = ""
+  action told(e: ToggleEvent):
+    said = said + e.newState + " "
+  action inside:
+    showPopover("info", source="aside", sourceRect=DOMRect(x=1, y=1, width=5, height=5))
+  action beyond:
+    showPopover("info", source="far", sourceRect=DOMRect(x=1, y=1, width=5, height=5))
+  view:
+    row:
+      aside toolbarPlacement="sidebar" aria-label="Sidebar" width=180:
+        text "Aside" id="aside" height=20 width=60 margin-left=150
+      column width="100%":
+        button "Inside" press=inside testId="inside"
+        button "Beyond" press=beyond testId="beyond"
+        text said testId="said"
+        row width=340:
+          box width=270 height=20 flex-shrink=0
+          text "Far" id="far" width=60 height=20 flex-shrink=0
+        column id="info" popover="manual" toggle=told width=40:
+          text "Info"
+"##;
+    for (name, expected) in [("beyond", None), ("inside", Some("open "))] {
+        let mut d = open(source);
+        let pane = exact_linux::paint::SidebarHost {
+            width: 300,
+            ..Default::default()
+        };
+        d.host.set_custom_sidebar(Some(pane)).unwrap();
+        show(&mut d);
+        click(&mut d, name);
+        assert_eq!(d.host.text("said").as_deref(), expected, "{name}");
+    }
+}

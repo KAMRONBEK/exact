@@ -34,7 +34,7 @@ impl Panel {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Command {
     binding: Binding,
     serial: u64,

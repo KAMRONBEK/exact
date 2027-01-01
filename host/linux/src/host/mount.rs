@@ -191,6 +191,8 @@ impl<
             menus: Default::default(),
             #[cfg(feature = "popover-actions")]
             popovers: Vec::new(),
+            #[cfg(feature = "popover-actions")]
+            moved: Vec::new(),
             #[cfg(feature = "shortcut-menu")]
             shortcut: None,
             #[cfg(all(target_os = "linux", feature = "desktop"))]

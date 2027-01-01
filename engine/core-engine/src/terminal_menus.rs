@@ -46,7 +46,7 @@ impl PartialEq for Occurrence {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Binding {
     pub opener: Occurrence,
     pub root: Occurrence,
@@ -63,7 +63,7 @@ pub struct Binding {
     pub command: Option<Command>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Command {
     /// The node and the generation of what had the focus before.
     pub before: Option<(u32, u32)>,
@@ -71,6 +71,11 @@ pub struct Command {
     pub by: Option<(u32, u32)>,
     /// [`Menus::serial`] as it opened.
     pub serial: u64,
+    /// The part of its source beside which it stands: x, y, width and height from the source's
+    /// upper left corner.
+    pub part: Option<[f32; 4]>,
+    /// Where that part last showed, in the window.
+    pub shown: Option<[i32; 4]>,
 }
 
 #[derive(Default)]
@@ -592,8 +597,26 @@ impl Menus {
             let open = &self.stack[i];
             // A popover cannot stand beside a part of itself or of one that it opened.
             let within = binding.parent.is_some_and(|p| self.in_branch(i, p));
-            if within || [open.opener, open.root].contains(&binding.opener) {
+            if within || binding.opener == open.root {
                 return false;
+            }
+            if binding.opener == open.opener {
+                let part = binding.command.and_then(|c| c.part);
+                let was = open.command.unwrap_or(Command {
+                    before: open.returns(),
+                    ..Command::default()
+                });
+                if was.part == part {
+                    return false;
+                }
+                // Until the next frame it stands where the part before showed.
+                let shown = was.shown.filter(|_| part.is_some());
+                self.stack[i] = Binding {
+                    parent: open.parent,
+                    command: Some(Command { part, shown, ..was }),
+                    ..binding
+                };
+                return true;
             }
             before = open.returns();
             self.dismiss_branch(i);
@@ -602,6 +625,7 @@ impl Menus {
             before,
             by: None,
             serial: self.serial + 1,
+            ..binding.command.unwrap_or_default()
         });
         self.activate_with(binding, manual)
     }

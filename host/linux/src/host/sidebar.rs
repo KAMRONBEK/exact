@@ -74,7 +74,7 @@ impl<
         Some(ContentOwnerId { node, generation })
     }
 
-    fn page_size(&self) -> (u32, u32) {
+    pub(super) fn page_size(&self) -> (u32, u32) {
         let (width, height) = self.size;
         let pane = self.sidebar_host().filter(|_| self.has_custom_sidebar());
         (

@@ -242,6 +242,31 @@ fn a_submenu_row_opens_only_a_menu_from_the_page() {
     }
 }
 
+/// `toggle` reports a dialog that only `showModal` opens.
+#[test]
+fn a_modal_dialog_with_popover_can_report_its_toggle() {
+    let page = r#"component App:
+  state shown = ""
+  action show:
+    showModal("info")
+  action told(e: ToggleEvent):
+    shown = e.newState
+  view:
+    column:
+      button "Show" press=show
+      dialog id="info" aria-label="Info" popover="auto" toggle=told:
+        button shown press=show
+"#;
+    for role in ["", " role=\"menu\""] {
+        let page = page.replace("popover=\"auto\"", &format!("popover=\"auto\"{role}"));
+        let runner = admit(&plan(&page), &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{role}");
+    }
+    // Without an `id`, nothing opens it.
+    let message = refused(&plan(&page.replace(" id=\"info\"", "")));
+    assert!(message.contains("give a panel an `id`"), "{message}");
+}
+
 /// An action opens a panel or a menu beside a named element of the page.
 #[test]
 fn seeded_an_action_opens_a_popover_of_the_page() {
@@ -273,6 +298,18 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
         ("showPopover(\"info\"", "showPopover(name"),
         ("source=\"anchor\"", "source=name"),
         ("id=\"anchor\"", "id=name"),
+        (
+            "column id=\"info\"",
+            "dialog aria-label=\"Info\" id=\"info\"",
+        ),
+        (
+            "source=\"anchor\"",
+            "source=\"anchor\", sourceRect=DOMRect(x=1, y=1, width=9, height=9)",
+        ),
+        (
+            "togglePopover(\"info\"",
+            "togglePopover(\"info\", source=\"anchor\", sourceRect=DOMRect(x=1, y=1, width=9, height=9)",
+        ),
     ] {
         let page = plan(&PAGE.replacen(from, to, 1));
         let runner = admit(&page, &App::default());
@@ -286,14 +323,14 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
         ),
         ("id=\"anchor\"", "", "that `source` names"),
         (
-            "column id=\"info\"",
-            "dialog aria-label=\"Info\" id=\"info\"",
-            "Remove it from a `dialog`",
+            "showPopover(\"info\", source=\"anchor\"",
+            "showPopover(\"other\", source=\"anchor\", sourceRect=DOMRect(x=1, y=1, width=9, height=9)",
+            "give `showPopover`, `togglePopover` and `hidePopover` the `id`",
         ),
         (
             "source=\"anchor\"",
-            "source=\"anchor\", sourceRect=DOMRect(x=1, y=1, width=9, height=9)",
-            "Remove `sourceRect`",
+            "source=\"other\", sourceRect=DOMRect(x=1, y=1, width=9, height=9)",
+            "that `source` names",
         ),
         (
             "source=\"anchor\"",

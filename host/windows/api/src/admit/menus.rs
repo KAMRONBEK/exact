@@ -219,14 +219,15 @@ impl Report<'_> {
             let panel = !menu(plan, node)
                 && text(PropId::AccessibilityRole) != Some("tooltip")
                 && matches!(text(PropId::Popover), Some("auto" | "manual"));
+            // `showModal` can be all that opens a dialog, by its `id`.
+            let opens = menus.opens(plan, node)
+                || text(PropId::SemanticTag) == Some("dialog") && bound(plan, node, PropId::Id);
             match () {
                 _ if tip && !menus.opens(plan, node) => None,
                 _ if shared(id) => Some(SHARED),
                 _ if nested && !submenu => Some(NESTED),
-                _ if system && menus.opens(plan, node) => None,
-                _ if panel && !submenu && !menus.icon(plan, node) && menus.opens(plan, node) => {
-                    None
-                }
+                _ if system && opens => None,
+                _ if panel && !submenu && !menus.icon(plan, node) && opens => None,
                 _ => Some(POPOVER),
             }
         } else if has(PropId::PositionAnchor) {
@@ -286,11 +287,11 @@ const TARGET: &str =
 const SOURCE: &str =
     "No element has the `id` that `source` names. Give the element beside which the popover opens that `id`.";
 
-pub(super) const PART_OF_SOURCE: &str =
-    "Windows opens a popover beside the whole element that `source` names. Remove `sourceRect`, `selectionStart` and `selectionEnd`, or put the `id` on a smaller element.";
+pub(super) const RANGE_OF_SOURCE: &str =
+    "Windows does not open a popover at a range of a field's text. Remove `selectionStart` and `selectionEnd`, or pass `sourceRect` with a rectangle in the field.";
 
 pub(super) const TOGGLE: &str =
-    "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a `dialog`, a hint and the menu of a status icon.";
+    "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a hint and the menu of a status icon.";
 
 const SUBMENU: &str =
     "On Windows, a submenu needs a button without a `press` in a page menu. Give its `popovertarget` the literal id of another `role=\"menu\"` popover. Keep the menu of a status icon flat.";

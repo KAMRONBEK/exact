@@ -106,6 +106,25 @@ fn lift<const HARDWARE: bool>(
     }
 }
 
+/// The visible part of the rectangle that an action named in its source, or where it last showed.
+pub fn part_of_source(
+    command: &exact_core_engine::terminal_menus::Command,
+    source: Rect,
+    visible: Rect,
+) -> Option<Rect> {
+    let [x, y, w, h] = command.part?;
+    let (x, y) = (source.x as f32 + x, source.y as f32 + y);
+    let (left, top) = (x.floor(), y.floor());
+    // Rounding to the nearest edges can leave nothing of a small part.
+    let parts = [
+        Rect::snap(x, y, w, h),
+        Rect::snap(left, top, (x + w).ceil() - left, (y + h).ceil() - top),
+    ];
+    let mut parts = parts.into_iter().map(|part| part.intersect(visible));
+    let last = || command.shown.map(|[x, y, w, h]| Rect::new(x, y, w, h));
+    parts.find(|part| !part.is_empty()).or_else(last)
+}
+
 impl Painted {
     pub(crate) fn menu_anchor(
         &self,
@@ -115,6 +134,14 @@ impl Painted {
         if let Some([x, y, w, h]) = menu.anchor {
             return Some(Rect::new(x, y, w, h));
         }
+        let source = || {
+            let source = |b: &&(u32, Rect, Rect)| b.0 == menu.opener.node && !b.2.is_empty();
+            self.anchors.iter().find(source)
+        };
+        if let Some(command) = menu.command.filter(|c| c.part.is_some()) {
+            let &(_, rect, visible) = source()?;
+            return part_of_source(&command, rect, visible);
+        }
         let panel = companion.panel(menu.root.node);
         let named = companion.anchor(menu.root.node);
         let named = named.and_then(|id| self.anchors.iter().find(|b| b.0 == id && !b.2.is_empty()));
@@ -123,8 +150,7 @@ impl Painted {
         }
         // The source of an action need not be a control.
         if menu.command.is_some() {
-            let source = |b: &&(u32, Rect, Rect)| b.0 == menu.opener.node && !b.2.is_empty();
-            return self.anchors.iter().find(source).map(|b| b.1);
+            return source().map(|b| b.1);
         }
         let button = self.controls.iter().find(|c| {
             c.node == menu.opener.node && (panel.is_none() || !c.rect.intersect(c.clip).is_empty())
