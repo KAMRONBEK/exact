@@ -300,7 +300,7 @@ pub(crate) fn with_text_styles(
     // @ref LLP 1027.005 D6 — an identifying argument of the launch's own.
     launch::launch_identity(root, checked.file, &mut out);
     // @ref LLP 1240.002 D4 — gating a `keep` resource on `!pending(r)` / `r is Ok` hides commit 0.
-    launch::keep_gated_by_pending(root, &repeats, &mut out);
+    launch::keep_gated_by_pending(checked, &repeats, &mut out);
     stale_answer::check(checked, &repeats, &mut out);
     if cx.named_host != Some("web") {
         live_page::check(checked, &mut out);

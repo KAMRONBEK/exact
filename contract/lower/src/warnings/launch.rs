@@ -16,8 +16,10 @@
 
 use crate::repeats::Repeats;
 use crate::LowerError;
-use contract_syntax::{BinOp, Component, Expr, FnDecl, ResourceDecl, Stmt, UnOp};
-use std::collections::BTreeSet;
+use contract_syntax::{
+    BinOp, Component, Expr, FnDecl, MatchPattern, Node, ResourceDecl, Span, Stmt, UnOp,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The fields of `exactTime()` that differ at every launch.
 const OF_LAUNCH: &[&str] = &["epochAtZero", "seed"];
@@ -222,82 +224,404 @@ pub(super) fn launch_identity(
     }
 }
 
-/// `lower-keep-gated-by-pending` (LLP 1240.002 D4): a `keep` resource seeds commit 0 on relaunch
-/// while its background refresh is still `pending(r)` (`current(r) == false`). Checking
-/// `!pending(r)` (or `r is Ok`, which lowers to `!pending(r) && !failed(r)`) hides the kept answer
-/// until the network reply arrives.
+/// LLP 1240.002 D4. A status test hides a kept answer only if the
+/// settled arm renders it and the pending arm does not.
 pub(super) fn keep_gated_by_pending(
-    root: &Component,
+    checked: &contract_types::Checked<'_>,
     repeats: &Repeats,
     out: &mut Vec<LowerError>,
 ) {
-    let kept: BTreeSet<&str> = root
+    let root = &checked.expanded.root;
+    let kept: Bindings = root
         .resources
         .iter()
         .filter(|r| r.keep && !r.transient)
-        .map(|r| r.name.as_str())
+        .map(|r| (r.name.as_str(), Value::answer(&r.name)))
         .collect();
     if kept.is_empty() {
         return;
     }
-    let mut warned = BTreeSet::new();
-    let mut scan = |expr: &Expr| {
-        scan_not_pending_on_kept(expr, &kept, &mut warned, out);
+    let mut scope = Scope::new(root, kept);
+    let mut check = Kept {
+        components: super::calls::Calls::new(checked.file, &checked.expanded),
+        lists: crate::repeats::Known::new(repeats),
+        calls: BTreeMap::new(),
+        warned: BTreeSet::new(),
+        out,
     };
-    for d in &root.derives {
-        scan(&d.expr);
-    }
-    for p in &root.provides {
-        scan(&p.expr);
-    }
-    for node in repeats.walk(&root.view) {
-        if let contract_syntax::Node::When { cond, .. } = node {
-            scan(cond);
+    check.view(&root.view, &mut scope);
+}
+
+type Reads<'a> = BTreeSet<&'a str>;
+type Bindings<'a> = Vec<(&'a str, Value<'a>)>;
+
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Value<'a> {
+    constant: Option<bool>,
+    reads: Reads<'a>,
+    // The truth value that requires this request to have settled.
+    tests: BTreeSet<(bool, &'a str, Span)>,
+}
+
+impl<'a> Value<'a> {
+    fn answer(name: &'a str) -> Self {
+        Self {
+            reads: BTreeSet::from([name]),
+            ..Self::default()
         }
     }
 }
 
-fn is_pending_of<'a>(expr: &'a Expr, kept: &BTreeSet<&str>) -> Option<&'a str> {
-    match expr {
-        Expr::Typed(inner, ..) => is_pending_of(inner, kept),
-        Expr::Call(name, args, _) if name == "pending" && args.len() == 1 => {
-            if let Expr::Ident(res, _) = &args[0] {
-                kept.contains(res.as_str()).then_some(res.as_str())
-            } else {
-                None
-            }
+struct Scope<'a> {
+    values: BTreeMap<&'a str, Value<'a>>,
+    derives: BTreeMap<&'a str, &'a Expr>,
+    locals: Bindings<'a>,
+    fill: Reads<'a>,
+}
+
+impl<'a> Scope<'a> {
+    fn new(c: &'a Component, props: Bindings<'a>) -> Self {
+        Self {
+            values: props.into_iter().collect(),
+            derives: c
+                .derives
+                .iter()
+                .map(|d| (d.name.as_str(), &d.expr))
+                .collect(),
+            locals: Vec::new(),
+            fill: Reads::new(),
         }
-        _ => None,
     }
 }
 
-fn scan_not_pending_on_kept(
-    expr: &Expr,
-    kept: &BTreeSet<&str>,
-    warned: &mut BTreeSet<(String, u32)>,
-    out: &mut Vec<LowerError>,
-) {
-    match expr {
-        Expr::Unary(UnOp::Not, inner, span) => {
-            if let Some(res) = is_pending_of(inner, kept) {
-                let name = authored(res);
-                if warned.insert((name.to_owned(), span.line)) {
-                    out.push(LowerError {
-                        id: "lower-keep-gated-by-pending",
-                        message: format!(
-                            "`{name}` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending({name})` or `{name} is Ok` hides the kept first frame until the network replies. Render from `{name}`'s value directly (or check `current({name})` only for a refreshing indicator)"
-                        ),
-                        span: *span,
-                    });
+struct Kept<'a, 'b> {
+    components: super::calls::Calls<'a>,
+    lists: crate::repeats::Known<'b, Bindings<'a>, Reads<'a>>,
+    calls: BTreeMap<(&'a str, Bindings<'a>, Reads<'a>), Reads<'a>>,
+    warned: BTreeSet<(String, u32)>,
+    out: &'b mut Vec<LowerError>,
+}
+
+#[derive(Clone, Copy)]
+enum Arm<'a> {
+    View(&'a [Node]),
+    Value(&'a Expr),
+}
+
+impl<'a> Kept<'a, '_> {
+    fn view(&mut self, nodes: &'a [Node], scope: &mut Scope<'a>) -> Reads<'a> {
+        let key = self.lists.key(nodes, || scope.locals.clone());
+        if let Some(reads) = self.lists.get(&key) {
+            return reads;
+        }
+        let mut reads = Reads::new();
+        for node in nodes {
+            match node {
+                Node::When {
+                    cond,
+                    then,
+                    otherwise,
+                    ..
+                } => {
+                    let test = self.value(cond, scope);
+                    if let Some(show) = test.constant {
+                        reads.extend(self.view(if show { then } else { otherwise }, scope));
+                        continue;
+                    }
+                    let yes = self.view(then, scope);
+                    let no = self.view(otherwise, scope);
+                    self.condition(test, &yes, &no);
+                    reads.extend(yes);
+                    reads.extend(no);
+                    continue;
                 }
-                return;
+                Node::MatchArms {
+                    outcome: Some(o),
+                    arms,
+                    span,
+                    ..
+                } => {
+                    reads.extend(self.outcome(
+                        &o.name,
+                        *span,
+                        arms.iter().map(|a| (&a.pattern, Arm::View(&a.body))),
+                        scope,
+                    ));
+                    continue;
+                }
+                Node::Match {
+                    subject,
+                    some,
+                    none,
+                    ..
+                } => {
+                    // A resource's .ok normalizes to ready ? some(answer) : none.
+                    let (test, payload) = match subject {
+                        Expr::Ternary(cond, yes, no, _)
+                            if matches!(**no, Expr::None(_)) && matches!(**yes, Expr::Some(..)) =>
+                        {
+                            (self.value(cond, scope), self.value(yes, scope))
+                        }
+                        _ => (Value::default(), self.value(subject, scope)),
+                    };
+                    scope.locals.push((&some.0, payload));
+                    let yes = self.view(&some.1, scope);
+                    scope.locals.pop();
+                    let no = self.view(none, scope);
+                    self.condition(test, &yes, &no);
+                    reads.extend(yes);
+                    reads.extend(no);
+                    continue;
+                }
+                Node::MatchArms { subject, arms, .. } => {
+                    let payload = self.value(subject, scope);
+                    for arm in arms {
+                        let depth = scope.locals.len();
+                        scope.locals.extend(
+                            arm.pattern
+                                .bindings()
+                                .iter()
+                                .map(|n| (n.as_str(), payload.clone())),
+                        );
+                        reads.extend(self.view(&arm.body, scope));
+                        scope.locals.truncate(depth);
+                    }
+                    continue;
+                }
+                Node::Let {
+                    name, value, body, ..
+                } => {
+                    let value = self.value(value, scope);
+                    scope.locals.push((name, value));
+                    reads.extend(self.view(body, scope));
+                    scope.locals.pop();
+                    continue;
+                }
+                Node::Use { name, args, .. } => {
+                    if let Some((child, fill)) = self.components.read(node) {
+                        let props: Bindings = args
+                            .iter()
+                            .map(|a| (a.name.as_str(), self.value(&a.value, scope)))
+                            .collect();
+                        let call = (name.as_str(), props, self.view(fill, scope));
+                        if !self.calls.contains_key(&call) {
+                            let mut inner = Scope::new(child, call.1.clone());
+                            inner.fill = call.2.clone();
+                            let rendered = self.view(&child.view, &mut inner);
+                            self.calls.insert(call.clone(), rendered);
+                        }
+                        reads.extend(&self.calls[&call]);
+                        continue;
+                    }
+                }
+                Node::Children { .. } => reads.extend(&scope.fill),
+                Node::Each { list, .. } => reads.extend(self.value(list, scope).reads),
+                Node::Element {
+                    positional, attrs, ..
+                } => {
+                    let attrs = attrs
+                        .iter()
+                        .filter(|a| !contract_types::is_handler(&a.name, &a.value));
+                    for e in positional.iter().chain(attrs.map(|a| &a.value)) {
+                        reads.extend(self.value(e, scope).reads);
+                    }
+                }
+                _ => {
+                    for e in node.exprs() {
+                        reads.extend(self.value(e, scope).reads);
+                    }
+                }
             }
-            scan_not_pending_on_kept(inner, kept, warned, out);
+            for (body, binds) in node.scoped_child_lists() {
+                if body.is_empty() {
+                    continue;
+                }
+                let depth = scope.locals.len();
+                scope
+                    .locals
+                    .extend(binds.iter().map(|n| (n, Value::default())));
+                reads.extend(self.view(body, scope));
+                scope.locals.truncate(depth);
+            }
         }
-        _ => {
-            for child in expr.operands() {
-                scan_not_pending_on_kept(child, kept, warned, out);
+        if key.is_some() {
+            self.lists.set(key, reads.clone());
+        }
+        reads
+    }
+
+    fn value(&mut self, e: &'a Expr, scope: &mut Scope<'a>) -> Value<'a> {
+        let mut value = Value::default();
+        match e {
+            Expr::Ident(n, _) => {
+                if let Some((_, local)) = scope.locals.iter().rev().find(|(name, _)| *name == n) {
+                    return local.clone();
+                }
+                // Resolve a derive once, outside the caller's local bindings.
+                if let Some(expr) = scope.derives.remove(n.as_str()) {
+                    let locals = std::mem::take(&mut scope.locals);
+                    let derived = self.value(expr, scope);
+                    scope.locals = locals;
+                    scope.values.insert(n, derived);
+                }
+                return scope.values.get(n.as_str()).cloned().unwrap_or_default();
             }
+            Expr::Let {
+                name, value, body, ..
+            } => {
+                let bound = self.value(value, scope);
+                scope.locals.push((name, bound));
+                let result = self.value(body, scope);
+                scope.locals.pop();
+                return result;
+            }
+            Expr::Bool(b, _) => value.constant = Some(*b),
+            Expr::Typed(inner, ..) => return self.value(inner, scope),
+            Expr::Unary(UnOp::Not, inner, _) => {
+                value = self.value(inner, scope);
+                value.constant = value.constant.map(|b| !b);
+                value.tests = value
+                    .tests
+                    .into_iter()
+                    .map(|(truth, n, s)| (!truth, n, s))
+                    .collect();
+            }
+            Expr::Binary(op @ (BinOp::And | BinOp::Or), a, b, _) => {
+                for child in [a, b] {
+                    let part = self.value(child, scope);
+                    value.reads.extend(part.reads);
+                    value.tests.extend(
+                        part.tests
+                            .into_iter()
+                            .filter(|(truth, ..)| *truth == matches!(op, BinOp::And)),
+                    );
+                }
+            }
+            Expr::Call(f, args, span) if f == "pending" => {
+                if let Some(Expr::Ident(n, _)) = args.first() {
+                    if scope.values.contains_key(n.as_str()) {
+                        value.tests.insert((false, n, *span));
+                    }
+                }
+            }
+            Expr::Call(f, ..) if matches!(f.as_str(), "current" | "failed" | "failure") => {}
+            Expr::Ternary(cond, yes, no, _) => {
+                let test = self.value(cond, scope);
+                if let Some(show) = test.constant {
+                    return self.value(if show { yes } else { no }, scope);
+                }
+                let yes = self.value(yes, scope);
+                let no = self.value(no, scope);
+                // A result requires settlement only if every arm that can
+                // produce it requires settlement of the same resource.
+                for (arm, other) in [(&yes, &no), (&no, &yes)] {
+                    for &(truth, name, span) in &arm.tests {
+                        if other.constant == Some(!truth)
+                            || other.tests.iter().any(|&(t, n, _)| t == truth && n == name)
+                        {
+                            value.tests.insert((truth, name, span));
+                        }
+                    }
+                }
+                for &(branch, name, span) in &test.tests {
+                    let other = if branch { &no } else { &yes };
+                    if let Some(b) = other.constant {
+                        value.tests.insert((!b, name, span));
+                    }
+                }
+                self.condition(test, &yes.reads, &no.reads);
+                value.reads.extend(yes.reads);
+                value.reads.extend(no.reads);
+            }
+            Expr::EnumMatch {
+                outcome: Some(o),
+                arms,
+                span,
+                ..
+            } => {
+                value.reads = self.outcome(
+                    &o.name,
+                    *span,
+                    arms.iter().map(|a| (&a.pattern, Arm::Value(&a.body))),
+                    scope,
+                );
+            }
+            _ => {
+                for (child, binds) in e.scoped_operands() {
+                    let depth = scope.locals.len();
+                    scope
+                        .locals
+                        .extend(binds.iter().map(|n| (n, Value::default())));
+                    value.reads.extend(self.value(child, scope).reads);
+                    scope.locals.truncate(depth);
+                }
+            }
+        }
+        value
+    }
+
+    fn condition(&mut self, test: Value<'a>, yes: &Reads<'a>, no: &Reads<'a>) {
+        for (truth, name, span) in test.tests {
+            let (shown, other) = if truth { (yes, no) } else { (no, yes) };
+            if shown.contains(name) && !other.contains(name) {
+                self.warn(name, span);
+            }
+        }
+    }
+
+    fn outcome(
+        &mut self,
+        name: &'a str,
+        span: Span,
+        arms: impl Iterator<Item = (&'a MatchPattern, Arm<'a>)>,
+        scope: &mut Scope<'a>,
+    ) -> Reads<'a> {
+        let mut reads = Reads::new();
+        let (mut ok, mut pending, mut fallback) = (None, None, false);
+        for (pattern, body) in arms {
+            let depth = scope.locals.len();
+            let answer = pattern.variant_name() == Some("Ok");
+            let payload = if answer {
+                scope.values.get(name).cloned().unwrap_or_default()
+            } else {
+                Value::default()
+            };
+            scope.locals.extend(
+                pattern
+                    .bindings()
+                    .iter()
+                    .map(|n| (n.as_str(), payload.clone())),
+            );
+            let arm = match body {
+                Arm::View(nodes) => self.view(nodes, scope),
+                Arm::Value(e) => self.value(e, scope).reads,
+            };
+            scope.locals.truncate(depth);
+            let shown = arm.contains(name);
+            match pattern.variant_name() {
+                Some("Ok") => ok = Some(shown),
+                Some("Pending") => pending = Some(shown),
+                None => fallback = shown,
+                _ => {}
+            }
+            reads.extend(arm);
+        }
+        if ok.unwrap_or(fallback) && !pending.unwrap_or(fallback) {
+            self.warn(name, span);
+        }
+        reads
+    }
+
+    fn warn(&mut self, res: &str, span: Span) {
+        let name = authored(res);
+        if self.warned.insert((name.to_owned(), span.line)) {
+            self.out.push(LowerError {
+                id: "lower-keep-gated-by-pending",
+                message: format!(
+                    "`{name}` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending({name})` or `{name} is Ok` hides the kept first frame until the network replies. Render from `{name}`'s value directly (or check `current({name})` only for a refreshing indicator)"
+                ),
+                span,
+            });
         }
     }
 }

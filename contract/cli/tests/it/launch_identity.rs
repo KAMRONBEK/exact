@@ -100,49 +100,100 @@ fn an_identifying_argument_of_the_launch_is_named_with_with() {
 
 #[test]
 fn keep_resource_gated_by_is_ok_or_not_pending_warns_1240_002() {
-    let with_is_ok = "type Item = {
-  title: string,
-}
-api a:
-  url \"https://api.example/items\"
-  source list() -> Item[]
-component App:
-  resource items = a.list() else empty() keep
-  view:
-    column:
-      if items is Ok:
-        text \"ready\"
-";
-    let (res, warnings) = contract::compile_warned(with_is_ok);
-    res.unwrap();
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.id == "lower-keep-gated-by-pending"),
-        "expected lower-keep-gated-by-pending warning for `items is Ok`, got {warnings:?}"
-    );
+    let app = r#"type Reply = { title: string, subtitle: string? }
+source item() -> Reply:
+  url "https://example.org/item"
 
-    let with_data_check = "type Item = {
-  title: string,
-}
-api a:
-  url \"https://api.example/items\"
-  source list() -> Item[]
 component App:
-  resource items = a.list() else empty() keep
+  resource product = item() as shape Reply else empty() keep
+  derive ready = !pending(product)
+  derive title = product.title
+  derive caption = ready ? title : "…"
+  state flag: bool = true
+  derive show = flag ? !pending(product) : false
+  derive exported = !pending(product)
+  provide:
+    exported
+    title
+  state saved: string = ""
+  action save(s: string):
+    saved = s
   view:
     column:
-      if items.length > 0:
-        text \"ready\"
-";
-    let (res, warnings) = contract::compile_warned(with_data_check);
-    res.unwrap();
-    assert!(
-        !warnings
+"#;
+    let count = |source: &str| {
+        warned(source)
             .iter()
-            .any(|w| w.id == "lower-keep-gated-by-pending"),
-        "unexpected warning when rendering from kept data directly: {warnings:?}"
+            .filter(|(id, _)| id == "lower-keep-gated-by-pending")
+            .count()
+    };
+    for (view, expected) in [
+        ("text title\n      match product.ok:\n        case some(_):\n          text \"Ready\"\n        case none:\n          text \"Waiting\"", 0),
+        ("match product.ok:\n        case some(p):\n          text p.title\n        case none:\n          text \"Waiting\"", 1),
+        ("if exported:\n        text title", 1),
+        ("if show:\n        text product.title", 1),
+        ("if (flag ? ready : true):\n        text title", 0),
+        ("if ready:\n        text title\n      else:\n        match product.subtitle:\n          case some(s):\n            text \"Waiting\"\n          case none:\n            text \"…\"", 1),
+        ("if ready:\n        text title\n      else:\n        match product.subtitle:\n          case some(s):\n            text s\n          case none:\n            text \"…\"", 0),
+        ("text product.title\n      text (ready ? \"Ready\" : \"Refreshing\")", 0),
+        ("text product.title\n      text (!pending(product) ? \"Ready\" : \"Refreshing\")", 0),
+        ("let label = product.title\n      if !pending(product):\n        text label", 1),
+        ("let done = !pending(product)\n      if done:\n        text product.title", 1),
+        ("if ready:\n        text product.title\n      else:\n        for product in [\"a\"] key=product:\n          text product", 1),
+        ("if ready:\n        text product.title\n      else:\n        text ([\"a\"].map(product => product).join(\",\"))", 1),
+        ("if ready:\n        text product.title\n      else:\n        if product.title != \"\":\n          text \"Waiting\"", 1),
+        ("if ready:\n        button \"Save\" press=save(product.title)", 0),
+        ("text caption", 1),
+        ("if product is Ok:\n        text \"Ready\"", 0),
+        ("if product.title != \"\":\n        text title", 0),
+        ("if ready:\n        text (current(product) ? \"Ready\" : \"…\")", 0),
+        ("if ready:\n        text product.title", 1),
+        ("if pending(product):\n        text \"…\"\n      else:\n        text title", 1),
+        ("if product is Ok:\n        Title(value=title)", 1),
+        ("text (!pending(product) ? product.title : \"…\")", 1),
+        ("text (ready ? title : product.title)", 0),
+        ("text (pending(product) ? title : \"…\")", 0),
+        ("match product:\n        case Ok(p):\n          text p.title\n        case _:\n          text \"…\"", 1),
+        ("text (match product { case Ok(p) => p.title, case _ => \"…\" })", 1),
+        ("text (match product { case Ok(p) => \"Ready\", case _ => \"…\" })", 0),
+    ] {
+        let source = format!("{app}      {view}
+component Title(value: string):
+  view:
+    text value
+");
+        assert_eq!(count(&source), expected, "{view}");
+    }
+
+    let cards = "      Card(show=true):\n        text \"Other\"\n".repeat(7);
+    for last in [
+        "Card(show=ready):\n        text product.title",
+        "if ready:\n        text title\n      else:\n        Card(show=false):\n          text title",
+    ] {
+        let source = format!(
+            "{app}{cards}      {last}
+component Card(show: bool):
+  slot
+  view:
+    column:
+      if show:
+        children
+"
+        );
+        assert_eq!(count(&source), 1, "{last}");
+    }
+
+    let calls = "      Title(show=true, value=\"Other\")\n".repeat(7);
+    let source = format!(
+        "{app}{calls}      Title(show=ready, value=product.title)
+component Title(show: bool, value: string):
+  view:
+    column:
+      if show:
+        text value
+"
     );
+    assert_eq!(count(&source), 1);
 }
 
 #[test]
