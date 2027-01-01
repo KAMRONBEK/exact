@@ -21,6 +21,14 @@ fn styled((display, position): Kind) -> BoxStyle {
     s
 }
 
+/// A line that holds its letters: a block goes on only from boxes that hold theirs.
+fn text_style() -> TextStyle {
+    TextStyle {
+        line_height: Some(units(20)),
+        ..Default::default()
+    }
+}
+
 struct Shown {
     job: LayoutSession,
     keys: Vec<NodeKey>,
@@ -40,15 +48,7 @@ impl Shown {
             restyle(&mut style);
             let key = tree.insert(keys.get(parent).copied(), style);
             tree.set_text(key, words.into());
-            // A line that holds its letters: a block goes on only from boxes that hold theirs.
-            let line_height = Some(units(20));
-            tree.set_text_style(
-                key,
-                TextStyle {
-                    line_height,
-                    ..Default::default()
-                },
-            );
+            tree.set_text_style(key, text_style());
             keys.push(key);
         }
         let solvers = match fast {
@@ -63,6 +63,17 @@ impl Shown {
     /// A box changes before the ones around it: an item can become inline while it still is one.
     fn turn(&mut self, from: &Page, to: &Page, width: i32, undone: bool) -> Vec<Row> {
         self.job.begin_txn();
+        let rows = self.lay_out(from, to, width);
+        if undone {
+            while self.job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+        } else {
+            while !self.job.commit_txn(&mut Budget::new(u32::MAX)) {}
+            self.job.settle();
+        }
+        rows
+    }
+    /// One layout of a turn, which can have several. Adds the boxes that only `to` has.
+    fn lay_out(&mut self, from: &Page, to: &Page, width: i32) -> Vec<Row> {
         for (i, (was, now)) in from.iter().zip(to).enumerate().rev() {
             let key = self.keys[i];
             if was.0 != now.0 {
@@ -78,6 +89,12 @@ impl Shown {
                 self.job.txn_set_text(key, now.2.into());
             }
         }
+        for &(parent, kind, words) in &to[self.keys.len()..] {
+            let key = (self.job).txn_insert(Some(self.keys[parent]), styled(kind));
+            self.job.txn_set_text(key, words.into());
+            self.job.txn_set_text_style(key, text_style());
+            self.keys.push(key);
+        }
         let space = ConstraintSpace {
             available: [Available::Definite(units(width)), Available::MaxContent],
             percent_basis: [Some(units(width)), None],
@@ -91,12 +108,6 @@ impl Shown {
         let mut rows = vec![];
         let page = self.job.accepted_fragment(self.keys[0]).unwrap();
         read(&self.job, page, LayoutPoint::default(), &mut rows);
-        if undone {
-            while self.job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
-        } else {
-            while !self.job.commit_txn(&mut Budget::new(u32::MAX)) {}
-            self.job.settle();
-        }
         rows
     }
 }
@@ -326,4 +337,33 @@ fn an_absolute_item_that_becomes_a_span_with_its_container_is_edited_in_the_line
     let mut edited = span.clone();
     edited[2].2 = "one two three";
     assert_turns(&[&page, &span, &edited]);
+}
+
+/// A turn that moves boxes goes up by the tree, and so through a span, whose record is from the time
+/// that it was an item. An edit must not end there.
+#[test]
+fn an_edit_after_a_move_does_not_end_at_a_span_that_was_an_item() {
+    let still = |display| (display, Position::Static);
+    let [block, span] = [Display::Block, Display::Inline].map(still);
+    for container in [Display::Flex, Display::Grid].map(still) {
+        let mut before: Page = vec![(0, block, ""), (0, span, ""), (1, container, "")];
+        before.extend([(2, span, ""), (0, block, ""), (4, block, "")]);
+        let mut item = before.clone();
+        item[4].0 = 3;
+        let mut in_lines = item.clone();
+        in_lines[2].1 = block;
+        in_lines.push((5, block, "one"));
+        let mut longer = in_lines.clone();
+        longer.push((5, block, "two"));
+        for fast in [true, false] {
+            let mut shown = Shown::new(&before, fast);
+            shown.turn(&before, &before, 300, false);
+            shown.job.begin_txn();
+            shown.lay_out(&before, &item, 300);
+            shown.lay_out(&item, &in_lines, 300);
+            let edited = shown.lay_out(&in_lines, &longer, 300);
+            let fresh = Shown::new(&longer, fast).turn(&longer, &longer, 300, false);
+            assert_eq!(edited, fresh, "{container:?}, fast paths {fast}");
+        }
+    }
 }

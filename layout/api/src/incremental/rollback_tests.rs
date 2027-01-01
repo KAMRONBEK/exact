@@ -64,7 +64,7 @@ fn an_undone_turn_keeps_the_notes_from_before_it() {
     let note = |job: &mut LayoutSession| {
         let first = job.state.arena.next_id();
         let edits = job.state.edited.len();
-        job.state.forgotten.push((root, first, edits));
+        job.state.forgotten.push((vec![root], first, edits));
         job.state.edited.push(root);
     };
     note(&mut job);
@@ -72,6 +72,35 @@ fn an_undone_turn_keeps_the_notes_from_before_it() {
     note(&mut job);
     while job.rollback_txn(&mut Budget::new(1)).is_none() {}
     assert_eq!([job.state.forgotten.len(), job.state.edited.len()], [1, 1]);
+}
+
+/// Whether an older layout of a box may answer again after an edit in one that was forgotten: in
+/// the box around it, and in one it has moved into since then.
+#[cfg(debug_assertions)]
+#[test]
+fn a_box_answers_as_before_for_a_forgotten_one_that_moved_in_later() {
+    extern crate std;
+    for moves in [false, true] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, BoxStyle::default());
+        let [from, to] = [0; 2].map(|_| tree.insert(Some(root), BoxStyle::default()));
+        let child = tree.insert(Some(from), BoxStyle::default());
+        let solvers = SolverRegistry::new(|_, _| unreachable!("nothing is laid out"));
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
+        let older = job.state.arena.next_id();
+        let first = FragmentId(older.0 + 1);
+        (job.state.forgotten).push((vec![child, from, root], first, 0));
+        job.state.edited.push(child);
+        if moves {
+            job.tree.reparent(child, to, 0);
+        }
+        let answers = |node| {
+            let asking = job.asking();
+            let check = std::panic::AssertUnwindSafe(|| asking.assert_not_forgotten(node, older));
+            std::panic::catch_unwind(check).is_ok()
+        };
+        assert_eq!([from, to, root].map(answers), [moves, true, false]);
+    }
 }
 
 /// A removed box comes back with what its child counted for when the box went, so an edit of the

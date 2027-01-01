@@ -65,7 +65,9 @@ impl<T: LayoutTree> Asking<'_, T> {
             #[cfg(debug_assertions)]
             {
                 let edits = self.state.edited.len();
-                self.state.forgotten.push((rec.child, first, edits));
+                let up = |&at: &NodeKey| self.tree.parent(at);
+                let chain = core::iter::successors(Some(rec.child), up).collect();
+                self.state.forgotten.push((chain, first, edits));
             }
             forgotten.push(rec.child);
             // A box further up that was measured has a question that stands, too.
@@ -110,9 +112,11 @@ impl<T: LayoutTree> Asking<'_, T> {
                 .take_while(|&up| up != below)
                 .any(|up| self.tree.style(up).display == Display::None)
         };
-        for &(child, first, edits) in &self.state.forgotten {
-            if layout < first && child != node && within(child, node) {
-                let mut since = self.state.edited[edits..].iter();
+        for (chain, first, edits) in &self.state.forgotten {
+            // The older layouts of a box that it has moved into since then never held it.
+            let child = chain[0];
+            if layout < *first && chain[1..].contains(&node) && within(child, node) {
+                let mut since = self.state.edited[*edits..].iter();
                 assert!(
                     !since.any(|&at| within(at, child) && !hidden(at, child)),
                     "{node:?} still answers {layout:?}, but {child:?} forgot why"

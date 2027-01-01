@@ -575,10 +575,10 @@ pub(crate) struct JobState {
     pub(crate) first_env: Option<crate::EnvRevision>,
     /// Whether a root was laid out in another one, so that a record may hold answers of several.
     pub(crate) several_envs: bool,
-    /// Each box whose questions were forgotten, the first layout made since then, and how many
-    /// boxes had been `edited`.
+    /// Each box whose questions were forgotten, with the boxes around it then, the first layout made
+    /// since then, and how many boxes had been `edited`.
     #[cfg(debug_assertions)]
-    pub(crate) forgotten: Vec<(NodeKey, FragmentId, usize)>,
+    pub(crate) forgotten: Vec<(Vec<NodeKey>, FragmentId, usize)>,
     /// The boxes an edit walked up from. A text whose new source keeps its one size ends its edit.
     #[cfg(debug_assertions)]
     pub(crate) edited: Vec<NodeKey>,

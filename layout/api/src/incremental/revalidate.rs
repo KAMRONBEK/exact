@@ -503,7 +503,12 @@ impl LayoutJob {
                     let parent = self.asker(node, slices).await;
                     self.touch_local_with_undo(node);
                     if let Some(p) = parent.filter(|&p| self.tree.contains(p)) {
-                        if walked == Some(true) {
+                        // Only the box that asked `node` is known to be of the accepted layout: a
+                        // span between them keeps an older record.
+                        let asked = |obs: &ObservedNode| obs.parent() == Some(p);
+                        if walked == Some(true)
+                            && self.state.caches.observation(&node).is_some_and(asked)
+                        {
                             self.state.txn.walked = Some((p, self.height_follows(node, p)));
                         }
                         self.queue_above((depth, node), p, &mut heap, slices).await;
