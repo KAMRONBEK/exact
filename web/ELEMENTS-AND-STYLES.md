@@ -14,6 +14,8 @@ A `scale` can give separate horizontal and vertical factors, as in `scale="0.4 0
 
 A `transform` on a box takes up to 8 of CSS's 2D functions in any order, as in `transform="skewX(-3deg) scaleY(1.06)"`, and is written to the page as CSS. It animates with `transition="transform 300ms ease"` and in a keyframe.
 
+On a `row`, `column` or `box`, `transform="perspective(800px) rotateY(6deg)"`, `transform="rotateY(6deg)"`, `transform="perspective(600px) rotateX(30deg)"` or `transform="rotateX(30deg)"` tilts the box about its vertical or horizontal axis. Write a literal, or a choice between literal tilts and `"none"`. Exact refuses other functions in the same `transform`, a literal or chosen `transition` of `transform` or `all`, and `transform` in the keyframes of a literal or chosen `animation` or `-exact-exit-animation`. The box can still have its own `translate`, `rotate` and `scale`. See the card in [Gestures and pointer events](../docs/site/pages/interactions.md#gestures-and-pointer-events) for a tilt that follows a drag.
+
 Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rule that ends at `opacity=0`. Use a literal or choose between complete strings.
 
 A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.

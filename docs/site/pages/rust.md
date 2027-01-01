@@ -834,6 +834,8 @@ A shared `app.rs` can read the clipboard on the phone and export a separate gree
 
 A WidgetKit extension that calls a compiled refresh source links the app library for its own target.
 
+If the app has a `watchos.ts`, the watch entry takes all its app sources from that file and none from `app.rs`. Widgets on the watch still take their `refresh` sources from `app.rs`. To answer the watch entry from `app.rs`, leave `watchos.ts` out. See [An Apple Watch app](../../@main/contract/reference/APP-JSON.md#an-apple-watch-app).
+
 WidgetKit enforces its own operating-system limits on every widget extension:
 
 - **Reload budget:** WidgetKit caps timeline reloads per widget (typically 40–70 reloads per day under normal use) and ignores further reload requests until the budget replenishes ([Keeping a widget up to date](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date)).

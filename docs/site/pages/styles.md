@@ -533,7 +533,14 @@ The web and iOS draw both shadows. Android draws one `text-shadow` on a standalo
 
 If the Android label uses a colour role such as `AccentColor`, an omitted shadow colour gives black in the light scheme and white in the dark scheme. Set the shadow colour explicitly to choose another colour.
 
-macOS draws one `text-shadow` on a standalone label with visible overflow. Remove `-exact-content-transition` to keep the shadow when the digits change. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In their other apps and in a terminal, set the text on a contrasting `background-color`.
+macOS draws one `text-shadow` on a standalone `text` with visible overflow. `exact check macos` refuses the shadow in these cases:
+
+- **On a container, a button or an image.** For a container or a custom button (`appearance="none"`), put `text-shadow` on the `text` inside it, or `box-shadow` on the box. A native button refuses `text-shadow` on its `text` too.
+- **On a `text` inside another `text`, or a `text` with elements inside it.** Use a separate `text` for the words with the shadow.
+- **On a `text` with any `overflow` other than `visible`.** Keep the overflow visible.
+- **On a `text` whose digits roll with `-exact-content-transition`.** Remove one of the two.
+
+macOS refuses `drop-shadow()`. Use `text-shadow` on a label or `box-shadow` on a box. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In their other apps and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 
