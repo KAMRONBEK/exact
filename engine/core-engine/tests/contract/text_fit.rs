@@ -867,3 +867,48 @@ component App:
         .node;
     assert_eq!((drawing.width, drawing.height), (120., 96.));
 }
+
+#[test]
+fn percentage_padding_matches_points_as_a_fitted_paragraph_resizes() {
+    let (mut engine, mut scene) = open_ios(
+        r#"style Card:
+  white-space="pre-wrap" font-size=24 line-height=1 text-fit="shrink 75%"
+  min-height=120 box-sizing="border-box" flex-shrink=0
+
+component App:
+  state words = "One\nTwo\nThree\nFour\nFive"
+  view:
+    column:
+      scroll testId="panel" width="100%" height=120:
+        text words class=Card testId="percent" padding-top="10%" padding-bottom="10%"
+      scroll testId="narrow" width=120 height=120:
+        text words class=Card testId="twelve" padding-top=12 padding-bottom=12
+      scroll testId="wide" width=160 height=120:
+        text words class=Card testId="sixteen" padding-top=16 padding-bottom=16
+"#,
+    )
+    .unwrap();
+    // One extra layout unit still fits the 96-point target. With only 88 points
+    // available, five lines at the minimum size need 90.
+    for (width, control, fixed, size, height) in [
+        (120., "narrow", "twelve", 19.203125, 120. + 1. / 64.),
+        (160., "wide", "sixteen", 18., 122.),
+    ] {
+        assert_eq!(
+            engine.resize(super::super::sample(width)),
+            Verdict::Accepted
+        );
+        present(&mut engine, &mut scene);
+        for (panel, card) in [("panel", "percent"), (control, fixed)] {
+            assert_eq!(
+                drawn(&mut engine, &scene, card),
+                (size, [width, height]),
+                "{card}"
+            );
+            let node = find(&mut engine, panel).unwrap();
+            let extent = scene.row::<exact_scene::ScrollExtent>(node).unwrap();
+            assert_eq!(extent.0.height, height, "{panel}");
+            super::assert_scroll_end(&mut engine, node, f64::from(height - 120.));
+        }
+    }
+}
