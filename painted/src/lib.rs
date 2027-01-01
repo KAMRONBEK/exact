@@ -10,8 +10,8 @@ mod pictures;
 mod run_boxes;
 
 use exact_scene::{
-    exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, Role, ScrollExtent,
-    Snapshot, Text, TextColour,
+    exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Node, Paint, Role,
+    ScrollExtent, Snapshot, Text, TextColour,
 };
 use inset::{has_insets, inset};
 use line_inks::{line_inks, stroke};
@@ -401,7 +401,7 @@ impl Accum<'_> {
     }
 
     /// The nearest node that fades or casts what is in it, this one or around it.
-    fn faded(&mut self, s: &Snapshot, node: u32, within: Inside) -> Option<Arc<Faded>> {
+    fn faded(&mut self, s: &Snapshot, node: &Node, within: Inside) -> Option<Arc<Faded>> {
         let nearest = self.translucent(s, node).or(within.faded);
         self.faded_by(s, nearest)
     }
@@ -415,7 +415,8 @@ impl Accum<'_> {
         let part = self.part;
         let nearest = part
             .around(s, node)
-            .find_map(|node| self.translucent(s, node));
+            .filter_map(|node| s.item(node))
+            .find_map(|item| self.translucent(s, &item.node));
         let faded = Arc::new(Faded {
             node,
             opacity,
@@ -428,9 +429,10 @@ impl Accum<'_> {
     }
 
     /// The node and its opacity, if that is less than 1 or the node casts what it shows.
-    fn translucent(&self, s: &Snapshot, node: u32) -> Option<(u32, f32)> {
-        let part = self.part;
-        if part.faded.is_empty() && part.varied.is_empty() && self.casts.is_empty() && !fades(s) {
+    fn translucent(&self, s: &Snapshot, item: &Node) -> Option<(u32, f32)> {
+        let (part, node) = (self.part, item.node);
+        let is_told = !(part.faded.is_empty() && part.varied.is_empty() && self.casts.is_empty());
+        if !is_told && !fades(s, item) {
             return None;
         }
         let casts = self.casts.contains_key(&node).then_some((node, 1.));
@@ -439,7 +441,7 @@ impl Accum<'_> {
             return casts;
         }
         let known = part.faded.binary_search_by_key(&node, |(node, _)| *node);
-        let known = known.map_or_else(|_| opacity(s, node), |at| Some(part.faded[at].1));
+        let known = known.map_or_else(|_| opacity(s, item), |at| Some(part.faded[at].1));
         let known = match part.varied.binary_search(&node) {
             Ok(_) => Some(known.unwrap_or(1.)),
             Err(_) => known.filter(|by| *by < 1.),
@@ -456,7 +458,7 @@ impl Accum<'_> {
         if decor.shadows.is_empty() {
             return;
         }
-        let (paint, faded) = (s.row::<Paint>(node), self.faded(s, node, within));
+        let (paint, faded) = (s.row::<Paint>(node), self.faded(s, &item.node, within));
         let (x, y) = (within.place.0 + item.node.x, within.place.1 + item.node.y);
         let rectangle = (x, y, item.node.width, item.node.height);
         if let Some(rest) = inset(s, node, rectangle) {
@@ -500,7 +502,9 @@ impl Accum<'_> {
             return true;
         }
         if self.part.top != Some(node) && self.part.posed.binary_search(&node).is_ok() {
-            let faded = self.faded(s, node, within);
+            let faded = s
+                .item(node)
+                .and_then(|item| self.faded(s, &item.node, within));
             let within = clipper(s, self.part, node);
             self.display
                 .push(Drawing::apart(node, within, faded, POSED));
@@ -546,7 +550,7 @@ impl Accum<'_> {
         } else if let Some(whole) = within.paragraph.filter(|_| is_run(s, item)) {
             self.owned.push((node, whole));
             if s.row::<Paint>(node).is_some() && !self.boxed.contains(&node) {
-                let faded = self.faded(s, node, within);
+                let faded = self.faded(s, &item.node, within);
                 self.display
                     .push(Drawing::apart(node, within.clipper, faded, RUN));
             }
@@ -561,7 +565,7 @@ impl Accum<'_> {
             let text = s.row::<Text>(node).map(|(_, text)| text.clone());
             self.draw(s, item, kind, within, text);
         }
-        inside.faded = self.translucent(s, node).or(within.faded);
+        inside.faded = self.translucent(s, &item.node).or(within.faded);
         let (mut few, mut many) = ([(0, 0); 16], Vec::new());
         match s.rank_children(&item.children, &mut few, &mut many) {
             Some(ranked) => {
@@ -625,7 +629,7 @@ impl Accum<'_> {
         if !casts.is_empty() && !(self.part.casts && self.part.top == Some(node)) {
             self.casts.insert(node, casts);
         }
-        let faded = self.faded(s, node, within);
+        let faded = self.faded(s, &item.node, within);
         self.display.push(Drawing {
             node,
             rectangle,
@@ -1019,23 +1023,24 @@ fn decor(_: &Snapshot, _: u32) -> (Option<Decor>, Vec<Cast>) {
 }
 
 #[cfg(exact_native)]
-fn fades(s: &Snapshot) -> bool {
-    !s.rows::<exact_scene::Effect>().is_empty()
+fn fades(s: &Snapshot, node: &Node) -> bool {
+    !s.rows::<exact_scene::Effect>().is_empty() || node.drawn_opacity(1., false) < 1.
 }
 
 #[cfg(exact_native)]
-fn opacity(s: &Snapshot, node: u32) -> Option<f32> {
-    let row = s.row::<exact_scene::Effect>(node);
-    row.map(|(row, _)| row.opacity)
+fn opacity(s: &Snapshot, node: &Node) -> Option<f32> {
+    let row = s.row::<exact_scene::Effect>(node.node).map(|(row, _)| row);
+    let (own, styled) = row.map_or((1., false), |row| (row.opacity, row.disabled_styled == 1));
+    Some(node.drawn_opacity(own, styled))
 }
 
 #[cfg(not(exact_native))]
-fn fades(_: &Snapshot) -> bool {
+fn fades(_: &Snapshot, _: &Node) -> bool {
     false
 }
 
 #[cfg(not(exact_native))]
-fn opacity(_: &Snapshot, _: u32) -> Option<f32> {
+fn opacity(_: &Snapshot, _: &Node) -> Option<f32> {
     None
 }
 

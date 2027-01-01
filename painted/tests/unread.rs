@@ -438,6 +438,34 @@ component App:
     );
 }
 
+/// Such a button has no look of its own, so it fades while it is disabled, unless its author says how.
+#[cfg(exact_native)]
+#[test]
+fn a_disabled_button_that_is_a_plain_box_is_faint() {
+    let page = support::source(
+        r##"component App:
+  state presses = 0
+  action go:
+    presses = presses + 1
+  view:
+    column:
+      button press=go dblclick=go disabled=true:
+        text "Faint"
+      button press=go dblclick=go disabled=true:
+        :disabled:
+          background-color="#ff0000"
+        text "Own"
+      button press=go dblclick=go:
+        text "Full"
+"##,
+    );
+    let read = read_part(page.snapshot(), Part::default()).unwrap();
+    let face = |it: &Drawing| Some((it.text.clone()?, it.faded.as_ref().map(|by| by.opacity)));
+    let faces: Vec<_> = read.display.iter().filter_map(face).collect();
+    let wanted = [("Faint", Some(0.45)), ("Own", None), ("Full", None)];
+    assert_eq!(faces, wanted.map(|(face, by)| (face.to_owned(), by)));
+}
+
 /// UIKit presents such a page over the whole window.
 #[test]
 fn a_presented_page_has_no_place_among_what_is_beside_it() {
