@@ -168,5 +168,3 @@ extension LinkOffer {
     return [item]
   }
 }
-
-@MainActor private func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}

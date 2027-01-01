@@ -1032,6 +1032,7 @@ private func settleLinkedHosts(
 func applyTextAreaGate(_: some UIView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 @inline(__always) private func holdLeavingField<T>(_: T, _: Bool, _: [UInt32], _: [UInt32]) {}
 func nativeViewType(_: some UIView) -> UIView.Type? { nil }
+@MainActor func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}
 private func nativeViewAnimations(_: some UIView, _: Bool) {}
 func hatchBindingLost(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func affectsNativeRootScroll(_: some UIView, _: UIView) -> Bool { false }

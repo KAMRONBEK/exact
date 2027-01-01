@@ -151,5 +151,3 @@ extension SessionView {
     return preview?.view === interaction.view ? nil : preview
   }
 }
-
-@MainActor private func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}

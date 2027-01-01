@@ -54,5 +54,3 @@ import UIKit
   let page = nav.viewControllers.contains(from) ? top : from
   return page.preferredTransition == nil ? nil : top
 }
-
-@MainActor private func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}

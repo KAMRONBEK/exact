@@ -224,5 +224,3 @@ typealias LinkProviders = (
 @MainActor private func linkProviders(
   _: some UIView, _: LinkMenu, _: LinkMenu.PreviewID, _ actions: @escaping LinkMenu.Provider
 ) -> LinkProviders { (actions, nil) }
-
-@MainActor private func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}
