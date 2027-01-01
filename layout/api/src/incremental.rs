@@ -17,11 +17,11 @@ mod observe;
 #[doc(hidden)]
 pub use observe::RENEWED_CHILDREN;
 pub(crate) use observe::{
-    parent_summary_eq, within, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
-    Reads,
+    within, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode, Reads,
 };
 mod pending;
 mod revalidate;
+pub(crate) use revalidate::parent_summary_eq;
 mod rollback;
 mod standing;
 mod state;
@@ -609,7 +609,8 @@ impl LayoutJob {
     /// every box above it. The entry is made before the walk and a box joins its chain
     /// as it is counted, so a walk abandoned at a checkpoint leaves an entry whose chain
     /// is the boxes counted: the rollback that follows takes back those and no others.
-    async fn record_patched_live(
+    /// `WALK`: each caller has its own copy, which the compiler then inlines.
+    async fn record_patched_live<const WALK: bool>(
         &mut self,
         node: NodeKey,
         frag: FragmentId,

@@ -5,6 +5,56 @@ use super::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 
+/// Every fragment field a parent solver can observe from a child's layout or measure answer. Some
+/// solvers ask first whether there is a baseline, so one may be old but not come or go.
+pub(crate) fn parent_summary_eq(
+    style: &BoxStyle,
+    a: &Fragment,
+    b: &Fragment,
+    keeps_old_baseline: impl FnOnce() -> bool,
+) -> bool {
+    a.overflow_for_parent(style) == b.overflow_for_parent(style)
+        && summary_eq_but_reach(style, [a, b], keeps_old_baseline)
+}
+
+/// The same, but for how far the box reaches.
+fn summary_eq_but_reach(
+    style: &BoxStyle,
+    [a, b]: [&Fragment; 2],
+    keeps_old_baseline: impl FnOnce() -> bool,
+) -> bool {
+    let has = |f: &Fragment| [f.baselines.first, f.baselines.last].map(|b| b.is_some());
+    if a.size != b.size || a.index != b.index || has(a) != has(b) {
+        return false;
+    }
+    // A table without a shared baseline has it at the content edge of a cell.
+    let edges_observable = style.part == Some(BoxPart::TableCell)
+        || style.leaf_sizing == LeafSizing::Button
+        || (style.display == Display::Block
+            && style.overflow[0] == Overflow::Visible
+            && style.overflow[1] == Overflow::Visible)
+        || a.break_token.is_some()
+        || b.break_token.is_some();
+    // A flex column adds the captions of a table to its flex basis, its height or the height by
+    // its ratio. One that changes in content of the same height moves the rows, or itself.
+    let captions_observable = style.display == Display::Table
+        && !(style.flex_basis.is_auto() && style.size[1].is_auto() && style.aspect_ratio.is_none());
+    fn offsets(f: &Fragment) -> impl Iterator<Item = LayoutPoint> + '_ {
+        f.children.iter().map(|child| child.offset)
+    }
+    (!captions_observable || offsets(a).eq(offsets(b)))
+        && (!edges_observable || (a.padding == b.padding && a.border == b.border))
+        && a.bfc_block_offset == b.bfc_block_offset
+        && a.self_collapsing == b.self_collapsing
+        && a.end_margin_strut == b.end_margin_strut
+        && a.exclusions_out == b.exclusions_out
+        && a.break_token == b.break_token
+        && a.out_of_flow == b.out_of_flow
+        && (a.proof == HeightProof::Unproved) == (b.proof == HeightProof::Unproved)
+        && a.provisional == b.provisional
+        && (a.baselines == b.baselines || keeps_old_baseline())
+}
+
 impl LayoutJob {
     async fn depth_of(&self, mut node: NodeKey, slices: &LayoutCheckpoints) -> usize {
         let mut depth = 0usize;
@@ -60,6 +110,112 @@ impl LayoutJob {
                 self.depth_of(above, slices).await
             };
             heap.push((depth, above));
+        }
+    }
+
+    /// Whether the edit changed for the boxes above only how far `node` reaches, and the one around
+    /// it can take that over.
+    #[cold]
+    #[inline(never)]
+    fn only_reaches(
+        &self,
+        node: NodeKey,
+        parent: NodeKey,
+        old: FragmentId,
+        new: FragmentId,
+    ) -> bool {
+        let style = self.tree.style(node);
+        // The layouts above would keep an old baseline for good.
+        let equal = |a: &Fragment, b: &Fragment| summary_eq_but_reach(style, [a, b], || false);
+        self.state.arena.with_pair(old, new, equal) && self.takes_over_reach(parent)
+    }
+
+    /// Whether the layout of `above` can take over how far a box in it reaches now. A scroll container
+    /// scrolls to there, lines reach out on their own, and nothing keeps what was in a measure.
+    fn takes_over_reach(&self, above: NodeKey) -> bool {
+        !self.tree.style(above).is_scroll_container()
+            && self.state.written(above).is_some_and(|obs| {
+                obs.parent().is_some()
+                    && obs.questions.iter().all(|asked| match *asked {
+                        ObservedEntry::Box(.., id) => Some(id) == obs.accepted(),
+                        _ => true,
+                    })
+                    && obs
+                        .accepted()
+                        .is_some_and(|id| self.state.arena.with(id, |f| f.lines.is_none()))
+            })
+    }
+
+    /// How far a box reaches that neither scrolls nor has lines: as far as its own box and those in it.
+    fn reach_of(&self, layout: FragmentId) -> LayoutRect {
+        let arena = &self.state.arena;
+        arena.with(layout, |f| {
+            let mut content = crate::ScrollContent::default();
+            for placed in f.children.iter() {
+                let reach = |f: &Fragment| f.overflow_for_parent(self.tree.style(f.node));
+                content.include(arena.with(placed.fragment, reach), placed.offset);
+            }
+            content.border_overflow(f.size)
+        })
+    }
+
+    /// The box above `at` could see only that `at` reaches to another place. Each layout above takes
+    /// that over, up to one that reaches as far as before, where the edit ends, or to a box that has
+    /// to be laid out.
+    async fn reach_further(
+        &mut self,
+        mut at: NodeKey,
+        heap: &mut BinaryHeap<(usize, NodeKey)>,
+        slices: &LayoutCheckpoints,
+        out: &mut RevalidationResult,
+    ) {
+        loop {
+            slices.charge().await;
+            let record = |job: &Self, of| {
+                let obs = job.state.caches.observation(&of);
+                obs.map_or((None, None), |obs| (obs.parent(), obs.accepted()))
+            };
+            let above = record(self, at).0.expect("only a root has no box above");
+            let (parent, old) = record(self, above);
+            let held = old.filter(|_| self.takes_over_reach(above)).map(|old| {
+                self.state.arena.retain(old);
+                HeldFragment(self.state.arena.clone(), old)
+            });
+            let Some(held) = held.filter(|_| self.state.renew(&self.tree, above)) else {
+                let depth = self.depth_of(at, slices).await;
+                return self.queue_above((depth, at), above, heap, slices).await;
+            };
+            let HeldFragment(arena, old) = &held;
+            let new = record(self, above).1.expect("renewed");
+            debug_assert_ne!(*old, new, "{above:?} places {at:?}");
+            debug_assert_eq!(self.reach_of(*old), arena.with(*old, |f| f.overflow));
+            arena.set_overflow(new, self.reach_of(new));
+            // A layout is resumed only while each box in it reaches no further than its place.
+            self.state.bookmarks.remove(arena, &above);
+            let style = self.tree.style(above);
+            if arena.with_pair(*old, new, |a, b| {
+                a.overflow_for_parent(style) == b.overflow_for_parent(style)
+            }) {
+                let (receipt, consumed) = ReceiptDiffJob::diff_with_patches(
+                    arena,
+                    Some(self.held_by_host::<true>(above, *old, slices).await),
+                    new,
+                    &self.state.patched_live,
+                    &self.state.patched_above,
+                    false,
+                    slices,
+                )
+                .await;
+                if !receipt.ops.is_empty() {
+                    out.receipts
+                        .receive(arena, heap.len(), (above, false, receipt));
+                }
+                self.consume_patched_live(consumed, slices).await;
+                return self
+                    .record_patched_live::<true>(above, new, parent, slices)
+                    .await;
+            }
+            at = above;
         }
     }
 
@@ -541,6 +697,7 @@ impl LayoutJob {
                         !old.input().max_content_only
                     }
                 });
+                let mut reaches = false;
                 let mut updated = HeldAnswers::new(&self.state.arena, &obs.questions, &mut answers);
                 for ans in updated.answers.iter_mut() {
                     let mut solver = ans.solver();
@@ -573,10 +730,13 @@ impl LayoutJob {
                             FrameAnswer::Layout(new_frag),
                         ) => {
                             let layout = *ck == CacheKind::Layout;
+                            let mut resized = false;
                             let equal = self.state.arena.with_pair(*old_frag, new_frag, |a, b| {
-                                parent_summary_eq(style, a, b, || {
-                                    self.tree.keeps_old_baseline(node, parent)
-                                })
+                                resized = a.size != b.size;
+                                !resized
+                                    && parent_summary_eq(style, a, b, || {
+                                        self.tree.keeps_old_baseline(node, parent)
+                                    })
                             });
                             if layout && self.state.last_root_run_serial != 0 {
                                 layout_run_serial = self.state.last_root_run_serial;
@@ -585,7 +745,14 @@ impl LayoutJob {
                             // knows which it places.
                             let placed = layout && Some(*old_frag) == accepted;
                             let differs = placed && layout_diff.is_some_and(|d| d.1 != new_frag);
-                            if !equal || differs {
+                            // While another box waits, one above can still place what the turn
+                            // removed, or be laid out from its layout before the turn, which the
+                            // walk would replace.
+                            let last = heap.is_empty();
+                            if placed && !equal && !resized && !differs && last {
+                                reaches = self.only_reaches(node, parent, *old_frag, new_frag);
+                            }
+                            if !equal && !(placed && reaches) || differs {
                                 if placed
                                     && self.state.arena.with_pair(*old_frag, new_frag, |a, b| {
                                         a.size.height != b.size.height
@@ -655,8 +822,8 @@ impl LayoutJob {
                                             && b.children.is_empty()
                                             && Geometry::from(a) == Geometry::from(b)
                                     }));
-                        if !unchanged {
-                            let held = self.held_by_host(node, old_frag, slices).await;
+                        if !unchanged && !reaches {
+                            let held = self.held_by_host::<false>(node, old_frag, slices).await;
                             let (receipt, consumed) = ReceiptDiffJob::diff_with_patches(
                                 &self.state.arena,
                                 Some(held),
@@ -685,8 +852,13 @@ impl LayoutJob {
                             }
                             self.consume_patched_live(consumed, slices).await;
                             if keep {
-                                self.record_patched_live(node, new_frag, Some(parent), slices)
-                                    .await;
+                                self.record_patched_live::<false>(
+                                    node,
+                                    new_frag,
+                                    Some(parent),
+                                    slices,
+                                )
+                                .await;
                             }
                         }
                     }
@@ -714,6 +886,10 @@ impl LayoutJob {
                     }
                     self.mark_patched_ancestors(node, Some(parent), slices)
                         .await;
+                    if reaches {
+                        // Few turns come here, and each pays for the room of its future.
+                        Box::pin(self.reach_further(node, &mut heap, slices, &mut out)).await;
+                    }
                 } else {
                     drop(updated);
                     if layout_run_serial != 0 && !self.tree.children(node).is_empty() {

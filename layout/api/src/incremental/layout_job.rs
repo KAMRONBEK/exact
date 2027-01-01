@@ -284,7 +284,8 @@ impl LayoutJob {
 
     /// The layout of `node` that the host has. The one on record, `recorded`, can have another
     /// baseline that nobody reads, where a turn laid the box out twice and one answer was of before.
-    pub(super) async fn held_by_host(
+    /// `WALK`: each caller has its own copy, which the compiler then inlines.
+    pub(super) async fn held_by_host<const WALK: bool>(
         &self,
         node: NodeKey,
         recorded: FragmentId,

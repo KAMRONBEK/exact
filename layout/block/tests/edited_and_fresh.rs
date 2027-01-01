@@ -92,6 +92,8 @@ mod positioned_rows;
 mod random;
 #[path = "edited_and_fresh/ratio_frames.rs"]
 mod ratio_frames;
+#[path = "edited_and_fresh/reaches.rs"]
+mod reaches;
 #[path = "edited_and_fresh/records.rs"]
 mod records;
 #[path = "edited_and_fresh/repeated_edits.rs"]
@@ -237,7 +239,7 @@ enum Edit {
     Remove(usize),
     /// One turn, laid out after each edit and then rolled back.
     Undone(Vec<Edit>),
-    /// One turn, laid out after each edit.
+    /// One turn, laid out after each edit. An `AtOnce` in it is laid out after its last.
     Together(Vec<Edit>),
     /// One turn, laid out after its last edit.
     AtOnce(Vec<Edit>),
@@ -322,11 +324,8 @@ fn job_after(
     let words = images::source;
     let mut space = space.clone();
     if fresh {
-        let one_by_one = edits.iter().flat_map(|edit| match edit {
-            Edit::Together(edits) | Edit::AtOnce(edits) => &edits[..],
-            edit => core::slice::from_ref(edit),
-        });
-        for edit in one_by_one {
+        let kept = edits.iter().filter(|e| !matches!(e, Edit::Undone(_)));
+        for edit in kept.flat_map(reaches::singly).filter_map(|(edit, _)| edit) {
             match edit {
                 Edit::Style(i, s) => tree.set_style(all[*i], s.clone()),
                 Edit::Text(i, n) => {
@@ -353,19 +352,11 @@ fn job_after(
             job.settle();
         }
         job.begin_txn();
-        let (now, undone) = match edit {
-            None => (&[][..], false),
-            Some(Edit::Undone(edits)) => (&edits[..], true),
-            Some(Edit::Together(edits) | Edit::AtOnce(edits)) => (&edits[..], false),
-            Some(edit) => (core::slice::from_ref(edit), false),
-        };
-        let at_once = matches!(edit, Some(Edit::AtOnce(_)));
+        let undone = matches!(edit, Some(Edit::Undone(_)));
+        let now = edit.map_or(vec![(None, true)], reaches::singly);
         let mut charges = 0;
         let before = undone.then(|| scene.clone());
-        for edit in core::iter::once(None)
-            .chain(now.iter().map(Some))
-            .skip(now.len().min(1))
-        {
+        for (edit, lays_out) in now {
             match edit {
                 None => {}
                 Some(Edit::Style(i, s)) => root_sizes::restyle(&mut job, all[*i], s, in_steps),
@@ -383,7 +374,7 @@ fn job_after(
                 }
                 Some(Edit::Undone(_) | Edit::Together(_) | Edit::AtOnce(_)) => unreachable!(),
             }
-            if at_once && !core::ptr::eq(edit.unwrap(), now.last().unwrap()) {
+            if !lays_out {
                 continue;
             }
             let solver = job.tree().style(all[0]).display.child_solver();

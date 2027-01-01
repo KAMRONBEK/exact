@@ -776,47 +776,6 @@ fn last_layout(asked: &[ObservedEntry]) -> Option<FragmentId> {
     })
 }
 
-/// Every fragment field a parent solver can observe from a child's layout or measure answer. Some
-/// solvers ask first whether there is a baseline, so one may be old but not come or go.
-pub(crate) fn parent_summary_eq(
-    style: &BoxStyle,
-    a: &Fragment,
-    b: &Fragment,
-    keeps_old_baseline: impl FnOnce() -> bool,
-) -> bool {
-    let has = |f: &Fragment| [f.baselines.first, f.baselines.last].map(|b| b.is_some());
-    if a.size != b.size || a.index != b.index || has(a) != has(b) {
-        return false;
-    }
-    // A table without a shared baseline has it at the content edge of a cell.
-    let edges_observable = style.part == Some(BoxPart::TableCell)
-        || style.leaf_sizing == LeafSizing::Button
-        || (style.display == Display::Block
-            && style.overflow[0] == Overflow::Visible
-            && style.overflow[1] == Overflow::Visible)
-        || a.break_token.is_some()
-        || b.break_token.is_some();
-    // A flex column adds the captions of a table to its flex basis, its height or the height by
-    // its ratio. One that changes in content of the same height moves the rows, or itself.
-    let captions_observable = style.display == Display::Table
-        && !(style.flex_basis.is_auto() && style.size[1].is_auto() && style.aspect_ratio.is_none());
-    fn offsets(f: &Fragment) -> impl Iterator<Item = LayoutPoint> + '_ {
-        f.children.iter().map(|child| child.offset)
-    }
-    a.overflow_for_parent(style) == b.overflow_for_parent(style)
-        && (!captions_observable || offsets(a).eq(offsets(b)))
-        && (!edges_observable || (a.padding == b.padding && a.border == b.border))
-        && a.bfc_block_offset == b.bfc_block_offset
-        && a.self_collapsing == b.self_collapsing
-        && a.end_margin_strut == b.end_margin_strut
-        && a.exclusions_out == b.exclusions_out
-        && a.break_token == b.break_token
-        && a.out_of_flow == b.out_of_flow
-        && (a.proof == HeightProof::Unproved) == (b.proof == HeightProof::Unproved)
-        && a.provisional == b.provisional
-        && (a.baselines == b.baselines || keeps_old_baseline())
-}
-
 impl crate::job::JobState {
     /// The serial of the run that made `layout`, if the box saved it or a revalidation
     /// of the box itself asked for it.
