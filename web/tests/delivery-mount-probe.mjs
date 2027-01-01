@@ -554,7 +554,7 @@ export function registerMountTests({test, modes, withDeliveryPage, get, frames})
       }
       test(mode + ' Back scroll drops a scroller evicted by a virtual list', () =>
         withDeliveryPage('virtual/' + mode, args => virtualRemoval(args, get, frames),
-          html => once(html, 'viewportLeave(parent,node,key);old.delete(key);',
+          html => once(html, 'viewportLeave(parent,node);old.delete(key);',
             "if(node.dataset.testid==='virtual-row')globalThis.virtualEvictions=(globalThis.virtualEvictions||0)+1;$&")), 30000);
       test(mode + ' Back scroll selects the shared map where paths cross repeated rows', async () => {
         await read(8, {fixture: 'mount-plain', indexed: true, duplicate: true});
