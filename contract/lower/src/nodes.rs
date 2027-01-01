@@ -729,7 +729,7 @@ impl Lowerer<'_> {
         crate::image_fade::check(tag, positional.first(), expanded)?;
         controls::check_zero_size(tag, expanded, children, *span)?;
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
-        let spaced = crate::system_spacing::lower(tag, expanded, site)?;
+        let spaced = crate::system_spacing::lower(tag, expanded, self.cx.shortcut_platform, site)?;
         let expanded = spaced.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.

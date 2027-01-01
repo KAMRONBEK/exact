@@ -1379,7 +1379,9 @@ component App:
       button "Buy a ticket"
 ```
 
-In a column, the distance depends on the two boxes that meet. It follows the size of the text next to it, also when the reader changes the text size:
+Use the same attributes in a shared view or style. On the web, Android, Linux and Windows, the compiler gives `-exact-system` the fixed values `gap=8` and `padding=16`. The gap also applies between wrapped rows. You can use the word on either axis with `row-gap` or `column-gap`.
+
+On iOS and macOS, the distance in a column depends on the two boxes that meet. It follows the size of the text next to it, also when the reader changes the text size:
 
 | Above | Below | iPhone, default text size | Mac, Retina display |
 | --- | --- | --- | --- |
@@ -1397,7 +1399,6 @@ Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They chan
 - A nested `column` or `row` shows its neighbors what it contains, as SwiftUI's stacks do. A `column` shows its first box above and its last box below. A `row` of only text counts as its largest text. A `row` with text beside another box stands from a box as its text does, and from text as a box does. A stack counts as a box too when it has a height, wraps, grows in its column or has nothing in it. With padding or a border it counts as one on that side.
 - The distance adds to the margins of the two boxes. A box with `display="none"` or `position="absolute"` takes none.
 - A flex row (`row` or `view display="flex"`) leaves 8 points between wrapped lines, and a flex column must stay on one line to use the system gap. Write it in the attribute or in a style. The compiler does not check it in a state or a `derive`.
-- On any other host, `exact check` refuses both values. Use the design tokens there: `gap="space.sm" padding="space.md"`.
 
 To give two buttons equal widths, reserve half the 8-point gap in each button's `flex-basis`. Set `min-width="max-content"` so that each button needs room for its whole title.
 

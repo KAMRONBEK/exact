@@ -2,7 +2,7 @@
 //! (`exact_schema::spacing`): where an author can write it, and its padding as the number.
 use super::{err, Attr, Expr, LowerError, Span};
 use contract_syntax::TemplatePart;
-use exact_kernel_style::spacing::{NAME, PADDING};
+use exact_kernel_style::spacing::{BETWEEN_BOXES, NAME, PADDING};
 
 fn is_gap(name: &str) -> bool {
     matches!(name, "gap" | "row-gap" | "column-gap")
@@ -26,13 +26,15 @@ fn only(value: &Expr, words: &[&str], default_ok: bool) -> bool {
     }
 }
 
-/// The system's padding is the same on every Apple host and at every text size, so the plan
-/// holds the number. Its gap depends on the boxes, so layout reads the word.
+/// Keep the flex checks even when the target uses a fixed gap, so a shared
+/// style cannot pass on the web and fail on Apple for the same container.
 pub(crate) fn lower(
     tag: &str,
     attrs: &[Attr],
+    platform: Option<&str>,
     site: Option<&mut Option<Span>>,
 ) -> Result<Option<Vec<Attr>>, LowerError> {
+    let fixed = matches!(platform, Some("web" | "android" | "linux" | "windows"));
     let mut settled = None;
     let (mut first, mut gap) = (None, None);
     for (at, attr) in attrs.iter().enumerate() {
@@ -41,13 +43,13 @@ pub(crate) fn lower(
             continue;
         }
         let mut value = attr.value.clone();
-        if settle(&mut value, padding)? {
+        if settle(&mut value, padding, fixed)? {
             settled.get_or_insert_with(|| attrs.to_vec())[at].value = value;
             first.get_or_insert(attr.span);
             gap = gap.or(Some(attr).filter(|_| !padding));
         }
     }
-    if let (Some(site), Some(first)) = (site, first) {
+    if let (false, Some(site), Some(first)) = (fixed, site, first) {
         site.get_or_insert(first);
     }
     if let Some(gap) = gap {
@@ -89,21 +91,27 @@ pub(crate) fn lower(
     Ok(settled)
 }
 
-/// Write each result that `value` can have as the plan holds it: a padding as the number, and a
-/// gap as the bare word. The answer is whether one of them asks for the system's distance.
-fn settle(value: &mut Expr, padding: bool) -> Result<bool, LowerError> {
+/// Only a pairwise gap needs the word in the plan.
+fn settle(value: &mut Expr, padding: bool, fixed: bool) -> Result<bool, LowerError> {
     let asks = |text: &str| text.split_ascii_whitespace().any(|word| word == NAME);
     Ok(match value {
-        Expr::Str(text, span) if padding && text.trim() == NAME => {
-            *value = Expr::Number(PADDING, *span);
-            true
-        }
-        Expr::Str(text, _) if asks(text) => {
-            let sides = text.split_ascii_whitespace().map(|word| match word {
-                NAME if padding => format!("{PADDING}px"),
-                word => word.into(),
-            });
-            *text = sides.collect::<Vec<_>>().join(" ");
+        Expr::Str(text, span) if asks(text) => {
+            let points = if padding {
+                Some(PADDING)
+            } else {
+                fixed.then_some(f64::from(BETWEEN_BOXES))
+            };
+            if let Some(n) = points.filter(|_| text.trim() == NAME) {
+                *value = Expr::Number(n, *span);
+            } else {
+                let sides = text
+                    .split_ascii_whitespace()
+                    .map(|word| match (word, points) {
+                        (NAME, Some(n)) => format!("{n}px"),
+                        _ => word.into(),
+                    });
+                *text = sides.collect::<Vec<_>>().join(" ");
+            }
             true
         }
         Expr::Template(parts, span) => {
@@ -123,15 +131,15 @@ fn settle(value: &mut Expr, padding: bool) -> Result<bool, LowerError> {
             some: yes,
             none: no,
             ..
-        } => settle(yes, padding)? | settle(no, padding)?,
+        } => settle(yes, padding, fixed)? | settle(no, padding, fixed)?,
         Expr::EnumMatch { arms, .. } => {
             let mut any = false;
             for arm in arms {
-                any |= settle(&mut arm.body, padding)?;
+                any |= settle(&mut arm.body, padding, fixed)?;
             }
             any
         }
-        Expr::Let { body, .. } | Expr::Typed(body, _, _) => settle(body, padding)?,
+        Expr::Let { body, .. } | Expr::Typed(body, _, _) => settle(body, padding, fixed)?,
         _ => false,
     })
 }

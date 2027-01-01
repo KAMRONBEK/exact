@@ -102,6 +102,9 @@ pub(crate) fn compile_path_warned_inline(
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
+    if matches!(capture, CaptureSites::Publication { .. }) {
+        cx.page_target = Some("web".into());
+    }
     compile_path_lowered(
         &mut cx,
         path,
