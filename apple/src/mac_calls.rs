@@ -228,6 +228,8 @@ mod modules;
 mod library;
 #[cfg(exact_app_library)]
 mod library_exports;
+#[cfg(all(exact_app_library, any(test, exact_app_streams)))]
+mod stream_ops;
 #[cfg(exact_app_library)]
 pub use library_exports::*;
 
@@ -744,75 +746,13 @@ impl Worker {
             }
         }
         #[cfg(all(exact_app_library, any(test, exact_app_streams)))]
-        {
-            enum StreamOp {
-                Opened(Ticket, bool),
-                Sample(Ticket, u64, exact_library_session::StreamSampleData),
-                Ended(Ticket),
-                Failed(Ticket, CallFailure),
-            }
-            let mut ops = Vec::new();
-            self.libraries.drain_streams(flush_latest, |notice| {
-                ops.push(match notice {
-                    exact_library_session::StreamNotice::Opened { cap, lossless } => {
-                        StreamOp::Opened(cap.clone(), lossless)
-                    }
-                    exact_library_session::StreamNotice::Sample {
-                        cap,
-                        sequence,
-                        sample,
-                    } => StreamOp::Sample(cap.clone(), sequence, sample),
-                    exact_library_session::StreamNotice::Ended { cap } => StreamOp::Ended(cap),
-                    exact_library_session::StreamNotice::Failed { cap, failure } => {
-                        StreamOp::Failed(cap, failure)
-                    }
-                });
-            });
-            for op in ops {
-                let settle = session.settler();
-                let loaded = session.engine()?;
-                let before = loaded.engine.next_turn_index();
-                match op {
-                    StreamOp::Opened(cap, lossless) => {
-                        if loaded.engine.open_stream_read(&cap, lossless)
-                            == exact_engine_api::Verdict::AppRefused
-                        {
-                            let rejected = Interim::info(&cap).ticket;
-                            self.libraries
-                                .retain(|live| Interim::info(live).ticket != rejected);
-                            let _ = loaded.engine.deliver(
-                                &cap,
-                                Reply::Called(Err(CallFailure::new(
-                                    CallFailureKind::Unavailable,
-                                    "compiled source opened a stream, which this caller cannot receive",
-                                ))),
-                            );
-                        }
-                    }
-                    StreamOp::Sample(cap, seq, sample) => {
-                        use exact_library_session::StreamSampleData;
-                        match sample {
-                            StreamSampleData::Bytes(b) => {
-                                let _ = loaded.engine.publish_stream_value_bytes(&cap, seq, &b);
-                            }
-                            StreamSampleData::Table(t) => {
-                                let _ = loaded.engine.publish_stream_table(&cap, seq, &t);
-                            }
-                            StreamSampleData::RawBytes(b) => {
-                                let _ = loaded.engine.publish_stream_bytes(&cap, seq, &b);
-                            }
-                        }
-                    }
-                    StreamOp::Ended(cap) => {
-                        let _ = loaded.engine.finish_actor_read(&cap);
-                    }
-                    StreamOp::Failed(cap, failure) => {
-                        let _ = loaded.engine.deliver(&cap, Reply::Called(Err(failure)));
-                    }
-                }
-                if before != loaded.engine.next_turn_index() {
-                    settle(loaded);
-                }
+        for op in self.libraries.stream_ops(flush_latest) {
+            let settle = session.settler();
+            let loaded = session.engine()?;
+            let before = loaded.engine.next_turn_index();
+            op.deliver(&mut loaded.engine, &mut self.libraries);
+            if before != loaded.engine.next_turn_index() {
+                settle(loaded);
             }
         }
         #[cfg(feature = "data-actor")]
@@ -1089,8 +1029,8 @@ pub unsafe extern "C" fn exact_actor_socket_install(
 #[cfg(any(feature = "ibex-carrier", exact_app_library))]
 pub unsafe fn exchange_origin_calls<T>(
     raw: *mut c_void,
-    plan: &exact_plan::Plan,
     state: &mut T,
+    flush_latest: bool,
     engine: impl Fn(&mut T) -> &mut Interim,
     settle: impl Fn(&mut T, u64),
     next: impl FnMut(&mut T) -> Result<Batch, String>,
@@ -1098,24 +1038,24 @@ pub unsafe fn exchange_origin_calls<T>(
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
     #[cfg(feature = "data-actor")]
     actor::fence(state, &engine, &settle);
-    #[cfg(any(
-        exact_app_library,
-        all(feature = "ibex-carrier", any(exact_app_http, test))
-    ))]
-    let live = {
-        let core = &*engine(state);
-        move |cap: &Ticket| core.accepts_reply(cap)
-    };
+    let current = &*engine(state);
     #[cfg(exact_app_library)]
     {
         if !worker.libraries.has_plan() {
-            worker.libraries.set_plan(plan);
+            worker.libraries.set_plan(current.plan());
         }
-        worker.libraries.retain(live);
+        worker.libraries.retain(|cap| current.accepts_reply(cap));
     }
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
-    worker.http.retain(live);
-    let _ = plan;
+    worker.http.retain(|cap| current.accepts_reply(cap));
+    let _ = (current, flush_latest);
+    #[cfg(all(exact_app_library, any(test, exact_app_streams)))]
+    for op in worker.libraries.stream_ops(flush_latest) {
+        let current = engine(state);
+        let before = current.next_turn_index();
+        op.deliver(current, &mut worker.libraries);
+        settle(state, before);
+    }
     #[cfg(feature = "data-actor")]
     for update in worker.issued.reads.try_iter().collect::<Vec<_>>() {
         let before = engine(state).next_turn_index();

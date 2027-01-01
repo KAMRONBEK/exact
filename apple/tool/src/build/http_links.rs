@@ -90,9 +90,15 @@ pub const LIBRARY_STREAMS_STUB: &str = "\
 @inline(__always) func pumpLibraryStreamFrame(_ worker: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer) -> Bool { true }\n\
 @inline(__always) func hasPendingLibraryLatestStream(_ worker: UnsafeMutableRawPointer) -> Bool { false }\n";
 
-pub const LIBRARY_STREAMS_HEADER: &str = "\
-bool exact_mac_calls_has_pending_latest(void *);\n\
-bool exact_mac_calls_pump_frame(void *, void *);\n";
+pub fn library_streams_header(collection: bool) -> &'static str {
+    if collection {
+        "bool exact_mac_calls_has_pending_latest(void *);\n\
+         bool exact_origin_app_calls_pump_frame(void *, void *) __attribute__((swift_name(\"exact_mac_calls_pump_frame(_:_:)\")));\n"
+    } else {
+        "bool exact_mac_calls_has_pending_latest(void *);\n\
+         bool exact_mac_calls_pump_frame(void *, void *);\n"
+    }
+}
 
 pub const LIBRARY_BG_OP_STUB: &str = "\
 @inline(__always) func exactLibraryBackgroundOp(_ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String, _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool) -> String? { \"Add background_tasks to app.json to schedule background work\" }\n";

@@ -618,7 +618,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         #[cfg(exact_app_library)]
         {
             self.libraries.follow(scope);
-            self.libraries.take(&mut calls);
+            self.libraries.take(&mut calls, &mut self.requests);
         }
         #[cfg(feature = "app-sources")]
         if let Some(app) = &mut self.app {

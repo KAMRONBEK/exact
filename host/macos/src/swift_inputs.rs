@@ -218,8 +218,8 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
     let library_http = s.archive_plan.app_http && s.archive_plan.app_code;
     let library_transfers = library_http && s.archive_plan.app_services.transfers;
     let library_sockets = s.archive_plan.app_code && s.archive_plan.app_services.sockets;
-    let library_services = s.archive_plan.app_code && s.archive_plan.app_services.any();
-    let library_streams = s.archive_plan.app_code && s.archive_plan.app_services.streams;
+    let library_services = calls && s.archive_plan.app_code && s.archive_plan.app_services.any();
+    let library_streams = calls && s.archive_plan.app_code && s.archive_plan.app_services.streams;
     for (enabled, name) in [
         (ibex_http, "HttpSender"),
         (library_http, "LibraryHttp"),

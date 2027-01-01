@@ -557,7 +557,9 @@ void exact_mac_calls_close(void *);
     }
     let library_streams = archive.app_code && archive.app_services.streams;
     if library_streams {
-        header.push_str(exact_apple_tool::build::LIBRARY_STREAMS_HEADER);
+        header.push_str(exact_apple_tool::build::library_streams_header(
+            selected.origin,
+        ));
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_STREAMS_STUB);
     }

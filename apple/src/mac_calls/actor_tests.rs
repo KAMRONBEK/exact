@@ -1116,12 +1116,11 @@ fn read_status(s: &mut Session) -> String {
 }
 
 fn exchange(s: &mut Session, w: &mut Worker) {
-    let plan = s.engine().unwrap().engine.shared_plan();
     unsafe {
         exchange_origin_calls(
             std::ptr::from_mut(w).cast(),
-            &plan,
             s,
+            false,
             |s| &mut s.engine().unwrap().engine,
             |s, _| s.settler()(s.engine().unwrap()),
             actor::session_calls,

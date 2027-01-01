@@ -121,9 +121,15 @@ fn every_worker_of_a_collection_takes_the_plan_of_its_window() {
         selected.origin = true;
         selected.archive_plan.ibex_carrier = script;
         selected.archive_plan.app_code = app_code;
+        selected.archive_plan.app_services.streams = app_code;
         let (header, swift) = crate::build::emit_links(&selected);
         assert!(header.contains("*exact_origin_calls_start(void *"));
         assert!(!header.contains("exact_mac_calls_start_in_app"));
+        assert_eq!(
+            header.contains("exact_origin_app_calls_pump_frame"),
+            app_code
+        );
+        assert!(!header.contains("bool exact_mac_calls_pump_frame("));
         assert!(swift.contains("let exact_mac_calls_start_in_app = exact_origin_calls_start\n"));
     }
 }

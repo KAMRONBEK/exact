@@ -1735,6 +1735,7 @@ dependencies = [
  "contract",
  "core-foundation",
  "core-foundation-sys",
+ "exact-app",
  "exact-apple-auth",
  "exact-apple-session",
  "exact-auth-door",

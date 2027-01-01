@@ -530,6 +530,26 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
     worker: *mut c_void,
     raw: *mut c_void,
 ) -> bool {
+    pump_calls(worker, raw, false)
+}
+
+#[cfg(all(exact_app_library, exact_app_streams))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_origin_app_calls_pump_frame(
+    worker: *mut c_void,
+    raw: *mut c_void,
+) -> bool {
+    pump_calls(worker, raw, true)
+}
+
+#[cfg(any(exact_app_library, feature = "script"))]
+unsafe fn pump_calls(worker: *mut c_void, raw: *mut c_void, flush_latest: bool) -> bool {
+    fn settle(s: &mut Presentation, before: u64) {
+        s.started.engine.0.settle(before);
+        s.post_released();
+        s.prune();
+    }
+
     let Some(s) = raw.cast::<Presentation>().as_mut() else {
         return false;
     };
@@ -539,37 +559,35 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
         take(&mut inbox);
         s.modules.pending.append(&mut inbox);
     });
-    let plan = s.started.engine.0.engine().shared_plan();
     let result = exact_apple_session::mac_calls::exchange_origin_calls(
         worker,
-        &plan,
         s,
+        flush_latest,
         |s| s.started.engine.0.engine_mut(),
-        |s, before| {
-            s.started.engine.0.settle(before);
-            s.post_released();
-            s.prune();
-        },
-        |s| {
-            #[cfg(feature = "app-modules")]
-            {
-                if s.started.engine.0.collection_opening() {
-                    return Ok(Vec::new());
-                }
-                #[cfg(feature = "data-actor")]
-                return Ok(s.module_turn(|calls, engine| calls.worker_calls(engine)).0);
-                #[cfg(not(feature = "data-actor"))]
-                Ok(s.modules.pending.take_ordinary())
-            }
-            #[cfg(not(feature = "app-modules"))]
-            {
-                Ok(exact_engine_api::Calls::take_calls(
-                    s.started.engine.0.engine_mut(),
-                ))
-            }
-        },
+        settle,
+        |s| Ok(s.take_worker_calls()),
     );
     result.is_ok()
+}
+
+#[cfg(any(exact_app_library, feature = "script"))]
+impl Presentation {
+    fn take_worker_calls(
+        &mut self,
+    ) -> Vec<exact_engine_api::Call<<exact_apple_session::CoreEngine as Engine>::Capability>> {
+        // The first sample can write a row as soon as the worker receives the call.
+        if self.started.engine.0.collection_opening() {
+            return Vec::new();
+        }
+        #[cfg(all(feature = "app-modules", feature = "data-actor"))]
+        return self
+            .module_turn(|calls, engine| calls.worker_calls(engine))
+            .0;
+        #[cfg(all(feature = "app-modules", not(feature = "data-actor")))]
+        return self.modules.pending.take_ordinary();
+        #[cfg(not(feature = "app-modules"))]
+        exact_engine_api::Calls::take_calls(self.started.engine.0.engine_mut())
+    }
 }
 
 include!("../../src/origin_view.rs");

@@ -57,6 +57,7 @@ exact-library-session = { path = "../../app-library/session" }
 exact-library-session = { path = "../../app-library/session", features = ["http"] }
 
 [dev-dependencies]
+exact-app = { path = "../../app-library/sdk" }
 exact-js-ts-build = { path = "../../js/ts-build" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }

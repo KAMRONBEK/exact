@@ -279,15 +279,14 @@ fn sibling_reset_during_collection_settles_without_a_send() {
     pump(&mut other, &mut sibling);
     press(&mut s, "open");
     pump(&mut s, &mut w);
-    let plan = s.engine().unwrap().engine.shared_plan();
     let settled = std::cell::RefCell::new(Vec::new());
     let before = s.engine().unwrap().engine.next_turn_index();
     let mut reset = Some(&mut other);
     unsafe {
         exchange_origin_calls(
             std::ptr::from_mut(&mut w).cast(),
-            &plan,
             &mut s,
+            false,
             |s| &mut s.engine().unwrap().engine,
             |s, turn| {
                 settled.borrow_mut().push(turn);

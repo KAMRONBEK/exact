@@ -973,5 +973,24 @@ fn account_readers_follow_their_window_and_login() {
                 && account(engine!(b)).0 == "signed-out"
                 && account(engine!(c)).0 == "signed-out"
         );
+        carrier.hold.store(false, SeqCst);
+        carrier.pick(ACCOUNTS[1]);
+        post(engine!(c), "sign-in", None);
+        until!(
+            origin.mount_in(b) != 0
+                && origin.mount_in(c) != 0
+                && account(engine!(b)).0 == "signed-in"
+                && origin.outstanding() == 0
+                && origin.settled()
+        );
+        // Either delegate can still have buffered bytes from the previous login.
+        let _ = other.send(vec![9]);
+        let _ = last.send(vec![10]);
+        drop((other, last));
+        carrier.hold.store(true, SeqCst);
+        let (fresh, _) = follow!(b, "follow");
+        fresh.send(vec![1, 2, 3]).unwrap();
+        until!(shows!(b, 3.));
+        assert!(shows!(c, 0.));
     }
 }

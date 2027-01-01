@@ -876,3 +876,106 @@ export async function next(): Promise<string> {
     }
     server.join().unwrap();
 }
+
+#[test]
+#[ignore = "builds and runs a macOS collection with compiled streams"]
+fn local_collection_delivers_both_stream_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.mac.rooms","name":"Rooms"},"host":{"macos":{"minimumOS":"14.0"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"type Room = { id: string, label: string }
+collection rooms: Room key id origin:
+  order (id)
+component App:
+  resource caption = transcript("general") as shape string else empty()
+  resource count = updates() as shape number else empty()
+  task record when count > 0 key=count:
+    change(save)
+  action save:
+    if count == 1:
+      write rooms.put(Room(id="general", label="draft"))
+    if count == 2:
+      write rooms.set("general", label="published")
+  view:
+    column:
+      text caption testId=`caption-${caption}`
+      text `${count}` testId=`count-${count}`
+      list virtualized=true height=160 estimated-item-height=40:
+        for room in rooms:
+          row height=40:
+            text room.label testId=room.label
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.rs"),
+        r#"use exact_app::{Error, Stream};
+
+#[derive(Default)]
+struct Rooms {
+    feed: std::sync::Mutex<Option<Stream<String>>>,
+}
+
+exact_app::export!(Rooms: transcript);
+
+impl Rooms {
+    async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
+        out.send(format!("{room}-draft")).await?;
+        out.send(format!("{room}-done")).await?;
+        *self.feed.lock().unwrap() = Some(out);
+        Ok(())
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.swift"),
+        r#"import ExactApp
+
+final class Counts {
+  func updates(_ out: EveryStream<Double>) async throws {
+    try await out.send(1)
+    try await out.send(2)
+    out.close()
+  }
+}
+
+let exactApp = exactExport(Counts.self, "updates")
+"#,
+    )
+    .unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let product = build_app(
+        app,
+        &MacosBuildOptions {
+            release: true,
+            unsigned: true,
+            out_dir: Some(out.path().to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let probe = run_probe(
+        &product.executable,
+        &out.path().join("rooms.json"),
+        Some("wait-for:count-2:10000;wait-for:caption-general-done:10000;wait-for:published:10000"),
+        &[
+            "--exact-origin-dir",
+            out.path().join("store").to_str().unwrap(),
+        ],
+    );
+    let texts = probe_texts(&probe);
+    assert!(
+        texts.contains(&"general-done".into())
+            && texts.contains(&"2".into())
+            && texts.contains(&"published".into()),
+        "{probe}"
+    );
+}

@@ -537,7 +537,7 @@ impl Watch<'_> {
                 args.extend(strings(&["-D", "WATCH_APP_SOCKETS"]));
             }
             if services.streams {
-                declarations.push_str(http_links::LIBRARY_STREAMS_HEADER);
+                declarations.push_str(http_links::library_streams_header(false));
                 args.extend(strings(&["-D", "WATCH_APP_STREAMS"]));
             }
             if services.transfers {

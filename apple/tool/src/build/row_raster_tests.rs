@@ -269,3 +269,39 @@ fn pinned_rows_keep_native_views() {
         assert_eq!(hooks.row_raster, pins.is_empty());
     }
 }
+
+#[test]
+fn a_stream_frame_pump_belongs_to_its_worker() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Room\"\n").unwrap();
+    for (account_view, local_collection, pump) in [
+        (false, false, "exact_mac_calls_pump_frame"),
+        (false, true, "exact_origin_app_calls_pump_frame"),
+        (true, false, ""),
+    ] {
+        let mut hooks = SwiftHooks {
+            account_view,
+            local_collection,
+            app_code: true,
+            ..Default::default()
+        };
+        hooks.app_services.streams = true;
+        let mut sources = Vec::new();
+        let mut header = String::new();
+        hooks.attach_optional_bridges(
+            std::path::Path::new("."),
+            true,
+            &plan,
+            false,
+            &mut header,
+            &mut sources,
+        );
+        let pacer = sources
+            .iter()
+            .any(|path| path.ends_with("StreamFramePacer.swift"));
+        assert_eq!(pacer, !account_view);
+        assert_eq!(header.contains("calls_pump_frame("), !account_view);
+        if !account_view {
+            assert!(header.contains(&format!("bool {pump}(")));
+        }
+    }
+}
