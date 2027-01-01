@@ -271,7 +271,7 @@ component App:
 #[cfg(unix)]
 fn a_style_that_needs_a_browser_is_refused_with_the_command_to_open_one() {
     let app = tempfile::tempdir().unwrap();
-    let source = "component App:\n  view:\n    box transform-origin=\"50% 0%\"\n";
+    let source = "component App:\n  view:\n    box background-attachment=\"fixed\"\n";
     std::fs::write(app.path().join("app.contract"), source).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_exact"))
         .args(["open", "/", "--json"])

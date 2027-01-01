@@ -6,7 +6,7 @@
   private var asking = false
   private var isReviewing: Bool { asking || reply != nil }
 
-  fileprivate static var reviewInProgress: Bool {
+  fileprivate static func reviewInProgress() -> Bool {
     macosHasMultiWindow
       && NSApp.windows.contains { window in
         let host = (window as? ExactWindow)?.sessionView
@@ -100,7 +100,7 @@
     guard !host.retired, review?.asking != true else { return }
     if let review, review.reply != nil {
       review.finish(approve)
-    } else if approve, !reviewInProgress, let window = host.window as? ExactWindow {
+    } else if approve, !reviewInProgress(), let window = host.window as? ExactWindow {
       for sheet in window.sheets { window.endSheet(sheet) }
       if !hideMacWindowIfKept(window) { window.close() }
     }
@@ -109,7 +109,7 @@
 
 @MainActor func allowsMacClose(_ window: ExactWindow) -> Bool {
   guard let host = window.sessionView, !host.retired else { return true }
-  guard !MacUnloadReview.reviewInProgress else { return false }
+  guard !MacUnloadReview.reviewInProgress() else { return false }
   return MacUnloadReview.review(host) == .terminateNow
 }
 
@@ -127,7 +127,7 @@
     }
     return MacUnloadReview.review(host, quit: completion)
   }
-  guard !MacUnloadReview.reviewInProgress else { return .terminateCancel }
+  guard !MacUnloadReview.reviewInProgress() else { return .terminateCancel }
   // AppKit's orderedWindows omits hidden windows. Session IDs stay stable
   // when bringing a window forward changes the order.
   var pending = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }
