@@ -229,6 +229,7 @@ fn readers(plan: &str) -> Selection {
             visit_visible: general,
             visit_status: general,
             swipe_groups: general,
+            pointer_capture: general,
             action_calls: general,
             bottom_bar: general,
             dials: general,

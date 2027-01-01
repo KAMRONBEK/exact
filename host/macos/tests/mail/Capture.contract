@@ -1,0 +1,38 @@
+component App:
+  state log = ""
+  action capture:
+    log = log + "C"
+  action down:
+    log = log + "D"
+  action move:
+    log = log + "M"
+  action blurField:
+    log = log + "B"
+  action leaf:
+    log = log + "L"
+  action border(e: PointerEvent):
+    log = log + ` ${e.offsetX},${e.offsetY} `
+  view:
+    column padding-top=60:
+      input aria-label="Filter" blur=blurField testId="filter"
+      text "Leaf" width=160 height=50 pointerdowncapture=leaf testId="leaf"
+      box width=160 height=50 pointerdowncapture=border testId="border" border="4px solid red"
+      column pointerdowncapture=capture pointerdown=down:
+        box width=160 height=50 pointermove=move testId="move"
+      column pointerdowncapture=capture:
+        button "Off" width=160 height=50 pointerdowncapture=leaf disabled=true pointerdown=down testId="off"
+      fieldset disabled=true pointerdowncapture=capture:
+        box width=160 height=50 pointerdown=down testId="child"
+      column pointer-events="none" pointerdowncapture=capture:
+        box width=160 height=50 pointer-events="auto" pointerdown=down testId="none"
+      column pointer-events="none":
+        box width=160 height=50 pointer-events="auto" pointerdown=down testId="control"
+      column inert=true pointerdowncapture=capture:
+        box width=160 height=50 pointerdown=down testId="inert"
+      column pointerdowncapture=capture:
+        button "On" width=160 height=50 pointerdown=down testId="on"
+      row:
+        column pointerdowncapture=capture:
+          input type="range" aria-label="Volume" pointerdown=down testId="range" width=160 height=28
+        input type="range" aria-label="Gain" pointerdowncapture=leaf testId="gain" width=160 height=28
+      text log testId="log"

@@ -930,3 +930,75 @@ fn phone_check_runs_every_service_on_android_emulator() {
         results.join("\n")
     );
 }
+
+#[test]
+#[ignore = "tap the down-capture fixture on the emulator in EXACT_ANDROID_SERIAL"]
+fn three_listeners_hear_the_down_before_the_button() {
+    let serial = std::env::var("EXACT_ANDROID_SERIAL").expect("set EXACT_ANDROID_SERIAL");
+    let serial = serial.as_str();
+    let stage = tempfile::tempdir().unwrap();
+    let apk = stage.path().join("cards.apk");
+    let root = repo_root();
+    assert!(Command::new(root.join("android/hybrid/build.sh"))
+        .arg(root.join("apple/tool/tests/gestures/down-capture"))
+        .arg("--out")
+        .arg(&apk)
+        .args(["--profile", "release", "--abis", "arm64-v8a", "--core"])
+        .status()
+        .unwrap()
+        .success());
+    let (ok, out, err) = adb(serial, &["install", "-r", apk.to_str().unwrap()]);
+    assert!(ok, "install: {out} {err}");
+    let (ok, out, err) = adb(
+        serial,
+        &[
+            "shell",
+            "am",
+            "start",
+            "-W",
+            "-n",
+            "org.exact.downcapture/exact.android.ExactActivity",
+        ],
+    );
+    assert!(ok, "launch: {out} {err}");
+
+    let wait = |id: &str, expected: Option<&str>| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let nodes = dump_tree(serial);
+            if let Some(item) = find_by_id(&nodes, id) {
+                if item.has_area() && expected.is_none_or(|s| item.text == s) {
+                    return item.clone();
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected {id} {expected:?}, saw {nodes:#?}"
+            );
+        }
+    };
+    // The rows have the same height. Some cannot be activated by accessibility.
+    let card = wait("card", None);
+    let (x, y) = card.center();
+    let height = card.bounds.3 - card.bounds.1;
+    for (row, expected) in [
+        "card M I D P",
+        "stop M P",
+        "prevent M I D P",
+        "off M I D",
+        "plain M I",
+        "scroll",
+        "pass P",
+        "blocked",
+        "group",
+        "move D",
+        "inside D",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        tap(serial, x, y + row as i32 * height);
+        wait("log", Some(expected));
+    }
+    assert!(adb(serial, &["uninstall", "org.exact.downcapture"]).0);
+}

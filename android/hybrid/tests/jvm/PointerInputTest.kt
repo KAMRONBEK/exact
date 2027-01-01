@@ -131,6 +131,19 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
 }
 
 internal fun testPointerInput(create: (SceneState, (Int) -> Unit, PointerReport) -> ExactCanvasView) = PointerRig(create).run {
+    // A capture-only child observes the down even when its parent cannot hold the drag.
+    for (disabled in listOf(true, false)) {
+        show()
+        scene.nodes.getValue(TALK).readPointer(java.nio.ByteBuffer.wrap(byteArrayOf(0x2f)))
+        if (disabled) scene.nodes.getValue(CARD).flags = FLAG_DISABLED
+        down(40, 130)
+        up(40, 130)
+        val holder = if (disabled) TALK else CARD
+        val place = if (disabled) "20.0,20.0" else "40.0,30.0"
+        expect("capture with disabled parent = $disabled",
+            "$holder $DOWN $place,40.0,130.0,0.5,1,16",
+            "$holder $UP $place,40.0,130.0,0,0,16", "press $TALK")
+    }
     val listens = FLAG_PRESSABLE or (1 shl 15)
     show(listens)
     hover(MotionEvent.ACTION_HOVER_ENTER, MotionEvent.TOOL_TYPE_FINGER)

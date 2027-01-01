@@ -13,7 +13,11 @@ struct ExactSceneEffect { var interactive = 1 }
 struct ExactSceneTransform { var touch_action = 0 }
 struct NativeTarget {}
 enum SceneNativeEvent { case pointerdown, pointerup, pointermove, pointercancel }
+enum SceneFlag { static let disabled = 1 }
 final class Snapshot {
+  struct Node { let flags = 0 }
+  func node(_ id: UInt32) -> Node? { Node() }
+  func inert(_ id: UInt32) -> Bool { false }
   var pointer = ExactScenePointerTarget()
   var effect = ExactSceneEffect()
   func nativeTarget(_ id: UInt32) -> NativeTarget? { NativeTarget() }
@@ -26,6 +30,7 @@ final class Snapshot {
   }
 }
 class SessionView: UIView {
+  var views: [UInt32: UIView] = [:]
   var events: [SceneNativeEvent] = []
   var interruptOnMove = false
   var payloads: [String] = []

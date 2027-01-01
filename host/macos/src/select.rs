@@ -853,6 +853,7 @@ selection_flags! {
             || plan.optional_fields("PointerEvent").any(|name| !matches!(name, "isPrimary" | "characterRange")),
         pointer_movement: true => "macPointerMovement" from plan.optional_fields("PointerEvent")
             .any(|name| matches!(name, "movementX" | "movementY")),
+        down_capture: true => "macDownCapture" from plan.captures_down(),
         pointer_target: true => "macPointerTarget" from plan.optional_fields("PointerEvent").any(|name| name == "target"),
         key_target: true => "macKeyTarget" from plan.optional_fields("KeyboardEvent").any(|name| name == "target"),
         definitions: false from local::shows_definitions(plan),
@@ -1193,7 +1194,8 @@ pub(crate) fn select_with_modules(
         || s.reads_window_geometry(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.history_swipe |= s.router && matches!(session, Session::Origin);
-    s.pointer = s.reorder
+    s.pointer = s.down_capture
+        || s.reorder
         || s.archive_plan.pinch
         || s.swipes
         || s.wheel
@@ -1324,6 +1326,7 @@ pub(crate) fn select_with_modules(
         gestures: s.reorder || s.swipes,
         selection_events: selection_input,
         host_requires_std: s.vertical_text
+            || s.down_capture
             || selection_input
             || needs.standard_library
             || !s.route_dividers.is_empty(),

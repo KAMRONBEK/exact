@@ -730,6 +730,106 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
+    /// Keep the hit and each listener's position from the same frame. An action can
+    /// change layout or remove a later listener before its turn.
+    #[cfg(all(
+        exact_pointer_capture,
+        not(exact_core_no_std),
+        any(exact_host_appkit, exact_pointer_events)
+    ))]
+    fn captured_down(
+        &mut self,
+        target: Target,
+        hit: Option<[f64; 2]>,
+        args: &[Value],
+        writes: &mut Vec<Write>,
+    ) -> Option<Verdict> {
+        use EventKind::{Pointerdown, Pointerdowncapture};
+        let [Value::Record(fields)] = args else {
+            return None;
+        };
+        let session = self.session.as_ref()?;
+        let client = [fields[7].as_number()?, fields[8].as_number()?];
+        let scene = self.view.scene.snapshot();
+        let inner = Self::event_target::<{ cfg!(exact_android_canvas) }>(
+            &self.view,
+            session,
+            target.node,
+            hit,
+        )?;
+        let reader = session.reader();
+        let mut captures = Vec::new();
+        let mut downs = Vec::new();
+        reader.ancestor(inner, |slot| {
+            let hears = |event| session.handler(slot, event).is_some();
+            if hears(Pointerdowncapture) {
+                captures.push((slot, Pointerdowncapture));
+            }
+            // A move-only contact still lets the nearest down listener hear the press.
+            if (cfg!(exact_host_appkit) || downs.is_empty()) && hears(Pointerdown) {
+                downs.push((slot, Pointerdown));
+            }
+            self.view.is_active_modal_slot(&reader, slot)
+                || self
+                    .view
+                    .numbers
+                    .held(slot)
+                    .is_some_and(|n| self.view.dialogs.presented.contains(&n))
+        });
+        if captures.is_empty() {
+            return None;
+        }
+        let mut route = Vec::new();
+        for (slot, event) in captures.into_iter().rev().chain(downs) {
+            let Some(generation) = self.slot_generation(slot) else {
+                continue;
+            };
+            let Some(node) = self.view.numbers.held(slot) else {
+                continue;
+            };
+            let Some([x, y]) = scene.press_offset(node, client, |port| {
+                self.view
+                    .numbers
+                    .resolve(&reader, port)
+                    .map_or([0.; 2], |id| Self::travel(session, &self.view.numbers, id))
+            }) else {
+                continue;
+            };
+            let mut record = fields.to_vec();
+            record[0] = Value::Number(x);
+            record[1] = Value::Number(y);
+            // A down has just one sample, at the listener's offset.
+            #[cfg(exact_pointer_samples)]
+            for field in &mut record {
+                if let Value::List(samples) = field {
+                    if let Some(Value::Record(point)) = samples.first() {
+                        *field = Value::list(vec![Value::record(vec![
+                            Value::Number(x),
+                            Value::Number(y),
+                            point[2].clone(),
+                        ])]);
+                    }
+                }
+            }
+            route.push((slot, generation, event, Value::record(record)));
+        }
+        for (slot, generation, event, record) in route {
+            let session = self.session.as_ref()?;
+            if self.slot_generation(slot) != Some(generation)
+                || self.slot_inert(&session.reader(), slot)
+            {
+                continue;
+            }
+            let verdict = self.deliver_action_args(slot, event, &[record], writes);
+            if verdict != Verdict::Accepted
+                || self.session.as_ref().is_some_and(|s| s.stopped_key())
+            {
+                return Some(verdict);
+            }
+        }
+        Some(Verdict::Accepted)
+    }
+
     pub(super) fn dispatch_gesture(
         &mut self,
         target: Target,
@@ -738,7 +838,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let session = self.session.as_ref().expect("mounted target");
         let local = kind == NativeEvent::DoubleTap && !value.is_empty();
         #[cfg(all(exact_pointer_samples, exact_pointer_events))]
         let local = local || matches!(kind, NativeEvent::PointerDown | NativeEvent::PointerMove);
@@ -747,7 +846,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             [0.; 2]
         };
-        let Some(args) = self.gesture_args(target, kind, value, edge) else {
+        let mut _hit = None;
+        let Some(args) = parse_commit(kind, value, edge, self.pointer_names(), false, |facts| {
+            _hit = facts.hit;
+            self.pointer_fields(target, facts)
+        }) else {
             return Verdict::AppRefused;
         };
         let ends_pinch =
@@ -757,6 +860,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             self.live_native_slot(target, true)
         };
+        #[cfg(all(
+            exact_pointer_capture,
+            not(exact_core_no_std),
+            any(exact_host_appkit, exact_pointer_events)
+        ))]
+        if kind == NativeEvent::PointerDown
+            && self.view.sites.pointer == Some(crate::carried::PointerListeners::Capture)
+        {
+            if let Some(verdict) =
+                slot.and_then(|_| self.captured_down(target, _hit, &args, writes))
+            {
+                return verdict;
+            }
+        }
+        let session = self.session.as_ref().expect("mounted target");
         #[cfg(exact_canvas_pans)]
         let slot = slot.filter(|&id| {
             use exact_scene::NativeEvent::{Pan, PanCancel, PanRelease};

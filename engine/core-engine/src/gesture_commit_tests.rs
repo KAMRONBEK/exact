@@ -740,3 +740,36 @@ fn touch_keeps_the_empty_character_slot_before_the_target() {
     assert_eq!(host.engine.run(), Verdict::Accepted);
     assert_eq!(host.engine.slot_by_name("log"), Some(&Value::str("-1 pad")));
 }
+
+#[cfg(all(exact_native, exact_pointer_events, not(exact_host_appkit)))]
+#[test]
+fn only_capture_listeners_carry_the_capture_bit() {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::Engine;
+    let plan = contract::compile(
+        r#"component App:
+  state n = 0
+  action hear:
+    n = n + 1
+  view:
+    column:
+      column testId="capture" pointerdowncapture=hear:
+        box testId="inside" pointermove=hear
+      box testId="outside" pointermove=hear
+      text `${n}`
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    let downs = ["capture", "inside", "outside"].map(|name| {
+        let node = host.node(name);
+        host.scene
+            .row::<exact_scene::PointerTarget>(node)
+            .unwrap()
+            .0
+            .down
+    });
+    assert_eq!(downs, [2, 0, 0]);
+}

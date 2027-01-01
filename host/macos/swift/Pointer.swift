@@ -1,5 +1,7 @@
 struct MacPointerTarget {
-  var down = false
+  var downs: UInt8 = 0
+  var down: Bool { downs & 1 != 0 }
+  var captures: Bool { macDownCapture && downs & 2 != 0 }
   var motion = false
   var up = false
   var wheel = false
@@ -13,7 +15,7 @@ struct MacPointerTarget {
   /// A double-click needs no capture: AppKit sends its release to the view that the click went
   /// down in.
   var takesDrag: Bool { listens || swipes || double }
-  var hits: Bool { takesDrag || wheel || cursor != nil }
+  var hits: Bool { captures || takesDrag || wheel || cursor != nil }
   var stopsPan: Bool { touch.stopsPan }
   var dragListener: Bool { down && motion && up }
 }
@@ -41,7 +43,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   let transform: ExactSceneTransform? = snapshot.row(id, .transform)
   let row: ExactScenePointerTarget? = snapshot.row(id, .pointertarget)
   box.pointerTarget = MacPointerTarget(
-    down: row?.down ?? 0 != 0, motion: row?.motion ?? 0 != 0, up: (row?.up ?? 0) & 1 != 0,
+    downs: UInt8(row?.down ?? 0), motion: row?.motion ?? 0 != 0, up: (row?.up ?? 0) & 1 != 0,
     wheel: macPinches(snapshot, id) || row?.wheel ?? 0 != 0 || row?.history ?? 0 != 0,
     cursor: row.flatMap { _ in macPointerCursors[snapshot.sideText(id, .pointertarget)] },
     touch: (transform?.touch_action ?? 0) | (macSwipes(snapshot, id) ? 32 : 0),
@@ -373,6 +375,23 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     return held === c
   }
 
+  private func captureListener(_ host: SessionView, _ hit: NSView) -> (Listener, NSView)? {
+    guard macDownCapture, let scene = host.snapshot else { return nil }
+    // A child can opt back into pointer events. Its ancestors still observe the down.
+    for view in sequence(first: hit, next: \.superview) {
+      let box = view as? SceneBoxView
+      guard
+        let id = box?.nodeId ?? macFormControlNodeId(view)
+          ?? macScrollDocumentContainer(view).flatMap(macScrollDocumentNode),
+        let row: ExactScenePointerTarget = scene.row(id, .pointertarget), row.down & 2 != 0,
+        macMounts(host, id, view), !scene.inert(id), let node = scene.node(id),
+        node.flags & SceneFlag.disabled == 0
+      else { continue }
+      return (Listener(box, node), view)
+    }
+    return nil
+  }
+
   func trackSlider(
     _ host: SessionView, _ view: NSView, _ id: UInt32, _ event: NSEvent, _ track: (Bool) -> Void
   ) -> Bool {
@@ -385,7 +404,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       node.flags & SceneFlag.disabled == 0, !scene.inert(id), !view.isHiddenOrHasHiddenAncestor
     else { return false }
     guard let row: ExactScenePointerTarget = scene.row(id, .pointertarget),
-      row.down != 0 || row.up & 1 != 0 || row.motion != 0
+      row.down & 1 != 0 || row.up & 1 != 0 || row.motion != 0
     else {
       track(false)
       return true
@@ -395,7 +414,9 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     c.slider = view
     held = c
     reach(host, c, event)
-    if row.down != 0 { post(host, c, view, .pointerdown, event, c.movement) }
+    if row.down & 1 != 0 && captureListener(host, view) == nil {
+      post(host, c, view, .pointerdown, event, c.movement)
+    }
     guard held === c else { return false }
     track(true)
     guard held === c else { return false }
@@ -505,10 +526,15 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     case .leftMouseDown:
       guard activeWindow() != nil else { return false }
       if pending != nil || held != nil { end(host) }
+      if macDownCapture { host.flushPendingFocusOut() }
       guard held == nil, activeWindow() != nil else { return false }
-      guard let hit = host.contentHit(at: event.locationInWindow) as? SceneBoxView,
-        !hit.isDisabled
-      else { return false }
+      guard let hit = host.contentHit(at: event.locationInWindow) else { return false }
+      // The engine runs both phases from one sample, even when the control cannot activate.
+      let capture = captureListener(host, hit)
+      if let (listener, view) = capture {
+        post(host, listener, view, .pointerdown, event, MacMovement())
+      }
+      guard let hit = hit as? SceneBoxView, !hit.isDisabled else { return false }
       let button = sequence(first: hit, next: \.enclosingBox).first {
         $0.isPressable && !$0.isDisabled && !$0.pointerEventsNone && !$0.isInert
       }
@@ -521,7 +547,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       if !c.nativeLink, let button, let node = host.snapshot?.node(button.nodeId) {
         c.button = Listener(button, node)
       }
-      host.flushPendingFocusOut()
+      if !macDownCapture { host.flushPendingFocusOut() }
       guard held == nil, activeWindow() != nil, live(c, host) != nil else { return true }
       sessionView = host
       held = c
@@ -531,7 +557,8 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       }
       _ = track(c, 0)
       reach(host, c, event)
-      for listener in c.observers where listener.owner?.pointerTarget.down == true {
+      for listener in c.observers where capture == nil && listener.owner?.pointerTarget.down == true
+      {
         guard held === c else { break }
         post(host, listener, .pointerdown, event, c.movement)
       }

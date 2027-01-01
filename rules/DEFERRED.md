@@ -415,8 +415,8 @@ than the beta still needs that reason answered.
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android, Linux and Windows.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
-  the boolean on `hover`. The same waiver covers `pointerdowncapture` on the web,
-  and it covers `PointerEvent.samples` on iOS
+  the boolean on `hover`. The owner released `pointerdowncapture` on the web,
+  iOS, macOS and Android under the same waiver. It also covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
   released the pointer record and its fields for `hover`, the four touch

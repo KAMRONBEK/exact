@@ -516,3 +516,195 @@ fn before_capture_the_mouse_hits_visible_boxes() {
     }
     assert_eq!(hits, ["card", "card", "child", "child", "card", "next"]);
 }
+
+#[cfg(all(
+    exact_android_canvas,
+    exact_android_pointer_facts,
+    exact_pointer_events
+))]
+#[test]
+fn three_listeners_hear_the_down_before_the_button() {
+    let plan = contract::compile(include_str!(
+        "../../../../apple/tool/tests/gestures/down-capture/app.contract"
+    ))
+    .unwrap();
+    let mut app = App::boot(&plan);
+    for (target, y, client_y, expected) in [
+        ("card", 25, 105, "card M I D"),
+        ("stop", 25, 155, "stop M"),
+        ("prevent", 25, 205, "prevent M I D"),
+        // A disabled button cannot take the touch. The canvas sends it to its container.
+        ("inner", 175, 255, "off M I D"),
+        ("inner", 225, 305, "plain M I"),
+    ] {
+        let sample = format!("80,{y},92,{client_y},0.5,1,16|6,9,0,0");
+        assert!(app.send(app.node(target), DOWN, &sample));
+        assert_eq!(app.text("log"), expected);
+    }
+}
+
+#[cfg(all(exact_android_canvas, exact_pointer_events))]
+#[test]
+fn capture_inside_a_drag_leaves_the_contact_with_the_pad() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action capture:
+    log = "capture"
+  action down(owner: string):
+    log = log + " " + owner
+  action motion:
+    log = log + " move"
+  action up:
+    log = log + " up"
+  view:
+    column:
+      column testId="pad" pointerdown=down("pad") pointermove=motion pointerup=up:
+        box testId="child" width=80 height=60 pointerdowncapture=capture:
+          box testId="nested" width=30 height=30 pointerdown=down("nested")
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    assert_eq!(app.scene.nodes[&app.node("child").0].pointer, Some(false));
+    assert!(app.send(app.node("nested"), DOWN, "10,10,10,10,0.5,1,16"));
+    assert_eq!(app.text("log"), "capture nested");
+    assert!(app.send(pad, DOWN, "50,10,50,10,0.5,1,16"));
+    assert!(app.send(pad, MOVE, "120,10,120,10,0.5,1,16"));
+    assert!(app.send(pad, UP, "120,10,120,10,0,0,16"));
+    assert_eq!(app.text("log"), "capture pad move up");
+}
+
+#[cfg(all(exact_android_canvas, exact_pointer_events))]
+#[test]
+fn capture_only_visits_children_inside_the_clip() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action outer:
+    log = "outer"
+  action inside:
+    log = log + " inner"
+  view:
+    column:
+      box testId="pad" width=100 height=100 pointerdowncapture=outer:
+        box width=60 height=40 border-radius=20 overflow="hidden":
+          button "Child" width=60 height=40 disabled=true pointerdown=inside
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut app = App::boot(&plan);
+    for (x, expected) in [(1, "outer"), (20, "outer inner")] {
+        assert!(app.send(app.node("pad"), DOWN, &format!("{x},1,{x},1,0.5,1,16")));
+        assert_eq!(app.text("log"), expected);
+    }
+}
+
+#[cfg(all(exact_android_canvas, exact_pointer_events))]
+#[test]
+fn capture_measures_each_listener_from_its_padding_edge() {
+    let source = r#"component App:
+  state log = ""
+  action record(e: PointerEvent):
+    log = log + `[${e.offsetX},${e.offsetY}]`
+  view:
+    column:
+      column border="3px solid red" pointerdowncapture=record:
+        box testId="pad" width=100 height=100 transform="translateX(20px)" border="4px solid red" pointerdowncapture=record pointerdown=record
+      text log testId="log"
+"#;
+    let check = |source: &str, sample, expected: &str| {
+        let plan = contract::compile(source).unwrap();
+        let mut app = App::boot(&plan);
+        assert!(app.send(app.node("pad"), DOWN, sample));
+        assert_eq!(app.text("log"), expected);
+    };
+    let plain = source.replace(r#" transform="translateX(20px)""#, "");
+    check(&plain, "20,15,23,18,0.5,1,16", "[20,15][16,11][16,11]");
+    #[cfg(exact_transforms)]
+    check(source, "20,15,43,18,0.5,1,16", "[40,15][16,11][16,11]");
+}
+
+#[cfg(all(exact_android_canvas, exact_pointer_events))]
+#[test]
+fn capture_around_a_move_listener() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action outer:
+    log = "capture"
+  action down:
+    log = log + " down"
+  action motion:
+    log = log + " move"
+  view:
+    column:
+      column pointerdowncapture=outer pointerdown=down:
+        box testId="move" width=80 height=60 pointermove=motion
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut app = App::boot(&plan);
+    let pad = app.node("move");
+    assert!(app.send(pad, DOWN, "10,10,10,10,0.5,1,16"));
+    assert!(app.send(pad, MOVE, "12,10,12,10,0.5,1,16"));
+    assert_eq!(app.text("log"), "capture down move");
+}
+
+#[cfg(all(exact_android_canvas, exact_pointer_events))]
+#[test]
+fn capture_needs_the_offset_during_a_drag_even_without_a_target_reader() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action observe(e: PointerEvent):
+    log = `${e.offsetY}`
+  action identify(label: string, e: PointerEvent):
+    log = `${log} ${label} ${e.offsetY}`
+  view:
+    column:
+      scroll height=100 testId="list" pointerdowncapture=observe:
+        column:
+          box height=100 pointerdown=identify("first")
+          box height=100 pointerdown=identify("second")
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut app = App::boot(&plan);
+    let port = app.node("list");
+    assert_eq!(app.session.quiet_interval(port.0), None);
+    assert!(app.session.scroll(port.0, 100., app.now));
+    app.show();
+    assert!(app.send(port, DOWN, "20,36,20,36,0.5,1,16"));
+    assert_eq!(app.text("log"), "36 second 36");
+}
+
+#[cfg(all(exact_android_canvas, exact_pointer_events))]
+#[test]
+fn a_disabled_parent_cannot_take_the_childs_capture() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action hear:
+    log = "capture"
+  action down:
+    log = log + " down"
+  view:
+    column:
+      column disabled=true pointerdown=down:
+        box testId="pad" width=100 height=50 pointerdowncapture=hear
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    assert_eq!(app.scene.nodes[&pad.0].pointer, Some(false));
+    assert!(app.send(pad, DOWN, "20,15,20,15,0.5,1,16"));
+    assert_eq!(app.text("log"), "capture down");
+}

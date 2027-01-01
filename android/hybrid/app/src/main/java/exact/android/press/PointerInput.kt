@@ -15,34 +15,42 @@ private const val POINTER_MOVE = 26
 private const val POINTER_UP = 27
 private const val POINTER_CANCEL = 69
 
+private const val LISTENER = 0x2a
+private const val MOVES = 0x2b
+private const val CAPTURE_ONLY = 0x2f
+
 open class PointerNode : ControlNode() {
-    /** Whether the node has any pointer action, and whether it has one for the moves. */
-    internal var hearsPointer = false
-    internal var hearsMoves = false
+    internal var pointerTag = 0
+    internal var hearsPointer: Boolean
+        get() = pointerTag != 0
+        set(value) { pointerTag = if (value) LISTENER else 0 }
 }
 
 internal val SceneNode.takesPointer get() = hearsPointer && !isDisabled
 
 internal fun SceneNode.clearPointer() {
-    hearsPointer = false
-    hearsMoves = false
+    pointerTag = 0
 }
 
 internal fun SceneNode.readPointer(buf: ByteBuffer) {
     val tag = buf.get(buf.position()).toInt()
-    if (tag != 0x2a && tag != 0x2b) return clearPointer()
-    buf.get()
-    hearsPointer = true
-    hearsMoves = tag == 0x2b
+    if (tag != LISTENER && tag != MOVES && tag != CAPTURE_ONLY) return clearPointer()
+    pointerTag = buf.get().toInt()
 }
 
 internal open class PointerHit : CanvasHitState() {
-    /** The innermost element under the touch that hears the pointer. */
     var pointerId = 0
+    var captureOnly = false
 }
 
 internal fun CanvasHitResult.meetPointer(node: SceneNode) {
-    if (pointerId == 0 && node.takesPointer) pointerId = node.id
+    // Walk out from the hit. A capture-only observer never takes a surrounding drag.
+    if (!node.takesPointer) return
+    val observer = node.pointerTag == CAPTURE_ONLY || node.isPointerNone
+    if (pointerId == 0 || captureOnly && !observer) {
+        pointerId = node.id
+        captureOnly = observer
+    }
 }
 
 abstract class PointerCanvas(context: Context) : ControlCanvas(context) {
@@ -165,7 +173,7 @@ internal class PointerHold(private val view: PointerCanvas) : Runnable {
         if (lifts) {
             press = null
             send(held, POINTER_UP)
-        } else if (moved && scene.nodes[held.id]?.hearsMoves == true) {
+        } else if (moved && scene.nodes[held.id]?.pointerTag == MOVES) {
             send(held, POINTER_MOVE, event.contactPressure(index))
         }
     }

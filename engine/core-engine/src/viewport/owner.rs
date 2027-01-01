@@ -225,6 +225,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.scrolls_pane(_node) {
             return true;
         }
+        #[cfg(all(
+            exact_native,
+            exact_pointer_capture,
+            any(exact_pointer_events, exact_host_appkit)
+        ))]
+        if self.view.sites.pointer == Some(crate::carried::PointerListeners::Capture) {
+            return true;
+        }
         self.reads_scroll_metrics() || self.reads_places()
     }
 

@@ -287,6 +287,7 @@ private fun hitTestNode(
     nativeViewsEnabled: Boolean = false,
     hiddenReorderRowId: Int = 0,
     fieldPath: Set<Int>? = null,
+    observed: Boolean = false,
 ): Boolean {
     val drops = FILE_DROPS && out.over.isDropPath()
     val hovers = (HOVER_LOOK || POINTER_EVENTS) && out.over != null && !drops
@@ -359,6 +360,8 @@ private fun hitTestNode(
             nativeViewsEnabled = nativeViewsEnabled,
             hiddenReorderRowId = hiddenReorderRowId,
             fieldPath = fieldPath,
+            // Even an unpainted, disabled child can opt back into pointer events.
+            observed = POINTER_EVENTS && (observed || node.isPointerNone && node.takesPointer),
         )
         if (LAYOUT_PANS) out.panAxes = parentAxes
         if (found) {
@@ -422,7 +425,7 @@ private fun hitTestNode(
     if (!hovers && !(drops && node.id in scene.dropFilters) && !(INTEREST && node.hasHint) && !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         node.bgColor == 0 && (!EXACT_GRADIENTS_ENABLED || !scene.gradients.isPainted(node.id)) &&
         !pressable && node.hitPolicy == 0 && !(TOGGLES && node.isToggleLabel) && !(CONTEXT_MENUS && node.asksContext) &&
-        !(KEY_SURFACES && node.takesKeys) && !(POINTER_EVENTS && node.takesPointer)) return false
+        !(KEY_SURFACES && node.takesKeys) && !(POINTER_EVENTS && (observed || node.takesPointer))) return false
     if ((WEB_FRAMES || (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled)) &&
         !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         !pressable && node.hitPolicy == 0 &&

@@ -567,8 +567,8 @@ impl Mirror {
                     has_hints = r.u8();
                     context
                 });
-                node.pointer = (has_hints & 0xfe == 0x2a).then(|| {
-                    let moves = has_hints & 1 != 0;
+                node.pointer = matches!(has_hints, 0x2a | 0x2b | 0x2f).then(|| {
+                    let moves = has_hints == 0x2b;
                     has_hints = r.u8();
                     moves
                 });

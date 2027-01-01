@@ -775,7 +775,19 @@ pub(super) fn keyframe_anim_row(
 }
 
 #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
-pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PointerListeners {
+    Direct,
+    #[cfg(exact_pointer_capture)]
+    Capture,
+}
+
+#[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
+pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> Option<PointerListeners> {
+    #[cfg(exact_pointer_capture)]
+    if uses.contains_key("handlers.event.pointerdowncapture") {
+        return Some(PointerListeners::Capture);
+    }
     [
         "style.cursor",
         "handlers.event.pointerdown",
@@ -788,6 +800,7 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
     ]
     .iter()
     .any(|key| uses.contains_key(*key))
+    .then_some(PointerListeners::Direct)
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]
@@ -866,7 +879,9 @@ pub(super) fn pointer_target(
     let mut flags = [0u32; 5];
     for id in item.handlers.iter() {
         match plan.handler(id).event {
-            EventKind::Pointerdown => flags[0] = 1,
+            EventKind::Pointerdown => flags[0] |= 1,
+            #[cfg(exact_pointer_capture)]
+            EventKind::Pointerdowncapture => flags[0] |= 2,
             EventKind::Pointermove => flags[1] = 1,
             EventKind::Pointerup | EventKind::Pointercancel => flags[2] |= 1,
             // A pressed element hears its double-click after the press.

@@ -3069,7 +3069,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | With a `PointerEvent` | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
-| `pointerdowncapture` | Before the child hears the down, with a `PointerEvent` | Yes | Refused | Refused | Refused | Refused |
+| `pointerdowncapture` | Before the child hears the down, with a `PointerEvent` | Yes | Yes | Yes | Yes | Refused |
 | `pointerdown`, `pointerup` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
 | `pointermove` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [While held](#track-one-hold) | [Yes](#track-one-hold) |
 | `pointercancel` | With a `PointerEvent`, when the system takes the pointer | Yes | Yes | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
@@ -3377,7 +3377,7 @@ The second button does the opposite. It fills its row, so the empty space betwee
 
 On the web, iOS and Android, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. On iOS and Android, `e.isPrimary` is therefore true in these three handlers. On the web, an action that reads `e.isPrimary` hears every finger instead, and the field is true only for the first one. Use `e.pointerId` to tell the others apart.
 
-On the web, use `pointerdowncapture` to hear a press before the controls inside a container. The browser visits the outermost listener first, even when the pressed button is disabled. In this example, pressing the card shows `card down`. The column records the target before the card adds ` down`.
+On the web, iOS, macOS and Android, use `pointerdowncapture` to hear a press before the controls inside a container. The outermost listener hears it first, even when the pressed button is disabled. Each listener gets the same target and pointer ID. Its offsets start at its own padding edge. After a scroll, the target is the child under the pointer in the visible part of the list. In this example, pressing the card shows `card down`. The column records the target before the card adds ` down`.
 
 ```contract
 component App:
@@ -3392,9 +3392,9 @@ component App:
       text log
 ```
 
-In `heard`, call `stopPropagation()` to keep the child from hearing the down. To cancel the browser’s default action and still let the child hear the down, call `preventDefault()` instead. Capture here sets the order of handlers. It doesn't hold the pointer for a drag.
+In `heard`, call `stopPropagation()` to skip the remaining capture listeners and the child’s `pointerdown`. Calling `preventDefault()` cancels the browser’s default action and lets the down continue. Native hosts have no browser default to cancel. Neither call cancels a later `press`. Capture here sets the order of handlers. It doesn't hold the pointer for a drag.
 
-An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On iOS, Windows, Android and Linux, only the innermost element with a pointer handler hears a press.
+An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On iOS and Android, the innermost `pointerdown` listener hears the down after capture, even if a child handles only movement or release. Without capture on these hosts, and on Linux and Windows, only the innermost element with a pointer handler hears the down.
 
 To make an element that can be dragged, bind `pointermove` on it as well. On the web, a drag begins when the pointer has moved more than four CSS pixels. From then on the element captures the pointer: it keeps receiving moves and the release outside its bounds, the other elements hear no moves, and the drag ends without a `press`. An element around it that heard the press still hears its end. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 

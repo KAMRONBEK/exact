@@ -116,7 +116,10 @@ fn delivery_records_the_host_features_a_plan_selects() {
         );
         features(&source, &config)
     };
+    let capture = pointer("pointerdowncapture", "");
     let press = pointer("pointerdown", "");
+    assert!(has(&capture, "pointer") && has(&capture, "down_capture"));
+    assert!(!has(&press, "down_capture"));
     let pan = pointer("pan", "dx: number, dy: number");
     assert!(has(&press, "pointer") && has(&pan, "pointer"));
     let tables = |list: &[String]| list.iter().filter(|n| n.starts_with("tables.")).count();

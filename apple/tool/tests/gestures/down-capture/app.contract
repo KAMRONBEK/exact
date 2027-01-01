@@ -1,0 +1,41 @@
+component App:
+  state log = ""
+  state contact = 0
+  action start(e: PointerEvent):
+    contact = e.pointerId
+    log = e.target
+  action middle(e: PointerEvent):
+    log = log + (e.buttons == 1 && e.offsetX >= 12 ? " M" : " ?")
+    if e.target == "stop":
+      stopPropagation()
+    if e.target == "prevent":
+      preventDefault()
+  action inner(e: PointerEvent):
+    log = log + (contact == e.pointerId && e.isPrimary ? " I" : " ?")
+  action child(e: PointerEvent):
+    log = log + (e.button == 0 && e.pressure > 0 ? " D" : " ?")
+  action activate:
+    log = log + " P"
+  view:
+    column padding-top=80:
+      column pointerdowncapture=start:
+        column pointerdowncapture=middle padding-left=12:
+          column pointerdowncapture=inner testId="inner":
+            button "Card" id="card" testId="card" width=160 height=50 pointerdown=child press=activate
+            button "Stop" id="stop" testId="stop" width=160 height=50 pointerdown=child press=activate
+            button "Prevent" id="prevent" testId="prevent" width=160 height=50 pointerdown=child press=activate
+            button "Disabled" id="off" testId="off" width=160 height=50 pointerdown=child press=activate disabled=true
+            box id="plain" testId="plain" width=160 height=50
+      scroll height=50 pointerdowncapture=start:
+        button "Scroll" id="scroll" testId="scroll" width=160 height=50 disabled=true
+      column pointer-events="none" pointerdowncapture=start:
+        button "Pass" id="pass" testId="pass" pointer-events="auto" width=160 height=50 press=activate
+        button "Blocked" id="blocked" testId="blocked" pointer-events="auto" width=160 height=50 disabled=true
+      fieldset disabled=true pointerdowncapture=start:
+        button "Group" id="group" testId="group" width=160 height=50
+      column pointerdowncapture=start:
+        box pointermove=child:
+          button "Move" id="move" testId="move" width=160 height=50 pointerdown=child
+      fieldset disabled=true pointerdown=child:
+        box id="inside" testId="inside" width=160 height=50 pointerdowncapture=start
+      text log testId="log"

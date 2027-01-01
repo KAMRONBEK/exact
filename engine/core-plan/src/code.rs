@@ -79,6 +79,8 @@ pub(crate) fn non_key_stop(plan: &exact_plan::Plan, presses: bool) -> bool {
     use exact_plan::EventKind::{Key, Keycapture, Keyup};
     plan.handlers.iter().any(|h| {
         !matches!(h.event, Key | Keycapture | Keyup)
+            && !(cfg!(exact_pointer_capture)
+                && h.event == exact_plan::EventKind::Pointerdowncapture)
             && !(presses && h.event == exact_plan::EventKind::Press)
             && action_command(plan, h.action, |name, _| name == "stopPropagation")
     })

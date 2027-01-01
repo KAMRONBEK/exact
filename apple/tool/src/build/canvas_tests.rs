@@ -1013,6 +1013,7 @@ fn canvas_keyboard_context_follows_the_plan_or_reload_capability() {
 fn canvas_links_the_pointer_readers_its_handlers_need() {
     let recipe = prebuilt::Recipe::new(ResidentKind::Canvas);
     for (handler, field, facts, samples) in [
+        ("pointerdowncapture", "e.offsetX", true, false),
         ("pointerdown", "e.offsetX", false, false),
         ("pointerdown", "e.width", true, false),
         ("pointermove", "e.width + e.samples.length", true, true),

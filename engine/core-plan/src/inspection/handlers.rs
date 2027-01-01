@@ -136,6 +136,13 @@ impl Handlers<'_> {
                 {
                     Some("handlers.dragend-event")
                 }
+                #[cfg(exact_pointer_capture)]
+                E::Pointerdowncapture
+                    if matches!(name, Some("TextInput" | "NativeView" | "WebView"))
+                        || name == Some("Text") && runs::in_text(mounts, n) =>
+                {
+                    Some("handlers.pointer-source")
+                }
                 // GTK sends the pointer to a button and not to what the button shows.
                 #[cfg(any(not(exact_core_product), target_os = "linux"))]
                 E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel

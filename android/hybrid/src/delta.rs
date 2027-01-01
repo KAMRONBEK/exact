@@ -1121,7 +1121,15 @@ impl Session {
                 }
                 #[cfg(all(exact_native, any(exact_pointer_events, not(target_os = "android"))))]
                 if let Some((hears, _)) = self.snapshot.row::<exact_scene::PointerTarget>(id) {
-                    buf.push(0x2a | hears.motion as u8);
+                    // A capture-only listener yields the contact to an ordinary listener.
+                    let capture = exact_core_plan::DOWN_CAPTURE
+                        && hears.down == 2
+                        && hears.motion | hears.up == 0;
+                    buf.push(if capture {
+                        0x2f
+                    } else {
+                        0x2a | hears.motion as u8
+                    });
                 }
                 #[cfg(exact_native)]
                 self.encode_looks(&mut buf, id, dark);

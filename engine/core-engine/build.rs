@@ -20,6 +20,10 @@ fn enabled(name: &str) -> bool {
 }
 
 fn main() {
+    product::marked(
+        "exact_pointer_capture",
+        product::code_links::POINTER_CAPTURE,
+    );
     println!("cargo:rustc-check-cfg=cfg(exact_platform_paint)");
     if cfg!(feature = "desktop-capture") {
         println!("cargo:rustc-cfg=exact_canvas_capture");

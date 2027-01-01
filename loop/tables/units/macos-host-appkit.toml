@@ -23,6 +23,7 @@ platform = "macos"
 package = "exact-macos"
 paths = [
     "host/macos",
+    "apple/tool/tests/gestures/down-capture/app.contract",
     "web/tests/workloads/native/mail-report.test.mjs",
     "web/tests/fixtures/video-part",
     "layout/corpus/data/flow-square.ttf",

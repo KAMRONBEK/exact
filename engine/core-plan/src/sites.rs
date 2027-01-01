@@ -1302,11 +1302,13 @@ pub fn selection_events(p: &Plan) -> bool {
 
 /// Whether an element hears a pointer go down, move, lift or be taken away.
 pub fn pointer_events(p: &Plan) -> bool {
-    use exact_plan::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
+    use exact_plan::EventKind::{
+        Pointercancel, Pointerdown, Pointerdowncapture, Pointermove, Pointerup,
+    };
     p.handlers.iter().any(|h| {
         matches!(
             h.event,
-            Pointerdown | Pointermove | Pointerup | Pointercancel
+            Pointerdown | Pointerdowncapture | Pointermove | Pointerup | Pointercancel
         )
     })
 }

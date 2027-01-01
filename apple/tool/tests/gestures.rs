@@ -316,6 +316,22 @@ fn a_pointer_pad_separates_two_strokes() -> Result<()> {
     )
 }
 
+#[test]
+#[ignore = "presses the same cards as the browser on an owned simulator"]
+fn three_listeners_hear_the_down_before_the_button() -> Result<()> {
+    drag_test("gestures/down-capture", "down-capture", "testDownCapture")
+}
+
+#[test]
+#[ignore = "presses a scrolled button on an owned iOS simulator"]
+fn down_capture_in_a_scrolled_list_without_target_fields() -> Result<()> {
+    drag_test(
+        "gestures/capture-scroll",
+        "capture-scroll",
+        "testCaptureScroll",
+    )
+}
+
 fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {
     drag_test_on(dir, app, test, Simulator::named_for_automation)
 }
@@ -339,6 +355,7 @@ fn drag_test_on(
     let observer = concat!(
         include_str!("gestures/Drags.swift"),
         include_str!("gestures/TouchDirections.swift"),
+        include_str!("gestures/DownCapture.swift"),
         include_str!("gestures/RowGrip.swift"),
         include_str!("gestures/ListModifiers.swift")
     )

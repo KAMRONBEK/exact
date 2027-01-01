@@ -252,7 +252,7 @@ fn pointer_down_capture_needs_a_host_that_delivers_it_before_the_child() {
     for host in ["web", "macos", "ios", "android", "linux", "windows"] {
         let mut session = contract::CompileSession::new();
         let result = session.check_target(&app, Some(host), &mut Default::default());
-        if host == "web" {
+        if matches!(host, "web" | "macos" | "ios" | "android") {
             assert!(result.is_ok(), "{:?}", result.err());
         } else {
             let errors = result.err().expect(host);
@@ -260,7 +260,8 @@ fn pointer_down_capture_needs_a_host_that_delivers_it_before_the_child() {
                 errors
                     .iter()
                     .any(|e| e.message.contains("pointerdowncapture")
-                        && e.message.contains("target web")),
+                        && e.message.contains("Handle `pointerdown` on the child")
+                        && !e.message.contains("target web")),
                 "{host}: {errors:?}"
             );
         }

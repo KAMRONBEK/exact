@@ -307,7 +307,7 @@ pub(crate) fn event_target_refusal(
         .map(|h| h.event)
         .find(|event| match event {
             ExactDetentChange => target != "ios",
-            Pointerdowncapture => target != "web",
+            Pointerdowncapture => !matches!(target, "web" | "ios" | "macos" | "android"),
             _ => false,
         })?;
     let span = map
@@ -320,7 +320,13 @@ pub(crate) fn event_target_refusal(
         })
         .unwrap_or_default();
     if event == Pointerdowncapture {
-        return Some(name_error("lower-attr-tag", format!("`{target}` does not send `pointerdowncapture`. Handle `pointerdown` on the child or target web."), span));
+        return Some(name_error(
+            "lower-attr-tag",
+            format!(
+                "`{target}` does not send `pointerdowncapture`. Handle `pointerdown` on the child."
+            ),
+            span,
+        ));
     }
     Some(name_error("route-detent-target", format!("Remove -exact-detent-change on {target} and display the requested stop or use responsive layout."), span))
 }

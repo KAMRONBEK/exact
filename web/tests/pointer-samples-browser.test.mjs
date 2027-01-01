@@ -162,3 +162,42 @@ test('capture alone reads the pointer and only an isPrimary reader hears a secon
     expect(await page.getByTestId('log').textContent()).toBe('pad first next');
   });
 }, 30000);
+
+test('three listeners see the same down before the button, even when disabled', async () => {
+  await withBrowserApp('cards', async (site, browser) => {
+    const app = resolve(import.meta.dir, '../../apple/tool/tests/gestures/down-capture');
+    const page = await publishedPage(app, site, browser);
+    for (const [id, expected] of [
+      ['card', 'card M I D P'], ['stop', 'stop M P'], ['prevent', 'prevent M I D P'],
+      ['off', 'off M I D'], ['plain', 'plain M I'],
+      ['scroll', 'scroll'], ['pass', 'pass P'], ['blocked', 'blocked'], ['group', 'group'],
+      ['move', 'move D'], ['inside', 'inside D'],
+    ]) {
+      const {x, y} = await page.getByTestId(id).boundingBox();
+      await page.mouse.click(x + 80, y + 25);
+      expect(await page.getByTestId('log').textContent()).toBe(expected);
+    }
+  });
+}, 30000);
+
+test('a scrolled button and the capture listener each measure the down and its sample', async () => {
+  await withBrowserApp('capture-scroll', async (site, browser) => {
+    const app = resolve(import.meta.dir, '../../apple/tool/tests/gestures/capture-scroll');
+    const page = await publishedPage(app, site, browser);
+    const log = page.getByTestId('log');
+    await page.getByText('Tap').click();
+    expect(await log.textContent()).toBe('down press');
+    const {x, y} = await page.getByTestId('second').boundingBox();
+    await page.mouse.click(x + 30, y + 36);
+    expect(await log.textContent()).toBe('36/36 second 36/36');
+    await page.getByText('Third').scrollIntoViewIfNeeded();
+    await page.mouse.click(x + 30, y + 36);
+    expect(await log.textContent()).toBe('36/36 third 36/36');
+    await page.getByText('Release').click();
+    expect(await log.textContent()).toBe('down child up');
+    await page.getByText('Capture').click();
+    expect(await log.textContent()).toBe('down up');
+    await page.getByTestId('shift').click();
+    expect(await log.textContent()).toBe('35/35 shift 25/25');
+  });
+}, 30000);

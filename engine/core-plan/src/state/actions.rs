@@ -224,14 +224,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let remaining = (s.plan.action(action).params.len as usize).saturating_sub(args.len());
             // The values after these are the ones that the action leaves out.
             args.extend(extra_args.iter().take(remaining).cloned());
-            #[cfg(exact_host_appkit)]
+            #[cfg(any(exact_host_appkit, exact_pointer_capture))]
             let before = s.commands().len();
             let changed = s.invoke_input(action, &args, context)?;
-            #[cfg(exact_host_appkit)]
-            if kind == EventKind::Wheel
-                || (crate::PARAGRAPH_MENUS && kind == EventKind::Contextmenu)
+            #[cfg(any(exact_host_appkit, exact_pointer_capture))]
+            if cfg!(exact_pointer_capture) && kind == EventKind::Pointerdowncapture
+                || cfg!(exact_host_appkit)
+                    && (kind == EventKind::Wheel
+                        || (crate::PARAGRAPH_MENUS && kind == EventKind::Contextmenu))
             {
-                // AppKit already applied the veto. Only this turn's veto is spent.
+                // A down has no native veto. AppKit has already applied a wheel or menu veto.
                 s.state
                     .as_mut()
                     .unwrap()

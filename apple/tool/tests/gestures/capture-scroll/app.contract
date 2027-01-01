@@ -1,0 +1,32 @@
+component App:
+  state log = ""
+  action observe(e: PointerEvent):
+    log = `${e.offsetY}/${e.samples.map(p => p.offsetY).join(",")}`
+  action identify(label: string, e: PointerEvent):
+    log = `${log} ${label} ${e.offsetY}/${e.samples.map(p => p.offsetY).join(",")}`
+  action down:
+    log = "down"
+  action release:
+    log = log + " up"
+  action hear:
+    log = log + " child"
+  action activate:
+    log = log + " press"
+  view:
+    column padding=40 gap=16:
+      column pointerdowncapture=down touch-action="none":
+        button "Tap" press=activate
+      scroll height=100 scrollTop=100 pointerdowncapture=observe:
+        column:
+          box height=100
+          button "Second" testId="second" disabled=true height=100 pointerdown=identify("second")
+          button "Third" disabled=true height=100 pointerdown=identify("third")
+      box pointerdowncapture=down pointerdown=hear:
+        box height=48 pointerup=release:
+          text "Release"
+      box pointerup=release:
+        box height=48 pointerdowncapture=down:
+          text "Capture"
+      column pointerdowncapture=observe:
+        button "Shift" testId="shift" height=50 transform="translateY(10px)" pointerdown=identify("shift")
+      text log testId="log"

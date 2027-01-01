@@ -102,7 +102,7 @@ pub(crate) struct Sites<const SELECT: u32> {
     #[cfg(exact_lazy_keys)]
     pub key_rules: core::cell::OnceCell<Box<BTreeSet<exact_plan::ActionsId>>>,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
-    pub(super) pointer: bool,
+    pub(crate) pointer: Option<crate::carried::PointerListeners>,
     /// The boxes with a corner that follows the box around, and the code for them.
     pub(crate) concentric: core::cell::Cell<Option<Box<Concentric>>>,
     /// The boxes whose `translate` calculates with the viewport or their own size.

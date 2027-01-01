@@ -786,6 +786,8 @@ impl Selected {
         header: &mut String,
         registry: &mut String,
     ) -> Result<()> {
+        // The no_std engine omits the hit test that routes a captured down.
+        self.config.host_requires_std = plan.captures_down();
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.kept_mutations = plan.has_kept_mutations();
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
@@ -950,7 +952,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
             tier2: self.is_tier2(),
             tier2_stress_lab: self.has_tier2_stress_lab(),
             text_root: self.text_root,
-            host_requires_std,
+            host_requires_std: host_requires_std || self.config.host_requires_std,
             app_modules: self.packages.calls || self.config.uikit.push_wakes,
             app_module_views: self.packages.local_views(),
             bundle_version: self.config.bundle_version || self.config.uikit.delivery_check,

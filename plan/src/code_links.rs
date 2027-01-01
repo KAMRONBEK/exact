@@ -138,6 +138,8 @@ pub struct Archive {
     pub visit_status: bool,
     /// Inset the content between the swipe buttons of a list row.
     pub swipe_groups: bool,
+    /// Visit pointer listeners before the child hears the down.
+    pub pointer_capture: bool,
     /// Whether a routed editor can defer a user move.
     pub confirm_leave: bool,
     /// Run one action's body for several others.
@@ -149,7 +151,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 32] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 33] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -183,6 +185,7 @@ impl Archive {
             (&mut self.bottom_bar, "+bottom-bar"),
             (&mut self.skipped_lists, "+skipped-lists"),
             (&mut self.code_shapes, "+code-shapes"),
+            (&mut self.pointer_capture, "+pointer-capture"),
         ]
     }
 
@@ -224,6 +227,7 @@ impl Archive {
             VISIT_VISIBLE => self.visit_visible,
             VISIT_STATUS => self.visit_status,
             SWIPE_GROUPS => self.swipe_groups,
+            POINTER_CAPTURE => self.pointer_capture,
             DIALS => self.dials,
             ACTION_CALLS => self.action_calls,
             BOTTOM_BAR => self.bottom_bar,
@@ -353,6 +357,8 @@ pub const REQUEST_BODIES: &str = "// HTTP request bodies\n";
 /// The week's first day needs the regions' table and the person's setting.
 pub const FIRST_DAY: &str = "// first day of the week\n";
 
+/// A pointer down visits its capture listeners before the pressed element.
+pub const POINTER_CAPTURE: &str = "// pointer down capture\n";
 /// A native container places roots supplied by Contract.
 pub const NATIVE_SLOTS: &str = "// native slots\n";
 

@@ -32,3 +32,21 @@ fn only_appkit_links_a_cursor_or_font_smoothing() {
         }
     }
 }
+
+#[test]
+fn only_capture_links_the_down_route() {
+    let marker = exact_plan::code_links::POINTER_CAPTURE;
+    for (event, capture) in [("pointerdown", false), ("pointerdowncapture", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state count = 0\n  action hear:\n    count = count + 1\n  view:\n    box {event}=hear\n"
+        )).unwrap();
+        assert_eq!(exact_core_link::archive_code(&plan).links(marker), capture);
+        for links in [
+            exact_core_link::emit_android(&plan),
+            exact_core_link::emit_appkit(&plan, false, false, true, false),
+            exact_core_link::emit_uikit(&plan, false, false, true, false),
+        ] {
+            assert_eq!(links.unwrap().contains(marker), capture, "{event}");
+        }
+    }
+}
