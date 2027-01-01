@@ -27,12 +27,15 @@ serde_json = "1"
 exact-macos = { path = "../../host/macos", optional = true }
 
 [dev-dependencies]
+exact-layout = { path = "../../layout/api" }
 libc = "0.2"
 
 [features]
 # The Mac app builder, for the product test alone. It turns on the engine's `development`
 # feature, which no product has and every other reading would pay for.
 products = ["dep:exact-macos"]
+# The products of `engine/core-link/tests/link_map.rs`.
+link-map = []
 
 [[test]]
 name = "product"
@@ -82,3 +85,179 @@ path = "../core-products/examples/adapter_hello.rs"
 [[example]]
 name = "cost_adapter_list"
 path = "../core-products/examples/adapter_list.rs"
+
+# The link map alone builds these.
+[[example]]
+name = "cost_product_branch"
+path = "../core-link/examples/product_branch.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_carried"
+path = "../core-link/examples/product_carried.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_colour"
+path = "../core-link/examples/product_colour.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_fetch"
+path = "../core-link/examples/product_fetch.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_field"
+path = "../core-link/examples/product_field.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_grid"
+path = "../core-link/examples/product_grid.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_keyed"
+path = "../core-link/examples/product_keyed.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_link"
+path = "../core-link/examples/product_link.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_panel"
+path = "../core-link/examples/product_panel.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_queued"
+path = "../core-link/examples/product_queued.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_send"
+path = "../core-link/examples/product_send.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_source"
+path = "../core-link/examples/product_source.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_style"
+path = "../core-link/examples/product_style.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_textgrid"
+path = "../core-link/examples/product_textgrid.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_product_unread"
+path = "../core-link/examples/product_unread.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_branch_keyed"
+path = "../core-link/examples/seed_branch_keyed.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_calls_resolver"
+path = "../core-link/examples/seed_calls_resolver.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_flex_columns"
+path = "../core-link/examples/seed_flex_columns.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_source_fetch"
+path = "../core-link/examples/seed_source_fetch.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_state_clips"
+path = "../core-link/examples/seed_state_clips.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_state_columns"
+path = "../core-link/examples/seed_state_columns.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_state_lines"
+path = "../core-link/examples/seed_state_lines.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_state_source"
+path = "../core-link/examples/seed_state_source.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_state_unread"
+path = "../core-link/examples/seed_state_unread.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_style_guards"
+path = "../core-link/examples/seed_style_guards.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_style_session"
+path = "../core-link/examples/seed_style_session.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_adapter_block_option"
+path = "../core-products/examples/adapter_block_option.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_adapter_bound_scroll"
+path = "../core-products/examples/adapter_bound_scroll.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_adapter_colour"
+path = "../core-products/examples/adapter_colour.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_adapter_named"
+path = "../core-products/examples/adapter_named.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_adapter_opacity"
+path = "../core-products/examples/adapter_opacity.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_adapter_route"
+path = "../core-products/examples/adapter_route.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_adapter_hello_data"
+path = "../core-products/examples/seed_adapter_hello_data.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_adapter_hello_list"
+path = "../core-products/examples/seed_adapter_hello_list.rs"
+required-features = ["link-map"]
+
+[[example]]
+name = "cost_seed_adapter_hello_styles"
+path = "../core-products/examples/seed_adapter_hello_styles.rs"
+required-features = ["link-map"]

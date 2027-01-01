@@ -73,7 +73,7 @@ const order = [
 const pairs = {
   removable: {twin:'plain', label:'a removed field delivers nothing', parts:[
     ['controlDrop(node);', ''],
-    ["function controlDrop(n){if(n._control)n._retired=true;else for(const c of n.querySelectorAll('input'))c._retired=true;}", ''],
+    ["function controlDrop(n){if(n._control)n._retired=true;else if(n.firstElementChild)for(const c of n.querySelectorAll('input'))c._retired=true;}", ''],
     ["if(n._retired||!r.isConnected||!r.contains(n))return 'Dropped';", ''],
     ['finally{if(!n._retired)controlRepair(n);}', 'finally{controlRepair(n);}'],
     ['n._hold=false;if(!n._retired)controlRepair(n);}', 'n._hold=false;controlRepair(n);}'],

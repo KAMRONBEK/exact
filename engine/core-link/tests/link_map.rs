@@ -6,6 +6,7 @@
 //!
 //! It builds release products, so the hourly row runs it: `cargo test -p
 //! exact-core-link --test link_map -- --ignored`. It reads the system linker’s map.
+use build::*;
 use std::{path::PathBuf, process::Command};
 
 #[path = "fixtures/products/call_steps.rs"]
@@ -660,57 +661,6 @@ fn libraries_compile_only_the_validators_that_a_constant_chooses() {
     );
 }
 
-/// Relink one example with a link map, run it on its plan and read the map.
-fn product(example: &str, plan: &[u8]) -> Map {
-    product_in("exact-core-link", example, plan)
-}
-
-fn product_in(package: &str, example: &str, plan: &[u8]) -> Map {
-    measured_product_in(package, example, plan).0
-}
-
-fn measured_product_in(package: &str, example: &str, plan: &[u8]) -> (Map, u64) {
-    let target = std::env::current_exe().unwrap();
-    let dir = target.parent().unwrap();
-    let profile =
-        if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
-            dir.ancestors().nth(4).unwrap()
-        } else {
-            dir.parent().unwrap()
-        };
-    let target = profile.parent().unwrap().to_path_buf();
-    let dir = target.join("link-map");
-    std::fs::create_dir_all(&dir).unwrap();
-    let map = dir.join(format!("{example}.map"));
-    let exe = cargo_artifacts::artifacts(
-        Command::new(env!("CARGO"))
-            .current_dir(workspace())
-            .args(["rustc", "--release", "--quiet", "-p", package])
-            .args(["--message-format=json", "--example", example, "--", "-C"])
-            .arg(if cfg!(target_os = "macos") {
-                format!("link-arg=-Wl,-map,{}", map.display())
-            } else {
-                format!("link-arg=-Wl,-Map={}", map.display())
-            }),
-    )
-    .remove(example)
-    .unwrap_or_else(|| panic!("Cargo did not report the {example} executable"));
-    let plan_path = dir.join(format!("{example}.plan"));
-    std::fs::write(&plan_path, plan).unwrap();
-    let bytes = exe.metadata().unwrap().len();
-    println!("{example}: {bytes} executable bytes");
-    let run = Command::new(&exe).arg(&plan_path).output().unwrap();
-    assert!(
-        run.status.success(),
-        "{example} failed: {}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    (
-        read_map(&String::from_utf8_lossy(&std::fs::read(&map).unwrap())),
-        bytes,
-    )
-}
-
 fn plan(source: &str) -> exact_plan::Plan {
     let p = contract::compile(source).unwrap();
     exact_plan::Plan::decode(&p.encode()).unwrap()
@@ -1209,10 +1159,10 @@ fn native_opacity_links_its_effect_but_no_carried_column_readers() {
             .iter()
             .any(|section| section.names_item("TypographicLeaf")));
     };
-    let hello = product_in("exact-core-products", "adapter_hello", &[]);
+    let hello = engine_product("adapter_hello");
     check(&hello);
     assert_eq!(hello.family(&effect), 0);
-    let opacity = product_in("exact-core-products", "adapter_opacity", &[]);
+    let opacity = engine_product("adapter_opacity");
     check(&opacity);
     assert!(opacity.family(&effect) > 0);
 }
@@ -1245,7 +1195,7 @@ fn the_source_and_router_free_engine_product_links_neither_family() {
             .map(|f| format!("{} {} B", f.join("::"), map.family(f)))
             .collect::<Vec<_>>()
     };
-    let hello = product_in("exact-core-products", "adapter_hello", &[]);
+    let hello = engine_product("adapter_hello");
     report("engine hello", &hello);
     // A product names no opcode: the evaluator's table of names is not in it.
     assert_eq!(
@@ -1337,7 +1287,7 @@ fn the_source_and_router_free_engine_product_links_neither_family() {
         println!("seeded {name} {bytes} B");
         assert!(bytes > 0, "the seed lacks {name}");
     }
-    let seeded = product_in("exact-core-products", "seed_adapter_hello_data", &[]);
+    let seeded = engine_product("seed_adapter_hello_data");
     report("seeded engine hello", &seeded);
     let refused = held(&seeded);
     println!("seed refused: {refused:?}");
@@ -1395,6 +1345,8 @@ fn an_unused_stateful_mount_is_refused() {
     );
 }
 
+#[path = "link_map/build.rs"]
+mod build;
 #[path = "link_map/engine.rs"]
 mod engine;
 #[path = "link_map/guards.rs"]

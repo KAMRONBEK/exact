@@ -4,8 +4,8 @@ use super::*;
 #[test]
 #[ignore = "links release engine products"]
 fn a_bound_scroll_view_without_lists_omits_cell_padding() {
-    let scroll = product_in("exact-core-products", "adapter_bound_scroll", &[]);
-    let list = product_in("exact-core-products", "adapter_list", &[]);
+    let scroll = engine_product("adapter_bound_scroll");
+    let list = engine_product("adapter_list");
     let index = &["exact_list_index"];
     assert_eq!(scroll.family(index), 0);
     assert_ne!(list.family(index), 0);
@@ -36,7 +36,7 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
     let block = &["exact_core_plan", "style_selection", "unsupported_blocks"][..];
     let option = &["exact_core_plan", "code", "domain", "optional_display"][..];
     let token = &["exact_core_plan", "theme", "any_token"][..];
-    let seed = product_in("exact-core-products", "seed_adapter_hello_styles", &[]);
+    let seed = engine_product("seed_adapter_hello_styles");
     assert_ne!(offset_bytes(&seed), 0, "missing seeded offset proof");
     for item in ["covers", "record"] {
         assert!(
@@ -58,7 +58,7 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
         assert_eq!(seed.family(path), 0, "seed retains {path:?}");
     }
     assert_ne!(named_styles(&seed), 0, "Hello: the named text styles");
-    let matched = product_in("exact-core-products", "adapter_block_option", &[]);
+    let matched = engine_product("adapter_block_option");
     for path in [block, option] {
         assert_ne!(matched.family(path), 0, "option panel lacks {path:?}");
     }
@@ -71,7 +71,7 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
         ("adapter_route", Some(false), true, false),
         ("adapter_named", None, false, true),
     ] {
-        let map = product_in("exact-core-products", name, &[]);
+        let map = engine_product(name);
         assert_eq!(map.family(&["exact_core_plan", "visibility"]), 0, "{name}");
         assert_eq!(
             offset_bytes(&map),
@@ -261,11 +261,7 @@ fn list_code_is_absent_from_hello_and_the_styled_product() {
         ("seed_adapter_hello_list", true),
         ("adapter_list", true),
     ] {
-        check(
-            name,
-            &product_in("exact-core-products", name, &[]),
-            selected,
-        );
+        check(name, &engine_product(name), selected);
     }
     for p in PRODUCTS
         .iter()

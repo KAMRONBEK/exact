@@ -37,10 +37,13 @@ export async function workLaw(counts=[1,10,100],readable){
           .replace('input=edit0','input=edit0 blur=inspect');
       }
       const pub=publications({work:contract});
-      const server=site(pub.dirs.get('work/release'),null,html=>{
+      // The document, or a script file that it names, holds the function.
+      let measured=false;
+      const server=site(pub.dirs.get('work/release'),null,text=>{
         const signature='function controlSnapshot(e,nodes){';
-        if(!html.includes(signature))throw Error('Missing snapshot measure');
-        return html.replace(signature,
+        if(!text.includes(signature))return text;
+        measured=true;
+        return text.replace(signature,
           signature+'if(!window.measure)return scan(e,nodes);const row=[];measure.push(row);window.sampleRead=row;try{return scan(e,nodes)}finally{window.sampleRead=null}}function scan(e,nodes){')
           .replace('function controlRead(n){','function controlRead(n){window.sampleRead?.push(n.dataset.testid);');
       });
@@ -48,6 +51,7 @@ export async function workLaw(counts=[1,10,100],readable){
       page.on('pageerror',error=>errors.push(error.message));
       try{
         await page.goto(server.url);
+        if(!measured)throw Error('Missing snapshot measure');
         const field=page.getByTestId('f0');await field.focus();
         await field.evaluate(n=>{
           n.dispatchEvent(new Event('keydown',{bubbles:true}));

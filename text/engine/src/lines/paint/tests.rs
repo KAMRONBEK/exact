@@ -205,9 +205,18 @@ fn bidi_fragment_work_follows_the_painted_line() {
                 let started = std::time::Instant::now();
                 loop {
                     if seed {
-                        if let Phase::ObserveBox { cell, index } = job.phase {
+                        if let Phase::ObserveBox {
+                            cell,
+                            index,
+                            closes,
+                        } = job.phase
+                        {
                             assert_eq!(job.step(p.as_ref(), &mut shaper), Poll::Ready(false));
-                            job.phase = Phase::ObserveBox { cell, index };
+                            job.phase = Phase::ObserveBox {
+                                cell,
+                                index,
+                                closes,
+                            };
                         }
                     }
                     if job.step(p.as_ref(), &mut shaper) == Poll::Ready(true) {
@@ -290,9 +299,18 @@ fn inline_piece_work_counts_each_cell_ancestry_visit_and_piece() {
             if duplicate_observation {
                 // Repeat the real observation at every ancestry link.
                 while !matches!(job.phase, Phase::Attach) {
-                    if let Phase::ObserveBox { cell, index } = job.phase {
+                    if let Phase::ObserveBox {
+                        cell,
+                        index,
+                        closes,
+                    } = job.phase
+                    {
                         assert_eq!(job.step(p.as_ref(), &mut shaper), Poll::Ready(false));
-                        job.phase = Phase::ObserveBox { cell, index };
+                        job.phase = Phase::ObserveBox {
+                            cell,
+                            index,
+                            closes,
+                        };
                     }
                     assert_eq!(job.step(p.as_ref(), &mut shaper), Poll::Ready(false));
                 }

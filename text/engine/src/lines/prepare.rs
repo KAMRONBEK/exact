@@ -677,7 +677,7 @@ impl Prepared {
             if !inline_trims {
                 let trailing = whitespace::phase_two(styles[c_style].white_space);
                 let space = matches!(c.ch(), ' ' | '\t');
-                let after_space = c.is_empty_inline() && follows_space;
+                let after_space = follows_space && (c.is_empty_inline() || c.is_forced_break());
                 let after_place =
                     trim_end[i] != 0 && flow.cells[trim_end[i] as usize - 1].is_place();
                 let starts_hanging = space
@@ -686,7 +686,7 @@ impl Prepared {
                     && trailing == whitespace::Trailing::Hang
                     && i > 0
                     && flow.cells[i - 1].is_undecorated_empty();
-                follows_space = space || after_space;
+                follows_space = space || after_space && !c.is_forced_break();
                 // A soft wrap can leave a removed space's edges or a following
                 // empty box past the line end. Keep both in the painted advance.
                 if has_edges {
@@ -697,13 +697,13 @@ impl Prepared {
                     removed_edge_prefix
                         .push(removed_edge_prefix[i] + if removed { edge } else { 0. });
                 }
-                let trim = (c.is_empty_inline()
-                    && (after_space
-                        || c.is_undecorated_empty()
-                        || flow.cells.get(i + 1).is_some_and(|c| c.is_place())
-                        || after_place
-                        || !flow.source(i).is_empty()
-                            && flow.opening_decorations_at(c.byte()).last() == Some(false)))
+                let trim = after_space
+                    || (c.is_empty_inline()
+                        && (c.is_undecorated_empty()
+                            || flow.cells.get(i + 1).is_some_and(|c| c.is_place())
+                            || after_place
+                            || !flow.source(i).is_empty()
+                                && flow.opening_decorations_at(c.byte()).last() == Some(false)))
                     || (space && trailing != whitespace::Trailing::Keep)
                     || (ew == (0., 0.) && c.is_forced_break());
                 let te = if starts_hanging {

@@ -31,9 +31,17 @@ fn the_calls_product_with_an_unused_callback_step_is_refused() {
     );
 }
 
-/// The calls product with the dynamic resolver, which holds every step the evaluator
-/// exports: the check refuses it once by each step no body of its plan uses, so the map
-/// shows the check the symbol of every step.
+/// The steps that the evaluator compiles only for links that name them (`plan/build/product.rs`).
+const COMPILED_WHEN_USED: [&str; 4] = [
+    "opcode `CallFn`",
+    "opcode `CountScalars`",
+    "opcode `SendKey`",
+    "opcode `PendingKey`",
+];
+
+/// The calls product with the dynamic resolver, which holds every step that its evaluator
+/// compiles: the check refuses it once by each of them that no body of its plan uses, so the
+/// map shows the check the symbol of every such step.
 #[test]
 #[ignore = "builds a release product; the hourly row runs it"]
 fn the_calls_product_with_every_step_is_refused_by_each_unused_one() {
@@ -43,7 +51,9 @@ fn the_calls_product_with_every_step_is_refused_by_each_unused_one() {
     let refused = call_steps::refusals("calls", &compiled, |s| step_held(&map, s));
     let used = call_steps::used(&compiled);
     let steps = call_steps::steps();
-    let unused = steps.iter().filter(|(_, step)| !used.contains(step));
+    let unused = (steps.iter()).filter(|(runs, step)| {
+        !used.contains(step) && !COMPILED_WHEN_USED.contains(&runs.as_str())
+    });
     let expected: Vec<_> = unused.map(|(runs, step)| unheld(runs, step)).collect();
     assert_eq!(refused, expected);
     println!(

@@ -1257,6 +1257,7 @@ impl LineJob {
         if self.render.is_some() {
             return Poll::Ready(());
         }
+        let (start, mut leading) = (self.start, None);
         while self.scan.is_none() {
             if !budget.charge(1) {
                 return Poll::Pending;
@@ -1283,9 +1284,13 @@ impl LineJob {
             };
             let mut segment = (LayoutUnit::ZERO, p.settings.width);
             if let Some(bands) = bands {
-                // A float band needs the first accepted break before it
-                // can choose a width. Resume past each rejected opportunity.
-                let Some(first_b) = p.filter_break(p.breaks[next], p.filter) else {
+                // A float band needs the first accepted break before it can choose a width.
+                // A break inside the line's removed leading spaces ends no line. Resume
+                // past each rejected opportunity.
+                let Some(first_b) = p.filter_break(p.breaks[next], p.filter).filter(|b| {
+                    b.kind != BreakKind::Soft
+                        || p.flow.index(b.byte()) > *leading.get_or_insert_with(|| p.leading(start))
+                }) else {
                     self.break_cursor = next + 1;
                     self.filtering_band = true;
                     continue;

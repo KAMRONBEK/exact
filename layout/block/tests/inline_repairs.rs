@@ -239,6 +239,31 @@ fn a_line_tries_the_gaps_between_floats_in_the_order_of_an_independent_box() {
 }
 
 #[test]
+fn a_word_after_a_collapsed_space_moves_below_the_float_it_does_not_fit_beside() {
+    for (direction, x) in [(Direction::Ltr, 0), (Direction::Rtl, 8)] {
+        for budget in [1, u32::MAX] {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(None, block());
+            let mut float = sized(19., 16.);
+            float.float = FloatSide::Left;
+            tree.insert(Some(root), float);
+            let mut paragraph = block();
+            paragraph.writing.direction = direction;
+            let paragraph = tree.insert(Some(root), paragraph);
+            tree.set_text(paragraph, " a".into());
+            let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+            job.start(root, space(24), Solver::Block).unwrap();
+            let root = bounded(&mut job, budget, 10_000).unwrap().root;
+            let root = job.arena().get(root);
+            let text = root.children.get(1).unwrap();
+            let lines = line_summaries(job.arena(), &job.arena().get(text.fragment));
+            assert_eq!(lines.len(), 1);
+            assert_eq!([lines[0].1, lines[0].2], [px(x), px(16)], "{direction:?}");
+        }
+    }
+}
+
+#[test]
 fn a_later_float_closes_the_gap_beside_a_line() {
     // The later right float starts at 150 px, left of the gap from 180 px, or at 160 px in a
     // wider block, where it still reaches 180 px.
@@ -558,6 +583,49 @@ fn a_float_is_as_wide_as_its_content_with_any_budget() {
             let done = run(&mut job, root, 300, budget);
             let placed = job.arena().get(done.root).children.get(0).unwrap().fragment;
             assert_eq!(job.arena().get(placed).size.width, px(width), "{budget}");
+        }
+    }
+}
+
+#[test]
+fn a_padded_box_around_a_line_break_ends_its_line_without_the_space_before_it() {
+    for (direction, x) in [(Direction::Ltr, 0), (Direction::Rtl, 79)] {
+        for text in ["a", "a "] {
+            for budget in [1, u32::MAX] {
+                let mut tree = SimpleTree::default();
+                let mut paragraph = block();
+                paragraph.writing.direction = direction;
+                let root = tree.insert(None, paragraph);
+                let mut add = |parent, [left, right]: [f32; 2], text: &str| {
+                    let mut inline = BoxStyle {
+                        display: Display::Inline,
+                        ..Default::default()
+                    };
+                    inline.writing.direction = direction;
+                    inline.padding[3] = LengthValue::Px(left);
+                    inline.padding[1] = LengthValue::Px(right);
+                    let node = tree.insert(Some(parent), inline);
+                    tree.set_text(node, text.into());
+                    node
+                };
+                let outer = add(root, [5., 3.], "");
+                add(outer, [0.; 2], text);
+                let inner = add(outer, [1.; 2], "\u{2028}");
+                add(outer, [0.; 2], "a");
+                let mut job = session(tree);
+                let root = run(&mut job, root, 100, budget).root;
+                let root = job.arena().get(root);
+                let first = |node| {
+                    let mut placed = root.children.iter();
+                    let piece = placed.find(|c| job.arena().get(c.fragment).node == node);
+                    let piece = piece.unwrap();
+                    (piece.offset.x, job.arena().get(piece.fragment).size.width)
+                };
+                let start = if x == 0 { 5 } else { 3 };
+                // Chromium.
+                assert_eq!(first(outer), (px(x), px(start + 18)), "{text:?}");
+                assert_eq!(first(inner).1, px(2), "{text:?}");
+            }
         }
     }
 }

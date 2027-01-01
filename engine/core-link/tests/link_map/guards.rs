@@ -10,14 +10,14 @@ const BLOCK: &[&str] = &["exact_core_plan", "code", "guard_call"];
 #[test]
 #[ignore = "links release products and reads their maps"]
 fn the_guards_block_is_held_only_where_it_is_selected() {
-    let hello = product_in("exact-core-products", "adapter_hello", &[]);
+    let hello = engine_product("adapter_hello");
     assert_eq!(
         hello.family(BLOCK),
         0,
         "engine hello holds the guards block"
     );
     let scope = &["exact_core_plan", "display_scope", "display_in_scope"];
-    let colour = product_in("exact-core-products", "adapter_colour", &[]);
+    let colour = engine_product("adapter_colour");
     let panel = PRODUCTS.iter().find(|p| p.name == "panel").unwrap();
     let guarded = product("product_panel", &plan(panel.contract).encode());
     assert_ne!(
@@ -27,7 +27,7 @@ fn the_guards_block_is_held_only_where_it_is_selected() {
     );
     assert_eq!(colour.family(scope), 0, "colour has no bound display");
     // The route panel and virtualized list have keyed regions without component calls.
-    let list = product_in("exact-core-products", "adapter_list", &[]);
+    let list = engine_product("adapter_list");
     for (product, map) in [("panel", &guarded), ("list", &list)] {
         for name in ["use_frames", "component_scopes", "reachable_outlets"] {
             assert_eq!(

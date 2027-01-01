@@ -89,6 +89,8 @@ enum Phase {
     ObserveBox {
         cell: usize,
         index: usize,
+        /// Whether the cell is a break that stands beside a box's closing edge.
+        closes: bool,
     },
     Attach,
     Emit,
@@ -470,18 +472,28 @@ impl PaintJob {
                 if let Some(cell) = self.order_at(self.visual_cursor) {
                     self.visual_cursor += 1;
                     if let Some(index) = p.itemization.context(cell) {
-                        self.phase = Phase::ObserveBox { cell, index };
+                        self.phase = Phase::ObserveBox {
+                            cell,
+                            index,
+                            closes: false,
+                        };
                     }
                 } else {
                     self.visual_cursor = 0;
                     self.phase = Phase::Attach;
                 }
             }
-            Phase::ObserveBox { cell, index } => {
+            Phase::ObserveBox {
+                cell,
+                index,
+                closes,
+            } => {
                 let bx = &p.itemization.boxes[*index];
                 let c = p.flow.cells[*cell];
                 let has_content = if c.is_forced_break() {
-                    *cell + 1 == bx.cells.end && bx.edges[1].advance() != 0.
+                    // A box holds the closing edge of a box inside it.
+                    *closes |= *cell + 1 == bx.cells.end && bx.edges[1].advance() != 0.;
+                    *closes
                 } else {
                     c.is_place()
                         || (self.first..self.ink_end).contains(cell) && !c.is_bidi_control()
