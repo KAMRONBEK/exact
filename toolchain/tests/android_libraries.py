@@ -88,6 +88,34 @@ class AndroidLibraries:
                 worker.module(raw, self.root, self.root, meta, None)
             self.assertEqual([arg for arg in run.call_args.args if str(arg).endswith(".zip")], expected)
 
+    def test_play_links_the_resources_of_libraries_with_the_ids_of_their_code(self):
+        raw = self.root / "raw"
+        raw.mkdir()
+        (raw / "AndroidManifest.xml").write_text("<manifest><application/></manifest>")
+        meta = {"id": "test.resources", "build": "1", "version": "1.0", "name": "Resources"}
+        ids, modules, kotlin = (raw / name for name in ("resource-ids.txt", "resources.zip", "kotlin-resources.zip"))
+        icon = self.root / "icon.png"
+        icon.write_bytes(b"distribution")
+        fixed = ["--stable-ids", ids]
+        overlay = ["--auto-add-overlay", kotlin]
+        for files, distribution_icon, expected in [
+            ((), None, []),
+            ((modules,), None, [*fixed, modules]),
+            ((kotlin,), None, [*fixed, *overlay]),
+            ((modules, kotlin), None, [*fixed, modules, *overlay]),
+            ((modules, kotlin), icon, [self.root / "compiled.zip", *fixed, modules, *overlay]),
+        ]:
+            for path in (ids, modules, kotlin):
+                path.unlink(missing_ok=True)
+            for path in (*files, ids) if files else ():
+                path.touch()
+            with self.subTest(files=files, icon=distribution_icon), patch.dict("os.environ", ANDROID_HOME=str(self.root)), \
+                    patch.object(worker, "latest", lambda path: path), \
+                    patch.object(worker, "write_module"), patch.object(worker, "run") as run:
+                worker.module(raw, self.root, self.root, meta, distribution_icon)
+                link = list(run.call_args.args)
+                self.assertEqual(link[link.index("-o") + 2:], expected)
+
     def test_play_carries_the_library_of_an_app_with_a_home_screen_widget(self):
         plan = "assets/widgets/61.plan"
         config = json.loads((self.app / "app.json").read_bytes())

@@ -44,6 +44,7 @@ fn seeded_mobile_products_check_source_and_signing_inputs() {
             "Products.test_android_debug_metadata_uses_one_approved_path_per_library",
             "Products.test_play_carries_the_library_of_each_module_in_rust",
             "Products.test_play_links_the_tv_banner_beside_the_distribution_icon",
+            "Products.test_play_links_the_resources_of_libraries_with_the_ids_of_their_code",
             "Products.test_play_tv_listing_matches_the_approved_app",
             "Products.test_import_checks_embedded_profile_and_signed_grants_separately",
             "Products.test_store_sign_in_requires_a_linked_provider_app_grant_and_profile",

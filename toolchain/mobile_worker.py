@@ -54,8 +54,11 @@ def module(raw, work, dest, meta, icon):
         resources.append(work / "compiled.zip")
         run(aapt, "compile", "--dir", res.parent, "-o", resources[0])
         app.set(ANDROID + "icon", "@drawable/app_icon")
-    if (raw / "resources.zip").exists():
-        resources.extend(["--stable-ids", raw / "resource-ids.txt", raw / "resources.zip"])
+    if (raw / "resource-ids.txt").exists():
+        resources.extend(["--stable-ids", raw / "resource-ids.txt"])
+    resources.extend(raw.glob("resources.zip"))
+    if (raw / "kotlin-resources.zip").exists():
+        resources.extend(["--auto-add-overlay", raw / "kotlin-resources.zip"])
     resources.extend(raw.glob("banner.zip"))
     resources.extend(raw.glob("sounds.zip"))
     resources.extend(raw.glob("widgets.zip"))

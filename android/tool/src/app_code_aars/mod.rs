@@ -739,7 +739,10 @@ fn compile_resources_and_preview(
                 .arg(merged_manifest.extra_packages.join(":"));
         }
         if nv_res_zip.is_file() {
-            link.arg(&nv_res_zip);
+            // The modules' R classes already contain these IDs.
+            link.arg("--stable-ids")
+                .arg(args.nv_src.join("resource-ids.txt"))
+                .arg(&nv_res_zip);
         }
         link.arg(&res_zip);
         for ext in [

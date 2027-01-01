@@ -189,7 +189,19 @@ touch "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt"
 (play_input=$PWD/combined; . "$root/android/hybrid/play-input.sh")
 test -f combined/resources.zip
 test -f combined/resource-ids.txt
-test ! -e combined/banner.zip"#
+test ! -e combined/banner.zip
+mkdir kotlin-aars
+echo kotlin | tee kotlin-aars/resources.zip > kotlin-aars/resource-ids.txt
+(play_input=$PWD/both; . "$root/android/hybrid/play-input.sh")
+test ! -s both/resources.zip
+rm "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt"
+(play_input=$PWD/kotlin; . "$root/android/hybrid/play-input.sh")
+test ! -e kotlin/resources.zip
+for export in both kotlin; do
+    cmp kotlin-aars/resources.zip $export/kotlin-resources.zip
+    cmp kotlin-aars/resource-ids.txt $export/resource-ids.txt
+    test ! -e $export/banner.zip
+done"#
     );
     let tmp = tempfile::tempdir().unwrap();
     assert!(std::process::Command::new("sh")

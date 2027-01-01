@@ -1,5 +1,67 @@
 use super::*;
 
+fn string_id(stage: &Path, jar: &str, package: &str, name: &str) -> u32 {
+    let ids = fs::read_to_string(stage.join("resource-ids.txt")).unwrap();
+    let symbol = ids
+        .lines()
+        .find(|row| row.contains(&format!(":string/{name} ")))
+        .unwrap();
+    let id = u32::from_str_radix(symbol.split_once("0x").unwrap().1, 16).unwrap();
+    let fields = run(
+        stage,
+        "javap",
+        &[
+            "-constants",
+            "-classpath",
+            jar,
+            &format!("{package}.R$string"),
+        ],
+    );
+    let fields = String::from_utf8(fields).unwrap();
+    assert!(fields.contains(&format!("{name} = {id};")), "{fields}");
+    id
+}
+
+fn title_id(stage: &Path) -> u32 {
+    string_id(stage, "resources.jar", "example.first", "title")
+}
+
+fn kotlin_keeps_module_ids(work: &Path, modules: &Path, title: u32) {
+    let res = work.join("res");
+    fs::create_dir_all(res.join("values")).unwrap();
+    fs::write(
+        res.join("values/strings.xml"),
+        r#"<resources><string name="alphabet">Earlier</string></resources>"#,
+    )
+    .unwrap();
+    let manifest = work.join("AndroidManifest.xml");
+    fs::write(&manifest, r#"<manifest package="example.kotlin"/>"#).unwrap();
+    let deps = serde_json::json!({"artifacts": [{
+        "coordinate": "example:words:1", "group": "example", "artifact": "words",
+        "version": "1", "packaging": "aar", "jars": [], "proguard_files": [],
+        "manifest": manifest, "res_dir": res
+    }]});
+    fs::write(work.join("kotlin-deps.json"), deps.to_string()).unwrap();
+    crate::app_code_aars::merge_kotlin_aars(&crate::app_code_aars::MergeArgs {
+        app_dir: None,
+        kotlin_work: work,
+        nv_src: modules,
+        stage: work,
+        base_manifest: &modules.join("AndroidManifest.xml"),
+        package: "dev.exact.sdk",
+        api_level: 29,
+        abis: "arm64-v8a",
+        lib_secrets: false,
+        lib_bg: false,
+        kotlin_stdlib: &work.join("stdlib.jar"),
+    })
+    .unwrap();
+    let merged = work.join("kotlin-aars");
+    let kotlin_id = |name| string_id(&merged, "kotlin-resources.jar", "example.kotlin", name);
+    assert_eq!(title, kotlin_id("title"));
+    assert_ne!(title, kotlin_id("alphabet"));
+}
+
 #[test]
 #[ignore = "requires the Android SDK, aapt2 and javac"]
 fn seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions() {
@@ -81,31 +143,8 @@ assert "example/first/R$string.class" in entries and "example/third/R$layout.cla
 
     // A newly selected SDK can renumber a symbol in an otherwise unchanged SDK.
     // Its public R constant and the final link's stable-id file must move together.
-    let title_id = |stage: &std::path::Path| {
-        let ids = fs::read_to_string(stage.join("resource-ids.txt")).unwrap();
-        let symbol = ids
-            .lines()
-            .find(|row| row.contains(":string/title "))
-            .unwrap();
-        let id = u32::from_str_radix(symbol.split_once("0x").unwrap().1, 16).unwrap();
-        let result = std::process::Command::new("javap")
-            .current_dir(stage)
-            .args([
-                "-constants",
-                "-classpath",
-                "resources.jar",
-                "example.first.R$string",
-            ])
-            .output()
-            .unwrap();
-        let fields = String::from_utf8(result.stdout).unwrap();
-        assert!(
-            result.status.success() && fields.contains(&format!("title = {id};")),
-            "{fields}"
-        );
-        id
-    };
     let old = title_id(&out);
+    kotlin_keeps_module_ids(tmp.path(), &out, old);
     aar(
         &root,
         "two",
