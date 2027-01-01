@@ -246,6 +246,8 @@ pub(super) struct Native {
     pub role: Role,
     /// The role that the author wrote.
     pub written: Role,
+    /// Whether it has an address, so Space does not press it.
+    addressed: bool,
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,
@@ -271,9 +273,12 @@ pub(super) fn image(widget: &Widget) -> gdk::Paintable {
     gtk4::WidgetPaintable::new(Some(widget)).current_image()
 }
 
-/// The widget that a screen reader reads: the label of a paragraph, whose own text has its spacers,
+/// The widget that a screen reader reads: one that takes a press, the label of another paragraph, whose own text has its spacers,
 /// and the editor of a text area, which is in a scroller.
 pub(super) fn spoken(widget: &Widget) -> Widget {
+    if pressed(widget) {
+        return widget.clone();
+    }
     let text = || Some(inline::label(widget)?.clone().upcast());
     let field = editor(widget).map(|field| field.upcast());
     field.or_else(text).unwrap_or_else(|| widget.clone())
@@ -679,6 +684,7 @@ impl Native {
         (self.kind != Kind::Text
             || self.widget.is::<inline::Paragraph>() == inline::needs_paragraph(c))
             && self.menu == c.menu
+            && self.addressed == c.meta.href.is_some()
             && self.mouse_press == c.meta.mouse_press
             && self.asks_context == layers::asks_context(&c.meta)
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
@@ -855,7 +861,9 @@ impl Native {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
                 content::keep_measured(&text);
-                if inline::needs_paragraph(c) {
+                if c.presses_itself() {
+                    pressed::text(c, text, &tx, motion.clone())
+                } else if inline::needs_paragraph(c) {
                     inline::Paragraph::new(text, motion.clone()).upcast()
                 } else {
                     text.upcast()
@@ -870,7 +878,7 @@ impl Native {
             _ if c.group && !matches!(c.kind, Kind::Pressable | Kind::Button) => revealed
                 .unwrap_or_else(|| match spin::facts(c) {
                     Some(_) => spin::new(c, &tx),
-                    None if c.pressed_box() => pressed::new(c, &tx),
+                    None if c.presses_itself() => pressed::new(c, &tx),
                     None => mounts.group(c),
                 }),
             _ if c.symbol.is_some() && !matches!(c.kind, Kind::Pressable | Kind::Button) => {
@@ -918,6 +926,9 @@ impl Native {
                     true => acting::new(button),
                     false => button.upcast(),
                 };
+                if c.meta.href.is_some() {
+                    pressed::ignore_space(front(&widget));
+                }
                 if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
                     selection_keys(&widget);
                 }
@@ -1000,7 +1011,8 @@ impl Native {
         }
         fields::name_node(&widget, target);
         if let Some(role) = role(c).filter(|_| fresh) {
-            let text = inline::label(&widget).map(|text| text.upcast_ref());
+            let text = inline::label(&widget).filter(|_| !pressed(&widget));
+            let text = text.map(|text| text.upcast_ref());
             text.unwrap_or(&widget).set_accessible_role(role);
         }
         Ok(Self {
@@ -1030,6 +1042,7 @@ impl Native {
             rest: None,
             dataset: gesture_data(c).cloned(),
             kind: c.kind,
+            addressed: c.meta.href.is_some(),
             mouse_press: c.meta.mouse_press,
             asks_context: layers::asks_context(&c.meta),
             menu: c.menu.clone(),
@@ -1060,6 +1073,10 @@ impl Native {
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));
         }
+        if takes_focus(c) && (w.is::<Group>() || pressed(w)) {
+            w.set_focusable(!c.hidden);
+            w.set_focus_on_click(!c.meta.retain_focus);
+        }
         let content = self.content.and_downcast_ref::<Group>();
         content.inspect(|content| content.imp().single.set(false));
         if let Some(group) = w.downcast_ref::<Group>() {
@@ -1067,10 +1084,6 @@ impl Native {
             glass::apply(group, c);
             if !rows::plain(c) {
                 group.imp().bound.set(true);
-            }
-            if takes_focus(c) {
-                group.set_focusable(!c.hidden);
-                group.set_focus_on_click(!c.meta.retain_focus);
             }
             group.imp().passive.set(c.passive);
             group.imp().ignored.set(c.meta.pointer_ignored);

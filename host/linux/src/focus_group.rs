@@ -5,8 +5,8 @@ use exact_scene::choices::{self, Choice, Items, Keys};
 use exact_scene::{state, Authored, Kind, Role, Snapshot};
 use std::time::{Duration, Instant};
 
-/// A button with a custom face reaches the scene as a pressable. `presses` says that a box has a
-/// press of its own.
+/// A button with a custom face reaches the scene as a pressable. `presses` says that a box or a
+/// text has a press of its own.
 pub(crate) fn radio_button(role: Role, kind: Kind, presses: bool) -> bool {
     role == Role::Radio && (presses || matches!(kind, Kind::Button | Kind::Pressable))
 }
@@ -285,8 +285,8 @@ impl<T> Group<T> {
             .or_else(|| (self.radio() && !self.stops.is_empty()).then_some(0))
     }
 
-    /// Whether the keys reach a control, by its role. `presses` says that a box has a press of its
-    /// own, and `member` that a toolbar would have the control.
+    /// Whether the keys reach a control, by its role. `presses` says that a box or a text has a press
+    /// of its own, and `member` that a toolbar would have the control.
     pub fn accepts(&self, role: Role, kind: Kind, presses: bool, member: bool) -> bool {
         match item_role(self.role) {
             Some(item) => member && role == item,

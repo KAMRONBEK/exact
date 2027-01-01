@@ -411,7 +411,7 @@ pub(super) fn apply(label: &Label, c: &Control) {
     let (width, alignment) = placed(label, c, cut, alignment);
     label.set_width_request(width);
     label.set_max_width_chars(1);
-    label.set_selectable(!c.meta.pointer_ignored);
+    label.set_selectable(!c.meta.pointer_ignored && !c.presses_itself());
     // A selectable label can trap Tab even when its focusable flag is off. One with links needs
     // the focus to reach them.
     label.set_can_focus(!links(c).is_empty());

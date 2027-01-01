@@ -463,12 +463,14 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 let text = self.editor().and_then(|e| e.text);
                 unsafe { text.ok_or_else(Error::empty)?.GetPatternProvider(id) }
             }
-            (UIA_InvokePatternId, Kind::Button | Kind::Link) => self.pattern::<IInvokeProvider>(),
+            (UIA_InvokePatternId, Kind::Button | Kind::Link | Kind::MenuItem) => {
+                self.pattern::<IInvokeProvider>()
+            }
             (UIA_WindowPatternId, Kind::Dialog) if self.id.opening != 0 => {
                 self.pattern::<IWindowProvider>()
             }
-            (UIA_TogglePatternId, Kind::Toggle) => self.pattern::<IToggleProvider>(),
-            (UIA_SelectionItemPatternId, Kind::Tab | Kind::Radio | Kind::Option) => {
+            (UIA_TogglePatternId, _) if kind.toggles() => self.pattern::<IToggleProvider>(),
+            (UIA_SelectionItemPatternId, _) if kind.selected_by().is_some() => {
                 self.pattern::<ISelectionItemProvider>()
             }
             (UIA_ExpandCollapsePatternId, _)
@@ -608,6 +610,9 @@ fn control(kind: Kind) -> UIA_CONTROLTYPE_ID {
         Kind::Choice => UIA_ComboBoxControlTypeId,
         Kind::List => UIA_ListControlTypeId,
         Kind::Row | Kind::Option => UIA_ListItemControlTypeId,
+        Kind::Tree => UIA_TreeControlTypeId,
+        Kind::TreeItem => UIA_TreeItemControlTypeId,
+        Kind::MenuItem | Kind::MenuCheckbox | Kind::MenuRadio => UIA_MenuItemControlTypeId,
         Kind::Dialog => UIA_WindowControlTypeId,
         Kind::Scroller | Kind::Page => UIA_PaneControlTypeId,
         Kind::Group => UIA_GroupControlTypeId,
@@ -822,7 +827,7 @@ impl ISelectionItemProvider_Impl for Node_Impl {
     }
 
     fn IsSelected(&self) -> Result<BOOL> {
-        Ok(self.state(state::SELECTED | state::CHECKED)?.into())
+        self.read(|e, _| (e.state & e.kind.selected_by().unwrap_or(0) != 0).into())
     }
 
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
@@ -1146,34 +1151,21 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
             turned(UIA_IsEnabledPropertyId, p.enabled.into(), e.enabled.into());
         }
         let on = |e: &Element, bits| e.state & bits != 0;
-        for (kind, bits, property) in [
-            (
-                Kind::Toggle,
-                state::CHECKED,
-                UIA_ToggleToggleStatePropertyId,
-            ),
-            (
-                Kind::Tab,
-                state::SELECTED,
-                UIA_SelectionItemIsSelectedPropertyId,
-            ),
-            (
-                Kind::Option,
-                state::SELECTED,
-                UIA_SelectionItemIsSelectedPropertyId,
-            ),
-            (
-                Kind::Radio,
-                state::SELECTED | state::CHECKED,
-                UIA_SelectionItemIsSelectedPropertyId,
-            ),
-        ] {
+        if e.kind.toggles() {
+            let (from, to) = (on(p, state::CHECKED), on(e, state::CHECKED));
+            if from != to {
+                let property = UIA_ToggleToggleStatePropertyId;
+                turned(property, i32::from(from).into(), i32::from(to).into());
+            }
+        }
+        if let Some(bits) = e.kind.selected_by() {
             let (from, to) = (on(p, bits), on(e, bits));
-            if e.kind == kind && from != to {
-                match kind {
-                    Kind::Toggle => turned(property, i32::from(from).into(), i32::from(to).into()),
-                    _ => turned(property, from.into(), to.into()),
-                }
+            if from != to {
+                turned(
+                    UIA_SelectionItemIsSelectedPropertyId,
+                    from.into(),
+                    to.into(),
+                );
             }
         }
         if on(p, state::EXPANDED) != on(e, state::EXPANDED) {

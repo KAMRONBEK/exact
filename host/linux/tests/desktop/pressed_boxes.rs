@@ -1,4 +1,4 @@
-//! A box with a `press` and a widget role: what it is for the keys, the pointer and a screen reader.
+//! A box or a text with a `press` and a widget role: what it is for the keys, the pointer and a screen reader.
 use super::{
     semantics::{self, button_window},
     *,
@@ -19,8 +19,8 @@ const ROLES: [(&str, &str); 11] = [
     ("menuitemradio", "aria-checked=on"),
 ];
 
-/// One box of each role, all of which count, and a box that holds a button and one that is off.
-fn page() -> String {
+/// One box or text of each role, all of which count, and a box that holds a button and one that is off.
+fn page(texts: bool) -> String {
     let mut page = String::from(
         r#"component App:
   state n = 0
@@ -36,7 +36,11 @@ fn page() -> String {
     );
     for (i, (role, state)) in ROLES.into_iter().enumerate() {
         let element = ["row", "column"][i % 2];
-        page += &format!("      {element} role=\"{role}\" testId=\"{role}\" {state} height=20 press=press:\n        text \"The {role}\"\n");
+        let facts = format!("role=\"{role}\" testId=\"{role}\" {state} height=20 press=press");
+        page += &match texts {
+            true => format!("      text \"The {role}\" {facts}\n"),
+            false => format!("      {element} {facts}:\n        text \"The {role}\"\n"),
+        };
     }
     page + r#"      row role="option" testId="holder" aria-label="Holder" height=20 press=press:
         button "Inner" testId="inner" width=60 height=20 press=inner
@@ -46,8 +50,8 @@ fn page() -> String {
 "#
 }
 
-fn open() -> Host<(), impl Http> {
-    let plan = contract::compile(&page()).unwrap();
+fn open(texts: bool) -> Host<(), impl Http> {
+    let plan = contract::compile(&page(texts)).unwrap();
     exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
     Host::boot(plan, "/", (), (), (240, 400)).unwrap()
 }
@@ -59,7 +63,11 @@ fn control(frame: &Frame, at: Target) -> &Control {
 
 #[test]
 fn each_role_reaches_the_page_with_its_name_and_runs_its_press() {
-    let host = open();
+    [false, true].map(each_role_runs_its_press);
+}
+
+fn each_role_runs_its_press(texts: bool) {
+    let host = open(texts);
     let targets = ROLES.map(|(role, _)| target(&host, role));
     let (off, count) = (target(&host, "off"), target(&host, "count"));
     let mut actions = vec![Action::Presented(1), Action::Press(off)];
@@ -96,8 +104,18 @@ fn says_state(widget: &Widget, state: gtk4::AccessibleState, on: bool) -> bool {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn a_screen_reader_finds_and_presses_a_box_of_each_role() {
+    presses_each_role(false);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_screen_reader_finds_and_presses_a_text_of_each_role() {
+    presses_each_role(true);
+}
+
+fn presses_each_role(texts: bool) {
     use gtk4::{AccessibleRole as Ar, AccessibleState as As};
-    let host = open();
+    let host = open(texts);
     let targets = ROLES.map(|(role, _)| target(&host, role));
     let [holder, inner, off] = ["holder", "inner", "off"].map(|id| target(&host, id));
     let turn = [Action::Presented(1), Action::Press(targets[0])];
@@ -424,4 +442,227 @@ fn seeded_a_button_says_whether_it_is_on() {
         }
     }
     state.window.destroy();
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_text_with_a_press_takes_the_pointer_and_the_keys() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state n = 0
+  action press:
+    n = n + 1
+  view:
+    column width=240 gap=8:
+      text "Song" role="option" height=30 press=press
+      text "Album" role="link" height=30 press=press
+      a "Site" href="https://example.com" height=30 press=press
+      column role="listbox" aria-label="Fruit":
+        text "Apple" role="option" height=30 press=press
+        text "Pear" role="option" height=30 press=press
+      text `${n} presses`
+"#;
+    let name = "worker::tests::pressed_boxes::a_text_with_a_press_takes_the_pointer_and_the_keys";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("Song").await;
+        hand.click("1", "Song").await;
+        hand.shows("1 presses").await;
+        hand.focused("Song").await;
+        for (key, count) in [("Return", "2 presses"), ("space", "3 presses")] {
+            hand.key(key).await;
+            hand.shows(count).await;
+        }
+        // Space does not press a link.
+        for (name, count) in [("Album", "4 presses"), ("Site", "5 presses")] {
+            hand.key("Tab").await;
+            hand.focused(name).await;
+            hand.key("space").await;
+            hand.key("Return").await;
+            hand.shows(count).await;
+        }
+        hand.key("Tab").await;
+        hand.focused("Apple").await;
+        hand.key("Down").await;
+        hand.focused("Pear").await;
+        hand.key("space").await;
+        hand.shows("6 presses").await;
+        hand.0.close();
+    });
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_control_in_a_link_hears_space() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state n = 0
+  state draft = ""
+  action press:
+    n = n + 1
+  action write(value: string):
+    draft = value
+  view:
+    column width=240 gap=8:
+      a href="https://example.com" aria-label="Site" height=40:
+        input value=draft input=write aria-label="Note" width=80 height=34
+        button "Save" press=press
+      text `${n} saved "${draft}"`
+"#;
+    let name = "worker::tests::pressed_boxes::seeded_a_control_in_a_link_hears_space";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("Save").await;
+        hand.0.child_focus(gtk4::DirectionType::TabForward);
+        hand.key("Tab").await;
+        for key in ["a", "space", "b"] {
+            hand.key(key).await;
+        }
+        hand.shows("0 saved \"a b\"").await;
+        hand.key("Tab").await;
+        hand.focused("Save").await;
+        hand.key("space").await;
+        hand.shows("1 saved \"a b\"").await;
+        hand.0.close();
+    });
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_link_leaves_a_shortcut_with_space_to_the_app() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state n = 0
+  state found = 0
+  action press:
+    n = n + 1
+  action find:
+    found = found + 1
+  view:
+    column width=240 gap=8:
+      a "Site" href="https://example.com" height=30 press=press
+      button "Find" aria-keyshortcuts="Control+Space" press=find
+      text `${n} presses, ${found} found`
+"#;
+    let name =
+        "worker::tests::pressed_boxes::seeded_a_link_leaves_a_shortcut_with_space_to_the_app";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("Site").await;
+        hand.0.child_focus(gtk4::DirectionType::TabForward);
+        hand.focused("Site").await;
+        hand.key("ctrl+space").await;
+        hand.shows("0 presses, 1 found").await;
+        hand.key("space").await;
+        hand.key("Return").await;
+        hand.shows("1 presses, 1 found").await;
+        hand.0.close();
+    });
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_keys_press_a_text_that_the_pointer_passes() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state n = 0
+  action press:
+    n = n + 1
+  view:
+    column width=240 gap=8:
+      text "Song" role="option" pointer-events="none" height=30 press=press
+      button press=press height=40:
+        text "Inside" role="button" press=press
+      text `${n} presses`
+"#;
+    let name = "worker::tests::pressed_boxes::seeded_keys_press_a_text_that_the_pointer_passes";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("Song").await;
+        hand.0.child_focus(gtk4::DirectionType::TabForward);
+        hand.focused("Song").await;
+        hand.key("Return").await;
+        hand.shows("1 presses").await;
+        // A button around a text takes its presses.
+        hand.key("Tab").await;
+        let focus = |window: &Window| gtk4::prelude::GtkWindowExt::focus(window);
+        hand.eventually(|w| focus(w).is_some_and(|w| w.is::<Button>()))
+            .await;
+        hand.key("Return").await;
+        hand.shows("2 presses").await;
+        hand.key("Tab").await;
+        hand.focused("Song").await;
+        hand.0.close();
+    });
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_text_in_a_toolbar_leaves_the_focus_in_the_field() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state n = 0
+  state draft = ""
+  action press:
+    n = n + 1
+  action write(value: string):
+    draft = value
+  view:
+    column width=240 gap=8:
+      input value=draft input=write aria-label="Note" autofocus=true width=200 height=34
+      row retainFocus=true:
+        text "Bold" role="button" height=30 press=press
+      text "Plain" role="button" height=30 press=press
+      text `${n} pressed "${draft}"`
+"#;
+    let name =
+        "worker::tests::pressed_boxes::seeded_a_text_in_a_toolbar_leaves_the_focus_in_the_field";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("Bold").await;
+        hand.key("a").await;
+        hand.shows("0 pressed \"a\"").await;
+        hand.click("1", "Bold").await;
+        hand.shows("1 pressed \"a\"").await;
+        hand.key("b").await;
+        hand.shows("1 pressed \"ab\"").await;
+        hand.click("1", "Plain").await;
+        hand.focused("Plain").await;
+        hand.0.close();
+    });
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_space_follows_an_address_that_comes_and_goes() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state n = 0
+  state to = ""
+  action press:
+    n = n + 1
+    to = to == "" ? "https://example.com" : ""
+  view:
+    column width=240 gap=8:
+      link "Site" role="link" href=to height=30 press=press
+      text `${n} presses`
+"#;
+    let name = "worker::tests::pressed_boxes::seeded_space_follows_an_address_that_comes_and_goes";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("Site").await;
+        hand.click("1", "Site").await;
+        hand.shows("1 presses").await;
+        // It has an address now, and only Enter presses it.
+        for (key, count) in [
+            ("space", "1 presses"),
+            ("Return", "2 presses"),
+            ("space", "3 presses"),
+        ] {
+            hand.focused("Site").await;
+            hand.key(key).await;
+            hand.shows(count).await;
+        }
+        hand.0.close();
+    });
 }

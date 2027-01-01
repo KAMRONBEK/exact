@@ -488,11 +488,11 @@ fn takes_files(surface: &Surface<'_>, target: Target) -> bool {
     })
 }
 
-/// Whether the element that shows as `kind` is a button, or a box with a press of its own.
+/// Whether the element that shows as `kind` is a button, or a box or a text with a press of its own.
 pub(super) fn takes_press(surface: &Surface<'_>, t: Target, kind: Option<Kind>) -> bool {
     match kind {
         Some(Kind::Button | Kind::Pressable) => true,
-        Some(Kind::Box) => {
+        Some(Kind::Box | Kind::Text) => {
             let meta = surface.view.companion.node(t.node);
             meta.is_some_and(|m| m.has_press)
         }

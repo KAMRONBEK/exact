@@ -707,13 +707,14 @@ impl<
         } else if let Some(field) = field(self).filter(|_| held.types()) {
             self.edit(field, name);
         } else if matches!(name, "Enter" | " ") && held.types() {
-            // Space presses a link on Windows, whose host has `text-links`, and not on Linux.
-            let skips = |node| {
-                name == " "
-                    && !cfg!(feature = "text-links")
-                    && self.kind(node) == Some(Kind::Box)
-                    && self.snapshot.role(node) == Some(Role::Link)
+            // Space presses a link on Windows, whose host has `text-links`, and not on Linux. As in a
+            // browser, it presses a `button` with the role of a link.
+            let link = |node| {
+                self.companion.node(node).is_some_and(|m| m.href.is_some())
+                    || matches!(self.kind(node), Some(Kind::Box | Kind::Text))
+                        && self.snapshot.role(node) == Some(Role::Link)
             };
+            let skips = |node| name == " " && !cfg!(feature = "text-links") && link(node);
             let focus = self.live_focus();
             if let Some(focus) = focus.filter(|&node| !repeat && !skips(node)) {
                 self.press(focus)?;

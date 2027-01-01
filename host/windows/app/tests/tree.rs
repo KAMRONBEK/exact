@@ -1,6 +1,7 @@
 //! The page as a screen reader gets it (LLP 1271.006).
 #![cfg(feature = "standard")]
 mod support;
+use exact_scene::state;
 use exact_windows::{
     tree::{Action, Element, Kind, Tree, Watch},
     Display, Input,
@@ -991,6 +992,62 @@ fn a_list_that_opens_changes_the_field_that_controls_it() {
     assert_eq!(after.controls(field).count(), 1);
     assert!(after.changed(&before, field));
     assert!(!after.changed(&before, id("Show")));
+}
+
+/// The roles and states are those that Chromium gives the same page.
+#[test]
+fn seeded_an_item_of_a_tree_or_a_menu_says_whether_it_is_on() {
+    let mut display = open(
+        r#"component App:
+  state on = false
+  action turn:
+    on = !on
+  view:
+    column:
+      column role="tree" aria-label="Files":
+        column role="treeitem" aria-selected=on press=turn:
+          text "Fruit"
+          column role="group":
+            row role="treeitem" aria-selected=(!on) press=turn:
+              text "Apple"
+            button "Pear" role="treeitem" aria-selected=on press=turn
+      column role="menu" aria-label="View":
+        button "Copy" role="menuitem" press=turn
+        button "Wrap" role="menuitemcheckbox" aria-checked=on press=turn
+        row role="menuitemradio" aria-checked=on press=turn:
+          text "Left"
+"#,
+    );
+    let watch = read(&mut display);
+    for on in [false, true] {
+        let tree = watch.tree();
+        // What UI Automation reads of each: whether it is checked, and whether it is selected.
+        let says = |e: &Element| {
+            let checked = e.state & state::CHECKED != 0;
+            let selected = e.kind.selected_by().map(|bits| e.state & bits != 0);
+            (e.kind.toggles().then_some(checked), selected)
+        };
+        let all = tree
+            .items
+            .iter()
+            .map(|e| (e.kind, e.name.as_str(), says(e)));
+        assert_eq!(
+            all.collect::<Vec<_>>(),
+            [
+                (Kind::Tree, "Files", (None, None)),
+                (Kind::TreeItem, "Fruit", (None, Some(on))),
+                (Kind::TreeItem, "Apple", (None, Some(!on))),
+                (Kind::TreeItem, "Pear", (None, Some(on))),
+                (Kind::Group, "View", (None, None)),
+                (Kind::MenuItem, "Copy", (None, None)),
+                (Kind::MenuCheckbox, "Wrap", (Some(on), None)),
+                (Kind::MenuRadio, "Left", (None, Some(on))),
+            ]
+        );
+        let parent = named(&tree, "Apple").parent.unwrap();
+        assert_eq!(tree.items[parent as usize].name, "Fruit");
+        act(&mut display, &watch, "Left", Action::Press);
+    }
 }
 
 /// A person who listens cannot tell a box with a press from a button of the same role.

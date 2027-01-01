@@ -1305,7 +1305,7 @@ fn a_box_with_a_press_takes_a_click_and_the_keys() {
 }
 
 #[test]
-fn seeded_space_presses_no_box_that_is_a_link() {
+fn seeded_space_presses_no_link() {
     let source = r#"component App
   state n = 0
   action press
@@ -1314,19 +1314,30 @@ fn seeded_space_presses_no_box_that_is_a_link() {
     column width=160
       row role="link" press=press testId="album" width=160 height=30
         text "Album"
+      text "Artist" role="link" press=press testId="artist" height=20
+      a "Site" href="https://example.com" press=press testId="site" height=20
       row role="button" press=press testId="play" width=160 height=30
         text "Play"
+      text "Next" role="button" press=press testId="next" height=20
       text `${n}` testId="count"
 "#;
-    let mut host = support::boot(source, (160, 100));
+    let mut host = support::boot(source, (160, 200));
     // With `text-links`, as on Windows, Space presses a link too.
     let space = i32::from(cfg!(feature = "text-links"));
     for (key, focus, count) in [
         ("Tab", "album", 0),
         (" ", "album", space),
         ("Enter", "album", space + 1),
-        ("Tab", "play", space + 1),
-        (" ", "play", space + 2),
+        ("Tab", "artist", space + 1),
+        (" ", "artist", 2 * space + 1),
+        ("Enter", "artist", 2 * space + 2),
+        ("Tab", "site", 2 * space + 2),
+        (" ", "site", 3 * space + 2),
+        ("Enter", "site", 3 * space + 3),
+        ("Tab", "play", 3 * space + 3),
+        (" ", "play", 3 * space + 4),
+        ("Tab", "next", 3 * space + 4),
+        (" ", "next", 3 * space + 5),
     ] {
         host.stroke(key, Default::default(), false).unwrap();
         host.frame().unwrap();

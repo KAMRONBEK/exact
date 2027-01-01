@@ -70,7 +70,7 @@ pub(in crate::desktop) fn structure(role: Role) -> Option<Ar> {
 
 /// Whether the app draws this checkbox or switch itself, so nothing but its state says that it is on.
 pub(super) fn toggles(c: &Control) -> bool {
-    matches!(c.kind, Kind::Button | Kind::Pressable) || c.pressed_box()
+    matches!(c.kind, Kind::Button | Kind::Pressable) || c.presses_itself()
 }
 
 pub(super) fn standalone_image(c: &Control) -> bool {
@@ -93,7 +93,7 @@ pub(super) fn role(c: &Control) -> Option<Ar> {
         return Some(Ar::Img);
     }
     Some(match c.role {
-        Role::Button if c.pressed_box() => Ar::Button,
+        Role::Button if c.presses_itself() => Ar::Button,
         Role::Checkbox if toggles(c) => Ar::Checkbox,
         Role::Switch if toggles(c) => Ar::Switch,
         Role::Tab => Ar::Tab,

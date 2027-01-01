@@ -46,8 +46,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             return false;
         };
         let member = self.button(node) || matches!(kind, Kind::Checkbox | Kind::Switch);
-        let presses = kind == Kind::Box && self.text_action(node);
-        group.accepts(role, kind, presses, member)
+        group.accepts(role, kind, self.text_action(node), member)
     }
 
     /// The nearest keyboard group around a member.

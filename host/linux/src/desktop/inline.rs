@@ -56,7 +56,7 @@ pub(super) fn needs_paragraph(c: &Control) -> bool {
     if c.meta.hears_selection {
         return true;
     }
-    parts(c).is_some()
+    c.presses_itself() || parts(c).is_some()
 }
 
 pub(super) fn parts(c: &Control) -> Option<&Parts> {
@@ -339,6 +339,9 @@ impl ObjectSubclass for ParagraphData {
     }
 }
 
+// SAFETY: A paragraph has no class structure of its own, so its subclass inherits only that of `Widget`.
+unsafe impl<T: WidgetImpl> IsSubclassable<T> for Paragraph {}
+
 impl ObjectImpl for ParagraphData {
     fn dispose(&self) {
         self.label.get().inspect(|label| label.unparent());
@@ -489,15 +492,23 @@ fn fill(snapshot: &gtk4::Snapshot, r: Rect, p: &Paint) {
 impl Paragraph {
     /// The caption of a button, which takes no selection.
     pub fn caption(label: Label) -> Self {
-        let this: Self = glib::Object::new();
-        label.set_parent(&this);
-        this.imp().label.get_or_init(|| label);
-        this
+        glib::Object::new::<Self>().holding(label)
     }
 
     pub fn new(label: Label, tx: Sender<Action>) -> Self {
+        glib::Object::new::<Self>().reading(label, tx)
+    }
+
+    fn holding(self, label: Label) -> Self {
+        label.set_parent(&self);
+        self.imp().label.get_or_init(|| label);
+        self
+    }
+
+    /// Shows a text whose elements hear the pointer.
+    pub fn reading(self, label: Label, tx: Sender<Action>) -> Self {
         label.connect_copy_clipboard(copy_label);
-        let this = Self::caption(label);
+        let this = self.holding(label);
         let motion = gtk4::EventControllerMotion::new();
         let previous = Rc::new(RefCell::new(Hits::new()));
         let last = Rc::new(Cell::new((0., 0.)));

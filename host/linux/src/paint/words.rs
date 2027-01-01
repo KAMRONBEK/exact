@@ -1,5 +1,6 @@
 //! The words a frame shows: a field's value, a control's label and a text node's lines.
 use super::*;
+use exact_scene::Role;
 
 // Keep one bitmap cell beyond the left edge because ink can extend past a glyph's advance.
 pub(super) fn field_tail(value: &str, width: i32, secure: bool) -> (&str, i32) {
@@ -56,6 +57,18 @@ pub fn label(snapshot: &Snapshot, control: u32) -> String {
         .map(|(_, text)| text)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Whether `id` is a `group` inside the tree item `item`. As in a browser, the name of the item leaves out
+/// what such a group holds.
+pub fn named_apart(scene: &Snapshot, item: u32, id: u32) -> bool {
+    scene.role(id) == Some(Role::Group) && scene.role(item) == Some(Role::Treeitem)
+}
+
+/// Whether a reader goes on with the element `part` inside an element that speaks for its contents. Only a
+/// tree item holds others.
+pub fn read_apart(speaker: Option<Role>, part: Option<Role>) -> bool {
+    speaker == Some(Role::Treeitem) && matches!(part, Some(Role::Treeitem | Role::Group))
 }
 
 fn words(snapshot: &Snapshot, control: u32) -> impl Iterator<Item = (u32, &str)> {

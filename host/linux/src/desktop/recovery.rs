@@ -66,7 +66,7 @@ pub(super) fn selected(c: &Control) -> bool {
 }
 
 fn eligible(c: &Control) -> bool {
-    c.enabled && !c.hidden && member(c.kind, c.pressed_box())
+    c.enabled && !c.hidden && member(c.kind, c.presses_itself())
 }
 
 /// The items of listboxes and trees that their keys pass over.
@@ -178,11 +178,13 @@ pub(super) fn replacements(
 #[cfg(feature = "wayland-desktop")]
 pub(super) fn owner(controls: &[Control], member_of: Target) -> Option<&Control> {
     let find = |t: Target| controls.iter().find(|c| c.target == t);
-    let current = find(member_of).filter(|c| member(c.kind, c.pressed_box()))?;
+    let current = find(member_of).filter(|c| member(c.kind, c.presses_itself()))?;
     std::iter::successors(current.parent, |p| find(*p)?.parent)
         .find_map(|p| find(p).filter(|c| boundary(c.written)))
         .filter(|c| match c.written {
-            Role::Radiogroup => radio_button(current.written, current.kind, current.pressed_box()),
+            Role::Radiogroup => {
+                radio_button(current.written, current.kind, current.presses_itself())
+            }
             Role::Grid | Role::Toolbar => true,
             role => item_role(role) == Some(current.written),
         })
@@ -204,8 +206,8 @@ pub(super) fn read_direct(controls: &[Control], owner: &Control) -> Group {
         let place = parent.child(c.target.node, c.written, selected, || {
             (x as f64, x as f64 + c.rect.w as f64)
         });
-        let takes = member(c.kind, c.pressed_box());
-        if group.accepts(c.written, c.kind, c.pressed_box(), takes) {
+        let takes = member(c.kind, c.presses_itself());
+        if group.accepts(c.written, c.kind, c.presses_itself(), takes) {
             group.add(place, c.target.node, c.target, c.hidden);
         }
         places.insert(c.target, (place, c.content_left(x)));

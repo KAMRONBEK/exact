@@ -5,7 +5,12 @@
 use super::*;
 #[cfg(feature = "toggles")]
 use display::host::choosing::{colour, Choice};
-use display::{bars::Axis, frame::Grid, paint::Control, Rect};
+use display::{
+    bars::Axis,
+    frame::Grid,
+    paint::{named_apart, read_apart, Control},
+    Rect,
+};
 use exact_scene::{flag, state, Authored, Kind as SceneKind, Role, Snapshot, Text};
 use std::{
     collections::HashSet,
@@ -58,6 +63,11 @@ pub enum Kind {
     Row,
     /// An option of the app's own list box.
     Option,
+    Tree,
+    TreeItem,
+    MenuItem,
+    MenuCheckbox,
+    MenuRadio,
     Dialog,
     Scroller,
     /// An `iframe`. Its content is that of another window.
@@ -68,7 +78,33 @@ pub enum Kind {
 impl Kind {
     pub fn presses(self) -> bool {
         use Kind::*;
-        matches!(self, Button | Link | Tab | Radio | Toggle | Option)
+        matches!(
+            self,
+            Button
+                | Link
+                | Tab
+                | Radio
+                | Toggle
+                | Option
+                | TreeItem
+                | MenuItem
+                | MenuCheckbox
+                | MenuRadio
+        )
+    }
+
+    /// Whether UI Automation reads it as on or off.
+    pub fn toggles(self) -> bool {
+        matches!(self, Kind::Toggle | Kind::MenuCheckbox)
+    }
+
+    /// The states that select it, for a kind that UI Automation reads as selected or not.
+    pub fn selected_by(self) -> Option<u32> {
+        match self {
+            Kind::Tab | Kind::Option | Kind::TreeItem => Some(state::SELECTED),
+            Kind::Radio | Kind::MenuRadio => Some(state::SELECTED | state::CHECKED),
+            _ => None,
+        }
     }
 }
 
@@ -406,7 +442,9 @@ impl Viewport {
 /// The text shown inside a node. Runs of one paragraph join, and paragraphs do not.
 pub(super) fn visible_text<C: Sources>(host: &Host<C>, node: u32) -> String {
     let mut all = String::new();
-    words(host.snapshot(), &|id| host.hides(id), node, &mut all);
+    let scene = host.snapshot();
+    let hides = |id| host.hides(id) || named_apart(scene, node, id);
+    words(scene, &hides, node, &mut all);
     // A paragraph with no shown text leaves its separator behind.
     all.truncate(all.trim_end().len());
     all
@@ -487,7 +525,7 @@ fn build<C: Sources>(
         .roots()
         .iter()
         .rev()
-        .map(|&n| (n, None, false))
+        .map(|&n| (n, None, None))
         .collect();
     while let Some((node, parent, mut part)) = stack.pop() {
         let Some(item) = scene.item(node) else {
@@ -505,11 +543,12 @@ fn build<C: Sources>(
             continue;
         }
         let mut inside = parent;
-        // A heading or control speaks for its contents. A part with its own
-        // tabindex still needs an element for the reader to follow.
-        let place = places
-            .get(&node)
-            .filter(|_| !part || companion.node(node).is_some_and(|m| m.tab_index.is_some()));
+        // A heading or control speaks for its contents, but a tree item does not speak for the
+        // items in it. A part with its own tabindex still needs an element for the reader to follow.
+        part = part.filter(|&speaker| !read_apart(speaker, scene.role(node)));
+        let place = places.get(&node).filter(|_| {
+            part.is_none() || companion.node(node).is_some_and(|m| m.tab_index.is_some())
+        });
         if let Some((kind, name)) = place.and_then(|_| describe(host, node)) {
             let bounds = *place.unwrap();
             let mut id = Id::of(host, node).unwrap();
@@ -609,7 +648,9 @@ fn build<C: Sources>(
                         | Kind::Slider
                         | Kind::Choice
                 );
-            part |= whole && SceneKind::of(item.node.kind) != Some(SceneKind::Text);
+            if whole && SceneKind::of(item.node.kind) != Some(SceneKind::Text) {
+                part = Some(scene.role(node));
+            }
         }
         stack.extend(
             item.children
@@ -661,7 +702,7 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     let meta = host.companion().nodes.get(&node);
     let tag = meta.and_then(|m| m.semantic_tag.as_deref());
     let label = || {
-        let name = scene.name_without(node, |id| host.hides(id));
+        let name = scene.name_without(node, |id| host.hides(id) || named_apart(scene, node, id));
         name.unwrap_or_default()
     };
     let content = || {
@@ -708,7 +749,12 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         Role::Radio => Kind::Radio,
         Role::Slider => Kind::Slider,
         Role::Spinbutton => Kind::Spin,
-        Role::Button | Role::Menuitem => Kind::Button,
+        Role::Button => Kind::Button,
+        Role::Menuitem => Kind::MenuItem,
+        Role::Menuitemcheckbox => Kind::MenuCheckbox,
+        Role::Menuitemradio => Kind::MenuRadio,
+        Role::Tree => Kind::Tree,
+        Role::Treeitem => Kind::TreeItem,
         Role::Image | Role::GraphicsDocument | Role::GraphicsSymbol => Kind::Image,
         Role::Progressbar | Role::Meter => Kind::Progress,
         Role::List | Role::Listbox => Kind::List,

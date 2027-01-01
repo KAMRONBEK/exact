@@ -48,6 +48,13 @@ fn pressable(role: exact_scene::Role, name: &str) -> Node {
     named(role, name)
 }
 
+/// Whether the name of a control says all the labels inside it. A row has cells, which are read one by one.
+fn speaks(c: &Control) -> bool {
+    let button = matches!(c.kind, Kind::Button | Kind::Pressable);
+    let item = c.kind == Kind::Box && (c.presses_itself() || structure(c.role).is_some());
+    button || item && c.role.control() && c.role.from_content()
+}
+
 /// The roles that say how a box's contents belong together.
 fn structure(role: exact_scene::Role) -> Option<Role> {
     match role {
@@ -73,7 +80,7 @@ fn describe(model: &Model, c: &Control) -> Option<Node> {
             field
         }
         Kind::Button | Kind::Pressable => pressable(c.role, name),
-        Kind::Box if c.pressed_box() => pressable(c.role, name),
+        _ if c.presses_itself() => pressable(c.role, name),
         Kind::Text if c.photo.is_none() && structure(c.role).is_none() => named(Role::Label, name),
         _ => {
             let picture = c.photo.as_ref().map(|_| Role::Image);
@@ -425,18 +432,20 @@ impl Shown {
         // The size of the sets in each element, or none where they differ. AT-SPI gives an
         // element's size to everything inside it, so the window never has one.
         let mut sizes: HashMap<usize, Option<usize>> = HashMap::new();
-        // A button is read by its own name, without the labels inside it.
-        let mut inside_button = vec![false; model.placed.len()];
+        // The role of the control around each one that is read by its own name, without the labels inside it.
+        let mut speakers = vec![None; model.placed.len()];
         for (at, p) in model.placed.iter().enumerate() {
             let c = &model.frame.controls[p.index];
             let owner = p.under.and_then(|i| owners[i]);
             owners.push(owner);
             if let Some(under) = p.under {
                 let above = &model.frame.controls[model.placed[under].index];
-                inside_button[at] =
-                    inside_button[under] || matches!(above.kind, Kind::Button | Kind::Pressable);
+                let speaker = Some(above.role)
+                    .filter(|_| speaks(above))
+                    .or(speakers[under]);
+                speakers[at] = speaker.filter(|_| !crate::paint::read_apart(speaker, Some(c.role)));
             }
-            if p.clip.is_empty() || c.hidden || (inside_button[at] && !c.interactive()) {
+            if p.clip.is_empty() || c.hidden || (speakers[at].is_some() && !c.interactive()) {
                 continue;
             }
             if let Some(data) = c.port.as_ref().and_then(|p| p.program.as_ref()) {

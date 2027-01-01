@@ -77,7 +77,7 @@ use solid::{boxed, corners, has_own_box, solid};
 pub(crate) use words::field_value;
 #[cfg(test)]
 use words::wrapped_for_paint;
-pub use words::{button_symbol, label, single_caption};
+pub use words::{button_symbol, label, named_apart, read_apart, single_caption};
 use words::{field_tail, lines, text_scale};
 
 /// The display's ground and ink, and the pair a disabled control is drawn in.
@@ -96,11 +96,8 @@ const CONTROL_RADII: Radii = [(3, 3); 4];
 const FIELD_PAD: i32 = 3;
 
 pub(crate) fn text_action(kind: Kind, meta: Option<&TerminalNodeMeta>) -> bool {
-    let presses = || meta.is_some_and(|m| m.has_press);
-    kind == Kind::Box && presses()
-        || cfg!(feature = "text-links")
-            && matches!(kind, Kind::Text | Kind::Box)
-            && (presses() || meta.is_some_and(|m| m.href.is_some()))
+    matches!(kind, Kind::Text | Kind::Box)
+        && meta.is_some_and(|m| m.has_press || cfg!(feature = "text-links") && m.href.is_some())
 }
 
 #[cfg(feature = "app-surfaces")]

@@ -615,9 +615,13 @@ fn radio_arrows_press_once_and_tab_enters_at_the_checked_button() {
 }
 
 #[test]
-fn seeded_radio_arrows_stop_at_a_box_with_a_press() {
-    let mut display = open(
-        r#"component App:
+fn seeded_radio_arrows_stop_at_a_box_or_a_text_with_a_press() {
+    let radio = r#"role="radio" aria-checked=(size == name) press=pick(name) width=40 height=30 testId=name"#;
+    for radio in [
+        format!("row {radio}:\n            text name"),
+        format!("text name {radio}"),
+    ] {
+        let page = r#"component App:
   state size = "A"
   action pick(name: string):
     size = name
@@ -625,17 +629,43 @@ fn seeded_radio_arrows_stop_at_a_box_with_a_press() {
     column:
       row role="radiogroup" aria-label="Size":
         for name in ["A", "B", "C"] key=name:
-          row role="radio" aria-checked=(size == name) press=pick(name) width=40 height=30 testId=name:
-            text name
+          RADIO
       button "After"
       text size testId="size"
+"#;
+        let mut display = open(&page.replace("RADIO", &radio));
+        walk(
+            &mut display,
+            &[("Tab", "A"), ("ArrowRight", "B"), ("ArrowRight", "C")],
+        );
+        assert_eq!(display.host.text("size").unwrap(), "C");
+        // The group is one Tab stop.
+        walk(&mut display, &[("Tab", "After"), ("shift+Tab", "C")]);
+    }
+}
+
+#[test]
+fn keys_move_between_the_texts_of_a_listbox() {
+    let mut display = open(
+        r#"component App:
+  state fruit = "Apple"
+  action pick(name: string):
+    fruit = name
+  view:
+    column:
+      column role="listbox" aria-label="Fruit":
+        for name in ["Apple", "Pear", "Plum"] key=name:
+          text name role="option" aria-selected=(fruit == name) press=pick(name) testId=name
+      button "After"
+      text fruit testId="fruit"
 "#,
     );
+    let steps = [("Tab", "Apple"), ("ArrowDown", "Pear"), ("End", "Plum")];
+    walk(&mut display, &steps);
+    assert_eq!(display.host.text("fruit").unwrap(), "Apple");
     walk(
         &mut display,
-        &[("Tab", "A"), ("ArrowRight", "B"), ("ArrowRight", "C")],
+        &[("Enter", "Plum"), ("Tab", "After"), ("shift+Tab", "Plum")],
     );
-    assert_eq!(display.host.text("size").unwrap(), "C");
-    // The group is one Tab stop.
-    walk(&mut display, &[("Tab", "After"), ("shift+Tab", "C")]);
+    assert_eq!(display.host.text("fruit").unwrap(), "Plum");
 }
