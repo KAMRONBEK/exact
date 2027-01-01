@@ -122,7 +122,7 @@ fn a_view_that_no_route_shows_is_left_out() {
 
 /// The build does not evaluate these conditions for each route.
 #[test]
-fn a_view_that_a_route_might_show_is_refused_at_its_line() {
+fn a_view_that_a_route_might_show_is_refused_at_its_condition() {
     for test in [
         "top(nav).name.length > 20",
         "[\"x\", \"y\"].includes(top(nav).name)",
@@ -133,10 +133,12 @@ fn a_view_that_a_route_might_show_is_refused_at_its_line() {
         let (_temp, envelope) = built(&source);
         let finding = &envelope.findings[0];
         assert!(
-            finding.message.contains("whether a route shows this view"),
+            finding
+                .message
+                .contains(&format!("which routes show the view under `if {test}`")),
             "{finding:?}"
         );
-        let line = source.lines().position(|line| line.contains("Missing $"));
+        let line = source.lines().position(|line| line.contains(test));
         let range = finding.range.as_ref().unwrap();
         assert_eq!(range.line as usize, line.unwrap() + 1, "{finding:?}");
     }
