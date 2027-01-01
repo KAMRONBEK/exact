@@ -336,7 +336,9 @@ pub(crate) fn wire(
 
 fn timer_rows(plan: &Plan, callbacks: &[String]) -> String {
     let (declarations, names) =
-        crate::shapes::shared_constants(callbacks.iter().map(String::as_str), "$tf", 0);
+        crate::shapes::shared_constants(callbacks.iter().map(String::as_str), |at, _| {
+            format!("$tf{at}")
+        });
     let mut js = declarations.concat();
     let mut rows = String::from("const T=[");
     let mut factories = std::collections::BTreeSet::new();

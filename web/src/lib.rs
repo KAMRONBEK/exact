@@ -917,13 +917,17 @@ fn prepare_inner(
         request_regions,
     ) && can_split;
     let account = admission::auth::declared(&plan);
-    let split_shell = cache_session && snapshot.is_none();
+    let split_shell = client_shell
+        && standalone
+        && snapshot.is_none()
+        && (!options.development || census.dev_split);
     census.data_regions = (full_documents || split_shell)
         && !uses_sdui
         && (!account || client_shell)
         && drawing::Drawings::data_blockers(&plan).is_empty()
         && routed
-        && !(options.development || census.split_regions || tx_split || census.edit_only)
+        && !(options.development && !split_shell)
+        && !(census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
         && regions::data_split::admitted(&plan, &routes, map);
     if cache_session && !census.data_regions && census.modules.app_sources {

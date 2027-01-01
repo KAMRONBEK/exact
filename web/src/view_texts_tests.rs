@@ -39,9 +39,8 @@ fn english(text: &str) -> Table {
     table.chain([("shared".into(), "SHARED".into())]).collect()
 }
 
-fn publish(source: &str, english: &Table) -> Table {
-    let (_temp, mut request) = crate::regressions_tests::fixture(source);
-    request.development = false;
+fn app(source: &str, english: &Table) -> (tempfile::TempDir, crate::Build) {
+    let (temp, request) = crate::regressions_tests::fixture(source);
     let config = r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"web_routes":{"client_shell":SHELL}}"#;
     let shell = source.contains("render=client").to_string();
     fs::write(
@@ -63,6 +62,12 @@ fn publish(source: &str, english: &Table) -> Table {
         *text = text.replace("EN", "DE");
     }
     write("de.json", &german);
+    (temp, request)
+}
+
+fn publish(source: &str, english: &Table) -> Table {
+    let (_temp, mut request) = app(source, english);
+    request.development = false;
     let site = crate::prepare(&request).unwrap();
     let files = site.files.iter();
     files
@@ -149,4 +154,32 @@ fn a_page_outside_the_split_finds_the_whole_file() {
         super::drop_whole(&mut files, ["en", "de"].into_iter());
         assert_eq!(files.contains_key("exact-texts/de.json"), kept);
     }
+}
+
+/// An open page takes a saved word from the one file of its language (LLP 1243.001 D5).
+#[test]
+fn a_development_shell_splits_its_views_and_keeps_whole_languages() {
+    let mut source = source("client");
+    for view in VIEWS..8 {
+        let route = format!("  v{view} \"/v{view}\" render=client\ncomponent App:\n");
+        source = source.replace("component App:\n", &route);
+    }
+    let (temp, mut request) = app(&source, &english(" and some more words"));
+    request.development = true;
+    let mut session = crate::DevSession::default();
+    let (built, _) = session.build_observed(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let views = &built.result["regions"]["templates"];
+    assert!(views["v1"].is_string(), "{views}");
+
+    let german = request.app.join("strings/de.json");
+    let words = fs::read_to_string(&german).unwrap();
+    fs::write(&german, words.replace("DE v1 0 ", "NEU v1 0 ")).unwrap();
+    let edited = temp.path().join("edited");
+    let (tag, _) = session
+        .publish_translation(&request.out, &edited, &german)
+        .expect("the word needs no other file");
+    assert_eq!(tag, "de");
+    let table = fs::read_to_string(edited.join("exact-texts/de.json")).unwrap();
+    assert!(table.contains("NEU v1 0 "), "{table}");
 }

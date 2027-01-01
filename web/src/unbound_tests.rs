@@ -13,7 +13,7 @@ const BROWSER: &str =
     OffscreenCanvas Promise Proxy RangeError ReadableStream Reflect RegExp Request ResizeObserver \
     Response Set ShadowRoot String Symbol TextDecoder TextEncoder TypeError URL URLSearchParams \
     Uint16Array Uint32Array Uint8Array Uint8ClampedArray WeakMap WeakSet WebAssembly WebSocket \
-    WheelEvent Worker WritableStream \
+    WheelEvent Worker WritableStream XMLHttpRequest \
     addEventListener arguments atob btoa caches cancelAnimationFrame clearInterval clearTimeout \
     clients console crypto customElements decodeURIComponent devicePixelRatio document \
     encodeURIComponent eval fetch getComputedStyle getSelection globalThis history indexedDB innerHeight \

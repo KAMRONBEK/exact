@@ -13,6 +13,7 @@ pub(crate) mod server;
 mod sharing;
 mod simulators;
 mod terminal;
+mod views;
 pub(super) mod watch;
 
 use exact_apple_tool::build::app_code;

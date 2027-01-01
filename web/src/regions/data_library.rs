@@ -16,7 +16,7 @@ use super::derive_tables::{complete, functions, numbered, table, Table};
 use crate::chunk_api::CONTEXT;
 use oxc_ast::{ast, AstKind};
 use oxc_span::GetSpan;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// The runtime's function that declares the shared code; a route module receives it.
 pub(super) const LIBRARY: &str = "regionLibrary";
@@ -64,7 +64,7 @@ pub(super) struct Activation {
     /// The test and top-level callee of each conditional's first arm.
     pub(super) dispatches: Vec<(String, String)>,
     /// The name of every binding in the module, at any depth.
-    pub(super) symbols: BTreeSet<String>,
+    pub(super) symbols: HashSet<String>,
 }
 
 impl Statement {
@@ -314,11 +314,13 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
         }
         bound.insert(name.to_string(), uses);
     }
+
     let globals = scoping
         .root_unresolved_references()
         .iter()
         .flat_map(|(name, ids)| ids.iter().map(move |&id| (name.to_string(), at(id))))
         .collect();
+
     let mut dispatches = vec![];
     for node in nodes.iter() {
         let AstKind::ConditionalExpression(c) = node.kind() else {
@@ -342,6 +344,7 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
             ));
         }
     }
+
     Ok(Activation {
         source: source.to_owned(),
         body: (body.span.start as usize + 1, body.span.end as usize - 1),
@@ -349,14 +352,17 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
         bound,
         globals,
         dispatches,
-        symbols: scoping.symbol_names().map(str::to_owned).collect(),
+        symbols: (scoping.symbol_names().collect::<HashSet<_>>().into_iter())
+            .map(str::to_owned)
+            .collect(),
     })
 }
 
 /// The shared library and each route's module with what it shares removed, or `None` when
 /// nothing is the same in all of them. A client shell has one activation for all routes. `reserved` names
 /// the runtime module's own bindings, which moved code may not read as globals. With `tables` the
-/// derives of a table move as well, each in a statement of its own.
+/// derives of a table move as well, each in a statement of its own. The caller checks that the
+/// library parses.
 pub(super) fn share<'a>(
     modules: &BTreeMap<&'a str, String>,
     reserved: &[&str],
@@ -497,11 +503,8 @@ pub(super) fn share<'a>(
     for (route, activation, declarations, _) in &indexed {
         let fields = activation.context_fields(declarations, &context);
         let binding = format!("{LIBRARY}({{{fields}}})");
-        let moved = |at| {
-            activation
-                .within(at)
-                .is_some_and(|i| moves(&activation.statements[i]))
-        };
+        let moving: Vec<bool> = activation.statements.iter().map(moves).collect();
+        let moved = |at| activation.within(at).is_some_and(|i| moving[i]);
         let mut points = Vec::new();
         for name in &shared {
             for u in activation.bound[name].iter().filter(|u| !moved(u.at)) {
@@ -522,10 +525,11 @@ pub(super) fn share<'a>(
         let cuts: Vec<_> = activation
             .statements
             .iter()
-            .map(|s| {
+            .zip(&moving)
+            .map(|(s, moves)| {
                 let rest = &activation.source[s.end..];
                 let after = s.end + rest.len() - rest.trim_start_matches('\n').len();
-                if moves(s) {
+                if *moves {
                     s.start..after
                 } else {
                     after.min(s.end + 1)..after
@@ -539,7 +543,7 @@ pub(super) fn share<'a>(
             &cuts,
         );
         let module = format!("export default function(r,{LIBRARY}){{{head}{body}}}");
-        let kept = activation.statements.iter().filter(|s| !moves(s)).count();
+        let kept = moving.iter().filter(|moves| !**moves).count();
         if read(&module)?.statements.len() != kept + usize::from(!head.is_empty()) {
             return Err(format!(
                 "The {route} module's statements merge without the library"
@@ -547,12 +551,12 @@ pub(super) fn share<'a>(
         }
         split.insert(*route, module);
     }
+
     let returned: Vec<String> = returned
         .into_iter()
         .chain(accessors.iter().map(accessor))
         .collect();
     library.push_str(&format!("return{{{}}}}}", returned.join(",")));
-    read(&format!("export default function(){{{library}}}"))?;
     Ok(Some((library, split)))
 }
 

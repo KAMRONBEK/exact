@@ -68,6 +68,7 @@ fn runtime(
     contexts: &BTreeMap<String, &str>,
     late: &[String; 3],
     inert: Inert,
+    development: bool,
     // The texts of each view by file, for a page whose boot loads texts.
     texts: Option<&str>,
 ) -> String {
@@ -206,7 +207,7 @@ fn runtime(
             "{library}const regionLoaded=globalThis.__exactLoaded=new Map(),regionLoads=Object.create(null);{held_texts}",
             "{begin}function regionModule(name){{return regionLoads[name]??={import}",
             ".then({module}=>{{regionLoaded.set(name,m);return m}},e=>{{delete regionLoads[name];throw Object.assign(e,{{path:{path}regionPaths[name]}})}})}}",
-            "{export}{take_texts}",
+            "{export}{take_texts}{views_door}",
             "{history}",
             "{saved}{context}",
             "{restore}return regionOpening??=Promise.all(routes.map(regionModule)).then({views}=>{{",
@@ -270,6 +271,11 @@ fn runtime(
         begin = begin,
         context = context,
         export = export,
+        // `exact dev` gives the views that have not loaded their new addresses.
+        views_door = pick(
+            development,
+            "regionScript.parentElement.exactViews={paths:regionPaths,loads:regionLoads,take(paths){Object.assign(regionPaths,paths);this.renewed?.();}};"
+        ),
         restore = restore,
         before = before,
         after = after,
@@ -774,6 +780,9 @@ pub(crate) fn split(
         // The entries of a table stand apart only for views to take them.
         if views.is_empty() && !shell && library.contains(super::derive_tables::APART) {
             shared = super::data_library::share(&modules, &RUNTIME_NAMES, false)?;
+            if let Some((library, _)) = &shared {
+                super::data_arms::parses(library)?;
+            }
         }
     }
     let library = match shared {
@@ -899,6 +908,12 @@ pub(crate) fn split(
             texts.add(name, &(keys - &start));
         }
     }
+    // No page runs this file, so it joins the others after their digests are taken.
+    let mut sites = Files::new();
+    if census.development {
+        let table = serde_json::to_string(&census.sites).unwrap();
+        templates.insert(SITES, chunk(&mut sites, table));
+    }
     let manifest = serde_json::to_string(&templates).unwrap();
     let drawings = pressed(plan);
     let mouse = Mouse {
@@ -938,6 +953,7 @@ pub(crate) fn split(
         &contexts,
         &late.unwrap_or_default(),
         Inert::for_plan(plan),
+        census.development,
         ids.as_deref(),
     );
     if !shell {
@@ -1074,6 +1090,7 @@ pub(crate) fn split(
     }
     census.regions = Some(manifest);
     files.append(&mut region_files);
+    files.append(&mut sites);
     if let Some(mut texts) = texts {
         texts.publish(files);
     }
@@ -1111,6 +1128,8 @@ fn share_start(library: &mut String, modules: &mut BTreeMap<&str, String>) -> Re
     Ok(())
 }
 
+/// The name of the development page's table of source positions among the views.
+pub(crate) const SITES: &str = "$sites";
 /// The names under which a client shell publishes the starts of its documents if they differ.
 const START: &str = "$start:";
 const SHARED_START: &str = "regionLibrary.start=function";

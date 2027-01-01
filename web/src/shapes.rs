@@ -5,6 +5,7 @@ use crate::{census::Census, plan::Plan};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, EventKind, NodesId, Opcode, Stdlib};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
     collections::{hash_map::Entry, BTreeMap, HashMap},
@@ -37,6 +38,10 @@ pub(crate) struct ViewFunctions {
     action_uses: Option<HashMap<exact_plan::Code, usize>>,
     retained: bool,
     literals: bool,
+    /// Name each function by its content, so that an edit in one view renames nothing in the code
+    /// it shares with the others.
+    pub by_content: bool,
+    views: usize,
 }
 
 // Workers leave references to earlier declarations in their part. A quoted
@@ -45,6 +50,10 @@ const REFERENCE: char = '\u{1e}';
 
 enum Declaration {
     Function(String, String),
+    /// Draws the arm of a conditional that selects a route.
+    View(String, String),
+    /// The test and the arm of a conditional that selects a route, and its region.
+    Selector(String, String, usize),
     Named(String),
     Constant(String),
     Retained,
@@ -76,6 +85,16 @@ fn resolve(source: String, names: &[String]) -> String {
 }
 
 impl Census {
+    /// Record the arm that a route's conditional draws. A worker does not know its name yet.
+    pub(crate) fn select_route(&mut self, test: &str, arm: &str, id: usize) {
+        let (test, arm) = (test.to_owned(), arm.to_owned());
+        if let Some(pending) = &mut self.view_functions.pending {
+            pending.push(Declaration::Selector(test, arm, id));
+        } else {
+            self.route_selectors.insert((test, arm), id);
+        }
+    }
+
     // Intern helpers when the walk reaches their first use, including uses
     // inside a component that a different worker prepared.
     pub(crate) fn take_view_part(&mut self, arm: ArmsId) -> Option<String> {
@@ -84,7 +103,17 @@ impl Census {
         for declaration in part.declarations {
             let name = match declaration {
                 Declaration::Function(params, body) => {
-                    self.view_functions.intern(params, resolve(body, &names))
+                    self.view_functions
+                        .intern(params, resolve(body, &names), false)
+                }
+                Declaration::View(params, body) => {
+                    self.view_functions
+                        .intern(params, resolve(body, &names), true)
+                }
+                Declaration::Selector(test, arm, id) => {
+                    let pair = (resolve(test, &names), resolve(arm, &names));
+                    self.route_selectors.insert(pair, id);
+                    String::new()
                 }
                 Declaration::Named(source) => {
                     self.view_functions.bodies.push(resolve(source, &names));
@@ -110,8 +139,7 @@ impl Census {
 /// Share a literal or callback only when its uses pay for the declaration.
 pub(crate) fn shared_constants<'a>(
     values: impl Iterator<Item = &'a str>,
-    prefix: &str,
-    offset: usize,
+    name: impl Fn(usize, &str) -> String,
 ) -> (Vec<String>, HashMap<String, String>) {
     let mut counts = BTreeMap::new();
     for value in values {
@@ -123,13 +151,21 @@ pub(crate) fn shared_constants<'a>(
         if count < 2 {
             continue;
         }
-        let name = format!("{prefix}{}", offset + declarations.len());
+        let name = name(declarations.len(), value);
         if (count - 1) * value.len() > (count + 1) * name.len() + "const =;".len() {
             declarations.push(format!("const {name}={value};"));
             names.insert(value.to_owned(), name);
         }
     }
     (declarations, names)
+}
+
+fn function_name(by_content: bool, at: usize, content: &[&str]) -> String {
+    if !by_content {
+        return format!("j{at}");
+    }
+    let digest = format!("{:x}", Sha256::digest(content.join("\0")));
+    format!("j{}", &digest[..12])
 }
 
 const FLAG_FACTORY: &str = "(k,$slot)=>";
@@ -167,7 +203,9 @@ impl ViewFunctions {
             Some((_, factory)) => (uses[factory] >= FLAG_USES).then_some(factory),
             None => Some(part),
         });
-        let (declarations, names) = shared_constants(literals, "j", self.bodies.len());
+        let (declarations, names) = shared_constants(literals, |at, value| {
+            self.name(self.bodies.len() + at, &["const", value])
+        });
         for body in self.bodies.iter_mut().chain([view]) {
             if body.contains('\0') {
                 let mut text = String::with_capacity(body.len());
@@ -228,8 +266,17 @@ impl ViewFunctions {
             pending.push(Declaration::Constant(value.to_owned()));
             return format!("{REFERENCE}{}{REFERENCE}", pending.len() - 1);
         }
-        let prefix = template.as_ref().map_or("j", |_| "routeMemberTable");
-        let name = format!("{prefix}{}", self.bodies.len());
+        let at = self.bodies.len();
+        let name = match template {
+            Some(_) => format!("routeMemberTable{at}"),
+            None => self.name(at, &["const", value]),
+        };
+        if self.by_content && template.is_none() {
+            let key = (String::new(), value.to_owned());
+            if self.interned.insert(key, name.clone()).is_some() {
+                return name;
+            }
+        }
         let declaration = format!("const {name}={value};");
         if let Some(template) = template {
             template.push_str(&declaration);
@@ -243,15 +290,34 @@ impl ViewFunctions {
             pending.push(Declaration::Function(params.to_owned(), body.to_owned()));
             return format!("{REFERENCE}{}{REFERENCE}", pending.len() - 1);
         }
-        self.intern(params.to_owned(), body.to_owned())
+        self.intern(params.to_owned(), body.to_owned(), false)
     }
 
-    fn intern(&mut self, params: String, body: String) -> String {
+    /// Declare what draws a route's view. The code around the view names it by its place among the
+    /// views, so an edit in the view leaves that code alone.
+    pub fn declare_view(&mut self, params: &str, body: &str) -> String {
+        if let Some(pending) = &mut self.pending {
+            pending.push(Declaration::View(params.to_owned(), body.to_owned()));
+            return format!("{REFERENCE}{}{REFERENCE}", pending.len() - 1);
+        }
+        self.intern(params.to_owned(), body.to_owned(), true)
+    }
+
+    fn name(&self, at: usize, content: &[&str]) -> String {
+        function_name(self.by_content, at, content)
+    }
+
+    fn intern(&mut self, params: String, body: String, view: bool) -> String {
         match self.interned.entry((params, body)) {
             Entry::Occupied(entry) => entry.get().clone(),
             Entry::Vacant(entry) => {
-                let name = format!("j{}", self.bodies.len());
                 let (params, body) = entry.key();
+                let name = if view && self.by_content {
+                    format!("jView{}", self.views)
+                } else {
+                    function_name(self.by_content, self.bodies.len(), &[params, body])
+                };
+                self.views += usize::from(view);
                 self.bodies.push(view_function(&name, params, body));
                 entry.insert(name.clone());
                 name

@@ -1195,6 +1195,83 @@ fn only_a_word_edit_can_update_the_open_page() {
     }
 }
 
+/// A page keeps its state through a save of a view that it has not loaded (LLP 1243.001 D6).
+#[test]
+fn a_saved_view_reaches_the_open_pages_without_a_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.views","name":"Views"},"web_routes":{"client_shell":true}}"#,
+    )
+    .unwrap();
+    let (mut routes, mut views) = (String::new(), String::new());
+    for page in 1..8 {
+        routes += &format!("  page{page} \"/page{page}\" render=client\n");
+        views += &format!("      if top(nav).name == \"page{page}\":\n        column:\n");
+        for row in 0..12 {
+            views += &format!("          text `Page {page} row {row} ${{n + {row}}}`\n");
+        }
+    }
+    let source = format!(
+        "routes nav:\n  home \"/\" render=client\n{routes}\ncomponent App:\n  state n = 0\n  action visit(url: string):\n    nav = push(nav, url)\n  view:\n    main navigationKey=top(nav).id.toString() navigate=visit:\n      text `Total ${{n}}`\n{views}"
+    );
+    let save = |text: &str| fs::write(app.join("app.contract"), text).unwrap();
+    save(&source);
+    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
+    let ask = |server: &DevServer, revision: &str| {
+        let (status, _, body) =
+            request(server, "GET", &format!("/__exact_dev/views?{revision}"), "");
+        (status == 200).then(|| serde_json::from_str::<serde_json::Value>(&body).unwrap())
+    };
+    let first = server.rebuild();
+    assert!(first.passed, "{}", first.summary);
+    let shown = ask(&server, &first.revision).unwrap();
+
+    // Text, and an element that renumbers every later view.
+    let edited = source.replace("Page 3 row 1 ", "Page 3 edited ");
+    let added = edited.replace(
+        "          text `Page 3 row 2 ",
+        "          text \"Added\"\n          text `Page 3 row 2 ",
+    );
+    for text in [&edited, &added] {
+        save(text);
+        let next = server.refresh();
+        let answer = ask(&server, &first.revision).expect("the page takes the view");
+        assert_eq!(answer["revision"], next.revision.as_str());
+        assert_ne!(answer["paths"]["page3"], shown["paths"]["page3"]);
+        assert_eq!(answer["paths"]["page2"], shown["paths"]["page2"]);
+    }
+
+    // A start serves the last run's site before it has built, and learns the views from the build.
+    let mut active = ActiveState::default();
+    {
+        let shown = server.state.active.lock().unwrap();
+        active.revision.clone_from(&shown.revision);
+        active.retained.clone_from(&shown.retained);
+    }
+    let started = active.revision.clone();
+    *server.state.active.lock().unwrap() = Arc::new(active);
+    assert_eq!(server.refresh().revision, started);
+    save(&edited);
+    server.refresh();
+    assert!(ask(&server, &started).is_some());
+
+    save(&added.replace("Total ", "Sum "));
+    let shared = server.refresh();
+    assert_eq!(ask(&server, &first.revision), None);
+    let forced = server.rebuild();
+    assert_eq!(ask(&server, &shared.revision), None);
+
+    save("component App:");
+    assert!(!server.refresh().passed);
+    assert_eq!(ask(&server, &forced.revision), None);
+    save(&source);
+    assert!(server.refresh().passed);
+    assert_eq!(ask(&server, &forced.revision), None);
+}
+
 /// Seeds: without the check just before publication, `held` sees a new revision. With the
 /// translation of an unpublished build, the page keeps the word that was removed.
 #[test]

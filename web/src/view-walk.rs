@@ -102,6 +102,7 @@ pub(crate) fn view(
             },
         )?;
     }
+    census.view_functions.by_content = census.dev_split && census.data_regions;
     let mut body = nested(plan, parent, arm, census, &scope, split)?;
     debug_assert!(
         census.preemitted_arms.is_empty(),

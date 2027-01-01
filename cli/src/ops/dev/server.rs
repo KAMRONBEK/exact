@@ -1,7 +1,7 @@
 //! Local HTTP dev server with run-unique generations, `routes.json` resolution,
 //! and response-only reload injection so `exact-static-web` stays untouched (LLP 1199 D4).
 
-use super::{runs, watch::InputWatch};
+use super::{runs, views::Views, watch::InputWatch};
 use exact_op::Verdict;
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
@@ -73,6 +73,8 @@ struct ActiveState {
     error_html: Option<String>,
     /// Set when the pages load previews from an origin of their own.
     previews: Option<PreviewOrigin>,
+    /// Set when the views of the site load apart.
+    views: Option<Views>,
 }
 
 /// The second origin of the site, for `web_previews.paths`.
@@ -309,6 +311,7 @@ impl DevServer {
         let started = SystemTime::now();
         let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
+        let mut views = None;
         let active = Arc::clone(&self.state.active.lock().unwrap());
         let edit = changed
             .filter(|_| {
@@ -324,6 +327,8 @@ impl DevServer {
         let (translation, mut source_paths, passed, app_code_error, mut warnings, mut summary) =
             if let Some((tag, paths)) = edit {
                 let summary = format!("Updated exact-texts/{tag}.json");
+                // A page that has shown the new words can still take a view that is saved later.
+                views = active.views.as_ref().map(|views| views.at(&revision));
                 (
                     Some(Box::new((active.revision.clone(), tag))),
                     paths,
@@ -356,6 +361,9 @@ impl DevServer {
                 let compiler = envelope.result["layout_warnings"].as_array();
                 let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
                 warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
+                views = passed
+                    .then(|| Views::read(&envelope.result, &revision))
+                    .flatten();
                 (
                     None,
                     source_paths,
@@ -447,6 +455,9 @@ impl DevServer {
         let publish_web = !same;
         if !publish_web {
             next.previews.clone_from(&active.previews);
+            // The site of the last run came without its views.
+            let known = active.views.clone();
+            next.views = known.or_else(|| Some(views.as_ref()?.at(&active.revision)));
         } else if passed {
             match self.serve_previews(&out) {
                 Ok(previews) => next.previews = previews,
@@ -463,12 +474,19 @@ impl DevServer {
             revision.clone_from(&active.revision);
         }
         let mut shown = active.retained.last().cloned();
-        if publish_web || ios_candidate.is_some() {
+        let learned = active.views.is_none() && next.views.is_some();
+        if publish_web || learned || ios_candidate.is_some() {
             next.revision.clone_from(&revision);
             if !publish_web {
                 next.routes.clone_from(&active.routes);
             } else if passed {
                 next.routes = read_routes(&out);
+                let shown = active.retained.last().filter(|_| !force);
+                if let (Some(shown), Some(before), Some(views)) = (shown, &active.views, &mut views)
+                {
+                    views.follow(before, shown, &out);
+                }
+                next.views = views;
                 next.retained.push(out);
             }
             if let Some(ios) = ios_candidate {
@@ -542,7 +560,7 @@ fn bind_range(address: Ipv4Addr, from: u16, to: u16) -> Result<TcpListener, Stri
 }
 
 /// Whether two folders hold the same files with the same bytes.
-fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
+pub(super) fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
     if !a.is_dir() || !b.is_dir() {
         // Unchanged assets are hard links to the previous build.
         return Ok(same_file::is_same_file(a, b)? || fs::read(a)? == fs::read(b)?);
@@ -923,6 +941,12 @@ fn handle_connection(
         }
         return write_text(&mut stream, 200, state.version(ios), head);
     }
+    if path == "/__exact_dev/views" {
+        return match state.views.as_ref().and_then(|v| v.answer(previous)) {
+            Some(answer) => write_text(&mut stream, 200, &answer, head),
+            None => write_text(&mut stream, 404, "Not Found", head),
+        };
+    }
     let revision = &state.revision;
     let mut resolved = resolve_request(&state, raw_target);
     if let Some(origin) = &state.previews {
@@ -1225,12 +1249,21 @@ fn open_confined_file(base: &Path, relative: &str) -> Option<(fs::File, u64)> {
 
 fn reload_script(revision: &str) -> String {
     // A rebuild can finish between serving the page and its first poll.
+    // A page that has not asked for a changed view takes the view's new address and stays.
     format!(
-        "<script>(()=>{{let url='/__exact_dev/version?{revision}';(async function watch(){{try{{\
+        "<script>(()=>{{let url='/__exact_dev/version?{revision}';\
+         const views=async()=>{{const page=document.body.exactViews;\
+         const r=page&&await fetch(url.replace('version','views'),{{cache:'no-store'}});\
+         const next=r?.ok&&await r.json();\
+         if(!next||Object.keys(next.paths).some(n=>n in page.loads&&next.paths[n]!==page.paths[n]))return;\
+         page.take(next.paths);return next.revision}};\
+         (async function watch(){{try{{\
          const hidden=document.hidden;\
          const r=await fetch(url+'&texts'+(hidden?'&hidden':''),{{cache:'no-store'}});\
-         if(r.ok){{const [next,tag]=(await r.text()).split(' '),to='/__exact_dev/version?'+next;\
-         if(to!==url){{if(!tag||dispatchEvent(new CustomEvent('exact-texts',{{detail:tag,cancelable:true}})))return location.reload();url=to;}}}}\
+         if(r.ok){{let [next,tag]=(await r.text()).split(' ');\
+         if(!url.endsWith('?'+next)){{\
+         if(tag?dispatchEvent(new CustomEvent('exact-texts',{{detail:tag,cancelable:true}})):!(next=await views()))return location.reload();\
+         url='/__exact_dev/version?'+next}}}}\
          if(r.ok && !hidden) return void watch()\
          }}catch{{}}setTimeout(watch,400)}})()}})()</script>"
     )

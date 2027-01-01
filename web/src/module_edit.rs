@@ -107,8 +107,13 @@ pub(crate) struct Cache {
 
 impl Cache {
     pub(crate) fn keep(&mut self, edit: Edit, site: &Prepared) {
-        self.last =
-            (site.regions.is_none() && site.route_loading.is_none()).then(|| (edit, copied(site)));
+        let regions = site.regions.as_ref();
+        let whole = regions.is_none_or(|regions| regions["client_shell"] == true);
+        self.last = (whole && site.route_loading.is_none()).then(|| (edit, copied(site)));
+    }
+
+    pub(crate) fn forget(&mut self) {
+        self.last = None;
     }
 
     /// The site of a build that differs from the last only in its module.
@@ -142,19 +147,31 @@ impl Cache {
                 }
             }
         }
+        let docs =
+            |rows: &serde_json::Value| Some(rows.as_object()?.keys().cloned().collect::<Vec<_>>());
         let mut renamed = Names::from([
             (last.entry.clone(), edit.entry.clone()),
             (site.inputs_sha256, inputs_sha256.to_owned()),
         ]);
         renamed.retain(|old, new| old != new);
-        site.files = readdressed(site.files, &renamed);
+        (site.files, renamed) = readdressed(site.files, &renamed);
+        if let Some(regions) = &mut site.regions {
+            if let Some(text) = replaced(regions.to_string().as_bytes(), &renamed) {
+                *regions = serde_json::from_slice(&text).ok()?;
+            }
+            for file in docs(&regions["policies"])? {
+                sort_import_map(site.files.get_mut(&file)?)?;
+            }
+        }
         site.files.extend(edit.module.clone());
         site.inputs_sha256 = inputs_sha256.to_owned();
         // Read the inline scripts, including import maps, from the updated documents.
-        let docs =
-            |rows: &serde_json::Value| Some(rows.as_object()?.keys().cloned().collect::<Vec<_>>());
         let map = chunk_api::ImportMap::default();
-        if let Some(rows) = &mut site.head_policies {
+        let split = site
+            .regions
+            .as_mut()
+            .map(|regions| &mut regions["policies"]);
+        for rows in site.head_policies.iter_mut().chain(split) {
             *rows = chunk_api::policies(
                 &docs(rows)?,
                 &site.files,
@@ -170,6 +187,9 @@ impl Cache {
             (*rows, *worker) =
                 chunk_api::reader_policies(&docs(rows)?, &site.files, &map, plan, manifest, head)
                     .ok()?;
+            if let Some(regions) = &mut site.regions {
+                regions["policies"] = rows.clone();
+            }
         }
         #[cfg(test)]
         {
@@ -190,6 +210,7 @@ fn copied(site: &Prepared) -> Prepared {
         files: site.files.clone(),
         inputs_sha256: site.inputs_sha256.clone(),
         closure: site.closure.clone(),
+        regions: site.regions.clone(),
         control_needs: site.control_needs.clone(),
         static_route_reasons: site.static_route_reasons.clone(),
         long_list_hints: site.long_list_hints.clone(),
@@ -202,8 +223,8 @@ fn copied(site: &Prepared) -> Prepared {
 type Names = BTreeMap<String, String>;
 
 /// `files` with the new names. A file that holds one gets another digest, so what names the file
-/// by its digest changes too.
-fn readdressed(mut files: Files, names: &Names) -> Files {
+/// by its digest changes too. Returns every name that changed.
+fn readdressed(mut files: Files, names: &Names) -> (Files, Names) {
     let mut renamed = names.clone();
     let changed = loop {
         let changed: Files = files
@@ -232,7 +253,21 @@ fn readdressed(mut files: Files, names: &Names) -> Files {
             .unwrap_or(name);
         files.insert(name, bytes);
     }
-    files
+    (files, renamed)
+}
+
+/// Put a split document's import map back in the order of its addresses.
+fn sort_import_map(html: &mut Vec<u8>) -> Option<()> {
+    // The site can give the tag more attributes, before or after this one.
+    let tag = memchr::memmem::find(html, br#"type="importmap""#)?;
+    let from = tag + memchr::memchr(b'>', &html[tag..])? + 1;
+    let to = from + memchr::memmem::find(&html[from..], b"</script>")?;
+    let map: serde_json::Value = serde_json::from_slice(&html[from..to]).ok()?;
+    html.splice(
+        from..to,
+        crate::sanitize::escape_inline_script(&map.to_string()).bytes(),
+    );
+    Some(())
 }
 
 /// `bytes` with the new names, or `None` if it holds no old one.

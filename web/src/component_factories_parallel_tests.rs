@@ -428,3 +428,37 @@ fn inline_markdown_skips_child_arms() {
 fn inline_markdown_skips_child_components() {
     check_inline_children("        Inline(label=q)\n        Inline(label=q)\n");
 }
+
+#[test]
+fn a_view_worker_splits_the_route_views_inside_its_part() {
+    let lines = |count: usize, pad: &str| {
+        let line = |n| format!("{pad}text `Row {n} ${{min}}` padding={n}\n");
+        (1..=count).map(line).collect::<String>()
+    };
+    let mut routes = String::new();
+    // One part holds the views of both routes, because its arm has the size of one page.
+    let mut views =
+        String::from("      if page == \"first\" || page == \"second\":\n        column:\n");
+    for name in ["first", "second"] {
+        routes += &format!("  {name} \"/{name}\" render=client\n");
+        views += &format!("          if page == \"{name}\":\n            column:\n");
+        views += &lines(10, "              ");
+    }
+    for page in 0..24 {
+        routes += &format!("  page{page} \"/page{page}\" render=client\n");
+        views += &format!("      if page == \"page{page}\":\n        column:\n");
+        views += &lines(24, "          ");
+    }
+    let source = format!(
+        "routes nav:\n  home \"/\" render=client\n{routes}component App:\n  state min = 0\n  derive page = top(nav).name\n  action visit(url: string):\n    nav = push(nav, url)\n  view:\n    main navigationKey=top(nav).id.toString() navigate=visit:\n{views}"
+    );
+    let mut pair = Pair::new();
+    let manifest =
+        r#"{"app":{"id":"test.par.shell","name":"Shell"},"web_routes":{"client_shell":true}}"#;
+    std::fs::write(pair.dir.path().join("app.json"), manifest).unwrap();
+    let site = pair.build(&source);
+    for view in ["first", "second", "page0"] {
+        let named = format!("\"{view}\":\"");
+        assert!(site.page().contains(&named), "{view} has no file");
+    }
+}

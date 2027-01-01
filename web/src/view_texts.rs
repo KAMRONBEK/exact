@@ -43,12 +43,15 @@ pub(crate) fn form(plan: &Plan, boots: bool) -> Form {
 }
 
 /// Whether the base table is worth leaving out of the script of a page that can change its language.
+/// A development build has one file for each language, from which an open page takes a saved word.
 pub(crate) fn heavy(plan: &Plan) -> bool {
     let bytes = |row: &exact_plan::LocalesRow| -> usize {
         let table = crate::texts::table(plan, row);
         table.iter().map(|(key, text)| key.len() + text.len()).sum()
     };
-    crate::texts::loads(plan) && plan.locales.first().is_some_and(|row| bytes(row) >= LEAST)
+    !plan.facts.development
+        && crate::texts::loads(plan)
+        && plan.locales.first().is_some_and(|row| bytes(row) >= LEAST)
 }
 
 /// The parts of a data document's script that depend on whether the document was split.

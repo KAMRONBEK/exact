@@ -21,6 +21,7 @@
 use super::data_library::{read, splice, through};
 use super::derive_tables::join;
 use crate::control_emission::{choose, pick};
+use crate::output_measure::in_parallel;
 use crate::{census::Census, plan::Plan};
 use exact_plan::{Opcode as O, RegionKind, Stdlib, StrId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -219,7 +220,7 @@ fn passed(plan: &Plan, derive: u32) -> Vec<Scoped> {
         .collect()
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct RouteTargets {
     direct: BTreeMap<usize, String>,
     possible: BTreeMap<usize, BTreeSet<String>>,
@@ -329,13 +330,21 @@ fn reach(
 }
 
 /// Whether `source` parses as a module.
-fn parses(source: &str) -> Result<(), String> {
+pub(super) fn parses(source: &str) -> Result<(), String> {
     let allocator = oxc_allocator::Allocator::default();
     let parsed = oxc_parser::Parser::new(&allocator, source, oxc_span::SourceType::mjs()).parse();
     match parsed.diagnostics.first() {
         Some(error) => Err(format!("A data split module does not parse: {error:?}")),
         None => Ok(()),
     }
+}
+
+/// What `split` moves for one route.
+struct View {
+    text: String,
+    /// The names that it reads of the library, and whether it writes them.
+    reads: BTreeMap<String, bool>,
+    own: BTreeSet<usize>,
 }
 
 /// Moves each route's view into its module, given each routed module by route name and the
@@ -425,25 +434,31 @@ pub(super) fn split(
         .iter()
         .map(|(route, at)| (*route, reach(&edges, at, |i| arms.contains(&i))))
         .collect();
+    // How many route sets reach each statement.
+    let mut readers = vec![0; a.statements.len()];
+    for &at in reached.values().flatten() {
+        readers[at] += 1;
+    }
     let (mut moved, mut stubs, mut context) = (BTreeSet::new(), BTreeMap::new(), BTreeMap::new());
-    'routes: for (route, at) in &roots {
+    let separate = &plan.facts.route_options.separate;
+    // The view of a route with what it reads of the library and the statements that it takes.
+    let view = |route: &str, at: &[usize]| -> Result<Option<View>, String> {
         let own: BTreeSet<usize> = reached[route]
             .iter()
             .copied()
-            .filter(|i| !base.contains(i))
-            .filter(|i| !reached.iter().any(|(r, set)| r != route && set.contains(i)))
+            .filter(|i| !base.contains(i) && readers[*i] == 1)
             .filter(|&i| a.statements[i].hoisted || !a.statements[i].live)
             .collect();
         let bytes: usize = own.iter().map(|&i| a.statements[i].bytes()).sum();
         let minimum = if route.starts_with(GROUP) {
             32 * 1024
-        } else if plan.facts.route_options.separate.iter().any(|r| r == route) {
+        } else if separate.iter().any(|r| r == route) {
             0
         } else {
             ARM_BYTES
         };
         if bytes < minimum {
-            continue;
+            return Ok(None);
         }
         let mut reads = BTreeMap::new();
         let mut texts = Vec::with_capacity(own.len());
@@ -455,7 +470,7 @@ pub(super) fn split(
                     continue;
                 }
                 if u.destructures {
-                    continue 'routes;
+                    return Ok(None);
                 }
                 *reads.entry(name.to_owned()).or_insert(false) |= u.write;
                 points.extend(through(ARMS, name, u));
@@ -481,6 +496,16 @@ pub(super) fn split(
             .collect();
         text.push_str(&format!("return{{{}}}}}", names.join(",")));
         parses(&text)?;
+        Ok(Some(View { text, reads, own }))
+    };
+    // An app with many routes waits for this at each save, and no view depends on another.
+    let work: Vec<_> = roots.iter().collect();
+    let size = |(route, _): &(_, _)| reached[*route].len();
+    let results = in_parallel(&work, &census.jobs, size, |(route, at)| view(route, at));
+    for ((route, at), result) in work.into_iter().zip(results) {
+        let Some(View { text, reads, own }) = result? else {
+            continue;
+        };
         views.insert((*route).into(), text);
         for (name, written) in reads {
             *context.entry(name).or_insert(false) |= written;

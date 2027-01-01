@@ -543,6 +543,20 @@ pub(super) fn transaction_with_requests(
 
 const LARGE_TABLE: usize = 128 * 1024;
 
+/// The tables of a page whose views load apart. A row brings its fixed style. The positions in the
+/// source shift with almost every edit, so they are a file of their own, which the page reads when
+/// something first asks for one. The readers are synchronous.
+const SPLIT_TABLES: &str = concat!(
+    "const hostStyles={},hostStyle=(site,css)=>{hostStyles[site]??=css;return '';};",
+    "const hostLazySites=()=>{let rows;const read=()=>{if(rows)return rows;",
+    "const path='/'+r.exactViews.paths.$sites,file=new XMLHttpRequest();",
+    "file.open('GET',path,false);file.send();",
+    "if(file.status!==200)throw Error('Could not load '+path+'; reload the page');",
+    "return rows=JSON.parse(file.responseText);};",
+    "return new Proxy([],{get:(_,key)=>read()[key],has:(_,key)=>key in read()});};",
+    "let hostSites=hostLazySites();r.exactViews.renewed=()=>{hostSites=hostLazySites();};",
+);
+
 #[derive(Clone)]
 pub(crate) struct Inspector {
     declarations: String,
@@ -560,6 +574,7 @@ pub(super) fn install_inspector(
             &census.styles,
             census.inspector_documents,
             census.edit_only,
+            census.data_regions,
         )
     });
     // A failed fetch must disable the session surface after its hooks are installed.
@@ -636,7 +651,14 @@ impl Inspector {
         styles: &std::collections::BTreeMap<usize, String>,
         documents: usize,
         edit_only: bool,
+        split: bool,
     ) -> Self {
+        if split {
+            return Self {
+                declarations: SPLIT_TABLES.into(),
+                asset: None,
+            };
+        }
         if edit_only {
             return Self {
                 declarations: String::new(),

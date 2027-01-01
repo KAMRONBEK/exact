@@ -800,7 +800,9 @@ impl<'a> NodeContext<'a> {
             attrs.push(format!("'data-site':{}", site_expr()));
             // Each development view emits every route arm. Its fixed styles, token names
             // and layout markers belong to the plan. Selection expressions use this scope.
-            if census.inspector.is_none() {
+            let mut css = String::new();
+            let brings_style = census.development && census.data_regions;
+            if census.inspector.is_none() || brings_style {
                 if editable_button {
                     site["button_layout"] = serde_json::json!(layout);
                 }
@@ -808,7 +810,6 @@ impl<'a> NodeContext<'a> {
                     site["tuple"] = crate::mode::words(plan, tuple).join(" ").into();
                 }
                 site["site"]["tokens"] = serde_json::json!(tokens.into_iter().collect::<Vec<_>>());
-                let mut css = String::new();
                 let mut parts = Vec::new();
                 let mut paint_parts = paint_parts.into_iter().peekable();
                 for (index, part) in styles.iter().enumerate() {
@@ -831,9 +832,12 @@ impl<'a> NodeContext<'a> {
                         omitted_color,
                     );
                 }
-                census.styles.insert(id, css);
+                census.styles.insert(id, css.clone());
             }
-            let suffix = link_ink.into_iter().chain(live_styles).collect::<Vec<_>>();
+            // The fixed style of a view that loads apart comes with the view's rows.
+            let fixed = brings_style.then(|| format!("hostStyle({},{})", site_expr(), quote(&css)));
+            let live = link_ink.into_iter().chain(live_styles);
+            let suffix = fixed.into_iter().chain(live).collect::<Vec<_>>();
             attrs.push(format!(
                 "style:{}",
                 if suffix.is_empty() {

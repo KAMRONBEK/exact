@@ -212,7 +212,16 @@ pub(crate) fn prepare_for(
             census.publication_work = previous.publication_work;
             census.scan_route_patterns = previous.scan_route_patterns;
         }
-        result = prepare(census, ColdEntries::Full);
+        let mut entries = ColdEntries::Full;
+        if unsplit_shell && previous.dev_split {
+            // The next builds of the session print the shell as `cold_entries` says and can take
+            // this site (LLP 1243.001 D5), but not the draft.
+            entries = cold_entries;
+            if let Some(site) = &mut census.dev_site {
+                site.forget();
+            }
+        }
+        result = prepare(census, entries);
         if let (Ok(prepared), false) = (&mut result, unsplit_shell) {
             prepared.warnings.push(Diagnostic::new(
                 diagnostic::REGION_FALLBACK,

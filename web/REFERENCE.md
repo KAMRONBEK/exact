@@ -773,6 +773,26 @@ named by its contents. Let browsers keep it for a year with
 not download it again. Send the file as the build wrote it: the page names its
 integrity, and the browser refuses a changed file.
 
+`exact dev web` splits the same shells, and its first page leaves out the same
+views. A save that changes only views with files of their own, none of which the
+open page has loaded, leaves the page alone: state, typed text and scroll
+position stay, and the next visit draws the saved view. For example, with
+`/scores` open, this edit to another page whose view has its own file keeps what
+you are doing:
+
+```text
+if page == "help":
+  column:
+    text "Press Bump to count"   # edit this line, or add one below it
+```
+
+The page reloads after a change to a view it has loaded, or to anything in the
+first script, such as state, an action, the navigation around the views or a view
+too small for a file of its own.
+An added element can also change a loaded view that comes later in the source,
+because elements are numbered in source order. An app whose views were too small
+to split when `exact dev` started keeps one script until you restart it.
+
 In the output of `exact --static-web build APP --out dist --json`,
 `result.route_loading.separate` lists the routes whose views load on first
 use. If there are none, `blocked_by` gives the reasons.

@@ -23,6 +23,12 @@ and refuses colour drift, a reload reported as kept, and a read from the
 emitted table instead of the presented node. This surface ships only in
 development. Release publications retain their bytes.
 
+When `exact dev` splits a client shell (LLP 1243.001 D6), the views bring their
+own rows of the style table. The positions of the elements in the source are a
+file of their own, `$sites` among the views, which the page reads when a call to
+`sessionHost` first needs one. Sessions, `exact test` and `exact open` build the
+page whole, and only they replace the style table.
+
 `build(&Build)` returns `exact_op::Envelope`. The verdict and exit status
 come from `exact-diag` findings. The builder measures Brotli at quality 11
 and window 22. Tests measure the same files with the `brotli` dev dependency.

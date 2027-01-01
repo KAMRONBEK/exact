@@ -33,6 +33,22 @@ fn routed() -> String {
     )
 }
 
+/// A client shell of eight routes, whose views load apart if they have enough `rows`.
+fn shell(rows: usize) -> String {
+    let mut contract = String::from("routes nav:\n  home \"/\" render=client\n");
+    let mut views = String::new();
+    for page in 1..8 {
+        contract += &format!("  page{page} \"/page{page}\" render=client\n");
+        views += &format!("      if top(nav).name == \"page{page}\":\n        column:\n");
+        for row in 0..rows {
+            views += &format!("          text `Page {page} row {row} ${{n + {row}}}`\n");
+        }
+    }
+    contract
+        + "component App:\n  state n = 0\n  resource hello = greet(\"Ada\") as shape string else empty()\n  action visit(url: string):\n    nav = push(nav, url)\n  view:\n    main navigationKey=top(nav).id.toString() navigate=visit:\n      text hello\n"
+        + &views
+}
+
 fn read(dir: &Path, prefix: &str, files: &mut Files) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -302,4 +318,24 @@ impl Simple {
     app.built(None);
     app.write("app.ts", &greet("Welcome"));
     assert!(!app.build().1);
+}
+
+#[test]
+fn an_edit_updates_a_client_shell() {
+    let map = r#","host":{"web":{"head":[{"script":{"type":"importmap","id":"map","text":{"imports":{"lib":"/lib.js"},"scopes":{"/a/":{"lib":"/a.js"}}}}}]}}"#;
+    for extra in ["", r#","modules":["app-sources"]"#, map] {
+        for rows in [12, 1] {
+            let manifest = format!(
+                r#"{{"app":{{"id":"org.exact.fixture.edit","name":"Edit"}},"web_routes":{{"client_shell":true}}{extra}}}"#
+            );
+            let mut app = App::new(&manifest, &shell(rows), &greet("Hello"));
+            let (_, result) = app.built(None);
+            let views = &result["regions"]["templates"];
+            assert_eq!(views["page2"].is_string(), rows > 1, "{views}");
+            for word in ["Welcome", "Good day", "Good night"] {
+                app.write("app.ts", &greet(word));
+                assert!(app.build().1, "{word} {rows}");
+            }
+        }
+    }
 }

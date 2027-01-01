@@ -76,6 +76,8 @@ pub(crate) struct Census {
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
     pub(crate) data_regions: bool,
+    /// `exact dev` splits the views of a client shell as the release does (LLP 1243.001 D6).
+    pub(crate) dev_split: bool,
     /// A split client shell shares the opening URL reader with its activation.
     pub(crate) shell_codec: Option<String>,
     /// A release shell names this entry on the script tag so editing a module
@@ -264,7 +266,7 @@ impl Census {
     }
 
     pub(crate) fn defer_activation(&self) -> bool {
-        self.inspector_documents > 1 && self.inspector.is_some()
+        self.inspector_documents > 1 && self.inspector.is_some() && !self.data_regions
     }
 
     pub(crate) fn read_settings(
@@ -378,9 +380,10 @@ impl Census {
         let worker = self.worker();
         let (mounted_shadows, inline_ground) = (&self.mounted_shadows, self.inline_ground);
         let unreachable_destructive = &self.unreachable_destructive;
-        let view_outlet = &self.view_outlet;
+        let (view_outlet, route_targets) = (&self.view_outlet, &self.route_targets);
         move || Self {
             view_outlet: view_outlet.clone(),
+            route_targets: route_targets.clone(),
             mounted_shadows: mounted_shadows.clone(),
             unreachable_destructive: unreachable_destructive.clone(),
             inline_ground,
