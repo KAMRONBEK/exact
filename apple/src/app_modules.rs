@@ -122,6 +122,8 @@ pub struct Pending<C> {
     pub(crate) inbox: Vec<Nested<C>>,
     #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
     pub(crate) compiled_inbox: Vec<crate::library_services::CompiledPackageRequest>,
+    #[cfg(feature = "data-actor")]
+    deferred: Box<[Notice]>,
     pub(crate) ordinary: Vec<Call<C>>,
     live: BTreeMap<u64, Live<C>>,
 }
@@ -134,6 +136,8 @@ impl<C> Default for Pending<C> {
             inbox: Vec::new(),
             #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
             compiled_inbox: Vec::new(),
+            #[cfg(feature = "data-actor")]
+            deferred: Box::default(),
             ordinary: Vec::new(),
             live: BTreeMap::new(),
         }
@@ -452,6 +456,14 @@ impl Pending<Ticket> {
         self.compiled_inbox.append(&mut _inbox.compiled);
     }
 
+    /// A reply or reset can issue calls after Swift has taken its notices.
+    /// Keep new notices for Swift while dispatching worker calls immediately.
+    #[cfg(feature = "data-actor")]
+    pub fn worker_calls(&mut self, engine: &mut CoreEngine) -> Vec<Call<Ticket>> {
+        self.deferred = self.collect(engine, false).into_boxed_slice();
+        self.take_ordinary()
+    }
+
     pub fn take_ordinary(&mut self) -> Vec<Call<Ticket>> {
         std::mem::take(&mut self.ordinary)
     }
@@ -476,6 +488,9 @@ impl Pending<Ticket> {
         activated: bool,
         tickets: Option<&[exact_engine_api::Ticket]>,
     ) -> Vec<Notice> {
+        #[cfg(feature = "data-actor")]
+        let mut changes = std::mem::take(&mut self.deferred).into_vec();
+        #[cfg(not(feature = "data-actor"))]
         let mut changes = Vec::new();
         // Taking the calls can replace the call of a shared stream.
         let calls = engine.take_module_calls(activated);
@@ -758,6 +773,10 @@ impl Pending<Ticket> {
         self.live.retain(|ticket, request| {
             let live = request.live(engine);
             if !live && !request.ended() {
+                #[cfg(feature = "data-actor")]
+                if Notice::cancel_queued(changes, *ticket) {
+                    return false;
+                }
                 changes.push(Notice::Cancel(*ticket));
             }
             live

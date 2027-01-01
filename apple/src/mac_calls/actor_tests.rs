@@ -225,10 +225,18 @@ fn seeded_data_actor_sources_share_one_realm() {
 
     // Each caller learns its own source, whether its call was queued or already answered.
     let mut issued = actor::Issued::new(actor::Sources::new(SOURCES), mpsc::channel().1);
-    issued.record(&batch, 0);
-    let settled = batch
-        .iter()
-        .map(|c| issued.settle(c.capability.info().ticket, 1, value(5.)));
+    for call in &batch {
+        issued.read(
+            call.capability.ticket(),
+            actor::Sources::new(SOURCES).find(&call.source).unwrap(),
+        );
+    }
+    assert_eq!(h.engine.reset("/"), exact_engine_api::Verdict::Accepted);
+    let settled = batch.iter().map(|c| {
+        issued
+            .answer(&mut h.engine, &c.capability, value(5.))
+            .unwrap()
+    });
     for (reply, call) in run(stale)
         .into_iter()
         .chain(settled)
@@ -371,157 +379,7 @@ fn seeded_data_actor_unknown_ticket_fails_every_parked_caller() {
     h.expect(1.);
 }
 
-#[test]
-fn seeded_data_actor_pump_settles_both_writes_across_reset() {
-    use exact_engine_api::{Acknowledgement, Answered, Event, Question, Verdict};
-    let source = r#"
-routes nav:
-  home "/"
-  detail "/detail"
-component App:
-  state step = 0
-  mutation saved as shape number
-  mutation plain as shape number
-  action save:
-    let now = step + 1
-    step = now
-    send saved = countCalls(now)
-    send plain = ordinary(now)
-  action resetOnly:
-    nav = reset(nav, path("home"))
-  action open:
-    nav = push(nav, "/detail")
-  view:
-    column:
-      text `${pending(saved) ? "saving" : failed(saved) ? "failed" : "idle"} ${match saved { case some(n) => n, case none => 0 }}` testId="actor"
-      text `${pending(plain) ? "saving" : "idle"} ${match plain { case some(n) => n, case none => 0 }}` testId="ordinary"
-      button "Save" press=save testId="save"
-      button "Reset" press=resetOnly testId="reset"
-      button "Open" press=open testId="open"
-"#;
-    let module = compile_module(
-        "app.ts",
-        r#"
-let count = 0;
-export function countCalls(step) { return ++count; }
-export function ordinary(step) { return step * 10 + (++count); }
-"#,
-    )
-    .unwrap();
-    let start = |id, bytes: &[u8], app: &std::sync::Arc<exact_core_engine::ExactApp>| {
-        let mut engine =
-            crate::core_engine(bytes, id, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
-        engine.attach_app(app.clone(), id == 1, || {});
-        let (wake, rx) = signal();
-        let worker = Worker::start(
-            BootBytes::from(bytes),
-            module.bytes.clone(),
-            String::new(),
-            wake,
-            actor::Sources::new("countCalls"),
-        )
-        .unwrap();
-        (Session::prepared::<true>(engine).unwrap(), worker, rx)
-    };
-    let windows = |source: &str| {
-        let plan = contract::compile(source).unwrap();
-        let bytes = plan.encode();
-        let app = exact_core_engine::ExactApp::new(plan);
-        (start(1, &bytes, &app), start(2, &bytes, &app), app)
-    };
-    let node = |s: &mut Session, id: &str| {
-        let Ok(Answered::Node(Some(n))) = s
-            .engine()
-            .unwrap()
-            .sync(Question::Find { test_id: id.into() })
-        else {
-            panic!("missing {id}")
-        };
-        n
-    };
-    let press = |s: &mut Session, id| {
-        let n = node(s, id);
-        let engine = s.engine().unwrap();
-        assert_eq!(engine.post(Event::Press { node: n }), Verdict::Queued);
-        assert_eq!(engine.run(), Verdict::Accepted);
-    };
-    let read = |s: &mut Session, id| {
-        let n = node(s, id);
-        let Ok(Answered::Texts(text)) = s.engine().unwrap().sync(Question::Text { node: n }) else {
-            panic!("missing text")
-        };
-        text.join("")
-    };
-    let pump = |s: &mut Session, w: &mut Worker| {
-        w.pump(s, false).unwrap();
-        while let Some(r) = s.take() {
-            s.acknowledge_revision(Acknowledgement {
-                session: r.header.session,
-                revision: r.header.revision,
-                generation: r.header.generation,
-            });
-        }
-    };
-    let save = |s: &mut Session, w: &mut Worker, rx: &mpsc::Receiver<bool>, reset: bool| {
-        press(s, "save");
-        pump(s, w);
-        assert_eq!(w.waiting, 2);
-        // Force a successful batch into the channel before retirement, without delivering it.
-        assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
-        if reset {
-            press(s, "reset");
-        }
-        pump(s, w);
-        // A reset can wake the host before the batch completes.
-        while w.waiting != 0 {
-            assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
-            pump(s, w);
-        }
-        (read(s, "actor"), read(s, "ordinary"))
-    };
-    let ((mut s, mut w, rx), (mut other, mut sibling, other_rx), app) = windows(source);
-    pump(&mut s, &mut w);
-    pump(&mut other, &mut sibling);
-    assert_eq!(
-        save(&mut s, &mut w, &rx, false),
-        ("idle 1".into(), "idle 11".into())
-    );
-    press(&mut other, "open");
-    assert_eq!(save(&mut other, &mut sibling, &other_rx, false).0, "idle 1");
-    assert_eq!(save(&mut s, &mut w, &rx, false).0, "idle 2");
-    assert_eq!(save(&mut s, &mut w, &rx, false).0, "idle 3");
-    let (actor, ordinary) = save(&mut s, &mut w, &rx, true);
-    assert!(actor.starts_with("failed "), "{actor} / {ordinary}");
-    assert_eq!(ordinary, "idle 41");
-    assert_eq!(app.auth_epoch(), 0);
-    assert_eq!(w.scope.epoch, 1);
-    assert_eq!(save(&mut other, &mut sibling, &other_rx, false).0, "idle 2");
-    assert_eq!(
-        save(&mut s, &mut w, &rx, false),
-        ("idle 1".into(), "idle 51".into())
-    );
-
-    // With a guard, both windows depend on the shared authentication fence.
-    let guarded = source
-        .replace(
-            r#"detail "/detail""#,
-            "detail \"/detail\":\n    when signedIn else redirect home",
-        )
-        .replace("state step", "state signedIn = true\n  state step");
-    let (mut primary, mut other, app) = windows(&guarded);
-    for (s, w, rx) in [&mut primary, &mut other] {
-        pump(s, w);
-        press(s, "open");
-        assert_eq!(save(s, w, rx, false).0, "idle 1");
-        assert_eq!(save(s, w, rx, false).0, "idle 2");
-    }
-    press(&mut primary.0, "reset");
-    assert_eq!(app.auth_epoch(), 1);
-    for (s, w, rx) in [&mut primary, &mut other] {
-        pump(s, w);
-        assert_eq!(save(s, w, rx, false).0, "idle 1");
-    }
-}
+mod windows;
 
 #[test]
 fn seeded_data_actor_shared_promise_outlives_its_first_caller() {
@@ -1257,8 +1115,76 @@ fn read_status(s: &mut Session) -> String {
     text.join("")
 }
 
+fn exchange(s: &mut Session, w: &mut Worker) {
+    let plan = s.engine().unwrap().engine.shared_plan();
+    unsafe {
+        exchange_origin_calls(
+            std::ptr::from_mut(w).cast(),
+            &plan,
+            s,
+            |s| &mut s.engine().unwrap().engine,
+            |s, _| s.settler()(s.engine().unwrap()),
+            actor::session_calls,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn a_collection_iterator_guard_restarts_the_read() {
+    iterator_guard(exchange);
+    iterator_guard(|s, w| {
+        // The Mac host runs both pumps twice when the app also uses Swift modules.
+        for _ in 0..2 {
+            let pending = s.modules.get_or_insert_default();
+            let engine = &mut s.engine.as_mut().unwrap().engine;
+            assert!(pending.collect(engine, false).is_empty());
+            exchange(s, w);
+        }
+    });
+}
+
 #[test]
 fn an_iterator_guard_retires_the_worker_and_fences_other_windows() {
+    iterator_guard(|s, w| w.pump(s, false).unwrap());
+}
+
+#[test]
+fn a_value_from_before_another_window_changed_the_login_is_not_taken() {
+    for dispatch in [exchange, |s: &mut Session, w: &mut Worker| {
+        w.pump(s, false).unwrap()
+    }] {
+        let plan = contract::compile(GUARDED_READ).unwrap();
+        let app = exact_core_engine::ExactApp::new(&plan);
+        let module = compile_module(
+            "app.ts",
+            "export function notes() { return { async next() { return { value: 'old' }; } }; }",
+        )
+        .unwrap();
+        let (mut session, mut worker, rx) = actor_worker(&plan.encode(), module.bytes);
+        let attached = &mut session.engine().unwrap().engine;
+        attached.attach_app(app.clone(), true, || {});
+        let bytes = plan.encode();
+        let mut other =
+            crate::core_engine(&bytes, 2, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
+        other.attach_app(app.clone(), false, || {});
+        let mut other = Session::prepared::<true>(other).unwrap();
+        dispatch(&mut session, &mut worker);
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        dispatch(&mut session, &mut worker); // Open
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let other = &mut other.engine().unwrap().engine;
+        assert_eq!(other.reset("/"), exact_engine_api::Verdict::Accepted);
+        assert_eq!(app.auth_epoch(), 1);
+        let (send, requests) = mpsc::channel();
+        worker.requests = send;
+        dispatch(&mut session, &mut worker);
+        // Taking a value asks its iterator for the next one.
+        assert!(!requests.try_iter().any(|r| matches!(r, Request::Pull(..))));
+    }
+}
+
+fn iterator_guard(dispatch: fn(&mut Session, &mut Worker)) {
     let plan = contract::compile(GUARDED_READ).unwrap();
     let app = exact_core_engine::ExactApp::new(&plan);
     let module = compile_module(
@@ -1280,13 +1206,13 @@ export function notes() {
         .attach_app(app.clone(), true, || {});
     let pump = |s: &mut Session, w: &mut Worker| {
         rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-        w.pump(s, false).unwrap();
+        dispatch(s, w);
     };
-    worker.pump(&mut session, false).unwrap();
+    dispatch(&mut session, &mut worker);
     pump(&mut session, &mut worker);
     assert_eq!(read_status(&mut session), "ready/false/false");
     press_read(&mut session, "listen");
-    worker.pump(&mut session, false).unwrap();
+    dispatch(&mut session, &mut worker);
     pump(&mut session, &mut worker); // Open
     pump(&mut session, &mut worker); // Value
     assert_eq!(app.auth_epoch(), 1);

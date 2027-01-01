@@ -456,14 +456,51 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(verdict)
     }
 
-    /// The host can collect several turns at once. A ticket from before the last reset
-    /// has no live realm. Tickets issued by the reset turn itself use the new realm.
+    /// Sends and reads from the reset action itself belong to the new realm.
     #[cfg(any(exact_data_actor, not(exact_core_product)))]
     pub fn actor_epoch(&self, cap: &Capability) -> Option<u64> {
         self.session
             .as_ref()?
             .follows_reset(cap.record)
             .then(|| self.navigation_epoch())
+    }
+
+    /// A sibling login revokes the worker's reply authority. Only this window
+    /// may issue the replacement failure. Settle its writes before continuing.
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub fn retire_actor_send(
+        &mut self,
+        row: &mut usize,
+        actor: &dyn Fn(&str) -> bool,
+    ) -> Result<bool, Verdict> {
+        let Some((record, source)) = self
+            .session
+            .as_ref()
+            .and_then(|s| s.old_actor_send(row, actor))
+        else {
+            return Ok(false);
+        };
+        let error = CallFailure::new(
+            CallFailureKind::Unavailable,
+            format!("{source}: [js:retired]"),
+        );
+        let cap = self.capability(record);
+        let verdict = self.deliver_reply(&cap, Reply::Called(Err(error)));
+        if self.accepts_reply(&cap) {
+            return Err(verdict);
+        }
+        Ok(true)
+    }
+
+    /// Reads keep an iterator lease on the host. A mutation goes to the worker at most once.
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub fn dispatch_actor_mutation(&mut self, cap: &Capability) -> Option<bool> {
+        let session = self.session.as_mut()?;
+        matches!(
+            session.work_target(cap.record),
+            Some(WorkTarget::Mutation { .. })
+        )
+        .then(|| session.dispatch_actor(cap.record))
     }
 
     /// A reset can overtake the first call, before the host knows it opens a stream.

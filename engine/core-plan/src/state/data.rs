@@ -882,11 +882,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn keeps(&self, cap: Capability) -> bool {
         (self.state.as_ref()).is_some_and(|state| cap.ticket() >= state.kept_from)
     }
-    /// Whether `cap` was issued by the turn of the last `reset` or after it.
-    #[cfg(any(exact_data_actor, not(exact_core_product)))]
-    pub fn follows_reset(&self, cap: Capability) -> bool {
-        (self.state.as_ref()).is_some_and(|state| cap.ticket() >= state.reset_at)
-    }
     pub fn work_state(&self, cap: Capability) -> TicketState {
         self.data().map_or(TicketState::Unknown, |d| d.state(cap))
     }

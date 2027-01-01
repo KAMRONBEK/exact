@@ -94,8 +94,13 @@ session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
 generation. In a macOS account app or an iOS account development build, each window owns one worker
 with its own realm, reply queue and readers. Closing a window drops its worker.
 A login change drops every worker. A navigation reset retires only that
-window’s actor. Check with `account_readers_follow_their_window_and_login`. When the door queues a call, the engine’s
-ticket boundary identifies calls from before the last reset. Calls from the
+window’s actor. Check with `account_readers_follow_their_window_and_login`.
+A window records each mutation when the action sends it. Its send number
+identifies the login even if the mutation waits in a queue and receives a
+ticket after the reset. Reads use their ticket number. A guarded reset
+ends old sends in every window, and an unguarded reset ends them only in
+the window that reset. The engine issues each failure under the current
+reply authority, including for calls already dispatched. Calls from the
 reset action itself belong to the new epoch. The worker checks the issuing
 epoch before dispatch and the door checks it again at delivery, even after
 waiting for the store lease. A token refresh preserves the login and realm.

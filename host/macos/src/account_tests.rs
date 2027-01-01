@@ -1344,7 +1344,7 @@ export async function visit(draft: string): Promise<number> {
             dir,
             Some(&compiled.map),
             &config,
-            true,
+            crate::select::Session::Account,
             release,
             None,
         )
@@ -1352,7 +1352,7 @@ export async function visit(draft: string): Promise<number> {
         .ibc;
         assert!(exact_apple_tool::build::app_http(bytes.as_deref()));
         let manifest = contract::Manifest::read(dir).unwrap();
-        super::admit_manifest(manifest, &compiled.plan, false, true, release).unwrap();
+        super::admit_manifest(manifest, &compiled.plan, false, true, false, release).unwrap();
     }
     fs::write(
         path,

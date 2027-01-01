@@ -1,4 +1,4 @@
-//! Resource calls that stay open for more values.
+//! Resource iterators and the session boundary for actor calls.
 
 use super::*;
 use exact_core_data::Capability;
@@ -33,5 +33,37 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map_err(ActionError::Core)?;
         self.data_mut().unwrap().spent(cap, None, Ok(()));
         Ok(())
+    }
+}
+
+#[cfg(any(exact_data_actor, not(exact_core_product)))]
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// Queue heads receive tickets at dispatch, so use the original send number for writes.
+    pub fn follows_reset(&self, cap: Capability) -> bool {
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let Some(&(ticket, sent)) = state.reset_at.as_deref() else {
+            return true;
+        };
+        self.data()
+            .and_then(|d| d.actor_send(cap))
+            .map_or(cap.ticket() >= ticket, |id| id > sent)
+    }
+
+    pub fn old_actor_send(
+        &self,
+        row: &mut usize,
+        actor: &dyn Fn(&str) -> bool,
+    ) -> Option<(Capability, &str)> {
+        let state = self.state.as_ref()?;
+        let &(_, through) = state.reset_at.as_deref()?;
+        let actor = |id| actor(self.plan.str(id));
+        let (cap, source) = self.data()?.old_actor_send(row, through, &actor)?;
+        Some((cap, self.plan.str(source)))
+    }
+
+    pub fn dispatch_actor(&mut self, cap: Capability) -> bool {
+        self.data_mut().is_some_and(|d| d.dispatch_actor(cap))
     }
 }

@@ -269,7 +269,25 @@ export function heading(room: string): string {
 }
 ```
 
-Define `component RoomList:` in `list.contract` for hostless tests, in `list.web.contract` for the web and in `list.macos.contract` for the Mac. Use a source for the web list. In the Mac file, a [device-local collection](data.md#check-which-hosts-run-it) can share the window with a status menu and an app-owned Swift module. Send the room title to a Swift provider with a mutation. In the mutation’s `then` action, write the reply to the collection. This combination runs stateless TypeScript. For a client that keeps sockets open between calls, use a session actor in a Mac app without the local collection.
+Define `component RoomList:` in `list.contract` for hostless tests, in `list.web.contract` for the web and in `list.macos.contract` for the Mac. Use a source for the web list. In the Mac file, a [device-local collection](data.md#check-which-hosts-run-it) can share the window with a status menu and an app-owned Swift module. Send the room title to a Swift provider with a mutation. In the mutation’s `then` action, write the reply to the collection. To keep workspace and room sockets open across writes, name both sources in [`dataActor.sources`](typescript.md#share-typescript-state-across-calls). Each Mac window keeps its own client. Closing the window ends its connections.
+
+For an app-managed login on the Mac, [sign the app for Keychain access](platforms/macos.md#keep-a-secret-on-the-mac) and keep the token with [`exact:secrets`](typescript.md#keep-a-secret). For example, add `statusCode` to the actor sources and call it from a resource. Replace the origin in both the grant and the request.
+
+```ts
+import { read } from "exact:secrets"
+import { fetch } from "exact:http"
+export const grants = "secret.keep chat.session\nnet.fetch https://chat.example.com"
+export async function statusCode(): Promise<number> {
+  const token = await read("chat.session")
+  if (!token) return 401
+  const response = await fetch("https://chat.example.com/me", {
+    headers: { Authorization: "Bearer " + token }
+  })
+  return response.status
+}
+```
+
+The local collection cannot fill a Contract `{secret:chat.session}` header. Omit `exactTimeout` from `exact:http` options. On the web, use an [`auth.web` cookie session](sign-in.md#sign-in-on-the-web) and let the same-origin backend add the bearer.
 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |

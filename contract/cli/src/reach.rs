@@ -57,7 +57,7 @@ pub(crate) fn from_manifest(
             errors
         };
         if !file.collections().is_empty() && !collection_actor {
-            return Err(error("This target cannot use dataActor beside this collection. On iOS and macOS the collection must belong to an account, and on Linux it must stay on the device. Remove dataActor or the collection.".into()));
+            return Err(error("This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux keep the collection on the device. Remove dataActor or the collection.".into()));
         }
         if plan
             .routes

@@ -2559,13 +2559,22 @@ Request a read-only mapping for bundled bytecode and image assets when
 Foundation can safely map the file.
 LLP 1258.002 covers signed updates.
 
-A local collection can use stateless TypeScript and app-owned Swift calls
+A local collection can use TypeScript and app-owned Swift calls
 in the same window. Pin the bytecode once at launch. Give the worker
 the plan already decoded for that window from the collection envelope.
 Route Swift calls to its module instances and ordinary calls to its
-worker. Settle replies through the collection engine so an action that
-writes a row observes the same ordering as a press. A window without
-TypeScript needs no script carrier. In an account window the account
+worker. Settle each reply and its row writes through the collection engine
+before delivering the next reply. A cancelled turn discards only its own
+writes. A window without
+TypeScript needs no script carrier.
+
+When the manifest names actor sources, give each local collection window
+its own session actor. A row commit preserves the actor and its sockets.
+Retire its requests and subscriptions on navigation reset or window close.
+Check the issuing epoch before delivering a reply. The app manages its
+own credentials with `exact:secrets` and sends requests with `exact:http`.
+
+In an account window the account
 door owns the actor. It dispatches compiled sources separately and
 does not install their libraries in the actor. Refuse direct imports
 from `exact:app` and `exact:table` there before linking.

@@ -1080,7 +1080,7 @@ fn macos_checker<'a>(
                     app_dir,
                     map,
                     config,
-                    is_origin,
+                    crate::select::Session::product(is_origin, account),
                     release,
                     packages.declared_widgets(),
                 )

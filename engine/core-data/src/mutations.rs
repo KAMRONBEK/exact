@@ -35,6 +35,29 @@ impl Send {
     }
 }
 
+/// A send belongs to this window's mutation row from acceptance through
+/// delivery. Unmounting detaches its observer but cannot change its login.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SendId {
+    seq: u64,
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub accepted: u64,
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub dispatched: bool,
+}
+
+impl SendId {
+    fn new(seq: u64) -> Self {
+        Self {
+            seq,
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            accepted: seq,
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            dispatched: false,
+        }
+    }
+}
+
 /// A send waiting or starting: its fetch row, its request (none when it cannot be
 /// assembled) and its number among all sends.
 #[derive(Clone)]
@@ -43,7 +66,7 @@ pub(crate) struct Pending {
     source: exact_plan::StrId,
     fetch: Option<usize>,
     work: Result<Work, Failure>,
-    seq: u64,
+    id: SendId,
 }
 
 /// Committed work due at the same clock runs by kind, then by index.
@@ -123,7 +146,7 @@ impl<const F: usize> Default for Completions<F> {
 #[derive(Clone, Default)]
 #[cfg_attr(debug_assertions, derive(Debug))]
 pub(crate) struct Mutation<const F: usize> {
-    pub(crate) active: Vec<(Capability, u64)>,
+    pub(crate) active: Vec<(Capability, SendId)>,
     pub(crate) waiting: VecDeque<Rc<Pending>>,
     pub(crate) follow: bool,
     // A parameterless then has no Completion. An older parallel reply can
@@ -151,18 +174,18 @@ impl<const F: usize> Mutation<F> {
         let replies = self.completions.0.iter().flatten().map(|reply| reply.seq);
         self.active
             .iter()
-            .map(|&(_, seq)| seq)
-            .chain(self.waiting.iter().map(|send| send.seq))
+            .map(|&(_, id)| id.seq)
+            .chain(self.waiting.iter().map(|send| send.id.seq))
             .chain(replies)
             .chain((self.follow && self.front().is_none()).then_some(self.follow_seq))
     }
 
     pub(super) fn detach(&mut self) {
-        for (_, seq) in &mut self.active {
-            *seq = DETACHED;
+        for (_, id) in &mut self.active {
+            id.seq = DETACHED;
         }
         for pending in &mut self.waiting {
-            Rc::make_mut(pending).seq = DETACHED;
+            Rc::make_mut(pending).id.seq = DETACHED;
         }
         #[cfg(exact_send_keys)]
         {
@@ -178,7 +201,7 @@ impl<const F: usize> Mutation<F> {
     fn observed<const OWNERS: usize>(&self) -> bool {
         self.active
             .last()
-            .is_some_and(|(_, seq)| OWNERS == 0 || *seq != DETACHED)
+            .is_some_and(|(_, id)| OWNERS == 0 || id.seq != DETACHED)
     }
 
     fn pending<const OWNERS: usize>(&self) -> bool {
@@ -186,7 +209,7 @@ impl<const F: usize> Mutation<F> {
             || self
                 .waiting
                 .back()
-                .is_some_and(|p| OWNERS == 0 || p.seq != DETACHED)
+                .is_some_and(|p| OWNERS == 0 || p.id.seq != DETACHED)
     }
 
     // A visible failure still needs its status cell reset on unmount.
@@ -238,7 +261,7 @@ impl<const F: usize> Mutation<F> {
 
     pub(crate) fn take_sequence(&mut self, cap: Capability) -> Option<u64> {
         let index = self.active.iter().position(|(live, _)| *live == cap)?;
-        Some(self.active.remove(index).1)
+        Some(self.active.remove(index).1.seq)
     }
 
     // Each accepted failure, and each reply that `then` takes, gets its own action. In
@@ -298,9 +321,9 @@ impl<const F: usize> Mutation<F> {
         out: &mut Vec<u8>,
     ) {
         out.extend_from_slice(&(self.active.len() as u64).to_le_bytes());
-        for (cap, seq) in &self.active {
+        for (cap, id) in &self.active {
             if OWNERS != 0 {
-                out.push(u8::from(*seq == DETACHED));
+                out.push(u8::from(id.seq == DETACHED));
             }
             push_ticket(ticket_map, cap.ticket(), out);
         }
@@ -308,7 +331,7 @@ impl<const F: usize> Mutation<F> {
         for pending in &self.waiting {
             out.extend_from_slice(&pending.source.0.to_le_bytes());
             if OWNERS != 0 {
-                out.push(u8::from(pending.seq == DETACHED));
+                out.push(u8::from(pending.id.seq == DETACHED));
             }
             out.push(u8::from(pending.work.is_ok()));
         }
@@ -714,7 +737,7 @@ impl<
                 source,
                 fetch,
                 work,
-                seq: result.sent,
+                id: SendId::new(result.sent),
             };
             let mut delta = 1;
             match row.mode {
@@ -822,8 +845,8 @@ impl<
             }
             let capability = prepared.issue(turn)?;
             // Assigning a newest slot withdraws its pending opens.
-            if (OWNERS != 0 && pending.seq == DETACHED) || changes.opening.contains_key(&index) {
-                candidate.active.push((capability, pending.seq));
+            if (OWNERS != 0 && pending.id.seq == DETACHED) || changes.opening.contains_key(&index) {
+                candidate.active.push((capability, pending.id));
             } else {
                 prepared.retire(turn, capability)?;
             }
@@ -863,7 +886,7 @@ impl<const F: usize> MutationChanges<F> {
         let cause = match &pending.work {
             Ok(_) => {
                 // A send that starts clears the failure an earlier one left.
-                if OWNERS == 0 || pending.seq != DETACHED {
+                if OWNERS == 0 || pending.id.seq != DETACHED {
                     candidate.failure = None;
                     *self.opening.entry(index).or_default() += 1;
                 }
@@ -872,7 +895,7 @@ impl<const F: usize> MutationChanges<F> {
             }
             Err(cause) => cause.clone(),
         };
-        candidate.conclude::<OWNERS>(plan, data.declaration(index), pending.seq, Err(cause));
+        candidate.conclude::<OWNERS>(plan, data.declaration(index), pending.id.seq, Err(cause));
         self.adjust_refreshes(data, plan, index, -1, Some(false))
     }
 }

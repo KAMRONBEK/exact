@@ -1348,6 +1348,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // The turn's own requests take their tickets later, so their answers are kept.
         if turn_did_reset {
             state.end_kept();
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            if let Some(data) = &state.data {
+                state.reset_at = Some(Box::new((state.kept_from, data.send_count())));
+            }
         }
         if let Some(data) = state.data.as_mut().filter(|_| DATA) {
             // Installing the turn notes the answers that it brings.

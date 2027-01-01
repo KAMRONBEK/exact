@@ -197,9 +197,9 @@ struct State {
     kept_seed: Option<Box<exact_core_data::kept::KeptImage>>,
     /// The first ticket whose answer may be kept. Earlier requests were sent before a `reset`.
     kept_from: u64,
-    /// The first ticket of the turn of the last `reset`. The realm of an earlier call has ended.
+    /// The first new read ticket and the last old send number at a local or guarded reset.
     #[cfg(any(exact_data_actor, not(exact_core_product)))]
-    reset_at: u64,
+    reset_at: Option<Box<(u64, u64)>>,
     #[cfg(not(exact_core_no_std))]
     action_hook: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::ActionHook>>>,
     #[cfg(not(exact_core_no_std))]
@@ -252,10 +252,6 @@ impl State {
         self.guards_ask = true;
         self.kept_seed = None;
         self.kept_from = self.data.as_ref().map_or(0, |data| data.next_ticket());
-        #[cfg(any(exact_data_actor, not(exact_core_product)))]
-        {
-            self.reset_at = self.kept_from;
-        }
     }
     fn routes_mut(&mut self) -> Option<&mut exact_core_eval::routes::Routes> {
         Some(self.routes.as_mut()?.0.as_mut().borrow_mut())

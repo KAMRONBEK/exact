@@ -274,6 +274,8 @@ than the beta still needs that reason answered.
   `exact test` runs it. Under the same waiver the owner released retained
   sources with grant-scoped HTTP and awaited module calls in standalone
   Android APKs built from source.
+  Under the same waiver the owner released a session actor beside a device-local
+  Mac collection, including WebSockets and app-managed Keychain credentials.
   In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,

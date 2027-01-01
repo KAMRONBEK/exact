@@ -1,6 +1,6 @@
 //! Ordinary app calls are owned by one per-session worker (LLP 1252).
 use crate::links::{bindings, hooks};
-use crate::select::SelectedPlan;
+use crate::select::{SelectedPlan, Session};
 use crate::{MacosAdmissionRefusal, MacosAppConfig};
 use exact_apple_tool::{
     build::{app_code, mac_store::Package, queries},
@@ -42,9 +42,17 @@ pub fn compile(
     release: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     let widgets = exact_apple_tool::mac_widgets::select(dir, plan)?;
-    compile_mapped(plan, dir, None, config, origin, release, widgets.as_ref())
-        .map(|provider| provider.ibc)
-        .map_err(|refusal| refusal.message)
+    compile_mapped(
+        plan,
+        dir,
+        None,
+        config,
+        Session::product(origin, false),
+        release,
+        widgets.as_ref(),
+    )
+    .map(|provider| provider.ibc)
+    .map_err(|refusal| refusal.message)
 }
 
 fn app_refusal(dir: &Path, error: exact_js_ts_build::BuildError) -> MacosAdmissionRefusal {
@@ -89,11 +97,12 @@ pub(crate) fn compile_mapped(
     dir: &Path,
     map: Option<&contract::SourceMap>,
     config: &MacosAppConfig,
-    origin: bool,
+    session: Session,
     release: bool,
     widgets: Option<&exact_apple_tool::mac_widgets::MacWidgets>,
 ) -> Result<Provider, MacosAdmissionRefusal> {
     use exact_apple_tool::build::native_views::local;
+    let origin = matches!(session, Session::Origin | Session::Account);
     if map.is_some_and(|m| m.preview_launch().is_some()) && !exact_core_plan::has_app_sources(plan)
     {
         return Ok(Provider::default());
@@ -103,10 +112,6 @@ pub(crate) fn compile_mapped(
         "Use Browser in a standalone app without collections.");
     reject_if!(origin && map.is_some_and(|m| m.imports_module_stream()) =>
         "In a macOS collection app, read the module stream in a Contract resource instead of app.ts.");
-    let account_actor = origin
-        && map
-            .and_then(|map| map.admitted_manifest())
-            .is_some_and(|(manifest, _)| !manifest.data_actor().is_empty());
     reject_if!(origin && config.store =>
         "Use store.rs in a Mac app without a collection, or remove host.macos.store.");
     let signatures = widgets
@@ -296,7 +301,7 @@ pub(crate) fn compile_mapped(
         exact_apple_tool::build::admit_release_sockets(&dir.join("app.ts"), &bytes)?;
     }
     let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
-    if account_actor {
+    if matches!(session, Session::Account) && !actor.is_empty() {
         exact_apple_tool::build::admit_account_actor(&bytes)?;
         reject_if!(uses_direct =>
             "A macOS account dataActor cannot use `exact:app` or `exact:table`. Export a compiled source and call it from Contract.");

@@ -274,7 +274,7 @@ pub fn build_dev_launch(
         &app_dir,
         Some(&compiled.map),
         &config,
-        false,
+        crate::select::Session::App,
         false,
         None,
     )?
@@ -570,9 +570,16 @@ export async function label() { return await read("vault.key") === null ? "" : "
     write("app.contract", &with_store);
     let row = preview("Row").unwrap();
     let config = MacosAppConfig::load_mapped(dir, Some(&row.map)).unwrap();
-    let sample =
-        crate::calls::compile_mapped(&row.plan, dir, Some(&row.map), &config, false, false, None)
-            .unwrap_or_else(|e| panic!("{}", e.message));
+    let sample = crate::calls::compile_mapped(
+        &row.plan,
+        dir,
+        Some(&row.map),
+        &config,
+        crate::select::Session::App,
+        false,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{}", e.message));
     assert!(sample.ibc.is_none());
     write("app.json", &manifest.to_string());
     write("app.contract", source);

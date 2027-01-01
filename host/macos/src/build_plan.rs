@@ -225,6 +225,7 @@ pub fn record_signing_plan(
         &plan,
         standalone,
         !use_pack && account.is_some(),
+        use_pack,
         options.release,
     )
     .map_err(BuildError::Admission)?;
@@ -256,7 +257,7 @@ pub fn record_signing_plan(
             app_dir,
             Some(&map),
             &config,
-            origin,
+            crate::select::Session::product(origin, account.is_some()),
             options.release,
             packages.declared_widgets(),
         )?;

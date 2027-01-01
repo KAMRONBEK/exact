@@ -70,15 +70,14 @@ extern "C" fn now() -> f64 {
 
 unsafe extern "C" fn cancel(_: *mut c_void, _: u64) {}
 
-#[test]
-fn a_collection_answers_typescript_that_awaits_a_swift_module() {
+fn collection(source: &str) -> contract::CompiledCollection {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| {
         let path = dir.path().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     };
-    write("app.contract", APP);
+    write("app.contract", source);
     write(
         "app.json",
         r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"]}"#,
@@ -97,6 +96,12 @@ fn a_collection_answers_typescript_that_awaits_a_swift_module() {
     else {
         panic!("expected a collection")
     };
+    app
+}
+
+#[test]
+fn a_collection_answers_typescript_that_awaits_a_swift_module() {
+    let app = collection(APP);
     let code = exact_js_ibex_compile::compile_module("app.ts", CODE)
         .unwrap()
         .bytes;
@@ -118,7 +123,7 @@ fn a_collection_answers_typescript_that_awaits_a_swift_module() {
         assert!(!worker.is_null());
         assert!(exact_origin_view_live_clock(raw, now));
         open(raw, false);
-        while (*raw.cast::<Presentation>())
+        while (&*raw.cast::<Presentation>())
             .started
             .engine
             .0
@@ -153,7 +158,7 @@ fn a_collection_answers_typescript_that_awaits_a_swift_module() {
                 );
                 answered = true;
             }
-            let name = (*raw.cast::<Presentation>())
+            let name = (&*raw.cast::<Presentation>())
                 .started
                 .engine
                 .0
@@ -168,5 +173,94 @@ fn a_collection_answers_typescript_that_awaits_a_swift_module() {
         }
         exact_apple_session::mac_calls::exact_mac_calls_close(worker);
         exact_origin_view_free(raw);
+    }
+}
+
+#[test]
+fn cancelled_answer_cannot_consume_the_next_handlers_write() {
+    use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
+    let app = collection(
+        &APP.replace(
+            "resource name = heading(\"general\") as shape string else empty()",
+            r#"state name = "room"
+  mutation old as shape string
+  mutation saved as shape string then save
+  action sendBoth:
+    send old = heading("old")
+    send saved = heading("new")
+  action stop:
+    old = none
+  action save:
+    match saved:
+      case some(title):
+        write notes.add(Note(title=title))
+      case none:
+        name = "failed""#,
+        )
+        .replace(
+            "      text name",
+            r#"      text name
+      button "Send" press=sendBoth testId="send"
+      button "Stop" press=stop testId="stop""#,
+        ),
+    );
+    let code = exact_js_ibex_compile::compile_module(
+        "app.ts",
+        "export function heading(room) { return room; }",
+    )
+    .unwrap()
+    .bytes;
+    let (raw, _directory, store) = mounted_with_wakes(&app);
+    let (wake, woken) = mpsc::channel::<()>();
+    unsafe {
+        let worker = exact_origin_calls_start(
+            raw,
+            ptr::null(),
+            0,
+            code.as_ptr(),
+            code.len(),
+            ptr::null(),
+            Box::into_raw(Box::new(wake)).cast(),
+            notify,
+            release,
+        );
+        assert!(!worker.is_null());
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, false);
+        while (&*raw.cast::<Presentation>())
+            .started
+            .engine
+            .0
+            .collection_opening()
+        {
+            store.recv_timeout(Duration::from_secs(10)).unwrap();
+            (*raw.cast::<Presentation>()).pump();
+        }
+        let press = |id: &str| {
+            let e = &mut (&mut *raw.cast::<Presentation>()).started.engine.0;
+            let Ok(Answered::Node(Some(node))) = e.sync(Question::Find { test_id: id.into() })
+            else {
+                panic!("{id}")
+            };
+            assert_eq!(e.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(e.run(), Verdict::Accepted);
+        };
+        press("send");
+        let mut calls = Vec::<(u64, String)>::new();
+        modules::exact_origin_modules_take(
+            raw,
+            ptr::from_mut(&mut calls).cast(),
+            false,
+            receive,
+            cancel,
+        );
+        assert!(exact_origin_app_calls_pump(worker, raw));
+        woken.recv_timeout(Duration::from_secs(10)).unwrap();
+        press("stop");
+        assert!(exact_origin_app_calls_pump(worker, raw));
+        let unsaved = (&*raw.cast::<Presentation>()).started.engine.0.unsaved();
+        exact_apple_session::mac_calls::exact_mac_calls_close(worker);
+        exact_origin_view_free(raw);
+        assert_eq!(unsaved, 1);
     }
 }

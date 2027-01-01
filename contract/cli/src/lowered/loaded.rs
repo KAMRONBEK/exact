@@ -169,7 +169,10 @@ pub(super) fn compile_loaded_once(
     // An untargeted test runs the actor itself for either kind of collection.
     let common = requested_host.is_none() && (checking || cx.authored_test);
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
-    let device_actor = common || requested_host == Some("linux");
+    let device_actor = common
+        || requested_host == Some("linux")
+        || (requested_host == Some("macos")
+            && file.collections().iter().all(|c| c.served.is_none()));
     let streams = manifest.json.get("event_streams").is_some();
     let non_web = requested_host.is_some_and(|host| host != "web");
     let native = matches!(

@@ -602,7 +602,7 @@ book! {
         }
     }
 
-    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    #[cfg(any(not(exact_core_product), exact_push_wakes, exact_data_actor))]
     fn send_count(&self) -> u64 {
         self.sent
     }
@@ -623,6 +623,44 @@ book! {
     #[cfg(any(not(exact_core_product), exact_push_wakes))]
     fn inherit_wake(&mut self, root: u64, before: u64) {
         self.update_wakes(Some((root, before)));
+    }
+
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    fn old_actor_send(
+        &self,
+        index: &mut usize,
+        through: u64,
+        actor: &dyn Fn(exact_plan::StrId) -> bool,
+    ) -> Option<(Capability, exact_plan::StrId)> {
+        // A failure can release the next send in this same queue. Leave the
+        // cursor here until every earlier send in the row has ended.
+        while let Some(row) = self.mutations.get(*index) {
+            for &(cap, id) in &row.active {
+                if id.accepted > through {
+                    continue;
+                }
+                if let Some(Target::Mutation { source, fetch: None, .. }) = self.target(cap) {
+                    if actor(source) {
+                        return Some((cap, source));
+                    }
+                }
+            }
+            *index += 1;
+        }
+        None
+    }
+
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    fn actor_send(&self, cap: Capability) -> Option<u64> {
+        let Target::Mutation { index, .. } = self.target(cap)? else { return None };
+        self.mutations[index].active.iter().find(|(c, _)| *c == cap).map(|(_, id)| id.accepted)
+    }
+
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    fn dispatch_actor(&mut self, cap: Capability) -> bool {
+        let Some(Target::Mutation { index, .. }) = self.target(cap) else { return false };
+        self.mutations[index].active.iter_mut().find(|(c, _)| *c == cap)
+            .is_some_and(|(_, id)| !core::mem::replace(&mut id.dispatched, true))
     }
 
     /// The ticket of the next request.

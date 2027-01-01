@@ -96,6 +96,18 @@ struct PresentedApp {
     resources: crate::resources::Resources,
 }
 
+impl select::Session {
+    pub(crate) fn product(origin: bool, account: bool) -> Self {
+        if account {
+            Self::Account
+        } else if origin {
+            Self::Origin
+        } else {
+            Self::App
+        }
+    }
+}
+
 impl PresentedApp {
     fn select_modules(&self, config: &MacosAppConfig, release: bool) -> SelectedPlan {
         let views = self.packages.local_views();
@@ -105,13 +117,7 @@ impl PresentedApp {
             release,
             views,
             self.packages.calls,
-            if self.account.is_some() {
-                select::Session::Account
-            } else if self.origin_envelope.is_some() {
-                select::Session::Origin
-            } else {
-                select::Session::App
-            },
+            select::Session::product(self.origin_envelope.is_some(), self.account.is_some()),
             self.packages
                 .declared_widgets()
                 .is_some_and(|w| w.saves_values()),
