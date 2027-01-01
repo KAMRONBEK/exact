@@ -390,7 +390,9 @@ component App:
 
 Tab goes to "Name", "Address", "Card", "Expiry date", "Send" and "Help". "Send" hides itself and loses the focus, and the next Tab goes to "Help". The same happens when the focused control leaves the page or is turned off. In a toolbar or grid, its neighbour gets the focus instead. An `iframe` takes its place in this order too: Tab goes through the links and fields of its page, and then to the control after it.
 
-On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. A [toolbar or grid](controls.md#toolbars-and-grids) is one stop, whatever the `tabindex` of its buttons. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
+On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
+
+On Windows, the members of a [toolbar or grid](controls.md#toolbars-and-grids) and the radio buttons in a [`radiogroup`](controls.md#tabs-and-segmented-choices) share one Tab stop per group. The members’ own `tabindex` values apply only if you handle `keydown` on the group or on an element inside it other than a text field.
 
 `exact check windows` refuses `tabindex` on a hint opened by `interestfor` or anything inside it. It also refuses it on a box, text or picture inside a button, link or element with `press`. An `option` cannot take it either: put it on the `select` or `input`. A `text` inside another `text` needs a `press` or a nonempty `href` to take focus.
 

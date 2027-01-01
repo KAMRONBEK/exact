@@ -31,9 +31,10 @@ a host that cannot link these providers.
   apps, can read the clipboard's text with
   [`readText`](#exactclipboard), copy HTML with `writeHtml`,
   copy addresses with `writeUrl` and report changes with `clipboardKinds`.
-  These apps can copy a picture with `writeImage` and [paste one](#paste-a-picture)
-  with `readImage`. Android can also mark a copy
-  as sensitive, and iOS can let one expire.
+  They can copy a picture with `writeImage` and [paste one](#paste-a-picture)
+  with `readImage`. Linux apps with an account collection can copy pictures
+  but cannot paste them. Android can also mark a copy as sensitive, and iOS
+  can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
@@ -56,7 +57,8 @@ a host that cannot link these providers.
   can call `scheduleLocal`, `cancelLocal`, `pushSubscription`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections, installed
-  web apps and, from a Contract action, Linux and Windows apps can
+  web apps in supported browsers and, from a Contract action, Windows apps
+  and Linux apps that can post local reminders can
   [show a number on the app's icon](#show-a-number-on-the-apps-icon).
 - Standalone iOS and Android apps without collections can find nearby
   Bluetooth LE devices and exchange packets with
@@ -85,9 +87,10 @@ a host that cannot link these providers.
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
   `subscribePush` and `unsubscribePush`, and read `pushSubscription` and `pushEvents`.
-- On Linux, ordinary apps and device-local collections can call
-  `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
-  and `host.linux.drawing`.
+- Linux apps with no collection or a device-local collection can call
+  `scheduleLocal` and `cancelLocal` from Contract or `app.ts`. Call `setAppBadge`
+  and `clearAppBadge` from Contract. The [Linux reminder limits](#exactnotifications)
+  apply to all four calls.
 - Linux and macOS apps, also those with collections, can
   [open at login](#exactlogin-item) with `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
