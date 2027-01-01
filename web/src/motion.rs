@@ -206,6 +206,8 @@ pub(crate) struct Motion {
     nested: bool,
     photo_geometry: bool,
     photo_release: bool,
+    /// A `photo-transform` without a handle, which scales around the centre of its element.
+    centered: bool,
     percent_knee: bool,
     cancel_press: bool,
     /// The names of the drag timelines.
@@ -523,6 +525,7 @@ impl Motion {
         motion.surface |= motion.photo_geometry || motion.photo_release;
         motion.retune = motion.surface && exact_core_plan::presentation::changes_swipes(plan);
         motion.percent_knee = motion.surface && percent_knees(plan);
+        motion.centered = motion.surface && exact_core_plan::presentation::scales_photos(plan);
         motion.cancel_press = motion.surface && plan.strings.iter().any(cancels_presses);
         motion.swipe_haptic = motion.surface && plan.strings.iter().any(swipe_haptic);
         motion.wasm |= motion.reorder || motion.surface;
@@ -572,6 +575,7 @@ impl Motion {
                 ("liveKnee", motion.retune && motion.percent_knee),
                 ("retune", motion.retune),
                 ("surface", motion.surface),
+                ("center", motion.centered),
                 ("photo", motion.photo_geometry),
                 ("sections", sections),
                 (
@@ -781,6 +785,7 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         ("m_gp_translate_target", true),
         ("m_gp_register_dsl", true),
         ("m_gp_pointer", true),
+        ("m_gp_center", motion.centered),
         ("m_gp_retune", motion.retune),
         ("m_gp_tap_positions", motion.tap_position),
         ("m_gp_pinch", motion.pinch),

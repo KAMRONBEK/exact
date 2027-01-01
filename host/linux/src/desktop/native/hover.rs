@@ -290,18 +290,36 @@ fn class(node: u32) -> String {
 
 /// The elements that a fixed box is written in and that look different while the pointer is over it.
 /// Their widgets do not hold it, so GTK gives them no state for it.
+pub(super) struct Owners {
+    now: Option<Rc<RefCell<Vec<Owner>>>>,
+    holders: Rc<crossing::Shared<Holders>>,
+}
+
+type Owner = (Target, Rc<Holders>);
+
+/// How many fixed boxes of an element the pointer is over, and how many are pressed.
 #[derive(Default)]
-pub(super) struct Owners(Option<Rc<RefCell<Vec<Target>>>>);
+pub(super) struct Holders([Cell<u32>; 2]);
 
 impl Owners {
+    pub fn new(mounts: &rows::Mounts) -> Self {
+        Self {
+            now: None,
+            holders: mounts.holders.clone(),
+        }
+    }
+
     /// Take the elements of a new frame. A text that comes later can be the first that changes.
     pub fn follow(&mut self, fixed: &Widget, looks: &[Target]) {
-        let same = |old: &Rc<RefCell<Vec<Target>>>| *old.borrow() == looks;
-        if self.0.as_ref().map_or(looks.is_empty(), same) {
+        let same = |old: &Rc<RefCell<Vec<Owner>>>| {
+            let old = old.borrow();
+            old.iter().map(|(owner, _)| owner).eq(looks)
+        };
+        if self.now.as_ref().map_or(looks.is_empty(), same) {
             return;
         }
-        let owners = self.0.get_or_insert_with(|| {
-            let owners = Rc::<RefCell<Vec<Target>>>::default();
+        let owners = self.now.get_or_insert_with(|| {
+            let owners = Rc::<RefCell<Vec<Owner>>>::default();
             let read = owners.clone();
             fixed.connect_state_flags_changed(move |fixed, before| {
                 pass(fixed, &read.borrow(), before, fixed.state_flags());
@@ -310,23 +328,41 @@ impl Owners {
         });
         let now = fixed.state_flags();
         pass(fixed, &owners.borrow(), now, Flags::empty());
-        owners.replace(looks.to_vec());
-        pass(fixed, looks, Flags::empty(), now);
+        let next = looks.iter().map(|&owner| (owner, self.holders.of(owner)));
+        owners.replace(next.collect());
+        pass(fixed, &owners.borrow(), Flags::empty(), now);
     }
 }
 
-/// Give `owners` what changes in the states of the pointer over a fixed box.
-fn pass(fixed: &Widget, owners: &[Target], before: Flags, now: Flags) {
-    let pointed = Flags::PRELIGHT | Flags::ACTIVE;
-    let (before, now) = (before & pointed, now & pointed);
-    let Some(root) = fixed.root().filter(|_| before != now) else {
+/// Give `owners` what changes in the states of the pointer over a fixed box. An owner keeps a state
+/// until the last of its fixed boxes has lost it.
+fn pass(fixed: &Widget, owners: &[Owner], before: Flags, now: Flags) {
+    let changed = (before ^ now) & (Flags::PRELIGHT | Flags::ACTIVE);
+    if changed.is_empty() {
         return;
-    };
-    for owner in owners {
-        if let Some(owner) = named(root.upcast_ref(), *owner) {
-            let owner = front(&owner);
-            owner.set_state_flags(now - before, false);
-            owner.unset_state_flags(before - now);
+    }
+    let root = fixed.root();
+    for (owner, holders) in owners {
+        let widget = root
+            .as_ref()
+            .and_then(|root| named(root.upcast_ref(), *owner));
+        let widget = widget.as_ref().map(front);
+        for (flag, holders) in [Flags::PRELIGHT, Flags::ACTIVE].into_iter().zip(&holders.0) {
+            if !changed.contains(flag) {
+                continue;
+            }
+            let on = now.contains(flag);
+            let count = holders.get();
+            holders.set(if on {
+                count + 1
+            } else {
+                count.saturating_sub(1)
+            });
+            match &widget {
+                Some(widget) if on => widget.set_state_flags(flag, false),
+                Some(widget) if holders.get() == 0 => widget.unset_state_flags(flag),
+                _ => (),
+            }
         }
     }
 }

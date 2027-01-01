@@ -44,7 +44,7 @@ const app = `component App:
       button "Percentage" testId="percent" press=choose(3)
       button "Left only" testId="left" press=choose(2)
       button "Reset" testId="reset" press=choose(0)
-      box testId="photo" width=200 height=120 opacity=shade scale=1 translate="0px 0px" transition="scale 2s linear, translate 2s linear, opacity 2s linear" gesture="photo-transform(cx=100, cy=60)" transformrelease=drop
+      box testId="photo" width=200 height=120 opacity=shade scale=1 translate="0px 0px" transition="scale 2s linear, translate 2s linear, opacity 2s linear" gesture="photo-transform" transformrelease=drop
       box testId="mail" width=300 height=60 gesture="swipe(left)" swipeleft=note("l"):
         button "Mail" gesture="long-press" longpress=note("h") press=note("p") width=300 height=60
       button testId="outer" gesture="long-press" longpress=note("h") press=note("p") width=300 height=60:
@@ -52,14 +52,14 @@ const app = `component App:
           text "Outer"
 `;
 
-async function withPage(run, engine) {
+async function withPage(run, engine, contract = app) {
   const folder = mkdtempSync(join(tmpdir(), 'exact-gesture-hold-'));
   let browser;
   try {
     const source = join(folder, 'app');
     mkdirSync(source);
     copyFileSync(new URL('../../apps/hello/app.json', import.meta.url), join(source, 'app.json'));
-    writeFileSync(join(source, 'app.contract'), app);
+    writeFileSync(join(source, 'app.contract'), contract);
     browser = await suiteBrowser(engine);
     const page = await publishedPage(source, join(folder, 'site'), browser);
     const errors = [];
@@ -271,3 +271,51 @@ test('a held swipe takes a new knee and returns when it loses its direction', ()
   expect(await distance()).toBe(0);
   expect(await said(page)).toBe('R');
 }));
+
+test('a pinch keeps the point between the fingers, and cx and cy move it from the centre', async () => {
+  const photo = (id, gesture, place) => `box testId="${id}" width=300 height=120 ${place} background-color="#334455" gesture="${gesture}" transformrelease=drop`;
+  await withPage(async page => {
+    const cdp = await page.context().newCDPSession(page);
+    const pinch = async (id, [dx, dy]) => {
+      const element = page.getByTestId(id);
+      await element.scrollIntoViewIfNeeded();
+      const look = () => element.evaluate(async el => {
+        for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
+        const {left, top, width, height} = el.getBoundingClientRect();
+        return [left + width / 2, top + height / 2, width / el.offsetWidth];
+      });
+      const [x, y, scale] = await look();
+      const touch = (type, apart) => cdp.send('Input.dispatchTouchEvent', {type,
+        touchPoints: apart === undefined ? [] : [-apart, apart].map((by, id) => ({id, x: x + dx + by, y: y + dy}))});
+      await touch('touchStart', 20);
+      for (const apart of [25, 30, 40]) await touch('touchMove', apart);
+      const [left, top, held] = await look();
+      await touch('touchEnd');
+      await page.waitForFunction(id => !document.querySelector(`[data-testid=${id}]`).getAnimations().length, id);
+      expect(held / scale).toBeCloseTo(2, 2);
+      return [left - x, top - y];
+    };
+    const near = ([x, y], [wantedX, wantedY]) => {
+      expect(x).toBeCloseTo(wantedX, 1);
+      expect(y).toBeCloseTo(wantedY, 1);
+    };
+    // At twice the size, the centre moves away from the fingers by as much as it was from them.
+    near(await pinch('middle', [0, 0]), [0, 0]);
+    near(await pinch('middle', [-40, -20]), [40, 20]);
+    near(await pinch('moved', [-40, -20]), [40, 20]);
+    // The computed value is 3.5e-07px.
+    near(await pinch('hair', [-40, -20]), [40, 20]);
+    near(await pinch('origin', [-40, -20]), [140, 50]);
+  }, 'chromium', `component App:
+  state said = ""
+  action drop(x: number, y: number, s: number, vx: number, vy: number, vs: number):
+    said = "dropped"
+  view:
+    column width=400 padding=40 gap=20:
+      text said
+      ${photo('middle', 'photo-transform', '')}
+      ${photo('moved', 'photo-transform', 'translate="10% 12px"')}
+      ${photo('hair', 'photo-transform', 'translate="0.00000035px 12px"')}
+      ${photo('origin', 'photo-transform(cx=100, cy=30)', '')}
+`);
+});

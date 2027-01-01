@@ -87,6 +87,22 @@ impl GestureRuntime {
         None
     }
 
+    /// Give the centre of `node` without its translation, in the space of the contacts, before a
+    /// contact begins on it. A photo that is being moved keeps the one it began with.
+    pub fn center(&mut self, node: u64, at: [f64; 2]) {
+        for pid in super::programs_on(&self.by_gesture, node) {
+            if let Some(RegisteredProgram::TransformPair {
+                program,
+                offset,
+                active: None,
+                ..
+            }) = self.programs.get_mut(pid)
+            {
+                program.center = [offset[0] + at[0], offset[1] + at[1]];
+            }
+        }
+    }
+
     /// Give the layout width of `node`, before a contact begins on it. A knee in percent keeps
     /// the distance of that width while a contact belongs to its recognizer.
     pub fn measure(&mut self, node: u64, width: f64) {

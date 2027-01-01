@@ -162,8 +162,7 @@ fn listen(widget: &Widget, c: &Control, tx: &Sender<Action>) {
     let gesture = gtk4::GestureClick::new();
     let clicks = Rc::<aim::Clicks>::default();
     let target = c.target;
-    let presses = clicks.clone();
-    gesture.connect_pressed(move |gesture, n, _, _| presses.pressed(gesture, n));
+    clicks.follow(&gesture);
     let (input, mouse) = (tx.clone(), c.meta.mouse_press);
     gesture.connect_released(move |gesture, _, x, y| {
         let widget = gesture.widget().filter(|w| w.contains(x, y));

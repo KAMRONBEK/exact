@@ -566,6 +566,6 @@ component App:
     for class in ["Fades", chosen] {
         assert_eq!(refused(&page(class, "")), "");
         let more = refused(&page(class, r#" data-kind="page""#));
-        assert!(more.contains("Dataset"), "{more}");
+        assert!(more.contains("`data-*`"), "{more}");
     }
 }

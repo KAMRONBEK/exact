@@ -115,7 +115,7 @@ fn a_colour_input_is_a_button_of_the_standard_program() {
         assert_eq!(admit(&page(accepted), &app).unwrap(), Runner::Standard);
     }
     let message = refused(&page("alpha=true"));
-    assert!(message.contains("Alpha"), "{message}");
+    assert!(message.contains("`alpha`"), "{message}");
     for event in ["submit=down", "compositionstart=start"] {
         let message = refused(&page(event));
         assert!(message.contains("Handle `change`"), "{message}");
@@ -159,18 +159,18 @@ fn a_field_takes_a_hint_size_and_no_other_data() {
     let sized = refused(&field("textarea", " field-sizing=\"content\""));
     assert!(sized.contains("field-sizing"), "{sized}");
     let more = refused(&field("input", " data-kind=\"search\""));
-    assert!(more.contains("Dataset"), "{more}");
+    assert!(more.contains("`data-*`"), "{more}");
     for size in ["0", "128", "x"] {
         let mut plan = field("input", "");
         let at = plan.strings.iter().position(|s| s == "16").unwrap();
         plan.strings.set(at, size);
-        assert!(refused(&plan).contains("Dataset"), "{size}");
+        assert!(refused(&plan).contains("`data-*`"), "{size}");
     }
     // A colour well has no hint. The compiler refuses this, so the plan is changed by hand.
     let mut plan = field("input type=\"email\"", "");
     let at = plan.strings.iter().position(|s| s == "email").unwrap();
     plan.strings.set(at, "color");
-    assert!(refused(&plan).contains("Dataset"));
+    assert!(refused(&plan).contains("`data-*`"));
 }
 
 const SOURCE: &str = r##"decoration comment color="#15803d" font-style="italic"

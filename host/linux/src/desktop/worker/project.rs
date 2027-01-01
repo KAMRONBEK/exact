@@ -247,6 +247,8 @@ pub(super) fn project<const MOTION: bool>(
     let mut controls = Vec::new();
     let mut delegated = std::collections::HashSet::new();
     let mut groups = HashMap::new();
+    // The buttons that hold something.
+    let mut buttons = HashMap::<u32, crate::Rect>::new();
     let mut unsupported = None;
     let mut unread = None;
     let mut movers = std::collections::HashSet::new();
@@ -409,6 +411,7 @@ pub(super) fn project<const MOTION: bool>(
         let row = lines.and_then(|rows| rows.get(&node)).copied();
         let mut group = false;
         let mut passive = false;
+        let mut widens = false;
         let mut in_button = false;
         let mut port = None;
         // The box that holds a fixed box is the first that can move it.
@@ -498,8 +501,7 @@ pub(super) fn project<const MOTION: bool>(
                     .clone()
                     .filter_map(|id| {
                         let meta = companion.node(id)?;
-                        let hears = meta.has_hover && !meta.pointer_ignored;
-                        hears.then_some((named(id)?, layers::crosses(meta)))
+                        (meta.has_hover).then_some((named(id)?, layers::crosses(meta)))
                     })
                     .collect(),
                 looks: path
@@ -856,6 +858,21 @@ pub(super) fn project<const MOTION: bool>(
                 let holds = holds || fades || lifted || meta.anchor_name || row.is_some();
                 // Only a box with a role can have actions.
                 let plain = role == Role::None || native::structure(role).is_none() && !offers(node);
+                // A box without a look of its own still takes the pointer where the element around it
+                // does not: outside its button, and in an element that ignores the pointer.
+                let outside = || {
+                    let mut around = std::iter::successors(Some(node), |&id| scene.parent(id));
+                    let button = around.find_map(|id| buttons.get(&id));
+                    button.is_some_and(|area| area.intersect(rect) != rect)
+                };
+                let ignored = || {
+                    let around = scene.parent(node).and_then(|id| companion.node(id));
+                    around.is_some_and(|around| around.pointer_ignored)
+                };
+                widens = passive
+                    && !meta.pointer_ignored
+                    && (!buttons.is_empty() && outside() || ignored());
+                passive &= !widens;
                 if passive && !holds && plain {
                     return false;
                 }
@@ -874,7 +891,7 @@ pub(super) fn project<const MOTION: bool>(
             let parts = &mut inner.get_or_insert_with(Default::default).parts;
             parts.line_looks = line_looks;
         }
-        let spills = (MOTION || hovers || fades) && !clips;
+        let spills = (MOTION || hovers || fades || widens) && !clips;
         // A box that has lost its last child still holds that child's exit, one with `hover` tells
         // of the pointer over a fixed box in it, and what the window puts elsewhere still inherits
         // from a box without an area.
@@ -937,6 +954,9 @@ pub(super) fn project<const MOTION: bool>(
                 _ => inside,
             };
             groups.insert(node, (target, rect, hidden, within));
+            if kind == Kind::Pressable {
+                buttons.insert(node, rect);
+            }
             // Shift the port while keeping children relative to its original origin.
             if let Some((_, amount)) = host.nav.expand.iter().find(|(id, _)| *id == node) {
                 rect.y -= amount;

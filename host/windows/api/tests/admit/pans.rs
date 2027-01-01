@@ -84,7 +84,7 @@ fn windows_names_the_drags_that_it_cannot_follow() {
     ] {
         let why = refused(&page(body));
         assert!(why.contains(remedy), "{body}: {why}");
-        assert!(!why.contains("Dataset"), "{body}: {why}");
+        assert!(!why.contains("`data-*`"), "{body}: {why}");
         assert_eq!(why.lines().count(), 1, "{body}: {why}");
     }
 }
@@ -113,5 +113,5 @@ component App:
     };
     assert_eq!(refused(&page("")), "");
     let more = refused(&page(" data-kind=\"page\""));
-    assert!(more.contains("Dataset"), "{more}");
+    assert!(more.contains("`data-*`"), "{more}");
 }

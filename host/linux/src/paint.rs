@@ -135,7 +135,12 @@ impl Control {
 
     /// Whether pointer input at a point of the frame reaches this control.
     pub fn covers(&self, x: i32, y: i32) -> bool {
-        !self.pointer_ignored && self.rect.intersect(self.clip).contains(x, y)
+        !self.pointer_ignored && self.holds(x, y)
+    }
+
+    /// Whether its visible part holds a point of the frame.
+    pub(crate) fn holds(&self, x: i32, y: i32) -> bool {
+        self.rect.intersect(self.clip).contains(x, y)
     }
 }
 
@@ -1105,7 +1110,7 @@ fn node<'scene, const HARDWARE: bool>(
     #[cfg(feature = "drawn-elsewhere")]
     let hovers = hovers || native.hovers(id);
     #[cfg(feature = "pointing")]
-    if !ignored && (hovers || !out.hovers.is_empty()) {
+    if hovers || !ignored && !out.hovers.is_empty() {
         let mut hit = target();
         hit.cover_only = !hovers;
         // A pose can move a box over a listener when its layer closes.

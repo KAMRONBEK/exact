@@ -107,8 +107,13 @@ pub(crate) fn node_styles(
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
         let binding = || crate::mode::style(plan, &plan.node(exact_plan::NodesId(site)), id);
-        let hint = || binding().is_some_and(|b| changing_hint(plan, &b));
-        if part(id).is_some() && !hint()
+        let custom = || {
+            let arm = plan.node(exact_plan::NodesId(site)).arm;
+            binding().is_some_and(|b| {
+                changing_hint(plan, &b) || crate::bindings::styles::open_press_number(plan, &b, arm)
+            })
+        };
+        if part(id).is_some() && !custom()
             || census.pointer.supplies_default(site, id)
             || (svg_region(node.node_type) && region_length(id))
         {
@@ -680,6 +685,8 @@ pub(crate) const fn css_name(id: StyleId) -> &'static str {
         StyleId::PressHaptic => return "--exact-press-haptic",
         StyleId::DragTimeline => return "--exact-drag",
         StyleId::PlaceholderColor => return "--exact-placeholder",
+        StyleId::PressOpacityTo => return "--exact-press-opacity",
+        StyleId::PressScale => return "--exact-press-scale",
         StyleId::TouchCallout => return "-webkit-touch-callout",
         StyleId::FontSmoothing => return "-webkit-font-smoothing",
         StyleId::TintColor => return "color",
@@ -804,11 +811,17 @@ pub(crate) fn own_declaration(
         if id == StyleId::TranslateZ && (style.translate_z == 0.0 || plan.facts.motion.enabled()) {
             return Ok(String::new());
         }
-        if id == StyleId::PlaceholderColor {
+        // A custom property, which a rule of the element reads.
+        let printer = match id {
+            StyleId::PlaceholderColor => Some(Printer::Color),
+            StyleId::PressOpacityTo | StyleId::PressScale => Some(Printer::Number),
+            _ => None,
+        };
+        if let Some(printer) = printer {
             if !style.mask.has(id) {
                 return Ok(String::new());
             }
-            let text = value(style, id, Printer::Color, plan)?;
+            let text = value(style, id, printer, plan)?;
             return Ok(format!("{}:{text};", css_name(id)));
         }
         return Err(unsupported(id));

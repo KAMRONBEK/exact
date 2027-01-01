@@ -751,13 +751,13 @@ A state block restyles an element while it is in that state. Write it in a style
 | State | When | Rows |
 | --- | --- | --- |
 | `:hover`, `:focus-visible` | The pointer is over the element, or it has keyboard focus. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `scale`, `outline` and its longhands |
-| `:active` | The element is pressed. | `background-color`, `color`, `cursor`, `opacity`, `scale` |
+| `:active` | The element is pressed. | `background-color`, `color`, `cursor`, `opacity`, `scale`. A row can follow your app's state. |
 | `:has(:active)` | A descendant is pressed. | A literal `background-color` |
 | `:disabled`, `:checked`, `:destructive` | The matching flag is true. `:checked` also reads `aria-checked`, `aria-selected` and `aria-pressed`. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `-exact-tint-color` |
 
 Edit and Delete can share one button style. Put `:destructive:` in the style and write `destructive=true` on Delete. If the flag changes, the style follows it. Where several states set the same property, `:disabled` wins over `:checked`, which wins over `:destructive`. Only a `button` can use a style with `:destructive:`.
 
-On the web, `:hover` rows apply only on a device whose pointer can hover, so a tap on a phone doesn't leave them on. `:hover` and `:focus-visible` rows are literals. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
+On the web, `:hover` rows apply only on a device whose pointer can hover, so a tap on a phone doesn't leave them on. `:hover` and `:focus-visible` rows are literals. In `:active`, `opacity` and `scale` also take a number that your app works out, such as `opacity=(1 / level)`, and a colour or a cursor takes a choice between literals. Keep the scale above 0: the page reports another number as an error and keeps the last one. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
 
 ```contract
 style Tool:

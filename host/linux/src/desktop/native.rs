@@ -1051,7 +1051,7 @@ impl Native {
             #[cfg(feature = "showcase")]
             region: None,
             background: Background::default(),
-            owners: hover::Owners::default(),
+            owners: hover::Owners::new(mounts),
             drawing: raster::Drawing::default(),
             parent: c.parent,
             rest: None,

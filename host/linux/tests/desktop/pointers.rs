@@ -289,7 +289,7 @@ fn a_fixed_box_names_the_elements_around_it_that_hear_hover() {
         box width=100 height=40:
           box width=100 height=40 hover=hover testId="inner":
             text "Page"
-            box hover=hover pointer-events="none":
+            box hover=hover pointer-events="none" testId="passed":
               box position="fixed" left=200 top=0 width=60 height=60 pointer-events="auto" testId="fixed":
                 text "Fixed"
 "#,
@@ -297,10 +297,14 @@ fn a_fixed_box_names_the_elements_around_it_that_hear_hover() {
     .unwrap();
     let host: Host =
         Host::boot_product(plan, "/", (), (), (320, 200), api::desktop_links()).unwrap();
-    let [outer, inner, fixed] = ["outer", "inner", "fixed"].map(|id| target(&host, id));
+    let [outer, inner, passed, fixed] =
+        ["outer", "inner", "passed", "fixed"].map(|id| target(&host, id));
     let frames = replies(host, [Action::Presented(1), Action::End]);
     let controls = &frames[0].controls;
     let shown = controls.iter().find(|c| c.target == fixed).unwrap();
     let around = shown.around.as_ref().unwrap();
-    assert_eq!(around.hovers, [(inner, false), (outer, false)]);
+    assert_eq!(
+        around.hovers,
+        [(passed, false), (inner, false), (outer, false)]
+    );
 }

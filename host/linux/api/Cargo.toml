@@ -91,4 +91,5 @@ sha2 = "0.10"
 [dev-dependencies]
 exact-linux-api = { path = ".", features = ["local-photos", "pasted", "photos", "popover-commands", "queries", "signed-live", "signed-updates", "videos"] }
 contract = { path = "../../../contract/cli" }
+contract-lower = { path = "../../../contract/lower" }
 tempfile = "3"

@@ -485,7 +485,8 @@ export async function engine({
     registerPhotoTransform(node, cx = 0, cy = 0, minScale = 1, maxScale = 4) {
       return w.m_gp_register_photo_transform?.(node, cx, cy, minScale, maxScale) ?? 0;
     },
-    /*photo{*/registerPhotoDrag(node) { return w.m_gp_register_photo_drag(node); },
+    /*center{*/center(node, at) { w.m_gp_center(node, ...at); },
+    /*}else{*//*}center*//*photo{*/registerPhotoDrag(node) { return w.m_gp_register_photo_drag(node); },
     cancelPointer(id) { w.m_gp_cancel_pointer(id); },/*}else{*//*}photo*/
     remove(programId) {
       return gpResult(w.m_gp_remove?.(programId));
@@ -679,7 +680,11 @@ export async function engine({
             /*rules{*/const first = /*}else{*//*}rules*/gestureProgram.registerDsl(key, box.$sized = sized);/*rules{*/
             rules.set(key, rulesOf(sized, first));/*}else{*//*}rules*/
           }
-          /*}else{*//*}percent*//*surface{*/if (e.isPrimary) {
+          /*}else{*//*}percent*//*center{*/for (const key of hitChainOf(el)) {
+            const box = views.get(key);
+            if (box?.$gestureDsl?.includes('photo-transform')) gestureProgram.center(key, centerOf(box));
+          }
+          /*}else{*//*}center*//*surface{*/if (e.isPrimary) {
             el.$press = e.isTrusted && {pointer, x: e.clientX, y: e.clientY};
             el.$began = el.$captures = false;
           }
@@ -878,6 +883,16 @@ export async function engine({
     },
   };
 }
+
+/*center{*/
+// The centre of an element without its translation in pixels, in the viewport. The module holds that
+// part of the translation. A scale and a rotation keep the centre.
+function centerOf(el) {
+  const rect = el.getBoundingClientRect(), shift = getComputedStyle(el).translate.match(/calc\([^)]*\)|\S+/g);
+  const pixels = axis => { const at = /(-?) ?([\d.]+(?:e-\d+)?)px/.exec(shift?.[axis]); return at ? +(at[1] + at[2]) : 0; };
+  return [rect.left + rect.width / 2 - pixels(0), rect.top + rect.height / 2 - pixels(1)];
+}
+/*}else{*//*}center*/
 
 /*photo{*/
 // The photo's border box and the clip's padding box are both measured before transforms.

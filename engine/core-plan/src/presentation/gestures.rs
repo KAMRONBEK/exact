@@ -99,6 +99,25 @@ fn known_gesture(p: &Plan, node: &NodesRow) -> Option<exact_motion::gesture::Ges
     exact_motion::gesture::parse_gesture_dsl(&spec?).ok()
 }
 
+/// Whether a gesture of this plan can be a `photo-transform`, also one that the app puts together.
+#[cfg(any(not(exact_core_product), exact_core_dynamic))]
+pub fn scales_photos(plan: &Plan) -> bool {
+    use exact_motion::gesture::{GestureClause, GestureProgram};
+    let named = |text: &str| text.contains("photo-transform");
+    plan.strings.iter().any(named)
+        && plan.nodes.iter().any(|node| {
+            may_have_gesture(plan, &node)
+                && known_gesture(plan, &node).is_none_or(|dsl| {
+                    dsl.clauses.iter().any(|clause| {
+                        matches!(
+                            clause,
+                            GestureClause::Program(GestureProgram::TransformPair(_))
+                        )
+                    })
+                })
+        })
+}
+
 /// The share of the initial distance a trackpad pinch must cross before it reports.
 pub fn pinch_threshold(spec: &str) -> Option<f64> {
     use exact_motion::gesture::{parse_gesture_dsl, GestureClause, GestureSpec};

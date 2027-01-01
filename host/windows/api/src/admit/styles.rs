@@ -4,6 +4,7 @@ use exact_core_plan::{
     presentation::transition_text, result_literals, AdmissionSite, BindingKey,
 };
 use exact_kernel_style::Color;
+use exact_linux_api::spelling::style as spelled;
 use exact_motion::{Property, Transitions};
 use exact_plan::{BindingsRow, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
@@ -241,9 +242,9 @@ impl Report<'_> {
         });
         self.moves |= timed;
         if closed.is_none() {
-            let name = css(StyleId::from_bit(b.id.into()).expect("a list"));
+            let name = spelled(StyleId::from_bit(b.id.into()).expect("a list"));
             let fixed = || {
-                format!("Windows needs a fixed `{name}`, or a choice between fixed ones. Write each one in full.")
+                format!("Windows needs a fixed {name}, or a choice between fixed ones. Write each one in full.")
             };
             self.refuse(refused.unwrap_or_else(fixed), Some(site));
         }
@@ -300,7 +301,7 @@ impl Report<'_> {
         ) {
             self.controls = true;
         }
-        let name = css(style);
+        let name = spelled(style);
         let drawn = |(nodes, styles): &(&[NodeType], &[StyleId])| {
             styles.contains(&style).then(|| {
                 nodes.contains(&on)
@@ -312,14 +313,14 @@ impl Report<'_> {
         let unframed = on == NodeType::WebView && UNFRAMED.contains(&style);
         match ONLY.iter().find_map(drawn) {
             found if found == Some(false) || unframed => {
-                let message = format!("Windows does not draw `{name}` on this element.");
+                let message = format!("Windows does not draw {name} on this element.");
                 return self.refuse(message, Some(site));
             }
             // A state and an effect that the uniform renderer draws (LLP 1172.023.007 D10, D20).
             None if self.uniform && PRESSED.contains(&style) => (),
             None if self.uniform && EFFECTS.contains(&style) => {
                 if self.host_paints(on, site) {
-                    let message = format!("Windows does not draw `{name}` on this control. Put it on a box around the control.");
+                    let message = format!("Windows does not draw {name} on this control. Put it on a box around the control.");
                     return self.refuse(message, Some(site));
                 }
             }
@@ -328,7 +329,7 @@ impl Report<'_> {
                     style,
                     StyleId::SymbolVariableValueMode | StyleId::SymbolColorRenderingMode
                 ) {
-                    return self.refuse(format!("Remove `-exact-{name}` from the Windows entry. Only iOS and macOS support this symbol mode."), Some(site));
+                    return self.refuse(format!("Remove {name} from the Windows entry. Only iOS and macOS support this symbol mode."), Some(site));
                 }
                 if style == StyleId::SymbolScale {
                     return self.refuse(
@@ -350,11 +351,11 @@ impl Report<'_> {
                 }
                 if matches!(style, StyleId::TextStrokeWidth | StyleId::TextStrokeColor) {
                     return self.refuse(
-                        format!("Windows cannot draw `-webkit-{name}`. Remove `-webkit-text-stroke` from the Windows entry."),
+                        format!("Windows cannot draw {name}. Remove `-webkit-text-stroke` from the Windows entry."),
                         Some(site),
                     );
                 }
-                let mut message = format!("Windows does not draw the style `{name}` yet.");
+                let mut message = format!("Windows does not draw the style {name} yet.");
                 if style == StyleId::SymbolEffect {
                     message.push_str(" Remove `-exact-symbol-effect` from the Windows entry.");
                 }
@@ -372,7 +373,7 @@ impl Report<'_> {
                 let node = self.plan.node(id);
                 let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
                 if self.run(on, &around) {
-                    return self.refuse(format!("Windows cannot draw `{name}` on inline text. Put it on the box around the paragraph."), Some(site));
+                    return self.refuse(format!("Windows cannot draw {name} on inline text. Put it on the box around the paragraph."), Some(site));
                 }
             }
         }
@@ -435,10 +436,10 @@ impl Report<'_> {
                     && node_bindings(self.plan, &node)
                         .any(|b| b.is_prop(exact_schema::PropId::Popover))
                 {
-                    return self.refuse(format!("Windows lifts a popover out of its container. Remove `{name}` from the popover or put it on a box inside it."), Some(site));
+                    return self.refuse(format!("Windows lifts a popover out of its container. Remove {name} from the popover or put it on a box inside it."), Some(site));
                 }
                 if moves && self.run(on, &around) {
-                    return self.refuse(format!("Windows cannot move inline text. Put `{name}` on the box around the paragraph."), Some(site));
+                    return self.refuse(format!("Windows cannot move inline text. Put {name} on the box around the paragraph."), Some(site));
                 }
             }
             let plan = self.plan;
@@ -477,25 +478,11 @@ impl Report<'_> {
         if !values.is_some_and(|all| all.iter().all(|v| v.as_str().is_some_and(drawn))) {
             let allowed = allowed.join("`, `");
             self.refuse(
-                format!("Windows draws `{name}` only as a literal `{allowed}`."),
+                format!("Windows draws {name} only as a literal `{allowed}`."),
                 Some(site),
             );
         }
     }
-}
-
-fn css(style: StyleId) -> String {
-    if style == StyleId::ExitAnimation {
-        return "-exact-exit-animation".into();
-    }
-    let mut out = String::new();
-    for ch in format!("{style:?}").chars() {
-        if ch.is_ascii_uppercase() && !out.is_empty() {
-            out.push('-');
-        }
-        out.push(ch.to_ascii_lowercase());
-    }
-    out
 }
 
 /// What a window shows between two values, beside a `transform` list.
@@ -545,8 +532,8 @@ fn transition(list: &str, on: NodeType, changes: impl Fn(StyleId) -> bool) -> Op
 fn animation(plan: &Plan, list: &str, on: NodeType, style: StyleId) -> Option<String> {
     let Some(list) = named_animations(plan, list) else {
         return Some(format!(
-            "Windows cannot read `{}` set to `{list}`. Use a keyframes rule defined in the app.",
-            css(style)
+            "Windows cannot read {} set to `{list}`. Use a keyframes rule defined in the app.",
+            spelled(style)
         ));
     };
     if list.0.is_empty() {

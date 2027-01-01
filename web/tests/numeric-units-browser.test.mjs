@@ -224,6 +224,88 @@ for (const dev of [false, true]) {
       })));
   });
 
+  test(`a pressed button takes a changing opacity and scale (dev=${dev})`, async () => {
+    const key = (name, fade, grow) => `button "${name}" appearance="none" width=80 height=40 transition="none" press=next:
+        :active:
+          opacity=${fade}
+          scale=${grow}`;
+    const source = `component App:
+  state n = 2
+  state shown = false
+  action next:
+    n = n + 2
+  state size = 0.9
+  action shrink:
+    size = size - 0.9
+  action show:
+    shown = true
+  view:
+    column:
+      button "Shrink" press=shrink
+      ${key('Small', '(1 / n)', 'size')}
+      ${key('View', '(1 / n)', '(1 + n / 10)')}
+      button "Show" press=show
+      if shown:
+        ${key('Late', '(1 / n)', '(1 + n / 10)').replaceAll('\n', '\n  ')}
+      Once(fade=(1 / n), grow=(1 + n / 10))
+      Twice(name="First", fade=(1 / n), grow=(1 + n / 10))
+      Twice(name="Second", fade=(2 / n), grow=(1 + n / 5))
+      for row in [1, 2] key=row:
+        ${key('Row', '(row / n)', '(1 + row * n / 10)').replace('"Row"', '`Row ${row}`').replaceAll('\n', '\n  ')}
+      ${key('Choice', '(n > 2 ? 0.25 : 0.5)', '(n > 2 ? 1.5 : 1 + n / 10)')}
+
+component Once(fade: number, grow: number):
+  state taps = 0
+  action next:
+    taps = taps + 1
+  view:
+    column:
+      ${key('Once', 'fade', 'grow')}
+
+component Twice(name: string, fade: number, grow: number):
+  state taps = 0
+  action next:
+    taps = taps + 1
+  view:
+    column:
+      ${key('Twice', 'fade', 'grow').replace('"Twice"', 'name')}
+`;
+    await visit('pressed', source, dev, async page => {
+      const look = button => button.evaluate(el => {
+        const { opacity, scale } = getComputedStyle(el);
+        return [opacity, scale].map(value => value === 'none' ? 1 : Number(value));
+      });
+      const press = async (name, n, [opacity, scale]) => {
+        const button = page.getByRole('button', { name, exact: true });
+        expect(await look(button), `${name} at rest`).toEqual([1, 1]);
+        const box = await button.boundingBox();
+        await page.mouse.move(box.x + 20, box.y + 20);
+        await page.mouse.down();
+        const held = await look(button);
+        // A lift elsewhere is no click, so the number stays.
+        await page.mouse.move(700, 500);
+        await page.mouse.up();
+        expect(held[0], `${name}, n=${n}`).toBeCloseTo(opacity, 4);
+        expect(held[1], `${name}, n=${n}`).toBeCloseTo(scale, 4);
+      };
+      // The first markup already has the number.
+      await press('View', 2, [0.5, 1.2]);
+      await page.getByRole('button', { name: 'Show' }).click();
+      for (const n of [2, 4]) {
+        for (const name of ['View', 'Late', 'Once', 'First', 'Row 1']) await press(name, n, [1 / n, 1 + n / 10]);
+        for (const name of ['Second', 'Row 2']) await press(name, n, [2 / n, 1 + n / 5]);
+        await press('Choice', n, n > 2 ? [0.25, 1.5] : [0.5, 1.2]);
+        await page.getByRole('button', { name: 'View', exact: true }).click();
+      }
+      // A literal scale of 0 or less is refused, so such a number changes nothing.
+      for (let i = 0; i < 2; i++) {
+        await press('Small', `size ${i}`, [1 / 6, 0.9]);
+        await page.getByRole('button', { name: 'Shrink' }).click();
+      }
+      await press('Small', 'size below 0', [1 / 6, 0.9]);
+    });
+  });
+
   test(`a shared body gives each number the style of its literal in Chrome (dev=${dev})`, async () => {
     await visit('numbers', numbers(), dev, async page => {
       const read = kind => page.evaluate(([kind, names]) => [...document.querySelectorAll(`[data-testid="${kind}"]`)]

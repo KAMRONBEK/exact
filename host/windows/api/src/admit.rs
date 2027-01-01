@@ -608,7 +608,7 @@ impl Report<'_> {
                         None if prop == PropId::TransferType => {
                             "Windows does not drag an item from one element to another. Put a Move button beside it.".into()
                         }
-                        None => format!("Windows does not support the property {prop:?} yet."),
+                        None => format!("Windows does not support the property `{}` yet.", exact_linux_api::spelling::property(prop)),
                     },
                     Some(site),
                 ),
@@ -822,13 +822,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 } else if matches!(handler.event, EventKind::Focus | EventKind::Blur) {
                     FIELD_FOCUS.into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
-                    format!("Windows does not deliver the event {:?} yet. Use `scroll` for movement and `scrollend` when it stops.", handler.event)
+                    format!("Windows does not deliver the event `{}` yet. Use `scroll` for movement and `scrollend` when it stops.", handler.event.name())
                 } else if handler.event == EventKind::Accessibilityfocuschange {
                     "Windows does not deliver `accessibilityfocuschange`. Keep the controls on screen.".into()
                 } else if matches!(handler.event, EventKind::Pinch | EventKind::Pinchrelease) {
                     format!("Windows does not deliver `{}` yet. Put buttons beside it that run the same action.", handler.event.name())
                 } else {
-                    format!("Windows does not deliver the event {:?} yet.", handler.event)
+                    format!("Windows does not deliver the event `{}` yet.", handler.event.name())
                 },
                 owner.map(|n| AdmissionSite::Node(NodesId(n as u32))),
             );

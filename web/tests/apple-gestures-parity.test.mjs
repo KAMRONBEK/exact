@@ -99,15 +99,18 @@ describe('apps/apple-gestures on exact-static-web + exact-web-motion (LLP 1215.0
 
     const animateOps = [];
     const swipeCard = makeFakeElement('swipe-card');
-    const photoCard = makeFakeElement('photo-card');
+    const photoCard = Object.assign(makeFakeElement('photo-card'), {
+      getBoundingClientRect: () => ({left: 0, top: 0, width: 300, height: 64}),
+    });
     const holdCard = makeFakeElement('hold-drag-card');
     const drawer = makeFakeElement('height-drawer');
     const sheet = makeFakeElement('detent-sheet');
     const views = new Map([[1, swipeCard], [2, photoCard], [3, drawer], [4, sheet], [5, holdCard]]);
     const idMap = new Map([[swipeCard, 1], [photoCard, 2], [drawer, 3], [sheet, 4], [holdCard, 5]]);
 
-    const prevFiles = globalThis.__files;
+    const {__files: prevFiles, getComputedStyle} = globalThis;
     globalThis.__files = (name) => (name === 'motion.wasm' ? wasmBytes : null);
+    globalThis.getComputedStyle = el => el.style;
     let mo;
     try {
       let nowMs = 0;
@@ -188,7 +191,7 @@ describe('apps/apple-gestures on exact-static-web + exact-web-motion (LLP 1215.0
       expect(commits.detent[0][0]).toBeCloseTo(-220, 0);
     } finally {
       mo?.close?.();
-      globalThis.__files = prevFiles;
+      Object.assign(globalThis, {__files: prevFiles, getComputedStyle});
     }
   }, 60_000);
 });

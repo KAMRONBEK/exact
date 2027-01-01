@@ -574,6 +574,28 @@ fn hover_leaves_once_when_disabled_or_covered_and_silently_when_removed() {
 
 #[cfg(feature = "uniform")]
 #[test]
+fn seeded_an_element_that_ignores_the_mouse_hears_it_over_its_child() {
+    let source = r#"component App:
+  state log = ""
+  action over(inside: bool):
+    log = `${log}${inside} `
+  view:
+    column:
+      box width=100 height=80 pointer-events="none" hover=over:
+        box width=100 height=40 pointer-events="auto"
+      text `Log ${log}` testId="log"
+"#;
+    let mut app = Display::boot(contract::compile(source).unwrap(), (320, 240), 96).unwrap();
+    app.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    // Below its child, the box lets the mouse through.
+    for (y, log) in [(60, "Log "), (20, "Log true "), (60, "Log true false ")] {
+        app.dispatch(Move(8, y), |f, _| Ok(f)).unwrap();
+        assert_eq!(app.host.text("log").as_deref(), Some(log), "at {y}");
+    }
+}
+
+#[cfg(feature = "uniform")]
+#[test]
 fn hover_ignores_a_plain_sibling() {
     let source = r#"component App:
   state log = false

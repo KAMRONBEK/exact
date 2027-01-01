@@ -434,24 +434,28 @@ impl Native {
 }
 
 #[test]
-fn seeded_tap_counts_one_and_restarts_the_clicks() {
-    let mut tapped = aim::Tapped::default();
-    // GTK's own count and whether the press is a touch.
+fn seeded_clicks_in_a_row_are_near_in_place_and_time() {
+    const WITHIN: (i32, i32) = (400, 5);
+    let mut tally = aim::Tally::default();
+    // The place and the time of each press.
     let presses = [
-        (1, false),
-        (2, false),
-        (3, true),
-        (4, true),
-        (5, false),
-        (6, false),
-        (1, false),
-        (2, false),
-        (1, true),
-        (1, false),
-        (2, false),
+        ((10., 10.), 1000),
+        ((14., 6.), 1400),
+        ((10., 10.), 1700),
+        // Late, then far from the first, and then near the new first.
+        ((10., 10.), 2101),
+        ((15., 10.), 2200),
+        ((19., 10.), 2300),
     ];
-    assert_eq!(
-        presses.map(|(n, touch)| tapped.count(n, touch)),
-        [1, 2, 1, 1, 1, 2, 1, 2, 1, 1, 2]
-    );
+    let counts = presses.map(|(at, time)| tally.next(at, time, WITHIN));
+    assert_eq!(counts, [1, 2, 3, 1, 1, 2]);
+    // A press that ends near by counts, and one that became a drag does not.
+    tally.stay((12., 10.), WITHIN.1);
+    assert_eq!(tally.next((15., 10.), 2400, WITHIN), 3);
+    tally.stay((40., 10.), WITHIN.1);
+    assert_eq!(tally.next((15., 10.), 2500, WITHIN), 1);
+    // The clock of the events starts again at zero.
+    tally = aim::Tally::default();
+    assert_eq!(tally.next((1., 1.), u32::MAX - 50, WITHIN), 1);
+    assert_eq!(tally.next((1., 1.), 100, WITHIN), 2);
 }

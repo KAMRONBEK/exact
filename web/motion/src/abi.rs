@@ -475,6 +475,14 @@ pub extern "C" fn m_gp_remove(program_id: u32) -> u32 {
     unsafe { codec::encode_program_events_with_status(&events, &mut GP_EVENTS) }
 }
 
+/// Gives the centre of `node` without its translation, in the coordinates of `m_gp_pointer`.
+#[no_mangle]
+pub extern "C" fn m_gp_center(node: f64, x: f64, y: f64) {
+    if let Some(id) = codec::node_from_f64(node).filter(|_| x.is_finite() && y.is_finite()) {
+        state().gestures.center(id, [x, y]);
+    }
+}
+
 /// Returns the 6-bit CSS `TouchAction` bitmask for `node` (`TouchAction::AUTO` when absent/invalid).
 #[no_mangle]
 pub extern "C" fn m_gp_touch_action(node: f64) -> u32 {

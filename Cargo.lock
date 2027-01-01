@@ -3604,6 +3604,7 @@ name = "exact-linux-api"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-lower",
  "exact-auth-oauth",
  "exact-core-link",
  "exact-core-plan",

@@ -136,10 +136,14 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             let mut top = None;
             for (index, c) in frame.hovers.iter().enumerate().rev() {
                 let target = Target::Hover(index);
-                if !c.covers(x, y) || !frame.shows(target, x, y) {
+                if !c.holds(x, y) || !frame.shows(target, x, y) {
                     continue;
                 }
-                let front = *top.get_or_insert(c.node);
+                // The pointer is over an element that ignores it only through what is inside it.
+                let front = match top {
+                    None if c.pointer_ignored => continue,
+                    _ => *top.get_or_insert(c.node),
+                };
                 if front != c.node && !self.inside(front, c.node) || !self.enabled(c.node) {
                     continue;
                 }

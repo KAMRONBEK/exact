@@ -48,10 +48,17 @@ struct Quiet {
     press: Rc<Cell<Option<(i32, f64, f64)>>>,
     /// Where it began on the surface. The press itself can move the label.
     from: (f64, f64),
+    /// Which click in a row it is.
+    count: i32,
 }
 
 impl Quiet {
-    fn new(label: Label, finger: Option<gdk::EventSequence>, event: &gdk::Event) -> Option<Self> {
+    fn new(
+        label: Label,
+        finger: Option<gdk::EventSequence>,
+        event: &gdk::Event,
+        count: i32,
+    ) -> Option<Self> {
         let from = event.position()?;
         let all = gestures(label.upcast_ref());
         let drag = all.iter().find_map(|g| g.downcast_ref::<GestureDrag>())?;
@@ -70,6 +77,7 @@ impl Quiet {
         Some(Self {
             finger,
             from,
+            count,
             drag: drag.clone(),
             click: click.clone(),
             blocked,
@@ -89,6 +97,7 @@ impl Quiet {
         let near = |(to_x, to_y): (f64, f64)| (to_x - from_x).hypot(to_y - from_y) <= PAN;
         if event.position().is_some_and(near) {
             self.drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
+            let n = n.max(self.count);
             self.click.emit_by_name::<()>("pressed", &[&n, &x, &y]);
         }
     }
@@ -106,6 +115,40 @@ impl Quiet {
 impl Drop for Quiet {
     fn drop(&mut self) {
         self.wake();
+    }
+}
+
+/// A later click in a row on a label that the presses move, which GTK takes for a first one.
+struct Repeat {
+    click: GestureClick,
+    hears: Option<SignalHandlerId>,
+}
+
+impl Repeat {
+    fn new(label: &Label, count: i32) -> Option<Self> {
+        let all = gestures(label.upcast_ref());
+        let click = all
+            .into_iter()
+            .find_map(|g| g.downcast::<GestureClick>().ok())?;
+        let told = Cell::new(false);
+        // This handler comes after the one of the label, which selects nothing at a first click.
+        let hears = click.connect_pressed(move |click: &GestureClick, n, x, y| {
+            if n < count && !told.replace(true) {
+                click.emit_by_name::<()>("pressed", &[&count, &x, &y]);
+            }
+        });
+        Some(Self {
+            click,
+            hears: Some(hears),
+        })
+    }
+}
+
+impl Drop for Repeat {
+    fn drop(&mut self) {
+        if let Some(hears) = self.hears.take() {
+            self.click.disconnect(hears);
+        }
     }
 }
 
@@ -155,6 +198,11 @@ fn takes(widget: &Widget, touch: bool) -> bool {
 /// Hold back the text of a window while something around it can take the press.
 pub(in crate::desktop) fn watch(window: &Window) {
     let quiet = RefCell::new(None::<Quiet>);
+    let repeat = RefCell::new(None::<Repeat>);
+    let (clicks, clicked) = (
+        Cell::new(aim::Tally::default()),
+        glib::WeakRef::<Label>::new(),
+    );
     let events = gtk4::EventControllerLegacy::new();
     events.set_propagation_phase(gtk4::PropagationPhase::Capture);
     events.connect_event(move |events, event| {
@@ -164,17 +212,46 @@ pub(in crate::desktop) fn watch(window: &Window) {
         let button = event.downcast_ref::<gdk::ButtonEvent>();
         let primary = touch || button.is_some_and(|button| button.button() == 1);
         let held = || primary && quiet.borrow().as_ref().is_some_and(|q| q.finger == finger);
+        let drags = event.event_type() == MotionNotify
+            && event
+                .modifier_state()
+                .contains(gdk::ModifierType::BUTTON1_MASK);
+        if let Some(at) = event.position().filter(|_| drags) {
+            let mut tally = clicks.take();
+            let settings = events.widget().map(|w| w.settings());
+            let distance = settings.map_or(0, |s| s.gtk_double_click_distance());
+            tally.stay(at, distance);
+            clicks.set(tally);
+        }
         match event.event_type() {
             // The release of a press that became a drag goes elsewhere.
             ButtonPress | TouchBegin if primary && (held() || quiet.borrow().is_none()) => {
                 let hit = events.widget().and_then(|w| gesture::hit(&w, event));
                 let label = hit.and_downcast::<Label>().filter(Label::is_selectable);
-                let label = label.filter(|label| {
-                    let mut around =
-                        std::iter::successors(Some(label.clone().upcast()), Widget::parent);
-                    around.any(|w| takes(&w, touch))
-                });
-                quiet.replace(label.and_then(|label| Quiet::new(label, finger, event)));
+                let mut tally = clicks.take();
+                if clicked.upgrade() != label {
+                    tally = aim::Tally::default();
+                    clicked.set(label.as_ref());
+                }
+                let count = label
+                    .as_ref()
+                    .map(|label| tally.press(label.upcast_ref(), event));
+                let count = count.unwrap_or(1) as i32;
+                clicks.set(tally);
+                let (held, free) = match label {
+                    Some(label) => {
+                        let mut around =
+                            std::iter::successors(Some(label.clone().upcast()), Widget::parent);
+                        match around.any(|w| takes(&w, touch)) {
+                            true => (Quiet::new(label, finger, event, count), None),
+                            false => (None, Some(label)),
+                        }
+                    }
+                    None => (None, None),
+                };
+                quiet.replace(held);
+                let free = free.filter(|_| count > 1);
+                repeat.replace(free.and_then(|label| Repeat::new(&label, count)));
             }
             ButtonRelease | TouchEnd if held() => {
                 let quiet = quiet.take();

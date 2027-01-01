@@ -117,7 +117,7 @@ fn seeded_invalid_video_does_not_hide_an_unsupported_handler() {
         "{errors:?}"
     );
     assert!(
-        errors.iter().any(|e| e.message.contains("Ended")),
+        errors.iter().any(|e| e.message.contains("`ended`")),
         "{errors:?}"
     );
 }

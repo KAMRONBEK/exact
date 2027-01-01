@@ -53,13 +53,24 @@ pub(super) fn label_click(row: &Widget) {
     click.set_button(1);
     let pressed = Rc::new(Cell::new(None));
     let start = pressed.clone();
-    click.connect_pressed(move |click, n, x, y| {
+    click.connect_pressed(move |click, _, x, y| {
         let input = label_target(click, x, y);
         if let Some(state) = input.as_ref().and_then(label_press) {
-            state.clicks.pressed(click, n);
+            state.clicks.pressed(click);
         }
         start.set(input.map(|w| w.downgrade()));
     });
+    let held = pressed.clone();
+    let moved = move |click: &gtk4::GestureClick, _: Option<&_>| {
+        let input = held.take();
+        let widget = input.as_ref().and_then(|w| w.upgrade());
+        if let Some(state) = widget.as_ref().and_then(label_press) {
+            state.clicks.moved(click);
+        }
+        held.set(input);
+    };
+    click.connect_update(moved.clone());
+    click.connect_cancel(moved);
     click.connect_released(move |click, _, x, y| {
         let Some(input) = pressed.take().and_then(|w| w.upgrade()) else {
             return;

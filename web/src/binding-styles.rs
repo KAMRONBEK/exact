@@ -22,6 +22,25 @@ pub(crate) fn has_live_shadow(plan: &Plan, site: exact_plan::NodesId) -> bool {
     bindings.any(|id| shadow_binding(&plan.binding(id)))
 }
 
+/// Whether the build does not know each number that an `:active` opacity or scale can have. The
+/// element then prints the number as a custom property, which its `:active` rule reads.
+pub(crate) fn open_press_number(
+    plan: &Plan,
+    b: &BindingsRow,
+    arm: Option<exact_plan::ArmsId>,
+) -> bool {
+    let style = StyleId::from_bit(b.id.into());
+    if !matches!(style, Some(StyleId::PressOpacityTo | StyleId::PressScale))
+        || !live_choice(plan, b)
+    {
+        return false;
+    }
+    let mut scope = Scope::at_arm(plan, arm);
+    scope.string_choices = true;
+    scope.optional_style = true;
+    crate::expr::finite(plan, b.expr, &scope, &mut |_| Ok(String::new())).is_err()
+}
+
 pub(crate) fn live_choice(plan: &Plan, b: &BindingsRow) -> bool {
     b.kind == exact_plan::BindingKind::Style
         && match StyleId::from_bit(b.id.into()) {
@@ -307,8 +326,9 @@ impl Site<'_> {
                     ..*b
                 };
                 let number = census.control_number(node_site).unwrap_or(node_site);
+                let mut rules = Vec::new();
                 let attr = format!("data-exact-press-{}", b.id);
-                let (value, _) = crate::expr::finite(plan, b.expr, &style_scope, &mut |value| {
+                let choices = crate::expr::finite(plan, b.expr, &style_scope, &mut |value| {
                     if matches!(value, exact_plan::Value::Option(None)) {
                         return Ok("null".into());
                     }
@@ -319,9 +339,58 @@ impl Site<'_> {
                     let rule = crate::projection::styles::state_paint(
                         plan, number, paint.id, &choice, selector, &css.text,
                     );
-                    census.press_rule(number, &rule);
+                    rules.push(rule);
                     Ok(quote(&key))
-                })?;
+                });
+                let value = match choices {
+                    Ok((value, _)) => value,
+                    Err(_) if takes_number(property) => {
+                        // The rule cannot hold a number that the build does not know. It reads the
+                        // number from the element.
+                        style_scope.numeric_style = Some(property);
+                        let print = &mut |value: &exact_plan::Value| {
+                            if matches!(value, exact_plan::Value::Option(None)) {
+                                return Err(format!(
+                                    "A changing {} under :active needs a number in every case",
+                                    crate::projection::styles::css_name(property)
+                                ));
+                            }
+                            let none = |n: &f64| property == StyleId::Scale && *n <= 0.0;
+                            if matches!(value, exact_plan::Value::Number(n) if none(n)) {
+                                return Err("A scale under :active needs a number above 0".into());
+                            }
+                            let (css, _) = mode::leaf(plan, &paint, value, tuples, census)?;
+                            Ok(quote(&css.text))
+                        };
+                        let (css, _) = crate::expr::finite(plan, b.expr, &style_scope, print)?;
+                        // `opacity:0.5;` becomes `--exact-press-opacity:0.5;`.
+                        let css = format!("'--exact-press-'+{css}");
+                        let css = if shaped {
+                            css
+                        } else {
+                            crate::bindings::value(plan, b.expr, scope, id, css, census)?
+                        };
+                        live_styles.push((b.id, super::ValueBinding::plain(css)));
+                        let rule = crate::projection::styles::state_paint(
+                            plan,
+                            number,
+                            paint.id,
+                            "",
+                            selector,
+                            &format!(
+                                "{}:var({})",
+                                crate::projection::styles::css_name(property),
+                                crate::projection::styles::css_name(style)
+                            ),
+                        );
+                        census.press_rule(number, &rule);
+                        return Ok(());
+                    }
+                    Err(why) => return Err(why),
+                };
+                for rule in rules {
+                    census.press_rule(number, &rule);
+                }
                 let value = crate::bindings::value(plan, b.expr, scope, id, value, census)?;
                 attrs.push(format!("'{attr}':{value}"));
             }

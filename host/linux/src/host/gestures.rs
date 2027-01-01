@@ -88,11 +88,7 @@ impl<
         bounds: Option<[f32; 4]>,
         mouse: Option<&exact_engine_api::Crossing>,
     ) -> Result<(), String> {
-        if self
-            .companion
-            .nodes
-            .get(&node)
-            .is_some_and(|m| m.has_hover && !m.pointer_ignored)
+        if self.companion.nodes.get(&node).is_some_and(|m| m.has_hover)
             && (bounds.is_none() || !self.inert(node))
         {
             self.engine.terminal_hover(node, bounds, mouse)?;

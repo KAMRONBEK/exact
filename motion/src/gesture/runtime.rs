@@ -72,6 +72,8 @@ enum RegisteredProgram {
         pinch_id: GestureId,
         rotate_id: Option<GestureId>,
         program: TransformProgram,
+        /// The authored `cx` and `cy`, from the centre of the element.
+        offset: [f64; 2],
         active: Option<ActiveTransform>,
     },
     Recognizer {
@@ -382,6 +384,7 @@ impl GestureRuntime {
                         pan_id,
                         pinch_id,
                         rotate_id,
+                        offset: p.center,
                         program: p,
                         active: None,
                     },
@@ -669,6 +672,7 @@ impl GestureRuntime {
                 rotate_id,
                 program,
                 active,
+                ..
             } => apply_transform_event(
                 *id,
                 *pan_id,

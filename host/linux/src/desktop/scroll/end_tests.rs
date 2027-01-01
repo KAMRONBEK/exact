@@ -100,9 +100,9 @@ async fn use_a_chat(hears: bool) {
     let axis = port.vadjustment();
     let at_end = |n: i32, port: i32| port - height(n);
     rests(&hand, &port, "Message 499", at_end(499, PORT)).await;
+    hand.eventually(|_| !frames.borrow().is_empty()).await;
     {
         let frames = frames.borrow();
-        assert!(!frames.is_empty(), "the test saw no frame");
         assert!(frames.iter().all(|left| left[1] == 0.), "{frames:?}");
     }
     assert!(axis.value() > 14_000.);
@@ -265,9 +265,10 @@ fn open_a_strip_at_its_end(direction: &str, name: &str) {
                 }
             };
             last(499).await;
+            hand.eventually(|_| !frames.borrow().is_empty()).await;
             {
                 let frames = frames.borrow();
-                assert!(!frames.is_empty() && frames.iter().all(|left| left[edge] == 0.));
+                assert!(frames.iter().all(|left| left[edge] == 0.));
             }
             press(&hand, "Add");
             hand.shows("Card 500").await;
@@ -503,8 +504,10 @@ fn seeded_a_sideways_scroll_that_nothing_reads_opens_at_its_end() {
                 let port = port_of(&hand, text);
                 hand.eventually(|_| gaps(&hand, &port, text).is_some_and(|gaps| gaps[edge] == 0))
                     .await;
-                let frames = frames[1 - edge].borrow();
-                assert!(!frames.is_empty() && frames.iter().all(|left| left[edge] == 0.));
+                let frames = &frames[1 - edge];
+                hand.eventually(|_| !frames.borrow().is_empty()).await;
+                let frames = frames.borrow();
+                assert!(frames.iter().all(|left| left[edge] == 0.));
             }
             hand.0.close();
         },

@@ -481,6 +481,8 @@ fn numeric_css(
         let mut takes = |n: f64| map(&Value::Number(n)).is_ok();
         let whole = bare && takes(1.0) && !takes(0.5);
         let below_zero = whole && takes(-1.0);
+        // A pressed scale is above zero.
+        let above_zero = id == Scale && !takes(0.0);
         // The compiler refuses a literal zero for a count and for a weight.
         let positive = matches!(id, Orphans | Widows | ColumnCount);
         let checked = |js: &str, signed| {
@@ -491,6 +493,7 @@ fn numeric_css(
                 (true, false) if positive => "||!v||v!==(v&65535)",
                 (true, false) if id == FontWeight => "||!v||v>1000||v!==(v&65535)",
                 (true, false) => "||v!==(v&65535)",
+                (false, _) if above_zero => "||v<=0",
                 (false, true) => "",
                 (false, false) => "||v<0",
             };

@@ -309,7 +309,9 @@ pub struct SingleProgram {
 pub struct TransformProgram {
     /// Bound node ID.
     pub node: u64,
-    /// Node transform-origin center `[cx, cy]` in viewport logical px.
+    /// The point that a pinch scales around while the element has no translation, in the space of
+    /// the contacts. [`GestureRuntime::center`](super::GestureRuntime::center) moves it there when
+    /// the host gives the contacts in another space than the element's.
     pub center: [f64; 2],
     /// Minimum scale (`> 0.0`).
     pub min_scale: f64,

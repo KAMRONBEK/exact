@@ -53,6 +53,25 @@ fn a_page_measures_its_elements_or_keeps_the_rules_of_a_swipe_only_when_it_says_
 }
 
 #[test]
+fn a_page_finds_the_centre_of_a_photo_only_for_its_gesture() {
+    for (gesture, centered) in [
+        (r#""photo-transform""#, true),
+        (r#""tap(taps=2); photo-transform(max-scale=3)""#, true),
+        (r#"(n > 1 ? "photo-transform" : "pan(x)")"#, true),
+        ("`photo-transform(max-scale=${n})`", true),
+        (r#""swipe(both, knee=64, commit=200)""#, false),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 1\n  action more:\n    n = n + 1\n  view:\n    column:\n      button \"Try photo-transform\" press=more\n      box gesture={gesture} width=50\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let motion = Motion::admit(&Plan::new(&plan), &mut Default::default());
+        assert!(motion.surface);
+        assert_eq!(motion.centered, centered, "{gesture}");
+    }
+}
+
+#[test]
 fn a_fixed_swipe_beside_a_changing_sheet_needs_no_retune_module() {
     for (gesture, retune) in [
         (
