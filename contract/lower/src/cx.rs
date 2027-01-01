@@ -431,15 +431,15 @@ pub(crate) fn check_range(row: StyleId, probe: &StyleProps) -> Result<(), StyleV
 
 /// Paint reads a calculated corner against its box and viewport. A bare
 /// font unit and the display corner have their own paint operations.
-fn check_length(row: StyleId, probe: &StyleProps, text: &str) -> Result<(), StyleValueError> {
-    use exact_kernel_style::style::{env::DISPLAY_CORNER, offset};
+fn check_length(row: StyleId, probe: &StyleProps) -> Result<(), StyleValueError> {
+    use exact_kernel_style::style::offset;
     use exact_kernel_style::Dimension;
     use StyleId::*;
     let expected = match row {
         BorderRadiusTopLeft | BorderRadiusTopRight | BorderRadiusBottomLeft | BorderRadiusBottomRight
-            if matches!(probe.get(row), RowValue::Dimension(d) if !offset::taken(&d))
-                && probe.relative.get(row).is_none()
-                && !text.to_ascii_lowercase().contains(DISPLAY_CORNER) =>
+            if matches!(probe.get(row), RowValue::Dimension(d) if !offset::taken(&d)
+                    && !matches!(&d, Dimension::Compare(c) if c.reads_display_corner()))
+                && probe.relative.get(row).is_none() =>
             "a radius such as `1rem`, or a calculation in px, percentages and viewport lengths such as `max(8px, 2vw)`",
         BorderWidthTop | BorderWidthRight | BorderWidthBottom | BorderWidthLeft
             if matches!(probe.relative.get(row), Some((Unit::Viewport(_), _))) =>
@@ -539,7 +539,7 @@ impl StyleValidationCache {
                         None => probe.set_dynamic(row, value)?,
                     }
                     if !web {
-                        check_length(row, probe, text)?;
+                        check_length(row, probe)?;
                     }
                     check_extent(row, text)?;
                     check_percentage(row, value)?;

@@ -427,12 +427,12 @@ fn a_refresh_closes_a_stream_that_waits_for_a_current_value_until_the_next() {
 #[test]
 fn a_reader_that_cannot_take_a_value_fails_alone() {
     let (_, mut engine, _) = boot_with_source(
-        r#"use observeDeck, searchCards, Sample from "local/meter"
+        r#"use observeDeck, Sample from "local/meter"
 component App:
   state counted = true
   resource page = observeDeck(deckID="birds", search="red") as shape Sample
   resource total = observeDeck(deckID="birds", search="red") when counted as shape Sample else empty()
-  resource next = searchCards(deckID="birds", query="red", offset=1 / total.code.length) when current(total) as shape Sample else empty()
+  derive share = current(total) ? 1 / total.code.length : 1
   action count(on: bool):
     counted = on
   view:
@@ -446,7 +446,7 @@ component App:
     let red = engine.released_calls().remove(0).capability;
     publish(&mut engine, &red, 1, "robin");
     expect_text(&mut engine, "total", "robin false");
-    // A question cannot ask for a number that is not finite.
+    // A derive that is not finite refuses the value it comes from.
     publish(&mut engine, &red, 2, "");
     expect_text(&mut engine, "page", " false");
     expect_text(&mut engine, "total", "robin true");
@@ -458,8 +458,7 @@ component App:
         publish(&mut engine, &red, sequence, code);
         for id in ["close-count", "open-count"] {
             press(&mut engine, id);
-            let calls = engine.released_calls();
-            assert!(calls.iter().all(|call| call.source.contains("searchCards")));
+            assert!(engine.released_calls().is_empty());
         }
         expect_text(&mut engine, "page", &format!("{code} false"));
         expect_text(&mut engine, "total", total);

@@ -496,6 +496,43 @@ impl Drop for MacosRunner {
     }
 }
 
+pub(super) fn report_macos_error(request: &Request, error: BuildError) {
+    if matches!(
+        error,
+        BuildError::Source(_)
+            | BuildError::Presentation(_)
+            | BuildError::Tool(_)
+            | BuildError::GroupIdentity(_)
+            | BuildError::GroupProfile(_)
+            | BuildError::ExternalSigning
+    ) {
+        for refusal in macos_refusals(request, error) {
+            eprint!("{}", exact_diag::render(&refusal));
+        }
+    } else {
+        eprintln!("exact dev (macOS): {error}");
+    }
+}
+
+pub(super) fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagnostic> {
+    let mut found = match error {
+        BuildError::Source(findings) => findings,
+        error @ (BuildError::Presentation(_)
+        | BuildError::GroupProfile(_)
+        | BuildError::GroupIdentity(_)
+        | BuildError::ExternalSigning) => {
+            crate::ops::release::macos_refusal(request, true, error).findings
+        }
+        BuildError::Tool(log) => {
+            vec![crate::module_error(&request.cwd, &log, &request.argv)
+                .unwrap_or_else(|| refused(log, None))]
+        }
+        error => vec![refused(error.to_string(), None)],
+    };
+    explain_shapes(&request.cwd, "macos", &mut found);
+    found
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

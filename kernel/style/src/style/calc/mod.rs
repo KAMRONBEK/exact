@@ -771,6 +771,15 @@ impl Comparison {
         self.tree(|t| t.any(&|n| matches!(n, Node::Value(_, Unit::Percent))))
             .unwrap_or(false)
     }
+
+    /// Whether the radius of the display's corner stands in it, however the
+    /// name is written.
+    #[doc(hidden)]
+    pub fn reads_display_corner(&self) -> bool {
+        let reads = |t: &Node| t.any(&|n| matches!(n, Node::Env(EnvTerm::DisplayCorner(_))));
+        self.tree(reads)
+            .unwrap_or_else(|| self.owner_expression().is_some_and(|t| reads(&t)))
+    }
 }
 
 impl std::fmt::Debug for Comparison {
