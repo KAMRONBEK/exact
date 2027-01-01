@@ -54,7 +54,7 @@ fn lines_in(
         let end = at + text.len();
         match run
             .image
-            .map(|sides| sides.map(|v| LayoutUnit::from_raw((v * 64.) as i32)))
+            .map(|(_, sides)| sides.map(|v| LayoutUnit::from_raw((v * 64.) as i32)))
         {
             Some([width, height]) => {
                 let image = ItemKind::AtomicInline {

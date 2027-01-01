@@ -183,6 +183,9 @@ fn the_uniform_renderer_shows_what_is_over_a_list_in_a_card() {
         box position="absolute" top=50 left=0 width=100 height=50 background-color="#0000ff":
           image "symbol:sf/square.fill" width=40 height=40 alt="" color="#00ff00"
       box position="absolute" top=90 left=90 width=40 height=20 background-color="#000000"
+      text position="absolute" top=130 left=0 font-size=16:
+        text:
+          image "symbol:sf/square.fill" width=40 height=40 alt="" color="#ff00ff"
 "##;
     let app = tempfile::tempdir().unwrap();
     let id = json!({"id": "com.example.cards", "name": "Cards"});
@@ -195,8 +198,8 @@ fn the_uniform_renderer_shows_what_is_over_a_list_in_a_card() {
     window.send(r#"{"op":"resize","width":320,"height":240}"#);
     let png = app.path().join("page.png");
     let request = json!({"op": "snapshot", "path": png}).to_string();
-    // The list, an image in it, the bar over it, the symbol in that, a corner that the card cuts, and a box over all
-    // of them that the card does not cut.
+    // The list, an image in it, the bar over it, the symbol in that, a corner that the card cuts, a box over all
+    // of them that the card does not cut, and a symbol in an element of a text.
     let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
     let wanted = [
         ((60, 30), red),
@@ -205,6 +208,7 @@ fn the_uniform_renderer_shows_what_is_over_a_list_in_a_card() {
         ((30, 80), green),
         ((12, 108), [255; 3]),
         ((120, 100), [0; 3]),
+        ((20, 150), [255, 0, 255]),
     ];
     let shown = || {
         assert_eq!(window.send(&request)["ok"], true);

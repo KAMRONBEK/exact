@@ -1051,6 +1051,11 @@ impl super::CoreLayoutDriver {
             Some(runs) => self.text_runs.insert(id, runs),
             None => self.text_runs.remove(&id),
         };
+        // One that has left the text has no box on its lines any more.
+        #[cfg(exact_run_room)]
+        for run in old.iter().flat_map(|runs| runs.iter()) {
+            self.releafed.extend(run.image.map(|(image, _)| image));
+        }
         if self.txn_active {
             self.undo.push(super::DriverUndo::TextRuns(id, old));
         }

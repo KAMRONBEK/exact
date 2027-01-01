@@ -69,9 +69,9 @@ pub struct OwnedTextRun {
     pub placed: [f32; 2],
     /// `placed` begins at the right.
     pub turned: bool,
-    /// The width and the height of an image, for the lines that Exact breaks. `room` has the width
+    /// An image, with its width and height, for the lines that Exact breaks. `room` has the width
     /// too, for a host that measures the image as a letter.
-    pub image: Option<[f32; 2]>,
+    pub image: Option<(SlotId, [f32; 2])>,
     /// An element without any text in it. Only the lines that Exact breaks have its room.
     pub textless: bool,
     /// The size in 1/64 px and the line height it was authored with, for a paragraph that shrinks.

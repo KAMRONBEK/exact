@@ -195,7 +195,6 @@ Leave the key out, or write `"platform"`, for an app that is refused because of 
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
-- **On iOS, macOS and Linux:** an `image` between the words of a `text`. Its room stays empty.
 - **On iOS and macOS:** the curve of `corner-shape="squircle"` and `"-exact-continuous"`. The corners are round.
 - **On iOS:** the old picture of an `image` with a `fadeDuration` while the picture of its new `src` fades in. The new one fades in over the `placeholder` or the background.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.

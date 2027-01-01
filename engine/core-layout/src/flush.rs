@@ -556,6 +556,12 @@ impl CoreLayoutDriver {
             let Some(meta) = self.nodes.find(&key) else {
                 continue;
             };
+            #[cfg(exact_run_room)]
+            if !self.text_runs.is_empty() {
+                for image in self.images_of(slot) {
+                    dirty_seen.push(&mut dirty_emit, image);
+                }
+            }
             let left = meta.travel_left().is_some();
             let delta = if meta.participates {
                 let offset = self.placed_box_offset(slot, meta);
@@ -579,7 +585,13 @@ impl CoreLayoutDriver {
                     left,
                 }
             } else {
-                PublishedDelta::default()
+                #[cfg_attr(not(exact_run_room), allow(unused_mut))]
+                let mut none = PublishedDelta::default();
+                #[cfg(exact_run_room)]
+                if meta.kind == LayoutKind::Image {
+                    none.rect = self.image_box(slot).unwrap_or_default();
+                }
+                none
             };
             if meta.last_delta.as_ref() != Some(&delta) {
                 // The children of such a scroll container move with the end of its content.

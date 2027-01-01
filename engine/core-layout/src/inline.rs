@@ -127,7 +127,7 @@ fn run_box(plain: &Rc<BoxStyle>, run: &OwnedTextRun) -> Rc<BoxStyle> {
         return plain.clone();
     }
     let mut style = BoxStyle::clone(plain);
-    if let Some([width, height]) = run.image {
+    if let Some((_, [width, height])) = run.image {
         // A box without lines stands on the baseline (CSS 2.2 §10.8.1).
         style.display = Display::InlineBlock;
         style.size = [width, height].map(LengthValue::Px);

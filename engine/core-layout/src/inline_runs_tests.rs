@@ -967,3 +967,60 @@ fn padding_is_before_the_space_that_starts_its_element() {
     let parts = session.run_fragments(text, &|id| id == space).unwrap();
     assert_eq!([parts[0].1[0].x, parts[0].1[0].width], [8., 27.]);
 }
+
+/// The box of an image from the corner of its paragraph, in points.
+fn image_box(session: &CoreSession, image: SlotId) -> [f32; 4] {
+    let rect = session.layout_output(image).unwrap().rect;
+    [rect.x, rect.y, rect.width, rect.height].map(|side| side as f32 / 64.)
+}
+
+/// The letters have 12.8px over the baseline, where the lower edge of an image is.
+#[test]
+fn an_image_has_its_box_on_its_line() {
+    let (mut session, root) = label_session_with(fragments::Square(true));
+    let text = label(&mut session, root, "", []);
+    let before = label(&mut session, text, "ab ", []);
+    let element = label(&mut session, text, "", [(LEFT, px(8))]);
+    let icon = image(&mut session, element, 30);
+    let after = label(&mut session, element, "c", []);
+    assert_eq!(image_box(&session, icon), [56., 0., 12., 30.]);
+    let low = 12.796875 - 8.;
+    let mut set = |id, property, value: Option<V>, wanted| {
+        let value = value.map(StyleOperand::Value);
+        session
+            .turn(|t| t.set_style_value(id, property, value))
+            .unwrap();
+        assert_eq!(image_box(&session, icon), wanted, "{property:?} {value:?}");
+    };
+    let none = V::Display(exact_core::style_ir::Display::None);
+    for (id, property, value, wanted) in [
+        (icon, P::HEIGHT, Some(px(8)), [56., low, 12., 8.]),
+        (icon, P::WIDTH, Some(px(20)), [56., low, 20., 8.]),
+        (element, LEFT, Some(px(2)), [50., low, 20., 8.]),
+        (before, P::DISPLAY, Some(none), [2., low, 20., 8.]),
+        (before, P::DISPLAY, None, [50., low, 20., 8.]),
+        (icon, P::DISPLAY, Some(none), [0.; 4]),
+        (icon, P::DISPLAY, None, [50., low, 20., 8.]),
+        (element, P::DISPLAY, Some(none), [0.; 4]),
+        (element, P::DISPLAY, None, [50., low, 20., 8.]),
+        (text, P::DISPLAY, Some(none), [0.; 4]),
+        (text, P::DISPLAY, None, [50., low, 20., 8.]),
+    ] {
+        set(id, property, value, wanted);
+    }
+    for (id, words, wanted) in [
+        (after, "cd", [50., low, 20., 8.]),
+        (before, "a ", [34., low, 20., 8.]),
+        // 10 letters are 160px of 165px.
+        (before, "abcdefghij", [2., 16.015625 + low, 20., 8.]),
+    ] {
+        session.turn(|t| t.set_text(id, words)).unwrap();
+        assert_eq!(image_box(&session, icon), wanted, "{words}");
+    }
+    let refused = session.turn(|t| {
+        t.set_text(before, "a ")?;
+        Err::<(), _>(exact_core::CoreFault::InvalidPhase)
+    });
+    assert!(refused.is_err());
+    assert_eq!(image_box(&session, icon), [2., 16.015625 + low, 20., 8.]);
+}

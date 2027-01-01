@@ -245,7 +245,7 @@ fn an_image_in_a_paragraph_has_its_width_in_front_of_a_word_joiner() {
         .collect_descendant_runs(root, Ink::default(), &mut list)
         .unwrap();
     let run = list.list.last().unwrap();
-    assert_eq!(run.image, Some([12., 10.]));
+    assert_eq!(run.image, Some((image, [12., 10.])));
     let own = font_size(LayoutKind::Image, &ComputedStyle::default()).points();
     let size = if cfg!(target_os = "linux") { 10. } else { own };
     assert_eq!((run.size, run.leading), (size, None));
