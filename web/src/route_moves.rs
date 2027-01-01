@@ -28,6 +28,7 @@ pub(crate) struct Operations {
     pub(super) select: bool,
     pub(crate) reset: bool,
     pub(super) shorten: bool,
+    pub(super) native_pop: bool,
     pub(super) saved: bool,
     pub(super) store: bool,
     pub(crate) capture_on_write: bool,
@@ -88,10 +89,13 @@ pub(crate) fn operations(plan: &Plan) -> Operations {
     // Development can invoke route operations without an authored call.
     let dev = plan.facts.development;
     let sheets = super::split::declared_sheets(plan);
+    let shorten = calls.shorten || sheets || super::split::asks_modal(plan);
     let replace = dev || calls.replace || plan.route_hold_slot().is_some();
     Operations {
-        back: dev || calls.back || sheets,
-        shorten: calls.shorten || sheets,
+        back: dev || calls.back || sheets || super::split::has_route_modal(plan),
+        shorten,
+        // An embed can go back without an authored call.
+        native_pop: shorten || dev || super::one_document(plan),
         replace: replace || crate::route_window::enabled(plan),
         select: dev || calls.select,
         reset: dev || calls.reset,

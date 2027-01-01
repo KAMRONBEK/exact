@@ -102,13 +102,65 @@ const shut = ' navigationBack="shut"';
 const named = regions.replace(' navigate=follow', shut + ' navigate=follow')
   .replace('button "Ask"', 'button "Cancel" id="shut"')
   .replace('(asked >= 0 ? "modal" : "")', '"modal"');
+const linksOnly = source => source.replace('  state asked = 0\n', '')
+  .replace(/  action ask:\n.*\n/, '')
+  .replace('button "Ask" press=ask testId="ask"', 'link "Home" href="/"')
+  .replace('text asked', 'text "Note"');
+const links = linksOnly(regions).replace('(asked >= 0 ? "modal" : "")', '"modal"');
+const sheet = regions.replace('    last "/last"', '      last "/last" modal')
+  .replace(' navigationPresentation=(asked >= 0 ? "modal" : "")', '');
+const push = regions.replace('go(nav, url)', 'push(nav, url)');
+const layout = `routes nav:
+  home "/" render=build:
+    note "/note" render=build
+  about "/about" render=build
+component App:
+  view:
+    main:
+`;
+const mixed = layout + `      if top(nav).name == "about":
+        link "Home" href="/"
+      if top(nav).name == "home":
+        link "Open" href="/note" testId="home"
+      if top(nav).name == "note":
+        column navigationKey=\`\${top(nav).id}\` navigationPresentation="modal":
+          text "Note" testId="asked"
+`;
+const byName = `      column navigationKey=\`\${top(nav).id}\` navigationPresentation=(top(nav).name == "note" ? "modal" : ""):
+        if top(nav).name == "about":
+          link "Home" href="/"
+        if top(nav).name == "home":
+          link "Open" href="/note" testId="home"
+        if top(nav).name == "note":
+          text "Note" testId="asked"
+`;
+const cycle = mixed.replace('  about "/about" render=build', '$&\n  guide "/guide" render=build')
+  .replace('link "Home" href="/"', `link "Guide" href="/guide"
+      if top(nav).name == "guide":
+        link "About" href="/about"`);
 const apps = {
+  mixed,
+  cycle,
+  'mixed-top': layout + byName,
+  'mixed-incoming': cycle.replace('          text "Note"', '          link "About" href="/about"'),
+  'mixed-unknown': layout.replace('  view:', '  state show = false\n  view:')
+    + byName.replace('? "modal" : ""', '? "modal" : show ? "modal" : ""'),
+  'mixed-stack': layout + '      for entry in stack(nav) key=entry.id:\n        if entry.id == top(nav).id:\n'
+    + byName.replaceAll('top(nav)', 'entry').replace(/^ +/gm, '    $&'),
+  'mixed-sheet': mixed.replace('"/note" render', '"/note" modal render').replace(' navigationPresentation="modal"', ''),
   asleep: sleeping(),
   'asleep-named': sleeping({back: shut}),
   'asleep-plain': sleeping({presentation: ''}),
   'asleep-shared': sleeping({back: shut, pages: 5, count: 200}),
   regions,
   named,
+  links,
+  sheet,
+  'sheet-links': linksOnly(sheet),
+  push,
+  'build-push': push.replaceAll('render=request', 'render=build'),
+  'build-links': links.replaceAll('render=request', 'render=build')
+    .replace(' navigate=follow', '').replace(/  action follow.*\n.*\n/, ''),
   disabled: sleeping({back: shut}).replace('press=ask', 'press=ask disabled=true'),
   'named-disabled': named.replace('press=ask', 'press=ask disabled=true'),
   external: sleeping({back: shut}).replace('          text asked',
@@ -123,7 +175,7 @@ const asleep = /function _boot|mp,api/;
 
 let dir;
 const browsers = {};
-const html = name => readFileSync(join(dir, name, 'site/note/index.html'), 'utf8');
+const html = (name, path = 'note') => readFileSync(join(dir, name, 'site', path, 'index.html'), 'utf8');
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'exact-escape-first-'));
   for (const [name, source] of Object.entries(apps)) {
@@ -157,11 +209,11 @@ function watchNavigation() {
   };
 }
 
-/** Opens /note. While `held`, a request for a script waits; `failed` refuses it. */
-async function open(engine, name, {held = false, init} = {}) {
+/** While `held`, a request for a script waits; `failed` refuses it. */
+async function open(engine, name, {held = false, init, path = '/note'} = {}) {
   const site = join(dir, name, 'site'), page = await browsers[engine].newPage();
   page.setDefaultTimeout(5000);
-  const watch = !init && ['regions', 'literal', 'named-disabled'].includes(name);
+  const watch = !init && ['regions', 'literal', 'named-disabled', 'sheet', 'sheet-links', 'links', 'push'].includes(name);
   if (watch || init) await page.addInitScript(init ?? watchNavigation);
   const waiting = [], scripts = {failed: false};
   await page.route('https://app.test/**', async route => {
@@ -170,9 +222,9 @@ async function open(engine, name, {held = false, init} = {}) {
     if (script && scripts.failed) return route.abort();
     return route.fulfill({path: join(site, /\.\w+$/.test(file) ? file : join(file, 'index.html'))});
   });
-  await page.goto('https://app.test/note', {waitUntil: held ? 'commit' : 'load'});
+  await page.goto('https://app.test' + path, {waitUntil: held ? 'commit' : 'load'});
   const node = id => page.locator(`[data-testid=${id}]`);
-  await node('asked').waitFor();
+  await node(path === '/' ? 'home' : 'asked').waitFor();
   if (watch && !held) await page.waitForFunction(() => window.ready);
   await page.evaluate(() => { window.opened = true; });
   return {
@@ -182,6 +234,7 @@ async function open(engine, name, {held = false, init} = {}) {
     hold: () => { held = true; },
     release: () => { held = false; waiting.splice(0).forEach(go => go()); },
     escape: () => page.keyboard.press('Escape'),
+    key: () => page.evaluate(() => navigation.currentEntry.key),
     /** The page below shows in the same document, at its own address. */
     async home() {
       await node('home').waitFor();
@@ -195,6 +248,25 @@ test('the literal fixture loads its views from literal regions', () => {
   expect(readdirSync(region).some(file => readFileSync(join(region, file), 'utf8').includes('function regionPrepareView('))).toBe(true);
 });
 
+for (const name of ['mixed', 'mixed-top', 'mixed-stack', 'mixed-sheet']) {
+  test(`only links that can open a modal need its script, ${name}`, () => {
+    expect(html(name, '')).toContain('<script');
+    if (name !== 'mixed-sheet') expect(html(name)).toContain('<script');
+    expect(html(name, 'about')).not.toContain('<script');
+  });
+}
+
+test('a presentation that can change keeps the route script', () => {
+  expect(html('mixed-unknown', 'about')).toContain('<script');
+});
+
+test('two pages that link to each other need Back only if a live page can reach them', () => {
+  for (const name of ['about', 'guide']) {
+    expect(html('cycle', name)).not.toContain('<script');
+    expect(html('mixed-incoming', name)).toContain('popstate');
+  }
+});
+
 test('only a page that shows a modal wakes for Escape', () => {
   for (const name of ['asleep', 'asleep-named', 'split-asleep', 'split-asleep-named']) {
     expect(html(name)).toMatch(asleep);
@@ -206,11 +278,74 @@ test('only a page that shows a modal wakes for Escape', () => {
 });
 
 for (const engine of ['chromium', 'firefox', 'webkit']) {
-  for (const name of ['asleep', 'split', 'split-asleep', 'regions', 'literal']) {
+  for (const name of ['sheet', 'sheet-links']) {
+    test.concurrent(`${engine}: a shared column opens as a sheet and returns to a page, ${name}`, async () => {
+      const {page, node, escape, key} = await open(engine, name);
+      const presenter = await key();
+      const errors = [];
+      page.on('pageerror', e => errors.push(e.message));
+      if (name === 'sheet') await node('ask').click();
+      await node('next').click();
+      const dialog = page.locator('dialog:modal');
+      await dialog.waitFor();
+      expect(await dialog.evaluate(node => '_held' in node)).toBe(false);
+      expect(await dialog.locator('[data-testid=page]').textContent()).toBe('last');
+      await page.waitForFunction(() => !navigation.transition);
+      await escape();
+      await page.waitForURL('https://app.test/note');
+      await node('next').waitFor();
+      expect(await key()).toBe(presenter);
+      expect(await page.locator('dialog').count()).toBe(0);
+      expect(await node('page').textContent()).toBe('note');
+      if (name === 'sheet') expect(await node('asked').textContent()).toBe('1');
+      await page.goForward();
+      await dialog.waitFor();
+      expect(errors).toEqual([]);
+      await page.close();
+    });
+  }
+
+  for (const name of ['links', 'build-links', 'mixed', 'mixed-top', 'mixed-stack', 'push', 'build-push', 'literal', 'split']) {
+    test.concurrent(`${engine}: Escape returns to the link's history entry, ${name}`, async () => {
+      const at = await open(engine, name, {path: '/'});
+      const {page, node, key} = at;
+      const home = await key();
+      await node('home').click();
+      await node('asked').waitFor();
+      await page.waitForFunction(() => !navigation.transition);
+      const modal = await key();
+      await at.escape();
+      await page.waitForURL('https://app.test/');
+      expect(await key()).toBe(home);
+      await at.home();
+      await page.goForward();
+      await node('asked').waitFor();
+      expect(await key()).toBe(modal);
+      await page.close();
+    });
+  }
+
+  test.concurrent(`${engine}: a reloaded split page still knows which entry opened it`, async () => {
+    const {page, node, key, escape} = await open(engine, 'split', {path: '/'});
+    const home = await key();
+    await node('home').click();
+    await node('asked').waitFor();
+    await page.waitForFunction(() => !navigation.transition);
+    await page.reload();
+    await node('asked').waitFor();
+    await escape();
+    await page.waitForURL('https://app.test/');
+    expect(await key()).toBe(home);
+    await page.close();
+  });
+
+  for (const name of ['asleep', 'split', 'split-asleep', 'regions', 'literal', 'links', 'build-links']) {
     test.concurrent(`${engine}: the first Escape goes back, ${name}`, async () => {
       const at = await open(engine, name);
+      const direct = await at.key();
       await at.escape();
       await at.home();
+      expect(await at.key()).toBe(direct);
       await at.page.close();
     });
   }

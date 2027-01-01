@@ -4,7 +4,52 @@ use super::{
     owns_modal_presentation, pane, selected, top_only,
 };
 use crate::{control_emission::pick, plan::Plan, projection::props};
+use exact_core_engine::{DevStyleSnapshot, SsrNode, SsrViewId};
 use exact_kernel_style::PropId;
+
+pub(super) fn modal_pane(plan: &Plan, site: usize, node: &SsrNode<'_>) -> bool {
+    node.props
+        .str(PropId::NavigationPresentation)
+        .is_some_and(super::modal_value)
+        && owns_modal_presentation(plan, site)
+}
+
+/// A link needs the presenting visit even when no action writes the router.
+pub(crate) fn modal_session(plan: &Plan) -> bool {
+    super::asks_modal(plan) || declared_sheets(plan) && crate::routes::has_href(plan)
+}
+
+/// A new document cannot present a sheet over the page that opened it. A pane
+/// can choose its presentation at run time, so keep its incoming links too.
+pub(crate) fn modal_input(plan: &Plan, page: &DevStyleSnapshot, visible: &[SsrViewId]) -> bool {
+    let panes = super::asks_modal(plan);
+    if !panes && !declared_sheets(plan) {
+        return false;
+    }
+    visible.iter().any(|&id| {
+        let Some(node) = page.view_node(id) else {
+            return false;
+        };
+        if panes
+            && page
+                .view_site(id)
+                .is_some_and(|site| modal_pane(plan, site.0 as usize, &node))
+        {
+            return true;
+        }
+        let Some(url) = crate::native_route::local_link(plan, &node) else {
+            return false;
+        };
+        let Some(route) = plan.route_pattern(url) else {
+            return true;
+        };
+        let name = plan.str(plan.routes[route].name);
+        plan.facts.route_options.sheets.contains(name)
+            || super::presentations(plan).any(|(site, code)| {
+                crate::regions::may_present(plan, site, code, name, super::modal_value)
+            })
+    })
+}
 
 /// A cold region handles modal panes itself. Declared sheets wait for the route session.
 /// The compiler gives a root without a Back control an empty name.
@@ -93,8 +138,8 @@ pub(crate) fn continued_back(
 
 /// Both scalar and dynamic regions can press a local control before the router loads.
 pub(crate) fn cold_escape(plan: &Plan) -> String {
-    let shown = plan.nodes.iter().enumerate().any(|(site, node)| {
-        owns_modal_presentation(plan, site) && crate::regions::emitted_node(plan, &node)
+    let shown = super::presentations(plan).any(|(site, _)| {
+        crate::regions::emitted_node(plan, &plan.node(exact_plan::NodesId(site as u32)))
     });
     if !shown {
         return String::new();
@@ -232,7 +277,6 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     );
     let split = !plan.route_splits.is_empty();
     let source = crate::routes::select_template(&source, "compact-split", split);
-    let source = crate::routes::select_template(&source, "changes", super::changes_pages(plan));
     let source = crate::routes::select_template(&source, "compact", compact_sheets(plan));
     let source = limit_template(plan, &source);
     let source =

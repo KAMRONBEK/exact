@@ -7,9 +7,12 @@
 /*owner-kept{*//*}else{*//*recent-push{*/  if(at>0&&recentPush?.visit===id&&recentPush.entry.index===at-1&&recentPush.entry.url?.split('#',1)[0]===url)
     return recentPush;
 /*}else{*//*}recent-push*//*}owner-kept*/  let target;
-  navigation.entries().findLast(e=>{
+  /*cold-opener{*/const first=left||current().left;
+  /*}else{*//*}cold-opener*/navigation.entries().findLast(e=>{
     const state=e.index<at&&/*cover{*/(nav.was||/*}else{*//*}cover*//*shell-travel{*/e.url?.split(/[?#]/,1)[0]===url.split('?',1)[0]/*}else{*/e.url?.split('#',1)[0]===url/*}shell-travel*//*cover{*/)/*}else{*//*}cover*/&&(e.getState());
-    return state?.scope===routeScope&&/*cover{*/routeStood(state.router?.stack.at(-1),id,path)/*}else{*/state.router?.stack.at(-1)[0]===id/*}cover*/&&(target={key:e.key,state/*cover{*/:state.router.stack.at(-1)[0]===id?state:{}/*}else{*//*}cover*/});
+    /*cold-opener{*/if(state!==false&&!state?.router&&first?.key===e.key&&first.publication===scopeKey&&first.focusVisit===id)
+      return target={key:e.key,state:first};
+    /*}else{*//*}cold-opener*/return state?.scope===routeScope&&/*cover{*/routeStood(state.router?.stack.at(-1),id,path)/*}else{*/state.router?.stack.at(-1)[0]===id/*}cover*/&&(target={key:e.key,state/*cover{*/:state.router.stack.at(-1)[0]===id?state:{}/*}else{*//*}cover*/});
   });
   return target;
 }/*}else{*//*}native-pop*/

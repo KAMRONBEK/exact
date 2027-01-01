@@ -284,11 +284,6 @@ pub(crate) fn external_return(plan: &Plan) -> Option<String> {
         .map(|test| format!(r"if(typeof r==='string'&&!/\p{{Cc}}/u.test(r)&&{test}(r))return r;"))
 }
 
-// An embedded app can navigate to an earlier page without an authored Back.
-fn native_pop(plan: &Plan) -> bool {
-    operations(plan).shorten || plan.facts.development || one_document(plan)
-}
-
 fn navigation_helpers(
     plan: &Plan,
     scroll: bool,
@@ -326,7 +321,7 @@ fn navigation_helpers(
         ("tx-split", plan.facts.tx_split),
         ("deferred", deferred),
         // The link's handler runs after the new entry releases a pending Back.
-        ("back-link", links && native_pop(plan)),
+        ("back-link", links && operations(plan).native_pop),
     ];
     let mut js = crate::bindings::hooks(
         select(include_str!("route-links.js"), &choices).trim_end(),
@@ -368,6 +363,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 pub(crate) fn enabled_unkeyed(plan: &Plan) -> bool {
     plan.router.is_some()
         && (has_navigate_handler(plan)
+            || split::modal_session(plan)
             || retained(plan) && client(plan)
             || plan.reads_split()
             || (split::selected(plan) || crate::route_window::enabled(plan))
@@ -651,6 +647,7 @@ pub(crate) fn session_state(plan: &Plan) -> bool {
 
 fn session_unkeyed(plan: &Plan) -> bool {
     !plan.resource_pages.is_empty()
+        || split::modal_session(plan)
         || (input(plan) && enabled_unkeyed(plan) || sources::platforms(plan))
         || scalar_session(plan)
         || crate::static_pages::is_scalar_session(plan)
@@ -1068,6 +1065,7 @@ pub(crate) fn dialog_or_popover(plan: &Plan, site: usize) -> bool {
 #[derive(Default)]
 pub(crate) struct Session {
     pub(crate) deferred_local: bool,
+    pub(crate) cold_opener: bool,
     pub(crate) has_continuation: bool,
     pub(crate) startup: bool,
     pub(crate) data_module: bool,
@@ -1140,7 +1138,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let fallback = plan.routes.iter().any(|r| r.notfound);
     let redo = plan.routes.len() > 1 || fallback || parameterized || !plan.query_params.is_empty();
     let ops = operations(plan);
-    let native = native_pop(plan);
+    let native = ops.native_pop;
     let routed_input = input(plan);
     let task = redo || routed_input || ops.store;
     let carry = routed_input || ops.store && ops.shorten;
@@ -1225,8 +1223,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "refusable-tabs", ops.reset && refusable_tabs(plan));
     let source = select_template(&source, "fence-calls", fence_calls(plan));
     // A guard drops the refused visit before it opens the page that it names.
-    let back = ops.back || split::has_route_modal(plan) || guarded;
-    let source = select_template(&source, "back", back);
+    let source = select_template(&source, "back", ops.back || guarded);
     let asks = !sources::guard_sources(plan).is_empty();
     let source = select_template(&source, "asks", asks);
     let drop = plan.facts.route_options.restored.as_deref();
@@ -1286,6 +1283,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "popover-widgets", widgets);
     let source = select_template(&source, "page-popover", popover);
     let source = select_template(&source, "page-overlay", keep);
+    let source = select_template(&source, "cold-opener", options.cold_opener);
     // A pending request has no state for the next Back. Look up its new destination only
     // if it is still on screen at the end of the task.
     let source = select_template(&source, "native-pop", native);

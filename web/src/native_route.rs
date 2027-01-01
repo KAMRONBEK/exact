@@ -497,6 +497,21 @@ fn active_timer_task(plan: &Plan, snap: &DevStyleSnapshot) -> Option<Option<Stri
     best.map(|(_, name)| Some(name))
 }
 
+/// Match routes::NATIVE_LINK. The browser owns links to another window.
+pub(crate) fn local_link<'a>(
+    plan: &Plan,
+    node: &'a exact_core_engine::SsrNode<'_>,
+) -> Option<&'a str> {
+    if node
+        .props
+        .str(PropId::Target)
+        .is_some_and(|t| !t.is_empty() && !t.eq_ignore_ascii_case("_self"))
+    {
+        return None;
+    }
+    crate::routes::local_target(plan, node.props.str(PropId::Href))
+}
+
 pub(crate) fn prove(
     plan: &Plan,
     map: &contract::SourceMap,
@@ -578,9 +593,14 @@ pub(crate) fn prove(
             });
         }
     }
+    let visible_nodes = crate::routes::split::visible_views(plan, runner);
+    if crate::routes::split::modal_input(plan, runner, &visible_nodes) {
+        return Proof::Refused(Reason::Unproved {
+            why: "modal navigation",
+        });
+    }
     let mut followed = None;
     let (mut visible_sites, mut active_arms) = (BTreeSet::new(), BTreeSet::new());
-    let visible_nodes = crate::routes::split::visible_views(plan, runner);
     if let Some(reason) = crate::routes::split::scripted_width(plan, runner) {
         return Proof::Refused(reason);
     }
@@ -637,15 +657,7 @@ pub(crate) fn prove(
                 });
             }
         }
-        if let Some(target) = crate::routes::local_target(plan, node.props.str(PropId::Href)) {
-            // Match routes::NATIVE_LINK. The browser owns links to another window.
-            if node
-                .props
-                .str(PropId::Target)
-                .is_some_and(|t| !t.is_empty() && !t.eq_ignore_ascii_case("_self"))
-            {
-                continue;
-            }
+        if let Some(target) = local_link(plan, &node) {
             followed.get_or_insert_with(|| target.to_owned());
         }
     }
@@ -761,6 +773,50 @@ impl Openers {
     }
 }
 
+/// Follow links from live pages and the pages that Back can reveal. A link
+/// outside a known route guard can occur on any page. An unknown address
+/// keeps the Back listener on every possible destination.
+fn link_targets(plan: &Plan, openers: &Openers) -> Option<BTreeSet<usize>> {
+    if !crate::routes::split::modal_session(plan)
+        || !plan.route_guards.is_empty()
+        || !plan.redirects.is_empty()
+        || crate::region_tx::moves_without_a_link(plan, plan.router?)
+        || crate::regions::redirects(plan)
+    {
+        return None;
+    }
+    let mut links = BTreeMap::<_, Vec<_>>::new();
+    for (site, node) in plan.nodes.iter().enumerate() {
+        if crate::markup::may_have_links(plan, site) {
+            return None;
+        }
+        if crate::plan::first_prop(plan, &node, PropId::Href).is_some() {
+            let href = crate::projection::props::constant(plan, site, PropId::Href, true)?;
+            if let Some(url) = crate::routes::local_target(plan, Some(&href)) {
+                let from = crate::regions::one_page(plan, node.arm);
+                links
+                    .entry(from)
+                    .or_default()
+                    .push(plan.route_pattern(url)?);
+            }
+        }
+    }
+    let name = |id: usize| Some(plan.str(plan.routes[id].name));
+    let mut pending = vec![None];
+    for &(route, _) in &openers.0 {
+        pending.extend(crate::regions::opened_stack(plan, route?).map(name));
+    }
+    let mut targets = BTreeSet::new();
+    while let Some(from) = pending.pop() {
+        for route in links.remove(&from).unwrap_or_default() {
+            if targets.insert(route) {
+                pending.push(name(route));
+            }
+        }
+    }
+    Some(targets)
+}
+
 /// The documents that need [`RELOAD`]: those without a script that another page can open in place.
 pub(crate) fn reloads(
     plan: &Plan,
@@ -769,9 +825,17 @@ pub(crate) fn reloads(
     openers: &Openers,
 ) -> BTreeSet<String> {
     let bare = records.iter().filter(|page| !page.scripted(split));
-    bare.filter(|page| openers.open(plan, page.route(plan), &BTreeSet::new()))
-        .map(|page| page.file.clone())
-        .collect()
+    let targets = std::cell::LazyCell::new(|| link_targets(plan, openers));
+    bare.filter(|page| {
+        let route = page.route(plan);
+        openers.open(plan, route, &BTreeSet::new())
+            && targets
+                .as_ref()
+                .zip(route)
+                .is_none_or(|(set, id)| set.contains(&id))
+    })
+    .map(|page| page.file.clone())
+    .collect()
 }
 
 pub(crate) fn settle_reasons(
