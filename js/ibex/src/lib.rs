@@ -37,6 +37,8 @@ pub use actor::{ActorState, IbexActorRuntime};
 pub use capsec::{CapSecResolver, JsHttpTransport, RevocationReport};
 pub use carrier::{IbexAppCarrier, IbexCarrierWorker, LocalCall, LocalRequest};
 mod clock;
+#[cfg(feature = "test-zone")]
+pub use clock::TestClock;
 pub mod download;
 mod faults;
 mod host;

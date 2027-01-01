@@ -51,25 +51,58 @@ pub(crate) fn now(
     })
 }
 
+/// The date and zone of a test. Its clones share the date, so setting one moves every realm that
+/// reads another.
+#[cfg(feature = "test-zone")]
+#[derive(Clone, Debug)]
+pub struct TestClock {
+    epoch_ms: Arc<std::sync::atomic::AtomicI64>,
+    zone: Arc<tz::TimeZoneRef<'static>>,
+}
+
+#[cfg(feature = "test-zone")]
+impl TestClock {
+    /// A clock at Unix time zero, until `set` moves it.
+    pub fn new(zone: tz::TimeZoneRef<'static>) -> Self {
+        Self {
+            epoch_ms: Arc::default(),
+            zone: Arc::new(zone),
+        }
+    }
+
+    pub fn set(&self, epoch_ms: i64) {
+        self.epoch_ms.store(epoch_ms, Ordering::Relaxed);
+    }
+}
+
+#[cfg(feature = "test-zone")]
+impl PartialEq for TestClock {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.epoch_ms, &other.epoch_ms)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Clock {
     System,
     Fixed(i64),
     #[cfg(feature = "test-zone")]
-    Test(Arc<tz::TimeZoneRef<'static>>),
+    Test(TestClock),
 }
 
 impl Clock {
+    /// The Unix time now in milliseconds, unless the system gives it.
     pub(crate) fn fixed(&self) -> Option<i64> {
         match self {
             Self::Fixed(ms) => Some(*ms),
-            _ => None,
+            #[cfg(feature = "test-zone")]
+            Self::Test(test) => Some(test.epoch_ms.load(Ordering::Relaxed)),
+            Self::System => None,
         }
     }
 }
 
 pub(crate) fn bind(vm: &mut Vm, allowed: bool, clock: &Clock, counters: Arc<TurnCounters>) {
-    let fixed = clock.fixed();
     // A reset restores the template's functions but keeps the shell's subsystem hooks.
     vm.subsystems.date = Some(if allowed { &DATE_HOOKS } else { &NO_CLOCK });
     #[cfg(any(
@@ -86,10 +119,10 @@ pub(crate) fn bind(vm: &mut Vm, allowed: bool, clock: &Clock, counters: Arc<Turn
         };
     }
     vm.host_env_mut().clock = if allowed {
-        let source = fixed.map_or(HostClock::System, HostClock::Fixed);
+        let clock = clock.clone();
         HostClock::Callback(Arc::new(move || {
             counters.clock_reads.fetch_add(1, Ordering::Relaxed);
-            source.now_ms()
+            (clock.fixed()).unwrap_or_else(|| HostClock::System.now_ms())
         }))
     } else {
         HostClock::Fixed(0)
@@ -120,9 +153,9 @@ mod zone {
     ) -> Option<ibex_vm::host::HostTimeZone> {
         let zone: Arc<dyn TimeZone> = match clock {
             #[cfg(feature = "test-zone")]
-            Clock::Test(rules) => Arc::new(Zone {
+            Clock::Test(test) => Arc::new(Zone {
                 counters,
-                rules: rules.clone(),
+                rules: test.zone.clone(),
             }),
             #[cfg(any(target_vendor = "apple", target_os = "android", target_os = "linux"))]
             Clock::System => Arc::new(Zone {

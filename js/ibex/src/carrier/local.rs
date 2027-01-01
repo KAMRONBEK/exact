@@ -801,12 +801,12 @@ mod immediate {
             Ok(Self { carrier, answers })
         }
 
-        /// Select the authored test's zone before the first module evaluation.
+        /// Select the authored test's date and zone before the first module evaluation.
         #[cfg(feature = "test-zone")]
-        pub fn with_test_zone(mut self, zone: std::sync::Arc<tz::TimeZoneRef<'static>>) -> Self {
+        pub fn with_test_clock(mut self, clock: crate::TestClock) -> Self {
             self.carrier
                 .engine
-                .set_clock(crate::clock::Clock::Test(zone));
+                .set_clock(crate::clock::Clock::Test(clock));
             self
         }
 

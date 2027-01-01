@@ -706,8 +706,8 @@ impl IbexEngine {
             }
             (verified.grants, Some(verified.ibc))
         };
-        let fixed = self.clock.fixed();
-        let callbacks = prelude_callbacks(host_state.clone(), grants, move || fixed);
+        let clock = self.clock.clone();
+        let callbacks = prelude_callbacks(host_state.clone(), grants, move || clock.fixed());
         if let Some(CachedModule::Template {
             template,
             prelude_slots,

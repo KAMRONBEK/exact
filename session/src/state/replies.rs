@@ -225,6 +225,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         faults.lock().follow_account(self.account_change.take());
     }
 
+    /// Give `app.ts` the date that the test's clock has reached.
+    pub fn tell_date(&self, faults: &Faults) {
+        let engine = self.engine.read_engine();
+        let (epoch, _) = engine.wall_time();
+        if let Some(clock) = &faults.lock().clock {
+            clock.set((epoch + engine.now_ms()) as i64);
+        }
+    }
+
     /// Tell the test which deferrals have held a reply.
     pub fn record_met(&mut self, faults: &Faults) {
         faults.lock().held_replies(self.held_replies.take_met());

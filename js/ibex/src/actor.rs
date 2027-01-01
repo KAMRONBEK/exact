@@ -23,7 +23,7 @@ use exact_js_value::Shape;
 use exact_plan::Value as PlanValue;
 use ibex_vm::{HostRoot, Vm, VmError};
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{OnceCell, RefCell},
     collections::BTreeSet,
     rc::Rc,
     sync::Arc,
@@ -98,7 +98,7 @@ struct Realm {
     exports: usize,
     rows: Rows,
     clock: bool,
-    fixed: Rc<Cell<Option<i64>>>,
+    now: Rc<RefCell<crate::clock::Clock>>,
     local: Option<Rc<RefCell<Host>>>,
     /// The guest function that runs a timer or takes an event of a socket.
     run: Rc<OnceCell<HostRoot>>,
@@ -249,8 +249,8 @@ impl IbexActorRuntime {
             engine.clock = clock;
         }
         #[cfg(feature = "test-zone")]
-        if let Some(crate::clock::Clock::Test(zone)) = carrier.map(|app| &app.engine().clock) {
-            engine.clock = crate::clock::Clock::Test(zone.clone());
+        if let Some(crate::clock::Clock::Test(test)) = carrier.map(|app| &app.engine().clock) {
+            engine.clock = crate::clock::Clock::Test(test.clone());
         }
         engine.counters.reset();
         engine.host_state.borrow_mut().reset_for_turn();
@@ -273,10 +273,11 @@ impl IbexActorRuntime {
             .as_ref()
             .zip(local.as_ref())
             .map(|(binding, host)| binding.bind(host.clone()));
-        let fixed = Rc::new(Cell::new(engine.clock.fixed()));
-        let read = fixed.clone();
+        let now = Rc::new(RefCell::new(engine.clock.clone()));
+        let read = now.clone();
         let state = engine.host_state.clone();
-        let callbacks = crate::prelude_callbacks(state.clone(), grants, move || read.get());
+        let callbacks =
+            crate::prelude_callbacks(state.clone(), grants, move || read.borrow().fixed());
         let (mint, secrets) = kept.unzip();
         let mut http = None;
         if let Some(services) = services {
@@ -319,7 +320,7 @@ impl IbexActorRuntime {
             exports,
             rows,
             clock: grants.clock,
-            fixed,
+            now,
             local,
             run,
             _binding: binding,
@@ -732,7 +733,7 @@ impl IbexActorRuntime {
         if let Some(engine) = &mut self.engine {
             if let Some(realm) = &self.realm {
                 engine.clock = crate::clock::Clock::Fixed(now);
-                realm.fixed.set(Some(now));
+                *realm.now.borrow_mut() = engine.clock.clone();
                 let vm = engine.pooled_vm.as_mut().unwrap();
                 crate::clock::bind(vm, realm.clock, &engine.clock, engine.counters.clone());
             } else {
