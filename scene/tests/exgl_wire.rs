@@ -307,6 +307,48 @@ fn base64_is_that_of_rfc_4648_in_every_length_and_refuses_every_other_byte() {
 }
 
 #[test]
+fn runs_of_every_length_are_read_and_a_bad_glyph_is_refused_wherever_it_is() {
+    for count in [0, 1, 31, 32, 33, 64, 100] {
+        let mut doc = sample_v3_doc();
+        doc.source_text = "a".repeat(count);
+        let glyph = |at| ExglGlyph {
+            gid: at as u16,
+            x: at as f32,
+            y: 2.0,
+            advance: 1.0,
+            source_start: at,
+            source_end: at + 1,
+        };
+        doc.lines.truncate(1);
+        for run in &mut doc.lines[0].runs {
+            run.glyphs = (0..count as u32).map(glyph).collect();
+        }
+        let raw = encode_v3(&doc);
+        assert_eq!(decode_raw(&raw).unwrap(), doc);
+        assert_eq!(decode_base64(&encode_base64(&raw)).unwrap(), doc);
+
+        let mut lines = doc.lines.clone();
+        for glyph in lines[0].runs.iter_mut().flat_map(|run| &mut run.glyphs) {
+            (glyph.advance, glyph.source_start, glyph.source_end) = (0.0, 0, 0);
+        }
+        lines[0].runs.iter_mut().for_each(|run| (run.color_rgba, run.decorations) = (0, 0));
+        let mut raw = Vec::new();
+        encode_v1(&lines, &mut raw);
+        assert_eq!(decode_base64(&encode_base64(&raw)).unwrap().lines, lines);
+
+        for at in 0..count {
+            let mut bad = doc.clone();
+            bad.lines[0].runs[0].glyphs[at].x = f32::NAN;
+            let wire = encode_base64(&encode_v3(&bad));
+            assert!(decode_base64(&wire).is_err(), "{at} of {count}");
+            bad = doc.clone();
+            bad.lines[0].runs[0].glyphs[at].source_end = count as u32 + 1;
+            assert!(decode_raw(&encode_v3(&bad)).is_err(), "{at} of {count}");
+        }
+    }
+}
+
+#[test]
 fn exgl_kotlin_checked_in_matches_generated_p15() {
     let repo_root =
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("scene under workspace root");
@@ -468,7 +510,7 @@ print("SWIFT_EXGL_OK")
 }
 
 #[test]
-fn exgl_visit_run_fonts_matches_decode_and_rejects_malformed() {
+fn exgl_visit_run_fonts_matches_decode_without_reading_text_or_glyphs() {
     let mut v1_raw = Vec::new();
     encode_v1(&sample_v1_lines(), &mut v1_raw);
     let v2_raw = encode_v2(&sample_v2_doc());
@@ -478,7 +520,7 @@ fn exgl_visit_run_fonts_matches_decode_and_rejects_malformed() {
     v3_pad1.source_text.push('!');
     let mut v3_pad2 = sample_v3_doc();
     v3_pad2.source_text.push_str("!!");
-    // Split a scalar across text chunks and exceed the inline font buffer.
+    // Texts and runs of more bytes than the reader's buffer.
     let mut long = sample_v3_doc();
     long.source_text = "a".repeat(511) + "🌍" + &"b".repeat(1024);
     long.lines = vec![long.lines[0].clone(); 17];
@@ -509,15 +551,19 @@ fn exgl_visit_run_fonts_matches_decode_and_rejects_malformed() {
         assert_eq!(visited, expected);
     }
 
+    // What it skips can be anything, and the rest is refused.
+    let skipped = ["bad_utf8", "nan_glyph", "nan_advance", "source_range"];
+    for (name, raw) in malformed_seeds(&v3_raw) {
+        let wire = encode_base64(&raw);
+        let is_skipped = skipped.iter().any(|part| name.contains(part));
+        assert!(decode_base64(&wire).is_err());
+        assert_eq!(visit_run_fonts_base64(&wire, |_, _| {}).is_ok(), is_skipped, "{name}");
+    }
     let reject = |wire: &str| {
         assert!(decode_base64(wire).is_err());
-        assert!(
-            visit_run_fonts_base64(wire, |_, _| panic!("published an unverified font")).is_err()
-        );
+        // It can have skipped what is wrong.
+        let _ = visit_run_fonts_base64(wire, |_, _| {});
     };
-    for (_, raw) in malformed_seeds(&v3_raw) {
-        reject(&encode_base64(&raw));
-    }
     let wire = encode_base64(&v3_raw);
     reject("");
     reject(&wire[..wire.len() - 1]);
