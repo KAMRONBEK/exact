@@ -1094,6 +1094,26 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 On iOS and macOS, a segmented radio group takes the buttons’ shared `-exact-control-size`. Set it once on the row. Different sizes keep the buttons separate. On iOS, mini through regular use the picker’s natural height. Large and extra-large use up to 48 points, limited by the height of the buttons.
 
+To catch a change that would split the picker, add `requires="segmented-control"` to the row on iOS or macOS.
+
+```contract
+style Compact:
+  -exact-control-size="small"
+
+component App:
+  state grid = false
+  action choose(value: bool):
+    grid = value
+  view:
+    row role="radiogroup" aria-label="View" class=Compact requires="segmented-control":
+      button "List" role="radio" aria-checked=(!grid) press=choose(false)
+      button "Grid" role="radio" aria-checked=grid press=choose(true)
+```
+
+Keep at least two plain radio buttons side by side with no gap and one choice checked. Let all the buttons size themselves or give them the same height. Use one text label per button. On macOS, each button needs a `press` action and can use one untinted symbol with an `aria-label` instead of text. On iOS, an empty, absolutely positioned `box` with `pointer-events="none"` can draw a divider.
+
+You can put the buttons in a component. If you set `-exact-control-size="large"` on Grid, `exact check macos` and `exact check ios` point to that size. Remove the override to use the row’s size again. If the final layout or a bound value leaves the buttons separate, the development app warns once when they split. Omit `requires` for custom groups and on other hosts.
+
 On the web, macOS and iPad with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. On the Apple hosts, use buttons or give each item a `press` action so it can take keyboard focus. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
 
 ```contract

@@ -56,7 +56,7 @@ component App:
         button role="radio" -exact-control-size="regular" aria-label="Grid" aria-checked=(shown == "grid") disabled=locked press=show("grid"):
           image (missing ? "symbol:sf/exact.unavailable" : "symbol:sf/square.grid.2x2")
       input type="date" bind=until aria-label="Read by" testId="until"
-      row role="radiogroup" aria-label="Mode" -exact-control-size=(scale == 1 ? "small" : (scale == 2 ? "large" : "regular")) direction=(mirrored ? "rtl" : "ltr"):
+      row role="radiogroup" aria-label="Mode" requires="segmented-control" -exact-control-size=(scale == 1 ? "small" : (scale == 2 ? "large" : "regular")) direction=(mirrored ? "rtl" : "ltr"):
         for item in ["Read", "Write", "Listen"] key=item:
           button role="radio" aria-checked=(mode == item) press=choose(item) flex-grow=1 flex-basis=0:
             text item

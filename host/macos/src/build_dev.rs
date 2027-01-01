@@ -144,9 +144,7 @@ impl Preview {
         let Some(launch) = compiled.map.preview_launch() else {
             return Ok(None);
         };
-        let sites = compiled
-            .map
-            .development_table(&compiled.plan.encode(), compiled.map.compiled_app_root())?;
+        let sites = compiled.development_sites()?;
         Ok(Some(Self {
             launch: launch.clone(),
             setup_location: compiled.map.preview_setup_location(),

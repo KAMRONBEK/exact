@@ -265,6 +265,11 @@ extension ExactMacAppDelegate {
       return strips[0]
     }
     let original = picker()
+    let modes = scene.order.first { scene.name($0) == "Modes" }!
+    expect(
+      find("until").nextKeyView === original
+        && original.nextKeyView === host.views[modes]!.subviews.first { $0 is NSSegmentedControl },
+      "Mode must be one Tab stop between the date and the tabs")
     let tookFocus = window.makeFirstResponder(original)
     expect(tookFocus)
     let regular = original.frame.height

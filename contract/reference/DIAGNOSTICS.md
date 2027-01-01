@@ -6546,6 +6546,7 @@ A wheel needs a single-choice `select`. Remove `appearance="-exact-wheel"` to ke
 An inline wheel cannot use `…`. Remove `appearance="-exact-wheel"` to keep the usual control
 Choose between "-exact-thumbless" and "auto" for a slider's `appearance`.
 Each option on a wheel has one line. Remove `appearance="-exact-wheel"` to keep the usual control
+This row requires `segmented-control`, but …. For separate buttons, remove `requires`.
 Write `appearance="-exact-wheel"` for an iOS wheel or omit `appearance` for the menu
 `appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
 `appearance="-exact-thumbless"` is for an `input type="range"`. Remove it here.

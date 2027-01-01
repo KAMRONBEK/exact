@@ -233,7 +233,7 @@ pub(super) fn attr_json(name: &str, a: &AttrTarget) -> Value {
             doc["props"] = json!(props);
         }
         AttrTarget::RequiredLayout => {
-            doc["type"] = "\"value-row\" | \"navigation-bar\"".into();
+            doc["type"] = "\"value-row\" | \"navigation-bar\" | \"segmented-control\"".into();
             doc["note"] = REQUIRES.into();
         }
         AttrTarget::FallbackTitle => doc["type"] = "string".into(),

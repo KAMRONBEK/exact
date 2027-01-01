@@ -29,6 +29,9 @@ import UIKit
     }
     for id in dirty {
       let items = buttons(host, scene, id)
+      #if DEVELOPMENT
+        scene.reportSegments(id, joined: !items.isEmpty)
+      #endif
       if let old = groups[id], !old.matches(items) {
         groups[id] = nil
         if !host.keepsDepartingAttachment(old.layer) { old.detach() }

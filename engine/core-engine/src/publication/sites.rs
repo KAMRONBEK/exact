@@ -40,7 +40,7 @@ pub(crate) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub(crate) native: Option<&'static exact_core_plan::native_tables::NativeTables>,
     #[cfg(exact_native)]
-    pub(super) presentation: exact_core_plan::presentation::Policies,
+    pub(crate) presentation: exact_core_plan::presentation::Policies,
     #[cfg(not(exact_lazy_keys))]
     pub roots: Vec<SlotId>,
     // Roots never grow. Their capacity word can hold the optional key rules instead.

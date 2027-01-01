@@ -29,7 +29,11 @@ final class MacTabStrip: MacSegments {
       guard let group = host.views[id] as? SceneBoxView else { continue }
       let existing = inGroup(group)
       let hidden = snapshot.isAccessibilityHidden(id)
-      guard let row = tabs(in: group, host, snapshot, hidden) else {
+      let row = tabs(in: group, host, snapshot, hidden)
+      #if DEVELOPMENT
+        snapshot.reportSegments(id, joined: row != nil)
+      #endif
+      guard let row else {
         guard let existing else { continue }
         group.axHidden = hidden
         existing.restoreButtons(in: group)

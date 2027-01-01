@@ -171,6 +171,8 @@ pub struct Sites {
     pub instances: Vec<Instance>,
     /// Calls finish after their slot fills. Keep the plan ID beside each call site.
     pub component_uses: Vec<(Span, exact_plan::ComponentUsesId)>,
+    /// Radio rows whose development presenter must report a fallback.
+    pub required_segments: Vec<(u32, Span)>,
     /// The declaring instance of each plan region.
     pub regions: Vec<u32>,
     /// Each plan region's `if`, `for` or `match` declaration: its first token and its last.

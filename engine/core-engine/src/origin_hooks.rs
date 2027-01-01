@@ -877,6 +877,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
         let encoded = self.plan().encode();
         let table = sites::DevelopmentSites::read(bytes, &encoded)?;
+        #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
+        table.mark_segments(&mut self.view.sites.presentation);
         self.inspect.sites = Some(table);
         #[cfg(exact_engine_development)]
         self.install_dev_table(bytes, &encoded)?;

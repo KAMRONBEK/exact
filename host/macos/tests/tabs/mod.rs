@@ -209,3 +209,78 @@ fn sidebar_content_scrolls_above_account() {
         false,
     );
 }
+
+#[test]
+#[ignore = "drives a development app through two segmented control fallbacks"]
+fn required_segments_warn_once_per_fallback() {
+    check_segment_warnings(false);
+}
+
+#[test]
+#[ignore = "drives a collection app through two segmented control fallbacks"]
+fn required_segments_warn_in_origin_windows() {
+    check_segment_warnings(true);
+}
+
+fn check_segment_warnings(origin: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.segments","name":"Segments"}}"#,
+    )
+    .unwrap();
+    let source = r#"component App:
+  state small = false
+  state grid = false
+  action resize:
+    small = !small
+  action choose:
+    grid = !grid
+  view:
+    column:
+      row role="radiogroup" aria-label="View" requires="segmented-control":
+        button "List" role="radio" aria-checked=(!grid) press=choose
+        button "Grid" role="radio" aria-checked=grid press=choose -exact-control-size=(small ? "small" : "regular")
+      button "Resize" testId="resize" press=resize
+      button "Choose" testId="choose" press=choose
+"#;
+    let (source, cache) = if origin {
+        let list = "list virtualized=true height=100 estimated-item-height=40:\n        for c in clips:\n          row height=40:\n            text c.id";
+        let body = source.replace("column:", &format!("column:\n      {list}"));
+        let app = format!("type Clip = {{ id: string, sort: number }}\ncollection clips: Clip key id origin:\n  order (sort desc)\n\n{body}");
+        (app, "target/macos-segments-origin")
+    } else {
+        (source.to_owned(), "target/macos-segments-dev")
+    };
+    fs::write(app.join("app.contract"), source).unwrap();
+    let cache = workspace_root().join(cache);
+    let host = if origin {
+        build_app(
+            app,
+            &MacosBuildOptions {
+                out_dir: Some(cache),
+                ..Default::default()
+            },
+        )
+    } else {
+        exact_macos::build::build_or_stamp_dev_host(app, &cache)
+    }
+    .unwrap();
+    let log = app.join("stderr");
+    let probe = run_probe(
+        Command::new(&host.executable)
+            .arg("--exact-origin-dir")
+            .arg(app.join("origin"))
+            .stderr(fs::File::create(&log).unwrap()),
+        &app.join("probe.json"),
+        Some("press:resize;press:choose;press:resize;press:resize"),
+    );
+    assert_eq!(probe["script"]["steps"], 4, "{probe}");
+    let warnings = fs::read_to_string(log).unwrap();
+    assert_eq!(
+        warnings.matches("View requires segmented-control").count(),
+        2,
+        "{warnings}"
+    );
+}

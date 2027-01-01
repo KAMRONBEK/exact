@@ -1,3 +1,6 @@
+style Tall:
+  -exact-control-size="extra-large"
+
 component App:
   state mode = "Write"
   state large = false
@@ -8,7 +11,7 @@ component App:
     large = !large
   view:
     column padding=32 gap=12:
-      row role="radiogroup" aria-label="Mode" -exact-control-size=(large ? "large" : "regular"):
+      row role="radiogroup" aria-label="Mode" requires="segmented-control" -exact-control-size=(large ? "large" : "regular"):
         for item in ["Read", "Write", "Listen"] key=item:
           button role="radio" aria-checked=(mode == item) press=choose(item) flex-grow=1 flex-basis=0:
             text item
@@ -16,10 +19,9 @@ component App:
       row role="radiogroup" aria-label="Mixed" -exact-control-size="large":
         button "Short" role="radio" aria-checked=(!large) press=resize -exact-control-size="extra-large"
         button "Tall" role="radio" aria-checked=large press=resize
-      row role="radiogroup" aria-label="Short row" -exact-control-size="extra-large":
+      row role="radiogroup" aria-label="Short row" requires="segmented-control" class=Tall:
         for item in ["Up", "Down"] key=item:
-          button role="radio" height=36 aria-checked=(item == "Up") press=resize flex-grow=1 flex-basis=0:
-            text item
+          Choice(title=item, chosen=(item == "Up"), pick=resize)
       row role="radiogroup" aria-label="Compact" -exact-control-size=(large ? "small" : "mini"):
         for item in ["Left", "Right"] key=item:
           button role="radio" aria-checked=(item == "Left") press=resize flex-grow=1 flex-basis=0:
@@ -28,6 +30,10 @@ component App:
         for item in ["Day", "Night"] key=item:
           button role=(mode != "" ? "radio" : "button") aria-checked=(item == "Day") press=resize flex-grow=1 flex-basis=0:
             text item
-      row role="radiogroup" aria-label="Default":
+      row role="radiogroup" aria-label="Default" requires="segmented-control":
         button "One" role="radio" aria-checked=true press=resize flex-grow=1 flex-basis=0
-        button "Two" role="radio" aria-checked=false press=resize flex-grow=1 flex-basis=0 -exact-control-size="regular"
+        button "Two" role="radio" aria-checked=false press=resize flex-grow=1 flex-basis=0 -exact-control-size=(large ? "small" : "regular")
+
+component Choice(title: string, chosen: bool, pick: action):
+  view:
+    button title role="radio" height=36 aria-checked=chosen press=pick flex-grow=1 flex-basis=0

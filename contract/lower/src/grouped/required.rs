@@ -1,6 +1,6 @@
 //! `requires="value-row"` keeps a row at the platform's title and value layout. A `header`
 //! can require `navigation-bar` instead, which `warnings/required_header.rs` checks.
-//! The compiler checks it and the plan carries nothing.
+//! A radio row can require one segmented control on the Apple hosts.
 
 use super::cell::value_row;
 use crate::{err, LowerError, Lowerer};
@@ -14,14 +14,11 @@ impl Lowerer<'_> {
     pub(crate) fn check_required_row(
         &self,
         row: &Node,
-        attrs: &[Attr],
+        required: &Attr,
         expanded: &[Attr],
         placed: bool,
         native: bool,
     ) -> Result<(), LowerError> {
-        let Some(required) = attrs.iter().find(|a| a.name == REQUIRES) else {
-            return Ok(());
-        };
         let layout = match &required.value {
             Expr::Str(layout, _) => layout.as_str(),
             _ => "",
@@ -39,7 +36,7 @@ impl Lowerer<'_> {
         if layout != "value-row" {
             return err(
                 "lower-grouped-list",
-                "`requires` takes `\"value-row\"`, a title and a value as direct `text` children or as the `dt` and `dd` of one `dl`.",
+                "`requires` takes `\"value-row\"`, a title and a value as direct `text` children or as the `dt` and `dd` of one `dl`. On a radio row, use `segmented-control` for iOS or macOS.",
                 required.span,
             );
         }

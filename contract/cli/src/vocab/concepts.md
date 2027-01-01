@@ -193,9 +193,10 @@ names: segment, segments, radiogroup, radio, segmented, segmented-control, segme
 Use a `radiogroup` to choose a value and a `tablist` to switch panels. Put one
 `button role="radio"` per value in the row. Each press chooses its value and
 `aria-checked` marks the current choice. On iOS each button keeps its own action
-and test identifier. UIKit shows selection using the button’s style. On macOS,
-a plain row of adjacent text choices with one selection can become a segmented
-control. On the web the radio group has one Tab stop and arrow keys move the choice.
+and test identifier. On iOS and macOS, add `requires="segmented-control"` to the
+row to check that adjacent choices share one native picker. Give the buttons
+one control size and select one choice. Each label is text or, on macOS, a
+named template symbol. On the web the radio group has one Tab stop and arrow keys move the choice.
 
 ```contract
 component App

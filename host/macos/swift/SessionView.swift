@@ -399,7 +399,7 @@ final class SessionView: SessionViewBase {
     updateWindowTextScale()
     enableAppListPlacement(self, raw)
     guard startMacCalls(self, planData) else { return }
-    applyAppFixturesIfRequested(raw)
+    prepareMacDevelopment(self, raw)
     guard installAppInputs(raw) else { return presentRefusal(sessionError()) }
     viewport.start(self, raw)
     if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }
@@ -422,8 +422,8 @@ final class SessionView: SessionViewBase {
     session = raw
     attachRangeReader(self, raw)
     enableAppListPlacement(self, raw)
-    updateWindowTextScale()
     guard startMacCalls(self, planData) else { return }
+    prepareMacDevelopment(self, raw)
     viewport.start(self, raw)
     if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }
   }

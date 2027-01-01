@@ -683,7 +683,7 @@ fn build_compiled(
     let widget_group = widgets::group(&manifest, &compiled.packages, &config.bundle_id);
     let groups = plan::app_groups(&manifest, widget_group.as_deref());
     let is_update = matches!(product, Product::Update);
-    let development = matches!(product, Product::Development(_));
+    let dev_host = matches!(product, Product::Development(_));
     if !is_update {
         plan::check_groups(
             &groups,
@@ -1168,8 +1168,8 @@ fn build_compiled(
     };
 
     compiled.stage(app_dir, &contents_dir, &config)?;
-    if development
-        && !selected.origin
+    if selected.archive_plan.development
+        && ((dev_host && !selected.origin) || compiled.map.requires_segments())
         && !selected.worker_engine
         && compiled.map.preview_launch().is_none()
     {

@@ -131,7 +131,7 @@ pub(crate) mod watch;
 #[cfg(test)]
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
-pub use publication::{build_app_with_launch_audit, outcome, worlds};
+pub use publication::{build_app_with_launch_audit, origin_development_sites, outcome, worlds};
 use publication::{launch_link, write_pretty};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;

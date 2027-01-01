@@ -465,7 +465,15 @@ impl Lowerer<'_> {
             grouped::shadow::check_animations(expanded, &self.keyframes)?;
         }
         let expanded = composed.as_deref().unwrap_or(expanded);
-        self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
+        let mut segments = None;
+        if let Some(required) = attrs.iter().find(|a| a.name == grouped::REQUIRES) {
+            if matches!(&required.value, Expr::Str(value, _) if value == "segmented-control") {
+                self.require_segments(n, expanded, control_size.as_deref(), required.span)?;
+                segments = Some(required.span);
+            } else {
+                self.check_required_row(n, required, expanded, placed_row, native_button)?;
+            }
+        }
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
         decorations::check_target(tag, expanded, !in_text && !in_svg && children.is_empty())?;
         svg::check_authored_names(tag, in_svg, expanded)?;
@@ -1350,6 +1358,9 @@ impl Lowerer<'_> {
                 .iter()
                 .find(|(node, _)| node == span)
                 .map(|(_, identity)| identity.clone());
+            if let Some(at) = segments {
+                sites.required_segments.push((id.0, at));
+            }
             sites.nodes.push(site);
             for (row, choice) in row_choices {
                 sites.pending.push(crate::selection::Pending {

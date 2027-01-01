@@ -19,15 +19,17 @@ pub(super) fn development_sites(
     bytes: &[u8],
     origin: Option<&origin::Origin>,
 ) -> Result<Vec<u8>> {
-    // Opening a collection adds the slot that holds the visible rows.
-    let running;
-    let plan = if let Some(origin) = origin {
-        running = exact_engine_origin::Collecting::running_plan(&origin.envelope)?.encode();
-        &running[..]
-    } else {
-        bytes
-    };
-    Ok(map.development_table(plan, map.compiled_app_root())?)
+    match origin {
+        Some(origin) => origin_development_sites(map, &origin.envelope),
+        None => Ok(map.development_table(bytes, map.compiled_app_root())?),
+    }
+}
+
+/// Opening a collection adds the slot that holds the visible rows. Both
+/// Apple hosts check the source table against that running plan.
+pub fn origin_development_sites(map: &contract::SourceMap, envelope: &[u8]) -> Result<Vec<u8>> {
+    let running = exact_engine_origin::Collecting::running_plan(envelope)?;
+    Ok(map.development_table(&running.encode(), map.compiled_app_root())?)
 }
 
 /// Writes the tables with which a development session finds the source of an element.

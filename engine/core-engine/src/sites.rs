@@ -4,6 +4,8 @@ use exact_core::sha256;
 use exact_engine_api::{Site, Source};
 use std::collections::BTreeMap;
 
+const REQUIRED_SEGMENTS: u8 = 10;
+
 pub(super) struct DevelopmentSites {
     entries: BTreeMap<(u8, u64), (String, [u32; 2])>,
     files: Vec<String>,
@@ -42,6 +44,21 @@ impl DevelopmentSites {
             entries,
             files: Vec::new(),
         })
+    }
+
+    #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
+    pub(super) fn mark_segments(&self, policies: &mut exact_core_plan::presentation::Policies) {
+        let required = self
+            .entries
+            .range((REQUIRED_SEGMENTS, 0)..=(REQUIRED_SEGMENTS, u32::MAX as u64));
+        if required.clone().next().is_none() {
+            return;
+        }
+        let mut rows: BTreeMap<_, _> = policies.iter().copied().collect();
+        for (&(_, id), _) in required {
+            rows.entry(id as u32).or_default().grouped_edges |= 1 << 16;
+        }
+        *policies = rows.into_iter().collect();
     }
 
     pub(super) fn sources(&self) -> Vec<String> {
@@ -99,7 +116,7 @@ fn read_entry(input: &mut &[u8]) -> Option<((u8, u64), (String, [u32; 2]))> {
     for value in &mut n {
         *value = u32::from_le_bytes(take(input, 4)?.try_into().ok()?);
     }
-    if kind > 8
+    if (kind > 8 && kind != REQUIRED_SEGMENTS)
         || !public_path(&path)
         || n[0] > n[1]
         || n[2..].contains(&0)

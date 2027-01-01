@@ -171,11 +171,18 @@ impl PresentedApp {
         self.plan_bytes.starts_with(crate::bundle_plan::MAGIC)
     }
 
+    fn development_sites(&self) -> Result<Vec<u8>, String> {
+        if let Some(envelope) = &self.origin_envelope {
+            return exact_apple_tool::build::origin_development_sites(&self.map, envelope)
+                .map_err(|e| e.to_string());
+        }
+        self.map
+            .development_table(&self.plan.encode(), self.map.compiled_app_root())
+    }
+
     // Both builders write into a private bundle before signing and publication.
     fn stage_sites(&self, contents: &Path) -> Result<(), String> {
-        let sites = self
-            .map
-            .development_table(&self.plan.encode(), self.map.compiled_app_root())?;
+        let sites = self.development_sites()?;
         fs::write(contents.join("Resources/app.sites"), sites).map_err(|e| e.to_string())
     }
 

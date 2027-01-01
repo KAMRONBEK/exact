@@ -28,6 +28,7 @@ pub struct DevelopmentTable {
     contract_revision: Option<String>,
 }
 const COMPONENT_USE_SITE: u8 = 8;
+const REQUIRED_SEGMENTS: u8 = 10;
 pub(super) const CONTRACT_REVISION: u8 = 9;
 
 impl DevelopmentTable {
@@ -81,6 +82,11 @@ impl DevelopmentTable {
 }
 
 impl SourceMap {
+    /// Does the development host need source sites to report a split radio group?
+    pub fn requires_segments(&self) -> bool {
+        !self.sites.required_segments.is_empty()
+    }
+
     /// Build XST version 1 with compiler-recorded public source identities.
     pub fn development_table(
         &self,
@@ -126,6 +132,12 @@ impl SourceMap {
             .flatten()
             .enumerate()
             .map(|(id, &(span, _))| (COMPONENT_USE_SITE, id as u64, span, self.end(span)));
+        let requirements = self
+            .sites
+            .required_segments
+            .iter()
+            .filter(|_| revision)
+            .map(|&(id, span)| (REQUIRED_SEGMENTS, u64::from(id), span, self.end(span)));
         let styles = self.style_sites(plan)?;
         let mut keys = std::collections::HashSet::new();
         let mut line_starts = std::collections::HashMap::new();
@@ -133,6 +145,7 @@ impl SourceMap {
             .chain(writes)
             .chain(regions)
             .chain(calls)
+            .chain(requirements)
             .chain(styles)
         {
             let path = self.public_name(span)?;
@@ -271,8 +284,10 @@ impl SourceMap {
                 range: [n[0], n[1]],
                 position: [n[2], n[3], n[4], n[5]],
             };
-            (kind <= COMPONENT_USE_SITE && public_path(&site.path) && site.valid_range())
-                .then_some(((kind, id), site))
+            ((kind <= COMPONENT_USE_SITE || kind == REQUIRED_SEGMENTS)
+                && public_path(&site.path)
+                && site.valid_range())
+            .then_some(((kind, id), site))
         };
         let mut contract_revision = None;
         while let Some(&kind) = input.first() {

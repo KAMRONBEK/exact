@@ -987,3 +987,315 @@ fn ios_names_the_hint_that_hide_popover_cannot_close() {
         && e.message.contains("hidePopover")
         && e.message.contains("tip")));
 }
+
+#[test]
+fn required_segments_follow_components_and_name_the_conflicting_declaration() {
+    let app = r#"style Compact:
+  -exact-control-size="small"
+style Other:
+  -exact-control-size="large"
+component App:
+  state grid = false
+  action choose(value: bool):
+    grid = value
+  view:
+    row role="radiogroup" aria-label="View" requires="segmented-control" class=Compact:
+      Choice(title="List", chosen=(!grid), pick=choose(false))
+      Choice(title="Grid", chosen=grid, pick=choose(true))
+
+component Choice(title: string, chosen: bool, pick: action):
+  view:
+    button title role="radio" aria-checked=chosen press=pick
+"#;
+    let inline = app.split_once("      Choice(").unwrap().0.to_string()
+        + "      button \"List\" role=\"radio\" aria-checked=(!grid) press=choose(false)\n"
+        + "      button \"Grid\" role=\"radio\" aria-checked=grid press=choose(true)\n";
+    let custom = |source: &str| source.replace(" requires=\"segmented-control\"", "");
+    for host in ["ios", "macos"] {
+        hint_plan(app, host).unwrap();
+        hint_plan(&inline, host).unwrap();
+        let heights = inline
+            .replace("press=choose(false)", "height=36 press=choose(false)")
+            .replace("press=choose(true)", "height=48 press=choose(true)");
+        let errors = hint_plan(&heights, host).err().expect("different heights");
+        assert_eq!(errors[0].span.line, 12);
+        assert!(errors[0].message.contains("same height"));
+        let labelled = inline.replace(
+            "press=choose(true)",
+            "aria-label=\"Table\" press=choose(true)",
+        );
+        if host == "macos" {
+            let errors = hint_plan(&labelled, host)
+                .err()
+                .expect("different accessible name");
+            assert!(errors[0].message.contains("aria-label"));
+        } else {
+            hint_plan(&labelled, host).unwrap();
+        }
+        for (from, to, at, why) in [
+            (
+                "press=choose(true)",
+                "press=choose(true) class=Other",
+                4,
+                "-exact-control-size",
+            ),
+            (
+                "press=choose(true)",
+                "press=choose(true) -exact-control-size=\"regular\"",
+                12,
+                "-exact-control-size",
+            ),
+            (
+                "press=choose(false)",
+                "press=choose(false) appearance=\"none\"",
+                11,
+                "appearance",
+            ),
+            (
+                "press=choose(true)",
+                "press=choose(true) background-color=\"red\"",
+                12,
+                "background",
+            ),
+            ("class=Compact", "gap=4", 10, "gap"),
+            ("role=\"radio\"", "role=\"tab\"", 11, "radio"),
+            ("aria-checked=grid", "aria-checked=true", 12, "selection"),
+        ] {
+            let mut changed = inline.replace(from, to);
+            if why == "selection" {
+                changed = changed.replace("(!grid)", "true");
+            }
+            let errors = hint_plan(&changed, host).err().expect(to);
+            let e = &errors[0];
+            assert_eq!(e.span.line, at, "{host}: {changed} {e}");
+            assert!(
+                e.message.contains("segmented-control") && e.message.contains(why),
+                "{host}: {e}"
+            );
+            if why == "-exact-control-size" {
+                hint_plan(&custom(&changed), host).unwrap();
+            }
+        }
+    }
+    for host in ["web", "linux", "windows", "android"] {
+        let errors = hint_plan(&inline, host).err().expect(host);
+        assert!(
+            errors[0].message.contains("segmented-control") && errors[0].message.contains(host),
+            "{}",
+            errors[0]
+        );
+    }
+}
+
+const PICKER: &str = r#"component App:
+  state grid = false
+  action choose(value: bool):
+    grid = value
+  view:
+    row role="radiogroup" aria-label="View" requires="segmented-control":
+      button "List" role="radio" aria-checked=(!grid) press=choose(false)
+      button "Grid" role="radio" aria-checked=grid press=choose(true)
+"#;
+
+#[test]
+fn required_segments_leave_the_plan_unchanged() {
+    let plain = PICKER.replace(" requires=\"segmented-control\"", "");
+    for host in ["ios", "macos"] {
+        let marked = hint_plan(PICKER, host).unwrap().encode();
+        let unmarked = hint_plan(&plain, host).unwrap().encode();
+        assert!(
+            marked == unmarked,
+            "{host}: {} vs {} bytes",
+            marked.len(),
+            unmarked.len()
+        );
+    }
+}
+
+#[test]
+fn required_segments_use_the_winning_style() {
+    let styles = "style Dim:\n  opacity=0.5\nstyle Apart:\n  gap=8\n";
+    for host in ["ios", "macos"] {
+        for class in ["Dim", "(grid ? Dim : none)"] {
+            let app = PICKER
+                .replace("row role", "row class=Apart gap=0 role")
+                .replace(
+                    "button \"Grid\"",
+                    &format!("button \"Grid\" class={class} opacity=1"),
+                );
+            hint_plan(&format!("{styles}{app}"), host).unwrap();
+        }
+    }
+}
+
+#[test]
+fn required_segments_compare_literal_size_choices() {
+    let app = PICKER
+        .replace(
+            "press=choose(false)",
+            "-exact-control-size=\"large\" press=choose(false)",
+        )
+        .replace(
+            "press=choose(true)",
+            "-exact-control-size=(grid ? \"small\" : \"mini\") press=choose(true)",
+        );
+    for host in ["ios", "macos"] {
+        hint_plan(&app.replace("\"mini\"", "\"large\""), host).unwrap();
+        let e = hint_plan(&app, host).err().expect("no common size");
+        assert!(e[0].message.contains("different sizes"), "{}", e[0]);
+    }
+}
+
+#[test]
+fn required_segments_check_every_call_of_a_shared_row() {
+    let app = r#"component App:
+  state grid = false
+  action toggle:
+    grid = !grid
+  view:
+    column:
+      Picker(size="regular", grid=grid, pick=toggle)
+      Picker(size="small", grid=grid, pick=toggle)
+
+component Picker(size: string, grid: bool, pick: action):
+  view:
+    row role="radiogroup" aria-label="View" requires="segmented-control":
+      button "List" role="radio" aria-checked=(!grid) press=pick
+      button "Grid" role="radio" aria-checked=grid press=pick -exact-control-size=size
+"#;
+    for host in ["ios", "macos"] {
+        hint_plan(&app.replace("\"small\"", "\"regular\""), host).unwrap();
+        let e = hint_plan(app, host)
+            .err()
+            .expect("second call has conflicting sizes");
+        assert!(e[0].message.contains("different sizes"), "{}", e[0]);
+    }
+}
+
+#[test]
+fn required_segments_need_an_appkit_action() {
+    let app = PICKER.replace(" press=choose(true)", "");
+    let e = hint_plan(&app, "macos").err().expect("missing press");
+    assert!(e[0].message.contains("press"), "{}", e[0]);
+}
+
+#[test]
+fn required_segments_allow_named_template_symbols_on_mac() {
+    let app = PICKER
+        .replace("button \"List\"", "button aria-label=\"List\"")
+        .replace(
+            "press=choose(false)",
+            "press=choose(false):\n        image \"symbol:sf/list.bullet\"",
+        );
+    hint_plan(&app, "macos").unwrap();
+    assert!(hint_plan(&app, "ios").is_err());
+    assert!(hint_plan(
+        &app.replace("list.bullet\"", "list.bullet\" -exact-tint-color=\"red\""),
+        "macos"
+    )
+    .is_err());
+}
+
+#[test]
+fn required_segments_skip_decorative_dividers_only_on_ios() {
+    let app = PICKER.replace("      button \"Grid\"", "      box position=\"absolute\" pointer-events=\"none\" width=1 height=20\n      button \"Grid\"");
+    hint_plan(&app, "ios").unwrap();
+    assert!(hint_plan(&app, "macos").is_err());
+    assert!(hint_plan(&app.replace("box ", "box role=\"radio\" "), "ios").is_err());
+}
+
+#[test]
+fn required_segments_check_static_bounds() {
+    for host in ["ios", "macos"] {
+        for (first, second) in [
+            ("", "height=48"),
+            ("min-height=48", "max-height=30"),
+            ("", "max-width=0"),
+            ("", "max-height=0"),
+        ] {
+            let app = PICKER
+                .replace(
+                    "press=choose(false)",
+                    &format!("{first} press=choose(false)"),
+                )
+                .replace(
+                    "press=choose(true)",
+                    &format!("{second} press=choose(true)"),
+                );
+            let e = hint_plan(&app, host)
+                .err()
+                .unwrap_or_else(|| panic!("{host} accepted {first} {second}"));
+            assert!(e[0].message.contains("segmented-control"), "{}", e[0]);
+        }
+    }
+}
+
+#[test]
+fn required_segments_record_the_declaration_only_in_development() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(&path, PICKER).unwrap();
+    assert!(map.requires_segments());
+    let plain = PICKER.replace(" requires=\"segmented-control\"", "");
+    let (_, custom) = contract::compile_path_source_mapped(&path, &plain).unwrap();
+    assert!(!custom.requires_segments());
+    let plan = plan.encode();
+    for (bytes, expected) in [
+        (map.development_table(&plan, root).unwrap(), Some(6)),
+        (map.verification_table(&plan).unwrap(), None),
+    ] {
+        let table = contract::SourceMap::read_development_table(&bytes, &plan).unwrap();
+        assert_eq!(table.get(10, 0).map(|site| site.position[0]), expected);
+    }
+}
+
+#[test]
+fn required_segments_compare_only_buttons_in_the_same_arm() {
+    let (row, buttons) = PICKER.split_once("      button").unwrap();
+    let arm = |size: &str| {
+        format!("      button{buttons}").replace(" press=", &format!(" {size} press="))
+    };
+    for (small, large) in [
+        ("height=32", "height=44"),
+        (
+            r#"-exact-control-size="small""#,
+            r#"-exact-control-size="large""#,
+        ),
+    ] {
+        let compact = arm(small);
+        let wide = arm(large);
+        let when = format!("{row}      if grid:\n{compact}      else:\n{wide}")
+            .replace("      button", "        button");
+        let matched = when
+            .replace("if grid:", "match some(grid):\n        some(on):")
+            .replace("      else:", "        none:")
+            .replace("        button", "          button");
+        for host in ["ios", "macos"] {
+            for app in [&when, &matched] {
+                hint_plan(app, host).unwrap();
+                let mismatch = app.replacen(large, small, 1);
+                let e = hint_plan(&mismatch, host).err().expect("mixed second arm");
+                assert!(e[0].message.contains("segmented-control"), "{}", e[0]);
+            }
+            let after = format!("{when}{}\n", compact.lines().next().unwrap());
+            assert!(hint_plan(&after, host).is_err(), "conflict after a choice");
+        }
+    }
+}
+
+#[test]
+fn required_segments_resolve_overflow_on_both_axes() {
+    let style = "style Clip:\n  overflow=\"hidden\"\n";
+    for class in ["Clip", "(grid ? Clip : none)"] {
+        let row = format!(r#"row class={class} overflow-x="visible" overflow-y="visible" role"#);
+        let app = format!("{style}{}", PICKER.replace("row role", &row));
+        for host in ["ios", "macos"] {
+            hint_plan(&app, host).unwrap();
+            let e = hint_plan(&app.replace(" overflow-y=\"visible\"", ""), host)
+                .err()
+                .expect("clipped y");
+            assert!(e[0].message.contains("overflow"), "{}", e[0]);
+        }
+    }
+}

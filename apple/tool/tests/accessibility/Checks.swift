@@ -734,13 +734,46 @@ final class AccessibilityChecks {
       return finish()
     }
     guard let one = button("One"), let two = button("Two"),
-      let defaults = hitControl(one) as? UISegmentedControl, hitControl(two) === defaults,
-      defaults.numberOfSegments == 2
+      let group = UInt32(exactly: snapshot.parent(UInt32(one.tag)))
     else {
-      failures.append("omitted and regular sizes should share a picker")
+      failures.append("missing requirement on the Default group")
       return finish()
     }
-    guard let short = button("Short"), hitControl(short) === short else {
+    if step == 0 {
+      // Reapply the same dirty group twice while its buttons cannot join.
+      let pipe = Pipe()
+      let saved = dup(STDERR_FILENO)
+      precondition(saved >= 0 && dup2(pipe.fileHandleForWriting.fileDescriptor, STDERR_FILENO) >= 0)
+      MainActor.assumeIsolated {
+        for alpha: CGFloat in [0.5, 0.5, 1, 0.5, 1] {
+          one.alpha = alpha
+          applyRadioGroups(host, snapshot, false, [], [group])
+        }
+      }
+      precondition(dup2(saved, STDERR_FILENO) >= 0)
+      close(saved)
+      pipe.fileHandleForWriting.closeFile()
+      let log = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+      let warnings = log.split(separator: "\n").filter {
+        $0.contains("Default requires segmented-control")
+      }
+      if warnings.count != 2 { failures.append("expected two distinct fallbacks, got \(log)") }
+    }
+    if (1...3).contains(step) {
+      if hitControl(one) !== one || hitControl(two) !== two {
+        failures.append("different bound sizes should split the picker")
+      }
+    } else if let defaults = hitControl(one) as? UISegmentedControl {
+      if hitControl(two) !== defaults || defaults.numberOfSegments != 2 {
+        failures.append("omitted and regular sizes should share a picker")
+      }
+    } else {
+      failures.append("missing default picker")
+    }
+    guard let short = button("Short"), hitControl(short) === short,
+      let mixed = UInt32(exactly: snapshot.parent(UInt32(short.tag))),
+      snapshot.segmentFallback(mixed) == nil
+    else {
       failures.append("mixed sizes need separate buttons")
       return finish()
     }

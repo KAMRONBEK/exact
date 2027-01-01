@@ -456,6 +456,14 @@ final class MacControlServer {
 }
 
 @inline(__always) private func previewSites(_: some NSView) -> URL? { nil }
+@MainActor @discardableResult
+func loadMacSites(_ view: SessionView, _ session: UnsafeMutableRawPointer) -> Bool {
+  guard let url = previewSites(view) ?? Bundle.main.url(forResource: "app", withExtension: "sites"),
+    let data = try? Data(contentsOf: url)
+  else { return false }
+  return installMacSites(session, data)
+}
+
 @inline(__always) private func previewRequest(_: some NSView, _: [String: Any]) -> [String: Any]? {
   nil
 }
@@ -508,11 +516,9 @@ extension MacControlServer {
         return Self.failure("No mounted node named \(name)")
       }
       if inspected !== view {
-        guard
-          let url = previewSites(view)
-            ?? Bundle.main.url(forResource: "app", withExtension: "sites"),
-          let data = try? Data(contentsOf: url), installMacSites(session, data)
-        else { return Self.failure("This build has no development source table.") }
+        guard loadMacSites(view, session) else {
+          return Self.failure("This build has no development source table.")
+        }
         inspected = view
       }
       guard let site = read(["site": id, "full": true]), site["site"] != nil
