@@ -28,65 +28,22 @@ const MAX_STAGE_CACHE_ENTRIES: usize = 2_048;
 pub(super) struct StageCache {
     modules: HashMap<PathBuf, CachedModule>,
     last: Option<kept::Stage>,
+    #[cfg(any(test, feature = "watch-counts"))]
+    pub(super) hits: usize,
     #[cfg(test)]
-    hits: usize,
+    pub(super) misses: usize,
     #[cfg(test)]
-    misses: usize,
+    pub(super) reads: usize,
+    #[cfg(test)]
+    pub(super) now: Option<std::time::SystemTime>,
 }
 
 struct CachedModule {
-    ty: SourceType,
+    ty: Option<SourceType>,
+    stamp: Option<exact_filesystem::Stamp>,
     raw: [u8; 32],
     cleaned: [u8; 32],
-    refs: ModuleRefs,
-}
-
-impl StageCache {
-    fn scan(
-        &mut self,
-        arena: &mut Allocator,
-        path: PathBuf,
-        text: &mut String,
-        ty: SourceType,
-    ) -> Result<([u8; 32], ModuleRefs), BuildError> {
-        let raw: [u8; 32] = Sha256::digest(text.as_bytes()).into();
-        if let Some(hit) = self
-            .modules
-            .get(&path)
-            .filter(|m| m.ty == ty && m.raw == raw)
-        {
-            #[cfg(test)]
-            {
-                self.hits += 1;
-            }
-            hit.refs.strip_maps(text);
-            return Ok((hit.cleaned, hit.refs.clone()));
-        }
-        #[cfg(test)]
-        {
-            self.misses += 1;
-        }
-        arena.reset();
-        let refs = scan_module(arena, text, ty)?;
-        let cleaned = if refs.map_markers.is_empty() {
-            raw
-        } else {
-            Sha256::digest(text.as_bytes()).into()
-        };
-        if self.modules.len() >= MAX_STAGE_CACHE_ENTRIES && !self.modules.contains_key(&path) {
-            self.modules.clear();
-        }
-        self.modules.insert(
-            path,
-            CachedModule {
-                ty,
-                raw,
-                cleaned,
-                refs: refs.clone(),
-            },
-        );
-        Ok((cleaned, refs))
-    }
+    refs: Option<ModuleRefs>,
 }
 
 #[cfg(test)]
@@ -550,41 +507,32 @@ impl Stager<'_> {
                 source.display()
             )));
         }
-        let ty = fs::metadata(&canonical)?.file_type();
-        if !ty.is_file() {
+        let meta = fs::metadata(&canonical)?;
+        if !meta.is_file() {
             return Err(bundle_error(format!(
                 "input {} must be a regular file or directory",
                 source.display()
             )));
         }
         let dest = self.stage.join(rel);
-        if let Ok(source_type) = SourceType::from_path(&dest) {
+        let ty = SourceType::from_path(&dest).ok();
+        let refs = if self.cache.is_some() {
+            self.cached_file(rel, canonical, &dest, ty, meta.len())?
+        } else if let Some(ty) = ty {
             let mut text = fs::read_to_string(&canonical)?;
-            let refs = if let (Some(cache), Some(digests)) = (&mut self.cache, &mut self.digests) {
-                let (hash, refs) =
-                    cache.scan(&mut self.arena, canonical, &mut text, source_type)?;
-                digests.insert(rel.to_path_buf(), hash);
-                refs
-            } else {
-                self.arena.reset();
-                scan_module(&self.arena, &mut text, source_type)?
-            };
+            self.arena.reset();
+            let refs = scan_module(&self.arena, &mut text, ty)?;
             self.write(rel, &dest, text.as_bytes())?;
             self.work.account(text.len());
-            self.work.expands_types |= refs.expands_types;
-            Ok(Some(refs))
-        } else if let Some(digests) = &mut self.digests {
-            let bytes = fs::read(&canonical)?;
-            digests.insert(rel.to_path_buf(), Sha256::digest(&bytes).into());
-            self.write(rel, &dest, &bytes)?;
-            self.work.bytes = self.work.bytes.saturating_add(bytes.len() as u64);
-            Ok(None)
+            Some(refs)
         } else {
             fs::create_dir_all(dest.parent().expect("a file in the stage"))?;
             let copied = fs::copy(&canonical, &dest)?;
             self.work.bytes = self.work.bytes.saturating_add(copied);
-            Ok(None)
-        }
+            None
+        };
+        self.work.expands_types |= refs.as_ref().is_some_and(|refs| refs.expands_types);
+        Ok(refs)
     }
 
     fn drain(&mut self) -> Result<(), BuildError> {

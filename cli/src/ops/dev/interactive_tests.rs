@@ -994,14 +994,14 @@ fn ios_follows_the_drawers_current_path_dependencies() {
     .unwrap();
     fs::write(data.join("src/lib.rs"), "pub use palette::COLOR;").unwrap();
     let mut watch = InputWatch::new(&app);
-    let ios = IosRunner::new(app.clone());
+    let mut ios = IosRunner::new(app.clone());
     watch.opens(Some("ios"));
-    watch.rebuild(true, |inputs| ios::observe(inputs, &ios));
+    watch.rebuild(true, |inputs| ios::observe(inputs, &mut ios));
     let mut poll = || {
         let mut builds = 0;
         watch.rebuild(false, |inputs| {
             builds += 1;
-            ios::observe(inputs, &ios);
+            ios::observe(inputs, &mut ios);
         });
         builds
     };
@@ -1029,12 +1029,12 @@ fn a_web_refresh_keeps_the_missing_ios_override_under_observation() {
     let caption = "component Caption:\n  view:\n    text \"Base\"\n";
     fs::write(app.join(".parts/label.contract"), caption).unwrap();
     let mut inputs = InputWatch::new(&app);
-    let ios = IosRunner::new(app.clone());
-    let refresh = |inputs: &mut InputWatch| {
-        ios::observe(inputs, &ios);
+    let mut ios = IosRunner::new(app.clone());
+    let mut refresh = |inputs: &mut InputWatch| {
+        ios::observe(inputs, &mut ios);
         inputs.observe(SourceTarget::Web, vec![], true);
     };
-    inputs.rebuild(true, refresh);
+    inputs.rebuild(true, &mut refresh);
     let path = app.join(".parts/label.ios.contract");
     for add in [true, false] {
         if add {

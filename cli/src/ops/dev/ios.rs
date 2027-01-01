@@ -1,5 +1,5 @@
 //! Watch, build and update iOS Simulator bundles.
-use super::{dev_cache, stamped_bundle_id, InputWatch, IosRunner, SourceTarget};
+use super::{dev_cache, InputWatch, IosRunner, SourceTarget, DEV_SESSION};
 use crate::ops::release;
 use exact_apple_stamp::{
     host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH},
@@ -14,10 +14,12 @@ use exact_apple_tool::{
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-pub(super) fn observe(inputs: &mut InputWatch, ios: &IosRunner) {
+pub(super) fn observe(inputs: &mut InputWatch, ios: &mut IosRunner) {
     let entry = ios.app.join("app.contract");
-    let (built, mut paths) =
-        contract::CompileSession::new().observe_source_paths(|session| match &ios.preview {
+    let (built, mut paths) = ios
+        .compiler
+        .get_or_insert_with(Default::default)
+        .observe_source_paths(|session| match &ios.preview {
             Some(name) => session.compile_dev_preview(&entry, "ios", name),
             None => session.compile_path_ported_for_target(&entry, "ios"),
         });
@@ -54,6 +56,17 @@ pub(super) fn bundle_id(app: &Path, host: &InteractiveHost) -> Option<String> {
     }
     let manifest = contract::Manifest::read(app).ok()?;
     declared_bundle_id(&manifest).map(str::to_owned)
+}
+
+fn stamped_bundle_id(app: &Path) -> Option<String> {
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app.join("app.json")).ok()?).ok()?;
+    contract::apply_variant(&mut value).ok()?;
+    let id = value
+        .pointer("/app/id")
+        .or_else(|| value.get("id"))?
+        .as_str()?;
+    Some(format!("org.exact.skeleton.{id}.development.{DEV_SESSION}"))
 }
 
 type InstalledPack = (PathBuf, Option<String>, Option<HostPartPin>);
@@ -713,7 +726,7 @@ fn ios_watch_keeps_an_import_until_the_selected_preview_builds_again() {
         let mut rebuilt = false;
         watch.rebuild(manual, |inputs| {
             rebuilt = true;
-            observe(inputs, &ios);
+            observe(inputs, &mut ios);
         });
         rebuilt
     };
@@ -732,6 +745,8 @@ fn ios_watch_keeps_an_import_until_the_selected_preview_builds_again() {
     assert!(poll(false));
     fs::write(&row, sample.replace("Original", "Unused")).unwrap();
     assert!(!poll(false));
+    let stats = ios.compiler.as_ref().unwrap().cache_stats();
+    assert_eq!(stats, Default::default());
 }
 
 #[test]

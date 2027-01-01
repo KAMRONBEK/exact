@@ -86,6 +86,7 @@ exact-apple-keychain = { path = "../apple/keychain" }
 # toml and serde_json: the operation table is TOML, with each output schema
 # as JSON, read once at build.
 [dev-dependencies]
+exact-js-ts-build = { path = "../js/ts-build", features = ["watch-counts"] }
 exact-static-web = { path = "../web", features = ["worker-counts"] }
 exact-js-ibex-compile = { path = "../js/ibex-compile" }
 exact-studio-api = { path = "../studio/api" }

@@ -1,5 +1,10 @@
 //! The stage of a development session stays between builds, so a build writes only what changed.
-use super::{fs, BTreeMap, BTreeSet, BuildError, Path, PathBuf, Snapshot, StageCache, Stager};
+use super::{
+    fs, scan_module, BTreeMap, BTreeSet, BuildError, CachedModule, Digest, ModuleRefs, Path,
+    PathBuf, Sha256, Snapshot, SourceType, StageCache, Stager, MAX_STAGE_CACHE_ENTRIES,
+};
+use exact_filesystem::Stamp;
+use std::time::SystemTime;
 
 pub(super) struct Stage {
     pub(super) dir: tempfile::TempDir,
@@ -14,13 +19,108 @@ impl StageCache {
     }
 }
 
+// The system can clear temporary files while the preview runs.
+fn present(dest: &Path, len: u64) -> bool {
+    fs::metadata(dest).is_ok_and(|copy| copy.is_file() && copy.len() == len)
+}
+
 impl Stager<'_> {
+    /// Resolve the name and check its root on every walk. A stamp can spare the read only
+    /// when the private stage still has the copy that went with the scan.
+    pub(super) fn cached_file(
+        &mut self,
+        rel: &Path,
+        path: PathBuf,
+        dest: &Path,
+        ty: Option<SourceType>,
+        len: u64,
+    ) -> Result<Option<ModuleRefs>, BuildError> {
+        let cache = self.cache.as_mut().unwrap();
+        let digests = self.digests.as_mut().unwrap();
+        let now = SystemTime::now();
+        #[cfg(test)]
+        let now = cache.now.unwrap_or(now);
+        let settled = || Stamp::settled(&path, now).ok().flatten();
+        let stamp = settled();
+        let previous = cache.modules.get(&path).filter(|m| m.ty == ty);
+        if let Some(hit) = previous {
+            if stamp.is_some()
+                && stamp == hit.stamp
+                && self.staged_before.get(rel) == Some(&hit.cleaned)
+                && present(dest, len)
+            {
+                #[cfg(any(test, feature = "watch-counts"))]
+                if ty.is_some() {
+                    cache.hits += 1;
+                }
+                digests.insert(rel.to_owned(), hit.cleaned);
+                self.work.bytes = self.work.bytes.saturating_add(len);
+                return Ok(hit.refs.clone());
+            }
+        }
+        #[cfg(test)]
+        {
+            cache.reads += 1;
+        }
+        let bytes = fs::read(&path)?;
+        let stamp = stamp.filter(|stamp| settled().as_ref() == Some(stamp));
+        let raw: [u8; 32] = Sha256::digest(&bytes).into();
+        let (bytes, refs) = if let Some(ty) = ty {
+            let mut text = String::from_utf8(bytes)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            let refs = if let Some(refs) = previous
+                .filter(|m| m.raw == raw)
+                .and_then(|m| m.refs.as_ref())
+            {
+                #[cfg(any(test, feature = "watch-counts"))]
+                {
+                    cache.hits += 1;
+                }
+                refs.strip_maps(&mut text);
+                refs.clone()
+            } else {
+                #[cfg(test)]
+                {
+                    cache.misses += 1;
+                }
+                self.arena.reset();
+                scan_module(&self.arena, &mut text, ty)?
+            };
+            (text.into_bytes(), Some(refs))
+        } else {
+            (bytes, None)
+        };
+        let cleaned = if refs.as_ref().is_some_and(|r| !r.map_markers.is_empty()) {
+            Sha256::digest(&bytes).into()
+        } else {
+            raw
+        };
+        if cache.modules.len() >= MAX_STAGE_CACHE_ENTRIES && !cache.modules.contains_key(&path) {
+            cache.modules.clear();
+        }
+        cache.modules.insert(
+            path,
+            CachedModule {
+                ty,
+                stamp,
+                raw,
+                cleaned,
+                refs: refs.clone(),
+            },
+        );
+        digests.insert(rel.to_owned(), cleaned);
+        self.write(rel, dest, &bytes)?;
+        self.work.account(bytes.len());
+        Ok(refs)
+    }
+
     /// Write a source whose digest is recorded, unless the kept stage has it.
     pub(super) fn write(&self, rel: &Path, dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let digest = self.digests.as_ref().and_then(|files| files.get(rel));
-        // A system can clear its folder for temporary files while `exact dev` runs.
-        let there = || fs::metadata(dest).is_ok_and(|meta| meta.len() == bytes.len() as u64);
-        if digest.is_some() && digest == self.staged_before.get(rel) && there() {
+        if digest.is_some()
+            && digest == self.staged_before.get(rel)
+            && present(dest, bytes.len() as u64)
+        {
             return Ok(());
         }
         fs::create_dir_all(dest.parent().expect("a file in the stage"))?;
@@ -129,4 +229,48 @@ fn a_refused_source_keeps_the_stage_for_the_repair() {
     for (name, text) in [("app.ts", one.as_str()), ("word.ts", word)] {
         assert_eq!(fs::read_to_string(path.join(name)).unwrap(), text);
     }
+}
+
+#[test]
+fn a_save_opens_and_parses_only_the_changed_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut entry = String::new();
+    for i in 0..300 {
+        entry.push_str(&format!("import './m{i}';\n"));
+        fs::write(root.join(format!("m{i}.ts")), "export const n = 1;").unwrap();
+    }
+    fs::write(root.join("app.ts"), entry).unwrap();
+    let mut cache = StageCache::default();
+    cache.now = Some(std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+    let mut stage = || {
+        let mut snapshot =
+            super::stage_cached(root, "app.ts", None, None, Some(&mut cache)).unwrap();
+        let files = std::mem::take(&mut snapshot.digests);
+        let path = snapshot.path().join("m7.ts");
+        cache.keep(snapshot, files);
+        (
+            std::mem::take(&mut cache.reads),
+            std::mem::take(&mut cache.misses),
+            path,
+        )
+    };
+    let (reads, parses, dest) = stage();
+    assert_eq!((reads, parses), (301, 301));
+    let changed = root.join("m7.ts");
+    let before = changed.metadata().unwrap().modified().unwrap();
+    let replace = root.join("new");
+    fs::write(&replace, "export const n = 2;").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&replace)
+        .unwrap()
+        .set_modified(before)
+        .unwrap();
+    fs::rename(replace, changed).unwrap();
+    assert_eq!(stage(), (1, 1, dest.clone()));
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "export const n = 2;");
+    fs::remove_file(&dest).unwrap();
+    assert_eq!(stage(), (1, 0, dest.clone()));
+    assert_eq!(fs::read_to_string(dest).unwrap(), "export const n = 2;");
 }

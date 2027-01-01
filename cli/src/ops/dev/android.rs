@@ -38,6 +38,7 @@ struct Installed {
 use super::direct_fingerprint;
 
 pub(super) struct AndroidRunner {
+    compiler: Option<Box<contract::CompileSession>>,
     app: PathBuf,
     pub(super) generation: u64,
     pub(super) active: bool,
@@ -59,6 +60,7 @@ impl AndroidRunner {
             installed: None,
             code_files: Vec::new(),
             kotlin_compiler: None,
+            compiler: None,
         }
     }
 
@@ -72,11 +74,14 @@ impl AndroidRunner {
         launched
     }
 
-    fn observe(&self, inputs: &mut InputWatch) {
+    fn observe(&mut self, inputs: &mut InputWatch) {
         let entry = self.app.join("app.contract");
-        let (built, mut paths) = contract::CompileSession::new().observe_source_paths(|session| {
-            session.compile_path_ported_for_target(&entry, "android")
-        });
+        let (built, mut paths) = self
+            .compiler
+            .get_or_insert_with(Default::default)
+            .observe_source_paths(|session| {
+                session.compile_path_ported_for_target(&entry, "android")
+            });
         paths.extend_from_slice(&self.code_files);
         let target = self.device.as_ref().map(Device::target);
         let min = self.installed.as_ref().map_or(29, |i| i.minimum);
@@ -538,5 +543,40 @@ mod tests {
         let old = r#","host":{"android":{"abis":["armeabi-v7a"]}}"#;
         assert_eq!(found(old).unwrap(), ["armeabi-v7a"]);
         assert!(found(&old.replace("armeabi-v7a", "x86")).is_err());
+    }
+}
+
+#[test]
+fn a_save_parses_one_import_in_each_phone_observer() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().canonicalize().unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  resource line = label() as shape string\n  view:\n    text line\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.ts"),
+        "import { value } from './word'; export function label() { return value; }",
+    )
+    .unwrap();
+    let mut inputs = InputWatch::new(&app);
+    let mut ios = super::IosRunner::new(app.clone());
+    let mut android = AndroidRunner::new(app.clone());
+    for (word, parses) in [("one", 2), ("two", 1), ("two", 0)] {
+        fs::write(
+            app.join("word.ts"),
+            format!("export const value = '{word}';"),
+        )
+        .unwrap();
+        super::ios::observe(&mut inputs, &mut ios);
+        android.observe(&mut inputs);
+        let counts = [&mut ios.compiler, &mut android.compiler].map(|slot| {
+            let session = slot.as_mut().unwrap();
+            let stats = session.cache_stats();
+            session.reset_cache_stats();
+            stats.script_parses
+        });
+        assert_eq!(counts, [parses; 2]);
     }
 }

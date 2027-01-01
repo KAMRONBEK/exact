@@ -217,7 +217,7 @@ fn run_with(
     }
     let launch = match host {
         Some("ios") => {
-            ios::observe(&mut inputs, &ios);
+            ios::observe(&mut inputs, &mut ios);
             if request.flag("phone") {
                 phone::Phone::launch(request)
                     .map(|running| {
@@ -296,7 +296,7 @@ fn run_with(
                         inputs.opens(Some("ios"));
                         let chosen = ios.choose(sim_arg, key == b'I', Some(&mut term));
                         if ios.active_sim.is_some() {
-                            ios::observe(&mut inputs, &ios);
+                            ios::observe(&mut inputs, &mut ios);
                         }
                         if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
                             report_ios_error(request, err);
@@ -349,7 +349,7 @@ fn run_with(
                     }
                 }
                 if ios.active_sim.is_some() || phone.is_some() {
-                    ios::observe(inputs, &ios);
+                    ios::observe(inputs, &mut ios);
                 }
                 if let Some(phone) = &mut phone {
                     ios.generation += 1;
@@ -603,6 +603,7 @@ fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
 }
 
 struct IosRunner {
+    compiler: Option<Box<contract::CompileSession>>,
     kotlin: app_code::KotlinNativeDevCompiler,
     preview: Option<String>,
     store: Option<preview::Store>,
@@ -643,6 +644,7 @@ impl IosRunner {
             kotlin: Default::default(),
             app,
             run_root,
+            compiler: None,
             preview: None,
             store: None,
             generation: 0,
@@ -1399,16 +1401,6 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
             "Launch the app",
             &["xcrun", "simctl", "launch", "booted", &identifier],
         ))
-}
-
-fn stamped_bundle_id(app: &Path) -> Option<String> {
-    let mut value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
-    contract::apply_variant(&mut value).ok()?;
-    let id = value
-        .pointer("/app/id")
-        .or_else(|| value.get("id"))?
-        .as_str()?;
-    Some(format!("org.exact.skeleton.{id}.development.{DEV_SESSION}"))
 }
 
 fn open_browser(url: &str) {
