@@ -2,7 +2,7 @@
 use super::{app_read, Call, CallFailure, Capability, Instant, Json, Plan, Reply};
 use exact_engine_api::CallFailureKind;
 use exact_js_value::{from_json_text, mended, project_json, to_json, PlanShapes, Shape};
-use exact_plan::{bytecode::js_number, ResourcesId, SourcesRow, Value};
+use exact_plan::{bytecode::js_number, SourcesRow, Value};
 use std::collections::BTreeSet;
 
 /// One read of a source that [`prepare_public`](super::prepare_public) names.
@@ -24,6 +24,7 @@ pub(super) struct Asked {
     pub capability: Capability,
     pub target: String,
     pub key: String,
+    pub finite: bool,
     source: String,
     args: Vec<Json>,
 }
@@ -36,13 +37,13 @@ impl Asked {
             return Err("Expected a list of arguments".into());
         };
         let mut shapes = PlanShapes::new(plan);
-        let mut key = String::from("[");
+        let (mut key, mut finite) = (String::from("["), true);
         for (i, (value, param)) in values.iter().zip(declared.params.iter()).enumerate() {
             if i > 0 {
                 key.push(',');
             }
             let ty = plan.source_params[param.0 as usize].ty;
-            stringify(value, &shapes.shape(ty)?, &mut key)?;
+            finite &= stringify(value, &shapes.shape(ty)?, &mut key)?;
         }
         key.push(']');
         Ok(Self {
@@ -51,6 +52,7 @@ impl Asked {
             target: call.target,
             source: call.source,
             key,
+            finite,
         })
     }
 
@@ -102,19 +104,28 @@ fn row<'a>(plan: &'a exact_plan::Plan, source: &str) -> Result<&'a SourcesRow, S
 }
 
 /// Writes what `JSON.stringify` gives for an argument in the browser, which names its answer by
-/// that text: the fields are in declared order, and a number is spelled as JavaScript does.
-fn stringify(value: &Value, shape: &Shape, out: &mut String) -> Result<(), String> {
+/// that text: the fields are in declared order, and a number is spelled as JavaScript does. Returns
+/// whether every number is finite.
+fn stringify(value: &Value, shape: &Shape, out: &mut String) -> Result<bool, String> {
+    let mut finite = true;
     match (shape.without_default(), value) {
         // `JSON.stringify(-0)` is `0`.
-        (Shape::Number, Value::Number(n)) if n.is_finite() => out.push_str(&js_number(n + 0.0)),
-        (Shape::Option(inner), Value::Option(Some(value))) => stringify(value, inner, out)?,
+        (Shape::Number, Value::Number(n)) => out.push_str(&js_number(n + 0.0)),
+        // The engine has a unit for a number that is not finite.
+        (Shape::Number, Value::Unit) => {
+            finite = false;
+            out.push_str("null");
+        }
+        (Shape::Option(inner), Value::Option(Some(value))) => {
+            finite = stringify(value, inner, out)?
+        }
         (Shape::List(inner), Value::List(items)) => {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
-                stringify(item, inner, out)?;
+                finite &= stringify(item, inner, out)?;
             }
             out.push(']');
         }
@@ -126,35 +137,28 @@ fn stringify(value: &Value, shape: &Shape, out: &mut String) -> Result<(), Strin
                 }
                 out.push_str(&Json::from(name.as_str()).to_string());
                 out.push(':');
-                stringify(value, shape, out)?;
+                finite &= stringify(value, shape, out)?;
             }
             out.push('}');
         }
         (shape, value) => out.push_str(&to_json(value, shape)?.to_string()),
     }
-    Ok(())
+    Ok(finite)
 }
 
 /// Checks that each name is a function of `app.ts` that a host can answer with one value.
 pub(super) fn check(plan: &Plan, public: &BTreeSet<String>) -> Result<(), String> {
     for name in public {
-        let mut reads = (plan.resources.iter().enumerate())
-            .filter(|(_, row)| plan.str(row.source) == name)
-            .peekable();
+        let reads = plan.resources.iter();
+        let mut reads = reads.filter(|row| plan.str(row.source) == name).peekable();
         if reads.peek().is_none() {
             return Err(format!("No resource reads the public source {name}()"));
         }
         let one = crate::app_data::client::answers_once(plan, name);
-        if !one || !reads.all(|(_, row)| app_read(plan, row)) {
+        if !one || !reads.all(|row| app_read(plan, row)) {
             return Err(format!(
                 "A host can answer only a function of app.ts that returns one value, unlike {name}()"
             ));
-        }
-        let mut pages = plan.resources.iter().enumerate();
-        if pages.any(|(i, row)| {
-            plan.str(row.source) == name && plan.pagination(ResourcesId(i as u32)).is_some()
-        }) {
-            return Err(format!("A host cannot answer the pages of {name}()"));
         }
     }
     Ok(())

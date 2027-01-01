@@ -62,9 +62,10 @@ impl SourceLinks {
         }
     }
 
-    /// Answer the viewport and the host's facts with these projections. A document opens with
-    /// values of its own, because its reader's window is unknown.
-    pub const fn with_projections(
+    /// Select the reads of a document. It answers the viewport and the host's facts with these
+    /// projections, because its reader's window is unknown.
+    #[cfg(not(exact_core_product))]
+    pub const fn with_document(
         &self,
         viewport: exact_core_data::viewport::Project,
         host_facts: exact_core_data::host_facts::Project,
@@ -72,6 +73,7 @@ impl SourceLinks {
         Self {
             viewport: Some(viewport),
             host_facts: Some(host_facts),
+            lower: exact_core_data::DOCUMENT,
             ..*self
         }
     }

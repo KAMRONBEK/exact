@@ -413,9 +413,9 @@ pub struct CoreEngine<
     timing: ClockState,
     view: PublicationState<SELECT>,
     kept: Option<Box<KeptStore>>,
-    /// Why the last reply that was delivered gave no value.
+    /// Present in the engine of a document that a server renders for a request.
     #[cfg(feature = "ssr")]
-    pub reply_failure: Option<exact_core_plan::WorkFailure>,
+    pub document: Option<Box<data::DocumentReads>>,
     /// The mounted wake holders and the result committed with them (LLP 1172.008.001).
     #[cfg(any(exact_wakelock, feature = "development"))]
     wake: wake::Holders,
@@ -869,7 +869,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             log,
             timing: ClockState::default(),
             #[cfg(feature = "ssr")]
-            reply_failure: None,
+            document: None,
             view,
             kept: None,
             #[cfg(any(exact_wakelock, feature = "development"))]

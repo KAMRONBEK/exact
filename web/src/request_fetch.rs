@@ -1,5 +1,5 @@
 //! Single-hop transport and bounded, concurrent reads for a request document.
-use super::{io, public, Answer, CallFailure, Instant, Read, Reply, Request, Resolve};
+use super::{io, public, Answer, Instant, Read, Reply, Request, Resolve};
 use exact_core_engine::{Capability, CoreEngine, HttpOwner};
 use exact_engine_api::{FailureKind, Work};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -75,10 +75,11 @@ impl<'a> Budget<'a> {
             .waves
             .checked_sub(1)
             .ok_or_else(|| Answer::error(502, "Read wave limit exceeded"))?;
+        let sends: Vec<_> = work.iter().map(|request| request.finite(engine)).collect();
         self.limits.requests = self
             .limits
             .requests
-            .checked_sub(work.len())
+            .checked_sub(sends.iter().filter(|sends| **sends).count())
             .ok_or_else(|| Answer::error(502, "Read request limit exceeded"))?;
         for request in work {
             if let Request::Get(get) = request {
@@ -93,7 +94,10 @@ impl<'a> Budget<'a> {
                 .unwrap_or(self.end),
         );
         let plan = engine.plan();
-        let send = |request: &Request| {
+        let send = |request: &Request, sends: bool| {
+            if !sends {
+                return Ok(not_finite(request));
+            }
             if (self.now)() >= deadline {
                 return self.expired(request);
             }
@@ -118,12 +122,7 @@ impl<'a> Budget<'a> {
                             };
                             self.read(request, response, deadline)?
                         }
-                        // The page can show the message of a failure, and this one can name
-                        // parts of the host.
-                        Err(error) => Reply::Called(Err(CallFailure {
-                            message: String::new(),
-                            ..error
-                        })),
+                        Err(error) => Reply::Called(Err(error)),
                     }
                 }
             };
@@ -133,15 +132,16 @@ impl<'a> Budget<'a> {
             Ok(reply)
         };
         if let [request] = work {
-            return Ok(vec![send(request)?]);
+            return Ok(vec![send(request, sends[0])?]);
         }
         std::thread::scope(|scope| {
             let send = &send;
             let jobs = work
                 .iter()
-                .map(|request| {
+                .zip(&sends)
+                .map(|(request, &sends)| {
                     std::thread::Builder::new()
-                        .spawn_scoped(scope, move || send(request))
+                        .spawn_scoped(scope, move || send(request, sends))
                         .map_err(|e| Answer::refused(e.to_string()))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -156,9 +156,10 @@ impl<'a> Budget<'a> {
 
     fn expired(&self, request: &Request) -> Result<Reply, Answer> {
         self.check()?;
+        let error = io::Error::from(io::ErrorKind::TimedOut);
         Ok(match request {
-            Request::Get(_) => failure(io::ErrorKind::TimedOut.into()),
-            Request::Ask(_) => Reply::Called(Err(public::failure("timeout", String::new()))),
+            Request::Get(_) => failure(error),
+            Request::Ask(_) => Reply::Called(Err(public::failure("timeout", error.to_string()))),
         })
     }
 
@@ -200,6 +201,18 @@ impl<'a> Budget<'a> {
             headers: response.headers,
             body,
         })
+    }
+}
+
+/// The browser gives this read the same code from [`sent`](super::interactive::sent).
+fn not_finite(request: &Request) -> Reply {
+    let message = "a source argument is not a finite number".to_owned();
+    match request {
+        Request::Get(_) => Reply::Failed {
+            kind: FailureKind::Decode,
+            message,
+        },
+        Request::Ask(_) => Reply::Called(Err(public::failure("error", message))),
     }
 }
 

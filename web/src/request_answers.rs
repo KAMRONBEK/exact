@@ -9,9 +9,8 @@ pub(crate) const MARK: &str = "data-exact-answers";
 
 /// Whether the app's pages can open from a document with answers. Any other app keeps its script.
 pub(crate) fn enabled(plan: &Plan, census: &Census) -> bool {
-    plan.routes
-        .iter()
-        .any(|r| r.render == RenderPolicy::Request)
+    let mut routes = plan.routes.iter();
+    routes.any(|r| r.render == RenderPolicy::Request)
         && has_data(plan)
         && refusal(plan).is_none()
         && crate::routes::enabled(plan)
@@ -84,7 +83,20 @@ pub(crate) fn reader(plan: &Plan, js: &str, asked: bool) -> String {
     } else {
         ([""; 2], "", "")
     };
+    // A page of an app read has no request either.
+    let mut rows_with_pages = (plan.resource_pages.iter()).map(|page| plan.resource(page.resource));
+    let pages = rows_with_pages.any(|row| {
+        app_read(plan, row) && crate::app_data::client::answers_once(plan, plan.str(row.source))
+    });
     crate::events::compact_script(include_str!("request-answers.js"))
+        .replace(
+            "/*address*/entry.request.url",
+            choose(
+                pages,
+                "entry.request.url??JSON.stringify(entry.request.pageArgs)",
+                "entry.request.url",
+            ),
+        )
         .replace("/*rows*/row", &rows.join("row"))
         .replace("/*each*/", each)
         .replace("/*app*/", read)
@@ -118,6 +130,10 @@ pub(crate) fn reader(plan: &Plan, js: &str, asked: bool) -> String {
         .replace("/*asked*/", pick(asked, "asked"))
         .replace("/*shell*/", pick(shell, "let answered=false;"))
         .replace("/*answered*/", pick(shell, "answered=true;"))
+        .replace(
+            "/*any*/",
+            pick(js.contains("var pageAny;"), "pageAny=sent.exactAny;"),
+        )
         .replace(
             "/*feeds*/",
             pick(live, choose(asked, "if(!asked)feedAsks();", "feedAsks();")),

@@ -36,7 +36,7 @@ pub(super) fn static_resources(plan: &Plan) -> (Vec<Option<Value>>, Vec<bool>) {
 /// The sources of a request plan. The published page opens with the same viewport and host facts,
 /// and its script reads the real ones once it has started.
 pub(super) const DOCUMENT_SOURCES: exact_core_plan::SourceLinks =
-    exact_core_link::DEVELOPMENT_SOURCES.with_projections(
+    exact_core_link::DEVELOPMENT_SOURCES.with_document(
         |plan, ty, _| viewport_record(plan, ty, Viewport::default()),
         |plan, row, _| {
             let index = plan.resources.iter().position(|r| r.name == row.name)?;

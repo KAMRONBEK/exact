@@ -653,6 +653,14 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
     Ok(runtime)
 }
 
+/// Prepares the gates for a document that holds a read which failed for its argument.
+pub(crate) fn any_number(plan: &Plan, runtime: &mut String) -> Checked<()> {
+    if plan.has_http_context() || !plan.resource_pages.is_empty() {
+        pages::any_number(runtime)?;
+    }
+    Ok(())
+}
+
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
     let once = |hook: &str| {
         crate::events::unique_hook(runtime, hook)
