@@ -37,6 +37,7 @@ contract = { path = "../../../contract/cli" }
 [dev-dependencies]
 display = { package = "exact-linux", path = "../../linux", features = ["bitmap-wrap"] }
 contract = { path = "../../../contract/cli" }
+tempfile = "3"
 
 [dependencies]
 tempfile = { version = "3", optional = true }

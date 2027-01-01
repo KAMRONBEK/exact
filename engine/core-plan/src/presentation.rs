@@ -14,6 +14,8 @@ use crate::{code::scalar_choice, AdmissionHost, Declaration, StyleLink, BOUND_ST
 pub use css_transitions::*;
 #[cfg(not(exact_core_no_std))]
 pub(crate) use dataset::is_dataset_value;
+#[cfg(not(exact_core_no_std))]
+pub use dataset::only_hint_size;
 use dataset::{dataset_key, DatasetKey};
 pub(crate) use dataset::{holds_dataset_key, may_have_dataset_key};
 use exact_motion::{Property, Transition, TransitionProperty, Transitions};

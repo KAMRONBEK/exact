@@ -2,6 +2,7 @@
 pub mod admit;
 use crate::{Display, Host, Input, Message, Sources, Targets, Viewport};
 use display::{host::TerminalNodeMeta, paint::Control as Painted, Rect};
+use exact_core_plan::native_tables::placeholder_size;
 use exact_scene::{flag, Authored, Kind, Snapshot};
 use exact_windows_editor::{Edit, Field};
 use std::sync::{atomic::Ordering, Arc};
@@ -39,12 +40,22 @@ impl Keyboard {
     }
 }
 
+/// What an empty field shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hint {
+    pub text: String,
+    /// In RGBA order.
+    pub colour: u32,
+    /// In layout pixels. None follows the field's text.
+    pub size: Option<u8>,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Face {
     pub field: Field,
     pub area: Rect,
     pub label: String,
-    pub placeholder: Option<(String, u32)>,
+    pub placeholder: Option<Hint>,
     /// Dark field and text colours in RGBA order. None uses the normal editor.
     pub colors: Option<(u32, u32)>,
     pub read_only: bool,
@@ -70,7 +81,7 @@ impl Face {
     ) -> Self {
         let row = snap.item(node).unwrap().node;
         let prefs = meta.preferences.as_deref();
-        let color = prefs
+        let colour = prefs
             .and_then(|p| p.placeholder_colour)
             .map_or(0x58697aff, |pair| pair[0]);
         let read_only = prefs.is_some_and(|p| p.read_only);
@@ -89,7 +100,11 @@ impl Face {
                 .placeholder
                 .as_ref()
                 .filter(|s| !s.is_empty())
-                .map(|s| (s.clone(), color)),
+                .map(|s| Hint {
+                    text: s.clone(),
+                    colour,
+                    size: meta.dataset.as_deref().and_then(placeholder_size),
+                }),
             read_only,
             spellcheck: !meta.secure
                 && !read_only

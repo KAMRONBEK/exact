@@ -2,6 +2,7 @@
 use super::Keyboard;
 use exact_core_plan::{
     direct,
+    presentation::only_hint_size,
     vocab::{NodeType, PropId},
 };
 use exact_plan::{asm::Asm, BindingKind, EventKind, NodesRow, Opcode, Plan, SlotsId, TypeKind};
@@ -88,6 +89,7 @@ fn inspect(
     let mut read_only = None;
     let mut multiline = false;
     let mut markdown = false;
+    let hint = only_hint_size(plan, &node);
     for id in node.bindings.iter() {
         let b = plan.binding(id);
         let code = plan.code(b.expr);
@@ -117,6 +119,7 @@ fn inspect(
             Some(Placeholder) if field => {
                 direct(code, Opcode::Str).ok_or("use a constant placeholder")?;
             }
+            Some(Dataset) if hint.is_some() => {}
             Some(Markup) if allow_markdown && field && !markdown => {
                 let id = direct(code, Opcode::Str).ok_or("use a constant markup mode")?;
                 if plan.str(exact_plan::StrId(id)) != "markdown" {
@@ -177,6 +180,11 @@ fn inspect(
 
     if !field {
         return Ok(None);
+    }
+    // A control without the page's font draws in the box of its own 16px line, which cuts taller
+    // letters. A textarea moves its hint down instead.
+    if !multiline && hint.is_some_and(|size| size > 16) {
+        return Err("set the `::placeholder font-size` of an input to at most 16".into());
     }
     let value = value.ok_or("give each field a value")?;
     let read_only = read_only.unwrap_or(false);

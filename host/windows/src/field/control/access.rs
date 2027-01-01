@@ -140,7 +140,7 @@ impl Access {
             provider: ComObject::new(Provider {
                 hwnd,
                 label: face.label.clone(),
-                help: face.placeholder.as_ref().map(|(text, _)| text.clone()),
+                help: face.placeholder.as_ref().map(|hint| hint.text.clone()),
                 node: face.field.node,
                 store: RefCell::new(Some(store)),
                 writing: Cell::default(),

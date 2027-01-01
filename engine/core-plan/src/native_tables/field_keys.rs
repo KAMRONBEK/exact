@@ -2,7 +2,7 @@
 #[cfg(not(exact_core_no_std))]
 use super::{NodeType, Plan};
 
-const HINT_SIZE_KEY: &str = "exact-placeholder-size";
+pub(crate) const HINT_SIZE_KEY: &str = "exact-placeholder-size";
 
 pub fn placeholder_size(data: &str) -> Option<u8> {
     exact_core_eval::native_props::string_property(data, HINT_SIZE_KEY)?

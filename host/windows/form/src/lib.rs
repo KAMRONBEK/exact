@@ -20,7 +20,7 @@ use exact_scene::{
 use exact_windows_editor::{Edit, Field};
 use std::sync::Arc;
 
-pub use exact_windows::field::{Face, Keyboard};
+pub use exact_windows::field::{Face, Hint, Keyboard};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ButtonId {

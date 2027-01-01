@@ -294,7 +294,8 @@ fn language(view: &View<'_>, id: u32) -> Language {
         .map_or_else(Language::default, |(_, tag)| Language::parse(tag))
 }
 
-type Shape = (Style, i32, i32, bool, u32, bool, Language);
+/// The last part is the size of a hint that has its own.
+type Shape = (Style, i32, i32, bool, u32, bool, Language, Option<u8>);
 
 /// One label's layout, and the last frame that drew it.
 struct Laid {
@@ -306,7 +307,7 @@ struct Laid {
     frame: u64,
 }
 
-fn hash(text: &str, (style, w, h, single, alignment, ellipsis, lang): &Shape) -> u64 {
+fn hash(text: &str, (style, w, h, single, alignment, ellipsis, lang, _): &Shape) -> u64 {
     let mut hasher = DefaultHasher::new();
     let face = &style.face;
     let real = [face.size, face.spacing, style.height.unwrap_or(-1.)].map(f32::to_bits);
@@ -452,6 +453,14 @@ impl Labels {
             Some(runs) => runs.spans[0].face,
             None => Face::of(view, id),
         };
+        #[cfg(feature = "forms")]
+        let hint = meta.and_then(|m| label.hint_size(view, m));
+        #[cfg(not(feature = "forms"))]
+        let hint = None;
+        let shown = Face {
+            size: hint.map_or(face.size, f32::from),
+            ..face
+        };
         // Measurement also takes the line height from the first run.
         let lead = match label.runs {
             [] => Some(facts),
@@ -473,7 +482,7 @@ impl Labels {
         let (label, scrolled) = match label.field(view) && label.white_space == WhiteSpace::PreWrap
         {
             true => {
-                let pitch = height.unwrap_or(face.size);
+                let pitch = height.unwrap_or(shown.size);
                 let top = self
                     .fields
                     .get(&label.id)
@@ -522,7 +531,9 @@ impl Labels {
         };
         let ellipsis = meta.is_some_and(|m| m.text_overflow == 1) && !style.wraps();
         let lang = language(view, label.face);
-        let key = (style, rect.w, rect.h, !body, alignment, ellipsis, lang);
+        let key = (
+            style, rect.w, rect.h, !body, alignment, ellipsis, lang, hint,
+        );
         // The same layout may still be in a displayed text layer. Set its
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
@@ -537,11 +548,11 @@ impl Labels {
                 .is_some_and(|item| item.node.flags & flag::DISABLED != 0);
             crate::forms::decorations::visible(runs, start, label.text, _opacity, disabled)
         });
-        // Keep a separate slot for each decorated input, even for equal strings.
+        // Keep a separate slot for each decorated input and each hint with its own size, even for
+        // equal strings.
+        let per_field = several || hint.is_some();
         #[cfg(feature = "field-decorations")]
-        let per_field = several || decorations.is_some();
-        #[cfg(not(feature = "field-decorations"))]
-        let per_field = several;
+        let per_field = per_field || decorations.is_some();
         let place = if per_field {
             label.id.into()
         } else {
@@ -575,7 +586,11 @@ impl Labels {
             let runs = if let Some(runs) = &nested {
                 runs
             } else {
-                own = style.single(label.text, lang);
+                own = Style {
+                    face: shown,
+                    ..style
+                }
+                .single(label.text, lang);
                 &own
             };
             let size = (rect.w as f32, rect.h as f32);
@@ -594,12 +609,14 @@ impl Labels {
                     layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
                 }
                 if label.field(view) {
+                    // A hint in one line has the baseline of the text that replaces it.
+                    let lead = if several { shown } else { face };
                     let (height, baseline) = line_box(
                         &self.measure.factory,
-                        &face,
+                        &lead,
                         style.height,
                         #[cfg(feature = "forms")]
-                        self.measure.list(&face)?.as_ref(),
+                        self.measure.list(&lead)?.as_ref(),
                     )?;
                     let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
                     layout.SetLineSpacing(uniform, height, baseline)?;

@@ -155,7 +155,8 @@ fn a_focused_editor_follows_a_preset_without_losing_focus() {
             let rgba = |rgb: u32| rgb << 8 | 255;
             assert_eq!(face.field, held);
             assert_eq!(face.colors, Some((rgba(fill), rgba(text))));
-            assert_eq!(face.placeholder, Some(("Name".into(), rgba(hint))));
+            let shown = face.placeholder.unwrap();
+            assert_eq!((shown.text.as_str(), shown.colour), ("Name", rgba(hint)));
         };
         check(&display, DEFAULT);
         let preset = display.host.find("button").unwrap();

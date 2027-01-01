@@ -1,5 +1,5 @@
 use exact_windows_editor::Document;
-use exact_windows_form::{AppPlan, Form, FormPlan, Keyboard};
+use exact_windows_form::{AppPlan, Form, FormPlan, Hint, Keyboard};
 
 const LETTER: &str = include_str!("../letter.contract");
 
@@ -382,18 +382,71 @@ fn seeded_placeholder_is_separate_from_the_field_value() {
         .replace("A walk by the river?", "");
     let page = load(&src).unwrap().stage().unwrap();
     assert!(page.fields.iter().all(|field| field.initial.is_empty()));
+    let hint = |text: &str, colour| {
+        Some(Hint {
+            text: text.into(),
+            colour,
+            size: None,
+        })
+    };
     assert_eq!(
         page.fields[0].placeholder,
-        Some(("Add a subject".into(), 0x246d63ff))
+        hint("Add a subject", 0x246d63ff)
     );
     assert_eq!(
         page.fields[1].placeholder,
-        Some(("Write a message".into(), 0x58697aff))
+        hint("Write a message", 0x58697aff)
     );
     assert_eq!(page.fields[1].label, "Message");
     assert!(page.labels.iter().any(|item| item.text == "Empty message"));
     let dynamic = src.replace(r#"placeholder="Write a message""#, "placeholder=subject");
     assert!(load(&dynamic).is_err_and(|err| err.contains("placeholder")));
+}
+
+#[test]
+fn a_placeholder_can_have_its_own_size() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("letter.contract");
+    std::fs::write(
+        folder.path().join("app.json"),
+        r#"{"name":"Mail","app":{"id":"org.example.mail","name":"Mail"},"data":["kind"]}"#,
+    )
+    .unwrap();
+    let sized = |letter: &str, size: u8, more: &str| {
+        let source = letter
+            .replace(
+                "        ::placeholder:\n",
+                &format!("        ::placeholder:\n          font-size={size}\n"),
+            )
+            .replace(
+                "aria-label=\"Subject\"",
+                &format!("aria-label=\"Subject\"{more}"),
+            );
+        std::fs::write(&path, source).unwrap();
+        let compiled = contract::compile_path_ported_for_target(&path, "windows");
+        let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
+            panic!("the letter does not compile for Windows");
+        };
+        FormPlan::decode(&plan.encode())?.open((640, 480))
+    };
+    for shown in [12, 16] {
+        let page = sized(LETTER, shown, "").unwrap().stage().unwrap();
+        let size = |at: usize| page.fields[at].placeholder.as_ref().unwrap().size;
+        assert_eq!((size(0), size(1)), (Some(shown), None));
+    }
+    let more = sized(LETTER, 12, " data-kind=\"subject\"").err().unwrap();
+    assert!(more.contains("Dataset"), "{more}");
+    // The text of an input has no room above it for larger letters. A textarea moves its hint down.
+    for size in [17, 28] {
+        let large = sized(LETTER, size, "").err().unwrap();
+        assert!(large.contains("at most 16"), "{large}");
+        let area = LETTER.replacen(
+            "      input value=subject",
+            "      textarea value=subject",
+            1,
+        );
+        sized(&area, size, "").unwrap();
+    }
 }
 
 #[test]

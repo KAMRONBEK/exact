@@ -5,7 +5,7 @@ pub use conversion::{CompositionEvent, Update};
 mod edge;
 mod face;
 mod format;
-pub use face::{Parked, Typeface};
+pub use face::{HintFace, Parked, Typeface};
 pub use list::{Font, FontList};
 mod fallback;
 mod history;

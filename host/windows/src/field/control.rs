@@ -7,7 +7,7 @@ use crate::clipboard;
 #[cfg(feature = "field-markdown")]
 use exact_windows_editor::Format;
 use exact_windows_editor::{
-    tsf::{Binding, EditTarget, Line, Motion, Store},
+    tsf::{Binding, EditTarget, HintFace, Line, Motion, Store},
     Document, Edit, Field, Refused,
 };
 use exact_windows_password::{Element, Focus, Password};
@@ -300,7 +300,12 @@ impl Control {
             #[cfg(feature = "field-drop")]
             marker: Cell::default(),
             line: match &face.placeholder {
-                Some((text, color)) => line.with_placeholder(text, *color)?,
+                Some(hint) => {
+                    let line = line.with_placeholder(&hint.text, hint.colour)?;
+                    let plain = |size: u8| HintFace::plain(size.into(), face.multiline);
+                    line.set_hint_face(hint.size.map(plain));
+                    line
+                }
                 _ => line,
             },
         })

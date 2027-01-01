@@ -5,7 +5,7 @@ mod desktop;
 mod readback;
 use desktop::{show, window};
 use exact_windows_editor::{
-    tsf::{Binding, Font, FontList, Line, Motion, Store, Typeface},
+    tsf::{Binding, Font, FontList, HintFace, Line, Motion, Store, Typeface},
     Document, Field,
 };
 use std::time::Instant;
@@ -146,6 +146,93 @@ fn seeded_a_field_and_its_placeholder_take_a_lacking_letter_from_the_next_family
         let wanted = painted(value, &[next])?;
         assert!(wanted == painted(value, &[symbols, next])?, "{value:?}");
         assert!(wanted != painted(value, &[symbols])?, "{value:?}");
+    }
+    Ok(())
+}
+
+/// As `a_hint_with_its_own_size_sits_where_chromium_draws_it`, in the editor.
+#[test]
+#[ignore = "requires a private Windows desktop"]
+fn a_hint_with_its_own_size_leaves_the_line_and_the_caret_to_the_text() -> Result<()> {
+    let window = window()?;
+    let hwnd = window.0;
+    show(hwnd)?;
+    let rect = RECT {
+        left: 16,
+        top: 16,
+        right: 236,
+        bottom: 64,
+    };
+    let field = Field {
+        session: 1,
+        generation: 1,
+        node: 1,
+    };
+    // Segoe UI ascends 1.079 em and descends 0.251 em.
+    let line_box = |size: f32| (size * 1.33, size * 1.079);
+    // The rows of the ink of "HH": the first, and the one after the last. Then the caret.
+    let paint = |multiline: bool, size: f32, hint: f32, value: &str, scale: f32| -> Result<_> {
+        let document = Document::new(field, 1, value).unwrap();
+        let store = match multiline {
+            true => Store::multiline(hwnd, document),
+            false => Store::new(hwnd, document),
+        };
+        store.navigate(Motion::Home, false)?;
+        store.set_text_scale(scale)?;
+        let (height, baseline) = line_box(size);
+        store.set_typeface(Some(Typeface {
+            family: w!("Segoe UI"),
+            list: None,
+            size,
+            weight: 400,
+            italic: false,
+            rtl: false,
+            spacing: 0.,
+            tabular: false,
+            height,
+            baseline,
+            wrap: multiline.then_some(220.),
+        }))?;
+        let line = Line::new()?.with_placeholder("HH", 0x000000ff)?;
+        line.set_hint_face(Some(HintFace {
+            size: hint,
+            list: None,
+            line: multiline.then(|| line_box(hint)),
+        }));
+        line.paint(&store, rect, 96)?;
+        let caret = store.field_caret()?.unwrap();
+        // Hide the caret before reading the pixels.
+        store.clear_caret()?;
+        let width = (rect.right - rect.left) as usize;
+        let pixels = readback::pixels_across(hwnd, rect, width as i32)?;
+        let dark = |row: &[u32]| row[2..].iter().any(|p| p & 255 < 128);
+        let rows = (0..).zip(pixels.chunks(width));
+        let rows: Vec<i32> = rows.filter(|r| dark(r.1)).map(|r| r.0).collect();
+        Ok(([rows[0], rows[rows.len() - 1] + 1], caret))
+    };
+    let near = |a: i32, b: i32| (a - b).abs() <= 1;
+    for scale in [1., 1.25] {
+        for size in [16., 22.] {
+            for hint in [12., 28.] {
+                let (shown, caret) = paint(false, size, hint, "", scale)?;
+                let (typed, after) = paint(false, size, hint, "HH", scale)?;
+                assert!(
+                    near(shown[1], typed[1]),
+                    "{size} {hint}: {shown:?} {typed:?}"
+                );
+                let cap = (hint * 0.7 * scale).round() as i32;
+                assert!(near(shown[1] - shown[0], cap), "{size} {hint}: {shown:?}");
+                assert_eq!(caret, after, "{size} {hint}");
+                let (shown, caret) = paint(true, size, hint, "", scale)?;
+                let (same, _) = paint(true, hint, hint, "HH", scale)?;
+                let (_, after) = paint(true, size, hint, "HH", scale)?;
+                assert!(
+                    near(shown[0], same[0]) && near(shown[1], same[1]),
+                    "textarea {size} {hint}: {shown:?} {same:?}"
+                );
+                assert_eq!(caret, after, "textarea {size} {hint}");
+            }
+        }
     }
     Ok(())
 }

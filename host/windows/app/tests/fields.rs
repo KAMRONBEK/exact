@@ -184,6 +184,38 @@ fn seeded_each_field_keeps_its_own_text_while_the_focus_moves() {
 }
 
 #[test]
+fn the_editor_gets_the_size_of_the_hint_beside_its_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("app.contract");
+    for (tag, several, height) in [
+        ("input", false, None),
+        ("textarea", true, None),
+        // The hint keeps the line height of a Markdown field.
+        ("textarea markup=\"markdown\"", true, Some(2.1 * 22.)),
+    ] {
+        let source = THREE.replace(
+            r#"input testId="c" aria-label="C" placeholder="Hint" width=200 height=32"#,
+            &format!("{tag} testId=\"c\" aria-label=\"C\" placeholder=\"Hint\" font-size=22 width=200 height=32:\n        ::placeholder:\n          font-size=16"),
+        );
+        std::fs::write(&path, source).unwrap();
+        let compiled = contract::compile_path_ported_for_target(&path, "windows");
+        let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
+            panic!("{tag} does not compile for Windows");
+        };
+        exact_windows_api::admit(&plan, &Default::default()).unwrap();
+        let display = Display::with_calls(plan, Page, (300, 200), 96, || {}).unwrap();
+        let mut window = Window::of(display);
+        window.click("c");
+        let active = window.active();
+        assert_eq!(active.face.placeholder.unwrap().size, Some(16));
+        assert_eq!((active.style.size, active.face.multiline), (22., several));
+        assert_eq!(active.style.line_height, height, "{tag}");
+        window.click("a");
+        assert_eq!(window.active().style.size, 16.);
+    }
+}
+
+#[test]
 fn seeded_late_answers_leave_the_newest_text() {
     let mut window = Window::open(THREE);
     window.click("a");

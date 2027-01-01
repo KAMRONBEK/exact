@@ -5,6 +5,11 @@ use std::cell::RefMut;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows_core::{Result, PCWSTR};
 
+/// The type of a field without a `Typeface`, in layout units.
+pub(super) const PLAIN_SIZE: f32 = 16.;
+pub(super) const PLAIN_LINE: f32 = 22.;
+pub(super) const PLAIN_BASELINE: f32 = 17.;
+
 /// One font and one uniform line box, in layout units.
 #[derive(Clone, PartialEq)]
 pub struct Typeface {
@@ -57,6 +62,57 @@ impl Typeface {
             tabular: self.tabular,
             list: self.list.clone(),
         })
+    }
+}
+
+/// The type of a placeholder with a size of its own.
+#[derive(Clone, PartialEq)]
+pub struct HintFace {
+    pub size: f32,
+    /// The fonts for that size, in an app that packs its own.
+    pub list: Option<FontList>,
+    /// The height and baseline of each line in a textarea. None keeps the editor's
+    /// line, so a one-line hint has the baseline of the text.
+    pub line: Option<(f32, f32)>,
+}
+
+impl HintFace {
+    /// For a field without a `Typeface`.
+    pub fn plain(size: f32, multiline: bool) -> Self {
+        let em = size / PLAIN_SIZE;
+        Self {
+            size,
+            list: None,
+            line: multiline.then_some((PLAIN_LINE * em, PLAIN_BASELINE * em)),
+        }
+    }
+
+    /// Set what differs from the editor, whose first line is in `editor`.
+    pub(super) unsafe fn apply(
+        &self,
+        layout: &IDWriteTextLayout,
+        text: &[u16],
+        editor: &IDWriteTextLayout,
+        scale: f32,
+    ) -> Result<()> {
+        let range = DWRITE_TEXT_RANGE {
+            startPosition: 0,
+            length: text.len() as u32,
+        };
+        layout.SetFontSize(self.size * scale, range)?;
+        if let Some(list) = &self.list {
+            list.set(layout, range)?;
+            list.share(layout, text, 0)?;
+        }
+        let (height, baseline) = match self.line {
+            Some((height, baseline)) => (height * scale, baseline * scale),
+            None => {
+                let mut line = [DWRITE_LINE_METRICS::default()];
+                editor.GetLineMetrics(Some(&mut line), &mut 0)?;
+                (line[0].height, line[0].baseline)
+            }
+        };
+        layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, height, baseline)
     }
 }
 

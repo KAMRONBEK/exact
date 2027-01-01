@@ -1,6 +1,7 @@
 //! DirectWrite supplies the native wrapping reference until the kernel
 //! breaker qualifies on Windows. A hard break bounds shaping context.
 use super::{
+    face::{PLAIN_BASELINE, PLAIN_LINE, PLAIN_SIZE},
     format::Format,
     line::Navigation,
     prepare::{self, Effect, Effects, Key, Request},
@@ -224,7 +225,7 @@ pub(super) struct Layout {
     pub shaped: usize,
     line_count: usize,
     dpi: u32,
-    scale: f32,
+    pub scale: f32,
     pub wrap_width: Option<f32>,
     selection: Range<usize>,
     active_end: usize,
@@ -473,7 +474,7 @@ impl Layout {
         let face = store.typeface();
         let pitch = face
             .as_ref()
-            .map_or_else(|| (22. * scale).round(), |f| f.height * scale);
+            .map_or_else(|| (PLAIN_LINE * scale).round(), |f| f.height * scale);
         let last = source.len_lines() - 1;
         require(store.multiline || last == 0)?;
         let format = if let Some(face) = &face {
@@ -493,14 +494,14 @@ impl Layout {
                     DWRITE_FONT_WEIGHT_NORMAL,
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
-                    16. * scale,
+                    PLAIN_SIZE * scale,
                     w!(""),
                 )?;
                 if store.multiline {
                     format.SetLineSpacing(
                         DWRITE_LINE_SPACING_METHOD_UNIFORM,
                         pitch,
-                        (17. * scale).round(),
+                        (PLAIN_BASELINE * scale).round(),
                     )?;
                     format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
                 } else {

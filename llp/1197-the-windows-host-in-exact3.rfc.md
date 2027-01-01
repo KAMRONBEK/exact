@@ -5034,8 +5034,10 @@ entry.
     Keep passwords outside TSF. Qualify voice and touch input separately.
   - Accept a literal `placeholder` on ordinary inputs and textareas in
     the [private form](../host/windows/form/letter.contract). Draw it
-    with the empty field’s DirectWrite format only while the live store
-    is empty and outside composition. Use the light `::placeholder`
+    with the empty field’s DirectWrite format, or at a literal size of its
+    own (LLP 1271.002 D1), up to 16 in an input, whose box cuts taller
+    letters. Draw it only while the live store is empty and outside
+    composition. Use the light `::placeholder`
     color from the same display revision (LLP 1211 D3) or `#58697a`.
     Redraw the whole field interior when the hint appears or disappears.
     Keep the authored name. Expose the hint as [HelpText](https://learn.microsoft.com/en-us/uwp/api/windows.ui.xaml.automation.automationproperties.helptext).

@@ -1,5 +1,17 @@
 use exact_windows::Program;
 
+/// A plan compiled for Windows alone, which takes values that other hosts refuse.
+fn for_windows(source: &str) -> exact_plan::Plan {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    match contract::compile_path_ported_for_target(&path, "windows") {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+        Ok(_) => panic!("the app has no collection"),
+        Err(errors) => panic!("{}", contract::format_compile_errors(&errors)),
+    }
+}
+
 const BLOCKS: &str = r##"component App:
   view:
     column(testId="base", width=360, height=48, position="relative", overflow="hidden", background-color="#ffffff", border-radius=0):
@@ -837,6 +849,56 @@ mod native {
         assert!(first_ink(47) > first_ink(0) + 5);
     }
 
+    /// Chromium places both hints this way at every size here, with and without a line height.
+    #[cfg(feature = "forms")]
+    #[test]
+    fn a_hint_with_its_own_size_sits_where_chromium_draws_it() {
+        use display::paint::{paint_native, Surface};
+        use exact_windows::{Host, Labels};
+
+        let mut labels = Labels::new().unwrap();
+        // The rows of the ink of "HH": the first, and the one after the last.
+        let mut ink = |tag: &str, line: &str, size: u8, hint: u8, value: &str| {
+            let source = format!(
+                r##"component App:
+  view:
+    {tag} value="{value}" placeholder="HH" aria-label="Words" font-size={size}{line} color="#000000" background-color="#ffffff" border="0px solid #ffffff" padding=0 width=220 height=48:
+      ::placeholder:
+        color="#000000"
+        font-size={hint}
+"##
+            );
+            let plan = super::for_windows(&source);
+            let host: Host = Host::boot(plan, "/", (), Default::default(), (220, 48)).unwrap();
+            let frame = paint_native(&host.view(), Surface::default(), &mut labels).frame;
+            labels.check().unwrap();
+            let dark = |y: &i32| (0..220).any(|x| frame.pixel(x, *y).unwrap() & 255 < 128);
+            let rows: Vec<_> = (0..48).filter(dark).collect();
+            [rows[0], rows[rows.len() - 1] + 1]
+        };
+        let near = |a: i32, b: i32| (a - b).abs() <= 1;
+        for line in ["", " line-height=\"24px\""] {
+            for size in [16, 22] {
+                for hint in [12, 28] {
+                    let shown = ink("input", line, size, hint, "");
+                    let typed = ink("input", line, size, hint, "HH");
+                    assert!(
+                        near(shown[1], typed[1]),
+                        "{line} {size} {hint}: {shown:?} {typed:?}"
+                    );
+                    let cap = if hint == 12 { 9 } else { 20 };
+                    assert!(near(shown[1] - shown[0], cap), "{size} {hint}: {shown:?}");
+                    let shown = ink("textarea", line, size, hint, "");
+                    let typed = ink("textarea", line, hint, hint, "HH");
+                    assert!(
+                        near(shown[0], typed[0]) && near(shown[1], typed[1]),
+                        "textarea {line} {size} {hint}: {shown:?} {typed:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn seeded_native_ink_preserves_coverage_over_a_backdrop() {
         use display::paint::{paint_native, Surface};
@@ -1071,6 +1133,58 @@ fn seeded_hidden_text_clips_its_own_ink() {
         .host
         .stage_native(Vec::new(), &mut capture, |_| Default::default());
     assert_eq!(capture.0, [(150, 150), (150, 240)]);
+}
+
+#[cfg(feature = "forms")]
+#[test]
+fn only_the_hint_of_an_empty_field_has_its_own_size() {
+    use display::{
+        frame::Frame,
+        paint::{paint_native, Label, Native, Quad, Surface, View},
+    };
+    #[derive(Default)]
+    struct Sizes(Vec<(String, Option<u8>)>);
+    impl Native for Sizes {
+        fn label(
+            &mut self,
+            view: &View<'_>,
+            _: &mut Frame,
+            label: Label<'_>,
+            _: &mut Option<&mut Vec<Quad>>,
+        ) -> bool {
+            self.0.push((
+                label.text.into(),
+                label.hint_size(view, view.companion.node(label.id).unwrap()),
+            ));
+            true
+        }
+    }
+    for tag in ["input", "textarea"] {
+        let plan = for_windows(&format!(
+            r#"component App:
+  state words = ""
+  action type(value: string):
+    words = value
+  view:
+    {tag} value=words input=type placeholder="Hint" aria-label="Words" testId="words" font-size=22 width=200 height=48:
+      ::placeholder:
+        font-size=12
+"#
+        ));
+        let mut host: exact_windows::Host =
+            exact_windows::Host::boot(plan, "/", (), Default::default(), (200, 48)).unwrap();
+        let words = host.find("words").unwrap();
+        for (value, shown) in [
+            ("", ("Hint", Some(12))),
+            ("a", ("a", None)),
+            ("", ("Hint", Some(12))),
+        ] {
+            host.enter(words, value.into()).unwrap();
+            let mut sizes = Sizes::default();
+            paint_native(&host.view(), Surface::default(), &mut sizes);
+            assert_eq!(sizes.0, [(shown.0.to_owned(), shown.1)], "{tag}");
+        }
+    }
 }
 
 const SEGMENTS: &str = r##"component App:

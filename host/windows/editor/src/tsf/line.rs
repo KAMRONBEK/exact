@@ -4,7 +4,9 @@ mod bounds;
 pub(super) mod caret;
 mod color;
 mod visible;
-use super::{prepare::Preparation, require, viewport::Layout, Decoration, Motion, Store, VIEW};
+use super::{
+    prepare::Preparation, require, viewport::Layout, Decoration, HintFace, Motion, Store, VIEW,
+};
 use bounds::ColorInk::{self, Dense, Mixed, Plain};
 use std::{
     cell::{Cell, RefCell},
@@ -171,6 +173,13 @@ pub struct Contrast {
     pub text: COLORREF,
 }
 
+struct Hint {
+    text: Vec<u16>,
+    brush: ID2D1SolidColorBrush,
+    /// None draws it in the editor's type.
+    face: RefCell<Option<HintFace>>,
+}
+
 pub struct Line {
     contrast: Cell<Option<Contrast>>,
     pub(super) form_contrast: Cell<Option<bool>>,
@@ -182,7 +191,7 @@ pub struct Line {
     pub(super) decorate: fn(usize, &[u16]) -> Vec<Decoration>,
     pub(super) prepare: Option<Preparation>,
     ink: ID2D1SolidColorBrush,
-    placeholder: Option<(Vec<u16>, ID2D1SolidColorBrush)>,
+    placeholder: Option<Hint>,
     bitmap: RefCell<IDWriteBitmapRenderTarget>,
     rendered: Cell<Option<Ink>>,
 }
@@ -268,9 +277,23 @@ impl Line {
     /// Empty fields use the live layout's format. The hint has no text positions.
     pub fn with_placeholder(mut self, text: &str, rgba: u32) -> Result<Self> {
         let brush = self.brush(rgba)?;
-        self.placeholder = Some((text.encode_utf16().collect(), brush));
+        self.placeholder = Some(Hint {
+            text: text.encode_utf16().collect(),
+            brush,
+            face: RefCell::default(),
+        });
         self.rendered.take();
         Ok(self)
+    }
+
+    /// Draw the placeholder in this type. The caret and the layout stay the editor's.
+    pub fn set_hint_face(&self, face: Option<HintFace>) {
+        if let Some(hint) = &self.placeholder {
+            if *hint.face.borrow() != face {
+                hint.face.replace(face);
+                self.rendered.take();
+            }
+        }
     }
 
     pub(super) fn brush(&self, value: u32) -> Result<ID2D1SolidColorBrush> {
@@ -401,7 +424,7 @@ impl Line {
         view: &Layout,
         field: RECT,
         frame: &mut Ink,
-        placeholder: Option<&(Vec<u16>, ID2D1SolidColorBrush)>,
+        placeholder: Option<&Hint>,
         mut local: RECT,
     ) -> Result<ColorInk> {
         let (width, height) = (field.right, field.bottom);
@@ -413,7 +436,7 @@ impl Line {
         let memory = self.bitmap.borrow().GetMemoryDC();
         let contrast = self.contrast();
         let foreground = contrast.map_or(COLORREF(0), |c| c.text);
-        if let Some((text, brush)) = placeholder {
+        if let Some(Hint { text, brush, face }) = placeholder {
             let recolor = contrast.is_some() && self.form_contrast.get().is_none();
             let brush = if recolor && brush.GetColor().a > 0. {
                 self.ink.SetColor(&color(foreground.0));
@@ -425,10 +448,14 @@ impl Line {
             let row = view.paragraphs.front().ok_or(E_FAIL)?;
             let right = view.wrap_width.unwrap_or(width as f32);
             let (w, h) = (right - row.x, height as f32 - row.y);
+            let face = face.borrow();
             let layout = if !text.is_empty() && w > 0. && h > 0. {
                 let format = &view.format;
                 let layout = self.factory.CreateTextLayout(text, &format.text, w, h)?;
                 format.finish(&self.factory, &layout, text)?;
+                if let Some(face) = &*face {
+                    face.apply(&layout, text, &row.layout, view.scale)?;
+                }
                 Some(layout)
             } else {
                 None
@@ -436,12 +463,13 @@ impl Line {
             self.target.BeginDraw();
             self.target.Clear(Some(&color(self.paper())));
             if let Some(layout) = layout {
-                self.target.DrawTextLayout(
-                    Vector2 { X: row.x, Y: row.y },
-                    &layout,
-                    brush,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                );
+                let mut options = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+                // A larger hint rises above the editor's line. The bitmap clips it at the field.
+                if face.is_none() {
+                    options |= D2D1_DRAW_TEXT_OPTIONS_CLIP;
+                }
+                let origin = Vector2 { X: row.x, Y: row.y };
+                self.target.DrawTextLayout(origin, &layout, brush, options);
             }
             self.target.EndDraw(None, None)?;
             return Ok(Plain);

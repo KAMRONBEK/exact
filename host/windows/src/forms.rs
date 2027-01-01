@@ -534,9 +534,8 @@ impl Forms {
         let text: Arc<str> = published.text.as_str().into();
         let mut face = Face::project(host.snapshot(), meta, node, area, text, keyboard);
         let palette = host.palette_at(node);
-        if let Some((_, colour)) = &mut face.placeholder {
-            let hint = mode.and_then(|p| p.placeholder_colour);
-            *colour = palette.hint(hint);
+        if let Some(hint) = &mut face.placeholder {
+            hint.colour = palette.hint(mode.and_then(|p| p.placeholder_colour));
         }
         face.max_length = Some(limit(host, node) as u32);
         let covers = host.presented()?.covers.as_ref();

@@ -2963,8 +2963,10 @@ Launching without an argument opens Profile.
 
 Give an input or textarea a constant `placeholder` and a separate
 `aria-label`. The [draft](form/letter.contract) uses `::placeholder`
-to set the color of the subject hint. UI Automation exposes the hint
-as `HelpText`. A cleared field still has an empty document.
+to set the color of the subject hint. Set a `font-size` beside it to give
+the hint its own size, up to 16 in an input and 127 in a textarea.
+UI Automation exposes the hint as `HelpText`. A cleared field still has an
+empty document.
 
 Build [Pickup](form/pickup.contract) the same way. Tab to **Pickup code**,
 press **Ctrl+A** and **Ctrl+C**, then tab through **Directions** to
