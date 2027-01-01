@@ -9,7 +9,7 @@ use exact_schema::{
 use std::collections::BTreeMap;
 
 /// A range in the displayed text and its paint, as the link's `decoration` gives it.
-pub(crate) type Painted = (Range, [u32; 5]);
+pub(crate) type Painted = (Range, [u32; 6]);
 
 /// Later ranges are painted over earlier ones. `None` means that the element has no record.
 pub(crate) fn resolve(
@@ -18,6 +18,7 @@ pub(crate) fn resolve(
     columns: Option<&ColumnLink>,
     displayed: &str,
     before_transform: Option<(String, u8)>,
+    apple_field: bool,
 ) -> Result<Option<Vec<Painted>>, String> {
     let Some(columns) = columns else {
         return Ok(None);
@@ -28,6 +29,13 @@ pub(crate) fn resolve(
     let table = owned_text(props, PropId::DecorationStyles).ok_or("missing decoration styles")?;
     let (value, spans): (String, Vec<(String, u32, u32)>) =
         serde_json::from_str(&record).map_err(|e| format!("invalid decorations: {e}"))?;
+    // An insertion can move a mention intact. A replacement can name a different person.
+    if apple_field && value != displayed {
+        let edit = exact_schema::decorations::Edit::between(&value, displayed);
+        if edit.start < edit.old_end && edit.start < edit.new_end {
+            return Ok(Some(Vec::new()));
+        }
+    }
     let spans = spans
         .into_iter()
         .map(|(name, start, end)| Span {
@@ -62,18 +70,31 @@ pub(crate) fn publish(
     columns: Option<&ColumnLink>,
     displayed: &str,
     before_transform: Option<(String, u8)>,
+    apple_field: bool,
 ) -> Result<(), String> {
     use exact_scene::{FieldDecorations, FieldSpan};
-    let Some(painted) = resolve(plan, props, columns, displayed, before_transform)? else {
+    let Some(painted) = resolve(
+        plan,
+        props,
+        columns,
+        displayed,
+        before_transform,
+        apple_field,
+    )?
+    else {
         return Ok(());
     };
     let mut wire = Vec::new();
-    for (range, [flags, light, dark, background, night]) in painted {
+    for (range, [flags, light, dark, background, night, radius]) in painted {
+        let rounded = flags & 2 != 0 && radius != 0;
         let mut bytes = [0; FieldSpan::LAYOUT_SIZE];
         for (offset, word) in [
             (FieldSpan::OFFSET_START, range.start),
             (FieldSpan::OFFSET_END, range.end),
-            (FieldSpan::OFFSET_FLAGS, flags),
+            (
+                FieldSpan::OFFSET_FLAGS,
+                if rounded { flags | 32 } else { flags },
+            ),
             (FieldSpan::OFFSET_LIGHT, light),
             (FieldSpan::OFFSET_DARK, dark),
             (FieldSpan::OFFSET_BACKGROUND_LIGHT, background),
@@ -82,6 +103,9 @@ pub(crate) fn publish(
             bytes[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
         }
         wire.extend(bytes);
+        if rounded {
+            wire.extend(radius.to_le_bytes());
+        }
     }
     crate::publication::insert(
         sides,

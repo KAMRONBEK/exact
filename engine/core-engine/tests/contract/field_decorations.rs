@@ -29,7 +29,7 @@ component App:
     {
         use exact_scene::FieldDecorations;
         links.columns = Some(&exact_core_plan::ColumnLink {
-            decoration: |_, _, name| (name == "mention").then_some([1, 2, 3, 0, 0]),
+            decoration: |_, _, name| (name == "mention").then_some([1, 2, 3, 0, 0, 0]),
             ..exact_core_plan::COLUMNS
         });
         for (mode, text, shown, start, end) in [
@@ -60,8 +60,10 @@ component App:
                 "{mode} on {text}"
             );
         }
-        let published = |value: &str, start: &str| {
-            let source = source.replace("🌊 @sam", value);
+        let published = |value: &str, start: &str, original: &str| {
+            let source = source
+                .replace("value=\"@sam\"", &format!("value={original:?}"))
+                .replace("🌊 @sam", value);
             let mut engine =
                 open(&source.replace("start=1", &format!("start={start}")), links).unwrap();
             engine.open("/").unwrap();
@@ -73,6 +75,19 @@ component App:
                 .row::<FieldDecorations>(field)
                 .map(|(_, wire)| wire.to_owned())
         };
+        assert_eq!(published("Hi @sam", "3", "Ho @sam"), Some(String::new()));
+        let published = |value: &str, start: &str| published(value, start, "@sam");
+        let shorter = [0u32, 3, 1, 2, 3, 0, 0].map(u32::to_le_bytes).concat();
+        assert_eq!(
+            published("@sm", "0"),
+            Some(exact_scene::exgl::encode_base64(&shorter))
+        );
+        let fresh = [0u32, 4, 1, 2, 3, 0, 0].map(u32::to_le_bytes).concat();
+        assert_eq!(
+            published("@sam", "0"),
+            Some(exact_scene::exgl::encode_base64(&fresh))
+        );
+        assert_eq!(published("@lee", "0"), Some(String::new()));
         assert_eq!(published("", "1"), Some(String::new()));
         let bytes = [4u32, 7, 1, 2, 3, 0, 0].map(u32::to_le_bytes).concat();
         assert_eq!(

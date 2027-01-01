@@ -1407,6 +1407,7 @@ fn macos_field_decorations_select_the_scene_rows_and_reader_together() {
             assert!(!decorated || links.contains("func sideText("));
             for name in [
                 "ExactSceneFieldSpan",
+                "MacPaintedArea",
                 "paintMacLine(line)",
                 "paintMacField(area, area)",
             ] {

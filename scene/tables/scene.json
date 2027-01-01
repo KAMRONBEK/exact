@@ -5297,7 +5297,7 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["wire", "str", "Base64 little-endian FieldSpan records in paint order (LLP 1114.007)."]
+        ["wire", "str", "Base64 little-endian FieldSpan records in paint order, indexing the Text row of the same node and snapshot (LLP 1114.007)."]
       ]
     },
     {
@@ -6343,7 +6343,7 @@
       "fields": [
         ["start", "u32", "Inclusive UTF-16 offset."],
         ["end", "u32", "Exclusive UTF-16 offset."],
-        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3. Bits 8 and 9 encode normal (1) or italic (2). Bits 10 and above hold the CSS font weight. Zero inherits the corresponding font property."],
+        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3. Bit 5 appends an f32 background radius in points immediately after this record. Bits 8 and 9 encode normal (1) or italic (2). Bits 10 and above hold the CSS font weight. Zero inherits the corresponding font property."],
         ["light", "u32"],
         ["dark", "u32"],
         ["background_light", "u32"],

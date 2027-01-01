@@ -2,7 +2,7 @@ font "Code":
   400 = "assets/Exeter-Regular.ttf"
   400 italic = "assets/Exeter-Italic.ttf"
   700 italic = "assets/Exeter-BoldItalic.ttf"
-decoration comment color="#15803d" font-style="italic"
+decoration comment color="#15803d" font-style="italic" background-color="light-dark(#ffdd88, #223344)" border-radius=6
 decoration strong font-weight=700
 component App:
   state draft = "let x = 1;\n// note"

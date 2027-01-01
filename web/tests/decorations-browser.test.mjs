@@ -188,6 +188,15 @@ test('a check names what a host cannot paint',()=>{
       ['background-color="currentcolor" color="#0000ff"','background-color="currentcolor"',/explicit `color`/],
     ])expect(check(host,input.replace(from,to))).toMatch(why);
     expect(check('web',input.replace(' aria-label',' type="password" aria-label'))).toMatch(/`text`, `search`/);
+    const chip=(field,radius)=>field.replace('decoration base',`decoration base border-radius=${radius}`);
+    for(const host of ['ios','macos']){
+      for(const radius of ['6','"2.5px"','0','" 0 "'])expect(check(host,chip(area,radius))).toBe('');
+      for(const radius of ['-1','"20%"','"1em"','"2px 4px"','"1e39px"'])
+        expect(check(host,chip(area,radius))).toMatch(/border-radius/);
+      expect(check(host,chip(input,'6'))).toMatch(/textarea/);
+    }
+    for(const host of ['web','android','linux','windows'])
+      expect(check(host,chip(area,'6'))).toMatch(/Remove `border-radius`/);
     const italic=area.replace('decoration mention','decoration comment font-style="italic"')
       .replace('name="mention"','name="comment"');
     for(const host of hosts)expect(check(host,italic)).toBe('');

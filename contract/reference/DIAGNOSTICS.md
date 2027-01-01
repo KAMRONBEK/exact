@@ -7340,6 +7340,7 @@ component A:
 
 ```text
 An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a `textarea`, or remove `…`
+Only a `textarea` can round the background of `decoration …`. Remove `border-radius` or keep that decoration in a separate file
 Remove either `atoms` or `decorations`
 The `…` of `decoration …` can change line breaks on `text`. Remove `…` or keep that decoration in a separate file
 `decorations` paints a `text` with its own string outside an inline run or SVG, a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
@@ -7348,10 +7349,11 @@ The `…` of `decoration …` can change line breaks on `text`. Remove `…` or 
 ### `lower-decoration-style`
 
 ```text
+The `border-radius` of `decoration …` takes one nonnegative length in points. Use `border-radius=6`
 `decoration …`'s `…` takes a literal value
 `decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
 `…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android, Linux or Windows.
-`…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
+`…` cannot style a decoration. Use `color`, `background-color`, `border-radius`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 
 ### `lower-default-surface`

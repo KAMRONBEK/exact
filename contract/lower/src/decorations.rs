@@ -43,6 +43,27 @@ impl Lowerer<'_> {
         for declaration in &file.decorations {
             let mut rows = Vec::new();
             for attr in &declaration.attrs {
+                if attr.name == "border-radius" {
+                    let radius = match &attr.value {
+                        Expr::Number(n, _) => Some(*n),
+                        Expr::Str(text, _) if text.trim() == "0" => Some(0.),
+                        Expr::Str(text, _) => text
+                            .trim()
+                            .to_ascii_lowercase()
+                            .strip_suffix("px")
+                            .and_then(exact_num::css_f64),
+                        _ => None,
+                    };
+                    let Some(radius) = radius.filter(|n| (0.0..=f64::from(f32::MAX)).contains(n))
+                    else {
+                        return err("lower-decoration-style", format!(
+                            "The `border-radius` of `decoration {}` takes one nonnegative length in points. Use `border-radius=6`",
+                            declaration.name
+                        ), attr.span);
+                    };
+                    rows.push(json!([StyleId::BorderRadiusTopLeft as u16, radius.abs()]));
+                    continue;
+                }
                 if !PAINT.contains(&attr.name.as_str()) && !FONTS.contains(&attr.name.as_str()) {
                     return unsupported(attr);
                 }
@@ -152,6 +173,20 @@ impl Lowerer<'_> {
             }
             None => {}
         }
+        if tag != "textarea" {
+            if let Some((name, _)) = table.iter().find(|(_, rows)| {
+                rows.as_array().is_some_and(|rows| {
+                    rows.iter()
+                        .any(|r| r[0] == StyleId::BorderRadiusTopLeft as u16)
+                })
+            }) {
+                return err(
+                    "lower-decoration-field",
+                    format!("Only a `textarea` can round the background of `decoration {name}`. Remove `border-radius` or keep that decoration in a separate file"),
+                    attr.span,
+                );
+            }
+        }
         if let Some((name, font)) = table.iter().find_map(|(name, rows)| {
             let set = |id: StyleId| rows.as_array()?.iter().find(|row| row[0] == id as u16);
             let ids = [StyleId::FontStyle, StyleId::FontWeight];
@@ -200,7 +235,7 @@ fn unsupported<T>(attr: &Attr) -> Result<T, LowerError> {
     err(
         "lower-decoration-style",
         format!(
-            "`{}` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`",
+            "`{}` cannot style a decoration. Use `color`, `background-color`, `border-radius`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`",
             attr.name
         ),
         attr.span,

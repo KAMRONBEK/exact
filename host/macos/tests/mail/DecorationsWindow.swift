@@ -43,6 +43,11 @@ extension ExactMacAppDelegate {
     check(
       line.attributedStringValue.attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor
         == ink, "inactive line")
+    area.string = "hi @lee"
+    paintMacField(area, area)
+    check(!painted(area, 3), "stale @sam paint on @lee")
+    area.string = "hi @sam"
+    paintMacField(area, area)
     for (id, field) in [(area.nodeId, area as NSView), (line.nodeId, line as NSView)] {
       check(window.makeFirstResponder(field), "focus")
       let editor = field as? NSTextView ?? line.activeEditor!

@@ -212,6 +212,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 self.columns,
                 displayed.as_ref().map_or("", |(_, text)| text),
                 before_transform,
+                kind == Kind::Field && (self.uikit || cfg!(exact_host_appkit)),
             )?;
         }
         if let Some((record, text)) = displayed {

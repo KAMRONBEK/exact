@@ -24,7 +24,8 @@ import AppKit
   let id = field.nodeId
   guard let host = owner ?? field.host, let scene = host.snapshot else { return }
   let wire = scene.sideText(id, .fielddecorations)
-  guard let spans = fieldSpans(wire) else {
+  var radii: [Int: CGFloat] = [:]
+  guard var spans = fieldSpans(wire, radius: { radii[$0] = $1 }) else {
     host.presentRefusal("Invalid field decoration spans")
     return
   }
@@ -43,6 +44,11 @@ import AppKit
         paintMacField(field, editor)
       })
     return
+  }
+  if !spans.isEmpty, let text = editor?.string ?? (field as? NSTextField)?.stringValue,
+    !macSameUTF8(text, scene.text(id))
+  {
+    spans = []
   }
   let view = editor ?? (field as? NSView)
   let dark = view.flatMap(macAppearanceScope).map(macAppearanceIsDark) ?? host.isDarkAppearance
@@ -66,22 +72,22 @@ import AppKit
       }
       if area.typingAttributes[.font] as? NSFont != base { area.typingAttributes[.font] = base }
     }
-    guard !spans.isEmpty else { return }
+    guard !spans.isEmpty, let storage = editor.textStorage else { return }
+    let record = FieldPaint(spans, radii, storage, layout, colour)
     let validate = layout.renderingAttributesValidator
-    let paint = MacFieldPaint(hasFonts) { $0.renderingAttributesValidator = validate }
+    let paint = MacFieldPaint(hasFonts, record) { $0.renderingAttributesValidator = validate }
     objc_setAssociatedObject(layout, key, paint, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    layout.renderingAttributesValidator = { [weak editor] manager, fragment in
+    layout.renderingAttributesValidator = { [weak editor, weak storage] manager, fragment in
       validate?(manager, fragment)
-      guard let editor, !editor.hasMarkedText() else { return }
-      manager.paintField(spans, editor.string.utf16.count, fragment.rangeInElement, colour)
+      guard let editor, let storage, record.current, !editor.hasMarkedText() else { return }
+      manager.paintField(record.spans, storage.length, fragment.rangeInElement, colour)
     }
-    layout.paintField(spans, editor.string.utf16.count, nil, colour)
+    layout.paintField(record.spans, storage.length, nil, colour)
+    record.place(in: editor.layer, at: editor.textContainerOrigin)
   } else if let editor, editor.isFieldEditor, let layout = editor.layoutManager {
     let whole = NSRange(location: 0, length: editor.string.utf16.count)
     let marker = NSAttributedString.Key("ExactFieldPaint")
-    guard !spans.isEmpty,
-      macSameUTF8(editor.string, scene.text(id))
-    else { return }
+    guard !spans.isEmpty else { return }
     for span in spans where NSMaxRange(span.range) <= whole.length {
       span.paint(colour) { key, value in
         layout.addTemporaryAttribute(key, value: value, forCharacterRange: span.range)
@@ -113,7 +119,7 @@ import AppKit
     if let previous = objc_getAssociatedObject(layout, key) as? MacFieldPaint {
       previous.restore(layout)
       objc_setAssociatedObject(layout, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-      layout.invalidateRenderingAttributes(for: layout.documentRange)
+      previous.record?.clear()
       return previous.hasFonts
     }
   } else if editor.isFieldEditor, let layout = editor.layoutManager {
@@ -138,10 +144,40 @@ import AppKit
   return false
 }
 
+class MacPaintedArea: MacPaintBase {
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    if paintRecord?.current == true { paintMacField(self, self) }
+  }
+
+  // The first layout can finish before AppKit creates the backing layer.
+  override func makeBackingLayer() -> CALayer {
+    let backing = super.makeBackingLayer()
+    paintRecord?.place(in: backing, at: textContainerOrigin)
+    return backing
+  }
+
+  override func layout() {
+    super.layout()
+    paintRecord?.place(in: layer, at: textContainerOrigin)
+  }
+
+  private var paintRecord: FieldPaint? {
+    guard let layout = textLayoutManager else { return nil }
+    let key = unsafeBitCast(MacFieldPaint.self, to: UnsafeRawPointer.self)
+    return (objc_getAssociatedObject(layout, key) as? MacFieldPaint)?.record
+  }
+}
+
 private final class MacFieldPaint {
+  let record: FieldPaint?
   let hasFonts: Bool
   let restore: (NSTextLayoutManager) -> Void
-  init(_ hasFonts: Bool, _ restore: @escaping (NSTextLayoutManager) -> Void) {
+  init(
+    _ hasFonts: Bool, _ record: FieldPaint? = nil,
+    _ restore: @escaping (NSTextLayoutManager) -> Void
+  ) {
+    self.record = record
     self.hasFonts = hasFonts
     self.restore = restore
   }

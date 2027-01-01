@@ -349,7 +349,7 @@ class MacMenuView: SceneSelectView {
                 include_str!("../swift/CompositionStart.swift")
             ] else include_str!("../swift/CompositionStartStub.swift"));
         }
-        let (area, atom_base) = match (selected.field_atoms, selected.markdown_editor) {
+        let (mut area, atom_base) = match (selected.field_atoms, selected.markdown_editor) {
             (false, false) => ("SceneTextAreaView", None),
             (false, true) => ("MacTaskArea", None),
             (true, false) => ("MacAtomArea", Some("MacMarkdownArea")),
@@ -358,21 +358,22 @@ class MacMenuView: SceneSelectView {
         if let Some(base) = atom_base {
             writeln!(swift, "typealias MacAtomBase = {base}").unwrap();
         }
-        let area = if selected.textarea_input {
+        if selected.archive_plan.field_decorations {
+            writeln!(swift, "typealias MacPaintBase = {area}").unwrap();
+            area = "MacPaintedArea";
+        }
+        if selected.textarea_input {
             writeln!(swift, "typealias MacInputBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/MultilineInput.swift"));
-            "MacInputArea"
+            area = "MacInputArea";
         } else {
             swift.push_str("@inline(__always) func macPostEdit(_: any MacTextDraft, _: SessionView, _: String) -> Bool? { nil }\n");
-            area
-        };
-        let area = if selected.growing_textarea {
+        }
+        if selected.growing_textarea {
             writeln!(swift, "typealias MacGrowingBase = {area}").unwrap();
-            "MacGrowingArea"
-        } else {
-            area
-        };
-        let area = if selected.archive_plan.field_length {
+            area = "MacGrowingArea";
+        }
+        if selected.archive_plan.field_length {
             writeln!(swift, "typealias MacLimitedBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/FieldLength.swift"));
             swift.push_str(include_str!("../../../apple/controls/FieldLimit.swift"));
@@ -394,7 +395,7 @@ class MacMenuView: SceneSelectView {
             });
             swift.push_str(&asks_before_edits("SceneTextField"));
             swift.push_str(&asks_before_edits("SceneSecureTextField"));
-            "MacLimitedArea"
+            area = "MacLimitedArea";
         } else {
             swift.push_str(
                 "@inline(__always) func fittingText(_: any MacTextDraft, _ text: String, _: String, _: NSRange) -> String { text }\n\
@@ -402,15 +403,12 @@ class MacMenuView: SceneSelectView {
                  @inline(__always) func cutCommittedLine(_: any MacSingleLine) {}\n\
                  @MainActor @inline(__always) func insertAppText(_ editor: NSTextView, _ text: String, _ range: NSRange) { editor.insertText(text, replacementRange: range) }\n",
             );
-            area
-        };
-        let area = if selected.archive_plan.vertical_input {
+        }
+        if selected.archive_plan.vertical_input {
             writeln!(swift, "typealias MacVerticalBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/VerticalInput.swift"));
-            "MacVerticalArea"
-        } else {
-            area
-        };
+            area = "MacVerticalArea";
+        }
         if selected.field_paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));

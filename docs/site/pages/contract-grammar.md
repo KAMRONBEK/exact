@@ -432,6 +432,8 @@ Offsets count UTF-16 code units from zero. The span includes `start` and stops b
 
 Use `color` and `background-color` for the text and its background. On Android, iOS, macOS, Linux and Windows, replace a colour from a declared `color-profile` with an sRGB value or a `light-dark` pair. Later spans win for each colour they set. To use `background-color="currentcolor"`, set an explicit `color` on the same decoration. An `unset` colour leaves that part of the range unchanged, as do `color="inherit"` and `color="currentcolor"` for the text.
 
+In a standalone iOS or macOS app, write `decoration mention background-color="#ffdd88" border-radius=6` for a rounded highlight in a plain `textarea`. Give all four corners one nonnegative length in points. Each wrapped line gets its own background, with the radius limited to half the shorter side. It adds no padding and leaves the line breaks alone. Keep this declaration out of scope for a decorated `input` or `text`. Remove `border-radius` on Android, Linux, Windows and the web. Web fields paint their backgrounds with CSS custom highlights, which cannot round corners.
+
 Use `text-decoration-line="underline"`, `"line-through"` or `"underline line-through"` to add lines. Overlapping lines combine. A span with `"none"` adds no line and leaves the others in place. Omit `text-shadow` or set it to `"none"`.
 
 On the web, in standalone iOS, macOS and Android apps and on Linux and Windows, `font-style` and `font-weight` change the letters of a range in a `textarea`, for example to set the comments of a source text in italics. Write a weight as its number.
@@ -454,7 +456,7 @@ The text wraps with the letters it shows, and the caret follows them. The value 
 
 For a bundled font, declare the italic and bold files in the same family as the field. Native text areas choose a matching face at the field's size. If the family lacks that face, the host uses the closest available face. The system may simulate bold or italic, or the letters may look unchanged.
 
-The paint leaves the text, the caret, undo and the clipboard unchanged. Until your handler returns new ranges, each range stays on its characters. A keyboard can temporarily hide the paint during composition. The web, Android and Linux keep it visible. On Android, a selection hides the backgrounds under it.
+The paint leaves the text, the caret, undo and the clipboard unchanged. If the app still supplies ranges for the previous value, Exact adjusts them for an insertion or deletion. For example, deleting a letter inside a mention shortens its highlight. On iOS and macOS, replacing characters anywhere in the field hides all its highlights until the app supplies ranges for the new value. A keyboard can temporarily hide the paint during composition. The web, Android and Linux keep it visible. On Android, a selection hides the backgrounds under it.
 
 On the web, the colours and lines need a browser with the [CSS Custom Highlight API](https://drafts.csswg.org/css-highlight-api-1/) and, in a field without `font-style` or `font-weight`, `createValueRange`. In any other browser the field shows its plain text and works as usual.
 

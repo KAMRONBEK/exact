@@ -55,6 +55,9 @@ pub(crate) fn paints(
     let mut fonts = String::new();
     for name in table.names() {
         let style = table.get(name).expect("a listed name");
+        if style.mask.has(StyleId::BorderRadiusTopLeft) {
+            return Err(format!("CSS highlights cannot round a background. Remove `border-radius` from `decoration {name}` or build for iOS or macOS."));
+        }
         if style.text_shadow.shadow().is_some() {
             return Err(format!("A browser cannot draw the `text-shadow` of its `decorations`. Remove it from `decoration {name}`."));
         }

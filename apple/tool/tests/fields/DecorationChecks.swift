@@ -88,6 +88,10 @@ import UIKit
         checkLine(host)
         return
       }
+      area.text = "hi @lee"
+      checkPaint(area, 0..<0)
+      area.text = expected.text
+      checkPaint(area, expected.paint)
       let ink = firstInk(area)
       host.controlFace(UInt32(area.tag))
       if ink == nil || firstInk(area) !== ink { failures.append("repainted unchanged spans") }
@@ -458,11 +462,63 @@ import UIKit
     {
       failures.append("comment font")
     }
+    func chips() -> [CALayer] {
+      let colour = controlColour(0xffdd_88ff, 0x2233_44ff).resolvedColor(with: area.traitCollection)
+      return (area.layer.sublayers ?? []).flatMap { $0.sublayers ?? [] }
+        .filter { $0.backgroundColor == colour.cgColor }
+    }
+    area.layoutIfNeeded()
+    let wide = chips().map(\.cornerRadius)
+    area.overrideUserInterfaceStyle = .dark
+    area.layoutIfNeeded()
+    if area.traitCollection.userInterfaceStyle != .dark || chips().count != 1 {
+      failures.append("dark background")
+    }
+    // A scene update can arrive under the window's light appearance.
+    UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+      area.textInputResetRecycled()
+      area.applyDecorations()
+      if chips().count != 1 { failures.append("local dark background on repaint") }
+    }
+    area.overrideUserInterfaceStyle = .unspecified
+    area.layoutIfNeeded()
+    let font = area.font!
+    let width = chips().first?.frame.width ?? 0
+    area.font = font.withSize(font.pointSize * 1.5)
+    area.applyDecorations()
+    if (chips().first?.frame.width ?? 0) <= width { failures.append("font repaint") }
+    area.layoutIfNeeded()
+    if (chips().first?.frame.width ?? 0) <= width { failures.append("font layout") }
+    area.font = font
+    area.applyDecorations()
+    let container = area.textContainer
+    let size = container.size
+    container.widthTracksTextView = false
+    container.size.width = face(0)!.pointSize * 3
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    let wrapped = chips()
+    if wide.count != 1 || wide.first != 6
+      || Set(wrapped.map { $0.frame.minY }).count != wrapped.count || wrapped.count < 2
+      || wrapped.contains(where: { $0.cornerRadius <= 0 })
+    {
+      failures.append("rounded lines \(wide.count) then \(wrapped.map { $0.frame })")
+    }
+    container.size = size
+    container.widthTracksTextView = true
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    if chips().count != 1 || area.typingAttributes[.backgroundColor] != nil
+      || area.textStorage.attribute(.backgroundColor, at: 11, effectiveRange: nil) != nil
+    {
+      failures.append("background after reflow")
+    }
     area.selectedRange = NSRange(location: 0, length: 18)
     area.copy(nil)
     if UIPasteboard.general.string != source { failures.append("copied source") }
     area.selectedRange = NSRange(location: 18, length: 0)
     area.insertText("x")
+    if !chips().isEmpty { failures.append("stale chips after typing") }
     if face(18) != face(0) { failures.append("inherited comment font") }
     area.undoManager?.undo()
     if area.text != source || area.selectedRange.location != 18 { failures.append("undo") }
