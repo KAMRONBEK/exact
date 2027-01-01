@@ -136,24 +136,21 @@ pub(super) fn rewrite_component_outcomes(
             ctx.shadowed.remove(&p);
         }
     }
-    // The status of a resource with a second source is the one of its first request here too.
-    if !requests.is_empty() {
-        for required in &mut c.requires {
-            rewrite_outcome_expr(&mut required.expr, &mut ctx);
+    for required in &mut c.requires {
+        rewrite_outcome_expr(&mut required.expr, &mut ctx);
+    }
+    for property in &mut c.properties {
+        if let PropertyKind::After(action) = &property.kind {
+            let action = c.actions.iter().find(|a| a.name == *action);
+            let params = action.into_iter().flat_map(|a| &a.params);
+            ctx.shadowed.extend(params.map(|p| p.name.clone()));
         }
-        for property in &mut c.properties {
-            if let PropertyKind::After(action) = &property.kind {
-                let action = c.actions.iter().find(|a| a.name == *action);
-                let params = action.into_iter().flat_map(|a| &a.params);
-                ctx.shadowed.extend(params.map(|p| p.name.clone()));
+        for line in &mut property.lines {
+            if let PropertyForm::Expr(e) = &mut line.form {
+                rewrite_outcome_expr(e, &mut ctx);
             }
-            for line in &mut property.lines {
-                if let PropertyForm::Expr(e) = &mut line.form {
-                    rewrite_outcome_expr(e, &mut ctx);
-                }
-            }
-            ctx.shadowed.clear();
         }
+        ctx.shadowed.clear();
     }
     for t in &mut c.tasks {
         rewrite_outcome_expr(&mut t.timer.0, &mut ctx);

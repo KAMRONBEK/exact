@@ -428,3 +428,38 @@ for (const flags of [[], ['--dev']]) {
     await at.close();
   }, 60000);
 }
+
+test('a frame alone on a page runs its timer until Back', async () => {
+  const source = base.slice(0, base.indexOf('component Reader:')) + `component Reader:
+  view:
+    link "Note" href="/note" testId="note"
+
+component Note:
+  view:
+    Frame():
+      text "Hello"
+
+component Frame:
+  slot
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  task clock mount:
+    every(1000, beat)
+  view:
+    column testId="frame":
+      text \`\${beats}\` testId="beats"
+      children
+`;
+  const at = await open('only-frame', source, '/', {timers: false});
+  await at.press('note');
+  const frame = at.page.locator('[data-testid=frame]');
+  await frame.waitFor();
+  await at.page.evaluate(() => advance(2000));
+  expect(await frame.textContent()).toBe('2Hello');
+  expect(await frame.evaluate(el => el.parentElement.tagName)).toBe('MAIN');
+  await at.press('back');
+  await frame.waitFor({state: 'detached'});
+  expect(await at.page.evaluate(() => armed())).toBe(false);
+  await at.close();
+}, 60000);

@@ -186,7 +186,7 @@ fn a_role_in_a_timed_component_is_named() {
 }
 
 #[test]
-fn a_timed_component_alone_on_a_page_needs_an_element_around_it() {
+fn a_timed_component_can_supply_the_page_element() {
     let page = |call: &str| {
         format!(
             r#"routes nav:
@@ -209,15 +209,20 @@ component Clock:
 "#
         )
     };
-    let refused = contract::compile(&page("Clock()")).unwrap_err();
-    assert_eq!(refused.id, "syntax-child-request-place");
-    assert!(
-        refused
-            .message
-            .contains("inside an element such as `column:`"),
-        "{refused}"
-    );
-    contract::compile(&page("column:\n      Clock()")).unwrap();
+    let direct = contract::compile(&page("Clock()")).unwrap();
+    let wrapped = contract::compile(&page("column:\n      Clock()")).unwrap();
+    assert_eq!(direct.nodes.len() + 1, wrapped.nodes.len());
+
+    let nested = page("Clock():\n      Clock():\n        text \"inside\"")
+        .replace("component Clock:", "component Clock:\n  slot")
+        .replace(
+            "    text `${beats}`",
+            "    column:\n      text `${beats}`\n      children",
+        );
+    let file = contract_syntax::parse(&nested).unwrap();
+    let expanded = contract_syntax::expand(&file).unwrap();
+    assert_eq!(expanded.visit_tasks.len(), 1);
+    contract::compile(&nested).unwrap();
 }
 
 const SCREEN: &str = r#"routes nav:

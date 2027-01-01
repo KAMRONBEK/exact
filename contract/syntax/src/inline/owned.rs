@@ -604,6 +604,32 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
         })
 }
 
+/// The innermost guard mounts both the screen's timers and those of the
+/// component that supplies its page element.
+pub(super) fn guard_visit_tasks(ctx: &mut Ctx<'_>, first: usize, conditions: &[(u32, Expr)]) {
+    if let Some(&(tag, _)) = conditions.last() {
+        for (owner, _, _) in &mut ctx.visit_tasks[first..] {
+            *owner = Owner::Arm { tag, arm: 0 };
+        }
+    }
+}
+
+/// The screen expands this call to put the visit key on its element. Its timer
+/// therefore needs the same private mount as a timer written on the screen.
+pub(super) fn page_element(
+    ctx: &Ctx<'_>,
+    visit: &RouteVisit,
+    c: &Component,
+    span: crate::Span,
+) -> bool {
+    let caller = &ctx.instances[ctx.instance as usize];
+    caller.parent == Some(visit.parent_instance)
+        && matches!(c.view.as_slice(), [Node::Element { .. }])
+        && ctx.component_index.get(caller.component.as_str()).is_some_and(|&index| {
+            matches!(ctx.file.components[index].view.as_slice(), [Node::Use { span: call, .. }] if *call == span)
+        })
+}
+
 /// Whether a component here mounts once for each row or visit, in a frame of its own. A visit
 /// has its own entry on the stack, so what surrounds the `outlet` does not matter.
 pub(super) fn framed_row(ctx: &Ctx<'_>) -> bool {

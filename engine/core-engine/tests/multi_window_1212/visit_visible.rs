@@ -626,11 +626,21 @@ component Note:
   view:
     text `${elapsed}` testId="note"
 "#;
-    let mut engine = open(source, "/reader", 500.);
-    assert!(engine.armed_deadline().is_some());
-    press(&mut engine, "skip");
-    find_node(&mut engine, "note");
-    assert!(engine.armed_deadline().is_none());
+    let frame = source.replace(
+        "  action tick:",
+        "  view:
+    Frame(skip=skip)
+component Frame(skip: action):
+  state seconds = 0
+  action tick:",
+    );
+    for app in [source, &frame] {
+        let mut engine = open(app, "/reader", 500.);
+        assert!(engine.armed_deadline().is_some());
+        press(&mut engine, "skip");
+        find_node(&mut engine, "note");
+        assert!(engine.armed_deadline().is_none(), "{app}");
+    }
 }
 
 /// Each beat of a component's timer also counts in the root, which outlives the visit.
@@ -658,8 +668,7 @@ component Home:
     button "Open" press=start testId="open"
 component Timed:
   view:
-    column:
-      Clock()
+    Clock()
 component Clock:
   inject:
     count: action

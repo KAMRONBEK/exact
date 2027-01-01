@@ -239,13 +239,8 @@ pub(super) fn inline_use(
     let Node::Use { name, .. } = node else {
         unreachable!("inline_use only receives uses")
     };
-    // A detached route borrows the provider's bindings. Only the provider's
-    // own view mounts its tasks, inside all the guards around that view.
-    let task_owner = group
-        .as_ref()
-        .and_then(|(conditions, _)| conditions.last())
-        .map(|&(tag, _)| Owner::Arm { tag, arm: 0 });
-    let Some(prepared) = prepare_use(node, subst, task_owner, ctx) else {
+    let first_task = ctx.visit_tasks.len();
+    let Some(prepared) = prepare_use(node, subst, ctx) else {
         return;
     };
     let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
@@ -275,6 +270,7 @@ pub(super) fn inline_use(
     // A detached child owns fresh bindings in this arm. Only an actual
     // parent visit draws the provider's view and starts its visit requests.
     if let Some((conditions, destinations)) = group {
+        owned::guard_visit_tasks(ctx, first_task, &conditions);
         for (tag, cond) in conditions.into_iter().rev() {
             body = vec![Node::When {
                 tag,
@@ -427,7 +423,6 @@ fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<No
 fn prepare_use<'a>(
     node: &Node,
     subst: &mut Subst<'_, Expr>,
-    task_owner: Option<Owner>,
     ctx: &mut Ctx<'a>,
 ) -> Option<Prepared<'a>> {
     let Node::Use {
@@ -729,6 +724,9 @@ fn prepare_use<'a>(
     };
     let routed = route.is_some() || read.is_some();
     let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
+    let framed = !c.tasks.is_empty() && c.supports_frame_tasks(true);
+    let visit_task = framed
+        && (screen || route.is_some_and(|(_, visit, _)| owned::page_element(ctx, visit, c, *span)));
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
     {
@@ -1114,9 +1112,7 @@ fn prepare_use<'a>(
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
-    let row_task =
-        !c.tasks.is_empty() && !screen && owned::framed_row(ctx) && c.supports_frame_tasks(true);
-    let visit_task = screen && !c.tasks.is_empty() && c.supports_frame_tasks(true);
+    let row_task = framed && !visit_task && owned::framed_row(ctx);
     if (visit_task || row_task) && ctx.route_entry.is_some() {
         ctx.page_task.get_or_insert(*span);
     }
@@ -1190,11 +1186,8 @@ fn prepare_use<'a>(
             ctx.framed_tasks.push(task);
         }
         if visit_task {
-            ctx.visit_tasks.push((
-                task_owner.unwrap_or(owner),
-                instance,
-                start..ctx.framed_tasks.len(),
-            ));
+            ctx.visit_tasks
+                .push((owner, instance, start..ctx.framed_tasks.len()));
         }
     }
     ctx.extra_actions

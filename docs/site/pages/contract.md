@@ -1509,6 +1509,8 @@ Add `when cond` (for example `resource detail = store.item(id) when id != ""`) t
 
 To count late screen updates in a shipped app, declare [`resource frames = exactFrames() as shape Frames`](../../@main/modules/BUILTINS.md#count-late-screen-updates). Run `refresh frames` in an action to read the counts again.
 
+In a component’s `requires` and properties, `item is Ok` tests whether the request succeeded. For a string resource, `item.ok ?? "waiting"` gives the answer on success and `"waiting"` otherwise. Both forms work with or without a second source.
+
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
@@ -2495,7 +2497,7 @@ On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that
 
 ### Pause while a page is covered
 
-A component with a `slot` can own a timer. For example, put a dialog frame inside the screen’s `column`. Declare the frame’s `state`, `action` and `task` together and render the caller’s content with `children`. If the frame is the screen’s only top-level call and Exact reports `syntax-child-request-place`, put the task on the screen itself or call the frame inside a layout element.
+A screen can call a timed component directly as its whole view, even if the component has a `slot`. Start the component’s view with one element. Put any `with style` or `let` inside that element. In the example below, `Reader` supplies a link to `Frame`. The frame’s `column` is the page element. Going Back from the reader ends its timer.
 
 A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux, Windows and the web.
 
@@ -2519,6 +2521,13 @@ component Library:
         text("Open the book")
 
 component Reader:
+  view:
+    Frame():
+      link(href="/note"):
+        text("Open the note")
+
+component Frame:
+  slot
   state seconds = 0
   action count:
     seconds = seconds + 1
@@ -2526,10 +2535,8 @@ component Reader:
     every(1000, count)
   view:
     column(position="absolute", inset=0, padding=16):
-      row(role="timer"):
-        text(`${seconds} s`)
-      link(href="/note"):
-        text("Open the note")
+      text(`${seconds} s`)
+      children
 
 component Note:
   view:
