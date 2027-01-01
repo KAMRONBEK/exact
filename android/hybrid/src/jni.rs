@@ -104,6 +104,14 @@ mod kept_secrets;
 mod layout;
 #[cfg(all(exact_native, exact_markdown_field))]
 mod markdown;
+#[cfg(all(
+    exact_android_world,
+    any(
+        exact_world_models,
+        all(exact_android_open_url, not(target_os = "android"))
+    )
+))]
+mod models;
 #[cfg(exact_orientationlock)]
 mod orientation;
 #[cfg(exact_page)]
@@ -123,6 +131,14 @@ mod refusal;
 mod streams;
 #[cfg(test)]
 mod strings_tests;
+#[cfg(all(
+    exact_android_world,
+    any(
+        exact_world_models,
+        all(exact_android_open_url, not(target_os = "android"))
+    )
+))]
+pub(crate) use models::ModelRequests;
 #[cfg(all(exact_native, exact_android_surfaces))]
 mod surfaces;
 #[cfg(exact_wakelock)]

@@ -6,6 +6,14 @@ pub struct Session {
     #[cfg(any(test, exact_android_diagnostics))]
     next_line: usize,
     pub(crate) engine: ActiveEngine,
+    #[cfg(all(
+        exact_android_world,
+        any(
+            exact_world_models,
+            all(exact_android_open_url, not(target_os = "android"))
+        )
+    ))]
+    models: Box<jni::ModelRequests>,
     #[cfg(exact_native)]
     shown_identity: exact_engine_api::ShownIdentity,
     loader: Loader<<core_engine::CoreEngine as Engine>::Capability>,

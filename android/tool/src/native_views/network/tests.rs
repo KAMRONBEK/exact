@@ -280,3 +280,24 @@ fn compiled_code_opens_the_addresses_of_its_grants_and_no_others() {
     assert!(check(&network).unwrap_err().contains("not the one"));
     assert!(check(&closed).unwrap_err().contains("does not need"));
 }
+
+#[test]
+fn offline_allows_model_clears_but_refuses_downloads() {
+    let source = r#"component App:
+  mutation shown as shape bool
+  action choose:
+    send shown = loadModel("world", "stage", "https://example.org/cup.model")
+  view:
+    column:
+      canvas surface=world() width=80 height=48
+      button "Choose" press=choose
+"#;
+    let load = contract::compile(source).unwrap();
+    let clear = source
+        .replace("loadModel", "unloadModel")
+        .replace(r#", "https://example.org/cup.model""#, "");
+    check_offline(&contract::compile(&clear).unwrap(), None).unwrap();
+    assert!(check_offline(&load, None)
+        .unwrap_err()
+        .contains("loadModel"));
+}

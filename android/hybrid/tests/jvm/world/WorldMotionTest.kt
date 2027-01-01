@@ -14,7 +14,7 @@ class ExactCanvasView {
     fun gestureTransform(id: Int) = Unit
 }
 class SceneState { val nodes = mutableMapOf<Int, SceneNode>() }
-class SceneNode(val generation: Int, val shownWidth: Float, val shownHeight: Float)
+class SceneNode(val generation: Int, var shownWidth: Float, val shownHeight: Float, var alpha: Float = 1f)
 class FieldPlacement {
     val scale = 1f
     val scaleY = 1f
@@ -24,11 +24,25 @@ class FieldPlacement {
     val top = 0f
     val right = 80f
     val bottom = 48f
-    val alpha = 1f
-    fun resolve(scene: SceneState, node: SceneNode, root: Int, d: Float, transform: (Int) -> Unit) = true
+    var alpha = 1f
+    fun resolve(scene: SceneState, node: SceneNode, root: Int, d: Float, transform: (Int) -> Unit): Boolean {
+        alpha = node.alpha
+        return true
+    }
 }
 class KeyCanvas
 interface MotionOwner
+
+internal fun Native.runOnCores(mask: Long) {}
+internal typealias FieldSettlement = (Int, Boolean, Boolean) -> Unit
+
+class ExactActivity(val sessionHandle: Long) : android.app.Activity() {
+    val owner = java.util.concurrent.Executor { it.run() }
+    internal var ownerSettleWaiters: ArrayList<OwnerSettleWaiter>? = null
+    var lastIssuedFlightSeq = 1L
+    var replies = 0
+    fun drainOwner() { replies++ }
+}
 
 object WorldMotionTest {
     @JvmStatic fun main(args: Array<String>) {
@@ -53,18 +67,22 @@ object WorldMotionTest {
             }
             val host = ExactWorldHost()
             val rows = ByteBuffer.allocate(50).order(ByteOrder.LITTLE_ENDIAN)
-            for ((id, name) in listOf(-1 to "world", args[4].toInt() to "other")) {
-                rows.putInt(id).putInt(1).putInt(5).put(name.toByteArray()).putLong(0)
+            val page = ExactCanvasView()
+            for ((name, node, gen) in listOf(Triple("world", args[5], args[6]), Triple("other", args[4], args[7]))) {
+                val id = node.toInt()
+                val generation = gen.toInt()
+                page.scene.nodes[id] = SceneNode(generation, 80f, 48f)
+                rows.putInt(id).putInt(generation).putInt(5).put(name.toByteArray()).putLong(0)
             }
             host.show(rows.array())
             check("waiting" in drain())
             check(Native.press(session, revision, args[2].toInt(), args[3].toInt(), 1))
             if (sensor == false) mounts(session)
             check(!host.answerMotion(session))
-            val activity = android.app.Activity()
+            val activity = ExactActivity(session)
             val root = android.widget.FrameLayout(activity)
             var answered = false
-            host.attach(activity, root, ExactCanvasView(), { _, _ -> }) {
+            host.attach(activity, root, page, { _, _ -> }) {
                 answered = host.answerMotion(session)
             }
             check(!answered)
@@ -77,6 +95,62 @@ object WorldMotionTest {
                 target.listener.onReady()
             }
             check(answered && expected in drain()) { "Expected $expected for sensor $sensor" }
+            if (sensor == true) {
+                val other = root.views.single { it.game === target }
+                val node = page.scene.nodes.getValue(args[4].toInt())
+                node.alpha = 0f
+                check(root.viewTreeObserver.draw() && other.visibility == android.view.View.INVISIBLE)
+                fun change() {
+                    check(Native.press(session, revision, args[8].toInt(), args[9].toInt(), 2))
+                    val delta = ByteBuffer.wrap(checkNotNull(Native.takeDelta(session))).order(ByteOrder.LITTLE_ENDIAN)
+                    revision = delta.long
+                    val seq = Native.inFlightSeq(session)
+                    activity.lastIssuedFlightSeq = seq
+                    host.turned(session, null)
+                    node.alpha = 1f - node.alpha
+                    check(Native.acknowledgeDelta(session, seq, revision, delta.int))
+                    activity.ownerSettleWaiters?.takeReadyOnNoDelta(seq, false, false)
+                        ?.forEach { it() }
+                }
+                change()
+                check(target.reply != null) { "a send missed the canvas revealed in the same turn" }
+                val first = root.views.single { it.game.canvas == "world" }.game
+                check(first.request == "front null" && target.request == "stage https://example.org/test.model")
+                check(activity.replies == 0)
+                first.reply!!.finish(false, null)
+                check("cleared" in drain())
+                node.shownWidth = 1f
+                check(root.viewTreeObserver.draw())
+                check(activity.replies == 1 && target.reply != null) { "clipping cancelled an accepted load" }
+                node.shownWidth = 80f
+                node.alpha = 0f
+                check(root.viewTreeObserver.draw())
+                check(activity.replies == 1 && target.reply != null) { "opacity cancelled an accepted load" }
+                node.alpha = 1f
+                check(root.viewTreeObserver.draw())
+                target.reply!!.finish(true, null)
+                check("loaded" in drain())
+                change()
+                check(target.reply == null) { "a send reached a canvas hidden in the same turn" }
+                check("Show the game canvas" in drain())
+                check(root.viewTreeObserver.draw() && other.visibility == android.view.View.INVISIBLE)
+                first.reply!!.finish(false, null)
+                drain()
+                change()
+                check(target.reply != null) { "a send missed the canvas revealed in the same turn" }
+                host.show(rows.array().copyOf(25))
+                check("the canvas left the page" in drain() && activity.replies == 5)
+                first.reply!!.finish(false, null)
+                drain()
+                check(Native.press(session, revision, args[8].toInt(), args[9].toInt(), 3))
+                drain()
+                check(Native.press(session, revision, args[10].toInt(), args[11].toInt(), 4))
+                drain()
+                host.turned(session, null)
+                activity.ownerSettleWaiters?.takeReadyOnNoDelta(0, false, false)?.forEach { it() }
+                val message = drain()
+                check("closed before the request finished." in message && "not ready" !in message)
+            }
             host.onDestroy()
             Native.destroy(session)
             Native.appDestroy(app)

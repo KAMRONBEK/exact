@@ -52,12 +52,13 @@ pub(crate) fn surfaces(
     symbols: &str,
 ) -> Result<()> {
     let models = crate::world_table::sends_models(plan)?;
-    // Only WorldModels has a JNI keep rule. R8 can remove the Java controller.
+    // R8 can inline the download controller. Both JNI classes keep their names.
     reject_if!(!models && dex.contains("dev.exact.shell.ModelDownloads") =>
         "remove DEX class dev.exact.shell.ModelDownloads for this app's surfaces");
     let editor = required && crate::plan::surface_keyboard(plan);
     for (class, needed) in [
         ("dev.exact.shell.WorldModels", models),
+        ("exact.android.WorldModelNative", models),
         (super::APP_SURFACE_CLASS, required),
         ("exact.android.SurfaceNative", required),
         ("dev.exact.shell.ExactSurfaceText", editor),
@@ -68,14 +69,19 @@ pub(crate) fn surfaces(
             return Err(format!("{fix} DEX class {class} for this app's surfaces"));
         }
     }
-    let fix = if required { "add" } else { "remove" };
-    for method in ["takeShown", "report"] {
-        let name = format!("Java_exact_android_SurfaceNative_{method}");
-        let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
-        if exports.any(super::exports(&name)) != required {
-            return Err(format!(
-                "{fix} JNI export {name} for the surfaces of app.json"
-            ));
+    for (class, methods, needed) in [
+        ("SurfaceNative", ["takeShown", "report"], required),
+        ("WorldModelNative", ["take", "answer"], models),
+    ] {
+        for method in methods {
+            let name = format!("Java_exact_android_{class}_{method}");
+            let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
+            if exports.any(super::exports(&name)) != needed {
+                let fix = if needed { "add" } else { "remove" };
+                return Err(format!(
+                    "{fix} JNI export {name} for the surfaces of app.json"
+                ));
+            }
         }
     }
     Ok(())

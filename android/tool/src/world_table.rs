@@ -332,11 +332,18 @@ fn valid_workspace(workspace: &Path) -> Result<PathBuf> {
 }
 
 pub(crate) fn sends_models(plan: &exact_plan::Plan) -> Result<bool> {
-    Ok(model_call(plan)?.is_some())
+    Ok(model_call(plan, None)?.is_some())
 }
 
-/// Check every reachable target and return the first call for manifest diagnostics.
-fn model_call(plan: &exact_plan::Plan) -> Result<Option<&str>> {
+pub(crate) fn downloads_models(plan: &exact_plan::Plan) -> Result<bool> {
+    Ok(model_call(plan, None)? == Some(exact_plan::LOAD_MODEL_SEND))
+}
+
+/// Check every reachable target. A load takes precedence because it needs network access.
+fn model_call<'a>(
+    plan: &'a exact_plan::Plan,
+    app: Option<&serde_json::Value>,
+) -> Result<Option<&'a str>> {
     use exact_plan::{
         bytecode::instructions_of, Opcode, StrId, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND,
     };
@@ -384,12 +391,15 @@ fn model_call(plan: &exact_plan::Plan) -> Result<Option<&str>> {
             let (taken, left) = stack_effect(plan, op)?;
             let first = stack.len().checked_sub(taken)?;
             if calls.next_if(|(_, send)| send.pc == op.pc).is_some() {
-                let name = &plan.str(StrId(op.args[1] as u32))[1..];
-                call.get_or_insert(name);
+                let send = plan.str(StrId(op.args[1] as u32));
+                if call.is_none() || send == LOAD_MODEL_SEND {
+                    call = Some(send);
+                }
+                let name = &send[1..];
                 let target = plan.str((*stack.get(first)?)?);
-                if target != "world" {
+                if app.is_some_and(|app| app["worlds"].get(target).is_none()) {
                     refusal = Some(format!(
-                        r#"Android cannot send {name} to {target:?}. Use "world" and declare its game under worlds.world in app.json."#
+                        r#"Android cannot send {name} to {target:?}. Declare {target:?} under worlds in app.json with the same package as worlds.world."#
                     ));
                     return None;
                 }
@@ -402,7 +412,7 @@ fn model_call(plan: &exact_plan::Plan) -> Result<Option<&str>> {
             return Err(why);
         }
         reject_if!(checked != Some(true) || calls.next().is_some() =>
-            "Use the literal canvas name \"world\" for Android loadModel and unloadModel calls.");
+            "Use a literal canvas name for Android loadModel and unloadModel calls.");
     }
     Ok(call)
 }

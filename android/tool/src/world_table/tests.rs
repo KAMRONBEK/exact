@@ -172,20 +172,37 @@ component App:
     ] {
         declare("model-preview", gles);
         let plan = contract::compile(&body).unwrap();
-        let verify = |classes: &[&str]| {
+        let verify = |classes: &[&str], symbols: &str| {
             let dex = classes.iter().map(|s| s.to_string()).collect();
-            crate::hybrid_verify::jni::surfaces(false, &plan, &dex, "")
+            crate::hybrid_verify::jni::surfaces(false, &plan, &dex, symbols)
         };
         let worker = "dev.exact.shell.WorldModels";
         let downloads = "dev.exact.shell.ModelDownloads";
+        let bridge = "exact.android.WorldModelNative";
+        let calls = ["take", "answer"].map(|method| {
+            format!("0000000000001000 T Java_exact_android_WorldModelNative_{method}\n")
+        });
+        let symbols = calls.concat();
         if enabled {
-            verify(&[worker]).unwrap();
-            verify(&[worker, downloads]).unwrap();
-            assert!(verify(&[downloads]).unwrap_err().contains(worker));
+            verify(&[worker, bridge], &symbols).unwrap();
+            verify(&[worker, bridge, downloads], &symbols).unwrap();
+            for (missing, kept) in [(worker, bridge), (bridge, worker)] {
+                assert!(verify(&[kept], &symbols).unwrap_err().contains(missing));
+            }
+            for kept in &calls {
+                assert!(verify(&[worker, bridge], kept)
+                    .unwrap_err()
+                    .contains("WorldModelNative_"));
+            }
         } else {
-            verify(&[]).unwrap();
-            for class in [worker, downloads] {
-                assert!(verify(&[class]).unwrap_err().contains(class));
+            verify(&[], "").unwrap();
+            for class in [worker, downloads, bridge] {
+                assert!(verify(&[class], "").unwrap_err().contains(class));
+            }
+            for extra in &calls {
+                assert!(verify(&[], extra)
+                    .unwrap_err()
+                    .contains("WorldModelNative_"));
             }
         }
         let generated = generate(&ws, app.path(), &out, sends_models(&plan).unwrap())
@@ -238,6 +255,9 @@ component App:
     let bad_clear = valid.replace(r#"unloadModel("world""#, r#"unloadModel("other""#);
     for (body, call) in [(source, "loadModel"), (&bad_clear, "unloadModel")] {
         let plan = contract::compile(body).unwrap();
+        let pair = json!({"worlds": {"world": "exact-game-model-preview", "other": "exact-game-model-preview"}});
+        surfaces::admit(&pair, &plan).unwrap();
+        assert!(downloads_models(&plan).unwrap());
         let why = surfaces::admit(&game, &plan).unwrap_err();
         assert!(
             why.contains(call) && why.contains("other") && why.contains("worlds.world"),
@@ -254,11 +274,15 @@ component App:
         "    if page.platform == \"web\":\n      send shown = load",
     );
     let plan = contract::compile(&guarded).unwrap();
+    assert!(!downloads_models(&plan).unwrap());
     surfaces::admit(&game, &plan).unwrap();
-    for app in [plain, json!({})] {
+    let both = contract::compile(&valid).unwrap();
+    for app in [plain, json!({}), json!({"worlds": {}})] {
+        let why = surfaces::admit(&app, &both).unwrap_err();
+        assert!(why.contains("Android loadModel needs a game"), "{why}");
         let why = surfaces::admit(&app, &plan).unwrap_err();
         assert!(
-            why.contains("unloadModel") && why.contains("worlds.world"),
+            why.contains("unloadModel needs a game") && why.contains("worlds.world"),
             "{why}"
         );
     }

@@ -35,7 +35,7 @@ internal class ExactWorldHost {
     }
 
     private data class Canvas(val node: Int, val generation: Int, val name: String)
-    private class Mount(val canvas: Canvas, val game: ExactWorldSurface, val view: android.view.SurfaceView) {
+    private class Mount(val canvas: Canvas, val game: ExactWorldSurface, val view: android.view.SurfaceView) : ModelMount() {
         val placement = FieldPlacement()
         private var clip: android.graphics.Rect? = null
 
@@ -119,10 +119,15 @@ internal class ExactWorldHost {
     }
 
     /** On the owner thread, before posts from the same turn. */
-    fun turned(session: Long) {
-        val rows = WorldMotionNative.shown(session)
+    fun turned(session: Long, rows: ByteArray?) {
         if (rows != null) show(rows)
         else if (state == STATE_AWAITING_SCENE) show(ByteArray(0))
+        if (WORLD_MODELS) drainModels(session, root) { node, generation ->
+            val mount = mounted.find { it.canvas.node == node && it.canvas.generation == generation }
+            if (mount == null || mount.canvas !in wanted) return@drainModels null
+            mount.place(page)
+            if (mount.view.visibility == android.view.View.VISIBLE) mount.controller(mount.game) else null
+        }
     }
 
     internal fun show(bytes: ByteArray) {
@@ -194,6 +199,7 @@ internal class ExactWorldHost {
         if (old.game === surface) {
             surface = null
         }
+        if (WORLD_MODELS) old.closeModels()
         old.game.onDestroy()
         root?.removeView(old.view)
     }
@@ -297,7 +303,7 @@ internal class ExactWorldPostQueue {
         worldHost: ExactWorldHost,
         scheduleRetry: () -> Unit,
     ) {
-        worldHost.turned(sessionHandle)
+        worldHost.turned(sessionHandle, WorldMotionNative.shown(sessionHandle))
         drain(sessionHandle, worldHost, scheduleRetry)
     }
 

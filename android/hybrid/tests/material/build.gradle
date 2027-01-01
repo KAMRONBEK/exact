@@ -61,7 +61,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets.main {
-        java.srcDirs = ["$repo/android/shell/java"]
+        java.srcDirs = ["$repo/android/shell/java", "$repo/android/shell/models"]
         kotlin.srcDirs = [layout.buildDirectory.dir('host').get().asFile]
     }
     // WidgetPaintTest draws with the layouts that the build gives a widget.

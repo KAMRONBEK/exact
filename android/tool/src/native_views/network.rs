@@ -31,6 +31,9 @@ pub(super) fn check_offline_with_app_code(
     if !plan.fetches.is_empty() {
         return refuse("remote data fetches");
     }
+    if crate::world_table::downloads_models(plan)? {
+        return refuse("loadModel downloads");
+    }
     if app_code_sends {
         return refuse("app.rs network requests");
     }

@@ -20,7 +20,8 @@ public final class ModelDownloads implements AutoCloseable {
 
     private static final int CHUNK = 32 << 10;
     private static final int LIMIT = 96 << 20;
-    private static final String CLOSED = "Model preview closed.";
+    public static final String NOT_READY = "Wait for a world with model places to be ready.";
+    public static final String CLOSED = "Model preview closed.";
     private final ExactWorldSurface surface;
     private final HashMap<String, Request> active = new HashMap<>();
     // Keep only one bundle in flight, including while JNI waits for a frame.
@@ -59,7 +60,7 @@ public final class ModelDownloads implements AutoCloseable {
                     || url.getHost() == null || url.getHost().isEmpty())) {
                 refusal = "Supply an HTTPS model URL.";
             } else if (!ready()) {
-                refusal = "Wait for a world with model places to be ready.";
+                refusal = NOT_READY;
             } else if (active.size() == 2 && !active.containsKey(place)) {
                 refusal = "Wait for one of the two model places to finish.";
             } else {

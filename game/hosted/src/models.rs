@@ -1,9 +1,12 @@
 //! Move a converted upload from a worker to a mounted world (LLP 1183.007 L6).
 use super::{refusal, session_refusal, Frame, HostedWorld, Refusal, Session};
+use exact_game_host::HostTime;
 use exact_game_session::Uploads;
-use exact_gpu_device::NoticeWake;
+use exact_gpu_device::{NoticeWake, Presentation};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{self, Read};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::Arc;
@@ -138,6 +141,44 @@ impl Models {
     }
 }
 
+struct PendingPicture {
+    began: HostTime,
+    queued: u8,
+    replies: [Option<Answer>; 2],
+}
+
+fn finish(replies: [Option<Answer>; 2]) {
+    for (reply, shown) in replies.into_iter().zip([true, false]) {
+        if let Some(answer) = reply {
+            let _ = answer.reply.send(Ok(shown));
+        }
+    }
+}
+
+/// The frame host and one world share the replies for the picture being drawn.
+#[derive(Clone, Default)]
+pub struct ModelPictures(Rc<RefCell<Option<PendingPicture>>>);
+
+impl ModelPictures {
+    /// A skipped picture leaves its changes for the next picture the display takes.
+    pub fn receipt(&self, began: HostTime, outcome: &Presentation) {
+        let mut pending = self.0.borrow_mut();
+        let Some(change) = pending.as_mut() else {
+            return;
+        };
+        if began.0 < change.began.0 || *outcome == Presentation::PresentSkipped {
+            return;
+        }
+        // Vulkan allows three submissions in flight (LLP 1187.001). Without display
+        // times, the fourth accepted picture proves the first has left that queue.
+        if *outcome == Presentation::NotReported && change.queued < 3 {
+            change.queued += 1;
+            return;
+        }
+        finish(pending.take().unwrap().replies);
+    }
+}
+
 impl HostedWorld {
     /// Install the session's reserved places once, before mounting. Supply
     /// the same wake as the mount so a request can draw a resting world.
@@ -151,6 +192,16 @@ impl HostedWorld {
         places: impl FnOnce(&mut Session) -> Result<Uploads, exact_game_session::Refusal>,
         wake: NoticeWake,
     ) -> Result<Models, Refusal> {
+        self.reserve_model_pictures(places, wake, None)
+    }
+
+    /// With a receipt handle, hold successful replies until the display takes the picture.
+    pub fn reserve_model_pictures(
+        &mut self,
+        places: impl FnOnce(&mut Session) -> Result<Uploads, exact_game_session::Refusal>,
+        wake: NoticeWake,
+        pictures: Option<ModelPictures>,
+    ) -> Result<Models, Refusal> {
         let hooks = self.hooks.get_or_insert_with(Default::default);
         if hooks.models.is_some() {
             return Err(refusal("install model places only once per world"));
@@ -162,6 +213,7 @@ impl HostedWorld {
         let (send, requests) = mpsc::sync_channel(1);
         let status = Arc::default();
         hooks.models = Some(Box::new(Driver {
+            pictures,
             status: Arc::clone(&status),
             uploads,
             requests,
@@ -179,10 +231,11 @@ pub(super) trait ModelFrames {
     fn restore(&mut self, session: &mut Session, generation: u32)
         -> Result<Option<Frame>, Refusal>;
     fn step(&mut self, session: &mut Session) -> bool;
-    fn drawn(&mut self) -> bool;
+    fn drawn(&mut self, began: HostTime) -> bool;
 }
 
 struct Driver {
+    pictures: Option<ModelPictures>,
     status: Arc<Status>,
     uploads: Uploads,
     requests: Receiver<Request>,
@@ -195,6 +248,9 @@ struct Driver {
 impl Drop for Driver {
     fn drop(&mut self) {
         self.status.closed.store(true, Ordering::Release);
+        if let Some(pictures) = &self.pictures {
+            pictures.0.borrow_mut().take();
+        }
     }
 }
 
@@ -214,6 +270,9 @@ impl ModelFrames for Driver {
     }
 
     fn step(&mut self, session: &mut Session) -> bool {
+        if self.waiting_for_picture() {
+            return true;
+        }
         // Admit at most one bundle per frame. An unload gets its own picture
         // before another request can fill the place.
         if let Ok(Request {
@@ -248,13 +307,27 @@ impl ModelFrames for Driver {
         self.emptied.is_some()
     }
 
-    fn drawn(&mut self) -> bool {
-        if let Some(answer) = self.loaded.take() {
-            let _ = answer.reply.send(Ok(true));
+    fn drawn(&mut self, began: HostTime) -> bool {
+        let replies = [self.loaded.take(), self.emptied.take()];
+        if let Some(pictures) = &self.pictures {
+            if replies.iter().any(Option::is_some) {
+                *pictures.0.borrow_mut() = Some(PendingPicture {
+                    began,
+                    queued: 0,
+                    replies,
+                });
+            }
+        } else {
+            finish(replies);
         }
-        if let Some(answer) = self.emptied.take() {
-            let _ = answer.reply.send(Ok(false));
-        }
-        self.uploads.loading()
+        self.uploads.loading() || self.waiting_for_picture()
+    }
+}
+
+impl Driver {
+    fn waiting_for_picture(&self) -> bool {
+        self.pictures
+            .as_ref()
+            .is_some_and(|pictures| pictures.0.borrow().is_some())
     }
 }

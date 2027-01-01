@@ -9,6 +9,8 @@ import android.view.SurfaceView
 import android.widget.FrameLayout
 
 class ExactWorldSurface(activity: Activity, game: String, val canvas: String, val listener: Listener) {
+    var request = ""
+    var reply: ModelDownloads.Reply? = null
     var full = false
     val events = mutableListOf<String>()
     var sensor: Boolean? = if (canvas == "world") false else null
@@ -45,4 +47,21 @@ class ExactWorldSurface(activity: Activity, game: String, val canvas: String, va
     fun onTrimMemory(level: Int) {}
     fun dispatchKeyEvent(event: KeyEvent) = events.add("key")
     fun dispatchGenericMotionEvent(event: MotionEvent) = events.add("motion")
+}
+
+class ModelDownloads(private val game: ExactWorldSurface) {
+    companion object {
+        const val CLOSED = "closed preview"
+        const val NOT_READY = "not ready"
+    }
+    fun interface Reply { fun finish(shown: Boolean, error: String?) }
+    fun send(place: String, url: java.net.URL?, reply: Reply) {
+        check(game.reply == null)
+        game.request = "$place $url"
+        game.reply = Reply { shown, error ->
+            game.reply = null
+            reply.finish(shown, error)
+        }
+    }
+    fun close() { game.reply?.finish(false, CLOSED) }
 }

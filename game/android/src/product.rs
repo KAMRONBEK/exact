@@ -220,6 +220,8 @@ fn drive<
     let mut models = None;
     #[cfg(feature = "models")]
     let model_wake = notices.wake();
+    #[cfg(feature = "models")]
+    let pictures = host.model_pictures();
     #[cfg(debug_assertions)]
     let dev_prepare = readings.prepare();
     #[cfg(debug_assertions)]
@@ -234,7 +236,7 @@ fn drive<
         |world| {
             #[cfg(feature = "models")]
             if let Some(places) = L::PLACES {
-                models = Some(world.reserve_models(places, model_wake)?);
+                models = Some(world.reserve_model_pictures(places, model_wake, Some(pictures))?);
             }
             #[cfg(debug_assertions)]
             dev_prepare(world);

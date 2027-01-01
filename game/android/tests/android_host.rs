@@ -500,46 +500,9 @@ fn seeded_focus_loss_posts_the_callbacks_wall_time_to_the_mount() {
     }
 }
 
-struct Clocks {
-    monotonic: u64,
-    boottime: u64,
-}
-
-impl AndroidClocks for Clocks {
-    fn monotonic_ns(&self) -> u64 {
-        self.monotonic
-    }
-
-    fn boottime_ns(&self) -> u64 {
-        self.boottime
-    }
-}
-
-struct NoWindow;
-
-impl AndroidSurfaceOps<Recorder> for NoWindow {
-    type Window = ();
-
-    fn attach(&mut self, _: &mut Recorder, _: &(), _: [u32; 2]) -> Result<SurfaceId, Refusal> {
-        unreachable!()
-    }
-
-    fn resize(&mut self, _: &mut Recorder, _: [u32; 2]) -> Result<(), Refusal> {
-        unreachable!()
-    }
-
-    fn fits(&mut self, _: &mut Recorder, _: [u32; 2]) -> bool {
-        unreachable!()
-    }
-
-    fn detach(&mut self, _: &mut Recorder) -> Result<Closure, Refusal> {
-        unreachable!()
-    }
-
-    fn close_lost(&mut self, _: &mut Recorder) {
-        unreachable!()
-    }
-}
+#[path = "support/frame_host.rs"]
+mod support;
+use support::{Clocks, NoWindow};
 
 fn frame_host<C: AndroidClocks>(
     clocks: C,

@@ -176,6 +176,20 @@ final class ModelDownloadsTest {
 
     static void exercise(ExactWorldSurface surface) throws Exception {
         frame(surface);
+        Transfer held = new Transfer(new byte[]{1});
+        BlockingQueue<String> closed = new LinkedBlockingQueue<>();
+        try (ModelDownloads controller = new ModelDownloads(surface)) {
+            controller.send("held", held.address(), (shown, error) -> closed.add(String.valueOf(error)));
+            WorldModels.send(surface, "await-load", null);
+        }
+        try {
+            expect(closed, "Model preview closed.");
+            if (!held.reader.isAlive()) throw new AssertionError("frame wait ended before release");
+        } finally {
+            WorldModels.send(surface, "release-load", null);
+        }
+        held.reader.join(10000);
+        if (held.reader.isAlive() || !closed.isEmpty()) throw new AssertionError("late frame reply");
         admission(surface);
         bounds(surface);
         deadline(surface);

@@ -39,6 +39,9 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
         return Vec::new();
     }
     let sent = GAME_SENDS.into_iter().filter(|send| {
+        if target == "android" && *send != PERMISSION_SEND {
+            return false;
+        }
         let mut sources = plan.sources.iter();
         sources.any(|s| plan.str(s.name) == *send)
     });
@@ -79,7 +82,7 @@ fn refused(
         return refused_at(sites, "permission-target", message);
     }
     let message = format!(
-        r#"`{target}` does not answer `{}` yet: only the web hands a model to a running game. Call it only where the `platform` field of `exactPage()` is `"web"`."#,
+        r#"`{target}` does not answer `{}` yet. Call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`."#,
         &send[1..]
     );
     refused_at(sites, "model-target", &message)

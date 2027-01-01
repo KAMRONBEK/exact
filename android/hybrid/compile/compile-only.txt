@@ -180,6 +180,7 @@ VirtualHitTestStubKt.class
 WheelScrollStubKt.class
 WidgetValuesStubKt.class
 WindowSchemeStubKt.class
+WorldModelsStubKt.class
 images/ImageDataStubKt.class
 images/ImageResultsStubKt.class
 images/LoadSizesStubKt.class

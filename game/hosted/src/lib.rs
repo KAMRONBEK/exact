@@ -5,7 +5,7 @@
 
 mod envelope;
 mod models;
-pub use models::Models;
+pub use models::{ModelPictures, Models};
 #[cfg(feature = "dev-observer")]
 mod observer;
 mod publications;
@@ -1027,7 +1027,8 @@ impl World<DeviceEvent> for HostedWorld {
         }
         let wait = self.clock.until_next().as_nanos() as u64;
         let paused_after = session.sim().is_some_and(Sim::is_paused);
-        let loading = answer.picture.is_some() && models.is_some_and(|driver| driver.drawn());
+        let loading =
+            answer.picture.is_some() && models.is_some_and(|driver| driver.drawn(c.began));
         answer.next = if loading {
             Next::Frame
         } else if paused_after || (!overlay_wants && session.rest(!self.queue.is_empty())) {

@@ -316,6 +316,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_canvas)',
   'cfg(exact_android_pointer_facts)',
   'cfg(exact_android_world)',
+  'cfg(exact_world_models)',
   'cfg(exact_android_diagnostics)',
   'cfg(exact_list_reveals)',
   'cfg(exact_forget)', 'cfg(exact_reveal_results)',

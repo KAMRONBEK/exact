@@ -557,6 +557,14 @@ impl Session {
             engine,
             #[cfg(exact_native)]
             shown_identity,
+            #[cfg(all(
+                exact_android_world,
+                any(
+                    exact_world_models,
+                    all(exact_android_open_url, not(target_os = "android"))
+                )
+            ))]
+            models: Default::default(),
             loader: Loader::new(BODY_CEILING),
             transport: QueueTransport::new(),
             #[cfg(exact_rust_sources)]
