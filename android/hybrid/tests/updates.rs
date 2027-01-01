@@ -358,6 +358,7 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     };
 
     let mut java = walk(&hybrid.join("../shell/java"), "java");
+    java.extend(walk(&hybrid.join("../shell/models"), "java"));
     java.extend(walk(&hybrid.join("tests/jvm/webkit_stubs"), "java"));
     javac(&[&android], &shell, &java);
     // The host with updates.
@@ -370,6 +371,7 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.retain(|path| {
         !path.ends_with("appcode/AppCodeDev.kt")
             && !path.ends_with("appcode/AppCodeKotlinDev.kt")
+            && !path.ends_with("appcode/LibraryTransfersUnused.kt")
             && !path.ends_with("RustSources.kt")
             && !path.ends_with("QueryFolders.kt")
             && !path.ends_with("world/SurfaceKeyboard.kt")

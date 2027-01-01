@@ -18,6 +18,7 @@ paths = [
   "android/hybrid/tests/updates",
   "android/hybrid/tests/updates.rs",
   "android/shell/java",
+  "android/shell/models",
   "modules/packages/clipboard/android/ClipboardText.kt",
 ]
 
