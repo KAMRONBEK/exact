@@ -83,13 +83,23 @@ impl LaunchUrl {
         _dev: bool,
     ) -> Result<Option<Self>, String> {
         #[cfg(feature = "tray")]
-        if !_dev && api::status_item(_plan) {
-            let Some(launches) = super::tray::Launches::first(&self)? else {
-                return Ok(None);
-            };
-            *self.launches.lock().unwrap() = launches;
+        if !_dev && api::status_item(_plan) && !self.claim()? {
+            return Ok(None);
         }
         Ok(Some(self))
+    }
+
+    /// Be the one copy that runs from now on, or return false if another copy took this launch.
+    #[cfg(feature = "tray")]
+    pub(super) fn claim(&self) -> Result<bool, String> {
+        let mut held = self.launches.lock().unwrap();
+        if held.is_none() {
+            let Some(launches) = super::tray::Launches::first(self)? else {
+                return Ok(false);
+            };
+            *held = launches;
+        }
+        Ok(true)
     }
 
     #[cfg(feature = "tray")]
@@ -256,6 +266,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
         .chain(kept)
         .chain(ranges)
         .chain(provider.into_iter().flat_map(beside_queries))
+        .chain(beside_client(provider))
         .collect();
     protocol + &linked
 }
@@ -267,7 +278,7 @@ fn beside_queries(provider: api::Provider) -> impl Iterator<Item = &'static str>
         cfg!(feature = "reads").then_some(api::live::READS),
         cfg!(feature = "sends").then_some(api::live::SENDS),
         cfg!(feature = "query-motion").then_some(api::live::MOTION),
-        cfg!(feature = "transfers").then_some(api::live::TRANSFERS),
+        cfg!(feature = "transfers").then_some(api::TRANSFERS),
     ];
     #[cfg(not(feature = "query-clock"))]
     let parts = [None; 4];
@@ -275,6 +286,20 @@ fn beside_queries(provider: api::Provider) -> impl Iterator<Item = &'static str>
         .into_iter()
         .flatten()
         .filter(move |_| provider.query_window())
+}
+
+/// The parts of a window that keeps the client of `dataActor`. The update presenter, which comes
+/// without a `provider`, also shows apps that keep none.
+#[cfg(feature = "script-actor")]
+fn beside_client(provider: Option<api::Provider>) -> impl Iterator<Item = &'static str> {
+    let drags = provider.is_none_or(|p| p == api::Provider::ScriptActor);
+    let keeps = provider.is_none_or(|p| p.base() == api::Provider::Documents);
+    let drags = (cfg!(feature = "transfers") && drags).then_some(api::TRANSFERS);
+    drags.into_iter().chain(keeps.then_some(api::CLIENT))
+}
+#[cfg(not(feature = "script-actor"))]
+fn beside_client(_: Option<api::Provider>) -> Option<&'static str> {
+    None
 }
 
 /// Checks the library beside the program for `--verify`.
@@ -322,11 +347,11 @@ fn package_at<const MOTION: bool>(
         #[cfg(feature = "queries")]
         let queries = || verify_queries(&bytes, &path.with_file_name(api::live::FILE), provider);
         match provider {
-            #[cfg(feature = "desktop-app-code")]
+            #[cfg(all(feature = "app-code", feature = "commands"))]
             api::Provider::AppCode | api::Provider::AppCodeHttp => {
                 return Ok(Some((Package(bytes), false, entry)));
             }
-            #[cfg(feature = "desktop-script-app-code")]
+            #[cfg(all(feature = "app-code-direct", feature = "commands"))]
             api::Provider::ScriptAppCode | api::Provider::ScriptAppCodeHttp => {
                 return Ok(Some((Package(bytes), false, entry)));
             }

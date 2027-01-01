@@ -333,18 +333,56 @@ pub(super) fn run<const MOTION: bool, C: crate::Calls + 'static>(
     dev: bool,
     open: impl Fn(&Plan) -> Result<C, String> + Send + Sync + 'static,
 ) -> Result<(), String> {
+    run_as::<MOTION, C>(app, plan, entry, dev, Default::default(), open)
+}
+
+/// The signed release that the windows show, if any.
+#[cfg(feature = "signed-updates")]
+pub(super) type Release = Option<updates::Release>;
+#[cfg(not(feature = "signed-updates"))]
+pub(super) type Release = ();
+
+/// As [`run`], for the windows of `release`.
+pub(super) fn run_as<const MOTION: bool, C: crate::Calls + 'static>(
+    app: api::App,
+    plan: Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    release: Release,
+    open: impl Fn(&Plan) -> Result<C, String> + Send + Sync + 'static,
+) -> Result<(), String> {
     let open = Arc::new(open);
-    sessions::<MOTION, _, _, _>(&app, plan, entry, dev, move |options, _, _, _| {
-        options.drain_on_close = C::durable();
-        let open = open.clone();
-        move |plan: &Plan, _: &mut api::Images| open(plan).map(|calls| (calls, ()))
-    })
+    #[cfg(feature = "signed-updates")]
+    let (witness, catalogue) = match release {
+        Some(release) => (Cell::new(release.witness), release.catalogue),
+        None => (Cell::new(None), vector::decode(&app)?),
+    };
+    #[cfg(not(feature = "signed-updates"))]
+    let ((), catalogue) = (release, vector::decode(&app)?);
+    sessions::<MOTION, _, _, _>(
+        &app,
+        catalogue,
+        plan,
+        entry,
+        dev,
+        move |options, _, _, _| {
+            options.drain_on_close = C::durable();
+            #[cfg(feature = "signed-updates")]
+            {
+                options.witness = witness.take();
+            }
+            let open = open.clone();
+            move |plan: &Plan, _: &mut api::Images| open(plan).map(|calls| (calls, ()))
+        },
+    )
 }
 
 /// `prepare` sets up a window before it is built. What it returns runs on the thread of the
-/// window's engine, and can add to the pictures of that window.
+/// window's engine, and can add to the pictures of that window. `catalogue` holds the vector
+/// drawings of `app`.
 pub(super) fn sessions<const MOTION: bool, C: crate::Calls + 'static, H: Http + 'static, F>(
     app: &api::App,
+    catalogue: vector::Catalogue,
     plan: Plan,
     entry: LaunchUrl,
     dev: bool,
@@ -363,7 +401,6 @@ where
         spec.launches = entry.launches();
         spec.hidden = entry.at_login();
     }
-    let catalogue = vector::decode(app)?;
     let routes = if exact_core_link::plan_uses_open_window(&plan) {
         Some((exact_core_plan::ROUTES.launch)(&plan, entry.url())?.0)
     } else {

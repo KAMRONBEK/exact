@@ -60,6 +60,24 @@ fn seeded_the_protocol_names_context_menus_if_the_build_has_them() {
     assert_eq!(named, cfg!(feature = "context-menus"));
 }
 
+#[cfg(feature = "script-actor")]
+#[test]
+fn a_presenter_names_the_parts_that_it_keeps_beside_the_client() {
+    use api::Provider::{Documents, Script, ScriptActor};
+    let transfers = cfg!(feature = "transfers");
+    for (provider, drags, keeps) in [
+        (Some(Script), false, false),
+        (Some(ScriptActor), transfers, false),
+        (Some(Documents), false, true),
+        // The update presenter.
+        (None, transfers, true),
+    ] {
+        let named = linked(String::new(), provider);
+        assert_eq!(named.contains(api::TRANSFERS), drags, "{provider:?}");
+        assert_eq!(named.contains(api::CLIENT), keeps, "{provider:?}");
+    }
+}
+
 /// The build looks for these parts before it copies the presenter.
 #[cfg(feature = "query-clock")]
 #[test]
@@ -67,7 +85,7 @@ fn only_the_window_of_live_queries_names_its_requests_and_motion() {
     for (part, linked) in [
         (api::live::READS, cfg!(feature = "reads")),
         (api::live::SENDS, cfg!(feature = "sends")),
-        (api::live::TRANSFERS, cfg!(feature = "transfers")),
+        (api::TRANSFERS, cfg!(feature = "transfers")),
         (api::live::MOTION, cfg!(feature = "query-motion")),
     ] {
         let named = |provider| protocol(provider).contains(part);

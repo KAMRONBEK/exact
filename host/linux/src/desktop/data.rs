@@ -27,11 +27,18 @@ pub fn local<const MOTION: bool, const TRANSFER: bool>() -> Result<(), String> {
         return Ok(());
     };
     let store = Arc::new(Mutex::new(crate::local::Local::launch(&app)?));
-    windows::sessions::<MOTION, _, _, _>(&app, plan, entry, dev, move |options, _, _, _| {
-        options.drain_on_close = true;
-        let store = store.clone();
-        move |_: &Plan, _: &mut api::Images| Ok(((), store))
-    })
+    windows::sessions::<MOTION, _, _, _>(
+        &app,
+        vector::decode(&app)?,
+        plan,
+        entry,
+        dev,
+        move |options, _, _, _| {
+            options.drain_on_close = true;
+            let store = store.clone();
+            move |_: &Plan, _: &mut api::Images| Ok(((), store))
+        },
+    )
 }
 
 #[cfg(feature = "local")]
@@ -70,11 +77,18 @@ where
     F: FnOnce(&Plan, &mut api::Images) -> Result<C, String> + Send + 'static,
 {
     let pool = super::reads(app)?;
-    windows::sessions::<MOTION, _, _, _>(app, plan, entry, dev, move |options, _, _, _| {
-        options.drain_on_close = C::durable();
-        let (pool, open) = (pool.window(), prepare(options));
-        move |plan: &Plan, images: &mut api::Images| Ok((open(plan, images)?, pool))
-    })
+    windows::sessions::<MOTION, _, _, _>(
+        app,
+        vector::decode(app)?,
+        plan,
+        entry,
+        dev,
+        move |options, _, _, _| {
+            options.drain_on_close = C::durable();
+            let (pool, open) = (pool.window(), prepare(options));
+            move |plan: &Plan, images: &mut api::Images| Ok((open(plan, images)?, pool))
+        },
+    )
 }
 
 #[cfg(feature = "sends")]
@@ -103,6 +117,7 @@ where
     let service = crate::sends::Service::open(&path, &plan, super::reads(app)?)?;
     windows::sessions::<MOTION, _, _, _>(
         app,
+        vector::decode(app)?,
         plan,
         entry,
         dev,

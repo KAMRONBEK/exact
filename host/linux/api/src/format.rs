@@ -36,8 +36,8 @@ pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
     package(app, plan, plan.root_settings_required())
 }
 
-/// A signed update runs without a settings store. Leave out the marker, which
-/// a runner installed before it existed would refuse.
+/// A signed update leaves out the marker of saved settings, which a runner installed before the
+/// marker existed would refuse.
 pub fn encode_update(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
     package(app, plan, false)
 }

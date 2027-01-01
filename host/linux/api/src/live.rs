@@ -61,15 +61,13 @@ pub fn open_pictures(app: &mut App, _plan: &Plan, folder: Option<std::path::Path
 pub const READS: &str = "+reads";
 pub const SENDS: &str = "+sends";
 
-pub const TRANSFERS: &str = "+transfers";
-
 /// Ends the protocol of a presenter that moves boxes beside live queries.
 pub const MOTION: &str = "+motion";
 
 pub const MOTION_REPAIR: &str = "This presenter was built without transitions, animations, transforms and gestures for Rust queries. Install it again with the `query-motion` Cargo feature.";
 
-/// The optional parts that the window with commands needs for the requests and the motion of an
-/// app with live queries, each with how to get it.
+/// The optional parts that the window with commands needs for the requests, the motion and the
+/// drops of an app with live queries, each with how to get it.
 pub fn window_parts(app: &App, plan: &Plan) -> Vec<(&'static str, &'static str)> {
     if !app.provider(plan).query_window() {
         return Vec::new();
@@ -81,10 +79,8 @@ pub fn window_parts(app: &App, plan: &Plan) -> Vec<(&'static str, &'static str)>
     };
     let moves = interactions(plan, false).motion;
     let moves = moves.then_some((MOTION, MOTION_REPAIR));
-    let transfers = exact_core_plan::native_tables::plan_uses_transfers(plan).then_some((
-        TRANSFERS,
-        "Install the Linux query presenter with the `transfers` Cargo feature for drop targets.",
-    ));
+    let transfers = exact_core_plan::native_tables::plan_uses_transfers(plan)
+        .then_some((TRANSFERS, TRANSFERS_REPAIR));
     transport
         .into_iter()
         .chain(moves)

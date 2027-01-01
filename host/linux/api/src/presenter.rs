@@ -26,7 +26,7 @@ pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` doe
 
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. Remove `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
 
 /// Whether an app hears a pointer event, or takes its record on `hover`.
 pub(super) fn takes_pointers(plan: &Plan) -> bool {
@@ -47,7 +47,7 @@ pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     })
 }
 
-pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates, server regions or a game. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
+pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
 
 /// Whether an action hears what is selected in a paragraph, or clears it.
 pub(super) fn text_selection(plan: &Plan) -> bool {
@@ -63,7 +63,7 @@ pub const DECORATIONS: &str = "+decorations";
 
 pub const DECORATIONS_REPAIR: &str = "This presenter was built without `decorations`. Install it again with the `field-decorations` Cargo feature.";
 
-pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
 pub const TRAY: &str = "+tray";
@@ -105,6 +105,28 @@ pub const REFRESH_REPAIR: &str = "This presenter was built without `refresh` and
 pub const CONTEXT: &str = "+context";
 
 pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus and popover panels. Install it again with the `context-menus` Cargo feature.";
+
+/// Ends the protocol of a presenter that keeps the client of `dataActor` beside signed updates or
+/// a document store.
+pub const CLIENT: &str = "+client";
+
+pub const CLIENT_REPAIR: &str = "This presenter was built without the client of `dataActor`. Install it again with the `script-actor` Cargo feature.";
+
+impl App {
+    /// An error if `dataActor` needs a client and the presenter has none `_linked`.
+    pub fn check_client(&self, _linked: bool) -> Result<(), String> {
+        #[cfg(feature = "data-actor")]
+        if !_linked && !self.data_actor.is_empty() {
+            return Err(CLIENT_REPAIR.into());
+        }
+        Ok(())
+    }
+}
+
+/// Ends the protocol of a presenter that drags beside live queries or the client of `dataActor`.
+pub const TRANSFERS: &str = "+transfers";
+
+pub const TRANSFERS_REPAIR: &str = "This presenter was built without drag and drop. Install it again with the `transfers` Cargo feature.";
 
 /// Ends the protocol of a presenter that opens and closes popovers from actions.
 pub const POPOVERS: &str = "+popovers";
@@ -641,6 +663,7 @@ impl Provider {
             return true;
         }
         matches!(self, Self::ScriptActor | Self::OriginScriptActor)
+            || self.base() == Self::Documents
     }
 
     /// Whether the presenter links an outbound HTTP client for app code or `app.ts`.
@@ -799,7 +822,7 @@ impl Provider {
 
     /// Whether this presenter puts status items in a panel. Each such presenter also opens
     /// context menus.
-    pub(super) fn status_items(self) -> bool {
+    pub fn status_items(self) -> bool {
         match self {
             #[cfg(feature = "providers")]
             Self::Providers => return true,

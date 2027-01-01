@@ -1,10 +1,10 @@
 //! Connect compiled app code (`app.rs`, `app.c`) to GTK presenters (LLP 1279).
 use super::*;
 use crate::app_code::{AppCode, AppIdentity};
-#[cfg(feature = "desktop-script-app-code")]
+#[cfg(all(feature = "app-code-direct", feature = "commands"))]
 use crate::{app_code::ScriptWithAppCode, worker::Requests};
 use exact_plan::Plan;
-#[cfg(feature = "desktop-script-app-code")]
+#[cfg(all(feature = "app-code-direct", feature = "commands"))]
 use std::path::PathBuf;
 
 fn library_path() -> Result<std::path::PathBuf, String> {
@@ -13,7 +13,7 @@ fn library_path() -> Result<std::path::PathBuf, String> {
         .with_file_name(api::app_code::FILE))
 }
 
-pub(super) fn verify_and_digest(app: &api::App) -> Result<([u8; 32], std::path::PathBuf), String> {
+pub(super) fn verify_and_digest(app: &api::App) -> Result<Library, String> {
     let code = app
         .app_code
         .as_ref()
@@ -23,7 +23,7 @@ pub(super) fn verify_and_digest(app: &api::App) -> Result<([u8; 32], std::path::
     Ok((code.digest_bytes()?, path))
 }
 
-#[cfg(feature = "desktop-app-code")]
+#[cfg(all(feature = "app-code", feature = "commands"))]
 pub fn run<const HTTP: bool>() -> Result<(), String> {
     let provider = match HTTP {
         true => api::Provider::AppCodeHttp,
@@ -47,7 +47,23 @@ pub fn run<const HTTP: bool>() -> Result<(), String> {
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
-    let (digest, path) = verify_and_digest(&app)?;
+    let library = verify_and_digest(&app)?;
+    present::<HTTP>(app, plan, entry, dev, library, Default::default())
+}
+
+/// The digest and the file of an app's compiled library.
+pub(super) type Library = ([u8; 32], std::path::PathBuf);
+
+/// The windows of an app whose sources are all in compiled code.
+#[cfg(all(feature = "app-code", feature = "commands"))]
+pub(super) fn present<const HTTP: bool>(
+    app: api::App,
+    plan: Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    (digest, path): Library,
+    release: windows::Release,
+) -> Result<(), String> {
     let dev_nav = (dev && plan.router.is_some())
         .then(|| data_dir(&app).ok())
         .flatten();
@@ -56,10 +72,10 @@ pub fn run<const HTTP: bool>() -> Result<(), String> {
         let opened = AppCode::open_file(&path, Some(digest), plan, HTTP, identity.clone())?;
         Ok(opened.with_dev_nav(dev_nav.clone()))
     };
-    windows::run::<true, _>(app, plan, entry, dev, open)
+    windows::run_as::<true, _>(app, plan, entry, dev, release, open)
 }
 
-#[cfg(feature = "desktop-script-app-code")]
+#[cfg(all(feature = "app-code-direct", feature = "commands"))]
 pub fn run_script<const HTTP: bool, S: Requests + Default>() -> Result<(), String> {
     let provider = match HTTP {
         true => api::Provider::ScriptAppCodeHttp,
@@ -68,7 +84,7 @@ pub fn run_script<const HTTP: bool, S: Requests + Default>() -> Result<(), Strin
     let Some((bundle, dev, entry)) = entry::package_for::<true>(provider)? else {
         return Ok(());
     };
-    let (mut app, plan) =
+    let (app, plan) =
         bundle.decode(|data| api::app_code::decode_script_window::<true>(data, provider, HTTP))?;
     if std::env::args_os()
         .nth(1)
@@ -84,7 +100,20 @@ pub fn run_script<const HTTP: bool, S: Requests + Default>() -> Result<(), Strin
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
-    let (digest, path) = verify_and_digest(&app)?;
+    let library = verify_and_digest(&app)?;
+    present_script::<HTTP, S>(app, plan, entry, dev, library, Default::default())
+}
+
+/// The windows of an app whose sources are in compiled code and in app.ts.
+#[cfg(all(feature = "app-code-direct", feature = "commands"))]
+pub(super) fn present_script<const HTTP: bool, S: Requests + Default>(
+    mut app: api::App,
+    plan: Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    (digest, path): Library,
+    release: windows::Release,
+) -> Result<(), String> {
     let code_http = app.app_code.as_ref().is_some_and(|c| c.http);
     let Some(api::Payload::Script(module)) = app.payload.take() else {
         return Err("Missing app.ts module".into());
@@ -107,7 +136,7 @@ pub fn run_script<const HTTP: bool, S: Requests + Default>() -> Result<(), Strin
         files.keep(folder.clone());
         ScriptWithAppCode::open(app_code, plan.clone(), module.clone(), files)
     };
-    windows::run::<true, _>(app, plan, entry, dev, open)
+    windows::run_as::<true, _>(app, plan, entry, dev, release, open)
 }
 
 #[cfg(all(feature = "queries", feature = "app-code"))]
@@ -364,4 +393,45 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
             Some(connect),
         )
     })
+}
+
+#[cfg(all(test, feature = "commands"))]
+pub(super) mod tests {
+    use super::*;
+
+    /// Answers `greeting()`.
+    pub const GREETER: &str = r#"use exact_app::Error;
+#[derive(Default)]
+struct Notes;
+exact_app::export!(Notes: greeting);
+impl Notes {
+    async fn greeting(&self) -> Result<String, Error> { Ok("Hello from app.rs".into()) }
+}
+"#;
+
+    /// Build the app.rs of `root`, which answers `greeting()`, to the library beside it.
+    pub fn built(
+        root: &std::path::Path,
+        plan: &Plan,
+    ) -> Result<(api::app_code::AppCode, Library), String> {
+        use exact_library_build::{build_shared, Host};
+        let manifest = std::fs::read(root.join("app.json")).unwrap();
+        let plans = contract::app_code_plans(root, Some(plan), Some("linux"))?;
+        let library = root.join(api::app_code::FILE);
+        build_shared(
+            root,
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            &root.join("build"),
+            Host::Linux,
+            exact_toolchain_api::TARGET,
+            &serde_json::from_slice(&manifest).unwrap(),
+            Some(&plans),
+            false,
+            &library,
+        )?;
+        let mut code = api::app_code::AppCode::new(false, vec!["greeting".into()]);
+        code.seal(&library)?;
+        let digest = code.digest_bytes()?;
+        Ok((code, (digest, library)))
+    }
 }

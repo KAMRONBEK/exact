@@ -195,6 +195,60 @@ pub(super) fn observe(
     Err("Linux signed window ended without a close result".into())
 }
 
+/// What the windows of a signed release take from its delivery.
+pub(in super::super) struct Release {
+    /// Says how the first window does.
+    pub witness: Option<Witness>,
+    pub catalogue: vector::Catalogue,
+}
+
+#[cfg(any(feature = "app-code", feature = "script-actor"))]
+impl Content {
+    fn release(self, witness: Option<Witness>) -> (api::App, exact_plan::Plan, Release) {
+        let catalogue = self.catalogue;
+        (self.app, self.plan, Release { witness, catalogue })
+    }
+}
+
+/// Shows an app with the compiled library of this digest and path.
+#[cfg(feature = "app-code")]
+type Show = fn(
+    api::App,
+    exact_plan::Plan,
+    LaunchUrl,
+    bool,
+    ([u8; 32], std::path::PathBuf),
+    Option<Release>,
+) -> Result<(), String>;
+
+/// The windows of an app with compiled code, whose requests need `http`. An error if this
+/// program does not link them.
+#[cfg(feature = "app-code")]
+pub(super) fn compiled(presenter: api::Provider, http: bool) -> Result<Show, String> {
+    if http && !cfg!(feature = "app-code-http") {
+        return Err("This Linux update presenter cannot send the requests of the app's compiled code. Build it with the Cargo feature `desktop-app-code-http`, or `desktop-script-app-code-http` for an app with app.ts.".into());
+    }
+    match presenter {
+        #[cfg(all(feature = "app-code-direct", feature = "script-actor"))]
+        api::Provider::ScriptActor => Ok(script::actor::present_beside),
+        #[cfg(all(
+            feature = "app-code-direct",
+            feature = "app-http",
+            feature = "commands"
+        ))]
+        api::Provider::ScriptAppCodeHttp => {
+            Ok(app_code::present_script::<true, std::sync::Arc<crate::app_files::AppFiles>>)
+        }
+        #[cfg(all(feature = "app-code-direct", feature = "commands"))]
+        api::Provider::ScriptAppCode => Ok(app_code::present_script::<false, ()>),
+        #[cfg(all(feature = "app-code-http", feature = "commands"))]
+        api::Provider::AppCodeHttp => Ok(app_code::present::<true>),
+        #[cfg(feature = "commands")]
+        api::Provider::AppCode => Ok(app_code::present::<false>),
+        _ => Err("This Linux update presenter cannot show the app's compiled code. Build it with the Cargo feature `desktop-app-code`, or `desktop-script-app-code` for an app with app.ts.".into()),
+    }
+}
+
 impl Installation {
     /// Open one selected generation, retaining the read pin until GTK and
     /// the app worker have closed. Run on the main thread.
@@ -203,86 +257,48 @@ impl Installation {
         if self.presenter == api::Provider::Live {
             return self.run_live();
         }
+        // A copy that runs takes this launch before the launch opens the delivery store. Any
+        // release can have the status item that the copy is known by, so the launch asks the bus
+        // and not the plans.
+        #[cfg(feature = "tray")]
+        if self.presenter.status_items() {
+            let goes_on = match self.status_item {
+                true => self.entry.claim()?,
+                false => !tray::Launches::taken(&self.entry)?,
+            };
+            if !goes_on {
+                return Ok(());
+            }
+        }
         let entry = self.entry.clone();
         // An update brings no font files, so they are the installed ones.
         let folder = self.config.embedded_dir.clone();
         #[cfg(feature = "app-code")]
-        let installed_app_code = self.installed_app_code;
-        #[cfg(all(feature = "app-code-direct", feature = "app-http"))]
+        let library =
+            (self.installed_app_code).map(|digest| (digest, folder.join(api::app_code::FILE)));
+        #[cfg(any(feature = "app-code", feature = "script-actor"))]
         let presenter = self.presenter;
-        #[cfg_attr(not(feature = "app-code-direct"), allow(unused_mut))]
-        self.observed(Self::load, |mut content, witness| {
-            fonts::register(&content.plan, &folder)?;
-            let before_unload = Rc::new(Cell::new(api::before_unload(&content.plan)));
-            #[cfg(feature = "app-code")]
-            if let Some(digest) = installed_app_code {
-                let lib = folder.join(api::app_code::FILE);
-                let code_http = cfg!(feature = "app-code-http")
-                    && content.app.app_code.as_ref().is_some_and(|c| c.http);
-                let app_code = crate::app_code::AppCode::open_file(
-                    &lib,
-                    Some(digest),
-                    &content.plan,
-                    code_http,
-                    crate::app_code::AppIdentity::new(&content.app.id, content.app.dev),
-                )?;
-                let options = Options {
-                    entry,
-                    witness,
-                    before_unload,
-                    #[cfg(feature = "commands")]
-                    commands: Some(commands::Policy::read(&content.plan)),
-                    #[cfg(feature = "commands")]
-                    slider: exact_core_plan::needs_slider(&content.plan),
-                    #[cfg(feature = "surfaces")]
-                    surfaces: surface::App::new(&content.app),
-                    ..Default::default()
-                };
-                #[cfg(feature = "app-code-direct")]
-                if let Some(api::Payload::Script(module)) = content.app.payload.take() {
-                    #[cfg(feature = "app-http")]
-                    if presenter.app_http() {
-                        let files = std::sync::Arc::<crate::app_files::AppFiles>::default();
-                        crate::worker::Requests::keep(&files, data_dir(&content.app));
-                        let calls = crate::app_code::ScriptWithAppCode::open(
-                            app_code,
-                            content.plan.clone(),
-                            module,
-                            files,
-                        )?;
-                        return facts::show(
-                            content.app,
-                            content.plan,
-                            content.catalogue,
-                            calls,
-                            Some(content.facts),
-                            options,
-                        );
-                    }
-                    let calls = crate::app_code::ScriptWithAppCode::open(
-                        app_code,
-                        content.plan.clone(),
-                        module,
-                        (),
-                    )?;
-                    return facts::show(
-                        content.app,
-                        content.plan,
-                        content.catalogue,
-                        calls,
-                        Some(content.facts),
-                        options,
-                    );
-                }
-                return facts::show(
-                    content.app,
-                    content.plan,
-                    content.catalogue,
-                    app_code,
-                    Some(content.facts),
-                    options,
-                );
+        self.observed(Self::load, |content, witness| {
+            let Some(entry) = entry.first(&content.plan, false)? else {
+                return Ok(());
+            };
+            #[cfg(feature = "tray")]
+            if !api::status_item(&content.plan) {
+                drop(entry.launches());
             }
+            fonts::register(&content.plan, &folder)?;
+            #[cfg(feature = "app-code")]
+            if let (Some(library), Some(code)) = (library, &content.app.app_code) {
+                let show = compiled(presenter, code.http)?;
+                let (app, plan, release) = content.release(witness);
+                return show(app, plan, entry, false, library, Some(release));
+            }
+            #[cfg(feature = "script-actor")]
+            if presenter == api::Provider::ScriptActor {
+                let (app, plan, release) = content.release(witness);
+                return script::actor::present(app, plan, entry, false, Some(release));
+            }
+            let before_unload = Rc::new(Cell::new(api::before_unload(&content.plan)));
             facts::show(
                 content.app,
                 content.plan,

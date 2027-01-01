@@ -394,7 +394,7 @@ component App:
             hand,
             |app, plan| {
                 let launch = LaunchUrl::default();
-                windows::sessions::<false, _, _, _>(&app, plan, launch, false, |_, _, _, closing| {
+                windows::sessions::<false, _, _, _>(&app, vector::decode(&app)?, plan, launch, false, |_, _, _, closing| {
                     flags.borrow_mut().push(closing);
                     |_: &exact_plan::Plan, _: &mut api::Images| Ok(((), ()))
                 })

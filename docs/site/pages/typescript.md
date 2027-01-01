@@ -577,12 +577,62 @@ component App:
 
 A new price can arrive while a row is saved, and the saved rows stay after a reset. Test such an app with `exact test --target linux`.
 
+An app that has no collection can use [drag and drop](interactions.md#drag-and-drop) instead. Install its presenter with `transfers`:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features script-actor,transfers --bin exact-linux-script-actor
+```
+
+With this `app.contract`, a person drags the live price to a box that keeps it:
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state code = ""
+  state kept = "nothing yet"
+  resource line = price() as shape string else empty()
+  mutation entered as shape bool
+  mutation left as shape bool then finish
+  action keep(e: DragEvent):
+    kept = e.items.slice(0, 1).map((item) => item.data).join("")
+  action enter:
+    send entered = signIn(code)
+  action leave:
+    send left = signOut()
+  action finish:
+    kept = "nothing yet"
+    nav = reset(nav, path("home"))
+  view:
+    column(gap=8):
+      link href="/" draggable=true dataTransfer=DataTransfer(type="x-exact/price", data=line, effectAllowed="copy"):
+        text line
+      view padding=16 background-color="-exact-fill" dropAccept="x-exact/price" drop=keep:
+        text `Kept: ${kept}`
+      input value=code aria-label="Code" type="password"
+      button "Sign in" press=enter
+      button "Sign out" press=leave
+```
+
+`finish` clears `kept` itself, because a reset keeps the `state` of the root component.
+
+To ship changes to such an app, turn on [signed updates](platforms/linux.md#signed-updates) in `nextLaunch` mode. Its `app.ts` and `app.contract` then change at the next launch, and the client starts in the new code. Install the update presenter with `script-actor`, and with `transfers` if the app has drags:
+
+```sh
+cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network,orientation,script-actor,transfers
+```
+
+Add the features of the other window parts that the app uses: `tray` for a status item, `popover-commands` for popovers that an action opens or closes, `custom-sidebar` for a sidebar of your own, and `reader` for an `iframe`. `exact build` names a part that the presenter lacks.
+
 - Each window has its own client. A reset, a reload in `exact dev linux` or closing the window ends it. Requests still out are cancelled, sockets close with code 1000, and late replies are dropped.
 - Each `new WebSocket` follows the [address rules of requests](#what-a-function-can-use), with `net.websocket` grants. A granted name that leads to a private address also needs a grant for that address or `net.websocket local-network`. Use `wss://`. Only `exact dev linux` opens `ws://`, and only at a granted `127.0.0.1` or `[::1]`. The `message` of the `error` event names what to change.
 - The release package names `libsecret-1-0` as a dependency. On a desktop without a running keyring, `read`, `write` and `remove` fail with the code `SecretUnavailable`. The rest of the client works.
 - A device collection, [compiled app code](compiled-app-code.md), and packages work in the same window. Linux refuses a package of your own (`local/<slug>`) beside a collection, with or without a client. The sources that `dataActor` names share the client. Compiled app code answers its own sources, so `dataActor` cannot name one of them. The other sources of `app.ts` start with fresh module state on each call.
 - A reset or closing the window also cancels what the client asked of a package. It keeps the rows of a collection, so delete those that belong to a person who signs out.
-- `exact check linux` refuses `dataActor` beside `host.linux.drawing` and live activities, because those windows run no `app.ts`. It also refuses `host.linux.updates`, a collection of an account, `rust.module`, a document store, and drag and drop. The message names the one to remove.
+- `exact check linux` refuses `dataActor` beside `host.linux.drawing` and live activities, because those windows run no `app.ts`. It also refuses a collection of an account and `rust.module`. The message names the one to remove.
+- Drag and drop needs an app without `app.rs`, `app.c`, native modules, gestures or animations. Signed updates need `nextLaunch` mode. They work beside `app.rs`, which changes only with a new build.
+- An app with a document store (`host.linux.store`) opens in `exact-linux-documents`, or in `exact-linux-documents-motion` if it has gestures or animations. Install the one that your app needs with `--features documents,script-actor`. `dataActor` cannot name a source that the store answers, and the documents stay after a reset. Such an app takes no signed updates.
 
 ### Keep a client on the web
 
@@ -1523,7 +1573,7 @@ If the app declares `dataActor`, both app code and packages can test for global 
 
 For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. For a resource, list the source in [`dataActor.sources`](#share-typescript-state-across-calls) and use `await fetch(url, {})`. This works in standalone Android APKs built from source, on Linux and macOS, and in standalone iOS development builds. Windows supports only the mutation form. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
 
-On Linux, an app that imports `exact:http` can also have a [device collection](data.md#check-which-hosts-run-it) or a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), but not both. It cannot have an account, a document store or any other Contract HTTP source, and it needs [`dataActor`](#keep-a-client-on-linux) to have native modules. Without a collection, an app with `app.ts` cannot read `exactTime()` or `exactViewport()` on Linux. The import needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools).
+On Linux, an app that imports `exact:http` can also have a [device collection](data.md#check-which-hosts-run-it) or a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), but not both. It cannot have an account or any other Contract HTTP source, and it needs [`dataActor`](#keep-a-client-on-linux) to have a document store or native modules. Without a collection, an app with `app.ts` cannot read `exactTime()` or `exactViewport()` on Linux. The import needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools).
 
 On Windows, an `app.ts` that imports `exact:http` cannot also call a native module. Call the module from an action in `app.contract`, or use a Contract HTTP source.
 

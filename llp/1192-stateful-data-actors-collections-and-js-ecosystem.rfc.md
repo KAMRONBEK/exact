@@ -167,10 +167,16 @@ collection, `exact-linux-origin-script-actor`, so the other presenters link none
 this. Beside compiled app code or packages the build links the actor into the app's
 program. There the window hands each call to the part that owns its source. The
 packages answer both the actor and the other sources of `app.ts` through one gate,
-and a reset or the end of the window cancels what the actor asked of them. A live
+and a reset or the end of the window cancels what the actor asked of them.
+A document store answers its own sources on the window's worker, and the actor keeps
+its thread. The presenters of documents and of signed updates link the actor with the
+feature `script-actor` and end their protocol with `+client`, so a build can name what
+is missing. The actor's presenter names drags with `+transfers`. An update at the next
+launch opens the signed `app.ts` in the same windows as an unsigned app. Live updates
+replace the view in an open window, where the client of the earlier code would
+outlive it, so the build refuses them beside an actor. A live
 activity and a drawing presenter have windows that run no `app.ts`. The build refuses
-these by name, and signed updates, an account's collection, a Rust query worker, a
-document store and drags.
+these by name, and an account's collection and a Rust query worker.
 
 `exact test` runs the actor too, on the one thread of the session's
 TypeScript functions. A test step plays the network, so a held request leaves

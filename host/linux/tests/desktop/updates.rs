@@ -69,6 +69,16 @@ pub(in crate::desktop) fn app(
     provider: api::Provider,
     contents: Vec<u8>,
 ) -> (Fixture, Installation) {
+    let (f, install) = opened(provider, contents, None);
+    (f, install.unwrap())
+}
+
+/// Install the app of `contents`, with its compiled `library`, and open it.
+pub(in crate::desktop) fn opened(
+    provider: api::Provider,
+    contents: Vec<u8>,
+    library: Option<&Path>,
+) -> (Fixture, Result<Installation, String>) {
     let mut f = Fixture::new();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(f.dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -83,14 +93,32 @@ pub(in crate::desktop) fn app(
     if provider == api::Provider::Live {
         std::fs::write(f.embedded.directory.join("evolution.json"), EVOLUTION).unwrap();
     }
+    if let Some(library) = library {
+        let file = f.embedded.directory.join(library.file_name().unwrap());
+        std::fs::copy(library, file).unwrap();
+    }
     let instance = Installation::open(
         &bootstrap(&f),
         blob(&contents),
         &f.embedded.directory,
         f.dir.path(),
-    )
-    .unwrap();
+    );
     (f, instance)
+}
+
+/// Save what [`reopened`] needs in another process.
+#[cfg(all(feature = "script-actor", feature = "tray"))]
+pub(in crate::desktop) fn keep(f: &Fixture) -> std::path::PathBuf {
+    std::fs::write(f.embedded.directory.join("delivery.json"), bootstrap(f)).unwrap();
+    f.dir.path().to_owned()
+}
+
+#[cfg(all(feature = "script-actor", feature = "tray"))]
+pub(in crate::desktop) fn reopened(dir: &std::path::Path) -> Installation {
+    let embedded = dir.join("embedded");
+    let read = |name| std::fs::read(embedded.join(name)).unwrap();
+    let receipt = blob(&read("app.exact"));
+    Installation::open(&read("delivery.json"), receipt, &embedded, dir).unwrap()
 }
 
 fn plain() -> (Fixture, Installation) {
@@ -145,7 +173,7 @@ fn seeded_signed_gtk_only_compatible_content_reaches_the_next_opening() {
     }
 }
 
-#[cfg(feature = "commands")]
+#[cfg(all(feature = "commands", feature = "origin"))]
 #[test]
 #[ignore = "requires a GTK display"]
 fn seeded_before_unload_keeps_the_window_of_a_signed_release() {
@@ -199,7 +227,12 @@ component Editor:
     assert!(install.mounted(&reports, ActiveRelease::Embedded).is_ok());
 }
 
-fn select(f: &Fixture, install: &Installation, seq: u64, data: &[u8]) -> ActiveRelease {
+pub(in crate::desktop) fn select(
+    f: &Fixture,
+    install: &Installation,
+    seq: u64,
+    data: &[u8],
+) -> ActiveRelease {
     let meta = signed(f, seq, data);
     ActiveRelease::Staged(install.install_at(&meta, data, || Some(NOW)).unwrap())
 }
@@ -553,4 +586,174 @@ impl App {
         "{}",
         err.detail
     );
+}
+
+/// The copy that runs has the name and does not answer. Delivery goes back to an earlier update,
+/// whose one failed start stays as it was: two would leave this update too.
+#[test]
+#[cfg(all(feature = "script-actor", feature = "tray"))]
+#[ignore = "requires a GTK display and a session bus"]
+fn a_launch_that_cannot_hand_over_changes_no_count_of_failed_starts() {
+    use crate::desktop::script::actor::tests::{released, with_status_item};
+    let plain = with_status_item().replace(" -exact-menu=\"status\"", "");
+    let [plain, item] = [plain, with_status_item()].map(|source| released(&source).unwrap());
+    let (f, install) = app(api::Provider::ScriptActor, plain.clone());
+    let directory = keep(&f);
+    let healthy = select(&f, &install, 1, &item);
+    finish(install.launch().unwrap(), true, true, true);
+    let _running = tray::Launches::first(&LaunchUrl::default()).unwrap();
+    select(&f, &install, 2, &plain);
+    for _ in 0..3 {
+        finish(install.launch().unwrap(), false, false, false);
+    }
+    let error = reopened(&directory).run().unwrap_err();
+    assert!(error.contains("does not answer"), "{error}");
+    let next = install.launch().unwrap();
+    assert_eq!(next.active_release(), healthy);
+    finish(next, false, false, false);
+    let next = install.launch().unwrap();
+    assert_eq!(next.active_release(), ActiveRelease::Embedded);
+}
+
+/// Every presenter that can open an app with `dataActor` refuses it without the client.
+#[test]
+#[cfg(all(
+    feature = "documents",
+    feature = "app-code",
+    feature = "data-actor",
+    not(feature = "script-actor")
+))]
+#[ignore = "requires the feature exact-linux-api/data-actor"]
+fn a_presenter_without_the_client_refuses_data_actor() {
+    use crate::data_actor::tests::{module, TALK};
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+    let sources = ["live", "reply", "more", "hold"];
+    let manifest = json!({
+        "app": { "id": "test.app", "name": "Talk" },
+        "dataActor": { "scope": "session-reset", "sources": sources }
+    });
+    write("app.json", &manifest.to_string());
+    write("app.ts", "export {};");
+    write("app.contract", CLIENT);
+    let plan = contract::compile_path(&root.path().join("app.contract")).unwrap();
+    let origin = "wss://127.0.0.1:9";
+    let script = TALK.replace("ws://ADDRESS", origin);
+    let module = module(&script, &[format!("net.websocket {origin}")], &[]);
+    let app = api::script::describe(root.path(), &plan, false, module);
+    let app = app.map_err(String::from).unwrap();
+    let package = api::encode_update(&app, &plan).unwrap();
+    let install = opened(app.provider(&plan), package, None).1;
+    let entry = LaunchUrl::default;
+    let errors = [
+        install.err().unwrap(),
+        documents::open::<false>(app.clone(), plan.clone(), entry(), false).unwrap_err(),
+        documents::open_app_code::<false, false>(app, plan, entry(), false).unwrap_err(),
+    ];
+    assert_eq!(errors, [api::CLIENT_REPAIR; 3]);
+}
+
+#[cfg(all(
+    feature = "documents",
+    feature = "app-code",
+    feature = "data-actor",
+    not(feature = "script-actor")
+))]
+const CLIENT: &str = r#"component App:
+  resource line = live() as shape string else empty()
+  mutation told as shape string
+  mutation other as shape string
+  mutation more as shape string
+  mutation held as shape string
+  action ask:
+    send told = reply()
+    send other = plain()
+    send more = more()
+    send held = hold()
+  view:
+    column:
+      button "Ask" press=ask
+      text line
+"#;
+
+/// A release of an app whose app.rs answers `greeting()`, and its plan.
+#[cfg(feature = "app-code")]
+fn greeting(root: &Path, title: &str) -> exact_plan::Plan {
+    let manifest = json!({"app":{"id":"test.app","name":"Greeting"}}).to_string();
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    let source = format!("component App:\n  resource hello = greeting() as shape string else empty()\n  view:\n    column:\n      text \"{title}\"\n      text hello\n");
+    std::fs::write(root.join("app.contract"), source).unwrap();
+    contract::compile_path(&root.join("app.contract")).unwrap()
+}
+
+#[cfg(all(feature = "app-code", feature = "commands"))]
+#[test]
+#[ignore = "requires Xvfb with xdotool and no window manager"]
+fn an_update_shows_the_answers_of_compiled_code() {
+    use layers::tests::{alone, Hand};
+    let hand = async {
+        let hand = Hand::opened("After").await;
+        hand.shows("Hello from app.rs").await;
+        hand.0.close();
+    };
+    let name = "updates::tests::an_update_shows_the_answers_of_compiled_code";
+    alone(name, hand, |_| {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let plan = greeting(root, "Before");
+        std::fs::write(root.join("app.rs"), app_code::tests::GREETER).unwrap();
+        let (code, (_, library)) = app_code::tests::built(root, &plan)?;
+        let release = |plan: &exact_plan::Plan| {
+            let app = api::app_code::describe(root, plan, false, code.clone())?;
+            api::encode_update(&app, plan)
+        };
+        let (f, install) = opened(api::Provider::AppCode, release(&plan)?, Some(&library));
+        let install = install?;
+        renew(&f, &install, &release(&greeting(root, "After"))?);
+        install.run()
+    });
+}
+
+/// The program cannot send the requests of app.rs, so it takes neither the app nor an update.
+#[cfg(all(feature = "app-code", not(feature = "app-code-http")))]
+#[test]
+fn a_presenter_refuses_compiled_code_that_it_cannot_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = greeting(dir.path(), "Before");
+    let library = dir.path().join(api::app_code::FILE);
+    std::fs::write(&library, b"compiled").unwrap();
+    let mut code = api::app_code::AppCode::new(true, vec!["greeting".into()]);
+    code.seal(&library).unwrap();
+    let app = api::app_code::describe(dir.path(), &plan, false, code).unwrap();
+    let release = api::encode_update(&app, &plan).unwrap();
+    let (_, install) = opened(api::Provider::AppCodeHttp, release, Some(&library));
+    let error = install.err().unwrap();
+    assert!(error.contains("`desktop-app-code-http`"), "{error}");
+}
+
+/// Damage the drawings once they are parsed. Only the parsed ones can open the window.
+#[cfg(feature = "commands")]
+#[test]
+#[ignore = "requires Xvfb with xdotool and no window manager"]
+fn the_windows_of_a_release_take_its_parsed_drawings() {
+    use layers::tests::{alone, Hand};
+    let hand = async { Hand::opened("Drawn").await.0.close() };
+    let name = "updates::tests::the_windows_of_a_release_take_its_parsed_drawings";
+    alone(name, hand, |_| {
+        let source = "component App:\n  view:\n    column:\n      svg viewBox=\"0 0 8 8\" width=8 height=8:\n        rect width=8 height=8\n      text \"Drawn\"\n";
+        let data = bytes_from_source("test.app", "Drawn", false, source);
+        let mut content = decode(&data, api::Provider::Plain, "test.app")?;
+        assert_eq!(content.app.vectors.len(), 1);
+        content
+            .app
+            .vectors
+            .values_mut()
+            .for_each(|drawing| *drawing = Default::default());
+        let release = Release {
+            witness: None,
+            catalogue: content.catalogue,
+        };
+        let (app, plan, entry) = (content.app, content.plan, LaunchUrl::default());
+        windows::run_as::<false, _>(app, plan, entry, false, Some(release), |_| Ok(()))
+    });
 }

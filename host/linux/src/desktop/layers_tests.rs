@@ -858,12 +858,23 @@ pub(in crate::desktop) fn alone(
     hand: impl std::future::Future<Output = ()> + 'static,
     run: impl FnOnce(String) -> Result<(), String>,
 ) {
+    alone_in(&[], name, hand, run);
+}
+
+/// As [`alone`], with more variables in the environment of the process.
+pub(in crate::desktop) fn alone_in(
+    more: &[(&str, &str)],
+    name: &str,
+    hand: impl std::future::Future<Output = ()> + 'static,
+    run: impl FnOnce(String) -> Result<(), String>,
+) {
     // GTK belongs to one thread, and the window runs the main loop of its process.
     if std::env::var_os("EXACT_TEST_LAUNCH").is_none() {
         let data = tempfile::tempdir().unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .arg(format!("desktop::{name}"))
             .args(["--exact", "--ignored", "--nocapture"])
+            .envs(more.iter().copied())
             .env("XDG_DATA_HOME", data.path())
             .env("EXACT_TEST_LAUNCH", "window")
             .status()

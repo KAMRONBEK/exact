@@ -44,7 +44,8 @@ fn the_client_ends_once_while_compiled_code_is_still_at_work() {
         let keep = app_code.lending(keeping(None));
         let files = Default::default();
         let network = Network::new(true);
-        let opened = super::super::open(&plan, module.clone(), sources(), files, keep, network);
+        let opened =
+            super::super::open(&plan, module.clone(), None, sources(), files, keep, network);
         let (script, actor) = opened.unwrap();
         let rest = ScriptWithAppCode { app_code, script };
         Page::with(plan, Script { rest, actor })

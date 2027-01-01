@@ -23,18 +23,37 @@ pub(super) fn refusal(p: &Plan) -> &'static str {
     if interactions(p, false).motion {
         "A Linux window with gestures, transitions, animations or transforms cannot drag. Remove them from the Linux entry, or remove the drag sources and drop targets."
     } else {
-        "A Linux window cannot drag in an app with a collection, a document store, native modules, live activities, signed updates, server regions or a game. Remove the drag sources and drop targets from the Linux entry, and move the item with a button."
+        "A Linux window cannot drag in an app with a collection, a document store, compiled app code, native modules, live activities, signed updates without `dataActor`, server regions or a game. Remove the drag sources and drop targets from the Linux entry, and move the item with a button."
+    }
+}
+
+impl Provider {
+    /// Whether a link of this presenter can drag the files that app.ts saves.
+    pub fn drags_app_files(self) -> bool {
+        match self {
+            #[cfg(feature = "script")]
+            Self::DataTransfer(DataWindow::ScriptHttp) => true,
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor => true,
+            _ => false,
+        }
+    }
+
+    /// Whether this presenter has drag sources, and not only targets for files.
+    pub(super) fn drags(self, app: &App) -> bool {
+        match self {
+            Self::Transfer | Self::DataTransfer(_) => true,
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor => !app.has_app_code(),
+            _ => false,
+        }
     }
 }
 
 /// The packager writes `fs.read` lines, and only for the presenter that opens app files.
 pub(super) fn check_reads(app: &App, p: &Plan) -> Result<(), String> {
     use exact_grants::{Grant, GrantSet};
-    #[cfg(feature = "script")]
-    let opens = app.provider(p) == Provider::DataTransfer(DataWindow::ScriptHttp);
-    #[cfg(not(feature = "script"))]
-    let opens = false;
-    if !opens
+    if !app.provider(p).drags_app_files()
         || !p
             .bindings
             .iter()

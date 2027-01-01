@@ -28,7 +28,7 @@ mod online;
 mod refused;
 #[cfg(feature = "signed-live")]
 pub use api::delivery::package::EVOLUTION;
-pub(super) use health::Witness;
+pub(super) use health::{Release, Witness};
 use refused::{Failure, RefusedReason::*};
 
 const ASSET: &str = "app.exact";
@@ -45,6 +45,9 @@ pub struct Installation {
     config: HostConfig,
     presenter: api::Provider,
     installed: DeliveryFacts,
+    /// The installed app has a status item, so that one copy of it runs.
+    #[cfg(feature = "tray")]
+    status_item: bool,
     #[cfg(feature = "app-code")]
     installed_app_code: Option<[u8; 32]>,
     #[cfg(feature = "signed-live")]
@@ -62,6 +65,7 @@ struct Content {
 
 fn decode(bytes: &[u8], presenter: api::Provider, id: &str) -> Result<Content, String> {
     let (app, plan) = package::decode(bytes, presenter, id)?;
+    app.check_client(cfg!(feature = "script-actor"))?;
     if api::sounds::used(&plan) {
         return Err(api::sounds::UPDATES.into());
     }
@@ -127,6 +131,7 @@ impl Installation {
         let embedded = decode(&data, presenter, &boot.domain)?;
         #[cfg(feature = "app-code")]
         let installed_app_code = if let Some(code) = &embedded.app.app_code {
+            health::compiled(presenter, code.http)?;
             let lib = directory.join(api::app_code::FILE);
             code.check(&lib)?;
             Some(code.digest_bytes()?)
@@ -142,6 +147,8 @@ impl Installation {
             config,
             presenter,
             installed: embedded.facts,
+            #[cfg(feature = "tray")]
+            status_item: api::status_item(&embedded.plan),
             #[cfg(feature = "app-code")]
             installed_app_code,
             #[cfg(feature = "signed-live")]
