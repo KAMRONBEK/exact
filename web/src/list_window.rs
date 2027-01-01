@@ -79,6 +79,8 @@ pub(crate) struct Window {
     covered: bool,
     /// A modal visit can leave the page around the list in view. The list then stays up to date.
     presented: bool,
+    /// The browser can restore the window before the session places the embedded page.
+    embedded_presenter: bool,
     pub row_root: usize,
 }
 
@@ -584,7 +586,14 @@ fn admit(
         _ => None,
     };
     let options = role.as_deref() == Some("listbox");
+    let images = lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image));
     let covered = document && crate::page_scroll::selected(plan) && crate::routes::layered(plan);
+    // Measured heights serve the return to a visit. An app that restores no scroll box keeps none.
+    let keeps = fixed.is_none() && crate::route_scroll::places(plan);
+    let presented = (covered || keeps || images)
+        && !plan.facts.split_navigation
+        && crate::routes::layered(plan)
+        && crate::output::has_overlay(plan);
     Some(Window {
         widget,
         options,
@@ -625,9 +634,10 @@ fn admit(
         lazy,
         recycle,
         item_only_key,
-        images: lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image)),
+        images,
         covered,
-        presented: covered && crate::page_scroll::modal_presenter(plan),
+        presented,
+        embedded_presenter: presented && covered && plan.facts.route_options.embedded,
         row_root: root,
     })
 }
@@ -1164,6 +1174,11 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
 
+/// Cold markup precedes the selection of the windows for the live script.
+pub(crate) fn presents_modal(plan: &Plan) -> bool {
+    windows(plan).values().any(|window| window.presented)
+}
+
 pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, bool)> {
     let mut ports = (false, false);
     for (&site, window) in windows(plan).iter().filter(|(_, window)| window.measured) {
@@ -1330,7 +1345,8 @@ window_flags! {
     fragment_children => window.fragment_children,
     images => window.images,
     covered => window.covered,
-    presented => window.presented,
+    pub presented => window.presented,
+    embedded_presenter => window.embedded_presenter,
     no_images => !window.images,
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,

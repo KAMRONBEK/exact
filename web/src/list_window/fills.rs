@@ -40,6 +40,8 @@ impl Window {
             recycle: self.recycle && other.recycle,
             item_only_key: self.item_only_key || other.item_only_key,
             images: self.images || other.images,
+            presented: self.presented || other.presented,
+            embedded_presenter: self.embedded_presenter || other.embedded_presenter,
             ..self
         }
     }
@@ -294,6 +296,58 @@ component Feed:
             for code in ["_options=", "selectionchange"] {
                 assert!(page.contains(code), "{code}");
             }
+        }
+    }
+
+    #[test]
+    fn a_later_call_can_need_the_page_below_a_modal() {
+        let (_, feed) = FEEDS.split_once("component Feed:").unwrap();
+        let fixed = "text `Row ${i}` height=30";
+        let image = "image `/row.svg?i=${i}` width=30 height=30 alt=\"\"";
+        let pictures = format!("column height=30:\n                  {image}");
+        for (row, presents) in [
+            (fixed, false),
+            ("text `Row ${i}`", true),
+            (image, false),
+            (pictures.as_str(), true),
+        ] {
+            let source = format!(
+                r#"routes nav:
+  home "/" render=build
+  viewer "/viewer" render=build
+  notfound render=build
+component App:
+  state count = 60
+  action open(url: string):
+    nav = push(nav, url)
+  view:
+    column navigationKey=`${{top(nav).id}}` navigate=open:
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${{e.id}}`:
+            link "View" href="/viewer"
+            Feed():
+              for i in range(count) key=i:
+                {fixed}
+            Feed():
+              for i in range(count) key=i:
+                {row}
+        if e.name == "viewer":
+          view navigationKey=`${{e.id}}` navigationPresentation="modal":
+            text "Viewer"
+component Feed:{feed}"#
+            );
+            let html = component_page(MANIFEST, &source);
+            assert!(html.contains("function _c0"));
+            assert_eq!(html.contains("function windowImages("), row == pictures);
+            assert_eq!(html.contains("routePresenters()"), presents, "{row}");
+
+            // Without a restored box, the page keeps no heights and only the pictures need the mark.
+            let manual = source.replace("list height", "list scroll-restoration=\"manual\" height");
+            assert_ne!(manual, source);
+            let html = component_page(MANIFEST, &manual);
+            assert!(!html.contains("savedPixel"));
+            assert_eq!(html.contains("routePresenters()"), row == pictures, "{row}");
         }
     }
 

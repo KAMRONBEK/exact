@@ -2,7 +2,7 @@ import {expect} from 'bun:test';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 
-const source = (height, item) => `routes nav:
+const source = (height, item, box = false, size = 400) => `routes nav:
   feed "/" Feed
   viewer "/viewer" Viewer
   second "/second" Second
@@ -10,7 +10,7 @@ const source = (height, item) => `routes nav:
 
 component App:
   state price = 0
-  state size = 400
+  state size = ${size}
   state gone = -1
   derive items = range(size).filter(i => i != gone)
   action open(url: string):
@@ -49,13 +49,13 @@ component Feed:
     open: action(string)
   view:
     view width="100%" min-height="100dvh" testId="feed":
-      scroll document id="page" width="100%" height="100dvh":
+      ${box ? 'view' : 'scroll document'} id="page" width="100%" height="100dvh":
         button "Open Viewer" press=open("/viewer") position="fixed" top=0
         button "Open Full" press=open("/full") position="fixed" top=40
         button "Shorten" press=shorten position="fixed" top=80
-        list virtualized=true display="block" max-height="none"${height} testId="rows":
+        ${item ? `list virtualized=true display="block" ${box ? 'height="100dvh" overflow-y="auto"' : 'max-height="none"'}${height} testId="rows":
           for i in items key=i:
-            ${item}
+            ${item}` : 'text "Body" height=20000'}
 
 component Viewer:
   inject:
@@ -94,11 +94,13 @@ component Full:
 `;
 const ROW = 50;
 // Rows of a known height, and rows that the list measures. It keeps the measured heights for each visit.
+const measured = box => source(' estimated-item-height=40', `row testId="row":
+              row height=${ROW}:
+                text \`\${i}: \${price}\``, box);
+const engines = ['chromium', 'firefox', 'webkit'];
 const lists = {
   fixed: source('', `text \`\${i}: \${price}\` height=${ROW} testId="row"`),
-  measured: source(' estimated-item-height=40', `row testId="row":
-              row height=${ROW}:
-                text \`\${i}: \${price}\``),
+  measured: measured(false),
 };
 
 // What stands in the window, whichever page covers it.
@@ -125,12 +127,14 @@ const press = async (page, name) => {
   await settle(page);
 };
 // Measures every row on the way.
-const walk = async (page, from, to) => {
+const walk = async (page, from, to, box = false) => {
+  const move = y => box ? page.getByTestId('rows').evaluate((list, y) => list.scrollTo(0, y), y)
+    : page.evaluate(y => scrollTo(0, y), y);
   for (let y = from; y !== to; y += Math.sign(to - y) * Math.min(400, Math.abs(to - y))) {
-    await page.evaluate(y => scrollTo(0, y), y);
+    await move(y);
     await settle(page);
   }
-  await page.evaluate(y => scrollTo(0, y), to);
+  await move(to);
   await settle(page);
 };
 const filled = ({top, bottom, height}) => {
@@ -140,7 +144,91 @@ const filled = ({top, bottom, height}) => {
 
 /** A windowed list stays up to date while a modal stands over its page, and rests while its page is hidden. */
 export function modalLiveRows({publish, published, test}) {
-  for (const engine of ['chromium', 'firefox', 'webkit']) for (const [kind, app] of Object.entries(lists)) {
+  for (const engine of engines) {
+    published(`a measured list in its own box keeps its row under a modal in ${engine}`, `modal-box-${engine}`, measured(true), '/', async page => {
+      await walk(page, 0, 5020, true);
+      const place = async (inert, size) => {
+        expect(await reading(page)).toMatchObject({first: 100, top: -20, whole: true, inert});
+        const state = await page.getByTestId('rows').evaluate(list =>
+          [list.scrollTop, list.querySelector('[aria-setsize]')?.ariaSetSize]);
+        expect(state).toEqual([5020, String(size)]);
+      };
+      await place(false, 400);
+      await press(page, 'Open Viewer');
+      await press(page, 'Arrive');
+      await place(true, 401);
+      await press(page, 'Close Viewer');
+      await place(false, 401);
+    }, [], {}, engine);
+  }
+
+  for (const engine of engines) for (const port of ['document', 'box']) {
+    const pictures = source('', `column height=200 testId="row":
+              image \`/row.svg?i=\${i}\` width=10 height=10 alt=""
+              text \`\${i}: \${price}\``, port === 'box', 10);
+    published(`a ${port} list fetches the next picture under a modal in ${engine}`, `modal-images-${port}-${engine}`, pictures, '/', async page => {
+      await page.setViewportSize({width: 420, height: 400});
+      await press(page, 'Open Viewer');
+      // The new row fits in the next 2,500px but has no image element yet.
+      await Promise.all([page.waitForRequest('**/row.svg?i=10'), press(page, 'Arrive')]);
+      const {mounted, inert} = await reading(page);
+      expect(mounted).not.toContain(10);
+      expect(inert).toBe(true);
+    }, [], {}, engine);
+  }
+  const embedded = (title, engine, kind, app, check) => {
+    test(`${title} in ${engine}`, async () => {
+      const {site} = publish(`modal-embed-${kind}-${engine}`, app, '--embed', '--history', 'document');
+      const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
+        new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
+          : new Response('<!doctype html><body style="margin:0"><h1 style="margin:0;height:500px">Around</h1><div id="host"></div>',
+            {headers: {'content-type': 'text/html'}})});
+      const browser = await suiteBrowser(engine);
+      try {
+        for (const shadow of [true, false]) {
+          const page = await browser.newPage();
+          const errors = [];
+          page.on('pageerror', error => errors.push(error.message));
+          await page.goto(server.url.href);
+          const mount = () => page.evaluate(async shadow => {
+            const {mount} = await import('/index.js');
+            mount(document.getElementById('host'), {shadow});
+          }, shadow);
+          await mount();
+          await check(page, shadow, mount);
+          expect(errors).toEqual([]);
+          await page.close();
+        }
+      } finally {
+        server.stop(true);
+        await browser.close();
+      }
+    }, 60000);
+  };
+
+  for (const engine of engines) {
+    embedded('an embedded page without a list keeps the host scroll position after Back and reload',
+      engine, 'plain', source('', null), async (page, _shadow, mount) => {
+        await settle(page);
+        await page.evaluate(() => scrollTo(0, 5020));
+        await press(page, 'Open Viewer');
+        expect(await page.evaluate(() => scrollY)).toBe(5020);
+        await page.evaluate(() => scrollTo(0, 12020));
+        await settle(page);
+        expect(await page.evaluate(() => scrollY)).toBe(12020);
+        await page.goBack();
+        await settle(page);
+        expect(await page.getByTestId('feed').evaluate(node => node.inert)).toBe(false);
+        expect(await page.evaluate(() => scrollY)).toBe(12020);
+        expect(await page.evaluate(() => navigation.currentEntry.getState().scroll.window)).toEqual([0, 12020]);
+        await page.reload();
+        await mount();
+        await settle(page);
+        expect(await page.evaluate(() => scrollY)).toBe(12020);
+      });
+  }
+
+  for (const engine of engines) for (const [kind, app] of Object.entries(lists)) {
     published(`${kind} rows under a modal stay up to date in ${engine}`, `modal-rows-${kind}-${engine}`, app, '/', async page => {
       await walk(page, 0, 5020);
       const before = await reading(page);
@@ -193,51 +281,51 @@ export function modalLiveRows({publish, published, test}) {
       expect(await reading(page)).toMatchObject({first: 0, count: 4, whole: true, inert: true});
     }, [], {}, engine);
 
-    test(`${kind} rows of an embedded app under a modal follow the window in ${engine}`, async () => {
-      const {site} = publish(`modal-embed-${kind}-${engine}`, app, '--embed', '--history', 'document');
-      const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
-        new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
-          : new Response('<!doctype html><body style="margin:0"><h1 style="margin:0;height:500px">Around</h1><div id="host"></div>',
-            {headers: {'content-type': 'text/html'}})});
-      const browser = await suiteBrowser(engine);
-      try {
-        for (const shadow of [true, false]) {
-          const page = await browser.newPage();
-          const errors = [];
-          page.on('pageerror', error => errors.push(error.message));
-          await page.goto(server.url.href);
-          await page.evaluate(async shadow => {
-            const {mount} = await import('/index.js');
-            mount(document.getElementById('host'), {shadow});
-          }, shadow);
-          await walk(page, 0, 12020);
-          await walk(page, 12020, 5020);
-          await press(page, 'Open Viewer');
-          const opened = await reading(page);
-          expect([opened.scroll, opened.inert]).toEqual([5020, true]);
-          filled(opened);
-          await press(page, 'Sell');
-          const {mounted, ...sold} = await reading(page);
-          expect({...opened, sold: true}).toMatchObject(sold);
-          await page.evaluate(() => scrollTo(0, 12020));
-          await settle(page);
-          const scrolled = await reading(page);
-          expect(scrolled.first).toBe(opened.first + 7000 / ROW + 1);
-          expect(scrolled.inert).toBe(true);
-          filled(scrolled);
-          await press(page, 'Reprice');
-          const repriced = await reading(page);
-          expect(repriced.prices).toEqual(['1']);
-          filled(repriced);
-          await press(page, 'Close Viewer');
-          filled(await reading(page));
-          expect(errors).toEqual([]);
-          await page.close();
-        }
-      } finally {
-        server.stop(true);
-        await browser.close();
+    embedded(`${kind} rows of an embedded app under a modal follow the window`, engine, kind, app, async (page, shadow) => {
+      await walk(page, 0, 12020);
+      await walk(page, 12020, 5020);
+      await press(page, 'Open Viewer');
+      const opened = await reading(page);
+      expect([opened.scroll, opened.inert]).toEqual([5020, true]);
+      filled(opened);
+      await press(page, 'Sell');
+      const {mounted, ...sold} = await reading(page);
+      expect({...opened, sold: true}).toMatchObject(sold);
+      await page.evaluate(() => scrollTo(0, 12020));
+      await settle(page);
+      const scrolled = await reading(page);
+      expect(scrolled.first).toBe(opened.first + 7000 / ROW + 1);
+      expect(scrolled.inert).toBe(true);
+      filled(scrolled);
+      await press(page, 'Reprice');
+      const repriced = await reading(page);
+      expect(repriced.prices).toEqual(['1']);
+      filled(repriced);
+      if (shadow) await press(page, 'Close Viewer');
+      else {
+        // What stands in the window after each paint that follows Back.
+        await page.evaluate(() => {
+          window.painted = [];
+          addEventListener('popstate', () => {
+            const list = document.querySelector('[data-testid=rows]');
+            const look = () => requestAnimationFrame(() => setTimeout(() => {
+              painted.push([...list.querySelectorAll('[data-testid=row]')].some(row => {
+                const box = row.getBoundingClientRect();
+                return box.bottom > 1 && box.top < innerHeight - 1;
+              }));
+              if (painted.length < 4) look();
+            }));
+            look();
+          }, {once: true});
+        });
+        await page.goBack();
+        await page.waitForFunction(() => painted.length === 4);
+        expect(await page.evaluate(() => painted)).toEqual([true, true, true, true]);
       }
-    }, 60000);
+      const closed = await reading(page);
+      filled(closed);
+      expect(closed.inert).toBe(false);
+      expect([closed.first, closed.top, closed.scroll]).toEqual([repriced.first, repriced.top, repriced.scroll]);
+    });
   }
 }

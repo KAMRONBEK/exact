@@ -187,7 +187,9 @@ function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measur
   const {rail,port,slots,next:rows,rowAt,offsetAt}=state;
   if(!node.isConnected/*keep{*/&&!state.requestPins/*}else{*//*}keep*/)return;
   /*covered{*//*presented{*/const rested=state.covered;/*}else{*//*}presented*/if(state.covered=node.closest('[data-route-pane=""][inert]/*presented{*/:not([data-route-presenter])/*}else{*//*}presented*/'))return;/*presented{*/
-  // A page that shows again under a modal gets its scroll position back within a few frames, from
+  /*embed-presenter{*/// Back can scroll to the old band before placement. Drawing it would blank the page or move the live rows.
+  if(routePagesLeft?.placing===routeScrollEpoch)return state.queue();
+  /*}else{*//*}embed-presenter*/// A page that shows again under a modal gets its scroll position back within a few frames, from
   // the browser and then from the router. Rows that change before that would not keep their place.
   if(rested&&rested!==1&&node.closest('[data-route-presenter]')){
     state.covered=Math.abs(scrollY-state.at)<1?1:rested>1?rested-1:20;

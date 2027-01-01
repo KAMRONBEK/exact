@@ -29,6 +29,10 @@ fn the_facts_of_a_window_are_those_of_the_host() {
             "window.scrollTo(window.scrollX,window.scrollY+window.innerHeight)",
         ),
         (
+            "dispatchEvent(new Event('exact-page'))",
+            "window.dispatchEvent(new Event('exact-page'))",
+        ),
+        (
             "f(a.constructor===Animation)",
             "f(a.constructor===window.Animation)",
         ),

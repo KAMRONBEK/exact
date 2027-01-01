@@ -684,7 +684,40 @@ To link to a part of a page, give the part an `id`, as in `h2 "Install" id="inst
 
 Back and Forward within the same document use the reader's saved position instead of the part. A reload does too, unless the app reads `fragment(top(nav))`: it can then go to the part again.
 
-On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. While a screen with `navigationPresentation="modal"` is open over the page, the page keeps its place and does not scroll, and its rows stay up to date. That screen is at most as high as the window and scrolls what does not fit. On the other platforms the word changes nothing.
+On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
+
+In a standalone web app, opening a screen with `navigationPresentation="modal"` over `scroll document` holds the window still. The modal is at most as high as the window and scrolls what does not fit. In an embedded app with `--history document`, the host can still scroll the window. Going back from the modal leaves the reader at the new position. A modal opened from its own address has no earlier visit to return to, so closing it shows the page from its start.
+
+A list directly under the modal keeps its measured row heights and continues to fetch pictures just beyond the visible rows when the browser is idle. This works whether the list scrolls with the window or in its own box. In a hand-written stack, give the root and each page a `navigationKey`. Scroll down the inbox, open Compose, press Send and then close it. The new message appears at the end of the list and the same message stays in view.
+
+```contract
+routes nav:
+  inbox "/"
+  compose "/compose"
+
+component App:
+  state count = 400
+  action open(url: string):
+    nav = push(nav, url)
+  action send:
+    count = count + 1
+  action close:
+    nav = back(nav)
+  view:
+    view navigationKey=`${top(nav).id}` navigate=open position="relative":
+      for e in stack(nav) key=e.id:
+        if e.name == "inbox":
+          column navigationKey=`${e.id}`:
+            button "Compose" press=open("/compose")
+            list virtualized=true height=400 estimated-item-height=40 overflow-y="auto":
+              for i in range(count) key=i:
+                row:
+                  text `Message ${i}` height=50
+        if e.name == "compose":
+          column navigationKey=`${e.id}` navigationPresentation="modal" position="fixed" inset=0:
+            button "Send" press=send
+            button "Close" press=close
+```
 
 Each path argument fills one segment. It cannot be empty, equal `.` or `..`, or contain `/`, `\` or NUL. Pass the original text to `path()`. For example, `"%2F"` becomes `%252F` in the address and comes back as the three characters `%2F`.
 

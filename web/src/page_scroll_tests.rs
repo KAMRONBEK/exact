@@ -67,6 +67,9 @@ fn page_scroll_gives_an_embedded_app_the_window_with_the_document_history() {
     for outside in ["html:has", "body:has", "scrollbar-gutter"] {
         assert!(!module.contains(outside), "{outside}: {module}");
     }
+    // Moving to the start of a route needs no scroll port or offset binding.
+    let module = embed(&pages("top(nav).name == \"b\""), HistoryMode::Document).unwrap();
+    assert!(!module.contains("__page"), "{module}");
 }
 
 #[test]
@@ -458,21 +461,29 @@ fn page_scroll_marks_modal_presenter_only_for_apps_with_overlays() {
     let computed = presents("(entry.name == \"sheet\" ? \"modal\" : \"\")");
     assert!(computed.contains("routePresenters()"), "{computed}");
 
-    let (_dir, mut request) = fixture(modal);
-    request.development = false;
-    let built = crate::prepare(&request).unwrap();
-    let read = |path: &str| String::from_utf8_lossy(&built.files[path]).into_owned();
-    let home = read("index.html");
-    let sheet = read("sheet/index.html");
-    let full = read("full/index.html");
-    assert!(home.contains("routePresenters()"), "{home}");
-    assert!(home.contains(":not([data-route-presenter])"), "{home}");
-    assert!(
-        sheet.contains("data-route-pane data-route-presenter inert"),
-        "{sheet}"
+    let boxed = modal.replace("scroll document", "view").replace(
+        "        button \"Sheet\"",
+        "        list virtualized=true height=400 estimated-item-height=40:\n          for i in range(100) key=i:\n            text `Row ${i}`\n        button \"Sheet\"",
     );
-    assert!(
-        !full.contains("data-route-pane data-route-presenter inert"),
-        "{full}"
-    );
+    for source in [modal, &boxed] {
+        let (_dir, mut request) = fixture(source);
+        request.development = false;
+        let built = crate::prepare(&request).unwrap();
+        let read = |path: &str| String::from_utf8_lossy(&built.files[path]).into_owned();
+        let home = read("index.html");
+        let sheet = read("sheet/index.html");
+        let full = read("full/index.html");
+        assert!(home.contains("routePresenters()"), "{home}");
+        if source == modal {
+            assert!(home.contains(":not([data-route-presenter])"), "{home}");
+        }
+        assert!(
+            sheet.contains("data-route-pane data-route-presenter inert"),
+            "{sheet}"
+        );
+        assert!(
+            !full.contains("data-route-pane data-route-presenter inert"),
+            "{full}"
+        );
+    }
 }

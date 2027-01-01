@@ -28,6 +28,7 @@ const BESIDE: &str = "/{beside}/";
 const WINDOW: &[&str] = &[
     "Animation",
     "devicePixelRatio",
+    "dispatchEvent",
     "getSelection",
     "innerHeight",
     "innerWidth",
@@ -162,6 +163,7 @@ fn sanitize_embed_body(
     raw_js: &str,
     shape_data: &str,
     history: HistoryMode,
+    page_offset: bool,
 ) -> Result<String, String> {
     // Longer forms precede their prefixes. Each replacement is final.
     let mut rules = vec![
@@ -240,7 +242,12 @@ fn sanitize_embed_body(
             ("node=document.scrollingElement", "node=__page"),
             (
                 "page?._offsets?.scrollTop??top",
-                "saved?top:__page.at(page?._offsets?.scrollTop)",
+                if page_offset {
+                    "saved?top:__page.at(page?._offsets?.scrollTop)"
+                } else {
+                    // A route that opens at its start leaves any host content above the app in view.
+                    "saved?top:scrollY+Math.min(0,r.getBoundingClientRect().top)"
+                },
             ),
         ]),
     }
@@ -484,12 +491,19 @@ pub(crate) fn bundle_module(
         let script = script.replace("/assets/", &format!("{BESIDE}assets/"));
         raw_body.to_mut().push_str(&script);
     }
-    let [page_port, page_bar] = crate::page_scroll::embed_scripts(plan);
-    raw_body.to_mut().push_str(&page_bar);
+    raw_body
+        .to_mut()
+        .push_str(&crate::page_scroll::embed_bar(plan));
     if let Some(press) = crate::press_keys::held(plan, true) {
         raw_body.to_mut().insert_str(0, &press);
     }
-    let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
+    let mut sanitized_body = sanitize_embed_body(
+        &raw_body,
+        &page.shape_data,
+        embed.history,
+        crate::page_scroll::offset(plan),
+    )?;
+    let page_port = crate::page_scroll::embed_port(plan, &sanitized_body);
     // A mount that refuses its first address still holds listeners, and the hash of the window.
     let address = match embed.history {
         HistoryMode::Document => "location.pathname+location.search",

@@ -129,7 +129,9 @@ pub(super) fn hooks(
     }
     let split = routed && crate::routes::split::active(plan, census);
     let media = plan.facts.media.enabled();
-    let presenter = routed && !split && crate::page_scroll::modal_presenter(plan);
+    let presenter = routed
+        && !split
+        && (crate::page_scroll::modal_presenter(plan) || census.list_windows.presented);
     if split || media || presenter {
         row_hooks.after_patch =
             crate::media::after_patch(!row_hooks.after_patch.is_empty(), split, media, presenter);

@@ -15,7 +15,7 @@ function windowImages(state){
     state.idle=null;
     const {node,rows,port,offset,end,images:held}=state;
     if(windowLists.get(node)!==state||rows!==state.next||document.hidden||navigator.connection?.saveData||
-      !port.clientHeight||!node.isConnected||node.closest('[inert]'))return;
+      !port.clientHeight||!node.isConnected||node.closest('[inert]/*presented{*/:not([data-route-presenter])/*}else{*//*}presented*/'))return;
     // Dense rows are cheap to fetch late. Cap the work of one pass.
     const last=Math.min(rows.length,end+24,state.rowAt(offset+port.clientHeight+2500)+1);
     state.images=new Map();
