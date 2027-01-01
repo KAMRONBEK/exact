@@ -23,6 +23,8 @@ pub(super) struct Configuration {
     pub(super) frame_counts: bool,
     pub(super) activities: bool,
     pub(super) widget_values: bool,
+    /// Draws the page with Exact's own renderer.
+    pub(super) uniform: bool,
     pub(super) system_spacing: bool,
     pub(super) markdown: bool,
     pub(super) delivery_check: bool,
@@ -213,6 +215,7 @@ impl Configuration {
             page: resident || exact_core_plan::host_facts::reads_window_visibility(plan),
             frame_counts: exact_core_plan::host_facts::reads_frames(plan),
             widget_values: false,
+            uniform: false,
             activities: !resident && exact_core_plan::uses_activities(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
@@ -286,7 +289,9 @@ impl Configuration {
             self.access_disabled = true;
             self.system_spacing = true;
         }
-        prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))
+        let mut recipe = prebuilt::Recipe::new(host.kind());
+        recipe.uniform = self.uniform;
+        recipe.rust_flags(development, Some(self))
     }
 }
 
@@ -319,7 +324,7 @@ pub(super) fn prepare(
     out: &Path,
     options: Options,
     selected: crate::selection::CanvasSelection,
-    widget_values: bool,
+    (widget_values, uniform): (bool, bool),
     host: Host,
     plan: &exact_plan::Plan,
     queries: Option<&queries::Selection>,
@@ -330,7 +335,7 @@ pub(super) fn prepare(
         ..
     } = options;
     let mut configuration = Configuration::for_host(plan, host);
-    configuration.widget_values = widget_values;
+    (configuration.widget_values, configuration.uniform) = (widget_values, uniform);
     configuration.live_queries = queries.is_some();
     if let Host::Standalone { ibex_carrier, .. } = host {
         configuration.delivery_check = contract::delivery_file(app).is_file();
@@ -366,6 +371,9 @@ pub(super) fn prepare(
         &shim.manifest,
         &flags,
     )?;
+    if uniform {
+        args.extend(strings(&["--features", origin_product::UNIFORM]));
+    }
     push_own_std(&mut args, target, development);
     push_quick(&mut args, development && simulator);
     let cargo = shim.cargo(&target_dir, &mut args)?;

@@ -115,7 +115,8 @@ fn authored_inert_is_selected_from_the_compiled_prop() {
 #[test]
 #[cfg(unix)]
 fn only_the_host_of_an_app_that_asks_for_it_has_the_uniform_renderer() {
-    for kind in [ResidentKind::Core, ResidentKind::Calls] {
+    let plain = [ResidentKind::Core, ResidentKind::Calls];
+    for kind in [plain, [ResidentKind::Canvas, ResidentKind::CanvasCalls]].concat() {
         let [platform, own] = [false, true].map(|uniform| {
             let recipe = Recipe {
                 uniform,

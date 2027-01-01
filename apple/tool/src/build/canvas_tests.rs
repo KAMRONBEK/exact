@@ -1058,3 +1058,28 @@ fn canvas_links_the_pointer_readers_its_handlers_need() {
         }
     }
 }
+
+#[test]
+fn an_app_that_draws_a_canvas_can_have_the_uniform_renderer() {
+    let app = root().join("apps/caltrain");
+    let mut manifest = contract::Manifest::read(&app).unwrap();
+    manifest.json["renderer"] = "uniform".into();
+    let action = BuildAction::LinkPath {
+        core: true,
+        out: None,
+    };
+    let options = Options::development(true);
+    let (own, _) =
+        account_origin::tests::admit_origin(&app, &manifest, action, options, false).unwrap();
+    assert!(own.config.uniform);
+    // The archive of such an app then has the lines of glyphs that the renderer draws.
+    let host = Host::Resident(ResidentKind::Canvas);
+    let text = |uniform| {
+        let config = Configuration {
+            uniform,
+            ..Default::default()
+        };
+        config.rust_flags(host, true).contains("exact_tier2_text")
+    };
+    assert_eq!([false, true].map(text), [false, true]);
+}

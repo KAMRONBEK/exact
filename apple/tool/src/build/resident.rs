@@ -208,8 +208,6 @@ impl Resident {
         let mut admission = Admission::default();
         let canvas = crate::selection::resident_canvas(plan, app, None)?;
         let (canvas, _) = inspect(plan, map, app, canvas, &mut admission, live);
-        reject_if!(!canvas.drawers.is_empty() && manifest.json["renderer"] == "uniform" =>
-            Failure::check("The uniform renderer draws no iOS app with a canvas yet. Remove `renderer` from app.json."));
         Ok((!canvas.drawers.is_empty(), admission))
     }
     pub fn launch(session: &str, out: &Path, app: &Path) -> Result<Publication> {

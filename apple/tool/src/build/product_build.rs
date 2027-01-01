@@ -154,7 +154,7 @@ pub(super) fn link(
             &out,
             options,
             app_canvas,
-            own.config.uikit.widget_values,
+            (own.config.uikit.widget_values, own.config.uniform),
             canvas::Host::Standalone {
                 declares_activities,
                 ibex_carrier,
@@ -1472,7 +1472,7 @@ pub(super) fn link(
                 &out,
                 options,
                 (&catalogue, target, piece),
-                resident,
+                (resident, canvas_product),
                 origin.as_ref().map(|origin| (origin, &hooks)),
                 &minimum_os,
             )?,

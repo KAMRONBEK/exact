@@ -133,7 +133,7 @@ pub(super) struct Recipe {
     /// For this machine alone. A host that a toolchain carries is optimized as a whole, which
     /// makes it two fifths smaller.
     pub(super) quick: bool,
-    /// Draws with Exact's own renderer, which `renderer` in app.json asks for. Never with a canvas.
+    /// Draws with Exact's own renderer, which `renderer` in app.json asks for.
     pub(super) uniform: bool,
 }
 
@@ -161,6 +161,8 @@ impl Recipe {
         match self.kind {
             ResidentKind::Core if self.uniform => "rust-uniform",
             ResidentKind::Calls if self.uniform => "rust-uniform-calls",
+            ResidentKind::Canvas if self.uniform => "rust-uniform-draw",
+            ResidentKind::CanvasCalls if self.uniform => "rust-uniform-canvas-calls",
             ResidentKind::Core => "rust-vectors-native",
             ResidentKind::Calls => "rust-app-calls",
             ResidentKind::Canvas => "rust-canvas-draw",
@@ -796,7 +798,7 @@ pub(super) fn stamp_with<'a>(
         Recipe::new(kind)
     };
     recipe.preview = preview;
-    recipe.uniform = uniform && !kind.draws();
+    recipe.uniform = uniform;
     let (mut app_code, mut rust_code) = (None, None);
     if live && uses_app_code {
         if app_code::file(data_app).is_some() {
@@ -831,7 +833,7 @@ pub(super) fn stamp_with<'a>(
             &host,
             options,
             surfaces,
-            false,
+            (false, uniform),
             super::canvas::Host::Resident(kind),
             &plan,
             None,

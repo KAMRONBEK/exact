@@ -1,6 +1,8 @@
 //! The uniform renderer's archive (LLP 1172.023.007): the same object for every app that
 //! chooses it, and none for the others. It exports only what `Uniform.h` declares.
 use super::*;
+#[cfg(target_os = "macos")]
+use native_views::library::{yield_unwinder, UNWINDER};
 
 /// The switches that the scene's generator reads. The renderer reads the rows of the app's engine,
 /// so both are built with the same ones.
@@ -136,8 +138,12 @@ pub fn uniform_archive(
         .next()
         .ok_or("Cargo did not report the uniform renderer's archive")?;
     let object = out.join("uniform.o");
-    let select = ["-exported_symbol", "_exact_uniform_*", "-force_load"];
+    // It aborts where it panics, so it can name the unwinder of whatever else the app links.
+    let exported = ["_exact_uniform_*", UNWINDER].map(|name| ["-exported_symbol", name]);
+    let select = [exported.as_flattened(), &["-force_load"]].concat();
     world::prelink(&archive, target, Some(minimum_os), &select, &object)?;
+    let bytes = std::fs::read(&object)?;
+    yield_unwinder(&object, bytes)?;
     Ok(object)
 }
 

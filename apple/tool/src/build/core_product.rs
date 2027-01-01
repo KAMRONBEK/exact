@@ -966,14 +966,19 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
         out: &Path,
         options: Options,
         (catalogue, target, piece): (&str, Option<&str>, &str),
-        resident: Option<&prebuilt::Recipe>,
+        (resident, canvas): (
+            Option<&prebuilt::Recipe>,
+            Option<&super::canvas::CanvasProduct>,
+        ),
         origin: Option<(&origin::Origin, &swift_hooks::SwiftHooks)>,
         minimum_os: &str,
     ) -> Result<Option<PathBuf>> {
         let Some(target) = target.filter(|_| self.config.uniform) else {
             return Ok(None);
         };
-        let recipe = if let Some(resident) = resident {
+        let recipe = if let Some(canvas) = canvas {
+            vec![canvas.rust_flags.clone()]
+        } else if let Some(resident) = resident {
             // Its Swift reads the archive's copy of the scene that has pictures.
             let pictures = "'exact_canvas_images'".to_owned();
             vec![resident.rust_flags(options.development, None), pictures]

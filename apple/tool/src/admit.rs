@@ -401,13 +401,13 @@ pub(crate) fn canvas_conflict(name: &str) -> String {
 pub(crate) fn uikit_motion(plan: &Plan, canvas: bool) -> Result<(bool, bool), &'static str> {
     let animations = link::plan_uses_animations(plan)
         || (!canvas && exact_core_plan::page_motion::has_page_motion(plan));
-    let motion = animations || link::plan_uses_press_feedback(plan);
-    if canvas && motion {
-        return Err(
-            "Remove element animations and press feedback from Canvas plans or use a UIKit app.",
-        );
+    if canvas && animations {
+        return Err("Remove element animations from Canvas plans or use a UIKit app.");
     }
-    Ok((animations, motion))
+    Ok((
+        animations,
+        animations || link::plan_uses_press_feedback(plan),
+    ))
 }
 
 pub(crate) fn canvas_refusals(plan: &Plan, has_canvas: bool) -> Vec<String> {

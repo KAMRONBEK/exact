@@ -236,16 +236,11 @@ pub(super) fn admit(
             if let Some(message) = crate::admit::uniform_stroke_refusal(&compiled.0) {
                 refusals.push(message.into());
             }
-            let draws = !has_canvas && !gpu;
-            if draws && (origin.is_some() || own.is_tier2() || own.promote_tier2()) {
-                own.config.uniform = true;
-            } else {
-                refusals.push(
-                    "The uniform renderer draws no iOS app with a canvas yet. \
-                     Remove `renderer` from app.json."
-                        .into(),
-                );
+            // The engine of a collection and that of a canvas have an archive of their own.
+            if origin.is_none() && !has_canvas {
+                own.promote_tier2();
             }
+            own.config.uniform = true;
         }
         let tier2_promotions = if resident.is_none() && !reference {
             selection::tier2_text_promotions(&compiled.0)

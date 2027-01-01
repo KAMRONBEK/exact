@@ -276,9 +276,15 @@ pub mod appkit {
     }
 }
 
-#[cfg(all(exact_core_product, not(feature = "captured-archive")))]
+#[cfg(any(
+    exact_apple_canvas,
+    all(exact_core_product, not(feature = "captured-archive"))
+))]
 type Tier2Session = crate::Session;
-#[cfg(any(not(exact_core_product), feature = "captured-archive"))]
+#[cfg(not(any(
+    exact_apple_canvas,
+    all(exact_core_product, not(feature = "captured-archive"))
+)))]
 type Tier2Session = crate::captured_session::Session<crate::CoreEngine>;
 
 unsafe fn session_state<'a>(raw: *mut c_void) -> Option<&'a Tier2HostState> {

@@ -1356,7 +1356,7 @@ fn route_motion_only_links_for_a_stack_with_blocks_or_reload() {
             )
             .unwrap();
             if canvas {
-                assert!(!hooks.motion);
+                assert_eq!(hooks.motion, resident);
             }
             if canvas && !resident {
                 let host = crate::build::canvas::Host::Standalone {
