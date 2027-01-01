@@ -53,9 +53,12 @@ void exact_uniform_bordered(void *view, bool bordered);
 // Says how a raised contrast changes the light and the dark form of a colour, which `pair` gets and
 // replaces. The view calls it with `context` while it draws. Null is for no raised contrast.
 void exact_uniform_contrast(void *view, void *context, void (*pair)(void *, uint32_t *));
-// Visits the named foregrounds and backgrounds on the host thread. Borrows context for this call.
+// On the host thread, resolve a name in UTF-8 to its light and dark pair, or mix a copy
+// of a gradient after substituting its named stops. Borrows all pointers for this call.
+struct ExactSceneLinearGradient;
 void exact_uniform_platform_paint(void *view, void *context,
-                                  bool (*pair)(void *, uint32_t, bool, uint32_t *));
+    bool (*pair)(void *, uint32_t, const uint8_t *, size_t, uint32_t *),
+    void (*gradient)(void *, uint32_t, struct ExactSceneLinearGradient *));
 
 // Says how to get a font of the platform that the engine shaped text in: `font` returns a CTFont, or
 // null, for a face index and the bits of a size in the engine's lines of glyphs. The view calls it

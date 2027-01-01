@@ -414,7 +414,15 @@ component Board:
                 .any(|p| p.ends_with("BackgroundLayers.swift")),
             layers
         );
-        for files in [embedded.required_sources, app] {
+        let mut uniform = Vec::new();
+        hooks.uniform = true;
+        crate::build::swift_hooks::window_hooks::attach_gradients(
+            &hooks,
+            &plan,
+            false,
+            &mut uniform,
+        );
+        for files in [embedded.required_sources, app, uniform] {
             let has = |name: &str| files.iter().any(|p| p.ends_with(name));
             assert_eq!(has("GradientPaint.swift"), named, "{image}");
             assert!(

@@ -56,10 +56,10 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
     };
     let system = System {
         #[cfg(exact_platform_paint)]
-        named: Some(Box::new(HashMap::from([
-            ((1, true), [0xabcdefff; 2]),
-            ((1, false), [0xfedcbaff; 2]),
-        ]))),
+        named: Some(Box::new(Named {
+            pairs: HashMap::from([((1, true), [0xabcdefff; 2]), ((1, false), [0xfedcbaff; 2])]),
+            ..Default::default()
+        })),
         ..Default::default()
     };
     #[cfg(exact_platform_paint)]

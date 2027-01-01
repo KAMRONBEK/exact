@@ -186,3 +186,65 @@ extension ExactMacAppDelegate {
         false,
     );
 }
+
+#[test]
+#[ignore = "compares Metal with AppKit in offscreen windows"]
+fn the_uniform_renderer_matches_named_lines_and_gradient_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.forma"),
+        "forma Board\ntheme\n  dot = -exact-platform-color(macos systemTealColor, #ff00ff)\n  edge = -exact-platform-color(macos systemOrangeColor, #ff00ff)\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r##"component Board:
+  state swap = false
+  action flip:
+    swap = !swap
+  view:
+    column:
+      text "Board" testId="under" width=180 font-size=48 text-wrap-style="balance" color="#000000" text-decoration-line="underline" text-decoration-color=(swap ? "edge" : "dot")
+      text "Grid" testId="strike" width=180 font-size=48 text-wrap-style="balance" color="#000000" text-decoration-line="line-through" text-decoration-color="edge"
+      box width=121 height=40 testId="wide" background-image="linear-gradient(to right, dot 25%, color(display-p3 1 0 0) 75%)"
+      box width=121 height=40 testId="red" background-image="linear-gradient(to right, black, red 25%)"
+      box width=121 height=40 testId="layers" background-image="radial-gradient(circle 40px, edge 25%, transparent 75%), linear-gradient(to right, dot, dot)"
+      box width=121 height=40 testId="flat" background-image="radial-gradient(0px 10px, dot, edge)"
+      button "Switch" testId="flip" press=flip
+"##,
+    )
+    .unwrap();
+    let draw = |renderer: &str| {
+        let mut manifest = serde_json::json!({
+            "app": {"id":"org.example.board", "name":"Board"},
+            "host": {"macos":{"workerEngine":false}}
+        });
+        if renderer == "uniform" {
+            manifest["renderer"] = renderer.into();
+        }
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let home = exercise_window(
+            app,
+            &workspace_root().join(format!("target/macos-{renderer}-lines")),
+            "Board",
+            include_str!("NamedLines.swift"),
+            false,
+        );
+        fs::read(home.path().join("samples")).unwrap()
+    };
+    let native = draw("native");
+    let uniform = draw("uniform");
+    assert_eq!(native.len(), 8 * 4 * 4);
+    assert_eq!(native.len(), uniform.len());
+    for (index, (a, b)) in native
+        .chunks_exact(4)
+        .zip(uniform.chunks_exact(4))
+        .enumerate()
+    {
+        assert!(
+            a.iter().zip(b).all(|(x, y)| x.abs_diff(*y) <= 3),
+            "Display P3 ramp sample {index}: AppKit {a:?}, Metal {b:?}"
+        );
+    }
+}

@@ -281,6 +281,28 @@ mod tests {
         revision
     }
 
+    #[cfg(exact_platform_paint)]
+    #[test]
+    fn a_first_named_line_or_stop_waits_for_the_host() {
+        use exact_scene::{PlatformLines, PlatformStops};
+
+        let mut view = View::open(CALayer::new()).unwrap();
+        let mut producer = Producer::new(1, 1).unwrap();
+        view.fonts(std::ptr::null_mut(), no_font);
+        view.apply(&next(&mut producer, page(1, 10.))).unwrap();
+        assert!(view.ahead(&next(&mut producer, page(1, 11.))));
+        let mut lines = page(1, 12.);
+        PlatformLines::of_mut(&mut lines.sides)
+            .insert(1, (PlatformLines::new(1), "systemTealColor\0".into()));
+        let change = next(&mut producer, lines);
+        assert!(!view.ahead(&change));
+        view.apply(&change).unwrap();
+        let mut stops = page(1, 13.);
+        PlatformStops::of_mut(&mut stops.sides)
+            .insert(1, (PlatformStops::new(1), "\0\0systemTealColor\0".into()));
+        assert!(!view.ahead(&next(&mut producer, stops)));
+    }
+
     fn refresh(shared: &Shared) -> Again {
         let size = Size {
             width: 40,

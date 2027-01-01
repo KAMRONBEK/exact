@@ -1318,7 +1318,6 @@ pub(crate) fn attach_gradients(
     if reloadable || exact_core_link::plan_uses_gradient(plan) {
         sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
         let named = hooks.platform_paint
-            && !hooks.uniform
             && (reloadable || exact_core_plan::uses_platform_gradient(plan, "ios"));
         sources.swift(named, "colours/GradientPaint");
     }

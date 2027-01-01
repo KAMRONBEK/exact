@@ -42,7 +42,7 @@ pub(super) fn publish(
                     row.repeating |= repeating;
                 }
             }
-            #[cfg(all(exact_platform_paint, not(feature = "uniform")))]
+            #[cfg(exact_platform_paint)]
             {
                 let layers = core::iter::once(fill.as_ref()).chain(fill.above());
                 if layers.clone().any(|layer| !layer.platform.is_empty()) {

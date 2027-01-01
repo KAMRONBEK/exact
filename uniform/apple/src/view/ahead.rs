@@ -24,6 +24,8 @@ impl View {
         if self.system.named.is_some()
             || !revision.platform_inks.is_empty()
             || !revision.platform_backgrounds.is_empty()
+            || !revision.platform_lines.is_empty()
+            || !revision.platform_stops.is_empty()
         {
             return false;
         }

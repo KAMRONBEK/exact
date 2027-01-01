@@ -32,7 +32,7 @@ impl View {
             varied: &varied,
             ..Part::default()
         };
-        let mut read = match self.texts.read(&self.scene, part) {
+        let mut read = match self.read(part) {
             Ok(read) => read,
             Err(why) => {
                 self.say(why);

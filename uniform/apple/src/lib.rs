@@ -177,12 +177,16 @@ pub unsafe extern "C" fn exact_uniform_contrast(
 pub unsafe extern "C" fn exact_uniform_platform_paint(
     view: *mut c_void,
     context: *mut c_void,
-    pair: unsafe extern "C" fn(*mut c_void, u32, bool, *mut [u32; 2]) -> bool,
+    pair: unsafe extern "C" fn(*mut c_void, u32, *const u8, usize, *mut [u32; 2]) -> bool,
+    gradient: unsafe extern "C" fn(*mut c_void, u32, *mut exact_scene::LinearGradient),
 ) {
-    unsafe { held(view) }.platform_paint(|node, ink| {
-        let mut both = [0; 2];
-        unsafe { pair(context, node, ink, &mut both) }.then_some(both)
-    });
+    unsafe { held(view) }.platform_paint(
+        |node, name| {
+            let mut both = [0; 2];
+            unsafe { pair(context, node, name.as_ptr(), name.len(), &mut both) }.then_some(both)
+        },
+        |node, row| unsafe { gradient(context, node, row) },
+    );
 }
 
 #[unsafe(no_mangle)]

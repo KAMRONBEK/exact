@@ -938,6 +938,12 @@ fn gradients(s: &Snapshot, node: u32) -> Vec<Gradient> {
     let Some((row, _)) = s.row::<exact_scene::LinearGradient>(node) else {
         return vec![];
     };
+    gradient_layers(row)
+}
+
+/// The layers in paint order, from a scene row or the host's copy with resolved colours.
+#[cfg(any(exact_native, exact_box_paint))]
+pub fn gradient_layers(row: &exact_scene::LinearGradient) -> Vec<Gradient> {
     let gradient = |form, line, ramps: [&exact_scene::GradientRamp; 2]| Gradient {
         form,
         line,

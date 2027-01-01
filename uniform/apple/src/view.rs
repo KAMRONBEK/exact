@@ -260,11 +260,26 @@ pub type RaisedPair = unsafe extern "C" fn(*mut c_void, *mut [u32; 2]);
 #[derive(Default)]
 struct System {
     #[cfg(exact_platform_paint)]
-    named: Option<Box<HashMap<(u32, bool), [u32; 2]>>>,
+    named: Option<Box<Named>>,
     ask: Option<SystemColour>,
     raise: Option<(*mut c_void, RaisedPair)>,
     /// Both forms of those that a page has asked for, in an idle window or not.
     known: RefCell<HashMap<(u32, bool), [u32; 2]>>,
+}
+
+#[cfg(exact_platform_paint)]
+#[derive(Default, PartialEq)]
+struct Named {
+    pairs: HashMap<(u32, bool), [u32; 2]>,
+    lines: HashMap<u32, [Option<[u32; 2]>; 2]>,
+    gradients: HashMap<u32, Vec<exact_painted::Gradient>>,
+}
+
+#[cfg(exact_platform_paint)]
+impl Named {
+    fn has_decor(&self) -> bool {
+        !self.lines.is_empty() || !self.gradients.is_empty()
+    }
 }
 
 enum PaintPass {
@@ -319,7 +334,11 @@ impl System {
         let idle = matches!(pass, PaintPass::Resting { idle: true });
         #[cfg(exact_platform_paint)]
         let named = match pass {
-            PaintPass::Resting { .. } => self.named.as_deref(),
+            PaintPass::Resting { .. } => self
+                .named
+                .as_ref()
+                .map(|n| &n.pairs)
+                .filter(|p| !p.is_empty()),
             PaintPass::Feedback => None,
         };
         let (of, all) = in_scene(scene, move |_, role| self.colour(role, idle));
@@ -807,31 +826,78 @@ impl View {
         }
     }
 
-    /// Only the resolved pairs cross to a drawing thread. The system can change
-    /// them without a revision, including when the window changes contrast.
+    /// The host resolves names on its thread, including when contrast changes
+    /// without a revision. Keep the scene's authored stops for the next change.
     #[cfg(exact_platform_paint)]
-    pub fn platform_paint(&mut self, pair: impl Fn(u32, bool) -> Option<[u32; 2]>) {
-        let mut next = HashMap::new();
-        let mut read = |node, ink| {
-            if let Some(both) = pair(node, ink) {
-                next.insert((node, ink), both);
+    pub fn platform_paint(
+        &mut self,
+        pair: impl Fn(u32, &str) -> Option<[u32; 2]>,
+        gradient: impl Fn(u32, &mut exact_scene::LinearGradient),
+    ) {
+        use exact_scene::{PlatformBackground, PlatformInk, PlatformLines, PlatformStops};
+        let mut next = Named::default();
+        for (row, name) in self.scene.rows::<PlatformInk>().values() {
+            if let Some(both) = pair(row.node, name) {
+                next.pairs.insert((row.node, true), both);
             }
-        };
-        for (row, _) in self.scene.rows::<exact_scene::PlatformInk>().values() {
-            read(row.node, true);
         }
-        for (row, _) in self
-            .scene
-            .rows::<exact_scene::PlatformBackground>()
-            .values()
-        {
-            read(row.node, false);
+        for (row, name) in self.scene.rows::<PlatformBackground>().values() {
+            if let Some(both) = pair(row.node, name) {
+                next.pairs.insert((row.node, false), both);
+            }
         }
-        let named = (!next.is_empty()).then_some(&next);
-        if named != self.system.named.as_deref() {
-            self.system.named = (!next.is_empty()).then(|| Box::new(next));
-            self.again();
+        for (row, names) in self.scene.rows::<PlatformLines>().values() {
+            if let Some((under, through)) = names.split_once('\0') {
+                let inks = [under, through].map(|name| match name {
+                    "" => None,
+                    name => pair(row.node, name),
+                });
+                next.lines.insert(row.node, inks);
+            }
         }
+        for (row, _) in self.scene.rows::<PlatformStops>().values() {
+            if let Some(&(mut layer, _)) = self.scene.row::<exact_scene::LinearGradient>(row.node) {
+                gradient(row.node, &mut layer);
+                next.gradients
+                    .insert(row.node, exact_painted::gradient_layers(&layer));
+            }
+        }
+        let old = self.system.named.as_deref();
+        let decor = next.has_decor() || old.is_some_and(Named::has_decor);
+        let next = (next.has_decor() || !next.pairs.is_empty()).then_some(next);
+        if old == next.as_ref() {
+            return;
+        }
+        self.system.named = next.map(Box::new);
+        // Lines and stops belong to the display list. Other colours enter at lowering.
+        for surface in self.surfaces.values_mut() {
+            surface.changed |= decor;
+            surface.lowered = None;
+        }
+    }
+
+    /// A snapshot of one element and the live page use the same resolved paint.
+    fn read(&mut self, part: Part) -> Result<Read, String> {
+        #[cfg_attr(not(exact_platform_paint), allow(unused_mut))]
+        let mut read = self.texts.read(&self.scene, part)?;
+        #[cfg(exact_platform_paint)]
+        if let Some(named) = self.system.named.as_deref().filter(|n| n.has_decor()) {
+            for drawing in &mut read.display {
+                let Some(decor) = &mut drawing.decor else {
+                    continue;
+                };
+                for ink in &mut decor.lines {
+                    if let Some(&[under, through]) = named.lines.get(&ink.node) {
+                        ink.under = under.or(ink.under);
+                        ink.through = through.or(ink.through);
+                    }
+                }
+                if let Some(layers) = named.gradients.get(&drawing.node) {
+                    decor.gradients.clone_from(layers);
+                }
+            }
+        }
+        Ok(read)
     }
 
     /// Asks `ask` for the system's colours, also for those that the page has already.
@@ -1109,7 +1175,7 @@ impl View {
                 materials: Some(&materials),
                 ..Part::default()
             };
-            match self.texts.read(&self.scene, part) {
+            match self.read(part) {
                 Ok(mut read) => {
                     read.raise();
                     if links {

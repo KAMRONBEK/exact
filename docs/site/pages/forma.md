@@ -106,10 +106,11 @@ component Board:
     column gap=12:
       text "Grid colour" color="board.edge" text-decoration-line="underline" text-decoration-color="board.dot"
       box height=48 background-image="linear-gradient(to right, board.dot, board.edge)"
+      box height=48 background-image="linear-gradient(to right, board.dot 25%, color(display-p3 1 0 0) 75%)"
       box height=80 background-image="radial-gradient(circle, board.dot, transparent)"
 ```
 
-UIKit and AppKit draw the underline in system teal and the letters in system orange. Each stop takes its colour before the gradient is mixed, so the radial gradient fades from teal to transparent. Android and the uniform renderer use the light or dark fallback for the line and the gradient.
+On iOS and macOS, both the native and uniform renderers draw the underline in system teal and the letters in system orange. Change the appearance or increase contrast and the lines and gradients follow the system colours. Each stop takes its colour before mixing, whether its neighbour is another token, a Display P3 red or `transparent`. Android uses the light or dark fallback for the line and the gradient.
 
 You can use the same token for a native button's title and for the background of a word, including a word in selectable text.
 
