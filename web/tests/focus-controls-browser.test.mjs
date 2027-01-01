@@ -1278,6 +1278,15 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       document.querySelectorAll('[role=treeitem]').length);
     await walk(choiceKeys.listbox);
     expect(await page.locator('[data-testid=selection]').textContent()).toBe('Color');
+    await move('b', 'Bold');
+    await page.keyboard.press('Enter');
+    await move('c', 'Code');
+    await move('c', 'Color');
+    // Enter that ends a composition does not press the item, so the label goes on.
+    await page.locator(':focus').evaluate(n => n.dispatchEvent(new KeyboardEvent('keydown',
+      {key: 'Enter', isComposing: true, bubbles: true, cancelable: true})));
+    await move('o', 'Color');
+    await move('d', 'Code');
     await move('Enter', 'Color');
     expect(await page.locator('[data-testid=selection]').textContent()).toBe('Code');
     await move('ArrowDown', 'Underline');

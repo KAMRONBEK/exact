@@ -904,7 +904,7 @@ impl Model {
             self.dirty = true;
         }
     }
-    fn placement(&self, target: Target) -> Option<&Placed> {
+    pub(super) fn placement(&self, target: Target) -> Option<&Placed> {
         self.placed
             .iter()
             .find(|p| self.frame.controls[p.index].target == target)

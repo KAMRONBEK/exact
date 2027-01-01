@@ -227,6 +227,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                         )
                     };
                     let moved = moves(false) == Some(true);
+                    let reach = inside.reach.take();
                     let Some((visit, node, _)) = target().filter(|at| moved || *at == owner) else {
                         continue;
                     };
@@ -236,6 +237,9 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                         .is_err()
                     {
                         break;
+                    }
+                    if let Some(reach) = reach {
+                        let _ = input.send(reach);
                     }
                     // The worker drops a press that no element can hear any more.
                     let Ok(prevented) = prevented.await else {

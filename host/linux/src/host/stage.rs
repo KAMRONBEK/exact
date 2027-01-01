@@ -25,19 +25,16 @@ pub(super) enum Aim {
     #[cfg(feature = "range-text")]
     Replace(String, Box<crate::TextReplacement>),
     #[cfg(feature = "list-seek")]
-    Row(Vec<Value>, Option<Correction>),
+    Row(Vec<Value>, Option<reveal::Correction>),
     /// A mounted row for the window's own scroller.
     #[cfg(feature = "list-seek")]
     NativeRow(Vec<Value>),
+    /// An item that a key reached, its list, and whether it has the focus and waits for a correction.
+    #[cfg(feature = "focus-groups")]
+    Item((u32, u32), u32, bool),
     /// Its number in `Told`, `showPopover`, `hidePopover` or `togglePopover`, and its arguments.
     #[cfg(feature = "popover-actions")]
     Popover(usize, String, Vec<Value>),
-}
-
-#[cfg(feature = "list-seek")]
-pub(super) struct Correction {
-    pub(super) list: (u32, u32),
-    focus_from: Option<(Option<u32>, bool)>,
 }
 
 impl<
@@ -774,6 +771,11 @@ impl<
                     self.seek_row(args, measured);
                     continue;
                 }
+                #[cfg(feature = "focus-groups")]
+                Aim::Item(item, list, focused) => {
+                    self.reach(item, list, focused);
+                    continue;
+                }
                 #[cfg(feature = "popover-actions")]
                 Aim::Popover(at, name, args) => {
                     self.moving(at, |host| host.run_popover_command(&name, &args));
@@ -932,7 +934,7 @@ impl<
     }
 
     #[cfg(feature = "list-seek")]
-    fn seek_row(&mut self, args: Vec<Value>, measured: Option<Correction>) {
+    fn seek_row(&mut self, args: Vec<Value>, measured: Option<reveal::Correction>) {
         let Some((node, aim)) = reveal::row_aim(&self.engine, &args) else {
             return;
         };
@@ -960,7 +962,7 @@ impl<
         // A distant row and the end of its list can both be estimates.
         // Apply the same alignment once after measuring that window.
         if measured.is_none() && posted {
-            let check = Correction {
+            let check = reveal::Correction {
                 list,
                 focus_from: None,
             };

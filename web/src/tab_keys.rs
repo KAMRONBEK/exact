@@ -862,7 +862,7 @@ fn install(script: Script, fragment: bool) -> String {
         // Reset the arrow at beforetoggle because a close and reopen can share one toggle event.
         // An opening that the app cancels puts back what it replaced.
         // Firefox leaves a focused option that is partly in view where it is, so `navigate` also
-        // scrolls to it.
+        // scrolls to it. Enter and Space press an item, so they end the label that a person types.
         let mut recovery = include_str!("tab-recovery.js").to_owned();
         for (part, selected) in [
             ("panels", selected == Keys::Panels),

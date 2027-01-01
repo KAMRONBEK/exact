@@ -28,8 +28,9 @@ const inside=(n,p)=>[...n.querySelectorAll(widgets)].filter(w=>w.closest('[popov
 const choice=p=>p?.role==='listbox'||p?.role==='tree';
 let prefix='',typedAt=0,typedOn;
 function navigate(e,p,n,i){
-    if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.keyCode===229||
-        e.defaultPrevented||/*local{*/e.cancelBubble||/*}else{*//*}local*/e.exactTabs||n!==doc.activeElement||n.isContentEditable)return;
+    if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.keyCode===229)return;
+    if(e.key==='Enter'||e.key===' ')typedOn=null;
+    if(e.defaultPrevented||/*local{*/e.cancelBubble||/*}else{*//*}local*/e.exactTabs||n!==doc.activeElement||n.isContentEditable)return;
     const letter=i<0&&e.key!==' '&&[...e.key].length===1;
     if(!letter&&(i<0||i>5||e.shiftKey))return;
     const items=p._options||members(p),at=items.indexOf(n);

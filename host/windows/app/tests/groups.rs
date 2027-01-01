@@ -1,7 +1,7 @@
 //! One Tab stop, arrow keys and focus recovery in toolbars and grids (LLP 1271.002 D9).
 #![cfg(feature = "standard")]
 mod support;
-use exact_windows::{Display, Held, Input};
+use exact_windows::{paint::Painted, Display, Held, Input};
 use exact_windows_app::Standard;
 use support::*;
 
@@ -144,15 +144,11 @@ fn keys_move_in_every_kind_of_group() {
     );
 }
 
-/// The listboxes and trees of the Linux windows. Each step has keys, or `@` and what gets
-/// the focus, then what has the focus after them, and what shows or goes.
-#[test]
-fn keys_move_in_listboxes_and_trees() {
-    let mut display = open(include_str!(
-        "../../../linux/tests/desktop/choices.contract"
-    ));
-    let steps: Vec<Vec<&str>> =
-        serde_json::from_str(include_str!("../../../linux/tests/desktop/choices.json")).unwrap();
+/// Runs the steps of the Linux windows. Each has keys, or `@` and what gets the focus, then what
+/// has the focus after them, and what shows or goes. `check` reads each frame and the node in focus.
+fn run_steps(source: &str, steps: &'static str, check: impl Fn(&Painted, u32, &str)) {
+    let mut display = open(source);
+    let steps: Vec<Vec<&str>> = serde_json::from_str(steps).unwrap();
     walk(&mut display, &[("Tab", "Before")]);
     for step in &steps {
         match step[0].strip_prefix('@') {
@@ -165,7 +161,8 @@ fn keys_move_in_listboxes_and_trees() {
             None => step[0].split(' ').for_each(|name| key(&mut display, name)),
         }
         assert_eq!(focused(&display), step[1], "{step:?}");
-        let scene = display.host.snapshot();
+        let host = &display.host;
+        let scene = host.snapshot();
         let order = scene.reading_order();
         let shows = |text: &&&str| {
             order
@@ -177,7 +174,31 @@ fn keys_move_in_listboxes_and_trees() {
             "{step:?}"
         );
         assert!(!step.get(3).is_some_and(|t| shows(&t)), "{step:?}");
+        check(host.presented().unwrap(), host.focus().unwrap(), step[1]);
     }
+}
+
+#[test]
+fn keys_move_in_listboxes_and_trees() {
+    run_steps(
+        include_str!("../../../linux/tests/desktop/choices.contract"),
+        include_str!("../../../linux/tests/desktop/choices.json"),
+        |_, _, _| {},
+    );
+}
+
+/// The keys reach a row by its place or its name before the list mounts it.
+#[test]
+fn keys_reach_the_rows_that_are_not_mounted() {
+    run_steps(
+        include_str!("../../../linux/tests/desktop/rows.contract"),
+        include_str!("../../../linux/tests/desktop/rows.json"),
+        |shown, focus, name| {
+            let mut controls = shown.controls.iter().filter(|c| c.node == focus);
+            let c = controls.next().unwrap();
+            assert_eq!(c.rect.intersect(c.clip), c.rect, "{name} is out of view");
+        },
+    );
 }
 
 #[test]

@@ -348,6 +348,16 @@ fn layer(port: &ScrolledWindow) -> Option<Layer> {
     view.child()?.first_child().and_downcast()
 }
 
+/// How far the rows of a port stand from their place in its content, so that they stay on display
+/// until the worker sends the rows of the new offset. `Rows::shift` is ahead of this until GTK
+/// allocates them.
+fn displaced(port: &Viewport) -> [f32; 2] {
+    let window = port.parent().and_downcast::<ScrolledWindow>();
+    let layer = window.and_then(|window| layer(&window));
+    let at = layer.and_then(|layer| layer.compute_point(&port.child()?, &graphene::Point::zero()));
+    at.map_or([0.; 2], |at| [at.x(), at.y()])
+}
+
 #[cfg(feature = "gtk-refresh")]
 pub(super) fn pull_of(port: &ScrolledWindow) -> Option<Rc<refresh::Pull>> {
     layer(port)?.imp().rows.pull.get().cloned()
@@ -1288,6 +1298,8 @@ fn align_area(mut child: Widget, mut area: graphene::Rect, how: Align) {
         let Some(((across, down), at)) = axes.zip(port.child().and_then(place)) else {
             return;
         };
+        let [x, y] = displaced(&port);
+        let at = graphene::Point::new(at.x() - x, at.y() - y);
         stop_kinetic(&port);
         // Scroll one axis, and return the part of the area that then shows in the port.
         let rest = |axis: &Adjustment, start: f32, length: f32, edge: Edge| {
@@ -1365,9 +1377,10 @@ pub(super) fn reveal(widget: &Widget, focus: bool) {
         };
         stop_kinetic(&port);
         if let Some(rect) = port.child().and_then(|doc| child.compute_bounds(&doc)) {
+            let [x, y] = displaced(&port);
             for (axis, start, len) in [
-                (port.hadjustment(), rect.x(), rect.width()),
-                (port.vadjustment(), rect.y(), rect.height()),
+                (port.hadjustment(), rect.x() - x, rect.width()),
+                (port.vadjustment(), rect.y() - y, rect.height()),
             ] {
                 if let Some(axis) = axis {
                     let start = f64::from(start);

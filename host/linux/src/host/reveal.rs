@@ -58,7 +58,7 @@ impl Align {
         smooth: false,
     };
     #[cfg(feature = "list-seek")]
-    const NEAREST: Self = Self {
+    pub(crate) const NEAREST: Self = Self {
         block: Edge::Nearest,
         ..Self::FRAGMENT
     };
@@ -92,6 +92,13 @@ pub struct RowAim {
     pub within: [u64; 2],
     pub row: [u64; 2],
     pub around: Align,
+}
+
+/// A row that waits for its list to be measured.
+#[cfg(feature = "list-seek")]
+pub(super) struct Correction {
+    pub list: (u32, u32),
+    pub focus_from: Option<(Option<u32>, bool)>,
 }
 
 /// The list of a keyed `scrollIntoView`, and where its row goes.
@@ -130,6 +137,12 @@ pub(crate) fn row_aim<const D: bool, const E: bool, const R: bool, const S: u32>
             around,
         },
     ))
+}
+
+/// What a window does for an item that a key reached.
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+pub(crate) fn item_aims(item: u32) -> [(u32, Aimed); 2] {
+    [(item, Aimed::Focus), (item, Aimed::Reveal(Align::NEAREST))]
 }
 
 /// The element that a command names. A screen under the open one stays mounted, and its elements
@@ -179,4 +192,28 @@ pub(crate) fn scroll_by(arguments: &[Value]) -> Option<(String, [u32; 2])> {
     let distances = &arguments[usize::from(id.is_some())..];
     let delta = exact_core_engine::scroll_delta(distances)?;
     (id != Some("")).then(|| (id.unwrap_or_default().into(), delta))
+}
+
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
+    Host<C, H, D, E, R, S>
+{
+    /// Hand the item that a key reaches to the window.
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    pub(crate) fn reach_native(
+        &mut self,
+        group: u32,
+        focused: u32,
+        stops: &[exact_core_engine::Stop],
+        reach: &exact_core_engine::Reach,
+    ) -> Result<(), String> {
+        let reached = self.engine.reach_item(group, focused, stops, reach);
+        self.settle()?;
+        if let Some((item, _)) = reached {
+            let requests = self.native_aim.get_or_insert_default();
+            requests.extend(reveal::item_aims(item));
+            self.stale = true;
+        }
+        Ok(())
+    }
 }

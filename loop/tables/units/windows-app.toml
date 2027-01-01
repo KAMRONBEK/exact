@@ -16,6 +16,8 @@ paths = [
     "host/linux/tests/desktop/choices.contract",
     "host/linux/tests/desktop/choices.json",
     "host/linux/tests/desktop/groups.contract",
+    "host/linux/tests/desktop/rows.contract",
+    "host/linux/tests/desktop/rows.json",
     "host/linux/tests/photos/large.rs",
     "host/linux/tests/popover-buttons",
     "apple/tool/tests/gestures/down-capture",

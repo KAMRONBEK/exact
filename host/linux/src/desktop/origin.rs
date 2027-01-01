@@ -1200,6 +1200,14 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
+            Action::Reach(owner, focused, stops, reach) => {
+                let core = engine.engine_mut();
+                let item = core.reach_item(owner.node, focused, &stops, &reach);
+                self.dirty |= item.is_some();
+                let aims = item.map(|(item, _)| reveal::item_aims(item));
+                self.aim.extend(aims.into_iter().flatten());
+                return Ok(());
+            }
             #[cfg(feature = "tray")]
             Action::Status(_, node, generation) => {
                 let placed = self.placed.as_mut();

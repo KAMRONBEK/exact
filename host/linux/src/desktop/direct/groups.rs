@@ -2,7 +2,7 @@
 
 use super::interaction::{END, HOME};
 use super::*;
-use exact_scene::choices::Choice;
+use crate::focus_group::Move;
 use std::collections::HashSet;
 
 /// The `KeyboardEvent.key` of a key without a letter.
@@ -96,15 +96,21 @@ impl Model {
             return false;
         };
         let stops = recovery::read_direct(&self.frame.controls, owner).stops;
+        let owner = owner.target;
         let at = stops.iter().map(|&t| node(t));
         let choice = items.press(at, node(focused), key, k.shift, &mut self.typed);
         let next = match choice {
-            Choice::Ignore => return false,
-            Choice::Focus(next) => stops.iter().find(|t| t.node == next),
+            Move::Ignore => return false,
+            Move::Focus(next) => stops.iter().find(|t| t.node == next),
             // A key that stays down opens a branch once.
-            Choice::Press if repeat => None,
-            Choice::Press => {
+            Move::Press if repeat => None,
+            Move::Press => {
                 self.activate(Hit::Control(focused));
+                None
+            }
+            Move::Reach(stops, reach) => {
+                let reach = Action::Reach(owner, focused.node, stops, reach);
+                let _ = self.input.send(reach);
                 None
             }
         };

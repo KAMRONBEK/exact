@@ -1188,7 +1188,7 @@ pub(in crate::desktop) fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "tray")]
         tray: None,
         gesture: None,
-        groups: crate::desktop::groups::Keys::attach(&window, &root),
+        groups: crate::desktop::groups::Keys::attach(&window, &root, input.clone()),
         motion: None,
         reorder: None,
         receipt: Rc::default(),

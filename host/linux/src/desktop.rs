@@ -560,7 +560,7 @@ async fn session(
     {
         mounts.pages = options.pages;
     }
-    let groups = groups::Keys::attach(&window, &root);
+    let groups = groups::Keys::attach(&window, &root, input.clone());
     let motion = options.motion.map(|install| {
         let ends = options.motion_ends.then(|| input.clone());
         install(&window, groups.groups.clone(), ends)

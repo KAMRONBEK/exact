@@ -9,6 +9,8 @@
     ["o", "Code", false],
     ["l", "Color", false],
     ["Space", "Color", true],
+    ["b", "Bold", false],
+    ["End", "Color", false],
     ["ArrowUp", "Code", false]
   ],
   "horizontalRTL": [

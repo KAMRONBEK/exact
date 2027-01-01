@@ -40,6 +40,8 @@ field-decorations = ["dep:serde_json", "exact-core-plan/field-decorations"]
 shape-values = ["dep:exact-vector"]
 desktop-audio = ["exact-core-plan/desktop-audio"]
 display-list-seek = []
+# Listbox and tree keys that reach the rows that a list has not mounted.
+choice-rows = ["exact-core-plan/choice-rows", "exact-scene/choice_keys"]
 shortcut-menu = ["pointer-events"]
 # `pointerdown`, `pointermove` and `pointerup` from a host in the engine's process.
 pointer-events = []
