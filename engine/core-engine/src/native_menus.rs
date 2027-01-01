@@ -325,7 +325,9 @@ impl Dialogs {
                 .filter(|c| {
                     let none = |key| c.get(key as u16).is_none();
                     none(PropId::Commandfor)
-                        && none(PropId::Popovertargetaction)
+                        && c.get(PropId::Popovertargetaction as u16).is_none_or(|action| {
+                            matches!(action, Value::Str(s) if s.with_str(exact_core_plan::native_tables::is_popover_show_action))
+                        })
                         && (!press
                             || none(PropId::Popovertarget)
                                 && props.string(StringProperty::Href).is_none())

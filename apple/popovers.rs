@@ -7,8 +7,8 @@ mod guards;
 
 use crate::classify::{node_props, node_styles, uses_any_prop};
 use exact_core_plan::native_tables::{
-    is_alertdialog_role, is_popover_command, is_popover_hide_action, is_show_modal_command,
-    panel_commands, uikit_admits_popover_close, uikit_refuses_popover_root,
+    is_alertdialog_role, is_popover_command, is_popover_hide_action, is_popover_show_action,
+    is_show_modal_command, panel_commands, uikit_admits_popover_close, uikit_refuses_popover_root,
 };
 use exact_core_plan::{closed_string_words, BindingKey, Mounts};
 use exact_plan::{
@@ -19,7 +19,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Open a panel with a button or showPopover. For selectionStart and selectionEnd, name a plain text input or textarea as source. Omit both offsets for a password or other control. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu row can start with one symbol or a picture under assets/. Use a fixed path or choose between fixed paths. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". At the top level of a menu opened by tapping a page button, use press without popovertarget or popovertargetaction to keep it open. Use menuitem for an ordinary action or menuitemcheckbox or menuitemradio with aria-checked for a choice. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. For selectionStart and selectionEnd, name a plain text input or textarea as source. Omit both offsets for a password or other control. Give the panel and any named source unique constant ids outside loops and conditions. For a header menu, place the menu beside the header in the same navigation entry. Use show on the opener and hide on each action targeting that menu. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu row can start with one symbol or a picture under assets/. Use a fixed path or choose between fixed paths. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". At the top level of a menu opened by tapping a page button, use press without popovertarget or popovertargetaction to keep it open. Use menuitem for an ordinary action or menuitemcheckbox or menuitemradio with aria-checked for a choice. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node_props(plan, node)
@@ -744,7 +744,8 @@ fn menu_nodes(
     };
     let opens = |id| {
         let native = is_button(plan, &plan.node(id));
-        !has(id, Popovertargetaction)
+        prop(id, Popovertargetaction)
+            .is_none_or(|a| all_closed_words(plan, &a, is_popover_show_action))
             && (native || !in_bar(id))
             && (holds(id) || plan.node(id).handlers.len == 0 && (button(id) || bare_button(id)))
     };

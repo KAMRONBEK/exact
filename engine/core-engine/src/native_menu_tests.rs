@@ -53,6 +53,8 @@ component App:
             assert_eq!(invocation.target, menu);
         }
     };
+    let show = source.replacen("testId=", r#"popovertargetaction="show" testId="#, 1);
+    check(show, 0, true);
     let (root, route) = menu.split_once("key=e.id:\n").unwrap();
     for (visibility, legal) in [(" visibility=\"hidden\"", true), ("", false)] {
         let body = route.replace(

@@ -54,7 +54,11 @@ component App:
     for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
         let inspect = inspect_app(sdk);
         let body = menu.replace("header:", "column:");
-        for source in [menu, panel, &body] {
+        let show = menu.replace(
+            r#"button "Add""#,
+            r#"button "Add" popovertargetaction="show""#,
+        );
+        for source in [menu, panel, &body, &show] {
             let valid = inspect(source);
             assert!(valid.stampable, "{sdk:?} {:?}", valid.native_reasons);
         }
@@ -74,6 +78,21 @@ component App:
             menu.replace("action=\"hide\"", "action=\"show\""),
         ] {
             let result = inspect(&invalid);
+            if invalid.contains("action=\"show\"") {
+                let reason = result
+                    .native_reasons
+                    .iter()
+                    .find(|r| r.kind == "uikit_popover_unsupported")
+                    .unwrap();
+                for token in [
+                    "app.contract:16",
+                    "App button",
+                    "cannot show its own menu",
+                    "hide",
+                ] {
+                    assert!(reason.detail.contains(token), "{reason:?}");
+                }
+            }
             assert!(
                 !result.stampable && !result.module_link,
                 "{sdk:?} {invalid}"
@@ -242,4 +261,34 @@ fn dynamic_ids_without_popover_commands_do_not_require_a_native_build() {
 "#,
     );
     assert!(result.stampable, "{:?}", result.native_reasons);
+}
+
+#[test]
+fn only_the_targets_popovers_and_their_placement_enter_the_stamp() {
+    let inspect = inspect_app(SdkTarget::Simulator);
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      text "Home"
+      if page.platform == "android":
+        column id="android-panel" popover="manual" position-area="bottom":
+          text "Android"
+      if page.platform == "web":
+        column id="web-panel" popover="manual" position-area="top":
+          text "Web"
+"#;
+    let hidden = inspect(source);
+    assert!(hidden.stampable, "{:?}", hidden.native_reasons);
+    let visible = inspect(&source.replace("\"web\"", "\"ios\""));
+    assert!(!visible.stampable);
+    assert!(
+        visible
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "uikit_popover_unsupported"),
+        "{:?}",
+        visible.native_reasons
+    );
 }

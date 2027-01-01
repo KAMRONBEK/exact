@@ -19,6 +19,11 @@ pub fn is_show_modal_command(cmd: &str) -> bool {
 }
 
 #[inline]
+pub fn is_popover_show_action(action: &str) -> bool {
+    action.eq_ignore_ascii_case("show")
+}
+
+#[inline]
 pub fn is_popover_hide_action(action: &str) -> bool {
     action.eq_ignore_ascii_case("hide")
 }
