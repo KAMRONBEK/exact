@@ -625,3 +625,53 @@ fn a_listener_around_an_option_or_a_tree_item_hears_its_keys_first() {
         assert!(!send("ArrowUp"), "{group}");
     }
 }
+
+#[cfg(exact_choice_keys)]
+#[test]
+fn a_choice_key_mounts_its_destination_before_the_canvas_gets_focus() {
+    let (mut session, mut scene) = open(
+        r#"component App:
+  state picked = 0
+  action pick(i: number):
+    picked = i
+  view:
+    list virtualized=true role="tree" testId="files" height=120 estimated-item-height=40:
+      for i in range(500) key=i:
+        button (i == 401 ? "Zoom" : i == 420 ? "Zebra" : i.toString()) role="treeitem" testId=i.toString() height=40 disabled=(i == 499) press=pick(i)
+"#,
+    );
+    let list = scene.by_test_id("files").unwrap();
+    assert_ne!(
+        scene.nodes[&list].flags & exact_scene::flag::FIELDREADONLY,
+        0
+    );
+    let mut focused = scene.by_test_id("0").unwrap();
+    for (key, name) in [
+        ("PageDown", "2"),
+        ("PageUp", "0"),
+        ("End", "498"),
+        ("Home", "0"),
+        ("type z", "401"),
+        ("type ze", "420"),
+    ] {
+        if !key.starts_with("Page") {
+            assert!(scene.by_test_id(name).is_none());
+        }
+        assert!(session.native_event(
+            scene.revision,
+            focused,
+            scene.nodes[&focused].generation,
+            20,
+            format!("choice {key}"),
+            1,
+        ));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        focused = scene.by_test_id(name).unwrap();
+        assert_eq!(
+            scene.reveals.last().map(|r| (r[0], r[1])),
+            Some((focused, 12))
+        );
+        #[cfg(exact_list_reveals)]
+        assert_eq!(scene.reveals[0][..2], [focused, 1]);
+    }
+}

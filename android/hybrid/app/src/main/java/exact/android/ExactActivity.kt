@@ -1203,9 +1203,11 @@ open class ExactActivity : IconActivity() {
                                     }, { id, anchor, edge ->
                                         val fields = fields(id)
                                         fields.inOrder(id) { fields?.selectRange(id, anchor, edge) }
-                                    }, { id, blur ->
+                                    }, { id, kind ->
+                                        val blur = kind == 4
                                         val own = if (NATIVE_SLOTS) scene.slotOf(id)?.canvas else null
-                                        fields(id).moveFocus(own ?: if (sheet) sheetCanvas else canvasView, id, blur)
+                                        val target = own ?: if (sheet) sheetCanvas else canvasView
+                                        fields(id).moveFocus(target, id, blur, CHOICE_KEYS && kind == CHOICE_FOCUS)
                                         // Without an id it takes the focus from any element.
                                         if (NATIVE_SLOTS && id == 0) scene.eachSlot { it.fields.moveFocus(it.canvas, id, blur) }
                                     }, { id, words ->

@@ -567,6 +567,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ("setWindowOpacity", args)
                     }
                     Focus(id) => ("focus", text(&id.id)),
+                    #[cfg(all(exact_native, exact_choice_keys))]
+                    ChoiceFocus(_) => continue,
                     ReplaceText(..) | Format(..) => {
                         unreachable!("text edits are only drained on Apple hosts")
                     }

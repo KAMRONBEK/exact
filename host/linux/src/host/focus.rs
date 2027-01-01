@@ -56,6 +56,15 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
+    pub(crate) fn native_aim(&mut self) -> &mut Vec<(u32, Aimed)> {
+        self.native_aim.get_or_insert_with(Vec::new)
+    }
+
+    /// Transfer ordered focus, reveal and editor requests to the native presenter.
+    pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
+        std::mem::take(self.native_aim())
+    }
+
     #[cfg(any(
         feature = "dialogs",
         feature = "focus-groups",

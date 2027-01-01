@@ -46,6 +46,7 @@ struct Item {
     branch: Option<u32>,
     /// `aria-disabled` or `aria-hidden` takes it from the keys, here or on an element around it.
     off: bool,
+    row_root: bool,
     place: RowPlace,
 }
 
@@ -84,6 +85,7 @@ impl Choices {
         companion: &TerminalCompanion,
         owner: u32,
         rtl: bool,
+        window: bool,
         rows: Option<GroupRows>,
     ) -> Option<Self> {
         let role = scene.role(owner)?;
@@ -132,6 +134,11 @@ impl Choices {
                     name: scene.name(node).unwrap_or_default(),
                     state,
                     branch: choices::branch(scene, owner, node),
+                    row_root: window
+                        && scene.parent(node).is_some_and(|row| {
+                            scene.parent(row) == Some(owner)
+                                && scene.role(row) == Some(Role::Listitem)
+                        }),
                     off,
                     place,
                 });
@@ -150,12 +157,48 @@ impl Choices {
     }
 
     /// The items that the keys pass over.
-    #[cfg(feature = "desktop")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub fn off(&self) -> impl Iterator<Item = At> + '_ {
         self.items
             .iter()
             .filter(|item| item.off)
             .map(|item| item.at)
+    }
+
+    /// A key for the full row order goes to the engine that owns the list.
+    pub fn window_key(
+        &self,
+        focused: At,
+        key: &str,
+        shift: bool,
+        typed: &mut Typed,
+    ) -> Option<(String, bool)> {
+        if !self.item(focused.0)?.row_root {
+            return None;
+        }
+        if !shift && matches!(key, "Home" | "End" | "PageUp" | "PageDown") {
+            *typed = Typed::default();
+            return Some((key.into(), false));
+        }
+        if letter(key) {
+            // Before the next frame, the engine can already have retired this item.
+            // Send the row positions with the prefix through the group reader.
+            if typed.asked && typed.at == Some(focused) && self.rows.is_some() {
+                return None;
+            }
+            let text = typed
+                .add(
+                    focused,
+                    |prefix| self.named(focused.0, prefix),
+                    key,
+                    Instant::now(),
+                )
+                .to_owned();
+            typed.at = Some(focused);
+            typed.asked = true;
+            return Some((text, true));
+        }
+        None
     }
 
     /// What a key does on the item `focused` of `stops`. Enter and Space stay with the item.
@@ -167,9 +210,7 @@ impl Choices {
         shift: bool,
         typed: &mut Typed,
     ) -> Move {
-        let mut chars = key.chars();
-        let letter = matches!((chars.next(), chars.next()), (Some(c), None)
-            if !c.is_whitespace() && !c.is_control());
+        let letter = letter(key);
         let moves = step(key).is_some() && !shift;
         if !letter && !moves {
             // A press ends the typed label.
@@ -263,6 +304,12 @@ impl Choices {
     }
 }
 
+fn letter(key: &str) -> bool {
+    let mut chars = key.chars();
+    matches!((chars.next(), chars.next()), (Some(c), None)
+        if !c.is_whitespace() && !c.is_control())
+}
+
 impl Items for Choices {
     fn state(&self, id: u32) -> u32 {
         self.item(id).map_or(0, |item| item.state)
@@ -290,6 +337,13 @@ pub(crate) struct Typed {
 }
 
 impl Typed {
+    pub fn follow(&mut self, at: At) {
+        if self.asked {
+            self.at = Some(at);
+            self.asked = false;
+        }
+    }
+
     const PAUSE: Duration = Duration::from_millis(700);
 
     /// The same letter again goes to the next item that starts with it.
@@ -473,4 +527,45 @@ impl<T> Group<T> {
         }
         self.stops.push(target);
     }
+}
+
+#[test]
+fn only_typing_follows_a_list_seek() {
+    let at = (1, 1);
+    let choices = Choices {
+        keys: Keys::default(),
+        rows: Some(GroupRows {
+            list: 10,
+            mounted: [(2, 0)].into(),
+            count: 500,
+        }),
+        items: vec![Item {
+            at,
+            name: "Town 0".into(),
+            state: 0,
+            branch: None,
+            off: false,
+            row_root: true,
+            place: RowPlace::Row(0),
+        }],
+    };
+    let mut typed = Typed::default();
+    for key in ["Home", "End", "PageUp", "PageDown"] {
+        choices.window_key(at, "z", false, &mut typed).unwrap();
+        assert_eq!(
+            choices.window_key(at, key, false, &mut typed),
+            Some((key.into(), false))
+        );
+        typed.follow((2, 1));
+        assert!(typed.at.is_none() && typed.text.is_empty());
+    }
+    // The next letter arrives before the frame with the first match.
+    choices.window_key(at, "z", false, &mut typed).unwrap();
+    assert!(choices.window_key(at, "a", false, &mut typed).is_none());
+    let Move::Reach(stops, reach) = choices.press([at].into_iter(), at, "a", false, &mut typed)
+    else {
+        panic!("lost the row of the first key")
+    };
+    assert_eq!(stops[0].place, RowPlace::Row(0));
+    assert_eq!(reach, Reach::Typed("za".into()));
 }

@@ -401,6 +401,14 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
             Action::RequestClose => self.request_desktop_close(),
+            Action::Choice(target, text, typing, reply) => {
+                if let Some(node) = groups::seek(&mut self.engine, target, &text, typing, reply) {
+                    self.settle()?;
+                    let aims = groups::destination(&self.engine, node);
+                    self.native_aim().extend(aims);
+                }
+                Ok(())
+            }
             Action::Key(_, focus, key, answer) => {
                 let node = focus.map(|(node, _)| node);
                 let prevented =

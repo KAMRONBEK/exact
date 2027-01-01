@@ -117,7 +117,7 @@ pub fn choice_key(
     let keys = Keys {
         tree: scene.role(root) == Some(Role::Tree),
         horizontal: group.is_some_and(|row| row.state & state::HORIZONTALGROUP != 0),
-        rtl: group.is_some_and(|row| row.value != 0),
+        rtl: group.is_some_and(|row| row.value & 1 != 0),
     };
     choose(&Applied(scene, root), keys, stops, focused, key, typing)
 }

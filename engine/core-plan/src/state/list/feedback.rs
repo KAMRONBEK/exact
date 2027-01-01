@@ -392,7 +392,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         key: &Value,
         outer: Option<&Value>,
     ) -> Option<(SlotId, [f64; 2], [f64; 2])> {
-        let (slot, list, pos, inside) = self.locate_row(name, key, outer)?;
+        let (slot, _, pos, inside) = self.locate_row(name, key, outer)?;
+        self.edges_at(slot, pos, inside)
+    }
+
+    /// The same for the row that holds an item of a listbox or a tree.
+    pub fn choice_edges(&self, item: SlotId) -> Option<(SlotId, [f64; 2], [f64; 2])> {
+        let (slot, pos) = self.choice_row(item)?;
+        self.edges_at(slot, pos, None)
+    }
+
+    fn edges_at(
+        &self,
+        slot: SlotId,
+        pos: usize,
+        inside: Option<(section::Place, section::Section)>,
+    ) -> Option<(SlotId, [f64; 2], [f64; 2])> {
+        let list = self.list(slot)?;
         let index = list.index.borrow();
         let place = inside.as_ref().map(|(at, _)| *at);
         let within = inside.as_ref().map(|(at, section)| (*at, section));

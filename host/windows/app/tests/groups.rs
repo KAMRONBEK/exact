@@ -690,3 +690,92 @@ fn keys_move_between_the_texts_of_a_listbox() {
     );
     assert_eq!(display.host.text("fruit").unwrap(), "Plum");
 }
+
+#[test]
+fn keys_move_in_a_virtual_list() {
+    let mut display = open(
+        r#"component App:
+  state picked = 0
+  action pick(i: number):
+    picked = i
+  view:
+    list virtualized=true role="listbox" height=120 estimated-item-height=40:
+      for i in range(500) key=i:
+        button (i == 400 || i == 401 ? "Zoom" : i.toString()) testId=i.toString() height=40 role="option" disabled=(i == 499 || i == 400) press=pick(i)
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "0"),
+            ("PageDown", "2"),
+            ("PageUp", "0"),
+            ("End", "498"),
+            ("Home", "0"),
+            ("z", "401"),
+        ],
+    );
+}
+
+#[test]
+fn keys_move_in_an_ordinary_scroll_with_listitem_wrappers() {
+    let mut display = open(
+        r#"component App:
+  view:
+    scroll role="listbox" height=120:
+      for name in ["Apple", "Pear", "Plum"] key=name:
+        row role="listitem":
+          button name role="option"
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Apple"),
+            ("End", "Plum"),
+            ("Home", "Apple"),
+            ("p", "Pear"),
+        ],
+    );
+}
+
+#[test]
+fn keys_move_in_a_virtual_list_with_nested_items() {
+    let mut display = open(
+        r#"component App:
+  view:
+    list virtualized=true role="tree" height=120 estimated-item-height=40:
+      for name in ["Apple", "Pear", "Plum"] key=name:
+        column role="group" height=40:
+          button name role="treeitem"
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Apple"),
+            ("End", "Plum"),
+            ("Home", "Apple"),
+            ("p", "Pear"),
+        ],
+    );
+}
+
+#[test]
+fn keys_move_in_a_virtual_list_after_a_change_of_focus() {
+    let mut display = open(
+        r#"component App:
+  view:
+    list virtualized=true role="listbox" height=120 estimated-item-height=40:
+      for name in ["Apple", "Pear", "Plum", "Berry"] key=name:
+        button name testId=name role="option" height=40
+"#,
+    );
+    walk(
+        &mut display,
+        &[("Tab", "Apple"), ("p", "Pear"), ("l", "Plum")],
+    );
+    let apple = display.host.find("Apple").unwrap();
+    display.host.focus_by_press(apple);
+    walk(&mut display, &[("b", "Berry")]);
+}

@@ -712,6 +712,7 @@ final class SessionView: SessionViewBase {
       } else {
         focusMacNodeById(arg, notifyEngine: true)
       }
+    case 136: focusMacChoice(self, arg)
     case 66: clearMacDocumentSelection(self)
     case 80...85: videoSeek.apply(self, kind, arg)
     case 103 where macOpenEditorFind(self, arg): return

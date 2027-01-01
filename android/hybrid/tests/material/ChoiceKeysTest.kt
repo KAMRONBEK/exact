@@ -47,6 +47,7 @@ class ChoiceKeysTest {
         File(System.getProperty("exact.choices.plan")!!).readBytes(), null,
         WIDTH.toFloat(), HEIGHT.toFloat(), 16f, 0f, 0f, 0f, 0f, 0, measurer,
     )
+    private var choice = ""
     private val canvas: ExactCanvasView = ExactCanvasView(
         activity, scene, measurer, images, ExactVectorRenderer(activity.assets), ExactThemeState(),
         // The activity runs a press on another thread and shows its page later.
@@ -55,7 +56,10 @@ class ChoiceKeysTest {
                 assertTrue(Native.press(session, revision, id, generation, SystemClock.uptimeMillis()))
                 show()
             }
-        }, { _, _ -> }, { _, node, _, kind, key -> if (kind == KEY) hear(node, key) }, {},
+        }, { _, _ -> }, { _, node, _, kind, key ->
+            if (kind == KEY) hear(node, key)
+            if (key.startsWith("choice ")) choice = key
+        }, {},
     )
     private val fields = ExactFieldHost(
         activity, activity.packageName, page, scene, canvas, onDispatchText = { _, _, _, _, _, _ -> },
@@ -155,6 +159,33 @@ class ChoiceKeysTest {
     private fun tabTo(name: String) {
         repeat(40) { if (focused() != name) press("Tab") }
         assertEquals(name, focused())
+    }
+
+    @Test fun typingFollowsOnlyTheChoiceThatTheKeyFound() {
+        fun node(id: Int, parent: Int, role: Int) = SceneNode(id).also {
+            it.parentId = parent
+            it.role = role
+            scene.nodes[id] = it
+        }
+        val list = node(9000, 0, ROLE_LISTBOX)
+        list.flags = FLAG_SCROLLS
+        val row = node(9001, list.id, ROLE_LISTITEM)
+        val first = node(9002, row.id, ROLE_OPTION)
+        val last = node(9004, node(9003, list.id, ROLE_LISTITEM).id, ROLE_OPTION)
+        val stops = listOf(first.id, last.id)
+        val page = ChoiceKey("PageDown", false, true)
+        assertTrue(!scene.choiceTakes(list, stops, first, page))
+        list.flags = list.flags or FLAG_FIELD_READONLY
+        assertTrue(scene.choiceTakes(list, stops, first, page))
+        fun type(item: SceneNode, letter: String, prefix: String) {
+            val key = ChoiceKey(letter, true, true)
+            assertTrue(canvas.stops.choiceMove(canvas, list, stops, item, key, 1L) { error("local move") })
+            assertEquals("choice type $prefix", choice)
+        }
+        type(first, "z", "z")
+        canvas.followChoice(last.id)
+        type(last, "e", "ze")
+        type(first, "b", "b")
     }
 
     @Test fun keysMoveInListboxesAndTrees() {

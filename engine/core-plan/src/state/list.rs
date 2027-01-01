@@ -17,6 +17,7 @@ use exact_core_regions::template::{
 };
 use exact_plan::{strings::MAX_STRING, NodesId};
 
+mod choice_position;
 #[cfg(any(test, feature = "choice-rows"))]
 mod choices;
 #[cfg(any(test, exact_list_selection, exact_list_text, feature = "choice-rows"))]

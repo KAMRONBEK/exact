@@ -198,9 +198,15 @@ internal open class FocusGroups : ChoiceKeys() {
         if (NATIVE_CONTROLS && buttons?.faceFor(target) == null) buttons?.sync()
     }
 
-    fun focusButton(canvas: ExactCanvasView, id: Int): Boolean {
+    fun focusButton(canvas: ExactCanvasView, id: Int, choice: Boolean = false): Boolean {
         val node = canvas.scene.nodes[id]?.takeIf(canvas.stops::available) ?: return false
         if (!NATIVE_CONTROLS || KEY_SURFACES && node.takesKeys) return canvas.stops.takeButton(id)
+        if (CHOICE_KEYS && choice) {
+            // The reveal can precede the first draw of the new Material button.
+            pending = null
+            canvas.revealButton(node)
+            return canvas.buttons?.faceFor(node)?.requestFocus() == true
+        }
         // Material creates a face only for a button in sight. Keep trying the old row otherwise.
         if (id !in canvas.exposedAccessibilityIds()) return false
         pending = null
@@ -312,7 +318,7 @@ internal open class FocusGroups : ChoiceKeys() {
 }
 
 internal fun ExactCanvasView.recoverGroup() = stops.recover(this)
-internal fun ExactCanvasView.focusGroupButton(id: Int) = stops.focusButton(this, id)
+internal fun ExactCanvasView.focusGroupButton(id: Int, choice: Boolean = false) = stops.focusButton(this, id, choice)
 internal fun ExactCanvasView.revealGroupEntry(node: SceneNode) = stops.revealEntry(this, node)
 internal fun ExactCanvasView.rememberGroup(id: Int) = stops.remember(this, id)
 internal fun ExactCanvasView.requestedButton() = stops.requestedButton(this)

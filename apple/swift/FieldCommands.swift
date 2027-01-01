@@ -84,6 +84,7 @@ extension SessionView {
       case 112, 113: motionCommand(self, kind, argument)
       case 122...129: canvasCommand(self, kind, argument)
       case 1: applyWindowScheme(argument)
+      case 136: explicit = focusChoiceCommand(self, argument) || explicit
       case 2, 3, 60:
         if kind == 2, let end = holdSheetSelection(commands[(index + 1)...], argument, unsettled) {
           explicit = true
@@ -130,6 +131,8 @@ extension SessionView {
 @inline(__always) private func settleFocusLoss<T>(_: T) {}
 
 @inline(__always) private func applySurfaceCommand(_: some UIView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func focusChoiceCommand(_: some UIView, _: UInt32) -> Bool { false }
 
 @inline(__always) private func focusControlCommand(_: some UIView, _: UInt32) -> Bool { true }
 

@@ -752,6 +752,7 @@ extension ExactWindow {
   @inline(__always) func cancel() {}
   @inline(__always) func hold(_ event: NSEvent, _ host: SessionView) -> Bool { false }
   @inline(__always) func holdPress(_ host: SessionView, _ node: UInt32, _ generation: UInt32) -> Bool { false }
+  @inline(__always) func holdListener(_ host: SessionView, _ send: @escaping @MainActor (SessionView) -> Void) -> Bool { false }
   @inline(__always) func holdDefaultAction(_ host: SessionView, _ event: NSEvent, _ responder: NSResponder, _ target: ExactSceneTarget) -> Bool {
     queryAppNativeDecisionAllowed(host.session!, 0, target.node) == false
   }

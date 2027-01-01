@@ -31,6 +31,8 @@ pub(super) fn encode(buf: &mut Vec<u8>, commands: &mut Vec<Command>) {
             Command::RevealTicket(ticket, target) => [ticket, 16, target as u32, 0, 0, 0],
             Command::ScrollBy(id, [x, y]) => [id, 17, x, y, 0, 0],
             Command::Focus(id) => [id, 3, 0, 0, 0, 0],
+            #[cfg(all(exact_native, exact_android_canvas, exact_choice_keys))]
+            Command::ChoiceFocus(id) => [id, 12, 0, 0, 0, 0],
             Command::Blur => [0, 4, 0, 0, 0, 0],
             #[cfg(exact_field_commands)]
             Command::BlurField(id) => [id, 4, 0, 0, 0, 0],

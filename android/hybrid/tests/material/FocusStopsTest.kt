@@ -533,6 +533,33 @@ abstract class FocusStopCases {
         assertEquals(140f, outer.scrollX)
     }
 
+    @Test fun aRevealedChoiceTakesFocusBeforeTheNextDraw() {
+        scrollingToolbar()
+        scene.nodes.getValue(11).role = ROLE_LISTBOX
+        for (id in 3..6) scene.nodes.getValue(id).role = ROLE_OPTION
+        update()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        assertFalse(6 in canvas.exposedAccessibilityIds())
+        val from = scene.nodes.getValue(3)
+        val to = scene.nodes.getValue(6)
+        canvas.stops.typed(from, "z", 1L)
+        val commands = ByteBuffer.allocate(48)
+        for (word in intArrayOf(6, 1, 3, 3, 0, 0, 6, CHOICE_FOCUS, 0, 0, 0, 0)) commands.putInt(word)
+        commands.flip()
+        commands.applyFieldCommands({ run, last -> canvas.revealRows(run, last) },
+            { _, _, _ -> error("selection") },
+            { id, kind ->
+                assertTrue(id in canvas.exposedAccessibilityIds())
+                assertEquals(CHOICE_FOCUS, kind)
+                fields.moveFocus(canvas, id, false, choice = true)
+            },
+            { _, _ -> error("format") }, { _, _, _, _, _ -> error("replacement") })
+        assertEquals(6, focused())
+        from.flags = FLAG_PRESSABLE or FLAG_DISABLED
+        fields.moveFocus(canvas, from.id, false, choice = true)
+        assertEquals("ze", canvas.stops.typed(to, "e", 2L))
+    }
+
     @Test fun endRevealsTheLastToolbarButton() {
         scrollingToolbar()
         scene.nodes.getValue(1).flags = FLAG_FIELD_POLICY

@@ -1251,6 +1251,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                 row.layout
                     .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl),
             );
+            // A scroll box can also have authored listitem children. Only a
+            // window backed by a list index can seek beyond its mounted rows.
+            if SELECT & exact_core_plan::WINDOWS != 0
+                && kind == Kind::Scroll
+                && core.list_total_count(row.id).is_some()
+            {
+                state.1 |= 2;
+            }
             if role == exact_scene::Role::Listbox as u32
                 && carried_ref
                     .and_then(|s| carried::column_text(s, PropId::AccessibilityOrientation))

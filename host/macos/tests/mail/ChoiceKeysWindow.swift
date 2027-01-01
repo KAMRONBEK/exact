@@ -24,10 +24,10 @@ extension ExactMacAppDelegate {
     }
     func key(_ chars: String, _ code: UInt16, _ expected: String, line: UInt = #line) {
       window.sendEvent(event(chars, code))
-      wait("key pending") { !host.shortcutInput.hasPendingKey }
       if code == 36 { wait("remove Code") { id("Code") == nil } }
-      let actual = host.activeFocusedMacNodeId().flatMap { host.testIds[$0] } ?? "none"
-      if actual != expected { failures.append("line \(line) expected \(expected), got \(actual)") }
+      wait("line \(line) expected \(expected)") {
+        host.activeFocusedMacNodeId().flatMap { host.testIds[$0] } == expected
+      }
     }
     func arrow(_ input: NSEvent.SpecialKey, _ code: UInt16, _ expected: String, line: UInt = #line)
     {
@@ -52,7 +52,9 @@ extension ExactMacAppDelegate {
       ("\u{f72c}", 116), ("\u{f72d}", 121),
     ] {
       let input = event(chars, UInt16(code))
-      if MacKeyGroups.choiceInput(input) != nil { failures.append("Accepted control key \(code)") }
+      if code != 116 && code != 121 && MacKeyGroups.choiceInput(input) != nil {
+        failures.append("Accepted control key \(code)")
+      }
       if MacKeyGroups.move(input, host, in: window) { failures.append("Took key \(code)") }
     }
     for input in [event(" ", 49, .shift), event("\r", 36, .shift)] {
@@ -106,6 +108,37 @@ extension ExactMacAppDelegate {
       let actual = host.activeFocusedMacNodeId().flatMap { host.testIds[$0] } ?? "none"
       if actual != pair.1 { failures.append("After \(pair.0) expected \(pair.1), got \(actual)") }
     }
+    focus("Red")
+    arrow(.end, 119, "Blue")
+    focus("row0")
+    arrow(.downArrow, 125, "row1")
+    wait("heard") { host.snapshot?.text(id("heard")!) == "ArrowDownrow1" }
+    focus("row0")
+    for (chars, code, expected) in [
+      ("\u{f72d}", 121, "row2"), ("\u{f72c}", 116, "row0"),
+      ("\u{f72b}", 119, "row498"), ("\u{f729}", 115, "row0"), ("z", 6, "row401"),
+      ("e", 14, "row402"),
+    ] {
+      window.sendEvent(event(chars, UInt16(code)))
+      wait("Expected \(expected)") {
+        host.activeFocusedMacNodeId().flatMap { host.testIds[$0] } == expected
+      }
+      wait("listener after \(expected)") {
+        host.snapshot?.text(id("heard")!).hasSuffix(expected) == true
+      }
+      if !hasKeyboardLook(host.views[id(expected)!]) {
+        failures.append("Missing keyboard look on \(expected)")
+      }
+    }
+    focus("row401")
+    window.sendEvent(event("e", 14))
+    wait("Fresh prefix after changing focus") {
+      host.activeFocusedMacNodeId().flatMap { host.testIds[$0] } == "row403"
+    }
+    window.sendEvent(event("\u{f729}", 115))
+    window.sendEvent(event("z", 6))
+    window.sendEvent(event("e", 14))
+    wait("rapid prefix after Home") { host.snapshot?.text(id("heard")!) == "erow402" }
     if !failures.isEmpty { fatalError(failures.joined(separator: ", ")) }
   }
 }

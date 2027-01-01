@@ -537,6 +537,7 @@ selection_flags! {
             || !plan.reveal_actions().is_empty(),
         strip_placement: false => "macosHasListStrip" derived(base.archive_plan.list_strip),
         overscroll: true [hint] derived(base.scroll && has_style(plan, StyleId::OverscrollBehaviorY)),
+        window_choices: true [input] from exact_core_link::window_choices(plan),
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
         grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
@@ -1397,16 +1398,17 @@ pub(crate) fn select_with_modules(
     // A handler can remove its editor or change the first eligible listener
     // without issuing a focus command.
     s.ordered_keys = s.worker_engine
-        && (keyboard || s.focus_events && s.menus)
-        && (can_focus
-            || s.focus_events
-            || s.held_keys
-            || (s.shortcuts && (s.field || keys.any))
-            || keys.multiple
-            || (s.host_commands
-                && exact_core_plan::any_command(plan, |name, _| {
-                    matches!(name, "focus" | "blur" | "setRangeText" | "format")
-                })));
+        && (s.window_choices
+            || (keyboard || s.focus_events && s.menus)
+                && (can_focus
+                    || s.focus_events
+                    || s.held_keys
+                    || (s.shortcuts && (s.field || keys.any))
+                    || keys.multiple
+                    || (s.host_commands
+                        && exact_core_plan::any_command(plan, |name, _| {
+                            matches!(name, "focus" | "blur" | "setRangeText" | "format")
+                        }))));
     s.archive_plan.mac_split_resize =
         s.worker_engine && (!s.route_dividers.is_empty() || s.archive_plan.pane_choice);
     s.archive_plan.mac_view_commands = s.worker_engine && local::has_view_commands(plan);

@@ -14,6 +14,8 @@ let choiceUnavailable = SceneState.ariaDisabled | SceneState.hidden
   case UIKeyCommand.inputDownArrow: input = "ArrowDown"
   case UIKeyCommand.inputHome: input = "Home"
   case UIKeyCommand.inputEnd: input = "End"
+  case UIKeyCommand.inputPageUp: input = "PageUp"
+  case UIKeyCommand.inputPageDown: input = "PageDown"
   case " ": input = "Space"
   case "\r": input = "Enter"
   default: return false
@@ -49,3 +51,22 @@ extension SessionView {
 }
 
 @MainActor private func showKeyboardLook<T>(_: T) {}
+
+@MainActor func seekChoice(
+  _ host: SessionView, _ scene: Snapshot, _ stop: FocusStop, _ value: String
+) -> Bool {
+  guard let target = scene.nativeTarget(stop.id) else { return false }
+  guard host.postNativeInput(target, .controlchange, value: value) else { return false }
+  // Finish mounting before UIKit routes the key to a surrounding listener.
+  host.runPosted(shown: true, activation: true, immediately: true)
+  // The keyboard look belongs to the focus command in the posted revision.
+  return false
+}
+
+@MainActor func focusChoiceCommand(_ host: SessionView, _ id: UInt32) -> Bool {
+  guard windowChoices, let next = host.snapshot?.controlStop(id), host.focusControl(next)
+  else { return false }
+  followChoice(host, next)
+  showKeyboardLook(host)
+  return true
+}

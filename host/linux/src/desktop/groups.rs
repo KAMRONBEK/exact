@@ -9,6 +9,33 @@ use gtk4::DirectionType;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+pub(super) fn seek(
+    engine: &mut exact_core_engine::CoreEngine,
+    target: Target,
+    text: &str,
+    typing: bool,
+    reply: Option<futures_channel::oneshot::Sender<Node>>,
+) -> Option<u32> {
+    let next = engine.seek_choice(target.node, text, typing, exact_scene::choices::starts);
+    if let Some(reply) = reply {
+        let at = next.and_then(|id| Some((id, engine.node_generation(id)?)));
+        let _ = reply.send(at.unwrap_or_else(|| node(target)));
+    }
+    next
+}
+
+/// Focus the item and bring its row into view. A row that was just mounted has no widget at its
+/// place yet, so the list moves to where the engine has the row. The focus comes first, since
+/// taking it scrolls to the place that the widget has.
+pub(super) fn destination(
+    engine: &exact_core_engine::CoreEngine,
+    node: u32,
+) -> impl Iterator<Item = (u32, crate::host::Aimed)> {
+    use crate::host::{reveal::choice_aim, Aimed};
+    let row = choice_aim(engine, node).map(|(list, aim)| (list, Aimed::ScrollWithin(aim)));
+    std::iter::once((node, Aimed::Focus)).chain(row)
+}
+
 /// What survives a change of page: the node and its generation.
 pub(super) type Node = (u32, u32);
 
@@ -103,7 +130,7 @@ pub(super) struct Groups {
     pub(super) shown: RefCell<Vec<Shown>>,
     /// An action of the app hears the keys first, and gives them to [`Groups::press`].
     pub heard: Cell<bool>,
-    typed: RefCell<Typed>,
+    pub(super) typed: RefCell<Typed>,
     input: Option<Sender<Action>>,
     /// What takes the focus to another row once an action of the app has heard the key. The row of
     /// the focused item can leave then.
@@ -247,6 +274,19 @@ impl Groups {
             (shown.iter()).find_map(|g| Some((g, g.stops.iter().position(|w| *w == focus)?)))?;
         let items = group.items.as_ref()?;
         let stops = &group.group.stops;
+        let request = |action| {
+            if !by.presses {
+                self.reach.replace(Some(action));
+            } else if let Some(tx) = &self.input {
+                let _ = tx.send(action);
+            }
+            window.set_focus_visible(true);
+            Some(true)
+        };
+        let seek = items.window_key(node(stops[at]), name, shift, &mut self.typed.borrow_mut());
+        if let Some((text, typing)) = seek {
+            return request(Action::Choice(stops[at], text, typing, None));
+        }
         let nodes = stops.iter().map(|&t| node(t));
         let stop = stops[at].node;
         let choice = items.press(
@@ -259,14 +299,7 @@ impl Groups {
         let next = match choice {
             Move::Ignore => return None,
             Move::Reach(stops, reach) => {
-                let reach = Action::Reach(group.owner, stop, stops, reach);
-                if !by.presses {
-                    self.reach.replace(Some(reach));
-                } else if let Some(tx) = &self.input {
-                    let _ = tx.send(reach);
-                }
-                window.set_focus_visible(true);
-                return Some(true);
+                return request(Action::Reach(group.owner, stop, stops, reach));
             }
             Move::Focus(next) => {
                 let next = stops.iter().position(|t| t.node == next);
@@ -496,32 +529,7 @@ pub(super) const RADIOS: &str = r#"component App:
 /// Listboxes and trees. Each step has keys by their web names, or `@` and what takes a click,
 /// then what has the focus after them, and what shows or goes.
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
-pub(super) mod choices {
-    pub const PAGE: &str = include_str!("../../tests/desktop/choices.contract");
-
-    pub fn steps() -> Vec<Vec<String>> {
-        serde_json::from_str(include_str!("../../tests/desktop/choices.json")).unwrap()
-    }
-
-    /// A listbox and a tree with many rows, of which few are mounted.
-    pub const ROWS: &str = include_str!("../../tests/desktop/rows.contract");
-
-    pub fn row_steps() -> Vec<Vec<String>> {
-        serde_json::from_str(include_str!("../../tests/desktop/rows.json")).unwrap()
-    }
-
-    /// The names that xdotool gives the keys.
-    pub fn keys(step: &[String]) -> Vec<&str> {
-        if step[0] == " " {
-            return vec!["space"];
-        }
-        let name = |key| match key {
-            "Enter" => "Return",
-            key => str::strip_prefix(key, "Arrow").unwrap_or(key),
-        };
-        step[0].split(' ').map(name).collect()
-    }
-}
+pub(super) mod choices;
 
 /// Each key in turn, and what has the focus after it.
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
@@ -756,6 +764,25 @@ mod tests {
                 hand.focused(name).await;
                 heard = format!("{heard} {key}");
                 hand.shows(&heard).await;
+            }
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn keys_move_in_a_virtual_list_on_gtk() {
+        let name = "groups::tests::keys_move_in_a_virtual_list_on_gtk";
+        in_window(name, contract::compile(choices::FILES).unwrap(), async {
+            let hand = Hand::opened("File 0").await;
+            hand.click("1", "File 0").await;
+            hand.focused("File 0").await;
+            for (key, target) in choices::MOVES {
+                hand.key(key).await;
+                hand.focused(target).await;
+                if key == "End" {
+                    hand.shows("Endfile-498").await;
+                }
             }
             hand.0.close();
         });

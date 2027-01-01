@@ -1038,9 +1038,15 @@ pub(super) fn project<const MOTION: bool>(
                 Role::Grid => Some(Grid),
                 Role::Listbox | Role::Tree => {
                     let rtl = host.engine.is_rtl(node);
-                    let rows = host.engine.group_rows(node);
-                    items =
-                        Choices::read(scene, companion, node, rtl, rows).map(std::sync::Arc::new);
+                    items = Choices::read(
+                        scene,
+                        companion,
+                        node,
+                        rtl,
+                        host.engine.list_rows(node).is_some(),
+                        host.engine.group_rows(node),
+                    )
+                    .map(std::sync::Arc::new);
                     items.as_ref().map(|_| Column)
                 }
                 _ => None,

@@ -9,6 +9,8 @@ private final class RightArrow: UIKey {
 
 private final class Letter: UIKey {
   var text = ""
+  var code: UIKeyboardHIDUsage = .keyboardA
+  override var keyCode: UIKeyboardHIDUsage { code }
   override var characters: String { text }
   override var charactersIgnoringModifiers: String { text }
   override var modifierFlags: UIKeyModifierFlags { [] }
@@ -24,7 +26,7 @@ private final class GridPress: UIPress {
 
 extension AccessibilityChecks {
   func checkKeyboardFocus(_ host: SessionView, _ scene: Snapshot) {
-    if step == 34 {
+    if step == 40 {
       guard let titles = MainActor.assumeIsolated({ OpenMenu.of(host)?.items.map(\.title) })
       else { return poll() }
       if titles != ["Add"] { failures.append("Expected the Add menu") }
@@ -96,13 +98,27 @@ extension AccessibilityChecks {
       send(input, flags)
       expect(target)
     }
-    func typeLetter(_ letter: String, _ target: String) {
+    func typeLetter(_ letter: String, _ target: String? = nil) {
       let input = GridPress()
       input.letter = Letter()
       input.letter?.text = letter
       input.origin = system.focusedItem as? UIResponder
       input.origin?.pressesBegan([input], with: nil)
-      expect(target)
+      if let target { expect(target) }
+    }
+    func page(_ input: String, _ code: UIKeyboardHIDUsage) {
+      guard let keys = window as? KeyWindow,
+        let screen = window.rootViewController as? ScreenController
+      else { return finish() }
+      let press = GridPress()
+      press.letter = Letter()
+      press.letter?.text = input
+      press.letter?.code = code
+      press.origin = system.focusedItem as? UIResponder
+      waitingFor = scene.header.revision
+      keys.sendPresses([press], on: screen) { send(input) }
+      step += 1
+      poll()
     }
     func expectLeft(_ left: String, of right: String) {
       guard let a = control(left), let b = control(right),
@@ -682,8 +698,50 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputLeftArrow, "Middle")
       move(UIKeyCommand.inputRightArrow, "East")
       press("East")
-    default:
+    case 33:
       expect("West")
+      guard focus("Item 0"), control("Zoom") == nil else {
+        failures.append("Missing first row or mounted the whole tree")
+        return finish()
+      }
+      page(UIKeyCommand.inputPageDown, .keyboardPageDown)
+    case 34:
+      guard let down = scene.all.map({ scene.text($0) }).first(where: { $0.hasPrefix("PageDown") })
+      else { return poll() }
+      expect("Item 2")
+      if down != "PageDownfile-2" { failures.append("Page Down heard \(down)") }
+      page(UIKeyCommand.inputPageUp, .keyboardPageUp)
+    case 35:
+      guard let up = scene.all.map({ scene.text($0) }).first(where: { $0.hasPrefix("PageUp") })
+      else { return poll() }
+      expect("Item 0")
+      if up != "PageUpfile-0" { failures.append("Page Up heard \(up)") }
+      send(UIKeyCommand.inputEnd)
+      step += 1
+      poll()
+    case 36:
+      guard control("Item 498") != nil else { return poll() }
+      expect("Item 498")
+      paint("Item 498", [0, 255, 0])
+      send(UIKeyCommand.inputHome)
+      step += 1
+      poll()
+    case 37:
+      guard control("Item 0") != nil else { return poll() }
+      expect("Item 0")
+      typeLetter("z")
+      step += 1
+      poll()
+    case 38:
+      guard control("Zoom") != nil else { return poll() }
+      expect("Zoom")
+      paint("Zoom", [0, 255, 0])
+      typeLetter("e")
+      step += 1
+      poll()
+    default:
+      guard system.focusedItem === control("Zebra") else { return poll() }
+      expect("Zebra")
       if control("Child")?.focusGroupIdentifier?.hasPrefix("exact.") != true
         || !individualStop("Tea")
       {

@@ -117,9 +117,28 @@ pub(crate) fn row_aim<const D: bool, const E: bool, const R: bool, const S: u32>
         smooth: false,
         ..Align::read(options)
     };
+    place(engine, (node, row, edges), align, offset.as_number())
+}
+
+/// The list and the place of the row that holds `item`, to show the row with the least movement.
+#[cfg(feature = "list-seek")]
+pub(crate) fn choice_aim<const D: bool, const E: bool, const R: bool, const S: u32>(
+    engine: &CoreEngine<D, E, R, S>,
+    item: u32,
+) -> Option<(u32, RowAim)> {
+    place(engine, engine.display_choice(item)?, Align::NEAREST, None)
+}
+
+#[cfg(feature = "list-seek")]
+fn place<const D: bool, const E: bool, const R: bool, const S: u32>(
+    engine: &CoreEngine<D, E, R, S>,
+    (node, row, edges): (u32, [f64; 2], [f64; 2]),
+    align: Align,
+    offset: Option<f64>,
+) -> Option<(u32, RowAim)> {
     let across = engine.reports_scroll_x(node);
     let edge = if across { align.inline } else { align.block };
-    let (mut within, around) = match offset.as_number() {
+    let (mut within, around) = match offset {
         Some(offset) => ([row[0] + offset; 2], Align::NEAREST),
         None => (edge.span(edges), align),
     };

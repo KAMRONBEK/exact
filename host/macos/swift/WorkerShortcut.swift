@@ -11,6 +11,7 @@ struct AppShortcutInput {
   var hasPendingKey: Bool { pending != nil }
   private enum Input {
     case key(NSEvent)
+    case listener(@MainActor (SessionView) -> Void)
     case action(NSEvent, NSResponder, ExactSceneTarget, UInt64)
     case equivalent(NSEvent)
     case shortcut(UInt32, UInt32)
@@ -107,6 +108,17 @@ struct AppShortcutInput {
       didPost(session)
       keyPending = true
     }
+    return true
+  }
+
+  // A list key changes the focus before the surrounding listener hears it.
+  // During replay the listener goes ahead of any later keys already held.
+  @MainActor mutating func holdListener(
+    _ host: SessionView, _ send: @escaping @MainActor (SessionView) -> Void
+  ) -> Bool {
+    guard pending == next, let session = host.session, waiting(session) else { return false }
+    if events.isEmpty { limitWait(host) }
+    events.insert(.listener(send), at: events.startIndex)
     return true
   }
 
@@ -213,6 +225,7 @@ struct AppShortcutInput {
     while !blocked, let input = host.shortcutInput.events.popFirst() {
       guard !host.retired, keyWindow(host) === window else { return }
       switch input {
+      case .listener(let send): send(host)
       case .key(let event) where event.type == .flagsChanged: host.hearModifier(event)
       case .action(let event, let owner, let target, let key):
         // AppKit can share a single field editor between two controls.

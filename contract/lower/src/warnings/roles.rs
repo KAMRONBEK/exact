@@ -148,7 +148,7 @@ enum Takes {
 
 /// Whether an element under `nodes` has, or may have, the role `member`. A table row counts as a
 /// row, and so does a fallback list that starts with it. The other roles match as written.
-fn may_hold(nodes: &[Node], member: &str, takes: Takes) -> bool {
+fn may_hold(nodes: &[Node], member: &str, takes: Takes, roots: bool) -> bool {
     nodes.iter().any(|node| match node {
         Node::Element {
             tag,
@@ -164,12 +164,12 @@ fn may_hold(nodes: &[Node], member: &str, takes: Takes) -> bool {
             let focuses = takes == Takes::Any
                 || tag == "button"
                 || has(attrs, "press") && !(takes == Takes::PressBox && tag == "text");
-            matches && focuses || may_hold(children, member, takes)
+            matches && focuses || !roots && may_hold(children, member, takes, false)
         }
         Node::Use { .. } | Node::Children { .. } => true,
         other => other
             .child_lists()
-            .any(|nodes| may_hold(nodes, member, takes)),
+            .any(|nodes| may_hold(nodes, member, takes, roots)),
     })
 }
 
@@ -219,19 +219,21 @@ pub(super) fn keys(
             host,
             Some("macos" | "ios" | "linux" | "windows" | "android")
         )
-        && (!virtualized || written == "listbox" && matches!(host, Some("linux" | "windows")))
         && !has(attrs, "aria-activedescendant");
     let takes = match host {
         Some("linux") => Takes::PressBox,
         _ if on_native => Takes::Press,
         _ => Takes::Any,
     };
-    if (on_web || on_native) && may_hold(children, member, takes) {
+    let roots = on_native
+        && virtualized
+        && !(written == "listbox" && matches!(host, Some("linux" | "windows")));
+    if (on_web || on_native) && may_hold(children, member, takes, roots) {
         return None;
     }
     let supplied = has_keys(written);
     if !COMPOSITES.contains(&role)
-        || supplied && (role != "grid" || may_hold(children, "row", Takes::Any))
+        || supplied && (role != "grid" || may_hold(children, "row", Takes::Any, false))
         || role == "toolbar" && has(attrs, "toolbarPlacement")
         || !unkeyed(attrs, children, span, controlled)
     {

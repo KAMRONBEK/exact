@@ -162,6 +162,13 @@ impl Session {
                 Reveal(..) | RevealInsets(..) | ScrollBy(..) => self.host_commands.push(command),
                 #[cfg(all(exact_list_reveals, any(not(exact_core_product), exact_reveal_results)))]
                 RevealTicket(..) => self.host_commands.push(command),
+                #[cfg(all(
+                    exact_native,
+                    exact_android_canvas,
+                    exact_choice_keys,
+                    exact_field_commands
+                ))]
+                ChoiceFocus(_) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
                 Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => {
                     self.host_commands.push(command)

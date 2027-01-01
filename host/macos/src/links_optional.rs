@@ -500,6 +500,9 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
     } else {
         include_str!("../swift/NoAccessSets.swift")
     });
+    if !selected.archive_plan.choice_keys {
+        swift.push_str("@inline(__always) func focusMacChoice(_: SessionView, _: UInt32) {}\n");
+    }
     if selected.archive_plan.choice_keys {
         header.push_str(exact_apple_tool::selection::CHOICE_HEADER);
         writeln!(
@@ -508,6 +511,7 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
             exact_scene::state::ARIADISABLED | exact_scene::state::HIDDEN
         )
         .unwrap();
+        writeln!(swift, "let windowChoices = {}", selected.window_choices).unwrap();
         swift.push_str(include_str!("../../../apple/scene/ChoiceKeys.swift"));
         swift.push_str(include_str!("../swift/ChoiceCommands.swift"));
     } else if selected.archive_plan.mac_key_groups {

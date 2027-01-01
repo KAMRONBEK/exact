@@ -11,6 +11,9 @@ component App:
     stage = stage + 1
   action toggle:
     opened = !opened
+  state heard = ""
+  action listen(key: string, event: KeyboardEvent):
+    heard = key + event.target
   view:
     column width=340:
       button "Before" testId="before" tabindex=0
@@ -29,9 +32,17 @@ component App:
       button "After" testId="after" tabindex=0
       input role="combobox" aria-label="Fruit" aria-expanded=true aria-controls="results" aria-activedescendant="apple"
       text selected testId="selected"
-      list virtualized=true aria-label="Log" height=80 estimated-item-height=24:
-        for n in range(300) key=n:
-          text `Entry ${n}` height=24
+      column keydown=listen:
+        text heard testId="heard"
+        list virtualized=true listStyle="none" role="listbox" aria-label="Log" height=96 estimated-item-height=32:
+          for n in range(500) key=n:
+            button (n == 400 || n == 401 ? "Zoom" : n == 402 ? "Zebra" : `Entry ${n}`) height=32 role="option" testId=`row${n}` id=`row${n}` tabindex=(n == 1 || n == 498 ? -1 : 0) disabled=(n == 499 || n == 400) press=toggle appearance="none":
+              :focus-visible:
+                opacity=0.6
+      scroll role="listbox" height=64:
+        for name in ["Red", "Blue"] key=name:
+          row role="listitem":
+            button name role="option" testId=name press=toggle
       button "Show" aria-controls="items" press=toggle
       column role="tree" id="items":
         button "Child" testId="Child" role="treeitem" press=toggle
