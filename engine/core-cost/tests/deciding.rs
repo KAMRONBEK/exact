@@ -394,7 +394,8 @@ fn notes_within_their_bounds() {
     let names = ["core-dynamic", "core"];
     let mut reads = std::collections::BTreeMap::<usize, Reads>::new();
     let mut failures = vec![];
-    for n in SIZES {
+    // Also compare and report frames at 100 rows, between the smallest two bounds.
+    for n in exact_core_cost::judge::SIZES {
         for (turn, name, _) in &NOTES_LAWS {
             let (mut v, classes) = subjects(
                 &names,

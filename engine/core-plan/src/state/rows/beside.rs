@@ -1,18 +1,15 @@
 //! The root's lists that stand among other content (LLP 1190 C9.2). Each is kept as a list
 //! nested in an occurrence is: a turn that reaches its rows alone renders those. The other
 //! content renders as the root's sibling sites, and a list whose site stands keeps its rows
-//! while its neighbours render. A short list is not kept: its rows are sites too, and so a
-//! turn renders a part of a row.
+//! while its neighbours render. Short lists usually render by site within each row.
+//! A list read directly from a resource can keep independent rows at any length.
 use super::*;
 use exact_core::keyed::tree::{reconcile_siblings, Siblings, Subscriptions};
 use exact_core::SmallSort;
 use exact_plan::RegionKind;
 
-/// How many rows a list has at least when a render keeps it. A kept row renders whole. The
-/// sites of a shorter list render the part of each row that a change reaches, which is less
-/// work where every row reads the changed value. In exchange, a change to one row can also
-/// render content around the list, the same amount at every length, and an edit of the order
-/// renders the rows after it.
+/// Keep even rows that share inputs from this length on. Below it, sites let a change
+/// to a shared value render only part of each row (`Forest::short`).
 pub(in crate::state) const LEAST: usize = 64;
 
 /// The root's kept lists. Those of one node are in document order.

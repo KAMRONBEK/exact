@@ -792,23 +792,31 @@ fn a_route_keeps_the_fetched_list_in_each_page() {
         "for t in nav.tabs key=t.name\n        {}",
         stack.replace("stack(nav)", "t.stack").replace('\n', "\n  ")
     );
-    for (view, region, copies) in [(stack, 1, 1), (tabs.as_str(), 2, 2)] {
+    // The page name comes from the outer loop. A short list can update that text by site.
+    let shared = format!("{stack}\n            text e.name");
+    for (view, region, copies, short_visits) in [
+        (stack, 1, 1, 1),
+        (tabs.as_str(), 2, 2, 2),
+        (shared.as_str(), 1, 1, 0),
+    ] {
         let plan = compiled(&format!("{routes}{}", ROWS.replace("FOR", view)));
         assert!(crate::rows_beside(&plan));
         assert_eq!(crate::delivered_regions(&plan), [(region, 0)]);
-        let mut s = boot_plan(&plan, LINKED, DELIVERING);
-        let mut rows = base(100);
-        land(&mut s, &body(&rows));
-        rows[3].1.push('x');
-        let update = land(&mut s, &body(&rows));
-        assert_eq!(update.positions, Some(vec![3]));
-        let changed = (0..)
-            .map_while(|at| s.reader().node_at(at))
-            .filter(|n| n.text.try_string().unwrap() == rows[3].1)
-            .count();
-        assert_eq!(changed, copies);
-        #[cfg(debug_assertions)]
-        assert_eq!(update.visits, copies as u64);
+        for (n, _visits) in [(10, short_visits), (100, copies as u64)] {
+            let mut s = boot_plan(&plan, LINKED, DELIVERING);
+            let mut rows = base(n);
+            land(&mut s, &body(&rows));
+            rows[3].1.push('x');
+            let update = land(&mut s, &body(&rows));
+            assert_eq!(update.positions, Some(vec![3]));
+            let changed = (0..)
+                .map_while(|at| s.reader().node_at(at))
+                .filter(|n| n.text.try_string().unwrap() == rows[3].1)
+                .count();
+            assert_eq!(changed, copies);
+            #[cfg(debug_assertions)]
+            assert_eq!(update.visits, _visits, "{n} rows in {view}");
+        }
     }
 }
 

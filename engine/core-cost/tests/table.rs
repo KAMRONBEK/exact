@@ -89,8 +89,7 @@ fn minus(a: TableCounters, b: TableCounters) -> TableCounters {
     }
 }
 
-/// How many rows a list beside other content has at least when the root keeps its rows. The
-/// rows of a shorter one are sites (LLP 1190 C9.2).
+/// Below this length rows that share inputs render by site (LLP 1190 C9.2).
 const KEPT: usize = 64;
 
 /// The operations of the table, each with the law of every counter it names. A counter a
@@ -149,30 +148,25 @@ pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
         // One row's title changes. The reply's decoder names the one position at which
         // its element is not the held one, and matching reads the occurrence kept there
         // and no other: C9's count, zero visits to an unchanged row after the body is
-        // decoded. In Notes the root keeps the list from [`KEPT`] rows, in a page of the
-        // stack, in its route's branch and below an error line.
-        "reply-one-head" | "reply-one-middle" | "reply-one-tail" | "notes-reply-one" => {
+        // decoded.
+        "reply-one-head" | "reply-one-middle" | "reply-one-tail" => {
             let mut v = selective(1, 1, 2);
             v.push(("keys_compared", Exactly(4)));
             v.push(("rows_visited", AtMost(1)));
             v
         }
-        // The same reply into a shorter list in Notes. The changed row is a site, so the turn
-        // also runs the bindings and keys of the page around it, the same number at every
-        // length, and matches no kept occurrence. In return a value that every row reads
-        // renders only its part of each row
-        // (`a_short_list_renders_only_the_part_of_each_row_that_changes`).
-        "short-notes-reply-one" => vec![
+        // A Notes page keeps even a short list. Only the title is published.
+        "notes-reply-one" => vec![
             ("rows_rendered", Exactly(1)),
             ("rows_reconciled", Exactly(1)),
-            ("bindings_run", Exactly(16)),
-            ("keys_compared", Exactly(9)),
-            ("rows_visited", Exactly(0)),
-            ("sites_projected", Exactly(2)),
+            ("bindings_run", Exactly(8)),
+            ("keys_compared", Exactly(4)),
+            ("rows_visited", Exactly(1)),
+            ("sites_projected", Exactly(1)),
             ("pending_projected", AtMost(0)),
-            ("entries_compared", AtMost(14)),
+            ("entries_compared", AtMost(7)),
             ("acknowledgement_visits", Exactly(1)),
-            ("bytes_copied", AtMost(4)),
+            ("bytes_copied", AtMost(0)),
             ("positions_shifted", AtMost(0)),
             ("positions_visited", AtMost(0)),
             ("whole_projections", AtMost(0)),
@@ -461,15 +455,12 @@ fn table_work_obeys_its_laws() {
         let readings: Vec<Reading> = sizes.iter().map(|&n| counted_notes(n, step)).collect();
         failures.extend(report(op, &readings));
     }
-    // The lengths a page shows, and those on each side of the least that is kept.
+    // The same reply on either side of the threshold for rows with shared inputs.
     let mut lengths = [&sizes[..], &[5, 20, 24, 30, 50, KEPT - 1, KEPT]].concat();
     lengths.sort_unstable();
     lengths.dedup();
-    let (short, kept): (Vec<_>, Vec<_>) = (lengths.iter())
-        .map(|&n| counted_notes(n, None))
-        .partition(|&(n, ..)| n < KEPT);
-    failures.extend(report("short-notes-reply-one", &short));
-    failures.extend(report("notes-reply-one", &kept));
+    let replies: Vec<_> = lengths.iter().map(|&n| counted_notes(n, None)).collect();
+    failures.extend(report("notes-reply-one", &replies));
     for f in &failures {
         println!("LAW {f}");
     }
@@ -496,7 +487,7 @@ fn cards_plan() -> Vec<u8> {
     contract::compile(&cards).unwrap().encode()
 }
 
-/// Why a short list is not kept: a value that every row reads renders one text of each row,
+/// A shared value changes one text of each card in a short list,
 /// where a kept list renders its rows whole.
 #[cfg(debug_assertions)]
 #[test]
@@ -835,25 +826,43 @@ fn the_laws_refuse_each_seeded_excess() {
         !refused.is_empty() && refused.iter().all(|r| r.contains("orders_recomposed")),
         "{refused:?}"
     );
-    // A short list whose changed row reads one key more or less, or runs one binding more.
-    let site = TableCounters {
+    // A reply that also renders the page, skips the kept row or resizes its button.
+    let note = TableCounters {
         rows_rendered: 1,
         rows_reconciled: 1,
-        bindings_run: 16,
-        keys_compared: 9,
-        sites_projected: 2,
-        entries_compared: 12,
+        bindings_run: 8,
+        keys_compared: 4,
+        rows_visited: 1,
+        sites_projected: 1,
+        entries_compared: 6,
         acknowledgement_visits: 1,
         ..TableCounters::default()
     };
-    let short = |seed| refusals("short-notes-reply-one", &[(5, site, 1), (10, seed, 1)]);
-    assert!(short(site).is_empty());
-    for (keys_compared, bindings_run) in [(8, 16), (10, 16), (9, 17)] {
-        let refused = short(TableCounters {
-            keys_compared,
-            bindings_run,
-            ..site
-        });
+    let reply = |seed| refusals("notes-reply-one", &[(5, note, 1), (10, seed, 1)]);
+    assert!(reply(note).is_empty());
+    for seed in [
+        TableCounters {
+            keys_compared: 3,
+            ..note
+        },
+        TableCounters {
+            keys_compared: 5,
+            ..note
+        },
+        TableCounters {
+            bindings_run: 9,
+            ..note
+        },
+        TableCounters {
+            rows_visited: 0,
+            ..note
+        },
+        TableCounters {
+            sites_projected: 2,
+            ..note
+        },
+    ] {
+        let refused = reply(seed);
         assert_eq!(refused.len(), 1, "{refused:?}");
     }
     // The press to the detail rebuilt from the whole projection.

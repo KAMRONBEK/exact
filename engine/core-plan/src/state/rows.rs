@@ -770,7 +770,6 @@ impl Rows {
             bytes: self.bytes,
             ..Patch::default()
         };
-        let subject_changed = changed.iter().any(|c| self.subject.contains(c));
         #[cfg(exact_positions)]
         if let Some(column) = &self.column {
             let stationary = !subject_changed && writes.is_empty() && program.hook.is_none();

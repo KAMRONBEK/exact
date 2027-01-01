@@ -941,8 +941,8 @@ impl Forest {
             .map_err(|e| e.at(ReadSite::Region(region)))
     }
 
-    /// The region's subject where it has fewer than `least` items, with its reads in the
-    /// scope. The render of any other evaluates the subject again, and reports its trap.
+    /// A short list that benefits from a site per row, with its reads in the scope.
+    /// A kept list evaluates its subject with its own reads.
     pub(crate) fn short(
         &self,
         region: u32,
@@ -950,6 +950,9 @@ impl Forest {
         p: &Plan,
         scope: &mut dyn Scope,
     ) -> Option<Value> {
+        if self.independent_rows(p, region) {
+            return None;
+        }
         let earlier = scope.reads().map(|reads| reads.clone());
         let items = (self.region_exec(p, region))
             .and_then(|region| region.subject(p, scope, &mut Default::default()));

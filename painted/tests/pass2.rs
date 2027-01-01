@@ -237,16 +237,7 @@ fn smallest_forma_dial_input_keeps_the_diagnostic() {
 fn long_notes_list_keeps_offscreen_rows_with_their_clip() {
     use exact_engine_api::{Engine, Reply, Verdict};
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract");
-    let input = std::fs::read_to_string(&path).unwrap();
-    let mutated = input.replace(
-        "column position=\"absolute\" inset=0 testId=\"list\"",
-        "scroll position=\"absolute\" inset=0 testId=\"list\"",
-    );
-    assert_ne!(
-        mutated, input,
-        "apps/notes list container line changed; update pass2 scroll fixture"
-    );
-    let mut runner = start(contract::compile_path_source(&path, &mutated).unwrap());
+    let mut runner = start(contract::compile_path(&path).unwrap());
     let body = format!(
         "[{}]",
         (1..=80)
@@ -278,6 +269,12 @@ fn long_notes_list_keeps_offscreen_rows_with_their_clip() {
     let exact_painted::Clip::Rectangle((_, y, _, height)) = last.clip else {
         panic!("scroll clip")
     };
+    let button = s.parent(last.node).unwrap();
+    let port = s.parent(button).unwrap();
+    assert_eq!(
+        s.item(button).unwrap().node.width,
+        s.item(port).unwrap().node.width
+    );
     assert!(last.rectangle.1 >= y + height);
     assert_eq!(s.tables().sides.clips.len(), 1);
 }

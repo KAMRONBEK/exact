@@ -380,11 +380,11 @@ used	opcode.Record	738
 used	opcode.Refresh	36
 used	opcode.Rem	218
 used	opcode.RetryResource	2
-used	opcode.Return	54138
+used	opcode.Return	54140
 used	opcode.Send	97
 used	opcode.Some	131
 used	opcode.StoreSlot	2094
-used	opcode.Str	42468
+used	opcode.Str	42470
 used	opcode.Sub	1115
 used	opcode.Unit	1160
 used	opcode.Unwrap	1140
@@ -643,10 +643,10 @@ used	style.cursor	1
 used	style.cx	7
 used	style.cy	7
 used	style.direction	2
-used	style.display	3184
+used	style.display	3185
 used	style.fill	36
 used	style.flex_basis	548
-used	style.flex_direction	2067
+used	style.flex_direction	2068
 used	style.flex_grow	580
 used	style.flex_shrink	685
 used	style.flex_wrap	148
@@ -731,7 +731,7 @@ used	table.actions	969
 used	table.activity_slots	16
 used	table.args	1113
 used	table.arms	2334
-used	table.bindings	47353
+used	table.bindings	47355
 used	table.component_def_frames	13
 used	table.component_defs	26
 used	table.component_use_actions	66

@@ -46,11 +46,21 @@ fn counted_notes(n: usize, step: Option<NotesStep>) -> Vec<(String, i64)> {
     let decoded = decode(product::notes::BYTES);
     let mut readings = vec![];
     let e = product::notes::core(&decoded);
-    match step {
+    let sample = match step {
         Some(step) => notes_turn(e, n, step, |e| readings.push(counts(e))),
         None => notes_reply(e, n, |e| readings.push(counts(e))),
     };
-    delta(&readings[0], &readings[1])
+    let work = delta(&readings[0], &readings[1]);
+    if step.is_none() {
+        // The row fills the scroll port. A longer title leaves its button in place.
+        assert_eq!(sample.changed, 1, "only the title changes at {n} rows");
+        for (name, value) in &work {
+            if name == "layout.host_measurements" {
+                assert!(*value <= 1, "measured the title {value} times at {n} rows");
+            }
+        }
+    }
+    work
 }
 
 /// The flat law on the real plan (LLP 1190 C4): a Notes turn asks the driver for the same

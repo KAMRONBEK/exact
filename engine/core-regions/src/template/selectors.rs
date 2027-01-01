@@ -153,6 +153,36 @@ impl Forest {
         Ok(())
     }
 
+    /// A directly fetched list can use the decoder's changed positions even when short.
+    /// Keep sites within each row if a shared input could change just part of every row.
+    pub(super) fn independent_rows(&self, p: &Plan, region: u32) -> bool {
+        let row = &p.regions[region as usize];
+        if delivered::resource(&p.code_at(row.subject)).is_none()
+            || !delivered::own(&p.code_at(row.key))
+        {
+            return false;
+        }
+        let mut late = Deferred {
+            fills: true,
+            entered: vec![row.arms.start],
+            ..Deferred::default()
+        };
+        self.check_late(p, &mut late, &mut |code, owner| {
+            let depth = p.frame_cut(owner, Some(ArmsId(row.arms.start)));
+            for op in instructions_of(p.code_at(code)) {
+                let op = op.map_err(|_| String::new())?;
+                let arg = op.args[0] as u32;
+                match op.op {
+                    Opcode::LoadItem | Opcode::LoadIndex if depth.is_some_and(|d| arg <= d) => {}
+                    op if delivered::pure(op, arg) => {}
+                    _ => return Err(String::new()),
+                }
+            }
+            Ok(())
+        })
+        .is_ok()
+    }
+
     /// Whether `site`, or the content of an arm, can depend on the stack of the tab whose
     /// loop is `region`: anything under it, now or in a handler, reads more of the tab than
     /// its name. An incomplete proof answers `true`.
