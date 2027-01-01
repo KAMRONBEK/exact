@@ -178,9 +178,13 @@ fn routes(plan: &Plan, codes: Vec<Code>) -> bool {
 
 /// How a page outside admission keeps an early choice of this control, unless the start can give
 /// its element to another item, value or use.
-pub(crate) fn picks(plan: &Plan, node: &NodesRow) -> Option<super::Picks> {
+pub(crate) fn picks(plan: &Plan, node: &NodesRow, request: bool) -> Option<super::Picks> {
     let still = presses(plan).still;
-    (still || !held(plan, node)).then_some(super::Picks { still })
+    let conditional = !still && held(plan, node);
+    (!conditional || request).then_some(super::Picks {
+        still,
+        request: conditional,
+    })
 }
 
 /// A control's own press does not reach its ancestors. Stop at a marked parent
@@ -480,6 +484,9 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
 /// starts a new draft without replacing the commit.
 pub(crate) fn recorder(plan: &Plan, cold: ColdControls) -> String {
     let mut choices = BTreeSet::new();
+    // Choices in a changing branch need the same answer at activation.
+    // Unconditional choices still work when the browser rejects the answer.
+    let mut conditional = BTreeSet::new();
     let mut fields = BTreeSet::new();
     for (site, node) in plan.nodes.iter().enumerate() {
         if !plan
@@ -489,8 +496,13 @@ pub(crate) fn recorder(plan: &Plan, cold: ColdControls) -> String {
             continue;
         }
         match super::row_kind(plan, site, &node) {
-            1 if cold.picked.is_some() && picks(plan, &node).is_some() => {
-                choices.insert(site);
+            1 if cold.picked.is_some() => {
+                if picks(plan, &node, false).is_some() {
+                    choices.insert(site);
+                } else if cold.picked.is_some_and(|p| p.request) {
+                    choices.insert(site);
+                    conditional.insert(site);
+                }
             }
             2 if cold.mounted_reader => {
                 fields.insert(site);
@@ -504,6 +516,15 @@ pub(crate) fn recorder(plan: &Plan, cold: ColdControls) -> String {
             ("control.fields", !fields.is_empty()),
             ("control.choices", !choices.is_empty()),
         ],
+    )
+    .replace(
+        "/*control.conditional*/",
+        &optional(!conditional.is_empty(), || {
+            format!(
+                "if(/^({})$/.test(at))p.request=picks;",
+                places(&conditional)
+            )
+        }),
     )
     .replace("/*control.readers*/", &places(&fields))
     .replace("/*control.sites*/", &places(&choices))
@@ -525,7 +546,11 @@ pub(super) fn deliver(picks: super::Picks, cold: ColdControls) -> String {
             ("control.choices", cold.picked.is_some()),
         ],
     )
-    .replace("/*control.same*/", same);
+    .replace("/*control.same*/", same)
+    .replace(
+        "/*control.valid*/",
+        pick(picks.request, "&&(!p.request||p.request.answered)"),
+    );
     script.lines().map(str::trim).collect()
 }
 

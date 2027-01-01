@@ -10,7 +10,8 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..'), same = html => html;
 const TEXT = 'a</script><!--<script>\u2028b & "c" \\ d', LONG = 'long '.repeat(110000);
-let work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
+const paused = kind => ['controls', 'lazy-controls', 'shared-edits', 'stored'].includes(kind);
+let pause, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
 const listen = async handler => {
   const server = createServer(handler);
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -42,9 +43,16 @@ beforeAll(async () => {
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
     if (/^\/(regions|assets|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
     const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
+    if (pathname === '/picture.svg') return void response.writeHead(200, {'content-type': 'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
     if (!file) return void response.writeHead(404).end();
     const read = name => edit(readFileSync(join(work, name), 'utf8'));
-    response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy(read(join(kind, published)))}).end(read(file));
+    response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy(read(join(kind, published)))});
+    const html = read(file);
+    if (!paused(kind)) return void response.end(html);
+    const cut = html.indexOf('<script type="application/json" data-exact-answers');
+    assert.ok(cut >= 0, 'expected the answer block before activation');
+    pause.then(() => response.end(html.slice(cut)));
+    response.write(html.slice(0, cut));
   });
 }, 600000);
 afterAll(() => {
@@ -55,6 +63,8 @@ afterAll(() => {
 
 async function visit(check, {scripts = true, session = 'component', page: document = 'answered', seed = same, address = '/products/7'} = {}) {
   const context = await (await suiteBrowser(process.env.EXACT_REQUEST_ADOPTION_BROWSER ?? 'chromium')).newContext({javaScriptEnabled: scripts});
+  const {promise, resolve: resume} = Promise.withResolvers();
+  pause = promise;
   [kind, served, edit, asked, name] = [session, document, seed, [], 'Lamp 7'];
   try {
     const page = await context.newPage(), errors = [];
@@ -66,13 +76,96 @@ async function visit(check, {scripts = true, session = 'component', page: docume
     }).observe(document, {childList: true, subtree: true}));
     const reads = (id, text) => page.waitForFunction(([id, text]) =>
       document.querySelector(`[data-testid="${id}"]`)?.textContent === text, [id, text], {timeout: 5000});
-    await page.goto(site.origin + address, {waitUntil: 'networkidle'});
-    await check(page, reads);
+    await page.goto(site.origin + address, {waitUntil: paused(session) ? 'commit' : 'networkidle'});
+    await check(page, reads, resume);
     assert.deepEqual(errors, []);
   } finally {
+    resume();
     await context.close();
   }
 }
+
+test('activation keeps edits and media events on elements added by an answer', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Always').press('Space');
+  await page.getByLabel('Ready').press('Space');
+  await page.getByLabel('Choice').press('b');
+  await page.locator('summary').press('Enter');
+  await page.getByTestId('pane').evaluate(n => n.scrollTop = 42);
+  const field = page.getByLabel('Search');
+  await field.pressSequentially('ab');
+  await field.press('ArrowLeft');
+  await page.waitForFunction(() => document.images.length === 2 && [...document.images].every(n => n.complete), null, {polling: 20});
+  const snapshot = () => field.evaluate(n => [
+    n.value, n.selectionStart, n.selectionEnd, n === document.activeElement,
+    document.querySelector('[aria-label="Ready"]').checked,
+    document.querySelector('[aria-label="Always"]').checked,
+    document.querySelector('[aria-label="Choice"]').value,
+    document.querySelector('details').open, document.querySelector('[data-testid=pane]').scrollTop,
+  ]);
+  const before = await snapshot();
+  assert.deepEqual(before, ['ab', 1, 1, true, true, true, 'b', true, 42]);
+  resume();
+  await page.waitForLoadState('load');
+  assert.deepEqual(await snapshot(), before);
+  await page.getByTestId('save').click();
+  assert.equal(await page.getByTestId('save').textContent(), 'Saved');
+  await reads('always', 'Always true');
+  assert.equal(await page.getByTestId('result').textContent(), 'ab true b 1 1');
+}, {session: 'controls'}));
+
+test('a press keeps the choice recorded before it', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Ready').press('Space');
+  await page.getByRole('button', {name: 'Count'}).press('Enter');
+  resume();
+  await reads('count', 'Count 1');
+  await reads('result', ' true a 1 1');
+}, {session: 'controls'}));
+
+test('a deferred script keeps an edit on a field added by the answer', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Draft').fill('ab');
+  resume();
+  await reads('draft', 'ab/');
+}, {session: 'lazy-controls'}));
+
+test('a press waiting for a shared script reads the draft at the press', () => visit(async (page, reads, resume) => {
+  const loading = Promise.withResolvers(), start = Promise.withResolvers();
+  await page.route('**/regions/**', async route => {
+    loading.resolve();
+    await start.promise;
+    await route.continue();
+  });
+  resume();
+  try {
+    await loading.promise;
+    const field = page.getByLabel('Draft');
+    await field.fill('ab');
+    await page.getByText('Keep', {exact: true}).click();
+    await field.fill('cd');
+  } finally {
+    start.resolve();
+  }
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('draft').textContent(), 'cd/ab');
+}, {session: 'shared-edits'}));
+
+test('a reload ignores text restored without an edit in an answer-added field', () => visit(async (page, reads, resume) => {
+  resume();
+  await page.waitForLoadState('load');
+  const field = page.getByLabel('Draft');
+  await field.fill('saved');
+  await reads('draft', 'saved/');
+  const reload = Promise.withResolvers();
+  pause = reload.promise;
+  try {
+    await page.reload({waitUntil: 'commit'});
+    // Browsers can restore text during parsing without sending an input event.
+    await field.evaluate(n => n.value = 'restored');
+  } finally {
+    reload.resolve();
+  }
+  await page.waitForLoadState('load');
+  assert.equal(await field.inputValue(), 'saved');
+}, {session: 'stored'}));
 
 async function opens(page, reads) {
   assert.deepEqual(asked, [], 'the browser asks for nothing it was sent');
@@ -390,6 +483,16 @@ for (const session of ['public', 'public-numbered', 'public-numbered-members', '
   }, {session, address: '/details/8'}), 30000);
 
 const stale = html => html.replace(/ data-exact-plan="\w+"/, ' data-exact-plan="0"');
+test('a rejected answer leaves only unconditional choices to replay', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Always').press('Space');
+  await page.getByLabel('Available').press('Space');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(asked.toSorted(), again);
+  await reads('always', 'Always true');
+  assert.equal(await page.getByTestId('available').textContent(), 'Available false');
+}, {session: 'controls', seed: stale}));
+
 for (const [what, seed, address, session] of [
   ['another plan', stale],
   ['another plan in a lazy script', stale, undefined, 'lazy'],

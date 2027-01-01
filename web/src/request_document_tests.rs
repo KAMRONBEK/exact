@@ -829,3 +829,48 @@ fn serving_origin_accepts_only_an_origin_and_limits_plain_http_to_loopback() {
         Some("http://[::1]:8080")
     );
 }
+
+#[test]
+fn request_recorders_skip_other_routes_and_false_autoplay() {
+    let state = r#"  state checked = false
+  action tick(value: bool):
+    checked = value
+  action fail(message: string):
+    checked = false
+  action again"#;
+    let shop = r#"      if top(nav).name == "shop":
+        input type="checkbox" checked=checked change=tick aria-label="Ready"
+        image "/missing.png" alt="Missing" error=fail"#;
+    let product = r#"        if item.name != "":
+          video src="/clip.mp4" autoplay=false paused=false muted=true width=100 height=60
+          image "/picture.svg" alt="Picture" load=again
+        SaveButton()"#;
+    let source = replaced(&[
+        ("  action again", state),
+        ("      else:", shop),
+        ("        SaveButton()", product),
+    ]);
+    let page = render(&server(&source), "/products/7", LIMITS, found);
+    assert_eq!(page.status, 200);
+    assert!(page.html.contains("<video"));
+    let extra: Vec<_> = ["r._picks=", "e._media={error}", "navigator.userActivation"]
+        .into_iter()
+        .filter(|part| page.html.contains(part))
+        .collect();
+    assert!(extra.is_empty(), "{extra:?}");
+}
+
+#[test]
+fn an_unconditional_choice_needs_no_answer_to_replay() {
+    let state = r#"  state checked = false
+  action tick(value: bool):
+    checked = value
+  action again"#;
+    let view = r#"      input type="checkbox" checked=checked change=tick aria-label="Ready"
+      if open:"#;
+    let source = replaced(&[("  action again", state), ("      if open:", view)]);
+    let page = render(&server(&source), "/products/7", LIMITS, found);
+    assert_eq!(page.status, 200);
+    assert!(page.html.contains("r._picks="));
+    assert!(!page.html.contains("p.request.answered"));
+}

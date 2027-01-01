@@ -373,12 +373,12 @@ fn kinds(plan: &Plan, node: &NodesRow) -> Vec<&'static str> {
 }
 
 impl Early {
-    /// `props` are what the document prints for the element.
+    /// A request can add an element whose printed properties are unknown at publication.
     pub(crate) fn hear(
         &mut self,
         plan: &Plan,
         (site, node): (usize, &NodesRow),
-        props: &PropList,
+        props: Option<&PropList>,
         census: &Census,
     ) {
         let heard = kinds(plan, node);
@@ -400,8 +400,20 @@ impl Early {
         let sources = changes(PropId::Src) || changes(PropId::ImageSource) || listed;
         let paused = first_prop(plan, node, PropId::Paused).is_some();
         let needs = &mut self.needs;
-        needs.autoplay |= props.bool(PropId::Autoplay) == Some(true)
-            && (props.bool(PropId::Paused) == Some(true) || changes(PropId::Paused));
+        let possible = |id| {
+            props.map_or_else(
+                || {
+                    first_prop(plan, node, id).is_some_and(|row| {
+                        crate::expr::constant(plan, row.expr, &Scope::default())
+                            .and_then(|value| value.as_bool())
+                            != Some(false)
+                    })
+                },
+                |props| props.bool(id) == Some(true),
+            )
+        };
+        needs.autoplay |=
+            possible(PropId::Autoplay) && (possible(PropId::Paused) || changes(PropId::Paused));
         // A metadata or image action can control a player with no actions of its own.
         let times = changes(PropId::CurrentTime) || seeks(plan, node);
         needs.sources |= sources && (!silent || paused || times);

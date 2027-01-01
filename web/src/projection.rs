@@ -498,6 +498,18 @@ pub(crate) fn project_plan<'p>(
         context.ids.check(runner, context.census);
         return Ok(page);
     }
+    if live
+        && crate::request_answers::enabled(plan, context.census)
+        && (plan.facts.route_options.client_shell
+            || crate::regions::route_name(runner).is_ok_and(|name| {
+                plan.routes.iter().any(|route| {
+                    route.render == exact_plan::RenderPolicy::Request
+                        && plan.str(route.name) == name
+                })
+            }))
+    {
+        element::request_inputs(plan, runner, &mut page, context.census);
+    }
     page.cold.inert = crate::control::Inert::for_plan(plan);
     if crate::control::admission::outside(plan) {
         page.cold.leave(context.census.keeps_early);

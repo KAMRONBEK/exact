@@ -251,6 +251,90 @@ fn split() -> String {
     )
 }
 
+fn drafts(source: &str, persist: &str) -> String {
+    let state = format!(
+        r#"  state draft = ""{persist}
+  state kept = ""
+  action edit(value: string):
+    draft = value
+  action keep:
+    kept = draft
+  action follow"#
+    );
+    let view = r#"        if item.name != "":
+          input aria-label="Draft" value=draft input=edit
+          button "Keep" press=keep
+          text `${draft}/${kept}` testId="draft"
+        link href="/""#;
+    replace(
+        source,
+        &[
+            ("  action follow", &state),
+            (r#"        link href="/""#, view),
+        ],
+    )
+}
+
+fn controls() -> String {
+    let state = r#"  state draft = ""
+  state presses = 0
+  action count:
+    presses = presses + 1
+  state always = false
+  state available = false
+  action toggle(value: bool):
+    always = value
+  action mark(value: bool):
+    available = value
+  state checked = false
+  state choice = "a"
+  state failures = 0
+  state loads = 0
+  action edit(value: string):
+    draft = value
+  action tick(value: bool):
+    checked = value
+  action choose(value: string):
+    choice = value
+  action fail(message: string):
+    failures = failures + 1
+  action loaded:
+    loads = loads + 1
+  action again"#;
+    let view = r#"        if item.name != "":
+          input aria-label="Search" value=draft input=edit
+          input type="checkbox" checked=checked change=tick aria-label="Ready"
+          select value=choice change=choose aria-label="Choice":
+            option "Alpha" value="a"
+            option "Beta" value="b"
+          details:
+            summary "More"
+            text "Extra"
+          scroll height=40 overflow="auto" testId="pane":
+            column height=300 flex-shrink=0:
+              text "Tall"
+          image "/missing.png" loading="eager" alt="Missing" error=fail
+          image "/picture.svg" loading="eager" alt="Picture" load=loaded
+          text `${draft} ${checked} ${choice} ${failures} ${loads}` testId="result"
+        if item.name != "Hidden":
+          input type="checkbox" checked=available change=mark aria-label="Available"
+          text `Available ${available}` testId="available"
+        SaveButton()"#;
+    let tail = r#"          text "Product 7"
+      button "Count" press=count
+      text `Count ${presses}` testId="count"
+      input type="checkbox" checked=always change=toggle aria-label="Always"
+      text `Always ${always}` testId="always""#;
+    replace(
+        FIXTURE,
+        &[
+            ("  action again", state),
+            ("        SaveButton()", view),
+            ("          text \"Product 7\"", tail),
+        ],
+    )
+}
+
 /// The state of the root, which makes a session of another kind.
 fn root_state() -> String {
     let source = replace(
@@ -358,8 +442,12 @@ fn publish_request_adoption() {
             include_str!("request-adoption/scroll.contract").to_owned(),
         ),
         ("root", root_state()),
+        ("controls", controls()),
+        ("shared-edits", drafts(&mutation(FIXTURE), "")),
+        ("stored", drafts(FIXTURE, " persist")),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
+        ("lazy-controls", drafts(&lazy(), "")),
         ("shared", mutation(FIXTURE)),
         ("split", split()),
         ("told", told()),
@@ -415,7 +503,13 @@ fn publish_request_adoption() {
         assert_eq!(built.exit_code, 0, "{built:?}");
         let files = matches!(
             name,
-            "lazy" | "shared" | "split" | "shell-split" | "shell-guarded-split"
+            "lazy"
+                | "lazy-controls"
+                | "shared"
+                | "shared-edits"
+                | "split"
+                | "shell-split"
+                | "shell-guarded-split"
         );
         assert_eq!(site.join("regions").is_dir(), files, "{name}");
         let server = request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"));

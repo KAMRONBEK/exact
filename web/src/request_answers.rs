@@ -64,7 +64,7 @@ pub(crate) fn check(digest: &str) -> String {
 
 /// The reader for a page whose runtime is `js`. It runs before the guards, and again after them
 /// for what they held. A start that is only `asked` for its views reads too, and starts no wait.
-pub(crate) fn reader(plan: &Plan, js: &str, asked: bool) -> String {
+pub(crate) fn reader(plan: &Plan, js: &str, asked: bool, choices: bool) -> String {
     let check = check(&crate::web_keep::plan_digest12(plan));
     let live = crate::live_reads::enabled(plan);
     let shell = plan.facts.route_options.client_shell;
@@ -91,6 +91,11 @@ pub(crate) fn reader(plan: &Plan, js: &str, asked: bool) -> String {
     let pages = rows_with_pages.any(|row| {
         app_read(plan, row) && crate::app_data::client::answers_once(plan, plan.str(row.source))
     });
+    let accepted = format!(
+        "{}{}",
+        pick(shell, "answered=true;"),
+        pick(choices, "if(r._picks)r._picks.answered=true;"),
+    );
     crate::events::compact_script(include_str!("request-answers.js"))
         .replace(
             "/*address*/entry.request.url",
@@ -132,7 +137,7 @@ pub(crate) fn reader(plan: &Plan, js: &str, asked: bool) -> String {
         // A client shell adopts no markup of another address.
         .replace("/*asked*/", pick(asked, "asked"))
         .replace("/*shell*/", pick(shell, "let answered=false;"))
-        .replace("/*answered*/", pick(shell, "answered=true;"))
+        .replace("/*answered*/", &accepted)
         .replace(
             "/*feeds*/",
             pick(live, choose(asked, "if(!asked)feedAsks();", "feedAsks();")),

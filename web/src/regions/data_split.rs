@@ -401,22 +401,29 @@ fn capture(
 ) -> String {
     let media = cold.media;
     let logged = cold.media_log && cold.edits();
-    // Only fields in the opening markup can receive edits before activation.
-    let mut fields = BTreeSet::new();
+    // A request answer can add fields to the published markup before the boot runs.
+    let mut tags = cold.request_fields;
     for tag in markup.split(|&b| b == b'<').skip(1) {
-        match tag.split(|&b| b == b' ' || b == b'>').next() {
-            Some(b"input") => fields.insert("input:not([type=file])"),
-            Some(b"select") => fields.insert("select"),
-            Some(b"textarea") => fields.insert("textarea"),
-            _ => continue,
-        };
+        tags.include(
+            tag.split(|&b| b == b' ' || b == b'>')
+                .next()
+                .unwrap_or_default(),
+        );
     }
+    let fields = resource::comma(
+        [
+            (tags.input, "input:not([type=file])"),
+            (tags.select, "select"),
+            (tags.textarea, "textarea"),
+        ]
+        .into_iter()
+        .filter_map(|(present, selector)| present.then_some(selector)),
+    );
     let named = media || cold.deferred || !setup.is_empty() || !fields.is_empty();
     let values = if fields.is_empty() {
         "[]".to_owned()
     } else {
-        let selector = resource::comma(fields);
-        format!("[...r.querySelectorAll('{selector}')].map(n=>[n,n.value,n.checked])")
+        format!("[...r.querySelectorAll('{fields}')].map(n=>[n,n.value,n.checked])")
     };
     format!(
         concat!(

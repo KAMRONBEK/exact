@@ -152,7 +152,12 @@ pub(super) fn activate(
     let asks = js.len();
     let views = guards && data_module && plan.facts.route_options.client_shell;
     if answers {
-        let reader = crate::request_answers::reader(plan, js, views);
+        let reader = crate::request_answers::reader(
+            plan,
+            js,
+            views,
+            page.cold.picks.is_some_and(|p| p.request),
+        );
         let read = crate::request_answers::READ;
         opening = format!("{read}{opening}{}", pick(guards, read));
         if views {

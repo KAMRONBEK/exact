@@ -637,7 +637,7 @@ fn fixed_entry(runner: &DevStyleSnapshot, opening: Option<String>) -> Result<Str
     ))
 }
 
-fn route_name(runner: &DevStyleSnapshot) -> Result<String, String> {
+pub(crate) fn route_name(runner: &DevStyleSnapshot) -> Result<String, String> {
     let Value::Record(fields) = top(runner)? else {
         return Err("region entry".into());
     };

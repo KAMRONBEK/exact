@@ -24,7 +24,7 @@ for(const type of ['input','change'])r.addEventListener(type,e=>{
   const at=picks.site(n.dataset.k??n.dataset.x);
   if(!at)return;
   const p=picks.get(n)??{at,site:picks.site};
-  p[type]=picks.wake=1;
+  /*control.conditional*/p[type]=picks.wake=1;
   p.value=n[p.key=n.type==='checkbox'?'checked':'value'];
   held.set(n,p);
   put(n,p);

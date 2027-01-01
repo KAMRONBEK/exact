@@ -238,42 +238,18 @@ pub(super) fn open(
     let enabled = interactive
         && node.props.bool(PropId::Disabled) != Some(true)
         && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
-    let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
-    let handles = |event| plan.events(&authored).any(|kind| kind == event);
     page.media
-        .hear(plan, (site.0 as usize, &authored), node.props, census);
-    let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
-    let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
-    if plan.router.is_some()
-        && enabled
-        && kind == 1
-        && !reader
-        && nodes::bound_value(plan, &authored)
-    {
-        page.cold.unread = true;
-        page.cold_unread.push(site.0);
-    }
-    page.cold.choice_reader |= enabled && kind == 1 && reader;
-    page.cold.select_reader |= enabled && kind == 1 && reader && tag == "select";
-    page.cold.checked_reader |= enabled
-        && kind == 1
-        && reader
-        && node
-            .props
-            .str(PropId::Type)
-            .is_some_and(|kind| matches!(kind, "checkbox" | "switch"));
-    page.cold.calendar_reader |= enabled
-        && kind == 1
-        && reader
-        && matches!(
-            node.props.str(PropId::Type),
-            Some("date" | "time" | "datetime-local")
-        );
-    page.cold.range_reader |=
-        enabled && kind == 1 && reader && node.props.str(PropId::Type) == Some("range");
-    page.cold.mounted_reader |= text_reader;
-    page.cold.reader |= enabled && text_reader;
-    page.cold.starts |= handles(exact_plan::EventKind::Compositionstart);
+        .hear(plan, (site.0 as usize, &authored), Some(node.props), census);
+    let (kind, persisted) = early_controls(
+        plan,
+        page,
+        census,
+        (site.0 as usize, &authored),
+        tag,
+        node.props.str(PropId::Type),
+        Some((enabled, *live)),
+    );
+    let handles = |event| plan.events(&authored).any(|kind| kind == event);
     let control_press = plan.router.is_some() && kind == 1;
     let records_press =
         enabled && (tag == "button" || control_press) && handles(exact_plan::EventKind::Press);
@@ -290,13 +266,6 @@ pub(super) fn open(
     page.cold.pressed |= queued;
     page.cold.labelled |= queued && labelled;
     page.cold.focuses |= queued && crate::control::large_presses::presses(plan).focuses;
-    if enabled && kind == 1 && reader {
-        let own_script = !census.split_regions && census.literal_window.is_none();
-        if own_script && crate::control::admission::outside(plan) {
-            let kept = crate::control::large_presses::picks(plan, &authored);
-            page.cold.picked = page.cold.picked.or(kept);
-        }
-    }
     let reset = optional(pressable, || props::pressable_reset(plan, site.0 as usize));
     let default_css =
         nodes::default_css(node.node_type, tag, node.style.mask.has(StyleId::OverflowY));
@@ -360,10 +329,6 @@ pub(super) fn open(
     page.sides.pair |= crate::live_replies::pairs_face_colors(plan, site.0 as usize);
     if *live && !page.sides.pair && crate::bindings::styles::has_live_shadow(plan, site) {
         census.mounted_shadows.insert(site.0 as usize);
-    }
-    if *live && matches!(node.node_type, NodeType::Control | NodeType::TextInput) && kind != 0 {
-        page.cold.mounted = true;
-        page.cold.discrete |= kind == 1;
     }
     let mut custom = String::new();
     let mut row_id = String::new();
@@ -453,8 +418,7 @@ pub(super) fn open(
         page.cold.gesture_values = true;
         attrs.push_str(&format!(" data-gesture-slot=\"{slot}\""));
     }
-    if *live && text_reader && crate::web_persist::persisted_field(plan, census, site.0 as usize) {
-        page.cold.persisted_text = true;
+    if persisted {
         attrs.push_str(" data-exact-persist");
     }
     attrs.push_if(
@@ -1057,4 +1021,101 @@ fn cold_presents_modal(
             next.props.str(PropId::NavigationKey),
             pattern_cover,
         )
+}
+
+// The published script also serves the settled document. An answer can mount any
+// branch of the route before the browser starts reading the page.
+pub(super) fn request_inputs(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    page: &mut Page,
+    census: &crate::census::Census,
+) {
+    // A client shell serves every address. A route document has one known route name.
+    let mut route = plan.selection();
+    if !plan.facts.route_options.client_shell {
+        route.facts.route_arms = Some(crate::regions::selection(plan, runner)).into();
+    }
+    for (site, node) in plan.view_nodes() {
+        if !crate::regions::included(&route, node.parent, node.arm) {
+            continue;
+        }
+        page.media.hear(plan, (site, &node), None, census);
+        if !matches!(
+            NodeType::from_wire(node.node_type),
+            Some(NodeType::TextInput | NodeType::Control)
+        ) {
+            continue;
+        }
+        if let Ok((tag, _)) = nodes::plan_element(plan, &node) {
+            let input_type = props::literal(plan, site, PropId::Type);
+            page.cold.request_fields.include(tag.as_bytes());
+            early_controls(
+                plan,
+                page,
+                census,
+                (site, &node),
+                &tag,
+                input_type.as_deref(),
+                None,
+            );
+        }
+    }
+    page.cold_unread.sort_unstable();
+    page.cold_unread.dedup();
+}
+
+fn early_controls(
+    plan: &Plan,
+    page: &mut Page,
+    census: &crate::census::Census,
+    (site, authored): (usize, &exact_plan::NodesRow),
+    tag: &str,
+    input_type: Option<&str>,
+    mounted: Option<(bool, bool)>,
+) -> (u8, bool) {
+    let kind = crate::control::row_kind(plan, site, authored);
+    let (enabled, live) = mounted.unwrap_or((true, true));
+    let handles = |event| plan.events(authored).any(|kind| kind == event);
+    let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
+    let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
+    if plan.router.is_some()
+        && enabled
+        && kind == 1
+        && !reader
+        && nodes::bound_value(plan, authored)
+    {
+        page.cold.unread = true;
+        page.cold_unread.push(site as u32);
+    }
+    page.cold.mounted_reader |= text_reader;
+    page.cold.reader |= enabled && text_reader;
+    page.cold.starts |= handles(exact_plan::EventKind::Compositionstart);
+    if enabled && kind == 1 && reader {
+        page.cold.choice_reader = true;
+        page.cold.select_reader |= tag == "select";
+        page.cold.checked_reader |= matches!(input_type, Some("checkbox" | "switch"));
+        page.cold.calendar_reader |= matches!(input_type, Some("date" | "time" | "datetime-local"));
+        page.cold.range_reader |= input_type == Some("range");
+        let own_script = !census.split_regions && census.literal_window.is_none();
+        if own_script && crate::control::admission::outside(plan) {
+            let kept = crate::control::large_presses::picks(plan, authored, mounted.is_none());
+            if let Some(picks) = kept {
+                page.cold.picked.get_or_insert(picks).request |= picks.request;
+            }
+        }
+    }
+    if live
+        && matches!(
+            NodeType::from_wire(authored.node_type),
+            Some(NodeType::TextInput | NodeType::Control)
+        )
+        && kind != 0
+    {
+        page.cold.mounted = true;
+        page.cold.discrete |= kind == 1;
+    }
+    let persisted = live && text_reader && crate::web_persist::persisted_field(plan, census, site);
+    page.cold.persisted_text |= persisted;
+    (kind, persisted)
 }
