@@ -24,7 +24,7 @@ Each compiled language uses a fixed file name beside `app.contract`:
 | [Laser S](laser-s.md) | `app.lsr` | macOS, iOS, watchOS, widgets, Android, Web, Linux, `exact test` | Refused: Windows |
 | [Blood](blood.md) | `app.blood` | macOS, iOS, watchOS, widgets, Web, Linux, Windows, `exact test` | Refused: Android |
 | [Swift](swift.md) | `app.swift` | macOS 14.0+, iOS 16.0+, watchOS 26.0+, widgets, Android, Web, Linux, Windows, `exact test` | None |
-| [Kotlin](kotlin.md) | `app.kt` | macOS, iOS, Android (API 29+), Web (Wasm-GC), Linux, Windows, `exact test` | Not yet: watchOS |
+| [Kotlin](kotlin.md) | `app.kt` | macOS, iOS, Android (API 29+), Web (Wasm-GC), Linux, Windows (x64), `exact test` | Not yet: watchOS, Windows Arm |
 
 - **Apple minimum versions for `app.swift`:** requires macOS 14.0+, iOS 16.0+,
   or watchOS 26.0+. `exact check` refuses lower `host.macos.minimumOS` or

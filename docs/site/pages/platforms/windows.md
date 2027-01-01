@@ -51,7 +51,7 @@ cargo install --locked --path host/windows/app --bin exact-windows-video --featu
 
 `exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). `exact-windows-video` also [plays video](#play-part-of-a-video). All four run `app.ts`, as `exact-windows-script` does. These five need LLVM’s `clang-cl` and the [TypeScript tools](../start.md#typescript-tools). Before building them, set `CC_aarch64_pc_windows_msvc=clang-cl` on Arm or `CC_x86_64_pc_windows_msvc=clang-cl` on x64. Skip them if your apps have no `app.ts`, no `iframe`, no declared stream, no WebSocket and no video: `exact setup` then names them as missing, and other apps still build.
 
-An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, or `app.blood`) uses one of four compiled-code runners and places `exact_app_code.dll` beside it, unless the app also needs a compiled host program below. Install them from the clone in the same PowerShell window (the two `script` runners also need the `clang-cl` setting above):
+An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.blood`, `app.swift`, or, on x64 only, `app.kt`) uses one of four compiled-code runners and places `exact_app_code.dll` (and, for `app.swift`, the Swift runtime DLLs) beside it, unless the app also needs a compiled host program below. Install them from the clone in the same PowerShell window (the two `script` runners also need the `clang-cl` setting above):
 
 ```powershell
 cargo install --locked --path host/windows/app --bin exact-windows-app-code --features app-code
@@ -62,7 +62,7 @@ cargo install --locked --path host/windows/app --bin exact-windows-script-app-co
 
 Building most apps copies one of these programs and compiles nothing in C++ or Rust. These apps compile a program of their own on your computer:
 
-- An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, or `app.blood`) that also uses host services (timers, life, secrets, files, or background work), an `iframe`, declared streams, `pictureCache`, declared sounds, a custom sidebar, `share`, pull to refresh, native modules, a GPU canvas, Rust query crates, `"renderer": "uniform"`, or a single-file `.exe` release below.
+- An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.blood`, `app.swift` except as a single-file `.exe`, or, on x64 only, `app.kt`) that also uses host services (timers, life, secrets, files, or background work), an `iframe`, declared streams, `pictureCache`, declared sounds, a custom sidebar, `share`, pull to refresh, native modules, a GPU canvas, Rust query crates, `"renderer": "uniform"`, or a single-file `.exe` release below.
 - An app that [answers resources and mutations in Rust](../rust-data.md#live-queries). Use the same checkout for the CLI and both Exact dependencies.
 - An app that uses a native module, such as one that [calls Win32](#call-win32) or pastes a picture with [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
@@ -91,7 +91,9 @@ The build writes a folder, `target/exact-windows/build/<app.name>/`, with the ap
 
 Add `--release` to also write a zip of the folder. The build checks the program and its native libraries for Visual C++ runtime DLLs that the app would need on another computer. If it names an installed `exact-windows-*` program, [reinstall that program](#install-the-tools) with the static runtime flag. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
-For an app with compiled app code, a Rust surface, live Rust queries, a native module, declared sounds, pull to refresh or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
+For an app with compiled app code, a Rust surface, live Rust queries, a native module, declared sounds, pull to refresh or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. An app that uses `app.swift` cannot do this. It needs the Swift runtime DLLs beside its program, so the build refuses an `--out` name ending in `.exe`. Leave out `--out` or name a folder, then share the app’s folder or the zip that `--release` writes, as [Swift on Windows](../swift.md#where-it-runs) describes.
+
+For example, from the meter app’s folder run
 
 ```powershell
 exact build windows --release --out Meter.exe
@@ -230,7 +232,9 @@ The menu is the system's own, so it can reach past the window's edge and styles 
 
 The menu opens below the button. To put it below a larger box, as here, give the box an `anchor-name` and use the same `position-anchor` on the menu. If that box is gone, the menu opens at the button. It does not open while all its buttons are hidden, or while neither the box nor the button is in view. An open menu follows its anchor when the page moves. A literal `position-area`, such as `right` or `block-end span-inline-end`, chooses another side.
 
-Point at **More** or select it and press Right or Enter. Left returns to the parent menu. Give **More** the submenu’s literal ID in `popovertarget` and put the `press` on the items inside it. A menu holds buttons with text or an `aria-label`, and `hr` lines. It shows `disabled` and `aria-checked`. Choosing a command closes the whole menu. An [icon in the notification area](#put-an-icon-in-the-notification-area) needs a separate menu with no submenus.
+Point at **More** or select it and press Right or Enter. Left returns to the parent menu. Give **More** the submenu’s literal ID in `popovertarget` and put the `press` on the items inside it. A menu holds buttons with text or an `aria-label`, and `hr` lines. It shows `disabled` and `aria-checked`.
+
+A button in the menu can also hold a `symbol:` image, which Windows draws beside the label. Write its source as a literal or a choice between literals, such as `image (pinned ? "symbol:star" : "symbol:add") alt=""`. In a menu on the page, the check refuses any other picture. Choosing a command closes the whole menu. An [icon in the notification area](#put-an-icon-in-the-notification-area) needs a separate menu with no submenus.
 
 **Open a menu with a right click.** Name the menu in `contextPopover` on the element. A `contextmenu` action runs first, so it can note which item was clicked:
 
@@ -254,7 +258,7 @@ component App:
 
 The menu opens at the pointer. A held finger does the same. The Menu key and Shift+F10 open it below the focused element, which needs the keyboard focus, as a `button`, a `link` or an element with a `tabindex` can have. If the action calls `preventDefault()`, the menu stays closed, though a web page still opens it. The element can lie inside another one: the closest action runs, and the closest `contextPopover` names the menu. An empty name opens none. `exact check windows` refuses a `contextPopover` that names a panel or the menu of an icon, and one on a text field, on a `text` inside another `text`, on or in a hint or a system menu, or on an icon in the notification area.
 
-**Open a panel.** For a field, picture or link, leave off `role="menu"`. Here **Choose** opens a panel beside the whole start date row. **Done** closes it and the date stays on the page.
+**Open a panel.** For a field, a link or a picture other than a button's `symbol:` image, leave off `role="menu"`. Here **Choose** opens a panel beside the whole start date row. **Done** closes it and the date stays on the page.
 
 ```contract
 component App:
@@ -385,7 +389,7 @@ component App:
         text "Done"
 ```
 
-A click on the icon runs `press`. A right click opens the menu that `popovertarget` names, and so does a click when the button has no `press`. The menu holds buttons and `hr` lines, and shows `disabled` and `aria-checked`. Its last row ends the app. It reads **Exit**, or in another language the word that Windows uses for closing a window. To write your own, leave it out with `-exact-menu-remove="status-quit"` on the root view and add a button that calls `close()`.
+A click on the icon runs `press`. A right click opens the menu that `popovertarget` names, and so does a click when the button has no `press`. The menu holds buttons and `hr` lines, and shows `disabled` and `aria-checked`. A `symbol:` image in a button shows beside its label. The menu's last row ends the app. It reads **Exit**, or in another language the word that Windows uses for closing a window. To write your own, leave it out with `-exact-menu-remove="status-quit"` on the root view and add a button that calls `close()`.
 
 The icon is the button's first `image` or `svg`. A `symbol:` image takes the color of the taskbar's text. Pointing at the icon shows the button's `title`, or its label when it has none.
 
@@ -778,7 +782,7 @@ $to.Dispose(); $copy.Dispose()
 | Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part or a list of cuts, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these transforms, [`visibility`](../motion.md#hide-a-panel-after-it-has-closed), `opacity` and `background-color`, also on exit. | Transitions and `keyframes` of other properties, `-exact-layout-transition`, `sharedElement`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
-| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, menus that `contextPopover` names, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, fields, pictures and links inside a system menu, and `selectionStart` and `selectionEnd` in `showPopover` |
+| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, menus that `contextPopover` names, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, fields, links and pictures other than a `symbol:` image in a button inside a system menu of the page, and `selectionStart` and `selectionEnd` in `showPopover` |
 | Commands | `copyText`, `openURL`, `saveFile` with text, [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file) from a press, `setScheme`, [`setMode`](../forma.md#app-modes), [`setDial`](../forma.md#let-a-person-change-a-dial), [`setLocale`](../contract.md#translated-text), [`setSelectionRange` and `setRangeText`](../contract-grammar.md#focus-and-selection), `motion(id, then=action)`, `motion(transition="none")`, `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `setSelectionRange` with `then=` and `openWindow` |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
 | Keys | [`keydown` and `keycapture`](../interactions.md#keyboard), [`focusin` and `focusout`](../contract-grammar.md#focus) from text fields, `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) and [radio groups](../controls.md#tabs-and-segmented-choices) | `keyup` |

@@ -2,7 +2,7 @@
 
 An app's `app.blood` holds Blood 0.0.28 functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.blood` to machine code on macOS, iOS, watchOS, widgets, Linux, and Windows, and to freestanding WebAssembly on the web. An app with `app.blood` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Blood's algebraic effects (`needs { exact.Host }`), checked failure rows (`fails { exact.Error }`), ownership and bounds checking, and fast native or WebAssembly binaries for your app logic. An app can combine `app.blood` with `app.ts` and other [compiled languages](compiled-app-code.md); each source or direct function lives in one file.
+Use it when you want Blood's algebraic effects (`needs { exact.Host }`), checked failure rows (`fails { exact.Error }`), ownership and bounds checking, and fast native or WebAssembly binaries for your app logic. An app can combine `app.blood` with `app.ts` and other [compiled languages](compiled-app-code.md). On Windows, Blood and Kotlin cannot be in one app. Each source or direct function lives in one file.
 
 `app.blood` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 

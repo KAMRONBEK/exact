@@ -143,7 +143,7 @@ component App:
       button "Reset" destructive=true press=reset
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add one" and "Reset" use the host's buttons, and "Add five" is a plain box.
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. "Add one" and "Reset" use the host's buttons, and "Add five" is a plain box.
 
 `destructive=true` marks a button that deletes or discards. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. For example, a plain iOS button outside a list can keep its accent color when the role changes. An authored color or tint keeps the role. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
 
@@ -153,9 +153,14 @@ Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordere
 
 The web accepts `buttonStyle` and ignores it: every style is the browser's plain button. To draw a prominent button there, give the button its own `background-color` in place of `buttonStyle`. If a condition chooses the style, as in `buttonStyle=(on ? "bordered-prominent" : "bordered")`, nothing on the web shows the choice, and `exact check web` warns with `web.button-style-ignored`.
 
-On Windows, `button "Review now" buttonStyle="bordered-prominent" press=review` is filled with the nearest `accent-color` while the button is enabled. Its label is black or white, whichever has more contrast. In a Windows contrast theme, the button takes the theme's highlight colors instead.
+Windows accepts all twelve styles, as a literal or a choice between literals such as `buttonStyle=(on ? "bordered-prominent" : "bordered")`. It draws them in four ways:
 
-`exact check windows` refuses every other `buttonStyle`, and a value chosen by a condition, so omit `buttonStyle` there for the standard button. To keep another style on the other hosts, write the button twice, under `if page.platform == "windows":` and `else:`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
+- `filled`, `bordered-prominent`, `prominent-glass` and `prominent-clear-glass` fill the button with the accent. The label is black or white, whichever has more contrast.
+- `tinted` and `bordered-tinted` draw a light wash of the accent behind a label in the accent.
+- `plain` and `borderless` show the label alone, in the accent.
+- `gray`, `bordered`, `glass` and `clear-glass` draw the standard button.
+
+On Windows, the accent is the nearest `accent-color`, then the `AccentColor` of the app's Forma design, then the desktop accent. A disabled filled or tinted button looks like a standard disabled button, and a disabled `plain` or `borderless` button shows its label in gray. In a Windows contrast theme, every style looks like the standard button, in the theme's button colors.
 
 On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` is filled with the nearest `accent-color`, or else with the `AccentColor` of the app's Forma design, or else with the system's accent. So are `filled`, `prominent-glass` and `prominent-clear-glass`. AppKit draws a dark label on a light accent and a white one on the others, and leaves the accent out in a window that is not the key window. A disabled `filled` or `bordered-prominent` button is the system's grey. AppKit keeps the button’s natural size and draws its pressed and disabled states. If you lower `opacity` on a disabled prominent button, that value controls the dimming. The style leaves the window’s default action and Return key behavior unchanged.
 
@@ -415,7 +420,7 @@ component Search(name: string, longHint: string, shortHint: string):
     input type="search" aria-label=name placeholder=[longHint, shortHint]
 ```
 
-You can pass translated strings to `Search` or write `placeholder=[t("long"), t("short")]` directly. When the language changes, the field chooses again even at the same width. It keeps the text and selection. The hint appears when the field is empty. Each line break becomes a space. Use nonempty literals. The field skips empty translations and shows no hint if all are empty.
+You can pass translations or other string expressions to `Search` or write `placeholder=[t("long"), t("short")]` directly. When the language changes, the field chooses again even at the same width. It keeps the text and selection. The hint appears when the field is empty. Each line break becomes a space. Use a nonempty list and nonempty string literals. The field skips empty translations and computed strings and shows no hint if all are empty.
 
 Use one string for a `textarea`, a field with `field-sizing="content"` or a field in a `header`, directly in a bottom toolbar or in an alert dialog. On macOS, Android, Linux, Windows and the terminal, use one string for every field. To share the component, put `placeholder=shortHint` in its `.contract` file and the list in its `.ios.contract` and `.web.contract` files. Load it [by platform](contract.md#use-another-file-on-one-platform).
 
@@ -1534,7 +1539,7 @@ component App:
 
 With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in `app.json`, this app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows. Plain `exact check` and `exact check macos` warn that macOS draws the switch and the slider in the system accent. Without the `host` keys, `exact check` does not warn.
 
-`caret-color` colours the insertion point in the text fields of an element, on the web, iOS, macOS, Android and Linux. On iOS the selection, its handles and the button above the keyboard take the same colour, because UIKit draws them all in the tint of the field.
+`caret-color` colours the insertion point in the text fields of an element, on the web, iOS, macOS, Android, Linux and Windows (except in a Windows contrast theme, which keeps the system's caret). On iOS the selection, its handles and the button above the keyboard take the same colour, because UIKit draws them all in the tint of the field.
 
 ## Content helpers
 
