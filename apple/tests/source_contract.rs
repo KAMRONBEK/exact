@@ -56,6 +56,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "restart",
     "restoration",
     "reveal",
+    "row-cull",
     "screen-turn",
     "scroll",
     "search",

@@ -567,10 +567,11 @@ pub(super) fn link(
             return Err(message.into());
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
+        hooks.select_row_cull(&manifest.json, scroll, &mut sources);
         // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
-            canvas
+            canvas || hooks.cull_rows
                 || own.config.uniform
                 // A UI test asks a scroller of the appearance's file for its list.
                 || (hooks.test_identifiers && scroll)
@@ -581,10 +582,8 @@ pub(super) fn link(
                 || flags.nav_chrome,
             &mut sources,
         );
-        sources.swift(
-            navigation && appearance && hooks.native_tab_bar,
-            "tabs/ListPlace",
-        );
+        let list_place = navigation && appearance && hooks.native_tab_bar;
+        sources.swift(list_place, "tabs/ListPlace");
         let rounded_clips = enabled(selection::rounded_clips);
         sources.swift(appearance && rounded_clips, "clip/RoundedClip");
         let plan_paints = selection::emits_paint(&plan);

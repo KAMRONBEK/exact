@@ -695,6 +695,7 @@ pub(super) struct SwiftHooks {
     pub ordered_materials: bool,
     pub recycled_glass_groups: bool,
     pub row_raster: bool,
+    pub cull_rows: bool,
     pub geometry_only: bool,
     pub worker_engine: bool,
     pub scroll: bool,
@@ -1016,6 +1017,7 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias ModelCanvasBase = {}", self.world_base());
         }
         self.emit_scroll_links(out);
+        self.emit_row_cull(out);
         if self.scroll
             && !self.canvas
             && (self.owner.sibling_scrolls || self.owner.status_bar_ports || self.owner.reloadable)

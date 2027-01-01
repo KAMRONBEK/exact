@@ -244,6 +244,27 @@ impl super::LayoutPan {
 }
 
 impl SwiftHooks {
+    pub(in crate::build) fn select_row_cull(
+        &mut self,
+        manifest: &serde_json::Value,
+        scroll: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        self.cull_rows = scroll && manifest["apple"]["cullRows"] == true;
+        sources.swift(self.cull_rows, "row-cull/RowCull");
+    }
+
+    pub(super) fn emit_row_cull(&self, out: &mut String) {
+        if self.cull_rows {
+            out.push_str(include_str!("../../../row-cull/Hooks.swift"));
+            out.push_str(if self.development {
+                "let rowCullDevelopment = true\n"
+            } else {
+                "let rowCullDevelopment = false\n"
+            });
+        }
+    }
+
     pub(in crate::build) fn gesture_companions(
         &self,
         plan: &exact_plan::Plan,
