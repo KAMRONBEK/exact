@@ -69,6 +69,9 @@ impl BodyFont {
 /// (LLP 1064 D5). Zero allocation when `transform == 0`.
 pub fn apply_text_transform(text: &str, transform: u8) -> alloc::borrow::Cow<'_, str> {
     use alloc::{borrow::Cow, string::String};
+    if !cfg!(exact_text_transform) {
+        return Cow::Borrowed(text);
+    }
     match transform {
         1 => Cow::Owned(text.to_uppercase()),
         2 => Cow::Owned(text.to_lowercase()),

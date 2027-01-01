@@ -150,6 +150,20 @@ fn image_results_link_only_the_selected_callbacks() {
 }
 
 #[test]
+fn only_a_fixed_core_product_can_separate_image_events() {
+    use core_product::{Own, Selected};
+
+    let action = BuildAction::LinkOwn(Own::Core);
+    let mut fixed = Selected::of(&action);
+    assert!(fixed.separate_image_events(false));
+    assert!(!fixed.separate_image_events(true));
+    assert!(!Selected::for_build(&action, true).separate_image_events(false));
+    fixed.config.uikit.delivery_check = true;
+    assert!(!fixed.separate_image_events(false));
+    assert!(!Selected::of(&BuildAction::LinkOwn(Own::DynamicCore)).separate_image_events(false));
+}
+
+#[test]
 fn only_a_load_action_with_a_parameter_links_the_source_size() {
     use core_product::{Own, Selected};
 
@@ -167,7 +181,7 @@ fn only_a_load_action_with_a_parameter_links_the_source_size() {
         let mut host = Selected::of(&BuildAction::LinkOwn(Own::Core));
         host.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
             .unwrap();
-        let archive = CoreArchivePlan {
+        let mut archive = CoreArchivePlan {
             images: true,
             target: "aarch64-apple-ios".into(),
             catalogue: "rust-native-images".into(),
@@ -185,6 +199,16 @@ fn only_a_load_action_with_a_parameter_links_the_source_size() {
             reads
         );
         assert_eq!(swift.contains("let size: CGSize?"), reads);
+        archive.select_controls(&hooks);
+        assert!(!archive.product_rustflags().contains(&"exact_image_events"));
+        archive.catalogue = "rust-typography-images".into();
+        let flags = archive.product_rustflags();
+        assert!(flags.contains(&"exact_image_events"));
+        assert!(!flags.contains(&"exact_native"));
+        assert_eq!(flags.contains(&"exact_load_sizes"), reads);
+        hooks.image_events = ImageEvents::default();
+        archive.select_controls(&hooks);
+        assert!(!archive.product_rustflags().contains(&"exact_image_events"));
     }
 }
 

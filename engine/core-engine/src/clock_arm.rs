@@ -624,7 +624,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     pub(super) fn refuse_posted(&self, event: &Event) -> Option<Verdict> {
         let is_shown = matches!(event, Event::Shown { .. });
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_image_events))]
         let is_shown = is_shown || matches!(event, Event::Native { .. });
         if self.receiver.captured && is_shown {
             return Some(Verdict::WrongSession);

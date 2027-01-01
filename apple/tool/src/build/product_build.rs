@@ -435,7 +435,18 @@ pub(super) fn link(
             hooks.focus_pairs && hooks.field && origin.is_none(),
             "focus/FocusPairs",
         );
-        let native_input = captured_inputs::add_event_sources(
+        let mut delivery_header = String::new();
+        let secrets =
+            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets);
+        delivery_json = delivery::prepare_ios(
+            (&bundle, app_dir),
+            (&plan, &manifest),
+            &own.packages,
+            (secrets, app_code),
+            (&mut delivery_header, &mut sources),
+        )?;
+        own.config.uikit.delivery_check = delivery_json.is_some();
+        let other_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
             hooks.field && origin.is_none(),
@@ -449,7 +460,6 @@ pub(super) fn link(
                 || own.config.composition
                 || own.config.selection_events
                 || canvas_field_events
-                || image_events.any()
                 || own.config.playback.reports()
                 || own.config.reader
                 || own.config.reveal_results
@@ -458,6 +468,8 @@ pub(super) fn link(
                 || own.config.text_ranges
                 || own.config.atom_press,
         );
+        sources.swift(image_events.any() && !other_input, "swift/NativeInput");
+        let native_input = other_input || image_events.any();
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
         let main_thread_host = hooks.reads_native_rows()
@@ -467,7 +479,7 @@ pub(super) fn link(
             || flags.nav_chrome
             || flags.field_policy
             || media
-            || image_events.any();
+            || image_events.any() && (other_input || !own.separate_image_events(origin.is_some()));
         let shortcuts = selection::shortcuts(&plan);
         native_hints |= main_thread_host
             || own.config.uniform
@@ -541,17 +553,6 @@ pub(super) fn link(
             sources.sdk_swift(owner.sidebar, "panes/TabSidebar", &sdk)?;
             sources.sidebar_delegate(owner.sidebar);
         }
-        let mut delivery_header = String::new();
-        let secrets =
-            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets);
-        delivery_json = delivery::prepare_ios(
-            (&bundle, app_dir),
-            (&plan, &manifest),
-            &own.packages,
-            (secrets, app_code),
-            (&mut delivery_header, &mut sources),
-        )?;
-        own.config.uikit.delivery_check = delivery_json.is_some();
         // The dynamic archive always takes the full status record across the C boundary.
         own.config.update_refusals =
             dynamic_core || exact_core_plan::host_facts::reads_delivery_refusal(&plan);
@@ -765,6 +766,7 @@ pub(super) fn link(
             && !is_resident
             && origin.is_none()
             && !main_thread_host
+            && !image_events.any()
             && !own.config.uikit.push_wakes
             && !flags.nav_chrome
             && !own.config.confirm_leave
@@ -883,6 +885,7 @@ pub(super) fn link(
                 captured_inputs::LinkSelection {
                     motion: hooks.motion,
                     native: own.native_inputs(native_hints, worker_engine),
+                    image_events: image_events.any(),
                     reports,
                     development,
                     inspect: simulator,

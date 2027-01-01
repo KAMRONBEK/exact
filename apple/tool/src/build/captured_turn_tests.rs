@@ -21,6 +21,25 @@ fn drive_links((header, swift): &(String, String)) -> (bool, bool) {
 }
 
 #[test]
+fn image_results_use_the_shown_publisher_without_native_decisions() {
+    for clock in [false, true] {
+        for native in [false, true] {
+            let links = emit(
+                clock,
+                LinkSelection {
+                    native,
+                    image_events: true,
+                    ..Default::default()
+                },
+            );
+            let entry = if native { "native" } else { "image_result" };
+            alias(&links, "native", &format!("exact_clock_shown_{entry}"));
+            assert_eq!(links.0.contains("native_decision("), native);
+        }
+    }
+}
+
+#[test]
 fn shown_run_binding_matches_the_host_and_clock() {
     for clock in [false, true] {
         for appkit in [false, true] {

@@ -650,6 +650,10 @@ Dialog and popover bindings select dialog rows. Accessibility actions and detail
 
 The build and the session use the same admission counts to decide whether actions can read frames, languages, scrolling or points. Collections and products that admit new expressions keep the reader because hooks or new actions can ask for that geometry.
 
+A fixed product links Unicode case conversion for a literal or bound `text-transform`, including one inherited from a parent. A product that accepts replacement plans keeps it.
+
+On iPhone, an image's `load` and `error` actions need the identity of the displayed image. When no other input or scene row needs the native catalogue, a fixed product accepts just those two events through the shown publisher. It checks the session, revision, mount and input eligibility before delivering the result. Only a load action with a parameter needs the source dimensions.
+
 Keyframes and named timelines share the EXKA codec. A fixed product that selects neither refuses an animation row without decoding its payload.
 
 A fixed product selects live time for a datetime or interval start, and the transition parser for a CSS or layout transition. Selection and admission both count only the bindings the host applies. Admission refuses bindings that need an absent reader. Products that take replacement plans keep both readers.

@@ -677,13 +677,8 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 native: selected.native_hints,
                 reports: selected.scroll,
                 development: selected.archive_plan.development,
-                inspect: false,
-                companion: false,
-                accessible: false,
                 navigation: !selected.worker_engine && (selected.router || selected.multi_window),
-                restoration_lookup: false,
                 back_history: selected.video_picture,
-                live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
                 slot_owner: (selected.native_slots
                     || selected.archive_plan.mac_sidebar_content
@@ -692,6 +687,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 core_in_app: !selected.worker_engine && selected.multi_window,
                 styled: selected.styled_measure,
                 worker: selected.worker_engine,
+                ..LinkSelection::default()
             },
         );
         if selected.test_identifiers {

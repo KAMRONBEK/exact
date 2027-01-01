@@ -535,6 +535,10 @@ impl Selected {
             .map_err(Into::into)
     }
 
+    pub(super) fn separate_image_events(&self, origin: bool) -> bool {
+        self.is_record() && !origin && !self.development && !self.config.uikit.delivery_check
+    }
+
     pub(super) fn native_inputs(&self, native_hints: bool, worker: bool) -> bool {
         self.config.geometry_observers || (native_hints && !worker)
     }

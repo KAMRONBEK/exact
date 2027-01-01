@@ -17,7 +17,7 @@ pub(crate) mod frames;
 mod host_commands;
 #[cfg(exact_native)]
 mod keys;
-#[cfg(exact_native)]
+#[cfg(any(exact_native, exact_image_events))]
 mod kinds;
 #[cfg(all(
     exact_native,
@@ -193,8 +193,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         while self.run() != Verdict::Idle {}
     }
 
-    #[cfg(exact_native)]
-    fn mounted_item<'a>(
+    #[cfg(any(exact_native, exact_image_events))]
+    pub(super) fn mounted_item<'a>(
         scene: &'a exact_scene::Snapshot,
         t: &Target,
     ) -> Option<&'a exact_scene::Item> {
@@ -818,6 +818,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 request,
                 value,
             } => self.dispatch_native(*target, *kind, *request, value, writes),
+            #[cfg(exact_image_events)]
+            Event::Native {
+                target,
+                kind,
+                value,
+                ..
+            } => {
+                use exact_scene::NativeEvent;
+                if !matches!(kind, NativeEvent::Load | NativeEvent::ImageError) {
+                    return Verdict::AppRefused;
+                }
+                let event = kinds::native_kind(*kind).expect("image event");
+                self.dispatch_content(*target, *kind, event, value, writes)
+            }
             #[cfg(exact_native)]
             Event::Submit { target } => self.submit_field(*target, writes),
         }
@@ -841,6 +855,59 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let allowed = session.drain_named_commands("preventDefault").is_empty();
         session.restore_commands(prior);
         (result, allowed)
+    }
+
+    #[cfg(any(exact_native, exact_image_events))]
+    fn dispatch_content(
+        &mut self,
+        target: Target,
+        kind: exact_scene::NativeEvent,
+        event_kind: EventKind,
+        value: &str,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        use exact_scene::NativeEvent;
+        let session = self.session.as_ref().expect("mounted target");
+        let Some(id) = self.live_native_slot(target, true) else {
+            return Verdict::Dropped;
+        };
+        // Field Return goes through submit_field. A native view
+        // supplies its own Submit. Only an image and an app's surface can fail.
+        let (node, image) = match self.view.sites.site(session.core(), id) {
+            Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
+            None => (None, false),
+        };
+        #[cfg(exact_android_frames)]
+        if node == Some(Kind::WebView) && self.stale_document(kind, target, value) {
+            return Verdict::Dropped;
+        }
+        // An earlier timer can change the source or close a dialog in this turn.
+        #[cfg(exact_android_image_events)]
+        if image
+            && matches!(kind, NativeEvent::Load | NativeEvent::ImageError)
+            && self.image_scene_pending()
+        {
+            return Verdict::Dropped;
+        }
+        let surface = exact_core_plan::SURFACES && node == Some(Kind::Canvas);
+        if (kind == NativeEvent::ImageError && !image && !surface)
+            || node == Some(Kind::Field)
+            || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))
+        {
+            return Verdict::Dropped;
+        }
+        if session.handler(id, event_kind).is_none() {
+            return Verdict::Accepted;
+        }
+        let payload = match event_kind {
+            EventKind::Message => Some(Value::str(value)),
+            EventKind::Error if surface => Some(Value::str(value)),
+            EventKind::Error => Some(Value::str("error")),
+            #[cfg(all(exact_load_sizes, not(exact_core_no_std)))]
+            EventKind::Load if image => self.load_size(target.node, value),
+            _ => None,
+        };
+        self.deliver_action(id, event_kind, payload, writes)
     }
 
     #[cfg(exact_native)]
@@ -1104,48 +1171,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::Load
             | NativeEvent::ImageError
             | NativeEvent::Message
-            | NativeEvent::Submit => {
-                let Some(id) = self.live_native_slot(target, true) else {
-                    return Verdict::Dropped;
-                };
-                // Field Return goes through submit_field. A native view
-                // supplies its own Submit. Only an image and an app's surface can fail.
-                let (node, image) = match self.view.sites.site(session.core(), id) {
-                    Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
-                    None => (None, false),
-                };
-                #[cfg(exact_android_frames)]
-                if node == Some(Kind::WebView) && self.stale_document(kind, target, value) {
-                    return Verdict::Dropped;
-                }
-                // An earlier timer can change the source or close a dialog in this turn.
-                #[cfg(exact_android_image_events)]
-                if image
-                    && matches!(kind, NativeEvent::Load | NativeEvent::ImageError)
-                    && self.image_scene_pending()
-                {
-                    return Verdict::Dropped;
-                }
-                let surface = exact_core_plan::SURFACES && node == Some(Kind::Canvas);
-                if (kind == NativeEvent::ImageError && !image && !surface)
-                    || node == Some(Kind::Field)
-                    || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))
-                {
-                    return Verdict::Dropped;
-                }
-                if session.handler(id, event_kind).is_none() {
-                    return Verdict::Accepted;
-                }
-                let payload = match event_kind {
-                    EventKind::Message => Some(Value::str(value)),
-                    EventKind::Error if surface => Some(Value::str(value)),
-                    EventKind::Error => Some(Value::str("error")),
-                    #[cfg(all(exact_load_sizes, not(exact_core_no_std)))]
-                    EventKind::Load if image => self.load_size(target.node, value),
-                    _ => None,
-                };
-                self.deliver_action(id, event_kind, payload, writes)
-            }
+            | NativeEvent::Submit => self.dispatch_content(target, kind, event_kind, value, writes),
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             NativeEvent::Play
             | NativeEvent::Pause

@@ -1051,6 +1051,30 @@ fn only_automatic_hyphens_or_a_replaceable_plan_select_divided_words() {
 }
 
 #[test]
+fn text_case_follows_the_plan_or_its_replacement() {
+    use exact_plan::code_links::TEXT_TRANSFORM;
+    for (style, selected) in [
+        ("", false),
+        (r#"text-transform="uppercase""#, true),
+        (r#"text-transform=(upper ? "uppercase" : "none")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state upper = true\n  view:\n    column {style}:\n      text \"Straße\"\n"
+        ))
+        .unwrap();
+        for mut links in [
+            emit_uikit(&plan, false, false, true, false).unwrap(),
+            emit_appkit(&plan, false, false, true, false).unwrap(),
+            emit_android(&plan).unwrap(),
+        ] {
+            assert_eq!(links.contains(TEXT_TRANSFORM), selected, "{style}");
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_TRANSFORM).count(), 1);
+        }
+    }
+}
+
+#[test]
 fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
     use exact_plan::code_links::TEXT_FIT;
     for (style, measures, shrinks) in [

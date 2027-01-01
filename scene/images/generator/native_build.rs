@@ -63,18 +63,7 @@ fn numbered_events(rows: &[Value]) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
-pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
-    if list(&table["tables"])
-        .iter()
-        .any(|r| list(&r["fields"]).iter().any(|f| f[2]["optional"].is_string()))
-    {
-        rust.push_str("fn is_zero(n: &u32) -> bool { *n == 0 }\n");
-    }
-    if list(&table["tables"]).iter().any(|r| r["feature"] == "admission") {
-        enumeration(rust, swift, "ScopeScheme", list(&table["scope_schemes"]));
-        enumeration(rust, swift, "ScopeAccent", list(&table["scope_accents"]));
-        enumeration(rust, swift, "ScopeCaret", list(&table["scope_carets"]));
-    }
+pub fn events(table: &Value, rust: &mut String, swift: &mut String) {
     if let Some(events) = table["native_events"].as_array() {
         let mut events = numbered_events(events).collect::<Vec<_>>();
         events.sort_unstable_by_key(|row| row.0);
@@ -97,6 +86,21 @@ pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
         }
         w!(swift, "#if CANVAS_FIELD_EVENTS\n{field_swift}#else\n{core_swift}#endif\n");
     }
+}
+
+pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
+    if list(&table["tables"])
+        .iter()
+        .any(|r| list(&r["fields"]).iter().any(|f| f[2]["optional"].is_string()))
+    {
+        rust.push_str("fn is_zero(n: &u32) -> bool { *n == 0 }\n");
+    }
+    if list(&table["tables"]).iter().any(|r| r["feature"] == "admission") {
+        enumeration(rust, swift, "ScopeScheme", list(&table["scope_schemes"]));
+        enumeration(rust, swift, "ScopeAccent", list(&table["scope_accents"]));
+        enumeration(rust, swift, "ScopeCaret", list(&table["scope_carets"]));
+    }
+    events(table, rust, swift);
     if let Some(commands) = table["native_commands"].as_object() {
         let actions = [
             ("ShowModal", "show-modal"),

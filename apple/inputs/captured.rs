@@ -388,6 +388,26 @@ macro_rules! shown_entries {
             post_shown(&mut *raw.cast::<Session<$e>>(), *target, *identity, Event::Press { node: (*target).node }, &mut *queued)
         }
 
+        #[cfg(exact_image_events)]
+        #[export_name = concat!($prefix, "image_result")]
+        unsafe extern "C" fn image_result(
+            raw: *mut c_void, target: *const Target, identity: *const ShownIdentity,
+            kind: u32, request: u64, bytes: *const u8, len: usize, queued: *mut bool,
+        ) -> bool {
+            use exact_scene::NativeEvent;
+            let session = &mut *raw.cast::<Session<$e>>();
+            *queued = false;
+            let Some(kind @ (NativeEvent::Load | NativeEvent::ImageError)) = NativeEvent::of(kind) else {
+                return session.record(Err("expected an image load or error".into()));
+            };
+            let value = match read(bytes, len) {
+                Ok(value) => value.into(),
+                Err(error) => return session.record(Err(error)),
+            };
+            let input = Event::Native { target: *target, kind, request, value };
+            post_shown(session, *target, *identity, input, &mut *queued)
+        }
+
         #[export_name = concat!($prefix, "text")]
         pub(crate) unsafe extern "C" fn text(raw: *mut c_void, target: *const Target, identity: *const ShownIdentity, bytes: *const u8, len: usize, queued: *mut bool) -> bool {
             let session = &mut *raw.cast::<Session<$e>>();

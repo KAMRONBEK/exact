@@ -153,6 +153,7 @@ impl StylePropId {
         match self {
             Self::OVERSCROLL_BEHAVIOR_Y => Self::OVERSCROLLS,
             Self::TEXT_FIT => cfg!(exact_text_fit),
+            Self::TEXT_TRANSFORM => cfg!(exact_text_transform),
             Self::LANGUAGE => TEXT_LANGUAGE,
             #[cfg(exact_theme_modes)]
             Self::MODE => true,

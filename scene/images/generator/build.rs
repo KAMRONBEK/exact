@@ -1224,6 +1224,11 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     );
     if list(&table["tables"]).iter().any(|r| r["feature"] == "native") {
         native_build::generate(table, &mut rust, &mut swift);
+    } else if (optional::named("image_events")
+        || env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some())
+        && list(&table["tables"]).iter().any(|r| r["feature"] == "images")
+    {
+        native_build::events(table, &mut rust, &mut swift);
     }
     if env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
         let props: Vec<_> = list(&table["native_props"]).iter().map(s).collect();

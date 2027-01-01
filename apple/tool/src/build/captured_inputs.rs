@@ -11,6 +11,7 @@ pub struct CapturedInputs {
 pub struct LinkSelection {
     pub motion: bool,
     pub native: bool,
+    pub image_events: bool,
     pub reports: bool,
     pub development: bool,
     pub inspect: bool,
@@ -125,7 +126,7 @@ impl CapturedInputs {
         let controller = navigation || links.dialog_owner;
         let inspect = links.inspect || links.development;
         // Workers accept posted input. Viewport and decision queries are synchronous.
-        let posted = links.native && self.shown;
+        let posted = (links.native || links.image_events) && self.shown;
         let receipts = self.clock || appkit;
         let counted = self.shown && self.clock && !appkit;
         if counted {
@@ -213,7 +214,8 @@ impl CapturedInputs {
             let take = publishes_images && name == "take";
             let access = link_or(take && links.accessible, "_accessible","");
             let pair = link_or(take && links.reports, "_paired","");
-            let symbol = format!("{prefix}{name}{access}{pair}");
+            let entry = if name == "native" && !links.native { "image_result" } else { name };
+            let symbol = format!("{prefix}{entry}{access}{pair}");
             *header += &format!("{result} {symbol}({args});\n");
             *swift += &format!("let exact_{namespace}_{name} = {symbol}\n");
         }

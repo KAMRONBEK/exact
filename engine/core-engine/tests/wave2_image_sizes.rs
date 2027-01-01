@@ -383,3 +383,74 @@ fn appkit_keeps_presented_faces_when_two_symbol_changes_coalesce() {
         assert_eq!(engine.image_sizes(&reports), Verdict::Dropped);
     }
 }
+
+#[cfg(any(exact_native, exact_image_events))]
+#[test]
+fn captured_shown_image_load_event_dispatches_action_and_rejects_stale_generation() {
+    use exact_engine_api::ShownInputs;
+    use exact_scene::{NativeEvent, Target};
+
+    for (kind, value, expected) in [
+        (NativeEvent::Load, "", "loaded"),
+        (NativeEvent::Load, "3024.0,4032.0", "3024 × 4032"),
+        (
+            NativeEvent::ImageError,
+            "internal transport detail",
+            "error",
+        ),
+    ] {
+        let loaded = if kind == NativeEvent::Load && !value.is_empty() {
+            "action onLoaded(e: ImageLoadEvent)\n    status = `${e.naturalWidth} × ${e.naturalHeight}`"
+        } else {
+            "action onLoaded\n    status = \"loaded\""
+        };
+        let source = format!(
+            r#"component App
+  state status = "pending"
+  {loaded}
+  action onFailure(message: string)
+    status = message
+  view
+    column
+      image "assets/photo.jpg" width=100 height=100 load=onLoaded error=onFailure testId="pic"
+      text status testId="status"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let host = HostInputs {
+            viewport: VIEWPORT,
+            platform: Box::new(Fixed),
+            column: Column::Ios,
+        };
+        // A portable test host declares which image results it can publish.
+        let mut links = exact_core_link::dynamic_images(host.column);
+        links.property_mask |= exact_core_plan::IMAGE_ERRORS;
+        let mut engine = CoreEngine::selected(&plan, 1, host, links).unwrap();
+        let mut scene = Snapshot::default();
+        engine.open("/").unwrap();
+        present(&mut engine, &mut scene);
+        let identity = engine.shown_identity();
+        let pic = find(&mut engine, "pic");
+        let status = find(&mut engine, "status");
+        let generation = scene.item(pic).unwrap().node.generation;
+        let text = |s: &Snapshot| s.row::<exact_scene::Text>(status).unwrap().1.to_string();
+        assert_eq!(text(&scene), "pending");
+        for (mount, live) in [(generation.wrapping_add(1), false), (generation, true)] {
+            let target = Target::new(scene.header.revision, pic, mount);
+            let input = Event::Native {
+                target,
+                kind,
+                request: 0,
+                value: value.into(),
+            };
+            let posted = engine.post_shown(identity, target.revision, mount, input);
+            let verdict = engine.run();
+            if live {
+                assert_eq!(posted, Verdict::Queued);
+                assert_eq!(verdict, Verdict::Accepted);
+            }
+            present(&mut engine, &mut scene);
+            assert_eq!(text(&scene), if live { expected } else { "pending" });
+        }
+    }
+}

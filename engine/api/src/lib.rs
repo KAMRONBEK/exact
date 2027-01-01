@@ -172,7 +172,7 @@ pub struct CaptureReply {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
-    #[cfg(exact_native)]
+    #[cfg(any(exact_native, exact_image_events))]
     Native {
         target: exact_scene::Target,
         kind: exact_scene::NativeEvent,

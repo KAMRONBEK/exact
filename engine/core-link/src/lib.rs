@@ -441,6 +441,9 @@ fn link_product<const EMIT: bool>(
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
     }
+    if any || has("style.text_transform") {
+        out.push_str(exact_plan::code_links::TEXT_TRANSFORM);
+    }
     if any || host == AdmissionHost::UIKit && exact_core_plan::divides_words(p) {
         out.push_str(exact_plan::code_links::HYPHENS);
     }

@@ -302,9 +302,10 @@ bundle_bytes = 5029888
 "system-imports" = 13312
 
 [images]
-# Store build (LLP 1047.001.002 D1). Measured 4,476,352 bytes for the executable and 4,481,723 bytes for the bundle.
-executable_bytes = 4489216
-bundle_bytes = 4485120
+# Image load and error events use the shown publisher without the native controls catalogue.
+# Store build (LLP 1047.001.002 D1). Measured 4,278,208 bytes for the executable and 4,283,579 bytes for the bundle.
+executable_bytes = 4292608
+bundle_bytes = 4284416
 "build-source-paths" = 1024
 "headers-alignment-and-linkedit" = 159744
 "linker-synthesized" = 61440
@@ -312,17 +313,17 @@ bundle_bytes = 4485120
 "resource:assets/sample.png" = 1024
 "resource:hello.plan" = 4096
 "resource:launch.exls" = 1024
-"rust-unnamed-data" = 331776
+"rust-unnamed-data" = 299008
 "rust:___rust" = 1024
-"rust:alloc" = 368640
+"rust:alloc" = 348160
 "rust:arcstr" = 1024
 "rust:compiler_builtins" = 2048
-"rust:core" = 286720
+"rust:core" = 249856
 "rust:exact_apple_session" = 32768
 "rust:exact_apple_shown" = 1024
-"rust:exact_core" = 434176
+"rust:exact_core" = 413696
 "rust:exact_core_data" = 57344
-"rust:exact_core_engine" = 225280
+"rust:exact_core_engine" = 147456
 "rust:exact_core_eval" = 28672
 "rust:exact_core_fetch" = 28672
 "rust:exact_core_http" = 4096
@@ -342,7 +343,7 @@ bundle_bytes = 4485120
 "rust:exact_model" = 1024
 "rust:exact_num" = 8192
 "rust:exact_plan" = 86016
-"rust:exact_scene" = 294912
+"rust:exact_scene" = 110592
 "rust:exact_schema" = 14336
 "rust:exact_sort" = 6144
 "rust:exact_text" = 2048

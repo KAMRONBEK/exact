@@ -4,6 +4,14 @@ use exact_apple_tool::{ledger, ratchets};
 fn check_image_symbols(name: &str, module: &str, map: &[u8], selected: bool) -> Result<()> {
     let symbols = ledger::live_symbols(map)?;
     let mut failures = Vec::new();
+    for (entry, expected) in [
+        ("_exact_clock_shown_image_result", selected),
+        ("_exact_clock_shown_native", false),
+    ] {
+        if symbols.contains(&entry.as_bytes()) != expected {
+            failures.push(format!("{name}: {entry} expected live={expected}"));
+        }
+    }
     let view_swift = format!("_$s{}{module}14SceneImageViewC", module.len()).into_bytes();
     let view_objc = format!("_TtC{}{module}14SceneImageView", module.len()).into_bytes();
     let loader_swift = format!("_$s{}{module}11ImageLoaderC", module.len()).into_bytes();
@@ -48,6 +56,8 @@ fn check_image_symbols(name: &str, module: &str, map: &[u8], selected: bool) -> 
     }
     for root in [
         "PositionedBox",
+        "NativeViewData",
+        "apply_text_transform",
         "retained_host_styles",
         "check_sheet",
         "Dialogs5apply",
@@ -196,7 +206,7 @@ fn image_literals_cannot_supply_or_link_a_class() {
 #[test]
 fn unused_image_symbols_are_refused_in_the_live_map() {
     let map = "# Symbols:\n0x0\t0x4\t[ 1] _main\n";
-    let roots = "0x4\t0x4\t[ 1] _OBJC_CLASS_$__TtC10ExactHello14SceneImageView\n0x8\t0x4\t[ 1] _$s10ExactHello11ImageLoaderCMa\n";
+    let roots = "0x4\t0x4\t[ 1] _OBJC_CLASS_$__TtC10ExactHello14SceneImageView\n0x8\t0x4\t[ 1] _$s10ExactHello11ImageLoaderCMa\n0xc\t0x4\t[ 1] _exact_clock_shown_image_result\n";
     check_image_symbols(
         "images-control",
         "ExactHello",
@@ -210,6 +220,14 @@ fn unused_image_symbols_are_refused_in_the_live_map() {
     assert!(error.to_string().contains("check_sheet"));
     let selected = format!("{map}{roots}");
     check_image_symbols("images", "ExactHello", selected.as_bytes(), true).unwrap();
+    for root in [
+        "_exact_clock_shown_native",
+        "__RNativeViewData",
+        "__Rapply_text_transform",
+    ] {
+        let live = format!("{selected}0x10\t0x4\t[ 1] {root}\n");
+        assert!(check_image_symbols("images", "ExactHello", live.as_bytes(), true).is_err());
+    }
     let error = check_image_symbols("images-control", "ExactHello", selected.as_bytes(), false)
         .unwrap_err()
         .to_string();

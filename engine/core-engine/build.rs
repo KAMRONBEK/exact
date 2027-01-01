@@ -209,6 +209,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_snap_changes)");
     println!("cargo:rustc-check-cfg=cfg(exact_load_sizes)");
+    println!("cargo:rustc-check-cfg=cfg(exact_image_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_pointer)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_samples)");

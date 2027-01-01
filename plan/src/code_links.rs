@@ -350,6 +350,8 @@ pub const NATIVE_SLOTS: &str = "// native slots\n";
 
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
+/// Unicode case conversion for a declared `text-transform`.
+pub const TEXT_TRANSFORM: &str = "// text transform\n";
 
 /// Fixed products only divide words when a text has `hyphens="auto"`.
 pub const HYPHENS: &str = "// divided words\n";

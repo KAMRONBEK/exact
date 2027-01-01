@@ -270,6 +270,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Live node slot for native callback dispatch after target validation (or in legacy mode).
     #[cfg(any(
         exact_native,
+        exact_image_events,
         exact_engine_development,
         feature = "typed-drag",
         feature = "form-controls"
@@ -999,7 +1000,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Err(Verdict::AppRefused);
         }
         let is_shown = matches!(event, Event::Shown { .. });
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_image_events))]
         let is_shown = is_shown || matches!(event, Event::Native { .. });
         if !captured && self.receiver.captured && is_shown {
             return Err(Verdict::WrongSession);
@@ -1115,6 +1116,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Ok(*input);
                 }
                 Err(Verdict::Dropped)
+            }
+            #[cfg(exact_image_events)]
+            Event::Native { target, .. } if captured => {
+                if revision != target.revision || generation != target.generation {
+                    return Err(Verdict::Dropped);
+                }
+                self.displayed(target, |scene, t| {
+                    Self::mounted_item(scene, t).is_some_and(|item| {
+                        item.node.kind == Kind::Image as u32
+                            && item.node.flags & exact_scene::flag::DISABLED == 0
+                            && !scene.inert(t.node)
+                    })
+                })
+                .ok_or(Verdict::Dropped)?;
+                Ok(*input)
             }
             Event::Field { .. } if !captured => Err(Verdict::Dropped),
             _ => Ok(Event::Shown {

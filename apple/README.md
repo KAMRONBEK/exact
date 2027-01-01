@@ -348,6 +348,30 @@ products which select a feature keep its required symbols.
 cargo test -p exact-apple-tool --test ratchets current_device_products_stay_within_their_ceilings -- --ignored
 ```
 
+### Image callbacks in a fixed iPhone build
+
+Build the sample with `cargo run -p exact-apple-tool -- build device core --app apps/apple-images/app.contract`.
+Its bundled picture runs `loaded` and its failed request passes `"error"` to
+`failed`. Neither action needs the native controls catalogue. A load action
+that takes an `ImageLoadEvent` also selects the source dimensions. With the
+sample's 40 by 20 pixel PNG, this label reads `PHOTO 40 × 20` even though the
+image is displayed at twice that size.
+
+```contract
+component App:
+  state size = "Loading"
+  action loaded(e: ImageLoadEvent):
+    size = `photo ${e.naturalWidth} × ${e.naturalHeight}`
+  view:
+    column:
+      image "assets/sample.png" alt="" width=80 height=40 load=loaded
+      text size text-transform="uppercase"
+```
+
+The `bytes::feature_bytes_follow_the_image_plan` test in `exact-apple-tool`
+builds the sample and a control with empty boxes in place of its images.
+`target/image-size/products.json` lists each build's stripped bytes by crate.
+
 ## Boundary calls
 
 `Session.h` declares ownership and operations, not a second record vocabulary.

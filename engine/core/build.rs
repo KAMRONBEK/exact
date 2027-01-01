@@ -19,6 +19,7 @@ fn main() {
     product::fixed_boxes();
     product::marked("exact_safe_alignment", product::code_links::SAFE_ALIGNMENT);
     product::marked("exact_text_language", product::code_links::TEXT_LANGUAGE);
+    product::marked("exact_text_transform", product::code_links::TEXT_TRANSFORM);
     product::marked("exact_run_room", product::code_links::RUN_ROOM);
     product::marked("exact_list_refresh", product::code_links::LIST_REFRESH);
     product::marked("exact_moved_rows", product::code_links::MOVED_ROWS);
