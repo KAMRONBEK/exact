@@ -234,6 +234,7 @@ impl World<DeviceEvent> for Drawing {
             .facts
             .ok_or_else(|| Refusal("attach the view before drawing".into()))?;
         let mut answer = FrameAnswer {
+            arrival_upload: false,
             next: Next::Frame,
             inputs: Counts::default(),
             occupancy: Occupancy::default(),

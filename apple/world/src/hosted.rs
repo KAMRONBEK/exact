@@ -825,6 +825,7 @@ impl<S: WorldSurface> World<AppleDeviceEvent> for HostedWorld<S> {
             Next::Rest
         };
         Ok(FrameAnswer {
+            arrival_upload: false,
             next,
             inputs,
             occupancy: self.queue.occupancy(),

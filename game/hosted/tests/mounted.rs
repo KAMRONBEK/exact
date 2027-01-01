@@ -1,3 +1,5 @@
+mod support;
+
 use exact_game_drift as drift;
 use exact_game_durable::{FaultStore, Store};
 use exact_game_host::*;
@@ -82,6 +84,7 @@ struct Host {
     refusals: Vec<Refusal>,
     inputs: Rc<std::cell::RefCell<Vec<(HostTime, HostTime)>>>,
     store: FaultStore,
+    stop_after_update: Cell<Option<exact_game_mount::Handle<DeviceEvent, ()>>>,
 }
 
 impl Host {
@@ -97,6 +100,12 @@ impl Host {
 impl FrameExecutor<Recorded> for Host {
     type Binding = ();
     fn wait(&mut self, _: &NoticeWake, _: Option<u64>, _: u64) -> Result<Wait<()>, String> {
+        if self.now != 0 {
+            if let Some(mut handle) = self.stop_after_update.take() {
+                handle.unmount(self.wall(), false).unwrap();
+                return Ok(Wait::Rest);
+            }
+        }
         let periods = 1 + self.skip.replace(0);
         self.now += periods * PERIOD;
         Ok(Wait::Update {
@@ -815,4 +824,36 @@ fn reversed_arrival_order_on_a_paused_catch_up_frame_measures_the_older_admitted
 
     handle.unmount(WallTime(began + PERIOD), false).unwrap();
     assert!(matches!(step(&mut mounted), Turn::Ended));
+}
+
+#[test]
+fn queued_focus_keeps_startup_uploads_batched() {
+    // Two 2 MiB uploads and the first picture fit in one display update.
+    fn start(kept: Option<&[u8]>, focus: Option<bool>) -> Mounted {
+        let (mut handle, mut mount) = open(Host::default(), kept, |_, kept, now| {
+            let made = support::drift_with_large_atlas().into_made(kept, now)?;
+            let Made::Ready { occupancy, .. } = &made else {
+                panic!("valid focus-loss save set aside");
+            };
+            assert_eq!(occupancy.entries, usize::from(kept.is_some()));
+            Ok(made)
+        });
+        if let Some(focused) = focus {
+            handle.focus(HostTime(0), WallTime(0), focused).unwrap();
+        }
+        mount.host().stop_after_update.set(Some(handle));
+        mount.run(Duration::ZERO).unwrap();
+        assert!(mount.host().refusals.is_empty());
+        mount
+    }
+
+    let quiet = start(None, None);
+    let gain = start(None, Some(true));
+    let loss = start(None, Some(false));
+    let save = loss.host().store.get(SLOT).unwrap().unwrap();
+    let restored = start(Some(&save), None);
+    assert_eq!(
+        [quiet, gain, loss, restored].map(|m| m.counts().presented),
+        [1; 4]
+    );
 }

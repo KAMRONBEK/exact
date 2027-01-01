@@ -492,7 +492,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
                 && fits
                 && answer.picture.is_none()
                 && answer.next == Next::Frame
-                && self.occupancy.entries == 0
+                && (self.occupancy.entries == 0 || answer.arrival_upload)
                 && upload_only(&self.frame)
         });
         if let Some(binding) = binding.take_if(|_| upload.is_none()) {

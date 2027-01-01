@@ -25,7 +25,7 @@ seeds = [
     ("lib.rs", "kind == TargetKind::Forecast && target < began.0", "false", forecast),
     ("lib.rs", "target.min(end)", "target", forecast),
     ("lib.rs", "self.host.monotonic().0 >= deadline", "self.host.monotonic().0 > deadline", startup),
-    ("lib.rs", "&& self.occupancy.entries == 0", "",
+    ("lib.rs", "&& (self.occupancy.entries == 0 || answer.arrival_upload)", "&& consumed == 0",
      "scheduling::startup_yields_to_input_resize_and_an_early_display_target"),
     ("lib.rs", "&& upload_only(&self.frame)", "", picture),
     ("lib.rs", "binding.take_if(|_| upload.is_none())", "binding.take()", picture),
