@@ -120,11 +120,13 @@ pub(super) struct MountedRows {
 // Each unmounted prefix or suffix is one spacer. At the real document
 // edges keep the list's own padding available for scrolling. `near` names the
 // first and last rows of the port where kept rows can stand apart from them.
+// The bounds count from the left edge, where a `leftward` strip ends.
 pub(super) fn mounted_rows(
     scene: &exact_scene::Snapshot,
     children: &[u32],
     near: Option<[u32; 2]>,
     across: bool,
+    leftward: bool,
 ) -> Option<(i32, i32)> {
     let spacer = |node| {
         let n = scene.item(node)?.node;
@@ -135,7 +137,7 @@ pub(super) fn mounted_rows(
         };
         (scene.role(node) != Some(exact_scene::Role::Listitem)).then_some(span)
     };
-    let (start, end) = if let Some([first, last]) = near {
+    let (before, after) = if let Some([first, last]) = near {
         let place = |node| children.iter().position(|&child| child == node);
         let before = children[..place(first)?].iter().rev();
         let after = children[place(last)? + 1..].iter();
@@ -145,6 +147,11 @@ pub(super) fn mounted_rows(
         )
     } else {
         (spacer(*children.first()?), spacer(*children.last()?))
+    };
+    let (start, end) = if leftward {
+        (after, before)
+    } else {
+        (before, after)
     };
     let start = start.map_or(0, |(at, size)| (at + size).round() as i32);
     let end = end.map_or(i32::MAX, |(at, _)| at.round() as i32);
@@ -573,6 +580,13 @@ impl Scroll {
         end: f64,
         shifted: bool,
     ) -> Option<f64> {
+        let leftward = port.across && port.leftward;
+        // Until GTK has measured a strip, all three are 0, and so is this.
+        let travelled = if leftward {
+            axis.upper() - axis.page_size() - axis.value()
+        } else {
+            axis.value()
+        };
         let old = self.rows.end.replace(Some(end));
         let opens = port.end.opens
             && match port.rows {
@@ -581,12 +595,8 @@ impl Scroll {
             };
         let follows = port.end.follows
             && (shifted || old != Some(end))
-            && old.is_some_and(|old| old - axis.value() < 1.);
-        let end = if port.across && port.leftward {
-            0.
-        } else {
-            end
-        };
+            && old.is_some_and(|old| old - travelled < 1.);
+        let end = if leftward { 0. } else { end };
         (opens || follows).then_some(end)
     }
 
@@ -627,6 +637,21 @@ impl Scroll {
         let next = port.rows.as_deref().copied();
         let old = self.rows.bounds.replace(next);
         let shifted = old.map(|rows| rows.shift) != next.map(|rows| rows.shift);
+        let moved = crate::host::scroll::corrected_top(
+            old.map(|rows| rows.shift),
+            next.map(|rows| rows.shift),
+            0.,
+        );
+        let moved = moved.unwrap_or(0.);
+        // The engine counts from the first item. GTK counts from the left, where a strip that
+        // starts at the right grows.
+        let leftward = port.across && port.leftward;
+        let upper = f64::from(extent).max(axis.page_size());
+        let grown = match next {
+            // GTK puts a strip that it has yet to measure at its start, unless its rows moved.
+            Some(_) if leftward && (axis.page_size() > 0. || moved != 0.) => upper - axis.upper(),
+            _ => 0.,
+        };
         let end = (f64::from(extent) - page).max(0.);
         let end = self.next_end(port, &axis, end, shifted);
         if let Some(end) = end {
@@ -636,12 +661,8 @@ impl Scroll {
             let upper = f64::from(extent).max(page);
             let steps = [axis.step_increment(), axis.page_increment()];
             axis.configure(end, axis.lower(), upper, steps[0], steps[1], page);
-        } else if let Some(start) = crate::host::scroll::corrected_top(
-            old.map(|rows| rows.shift),
-            next.map(|rows| rows.shift),
-            axis.value(),
-        ) {
-            let upper = f64::from(extent).max(axis.page_size());
+        } else if moved != 0. || grown != 0. {
+            let start = axis.value() + if leftward { grown - moved } else { moved };
             let swipe = &self.swipes[usize::from(!port.across)];
             swipe.set(swipe.get().map(|from| from + start - axis.value()));
             axis.configure(

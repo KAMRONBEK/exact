@@ -17,8 +17,9 @@ pub(super) use crate::host::motion_ends::Ended;
 #[cfg(feature = "app-code")]
 pub(super) use frame::schedule_stream_frame;
 pub(super) use frame::Frame;
+pub(super) use input::End;
+use input::Visits;
 pub(super) use input::{watch_parent, Action, Around, Interactions, Jump, Port, Receipt, Target};
-use input::{End, Visits};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};

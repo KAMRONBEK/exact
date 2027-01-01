@@ -9,15 +9,14 @@ use exact_kernel_style::style::{
 };
 use exact_kernel_style::{StyleId, StyleMask, StyleProps};
 
-/// Removing the grip alone can leave a right-to-left strip that Linux does not window.
+/// Explain how to keep a horizontal strip on a target without drag reordering.
 pub fn strip_reorder_refusal(target: &str, span: Span) -> LowerError {
     LowerError {
         id: "lower-collection-reorder",
         span,
         message: format!(
             "{target} cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. \
-             To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. \
-             On Linux, a strip that stays virtualized needs `direction=\"ltr\"` if the app can run from right to left."
+             To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`."
         ),
     }
 }

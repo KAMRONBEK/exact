@@ -755,6 +755,45 @@ fn a_keyed_reveal_keeps_scroll_padding_and_scroll_margin_clear() {
     }
 }
 
+/// The margin is on the row that the app wrote, inside the box that the list puts around it.
+#[cfg(feature = "list-seek")]
+#[test]
+fn a_keyed_reveal_keeps_the_scroll_margin_of_a_row_without_a_section_clear() {
+    let source = r#"component App
+  view
+    list id="rows" virtualized=true listStyle="none" estimated-item-height=30 width=200 height=100 scroll-padding="20px 0 10px"
+      for n in range(40) key=n
+        text `Row ${n}` height=30 scroll-margin-top=5 scroll-margin-bottom=3
+"#;
+    for (block, wanted) in [("start", 20. + 5.), ("end", 100. - 10. - 3. - 30.)] {
+        let plan = contract::compile(source).unwrap();
+        let links = exact_linux_api::desktop_links();
+        let mut host: Host = Host::boot_product(plan, "/", (), (), (240, 240), links).unwrap();
+        host.take_native_aim();
+        host.frame().unwrap();
+        let none = || Value::Option(None);
+        let args = [
+            Value::str("rows"),
+            Value::Number(20.),
+            Value::str(block),
+            none(),
+            none(),
+            none(),
+            none(),
+        ];
+        host.command("scrollIntoView", &args);
+        host.settle().unwrap();
+        host.frame().unwrap();
+        host.settle().unwrap();
+        let aims = host.take_native_aim();
+        let [(_, Aimed::ScrollWithin(aim))] = aims[..] else {
+            panic!("no request: {}", aims.len());
+        };
+        let [offset, _] = aim.within.map(f64::from_bits);
+        assert_eq!(20. * 30. - offset, wanted, "{block}");
+    }
+}
+
 #[test]
 fn scroll_into_view_follows_its_options() {
     let source = r#"component App

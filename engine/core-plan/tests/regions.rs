@@ -406,7 +406,7 @@ fn a_host_that_does_not_mirror_a_strip_refuses_only_one_that_can_start_at_the_ri
         (app(turned, "", "", false), true),
     ] {
         for (links, column, host, mirrors) in [
-            (exact_core_link::DYNAMIC, Column::Web, Host::Gtk, false),
+            (exact_core_link::DYNAMIC, Column::Web, Host::Gtk, true),
             (exact_core_link::DYNAMIC, Column::Mac, Host::AppKit, false),
             (exact_core_link::DYNAMIC, Column::Ios, Host::UIKit, false),
             (

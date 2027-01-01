@@ -31,7 +31,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// The scroll padding of a list, or the scroll margin of a target in it, at the edge where
     /// the list starts and at its end.
     pub(super) fn clearance(&self, list: SlotId, target: Option<SlotId>) -> [f64; 2] {
-        let id = target.unwrap_or(list);
+        let id = target.map_or(list, |target| self.margin_owner(target));
         let [above, right, below, left] = scroll_edges(&self.core, id, target.is_some());
         let edges = if !self.lists_across(list) {
             [above, below]
@@ -41,6 +41,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             [left, right]
         };
         edges.map(|edge| f64::from(edge) / 64.)
+    }
+
+    /// The element whose scroll margin a reveal of `target` keeps clear. A key names the box that a
+    /// windowed list puts around a row, and the app styles the row inside it.
+    pub fn margin_owner(&self, target: SlotId) -> SlotId {
+        let parent = self.core.layout_output(target).and_then(|l| l.parent);
+        let row = parent
+            .filter(|&list| self.list(list).is_some())
+            .and_then(|_| self.core.reader().child_order(target).get(0));
+        row.unwrap_or(target)
     }
 
     /// Where a list's clip stands. AppKit can move between reports. Use the prepared row

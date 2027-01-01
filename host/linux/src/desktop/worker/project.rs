@@ -754,10 +754,11 @@ pub(super) fn project<const MOTION: bool>(
                 // Only a sideways `scroll` opens at its end. The engine names no axis for one
                 // that nothing reads.
                 let across = host.engine.reports_scroll_x(node) || opens && list.is_none();
+                let leftward = flags & flag::LAYOUTRTL != 0;
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
-                    leftward: flags & flag::LAYOUTRTL != 0,
+                    leftward,
                     quiet: if observed && host.engine.scroll_moves_observers(node) {
                         None
                     } else {
@@ -781,6 +782,7 @@ pub(super) fn project<const MOTION: bool>(
                                 &item.children,
                                 host.engine.port_rows(node),
                                 across,
+                                across && leftward,
                             )?,
                             shift: host.engine.display_list_shift(node)?,
                         }))

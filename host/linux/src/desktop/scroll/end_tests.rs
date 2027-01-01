@@ -3,7 +3,7 @@ use super::keyed_tests::{port_of, press, rests};
 use super::*;
 use crate::desktop::layers::{
     bounds,
-    tests::{in_window, labelled, Hand},
+    tests::{alone, in_window, labelled, Hand},
 };
 
 const PORT: i32 = 300;
@@ -234,44 +234,76 @@ fn gaps(hand: &Hand, port: &ScrolledWindow, text: &str) -> Option<[i32; 2]> {
     Some([x - left, left + width - x - w])
 }
 
-#[test]
-#[ignore = "requires an isolated X11 display with xdotool"]
-fn seeded_a_strip_opens_at_its_last_card_and_follows_it() {
+fn open_a_strip_at_its_end(direction: &str, name: &str) {
     let page = r#"component App
   state count = 500
   action add
     count = count + 1
   view
-    column width=300
+    column width=300 direction="DIRECTION"
       button "Add" press=add
       list id="shelf" virtualized=true listStyle="none" display="flex" gap=10 height=60 estimated-item-width=70 overflow-x="scroll" overflow-y="hidden" scroll-start="end" scrollFollowEnd=true
         for i in range(count) key=i
           text `Card ${i}` width=90
 "#;
+    let leftward = direction == "rtl";
+    let edge = usize::from(!leftward);
     in_window(
-        "scroll::end_tests::seeded_a_strip_opens_at_its_last_card_and_follows_it",
-        contract::compile(page).unwrap(),
-        async {
+        name,
+        contract::compile(&page.replace("DIRECTION", direction)).unwrap(),
+        async move {
             let frames = frames_of("Card 499", true).await;
             let hand = Hand::opened("Card 499").await;
             let port = port_of(&hand, "Card 499");
             let last = |n: i32| {
                 let (hand, port) = (&hand, &port);
+                let at = if leftward { [0, 210] } else { [210, 0] };
                 async move {
                     let card = format!("Card {n}");
-                    hand.eventually(|_| gaps(hand, port, &card) == Some([210, 0]))
+                    hand.eventually(|_| gaps(hand, port, &card) == Some(at))
                         .await
                 }
             };
             last(499).await;
-            let frames = frames.borrow();
-            assert!(!frames.is_empty() && frames.iter().all(|left| left[1] == 0.));
-            drop(frames);
+            {
+                let frames = frames.borrow();
+                assert!(!frames.is_empty() && frames.iter().all(|left| left[edge] == 0.));
+            }
             press(&hand, "Add");
             hand.shows("Card 500").await;
             last(500).await;
+            // A reader who has left the end stays at the same card.
+            let axis = port.hadjustment();
+            let most = || axis.upper() - axis.page_size();
+            axis.set_value(if leftward { 250. } else { most() - 250. });
+            let at = Some(if leftward { [50, 160] } else { [160, 50] });
+            let there = |_: &Window| gaps(&hand, &port, "Card 497") == at;
+            hand.eventually(there).await;
+            let before = most();
+            press(&hand, "Add");
+            hand.eventually(|_| most() > before).await;
+            glib::timeout_future(std::time::Duration::from_millis(200)).await;
+            hand.eventually(there).await;
             hand.0.close();
         },
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_strip_opens_at_its_last_card_and_follows_it() {
+    open_a_strip_at_its_end(
+        "ltr",
+        "scroll::end_tests::seeded_a_strip_opens_at_its_last_card_and_follows_it",
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_strip_from_the_right_opens_at_its_last_card_and_follows_it() {
+    open_a_strip_at_its_end(
+        "rtl",
+        "scroll::end_tests::a_strip_from_the_right_opens_at_its_last_card_and_follows_it",
     );
 }
 
@@ -473,6 +505,71 @@ fn seeded_a_sideways_scroll_that_nothing_reads_opens_at_its_end() {
                 assert!(!frames.is_empty() && frames.iter().all(|left| left[edge] == 0.));
             }
             hand.0.close();
+        },
+    );
+}
+
+/// Two frames arrive before GTK measures the strip. The second one has more cards, in front of the
+/// reader or behind.
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_strip_that_only_follows_its_end_opens_where_it_starts() {
+    let page = |extent: i32, shift: f64, leftward: bool, follows: bool| worker::Port {
+        extent: (extent, 60),
+        hide_bars: false,
+        leftward,
+        joins_press: false,
+        pictured: false,
+        quiet: None,
+        across: true,
+        end: worker::End {
+            follows,
+            page: 300,
+            ..Default::default()
+        },
+        rows: Some(Box::new(MountedRows {
+            bounds: (0, extent),
+            shift,
+        })),
+        program: None,
+        snap: Default::default(),
+    };
+    alone(
+        "scroll::end_tests::a_strip_that_only_follows_its_end_opens_where_it_starts",
+        async {},
+        |_| {
+            gtk4::init().unwrap();
+            let cases = [(false, true), (true, true), (true, false)];
+            let places = cases.map(|(leftward, follows)| {
+                [0., 40.].map(|shift| {
+                    let (tx, _actions) = std::sync::mpsc::channel();
+                    let target = Target {
+                        visit: 1,
+                        node: 1,
+                        generation: 1,
+                    };
+                    let strip = Scroll::new(target, tx);
+                    strip.apply(&page(5000, 0., leftward, follows));
+                    strip.apply(&page(6000, shift, leftward, follows));
+                    let window = Window::builder().default_width(300).default_height(60);
+                    let window = window.child(&strip.window).build();
+                    window.present();
+                    let axis = strip.window.hadjustment();
+                    while axis.page_size() == 0. {
+                        glib::MainContext::default().iteration(true);
+                    }
+                    let most = axis.upper() - axis.page_size();
+                    window.destroy();
+                    if leftward {
+                        most - axis.value()
+                    } else {
+                        axis.value()
+                    }
+                })
+            });
+            assert_eq!(places, [[0., 40.]; 3]);
+            while glib::MainContext::default().iteration(false) {}
+            Ok(())
         },
     );
 }

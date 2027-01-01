@@ -1170,7 +1170,7 @@ fn a_strip_from_the_right_mirrors_one_from_the_left() {
     };
     let left = places("ltr");
     assert_eq!(left[..5], [0., 104., 0., -42., 48.]);
-    assert_eq!(left[6], 96. + 20.);
+    assert_eq!(left[6], 96. + 20. + 5.);
     assert_eq!(left[7..9], [0., 96. + 20. + 5.]);
     assert_eq!(left[10..], [-10., -10., -10., 0.]);
     assert_eq!(places("rtl"), left);

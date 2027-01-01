@@ -12,7 +12,7 @@
 |---|---|---|---|
 | `1070/strip-window` | A strip of 2,000 items mounts fewer than 20 of them at its start, middle and end, each where a strip that builds them all puts it (H2). | `cargo test -p exact-core-plan --lib a_strip_mounts_only_the_items_near_the_port` | holds |
 | `1070/strip-anchor` | On the way back from a jump, measuring an unequal item moves the item under the finger by at most half a point (H3). | `cargo test -p exact-core-plan --lib unequal_items_stay_under_the_finger_on_the_way_back` | holds |
-| `1070/strip-gtk` | In a GTK window, a strip of 2,000 items has widgets for fewer than 20 of them. A scroll, a keyed reveal, an insertion in front and a new item width put each where a strip that builds them all does, and a focused field keeps the focus (H6). | `xvfb-run -a cargo test -p exact-linux --lib --features context-menus scroll::strip_tests -- --ignored --test-threads=1` | holds |
+| `1070/strip-gtk` | In a GTK window, a strip of 2,000 items has widgets for fewer than 20 of them. A scroll, a keyed reveal, an insertion in front and a new item width put each where a strip that builds them all does, and a focused field keeps the focus. A strip that starts at the right mirrors this, and a change of direction keeps the first card in view (H6). | `xvfb-run -a cargo test -p exact-linux --lib --features context-menus scroll::strip_tests -- --ignored --test-threads=1` | holds |
 | `1070/strip-windows` | In the window code of the packaged Windows program, a strip of 1,000 items mounts fewer than 30. The arrow keys reach the last one and return to the first. A measured, inserted or widened item leaves the first visible one in place, and the focused item keeps the focus. A strip that a wider window moved to its end returns when the window shrinks (H6). | `cargo test -p exact-windows-app --features web,modules --test scrollers` | holds |
 | `1070/strip-mirror` | A strip that starts at the right mounts the same items as one that starts at the left, each at the mirrored place, after the same scrolls, keyed reveals, insertions and new item widths. A change of direction keeps the first visible item (H2, H3). | `cargo test -p exact-core-plan --lib across_tests && cargo test -p exact-windows-app --features web,modules --test scrollers a_strip_from_the_right && bun test --timeout 60000 web/tests/leftward-list-browser.test.mjs` | holds |
 | `1070/strip-snap` | On the web, a snapping strip or pager of 2,000 items mounts fewer than 20 of them. A drag, a fling, a jump, a resize and an insertion leave it on an item (H7). | `bun test --timeout 60000 web/tests/snapping-strip-browser.test.mjs` | holds |
@@ -65,7 +65,10 @@ distance from the document's right edge to the clip's right edge and the
 saved offset from the maximum travel.
 
 A keyed reveal takes its edge from `inline`, whose default is `nearest`. `block`
-names the edge of a vertical list. On the web, a reveal first builds the item and
+names the edge of a vertical list. A reveal keeps clear the scroll padding of the list and
+the scroll margin of the item. On native hosts and in the test runner a key names the
+box that the window puts around an item, and the margin is read from the item inside it.
+On the web, a reveal first builds the item and
 puts it in its measured place. Then it calls the item's own `scrollIntoView` with
 the arguments that the app gave, so scroll padding, scroll margins and the
 scrollers around the strip count as for any element.
@@ -127,7 +130,7 @@ preserves its position and its editor.
 `lists::can_run_left` tells whether a strip can start at the right: its own
 `direction` or the nearest one around it can be `rtl`, or neither is written and
 the app has a strings table for a right-to-left language. The web, the test
-runner, Android and Windows apps window such a strip, and so do iOS and macOS when it has
+runner and Android, Linux and Windows apps window such a strip, and so do iOS and macOS when it has
 `reorderdrop` (LLP 1215.004 D4). The other hosts report `list.window-axis` for it
 until each has been checked in that direction. A `direction` elsewhere in the app
 counts only if the app uses components, whose content can stand inside it.
@@ -151,7 +154,9 @@ On Linux, GTK shows every plan with a horizontal window, and the presenter that
 draws straight to a Wayland surface leaves such a plan to GTK. One GTK scroller
 serves both axes. `Port::across` names the axis along which it holds the mounted
 items in view until the next ones arrive, applies the anchor's shift and reports
-the offset. A keyed reveal reads the same axis from `RowAim::across`. Snap
+the offset. A keyed reveal reads the same axis from `RowAim::across`. GTK counts
+from the left. A strip that starts at the right therefore keeps its distance from
+the right edge when the content grows, and the anchor's shift adds to that distance. Snap
 targets come from the mounted items only. The strip settles once its scroll has
 been still for 120 ms, usually after the items there arrive. A strip with
 `reorderdrop` reports `list.window-axis`.
