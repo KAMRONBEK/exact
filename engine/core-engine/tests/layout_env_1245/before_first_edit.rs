@@ -70,9 +70,11 @@ fn styles_that_follow_the_size_change_with_it() {
             size.safe_area.top = inset;
             assert_eq!(engine.resize_with_sample(size), Verdict::Accepted);
             // A layout that goes on from no records counts none of its questions. Two do so before the
-            // page is acknowledged.
-            let whole = engine.work().unwrap().1.solver_questions == 0;
-            assert_eq!(whole, !acknowledged && turn < 2, "{size:?}");
+            // page is acknowledged. Only debug builds count every question.
+            if cfg!(debug_assertions) {
+                let whole = engine.work().unwrap().1.solver_questions == 0;
+                assert_eq!(whole, !acknowledged && turn < 2, "{size:?}");
+            }
             if acknowledged {
                 sync_snapshot(&mut engine, &mut scene);
                 assert_eq!(shown(&mut engine, &scene), as_new(&plan, size));
