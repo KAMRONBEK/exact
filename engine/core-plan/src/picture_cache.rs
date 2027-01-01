@@ -20,9 +20,24 @@ pub fn check(plan: &Plan, account: &str, names: &[String]) -> Result<SlotsId, St
     Ok(SlotsId(slot as u32))
 }
 
+/// An account partition fills the bearer header from the signed-in account.
+pub fn check_partition(plan: &Plan, names: &[String], secret: &str) -> Result<(), String> {
+    let key = format!("secret:{secret}");
+    for (name, fetch) in sources(plan, names)? {
+        if !bearer_header(plan, fetch, |parameter| parameter == key) {
+            return Err(format!("In `{name}`, send the account credential in `header \"Authorization\" \"Bearer {{{key}}}\"`. pictureCache also allows a fixed Accept header."));
+        }
+    }
+    Ok(())
+}
+
 /// Whether the token of a request is a parameter that appears in its `Authorization` alone, so that
 /// the URL and the account say which picture it is.
 fn sends_only_bearer(plan: &Plan, fetch: &FetchesRow) -> bool {
+    bearer_header(plan, fetch, |name| !name.contains(':'))
+}
+
+fn bearer_header(plan: &Plan, fetch: &FetchesRow, accepts: impl Fn(&str) -> bool) -> bool {
     let mut bearer = false;
     for (key, value) in plan.fetch_parts(fetch.headers) {
         if key.eq_ignore_ascii_case("accept") && !value.contains('{') {
@@ -35,7 +50,8 @@ fn sends_only_bearer(plan: &Plan, fetch: &FetchesRow) -> bool {
             && key.eq_ignore_ascii_case("authorization")
             && parameter.is_some_and(|name| {
                 !name.is_empty()
-                    && !name.contains(['{', '}', ':'])
+                    && !name.contains(['{', '}'])
+                    && accepts(name)
                     && !plan.str(fetch.url).contains(&format!("{{{name}}}"))
             });
         if !bearer {

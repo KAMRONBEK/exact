@@ -466,6 +466,7 @@ class MacMenuView: SceneSelectView {
             true,
             selected.archive_plan.images,
             selected.account.is_some(),
+            selected.picture_cache.as_ref(),
         );
     }
     crate::links_uniform::emit_uniform_links(selected, &mut swift);

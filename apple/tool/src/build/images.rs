@@ -48,6 +48,112 @@ struct SourcePictures {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PictureCache {
+    account: Option<String>,
+    sources: Vec<String>,
+    #[serde(skip)]
+    secret: String,
+}
+
+impl PictureCache {
+    pub(crate) const LOCAL_IOS: &str = "Remove host.ios.pictureCache from this collection. It needs an account partition or an app without a collection.";
+
+    pub(crate) fn check_ios(
+        &self,
+        plan: &exact_plan::Plan,
+        is_origin: bool,
+        account: bool,
+    ) -> std::result::Result<(), String> {
+        if is_origin && !account {
+            return Err(Self::LOCAL_IOS.into());
+        }
+        self.check(plan, account)
+    }
+
+    pub fn read(
+        manifest: &serde_json::Value,
+        host: &str,
+    ) -> std::result::Result<Option<Self>, String> {
+        let Some(raw) = manifest["host"][host].get("pictureCache") else {
+            return Ok(None);
+        };
+        if manifest["app"]["id"].as_str().is_none_or(str::is_empty) {
+            return Err(format!("Set a unique app.id for host.{host}.pictureCache."));
+        }
+        let mut setting: Self = serde::Deserialize::deserialize(raw)
+            .map_err(|why| format!("host.{host}.pictureCache: {why}"))?;
+        setting.secret = manifest["auth"]["secret"]
+            .as_str()
+            .unwrap_or_default()
+            .into();
+        Ok(Some(setting))
+    }
+
+    pub fn check(&self, plan: &exact_plan::Plan, signed: bool) -> std::result::Result<(), String> {
+        if signed {
+            if self.account.is_some() {
+                return Err(
+                    "Remove pictureCache.account. The account partition supplies the signed-in ID."
+                        .into(),
+                );
+            }
+            exact_core_plan::picture_cache::check_partition(plan, &self.sources, &self.secret)
+        } else {
+            exact_core_plan::picture_cache::check(
+                plan,
+                self.account.as_deref().unwrap_or(""),
+                &self.sources,
+            )
+            .map(drop)
+        }
+    }
+
+    fn link(&self, header: &mut String, swift: &mut String, mac: bool, account: bool) {
+        *header += "void exact_request_picture_source(const void *, void *, void (*)(void *, const uint8_t *, size_t, bool, uint64_t));\n";
+        let owner = if account {
+            "AccountOriginCarrier"
+        } else {
+            "URLCarrier"
+        };
+        let observe = if account {
+            "entries.keptPictures.observeLogin"
+        } else {
+            "keptPictures.observe"
+        };
+        if !mac {
+            if account {
+                *swift += include_str!("../../../transport/KeptPictures.swift");
+            } else {
+                *swift += "import ExactTransport\n";
+            }
+        }
+        let state = self.account.as_deref().unwrap_or("");
+        let sources = &self.sources;
+        *swift += &format!(
+            r#"
+@_cdecl("exact_picture_state")
+func pictureState(_ length: UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8> {{
+  let name: StaticString = {state:?}
+  length.pointee = name.utf8CodeUnitCount
+  return name.utf8Start
+}}
+@_cdecl("exact_picture_observe")
+func observePictures(_ context: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>, _ count: Int, _ version: UInt64, _ clear: Bool) {{
+  let owner = Unmanaged<{owner}>.fromOpaque(context).takeUnretainedValue()
+  owner.{observe}(Data(bytes: bytes, count: count), version: version, clear: clear)
+}}
+func keptSourcePictures() -> KeptPictures {{
+  KeptPictures(sources: {sources:?}) {{ request, context, read in
+    exact_request_picture_source(request, context, read)
+  }}
+}}
+"#
+        );
+    }
+}
+
 /// Select the same ImageIO reader on both hosts, including for a resource whose
 /// view reads only its dimensions.
 pub fn link_source_pictures(
@@ -56,12 +162,16 @@ pub fn link_source_pictures(
     mac: bool,
     images: bool,
     account: bool,
+    cache: Option<&PictureCache>,
 ) {
     *header += "bool exact_request_picture(const void *, void *, void (*)(void *));\n";
     if !images {
         *swift += include_str!("../../../image-pipeline/ImagePixels.swift");
     }
     *swift += include_str!("../../../image-pipeline/SourcePictures.swift");
+    if let Some(cache) = cache {
+        cache.link(header, swift, mac, account);
+    }
     let loader = if mac {
         "macWindowImages(host).loader"
     } else {
@@ -72,6 +182,9 @@ pub fn link_source_pictures(
   let store = SourcePictures()
   entries.picture = store.receive
 "#;
+        if cache.is_some() {
+            *swift += "  entries.keptPictures = keptSourcePictures()\n";
+        }
         if images {
             *swift += &format!("  entries.showPictures = {{ view in if let host = view as? SessionView {{ {loader}.pictures = store }} }}\n");
         }
@@ -87,7 +200,12 @@ pub fn link_source_pictures(
         } else {
             "SourcePictures()".into()
         };
-        *swift += &format!("func linkSourcePictures(_ host: SessionView, _ owner: {transport}) {{ owner.carrier.picture = {store}.receive }}\n");
+        let keep = if cache.is_some() {
+            "\n  owner.carrier.keptPictures = keptSourcePictures()\n"
+        } else {
+            ""
+        };
+        *swift += &format!("func linkSourcePictures(_ host: SessionView, _ owner: {transport}) {{ owner.carrier.picture = {store}.receive{keep} }}\n");
     }
 }
 
@@ -156,6 +274,24 @@ pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
 }
 
 impl swift_hooks::SwiftHooks {
+    pub(super) fn link_source_pictures(
+        &self,
+        header: &mut String,
+        swift: &mut String,
+        account: bool,
+    ) {
+        if self.source_pictures {
+            link_source_pictures(
+                header,
+                swift,
+                false,
+                self.images,
+                account,
+                self.picture_cache.as_ref(),
+            );
+        }
+    }
+
     pub(super) fn needs_app_files(&self, config: &CoreArchivePlan) -> bool {
         self.images
             || self.video

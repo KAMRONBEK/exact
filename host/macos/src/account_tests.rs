@@ -1238,7 +1238,10 @@ fn a_macos_account_picture_reports_its_size_to_the_account_view() {
     use super::{compile_presented_app, emit_links, root, MacosAppConfig};
     let dir = tempfile::tempdir().unwrap();
     let notes = root().join("apps/notes/release");
-    fs::copy(notes.join("app.json"), dir.path().join("app.json")).unwrap();
+    let json = fs::read(notes.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    manifest["host"]["macos"]["pictureCache"] = serde_json::json!({"sources": ["whoAmI"]});
+    fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
     let source = fs::read_to_string(notes.join("app.contract"))
         .unwrap()
         .replace("whoAmI() -> Profile", "whoAmI() -> Image")
@@ -1258,6 +1261,7 @@ fn a_macos_account_picture_reports_its_size_to_the_account_view() {
     assert!(header.contains("exact_account_view_image_sizes("));
     assert!(swift.contains("entries.picture = store.receive"));
     assert!(!swift.contains("exact_origin_view_"));
+    assert!(swift.contains("entries.keptPictures = keptSourcePictures()"));
 }
 
 /// @ref LLP 1016.004 D8

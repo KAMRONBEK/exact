@@ -463,3 +463,40 @@ fn embedded_services_follow_the_window_and_session() {
         ],
     );
 }
+
+#[test]
+fn picture_cache_requires_a_host_carrier() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{
+      "app":{"id":"org.example.photos","name":"Photos"},
+      "host":{
+        "macos":{"workerEngine":false,"pictureCache":{"sources":["thumb"],"account":"user"}},
+        "ios":{"pictureCache":{"sources":["thumb"],"account":"user"}}
+      }
+    }"#,
+    )
+    .unwrap();
+    let entry = app.join("app.contract");
+    fs::write(
+        &entry,
+        r#"source thumb(token: string) -> Image:
+  url "https://photos.example/thumb"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state user = "one"
+  resource photo = thumb("key")
+  view:
+    text photo.src
+"#,
+    )
+    .unwrap();
+    let (plan, map) = contract::compile_path_all(&entry, true).unwrap();
+    crate::admit::admit_plan(&plan, app, false).unwrap();
+    let local = crate::admit::admit_plan(&plan, app, true).unwrap_err();
+    assert!(local.iter().any(|e| e.message.contains("pictureCache")));
+    check_refusal(app, "pictureCache", plan, map.unwrap());
+}

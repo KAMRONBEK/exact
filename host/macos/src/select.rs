@@ -73,6 +73,7 @@ macro_rules! selection_flags {
             pub archive_plan: CoreArchivePlan,
             release_links: Option<Result<String, crate::MacosAdmissionRefusal>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
+            pub(crate) picture_cache: Option<exact_apple_tool::build::images::PictureCache>,
             pub(crate) workspace_columns: Vec<String>,
             pub(crate) workspace_save: Option<String>,
             pub(crate) sound_files: Vec<String>,
@@ -173,6 +174,7 @@ macro_rules! selection_flags {
                     reader_scrolls: crate::reader::listeners($plan, Scroll),
                     sound_files: exact_apple_tool::build::sounds::files($plan),
                     worker_font_weights: worker_font_weights($plan),
+                    picture_cache: $config.picture_cache.clone(),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
                     world_selector: exact_apple_tool::build::world_surface_selector($plan, default_world),
@@ -475,6 +477,7 @@ selection_flags! {
         share_html: true from selection::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
         forget: true from exact_core_plan::calls_command(plan, exact_plan::FORGET),
+        picture_cache: false from config.picture_cache.is_some(),
         root_settings: true from plan.root_settings_required(),
         restoration_state: true from plan.has_restoration_state(),
         kept_mutations: true from plan.has_kept_mutations(),
@@ -1018,6 +1021,7 @@ pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = 
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
         (shown, "CAPTURED_SHOWN"),
+        (selected.picture_cache.is_some(), "KEPT_PICTURES"),
         (selected.exits, "MAC_EXITS"),
         (selected.cancel_close && selected.transport, "MAC_QUIT_HTTP"),
         (selected.archive_plan.reader_fetch, "READER_ILLUSTRATIONS"),

@@ -862,7 +862,7 @@ fn a_host_without_a_picture_store_refuses_its_setting() {
         let mut errors = Vec::new();
         let path = std::path::Path::new("app.json");
         check(&manifest, &mut Issues::new(path, &mut errors));
-        if ["web", "linux", "windows"].contains(&host) {
+        if ["web", "linux", "windows", "ios", "macos"].contains(&host) {
             assert!(errors.is_empty(), "{host}: {errors:?}");
             continue;
         }

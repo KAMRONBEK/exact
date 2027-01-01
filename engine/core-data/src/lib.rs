@@ -409,16 +409,14 @@ impl Resource {
                 return Ok(Some(Question::Baked { args, value }));
             }
         }
-        let mut question =
-            self.request(plan, args, held.http.pending(), force || held.closed, seal);
-        if let Question::Ask {
-            work: Work::Call(call),
-            ..
-        } = &mut question
-        {
-            call.refresh = force;
-        }
-        Ok(Some(question))
+        Ok(Some(self.request(
+            plan,
+            args,
+            held.http.pending(),
+            force || held.closed,
+            force,
+            seal,
+        )))
     }
     fn eval_args<'a>(
         &self,
@@ -464,6 +462,7 @@ impl Resource {
         args: Items,
         in_flight: Option<&HttpRequest>,
         forced: bool,
+        refresh: bool,
         seal: Option<&str>,
     ) -> Question {
         let work = if let Some((row, fetch)) = &self.fetch {
@@ -496,7 +495,11 @@ impl Resource {
                 request,
                 forced,
                 cacheable: cacheable && !picture,
+                #[cfg(not(exact_picture_cache))]
                 picture: picture.then(Default::default),
+                #[cfg(exact_picture_cache)]
+                picture: picture
+                    .then(|| alloc::sync::Arc::new(http::PictureLease::new(&self.source, refresh))),
                 #[cfg(exact_timeouts)]
                 timeout: plan.request_timeout(row.source),
                 #[cfg(not(exact_core_product))]
@@ -505,7 +508,7 @@ impl Resource {
         } else {
             Work::Call(Call {
                 forced,
-                refresh: false,
+                refresh,
                 target: self.name.clone(),
                 source: self.source.clone(),
                 #[cfg(not(exact_core_product))]
@@ -865,7 +868,7 @@ impl<
         let seal = self.account_seal();
         #[cfg(exact_core_no_std)]
         let seal = None;
-        match self.resources[index].request(plan, args, None, true, seal) {
+        match self.resources[index].request(plan, args, None, true, false, seal) {
             Question::Ask { args, work, .. } => Some((args, work)),
             _ => None,
         }

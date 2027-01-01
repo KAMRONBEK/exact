@@ -16,6 +16,9 @@ final class LentBytes {
   }
 }
 final class CarrierCall {
+  var preparing: (() -> Void)?
+  var released: (() -> Void)?
+  deinit { released?() }
   let url: LentBytes
   let method: LentBytes
   let body: LentBytes
@@ -37,6 +40,7 @@ final class CarrierBoundary {
   let done = DispatchSemaphore(value: 0)
   let accepted = LentBytes("Accepted")
   var next: UnsafeMutableRawPointer?
+  var cancel: UInt64?
   var answer = CarrierAnswer()
 }
 func call(_ raw: UnsafeRawPointer) -> CarrierCall {
@@ -53,13 +57,21 @@ func exact_carrier_poll(
     boundary.next = nil
     start(context, next, 0)
   }
+  if let ticket = boundary.cancel {
+    boundary.cancel = nil
+    abort(context, ticket)
+  }
 }
 func exact_carrier_url(_ raw: UnsafeRawPointer, _ n: UnsafeMutablePointer<Int>) -> UnsafePointer<
   UInt8
 >? { call(raw).url.lend(n) }
 func exact_carrier_method(_ raw: UnsafeRawPointer, _ n: UnsafeMutablePointer<Int>) -> UnsafePointer<
   UInt8
->? { call(raw).method.lend(n) }
+>? {
+  let request = call(raw)
+  request.preparing?()
+  return request.method.lend(n)
+}
 func exact_carrier_request_body(_ raw: UnsafeRawPointer, _ n: UnsafeMutablePointer<Int>)
   -> UnsafePointer<UInt8>?
 { call(raw).body.lend(n) }
@@ -104,16 +116,18 @@ func exact_carrier_deliver(
   boundary.done.signal()
   return boundary.accepted.lend(n)
 }
-struct ExactAccountHost {}
-final class AccountOriginHost {
-  func pump() {}
-  func authorize(_ url: String, _ callback: String, _ done: (Int32, String?) -> Void) {}
-}
-func ibexReadsBody(_ head: [String]) -> Bool { head.first == "stream" }
-func exact_account_origin_proxy(_ done: UnsafeMutableRawPointer?) -> UInt16 { 0 }
-func exact_account_origin_streaming(_ done: UnsafeMutableRawPointer?) -> Bool {
-  UInt(bitPattern: done) == 2
-}
-func exact_account_origin_part(
-  _ done: UnsafeMutableRawPointer, _ status: UInt16, _ data: UnsafePointer<UInt8>?, _ count: Int
-) -> Bool { true }
+#if !KEPT_PICTURES
+  struct ExactAccountHost {}
+  final class AccountOriginHost {
+    func pump() {}
+    func authorize(_ url: String, _ callback: String, _ done: (Int32, String?) -> Void) {}
+  }
+  func ibexReadsBody(_ head: [String]) -> Bool { head.first == "stream" }
+  func exact_account_origin_proxy(_ done: UnsafeMutableRawPointer?) -> UInt16 { 0 }
+  func exact_account_origin_streaming(_ done: UnsafeMutableRawPointer?) -> Bool {
+    UInt(bitPattern: done) == 2
+  }
+  func exact_account_origin_part(
+    _ done: UnsafeMutableRawPointer, _ status: UInt16, _ data: UnsafePointer<UInt8>?, _ count: Int
+  ) -> Bool { true }
+#endif

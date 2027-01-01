@@ -582,6 +582,7 @@ pub(super) struct SwiftHooks {
     pub later_rows: bool,
     pub image_data: bool,
     pub source_pictures: bool,
+    pub picture_cache: Option<super::images::PictureCache>,
     pub image_cache_only: bool,
     pub image_fade: bool,
     pub image_edges: bool,

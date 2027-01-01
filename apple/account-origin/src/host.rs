@@ -546,6 +546,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                 inbox.push(Completion::Refreshed(id, step.ticket().clone(), done));
             });
         }
+        #[cfg(exact_picture_cache)]
+        self.carrier.observe_pictures(door.snapshot());
         for work in door.take_work() {
             let (inbox, carrier) = (self.inbox.clone(), self.carrier.clone());
             let capability = work.capability().clone();

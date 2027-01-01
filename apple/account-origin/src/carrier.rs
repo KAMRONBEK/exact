@@ -121,6 +121,8 @@ pub type SendDone = Box<dyn FnOnce(Answer) + Send>;
 /// The host's side of the account door: it shows the system sign-in sheet and sends HTTP. Each
 /// call returns at once and calls its completion exactly once, on any thread.
 pub trait Carrier: Send + Sync {
+    #[cfg(exact_picture_cache)]
+    fn observe_pictures(&self, account: &exact_auth_oauth::AccountSnapshot);
     /// Show the sheet for `url`, which returns to `callback`.
     fn authorize(&self, url: &str, callback: &str, done: SheetDone);
     /// Send `request` and answer what came back.

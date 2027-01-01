@@ -21,6 +21,9 @@ struct AccountOriginEntries {
   var answered: (UnsafeMutableRawPointer?, Int32, Data, Data) -> Void
   var bodyCeiling: Int
   var picture: ((UnsafeMutableRawPointer) -> ((Data) -> Data?)?)?
+  #if KEPT_PICTURES
+    var keptPictures: KeptPictures!
+  #endif
   var showPictures: ((AnyObject) -> Void)?
 }
 
@@ -65,6 +68,9 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     var done: UInt
     var id: UInt64
     var picture: ((Data) -> Data?)?
+    #if KEPT_PICTURES
+      var kept: KeptPictures.Request?
+    #endif
     var response: HTTPURLResponse?
     var body = Data()
     var refusal: String?
@@ -103,7 +109,11 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
   }
 
   func cancel(_ id: UInt64) {
-    flight.withLock { $0.tasks[id] }?.cancel()
+    #if KEPT_PICTURES
+      flight.withLock { $0.tasks.removeValue(forKey: id) }?.cancel()
+    #else
+      flight.withLock { $0.tasks[id] }?.cancel()
+    #endif
   }
 
   func close() -> [URLSessionTask] {
@@ -171,6 +181,11 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     if let refusal = ended.refusal {
       return answered(done, -3, Data(), Data(refusal.utf8))
     }
+    #if KEPT_PICTURES
+      if ended.kept?.current == false {
+        return answered(done, -3, Data(), Data("picture account changed".utf8))
+      }
+    #endif
     if let response = ended.response, error == nil {
       let headers = response.allHeaderFields.map { ("\($0.key)", "\($0.value)") }
       let body: Data
@@ -178,6 +193,9 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
         guard let record = picture(ended.body) else {
           return answered(done, -4, Data(), Data("the reply is no picture".utf8))
         }
+        #if KEPT_PICTURES
+          ended.kept?.save(ended.body, response)
+        #endif
         body = record
       } else {
         body = ended.picture == nil ? ended.body : Data()
@@ -264,6 +282,9 @@ final class AccountOriginCarrier: @unchecked Sendable {
     for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
     if !body.isEmpty { request.httpBody = body }
     let picture = done.flatMap { entries.picture?($0) }
+    #if KEPT_PICTURES
+      let kept = picture == nil ? nil : done.flatMap { entries.keptPictures.request($0) }
+    #endif
     guard
       let task = tasks.admit(
         id, done, picture: picture,
@@ -277,6 +298,41 @@ final class AccountOriginCarrier: @unchecked Sendable {
       (method == "GET" || method == "HEAD")
       ? 0.7
       : 0.9
+    #if KEPT_PICTURES
+      if let done, let picture, let kept {
+        // Claim the completion before borrowing done. Only a live miss hands it
+        // back to the delegate. Cancel and close can withdraw the task during decode.
+        session.delegateQueue.addOperation { [tasks, entries] in
+          let key = ObjectIdentifier(task)
+          guard let pending = tasks.flight.withLock({ $0.pending.removeValue(forKey: key) }) else {
+            return
+          }
+          let live = { tasks.flight.withLock { !$0.gone && $0.tasks[id] === task } }
+          let hit = kept.lookup(url, live: live, decode: picture)
+          let current = kept.current
+          let accepted = tasks.flight.withLock { flight -> Bool? in
+            let active = current && !flight.gone && flight.tasks[id] === task
+            if active && hit == nil {
+              var pending = pending
+              pending.kept = kept
+              flight.pending[key] = pending
+              task.resume()
+              return nil
+            }
+            flight.tasks[id] = nil
+            return active
+          }
+          guard let accepted else { return }
+          task.cancel()
+          if let hit, accepted, kept.current {
+            entries.answered(done, 200, Data(), hit)
+          } else {
+            entries.answered(done, -3, Data(), Data("picture request ended".utf8))
+          }
+        }
+        return
+      }
+    #endif
     task.resume()
   }
 

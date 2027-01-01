@@ -395,3 +395,93 @@ fn only_images_with_a_stand_in_or_a_fade_link_the_reader() {
         assert_eq!(swift.contains("func rowRasterNeedsImageView("), enabled);
     }
 }
+
+#[test]
+fn picture_cache_follows_only_the_selected_host_and_its_account() {
+    let app = r#"source thumb(token: string) -> Image:
+  url "https://photos.example/thumb"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state user = "one"
+  resource photo = thumb("key")
+  view:
+    text photo.src
+"#;
+    let plan = contract::compile(app).unwrap();
+    let mut manifest = serde_json::json!({
+        "app": {"id": "org.example.photos"},
+        "host": {"ios": {"pictureCache": {"sources": ["thumb"], "account": "user"}}}
+    });
+    for (host, enabled) in [("ios", true), ("macos", false)] {
+        let cache = PictureCache::read(&manifest, host).unwrap();
+        assert_eq!(cache.is_some(), enabled);
+        let (mut header, mut swift) = (String::new(), String::new());
+        link_source_pictures(
+            &mut header,
+            &mut swift,
+            !enabled,
+            true,
+            false,
+            cache.as_ref(),
+        );
+        assert_eq!(header.contains("exact_request_picture_source"), enabled);
+        assert_eq!(swift.contains("keptSourcePictures()"), enabled);
+        if let Some(cache) = cache {
+            cache.check(&plan, false).unwrap();
+            assert!(cache.check(&plan, true).unwrap_err().contains("account"));
+            let leaked = contract::compile(&app.replace("/thumb", "/thumb/{token}")).unwrap();
+            assert!(cache
+                .check(&leaked, false)
+                .unwrap_err()
+                .contains("Authorization"));
+        }
+    }
+    manifest["host"]["ios"]["pictureCache"] = serde_json::json!({"sources":["thumb"]});
+    manifest["auth"] = serde_json::json!({"secret":"auth.access_token"});
+    let cache = PictureCache::read(&manifest, "ios").unwrap().unwrap();
+    assert!(cache.check(&plan, false).unwrap_err().contains("account"));
+    assert!(cache
+        .check(&plan, true)
+        .unwrap_err()
+        .contains("auth.access_token"));
+    let signed = contract::compile(&app.replace("{token}", "{secret:auth.access_token}")).unwrap();
+    cache.check(&signed, true).unwrap();
+}
+
+#[test]
+fn local_origin_refuses_picture_cache_by_name_before_checking_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("app.contract");
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.notes","name":"Notes"},
+            "host":{"ios":{"pictureCache":{"account":"user","sources":["thumb"]}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &source,
+        r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  state user = "one"
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for n in notes:
+        row height=48:
+          text n.id
+"#,
+    )
+    .unwrap();
+    let compiled = contract::compile_path_collection_mapped(&source).unwrap();
+    let expected = "Remove host.ios.pictureCache from this collection. It needs an account partition or an app without a collection.";
+    let errors =
+        crate::admit::check_ios_product(compiled.plan.plan(), dir.path(), true, false, true, true)
+            .unwrap_err();
+    assert!(errors.iter().any(|e| e.message == expected), "{errors:?}");
+    let error = origin::admit_ios_collection(&source, compiled)
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains(expected), "{error}");
+}

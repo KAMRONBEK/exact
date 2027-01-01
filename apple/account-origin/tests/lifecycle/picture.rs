@@ -25,6 +25,7 @@ fn a_picture_follows_one_refresh_and_leaves_at_sign_out() {
     let mut host = signed_out_cold(&world);
     host.carrier.hold.store(true, SeqCst);
     host.sign_in("acct-a");
+    let login = host.origin.snapshot().unwrap().generation;
     let (first, answer) = host.carrier.held.lock().unwrap().pop().unwrap();
     let bearer = |request: &Request| {
         request
@@ -45,6 +46,7 @@ fn a_picture_follows_one_refresh_and_leaves_at_sign_out() {
     host.settle();
     let (second, answer) = host.carrier.held.lock().unwrap().pop().unwrap();
     assert_eq!(world.provider().refreshes(), 1);
+    assert_eq!(login, host.origin.snapshot().unwrap().generation);
     assert_ne!(bearer(&first), bearer(&second));
     let live = Arc::new(());
     let held = live.clone();
@@ -63,4 +65,32 @@ fn a_picture_follows_one_refresh_and_leaves_at_sign_out() {
     host.press("sign-out");
     host.settle();
     assert_eq!(Arc::strong_count(&live), 1);
+}
+
+#[test]
+fn a_picture_login_changes_between_pumps_but_survives_a_lock() {
+    let world = World::local();
+    let mut host = signed_out_cold(&world);
+    host.sign_in("acct-a");
+    let before = host.origin.snapshot().unwrap().clone();
+    world.sign_out_elsewhere();
+    let mut other = world.launch(Startup::Active);
+    other.sign_in("acct-a");
+    drop(other);
+    host.settle();
+    let after = host.origin.snapshot().unwrap().clone();
+    assert_eq!(before.account_key, after.account_key);
+    assert_ne!(before.generation, after.generation);
+
+    world.keychain.locked.store(true, SeqCst);
+    host.settle();
+    assert!(host.origin.snapshot().unwrap().account_key.is_empty());
+    world.keychain.locked.store(false, SeqCst);
+    host.origin.protected_data_available();
+    host.settle();
+    assert_eq!(host.origin.snapshot().unwrap().generation, after.generation);
+    assert_eq!(
+        host.origin.snapshot().unwrap().account_key,
+        after.account_key
+    );
 }

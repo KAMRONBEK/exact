@@ -288,6 +288,7 @@ pub(super) fn account_archive<'a>(
         app_socket: hooks.app_socket,
         app_code: hooks.app_code,
         app_http: hooks.app_http,
+        picture_cache: hooks.picture_cache.is_some(),
         app_services: hooks.app_services,
         restoration_state: hooks.state_only_scene,
         catalogue,
@@ -490,6 +491,11 @@ pub(super) fn command(
             selected.button_subtitles,
             "-subtitles",
             "exact_button_subtitles",
+        ),
+        (
+            hooks.picture_cache.is_some(),
+            "-pictures",
+            "exact_picture_cache",
         ),
         (selected.root_settings, "-settings", "exact_root_settings"),
         (

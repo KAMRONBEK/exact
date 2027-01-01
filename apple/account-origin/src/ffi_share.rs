@@ -49,6 +49,11 @@ struct Sheet {
 }
 
 impl Carrier for Sheet {
+    #[cfg(exact_picture_cache)]
+    fn observe_pictures(&self, _: &exact_auth_oauth::AccountSnapshot) {
+        unreachable!("a token exchange has no picture sources")
+    }
+
     fn authorize(&self, _: &str, _: &str, done: SheetDone) {
         done(exact_apple_auth::SheetEnd::Failed, String::new())
     }

@@ -12,7 +12,7 @@ pub fn select(
     development: bool,
     selected: Option<&str>,
     live: bool,
-    pictures: bool,
+    pictures: (bool, bool),
     sources: &mut Vec<PathBuf>,
 ) -> Result<()> {
     sources.extend([
@@ -31,7 +31,16 @@ pub fn select(
     Ok(())
 }
 pub fn archive(out: &Path, sdk: &str, triple: &str, development: bool) -> Result<PathBuf> {
-    archive_with(out, out, sdk, triple, development, None, false, true)
+    archive_with(
+        out,
+        out,
+        sdk,
+        triple,
+        development,
+        None,
+        false,
+        (true, false),
+    )
 }
 /// Bind session calls and request accessors to the same engine owner.
 /// A worker request carries a ticket in place of the loader exchange.
@@ -84,7 +93,7 @@ fn archive_with(
     development: bool,
     selected: Option<&str>,
     live: bool,
-    pictures: bool,
+    pictures: (bool, bool),
 ) -> Result<PathBuf> {
     let source = root().join("apple/transport/Carrier.swift");
     let header = source.with_extension("h");
@@ -130,7 +139,16 @@ fn archive_with(
         fs::write(&aliases, body).map_err(|e| e.to_string())?;
         args.push(aliases.display().to_string());
     }
-    if !pictures {
+    if pictures.1 {
+        args.extend(strings(&["-D", "KEPT_PICTURES"]));
+        args.push(
+            source
+                .with_file_name("KeptPictures.swift")
+                .display()
+                .to_string(),
+        );
+    }
+    if !pictures.0 {
         args.extend(strings(&["-D", "CARRIER_DATA_ONLY"]));
     }
     if live {

@@ -218,6 +218,8 @@ pub struct MacosAppConfig {
     /// Allow the engine worker when the release plan supports it.
     #[serde(default = "enabled")]
     pub worker_engine: bool,
+    #[serde(skip)]
+    pub(crate) picture_cache: Option<exact_apple_tool::build::images::PictureCache>,
     /// Include buttons and form controls in the Tab order and let Tab leave text areas.
     #[serde(default)]
     pub keyboard_navigation: bool,
@@ -371,6 +373,7 @@ impl MacosAppConfig {
             .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
         config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
         config.uniform = Self::uses_uniform(value);
+        config.picture_cache = exact_apple_tool::build::images::PictureCache::read(value, "macos")?;
         // The build refuses an invalid `worlds`.
         let worlds = exact_apple_tool::build::worlds(value).unwrap_or_default();
         config.default_world = exact_apple_tool::build::default_world(&worlds).map(str::to_owned);
@@ -555,6 +558,7 @@ impl MacosAppConfig {
             documents: Vec::new(),
             viewers: BTreeMap::new(),
             worker_engine: enabled(),
+            picture_cache: None,
             uniform: false,
             keyboard_navigation: false,
             prewarm_reader: false,

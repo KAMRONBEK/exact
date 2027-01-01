@@ -99,6 +99,8 @@ mod list_rotors;
 mod meter;
 #[cfg(exact_motion_transaction)]
 mod motion_transaction;
+#[cfg(exact_picture_cache)]
+pub mod picture_cache;
 #[cfg(all(exact_native, exact_route_motion))]
 mod route_motion;
 #[cfg(exact_scroll_clip)]

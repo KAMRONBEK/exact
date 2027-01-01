@@ -542,17 +542,22 @@ precondition(answer(401, png) == (401, Data()) && installs == 0, "unauthorized b
 let ok = answer(200, png)
 let record = try JSONSerialization.jsonObject(with: ok.1) as! [String: Any]
 precondition(ok.0 == 200 && installs == 1 && record["width"] as? Int == 16, "picture")
+try checkKeptPictures(tasks, store, request, png)
 session.invalidateAndCancel()
 "##).unwrap();
     let sources = [
         manifest().join("swift/AccountOriginHost.swift"),
         manifest().join("../image-pipeline/ImagePixels.swift"),
         manifest().join("../image-pipeline/SourcePictures.swift"),
+        manifest().join("../transport/KeptPictures.swift"),
+        manifest().join("tests/KeptPictureChecks.swift"),
+        manifest().join("../transport/Carrier.swift"),
+        manifest().join("../tests/failed_write/Boundary.swift"),
         main,
     ];
     swiftc(
         dir.path(),
-        &["swiftc"],
+        &["swiftc", "-D", "KEPT_PICTURES", "-D", "CARRIER_CHECK"],
         &sources,
         &["-o", program.to_str().unwrap()],
     );

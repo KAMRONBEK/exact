@@ -36,6 +36,10 @@ macro_rules! session_transport {
             let e = s
                 .engine()
                 .expect("transport session did not boot; recreate it with a valid plan");
+            #[cfg(exact_picture_cache)]
+            if let Some(account) = exact_apple_session::picture_cache::account(&e.engine) {
+                exact_apple_session::picture_cache::observe(context, account, 0, false);
+            }
             for ticket in e.take_cancelled() {
                 abort(context, ticket);
             }

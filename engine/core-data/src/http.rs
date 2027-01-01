@@ -3,7 +3,30 @@ use super::*;
 use alloc::sync::{Arc, Weak};
 use core::marker::Send;
 
-type Lease = Arc<spin::Once<Release>>;
+#[cfg(not(exact_picture_cache))]
+type PictureLease = spin::Once<Release>;
+
+#[cfg(exact_picture_cache)]
+#[derive(Debug, Default)]
+pub(super) struct PictureLease {
+    release: spin::Once<Release>,
+    source: String,
+    refresh: bool,
+    version: core::sync::atomic::AtomicU64,
+}
+
+#[cfg(exact_picture_cache)]
+impl PictureLease {
+    pub(super) fn new(source: &str, refresh: bool) -> Self {
+        Self {
+            source: source.into(),
+            refresh,
+            ..Self::default()
+        }
+    }
+}
+
+type Lease = Arc<PictureLease>;
 pub(super) struct Release(Option<Box<dyn FnOnce() + Send + Sync>>);
 
 impl core::fmt::Debug for Release {
@@ -23,12 +46,33 @@ impl Drop for Release {
 /// A transport can tie a release action to one resource answer. Neither a late reply
 /// nor a copy of the address extends its lifetime (LLP 1162.003 D3).
 #[derive(Clone, Debug)]
-pub struct Picture(Weak<spin::Once<Release>>);
+pub struct Picture(Weak<PictureLease>);
 
 impl Picture {
     /// Whether a resource still wants the picture.
     pub fn live(&self) -> bool {
         self.0.strong_count() != 0
+    }
+
+    /// The worker can hand a request to the host after a second account change.
+    #[cfg(exact_picture_cache)]
+    pub fn mark_account(&self, version: u64) {
+        if let Some(lease) = self.0.upgrade() {
+            lease
+                .version
+                .store(version, core::sync::atomic::Ordering::Release);
+        }
+    }
+
+    #[cfg(exact_picture_cache)]
+    pub fn with_source(&self, read: impl FnOnce(&str, bool, u64)) {
+        if let Some(lease) = self.0.upgrade() {
+            read(
+                &lease.source,
+                lease.refresh,
+                lease.version.load(core::sync::atomic::Ordering::Acquire),
+            );
+        }
     }
 
     /// A picture has one release owner. Only the transport that accepts its answer
@@ -37,6 +81,8 @@ impl Picture {
         let release = Release(Some(Box::new(release)));
         if let Some(lease) = self.0.upgrade() {
             let mut installed = false;
+            #[cfg(exact_picture_cache)]
+            let lease = &lease.release;
             lease.call_once(|| {
                 installed = true;
                 release

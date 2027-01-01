@@ -177,6 +177,10 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.vector_loops, "apple/vectors/swift/VectorLoops.swift"),
         (s.transport, "apple/transport/Carrier.swift"),
         (
+            s.picture_cache.is_some(),
+            "apple/transport/KeptPictures.swift",
+        ),
+        (
             s.transport
                 || (s.archive_plan.app_http && s.archive_plan.app_code && s.account.is_none()),
             "apple/transport/RequestProof.swift",

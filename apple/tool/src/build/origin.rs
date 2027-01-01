@@ -237,9 +237,10 @@ pub(super) fn select_collection(
         origin.account_sources =
             has_ts_source && plan.1.compiled_app_root().join("app.ts").is_file();
     } else {
-        let auth = plan
-            .1
-            .admitted_manifest()
+        let manifest = plan.1.admitted_manifest();
+        reject_if!(manifest.is_some_and(|(m, _)| m.json.pointer("/host/ios/pictureCache").is_some()) =>
+            refusal(source, origin.range, super::images::PictureCache::LOCAL_IOS.into()));
+        let auth = manifest
             .map(|(manifest, _)| manifest.auth_on("ios"))
             .transpose()
             .map_err(|why| refusal(source, origin.range.clone(), why))?

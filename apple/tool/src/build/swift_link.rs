@@ -852,6 +852,7 @@ pub(super) fn host_defines(
     flags: &SwiftFlags,
 ) -> impl IntoIterator<Item = (bool, &'static str)> {
     [
+        (hooks.picture_cache.is_some(), "KEPT_PICTURES"),
         (hooks.scroll, "SCROLL"),
         (flags.accessibility_hidden, "ACCESSIBILITY_HIDDEN"),
         (hooks.row_recycle, "REPORTS"),

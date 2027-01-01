@@ -932,6 +932,7 @@ pub struct CoreArchivePlan {
     pub text_size_limit: bool,
     pub text_line_ink: bool,
     pub forget: bool,
+    pub picture_cache: bool,
     pub root_settings: bool,
     pub restoration_state: bool,
     pub kept_mutations: bool,
@@ -1141,6 +1142,7 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.picture_cache, "exact_picture_cache"),
         (plan.native_measure, "exact_native_measure"),
         (plan.visible_visits, "exact_visible_visits"),
         (plan.uikit.widget_values, "exact_widget_values"),

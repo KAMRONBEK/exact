@@ -323,7 +323,7 @@ impl Pages {
             resource.held.closed || retry || matches!(demand, Demand::Refresh | Demand::Restart);
         let mut draft = self.stage(state, delta, answered);
         // Even an identical HTTP request belongs to a new generation.
-        let ask = resource.request(plan, args, None, forced, seal);
+        let ask = resource.request(plan, args, None, forced, false, seal);
         if let Question::Rejected { cause, .. } = &ask {
             draft.state.fail(request.index, cause.clone());
         } else {

@@ -942,6 +942,7 @@ pub(super) struct AccountArchive<'a> {
     pub app_socket: bool,
     pub app_code: bool,
     pub app_http: bool,
+    pub picture_cache: bool,
     pub app_services: exact_library_build::ServicesNeed,
     pub restoration_state: bool,
     pub catalogue: &'a str,
@@ -1080,6 +1081,7 @@ fn archive_variant(
             account.is_some_and(|a| a.archive.root_settings),
             "-settings",
         ),
+        (account.is_some_and(|a| a.picture_cache), "-pictures"),
         (account.is_some_and(|a| a.restoration_state), "-restore"),
         (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
         (account.is_some_and(|a| a.archive.page), "-page"),
@@ -1256,6 +1258,7 @@ fn archive_variant(
             (account.live_options, "exact_live_options"),
             (account.search_tokens, "exact_search_tokens"),
             (account.archive.root_settings, "exact_root_settings"),
+            (account.picture_cache, "exact_picture_cache"),
             (account.restoration_state, "exact_restoration_state"),
             (account.archive.wall_clock, "exact_wall_clock"),
             (

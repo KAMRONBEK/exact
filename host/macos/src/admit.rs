@@ -967,6 +967,14 @@ fn macos_checker<'a>(
         };
         let general = |message| vec![refusal(message, None)];
         let config = config.as_ref().map_err(|r| vec![r.clone()])?;
+        if let Some(cache) = &config.picture_cache {
+            if is_origin && !account {
+                return Err(general(
+                    "Remove host.macos.pictureCache from this collection. It needs an account partition or an app without a collection.".into(),
+                ));
+            }
+            cache.check(plan, account).map_err(general)?;
+        }
         if !config.window.traffic_lights && !has_drag_strip(plan) {
             return Err(general(
                 r#"With host.macos.window.trafficLights set to false, add app-region="drag" to a box in every window view so the window can move."#.into(),

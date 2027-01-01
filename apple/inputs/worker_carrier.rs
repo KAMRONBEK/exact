@@ -1,6 +1,31 @@
 //! Worker transport and clock C FFI entries (`LLP 1250.001`).
 use super::*;
 
+// The worker may publish several turns between polls, including sign-out and
+// another login to the same account. Keep the clear even if the later ID wins.
+#[cfg(exact_picture_cache)]
+#[derive(Default)]
+pub(super) struct PictureAccount {
+    id: String,
+    pub version: u64,
+    clear: bool,
+    changed: bool,
+}
+
+#[cfg(exact_picture_cache)]
+impl PictureAccount {
+    pub fn update(&mut self, id: &str) -> bool {
+        if self.version != 0 && self.id == id {
+            return false;
+        }
+        self.clear |= id.is_empty();
+        id.clone_into(&mut self.id);
+        self.version += 1;
+        self.changed = true;
+        true
+    }
+}
+
 pub(super) type Request = exact_apple_session::CarrierRequest<Work<WorkerCapability>>;
 pub(super) type FixturesRx = Arc<(AtomicBool, Mutex<Option<Vec<u8>>>)>;
 
@@ -92,6 +117,19 @@ pub unsafe extern "C" fn exact_worker_carrier_poll(
     if let Some(ref worker) = s.worker {
         let (work, cancelled) = worker.take_requests();
         s.receive_requests(work, cancelled);
+    }
+    #[cfg(exact_picture_cache)]
+    {
+        let mut meta = s.meta.0.lock().unwrap();
+        let account = &mut meta.pictures;
+        if std::mem::take(&mut account.changed) {
+            exact_apple_session::picture_cache::observe(
+                context,
+                &account.id,
+                account.version,
+                std::mem::take(&mut account.clear),
+            );
+        }
     }
     while let Some(ticket) = s.cancelled_queue.pop_front() {
         abort(context, ticket);

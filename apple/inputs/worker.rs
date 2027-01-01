@@ -71,6 +71,8 @@ struct PublishedMeta {
     shown_identity: Option<ShownIdentity>,
     armed_deadline: Option<ArmedDeadline>,
     kept_bytes: Option<Vec<u8>>,
+    #[cfg(exact_picture_cache)]
+    pictures: carrier_ffi::PictureAccount,
     error: Option<String>,
     closed: bool,
     wake: Option<Arc<WakeBox>>,
@@ -293,7 +295,13 @@ impl WorkerCore {
         #[cfg(all(exact_host_appkit, exact_leave_reply))]
         let departure = self.loaded.engine.departure_ticket().unwrap_or(0);
         let kept = self.loaded.take_kept();
+        #[cfg(exact_picture_cache)]
+        let account = exact_apple_session::picture_cache::account(&self.loaded.engine);
         let mut m = self.meta.0.lock().unwrap();
+        #[cfg(exact_picture_cache)]
+        if let Some(id) = account {
+            self.wake_pending |= m.pictures.update(id);
+        }
         #[cfg(all(exact_host_appkit, exact_leave_reply))]
         {
             self.wake_pending |= m.appkit.publish_departure(departure);
@@ -609,6 +617,8 @@ impl Engine for WorkerCore {
         let pending = self.loaded.take_work();
         // Every handover takes work, including batches behind an unread frame.
         self.refresh_meta();
+        #[cfg(exact_picture_cache)]
+        let version = self.meta.0.lock().unwrap().pictures.version;
         let mut out = Vec::with_capacity(pending.len());
         for work in pending {
             let info = work.capability.info();
@@ -619,6 +629,10 @@ impl Engine for WorkerCore {
                 .loader
                 .asker(&work.capability)
                 .and_then(|c| c.picture.clone());
+            #[cfg(exact_picture_cache)]
+            if let Some(picture) = &picture {
+                picture.mark_account(version);
+            }
             self.live_exchanges.insert(ticket, work.capability);
             out.push(Work {
                 capability: WorkerCapability {

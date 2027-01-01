@@ -7,7 +7,7 @@ platform = "macos"
 
 package = "exact-apple-account-origin"
 
-paths = ["apple/transport/RequestProof.swift", "apple/account-origin", "apple/intents/AccountCallSession.swift", "modules/packages/calls", "apple/restoration/OriginRecord.swift", "apple/quick-actions/Collection.swift", "apple/tool/src/build/origin_records.rs", "apple/tool/src/build/wall_clock.rs", "apple/swift/WallClock.swift", "apple/tool/src/build/account_origin.rs", "apple/tool/tests/support/own_simulator.rs", "apple/src/url_session/relay.rs", "apple/auth/swift", "apple/image-pipeline/ImagePixels.swift", "apple/image-pipeline/SourcePictures.swift", "apple/page/AccountPage.swift", "apple/transport/ReplyProtocol.swift"]
+paths = ["apple/transport/RequestProof.swift", "apple/transport/KeptPictures.swift", "apple/transport/Carrier.swift", "apple/tests/failed_write/Boundary.swift", "apple/account-origin", "apple/intents/AccountCallSession.swift", "modules/packages/calls", "apple/restoration/OriginRecord.swift", "apple/quick-actions/Collection.swift", "apple/tool/src/build/origin_records.rs", "apple/tool/src/build/wall_clock.rs", "apple/swift/WallClock.swift", "apple/tool/src/build/account_origin.rs", "apple/tool/tests/support/own_simulator.rs", "apple/src/url_session/relay.rs", "apple/auth/swift", "apple/image-pipeline/ImagePixels.swift", "apple/image-pipeline/SourcePictures.swift", "apple/page/AccountPage.swift", "apple/transport/ReplyProtocol.swift"]
 
 requires = ["xcrun --find swiftc", "xcrun --find simctl"]
 exclusive = ["simulator"]
