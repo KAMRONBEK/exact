@@ -14,7 +14,7 @@ const settle=(fresh,used/*dialog{*/,box,opener,request/*}else{*//*}dialog*/)=>{
   // The rest of the page is inert until the dialog has closed, which a button does after its press.
   // A closed dialog gives the focus back to the control that the person used before.
   if(box?.open)setTimeout(()=>{
-    const retry=()=>request===turn&&settle(fresh.filter(node=>node.isConnected),used,box,opener,request);
+    const retry=()=>request===turn&&settle(fresh,used,box,opener,request);
     if(!box.open)retry();
     else if(box.hasAttribute('data-exact-closing'))box.addEventListener('close',retry,{once:true});
   });
@@ -37,7 +37,9 @@ const mounts=new MutationObserver(records=>{
 mounts.observe(root,{childList:true,subtree:true});
 for(const type of ['click','keydown'/*dialog{*/,'cancel'/*}else{*//*}dialog*/])root.addEventListener(type,event=>{
   if(!event.isTrusted)return;
-  /*dialog{*/turn++;
+  /*dialog{*/
+  // Native cancel continues the Escape keydown that scheduled the retry.
+  if(type!=='cancel')turn++;
   if(event.target.closest('dialog')!==used?.closest('dialog'))outside=used;
   /*}else{*//*}dialog*/used=event.target;
   /*late-field{*/root._pressEvent=event;/*}else{*//*}late-field*/

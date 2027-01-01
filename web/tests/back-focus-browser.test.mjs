@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {inBrowser, publishLiteral} from './route-loading/literal-browser.mjs';
-import {prose} from './support/published-pages.mjs';
+import {prose, publishedPages} from './support/published-pages.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 // The browser confirms a Back, or refuses it, when the test says so.
@@ -178,6 +178,77 @@ component App:
   }, 60000);
 });
 
+describe('autofocus during a browser command', () => {
+  const {published} = publishedPages();
+  const manifest = {app: {id: 'dev.example.editor', name: 'Editor'}, web_mounted_references: true};
+  for (const engine of ['chromium', 'firefox', 'webkit']) {
+    published(`mounted dialog targets in ${engine}`, 'mounted-editor', `component App:
+  state editing = false
+  action begin:
+    editing = true
+    showModal("editor")
+  action warn:
+    editing = true
+    showModal("warning")
+  view:
+    column:
+      button "Begin" press=begin
+      button "Warn" press=warn
+      dialog id="editor" aria-label="Editor":
+        button "Stop"
+        if editing:
+          input autofocus=true aria-label="Edit"
+      if editing:
+        dialog id="warning" autofocus=true aria-label="Warning":
+          button "Dismiss"
+`, '/', async page => {
+      await page.getByText('Begin').click();
+      expect(await page.evaluate(focusedName)).toBe('Edit');
+      await page.reload();
+      // Browsers differ on whether a dialog can take focus ahead of its first button.
+      await page.evaluate(() => {
+        document.addEventListener('beforetoggle', e => window.requested = e.target.autofocus,
+          {capture: true, once: true});
+      });
+      await page.getByText('Warn').click();
+      expect(await page.evaluate(() => window.requested)).toBe(true);
+    }, [], {'app.json': JSON.stringify(manifest)}, engine);
+
+    published(`popover target in ${engine}`, 'popover-editor', `routes nav:
+  home "/"
+component App:
+  state editing = false
+  action begin:
+    editing = true
+    showPopover("editor")
+  view:
+    column:
+      button "Previous" aria-label="Previous"
+      button "Begin" press=begin
+      column id="editor" popover="manual":
+        button "Stop"
+        if editing:
+          input autofocus=true aria-label="Edit"
+`, '/', async page => {
+      // A pointer press need not move focus to the button.
+      await page.getByRole('button', {name: 'Previous'}).focus();
+      await page.getByRole('button', {name: 'Begin'}).evaluate(b => b.onmousedown = e => e.preventDefault());
+      await page.getByText('Begin').click();
+      expect(await page.evaluate(focusedName)).toBe('Edit');
+    }, [], {}, engine);
+  }
+
+  const rows = readFileSync(new URL('./workloads/pressure.contract', import.meta.url), 'utf8')
+    .replace('range(200)', 'range(200 + delivered)')
+    .replace('delivered + 1', 'delivered + 5')
+    .replace('state current = 0', 'state current = -5')
+    .replace('button press=choose(i)', 'button autofocus=(i == current) press=choose(i)');
+  published('a batch copies only the requested autofocus attributes', 'batch', rows, '/', async page => {
+    await page.getByTestId('deliver').click();
+    expect(await page.locator('[data-testid^=pick-][autofocus]').allTextContents()).toEqual(['Thread -5']);
+  });
+});
+
 describe('an autofocus field that mounts beside a dialog, a list or a route takes the focus', () => {
   let dir, sites, transaction;
   beforeAll(() => {
@@ -208,6 +279,9 @@ component App:
   state open = false
   state more = false
   state prompt = false
+  action dismiss(key: string):
+    if key == "Escape":
+      open = true
   action shortcut(key: string):
     if key == "F2":
       prompt = true
@@ -234,7 +308,7 @@ component App:
           if visit.name == "home":
             button "Ask" commandfor="plain" command="show-modal"
             dialog id="plain" aria-label="Plain":
-              button "Rename" press=rename commandfor="plain" command="close"
+              button "Rename" keydown=dismiss press=rename commandfor="plain" command="close"
               button "Act" press=act
               button "Direct" press=name
               button "Keep" press=rename
@@ -293,6 +367,10 @@ component App:
           await reaches('Name');
           await press('Done');
         }
+        await press('Ask');
+        await page.keyboard.press('Escape');
+        await reaches('Name');
+        await press('Done');
         await press('Warn');
         await page.keyboard.press('Escape');
         await reaches('Name');
