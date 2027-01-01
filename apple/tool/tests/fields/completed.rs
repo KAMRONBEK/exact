@@ -1348,3 +1348,9 @@ fn balanced_text_without_appearance_builds() -> Result<()> {
     build::build_simulator_app("balanced-default", &source)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "returns to a mounted editor after a route sheet closes"]
+fn route_selection() -> Result<()> {
+    run_editors("route-selection", include_str!("route-selection.contract"))?.delete()
+}

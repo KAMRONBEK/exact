@@ -151,6 +151,8 @@ impl SwiftHooks {
             return;
         }
         sources.swift(true, "tool/tests/fields/Checks");
+        sources.swift(self.window_host, "tool/tests/fields/RouteSelection");
+        sources.swift(true, "tool/tests/navigation/ModalRaceSupport");
         sources.swift(!reader, "selection/SelectionResult");
         sources.swift(!native_input, "tool/tests/fields/NoNativeInput");
     }

@@ -6,6 +6,12 @@ extension FieldChecks {
       Task { @MainActor in await checkVerticalInput(host) }
       return
     }
+    #if NAVIGATION
+      if let host, CommandLine.arguments.contains("--route-selection") {
+        Task { @MainActor in await checkRouteSelection(host) }
+        return
+      }
+    #endif
     let sheet = CommandLine.arguments.contains("--sheet")
     if let host, sheet || CommandLine.arguments.contains("--stack") {
       Task { @MainActor in await checkFocus(host, sheet: sheet) }
@@ -445,7 +451,7 @@ extension FieldChecks {
     ]
   }
 
-  @MainActor private func shows(_ text: String) -> Bool {
+  @MainActor func shows(_ text: String) -> Bool {
     host!.views.values.contains { ($0 as? UILabel)?.text == text }
   }
 

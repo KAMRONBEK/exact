@@ -1,0 +1,102 @@
+routes nav:
+  home "/":
+    picker "/picker" modal:
+      full "/picker/full"
+    other "/other" modal
+component App:
+  state draft = "A猫B"
+  state answer = "none"
+  state picking = false
+  state answers = 0
+  state saved: TextRange? = none
+  state title = "ABC"
+  state status = "none"
+  state applied = "none"
+  mutation result as shape RangeResult then committed
+  action keep(range: TextRange):
+    saved = some(range)
+    status = "saved"
+  action committed:
+    match result:
+      some(r):
+        applied = r.status
+      none:
+        applied = "failed"
+  action commit:
+    picking = false
+    nav = back(nav)
+    focus("title")
+    setSelectionRange("title", 1, 2, then=restored)
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, start=0, end=3, replacement=some("ABC"))
+      none:
+        status = "missing"
+  action overrideRange:
+    closePicker()
+    setSelectionRange("draft", 0, 0)
+  action alert:
+    restore()
+    showModal("alert")
+  action reset:
+    draft = "A猫B"
+  action open:
+    picking = true
+    nav = push(nav, "/picker")
+  action restored(outcome: string, start: number, end: number):
+    answers = answers + 1
+    answer = `${outcome} ${start} ${end}`
+  action closePicker:
+    picking = false
+    nav = back(nav)
+    restore()
+  action stackFull:
+    nav = push(nav, "/picker/full")
+  action closeBoth:
+    picking = false
+    nav = back(back(nav))
+    restore()
+  action cover:
+    picking = false
+    nav = push(back(nav), "/other")
+    restore()
+  action editTitle:
+    closePicker()
+    setRangeText("title", "X", 0, 0, "end")
+  action redirect:
+    closePicker()
+    focus("draft")
+  task returned when picking && top(nav).name == "home" key=top(nav).id:
+    change(restore)
+  action restore:
+    focus("draft")
+    setSelectionRange("draft", 1, 2, then=restored)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0 padding=80:
+            input id="title" bind=title selectionchange=keep aria-label="Title" height=44
+            textarea id="draft" bind=draft aria-label="Draft" height=80
+            button "Open" press=open
+            text status
+            text applied
+            button "Alert" press=alert
+            dialog id="alert" aria-label="Alert":
+              button "Done" commandfor="alert" command="close"
+            button "Reset" press=reset
+            button "Restore" press=restore
+            text `${answers} ${answer}`
+        elif e.name == "full":
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" background-color="white" position="absolute" inset=0 padding=80:
+            button "Both" press=closeBoth
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0 padding=80:
+            input aria-label="Search" height=44
+            button "Stack" press=stackFull
+            button "Cover" press=cover
+            button "Cancel" press=closePicker
+            button "Edit" press=editTitle
+            button "Commit" press=commit
+            button "Override" press=overrideRange
+            button "Redirect" press=redirect

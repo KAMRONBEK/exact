@@ -1,5 +1,15 @@
 import UIKit
 
+@MainActor func retiringSheet(_ host: SessionView, _ page: UIViewController) -> Bool {
+  sequence(first: page, next: \.presentedViewController).dropFirst().contains {
+    $0.sheetPresentationController != nil && host.modals.isRetiring($0)
+  }
+}
+
+@inline(__always) private func finishSheetSelection(
+  _: some UIView, blocked: @autoclosure () -> Bool
+) {}
+
 @MainActor func presentedRouteView(_ host: SessionView) -> UIView? {
   guard let group = host.modals.order.last, let nav = host.modals.navigation[group],
     !host.modals.isRetiring(nav)
@@ -484,7 +494,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       animated: animateTransitions, make: make,
       onPresented: { interruptPointer(self) },
       onDisplaced: { [weak self] group, nav in self?.clearModalInteractiveState(group, nav) },
-      onSettled: { [weak self] in self?.retryPendingDialogs() },
+      onSettled: { [weak self] in self?.modalPresentationSettled() },
       retry: { [weak self] in self?.presentWaitingModals() })
     modals.inspectorEdit?.finish()
     scheduleModalBoundsSyncHook(self)
@@ -565,27 +575,45 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     if let failure { refuse(failure) }
   }
   #if ALERTS
+    private var waitingDialog: Bool { dialogues.hasPendingShow }
     private func retryPendingDialogs() { dialogues.retryPendingShows() }
     private func retiringDialog(_ owner: UIViewController) -> Bool { dialogues.isRetiring(owner) }
   #else
+    private var waitingDialog: Bool { false }
     private func retryPendingDialogs() {}
     private func retiringDialog(_: UIViewController) -> Bool { false }
   #endif
-  private func reconcileAfterModalRetirement() {
-    guard snapshot != nil, !installing else { return }
-    defer { retryPendingDialogs() }
+  func modalPresentationSettled(retired: Bool = false) {
+    guard snapshot != nil else { return }
+    guard !installing else {
+      DispatchQueue.main.async { [weak self] in self?.modalPresentationSettled(retired: retired) }
+      return
+    }
+    defer {
+      retryPendingDialogs()
+      finishSheetSelection(
+        self,
+        blocked: waitingDialog
+          || modals.waiting(desiredModals().map(\.group), above: modalPresenter()))
+    }
+    // A displacement retries the presentation before calling onSettled.
+    guard retired else { return }
     guard modals.needsEntryReconcile else { return presentWaitingModals() }
     modals.needsEntryReconcile = false
     reconcileEntriesWithoutAnimation()
+  }
+  private func desiredModals() -> [ModalGroup] {
+    var desired = modalEntryGroups()
+    if let visit = mountedInspector(self) {
+      desired.removeAll { $0.entries.first?.visit == visit }
+    }
+    return desired
   }
   /// Presents the snapshot's modal groups UIKit has not presented in their place: after a
   /// presenter's transition ends or its view enters a window.
   func presentWaitingModals(animated: Bool? = nil) {
     guard snapshot != nil, !installing else { return }
-    var desired = modalEntryGroups()
-    if let visit = mountedInspector(self) {
-      desired.removeAll { $0.entries.first?.visit == visit }
-    }
+    let desired = desiredModals()
     func waiting() -> Bool { modals.waiting(desired.map(\.group), above: modalPresenter()) }
     guard waiting() else { return }
     let requested = animated ?? modals.pendingAnimated
@@ -613,7 +641,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
     modals.retire(
       keeping: keeping, animated: animated && !reusing,
-      onSettled: { [weak self] in self?.reconcileAfterModalRetirement() })
+      onSettled: { [weak self] in self?.modalPresentationSettled(retired: true) })
   }
   private func transfersPage(from nav: UINavigationController, _ liveVisits: Set<UInt64>) -> Bool {
     controllers.contains { visit, page in
