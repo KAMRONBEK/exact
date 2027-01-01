@@ -7,9 +7,11 @@
 # The two reads of this page call one function, so each can start from the other's answer:
 # 823 raw / 228 Brotli bytes of the runtime (LLP 1161.001).
 # A view that fails to load names its file for the page that recovers from it.
+# The page records a press before the modules of its views arrive, from its first control on
+# (LLP 1153.004 §8): +29 raw and +11 Brotli bytes of the document.
 [routed_state]
-document = { raw = 2036, brotli = 670 }
-loader = { raw = 703, brotli = 324 }
+document = { raw = 2065, brotli = 681 }
+loader = { raw = 802, brotli = 357 }
 # Back focuses the opener in the task that shows its page (+2 Brotli bytes).
 runtime = { raw = 23550, brotli = 7410 }
 home = { raw = 3541, brotli = 1294 }

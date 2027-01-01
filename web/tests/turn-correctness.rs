@@ -1212,7 +1212,7 @@ impl RedoScriptRatchet {
             let html = std::fs::read_to_string(root.join(file)).unwrap();
             assert!(
                 split_boot(&html),
-                "{name} needs one import map and one boot"
+                "{name} needs its recorder, one import map and one boot"
             );
         }
         script_failures(name, &sizes, &ceiling)
@@ -1224,7 +1224,8 @@ fn split_boot(html: &str) -> bool {
         .split("<script")
         .skip(1)
         .map(|tag| tag.split('>').next().unwrap());
-    tags.eq([r#" type="importmap""#, ""])
+    // The recorder of early presses stands before the controls.
+    tags.eq(["", r#" type="importmap""#, ""])
 }
 
 #[test]

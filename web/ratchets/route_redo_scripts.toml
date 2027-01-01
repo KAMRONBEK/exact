@@ -209,11 +209,12 @@
 "member-routed-release" = [638, 13165] # The script checks arguments in bytecode order and settles cancelled edits.
 "member-scroller-release" = [632, 12899] # The script checks arguments in bytecode order and settles cancelled edits.
 # Shared modules use an authenticated import map and one executable boot. The boot tries a failed
-# fetch again and leaves a press on a locked control alone; its limit is the exact count.
-"member-selector-12-release" = [153, 409]
+# fetch again. A script before the first control records early presses and leaves one on a locked
+# control alone. Each limit is the exact count.
+"member-selector-12-release" = [179, 153, 321]
 "member-selector-3-release" = [268, 8311]
 "member-selector-array-release" = [268, 10246]
-"member-selector-distinct-16-release" = [153, 409]
+"member-selector-distinct-16-release" = [179, 153, 321]
 "member-selector-distinct-2-release" = [268, 8245]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "member-shared-equal-release" = [638, 13013]
@@ -229,11 +230,11 @@
 "member-window-release" = [294, 267, 13812] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "members-release" = [632, 11853]
-# Notes shares the data split's modules (LLP 1191 D2.3): each document keeps its import map and
-# boot, which holds each press with the values of its fields and tries a failed fetch again. The
-# limit of a boot is the exact count.
-"notes/404.html-release" = [238, 461]
-"notes/routes/1.html-release" = [2075, 238, 496]
+# Notes shares the data split's modules (LLP 1191 D2.3): each document keeps its recorder, which
+# holds each press with the values of its fields, its import map, and its boot, which tries a failed
+# fetch again. The limits of a recorder and of a boot are the exact counts.
+"notes/404.html-release" = [179, 238, 365]
+"notes/routes/1.html-release" = [218, 2075, 238, 360]
 # The start-up fixture publishes the full list with no window helper.
 # Range and indexed reads are checked at their bytecode positions.
 "web-fixture/turn-startup/8/404.html-release" = [645, 101, 13062]

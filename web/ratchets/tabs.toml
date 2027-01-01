@@ -14,9 +14,11 @@
 # While the page starts, a press on a control of a form that names a method is left to the browser.
 # Back focuses the opener before the browser confirms it: +33 Brotli bytes (LLP 1172.007.000).
 # A toolbar that is shown again gets its Tab stop back, and a pen tap keeps its button: +19 Brotli bytes (LLP 1172.011).
+# The page records a press before the modules of its views arrive, from its first control on
+# (LLP 1153.004 §8): +116 raw and +35 Brotli bytes of the document, +31 Brotli bytes of the runtime.
 [tabs]
-document = { raw = 3653, brotli = 850 }
-loader = { raw = 703, brotli = 324 }
-runtime = { raw = 32747, brotli = 9505 }
+document = { raw = 3769, brotli = 885 }
+loader = { raw = 802, brotli = 357 }
+runtime = { raw = 32747, brotli = 9536 }
 home = { raw = 14261, brotli = 4843 }
 deferred = { raw = 13655, brotli = 4492 }
