@@ -313,6 +313,11 @@ pub const ITEM_ORDER: &str = "// flex and grid item order\n";
 /// Fixed products only need `safe` and `unsafe` alignment when a style can have it.
 pub const SAFE_ALIGNMENT: &str = "// safe alignment\n";
 
+/// A row over router tabs can keep children that ignore stack changes.
+pub const TAB_STACK_READS: &str = "// tab stack reads\n";
+/// Compiled calls enter a component body and render its slot fills.
+pub const COMPONENT_CALLS: &str = "// component calls\n";
+
 /// Stationary keyed rows can refresh one text or style leaf in place.
 pub const LEAF_REFRESH: &str = "// keyed leaf refresh\n";
 

@@ -1449,3 +1449,47 @@ fn only_timed_keyframes_link_the_session_clock() {
         );
     }
 }
+
+#[test]
+fn row_readers_follow_tabs_and_component_slots_through_replacement() {
+    use exact_plan::code_links::{COMPONENT_CALLS, TAB_STACK_READS};
+    let plain =
+        "component App:\n  view:\n    column:\n      for i in [1, 2] key=i:\n        text i\n";
+    let tabs = r#"routes nav:
+  tab home "/"
+  tab more "/more"
+  notfound
+component App:
+  view:
+    column:
+      for tab in nav.tabs key=tab.name:
+        text tab.stack.length
+"#;
+    let slot = r#"component App:
+  view:
+    column:
+      Wrap():
+        text "Inside"
+      Wrap():
+        text "Second"
+component Wrap:
+  slot
+  view:
+    view:
+      children
+"#;
+    for source in [plain, tabs, slot] {
+        let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        for (marker, selected) in [
+            (TAB_STACK_READS, source == tabs),
+            (COMPONENT_CALLS, source == slot),
+        ] {
+            assert_eq!(links.contains(marker), selected, "{source}");
+        }
+        enable_plan_updates(&mut links);
+        for marker in [TAB_STACK_READS, COMPONENT_CALLS] {
+            assert_eq!(links.matches(marker).count(), 1);
+        }
+    }
+}

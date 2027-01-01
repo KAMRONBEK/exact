@@ -9,6 +9,11 @@ use crate::scene_delta::Field;
 mod siblings;
 pub use siblings::{Leaves, Refreshed, Siblings, Subscriptions, REFRESHES};
 
+/// A row over router tabs can keep children that ignore stack changes.
+pub const TAB_STACK_READS: bool = cfg!(exact_tab_stack_reads);
+/// Compiled calls enter a component body and render its slot fills.
+pub const COMPONENT_CALLS: bool = cfg!(exact_component_calls);
+
 /// Two-level sparse page table mapping `u32` IDs to `T` in O(1).
 pub struct Paged<T: Copy> {
     pages: Vec<Option<alloc::boxed::Box<[T; 256]>>>,

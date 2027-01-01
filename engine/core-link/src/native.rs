@@ -402,6 +402,8 @@ pub fn enable_plan_updates(links: &mut String) {
         OUT_OF_FLOW,
         DIALOG_ROWS,
         LAYOUT_READS,
+        TAB_STACK_READS,
+        COMPONENT_CALLS,
         LEAF_REFRESH,
         NATIVE_SLOTS,
         TEXT_FIT,

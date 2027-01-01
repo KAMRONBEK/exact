@@ -55,6 +55,8 @@ fn check_image_symbols(name: &str, module: &str, map: &[u8], selected: bool) -> 
         failures.push(format!("{name}: linked the image-in-control hit override"));
     }
     for root in [
+        "finds_tab",
+        "enter_component",
         "PositionedBox",
         "NativeViewData",
         "apply_text_transform",

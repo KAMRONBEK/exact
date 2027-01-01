@@ -9,7 +9,9 @@ use alloc::borrow::Cow;
 use alloc::{rc::Rc, string::String, vec::Vec};
 use exact_core::keyed::instances::{Context, Instances, LocalWrites};
 use exact_core::keyed::schedule::{Group, Site, MAX_KEYED_DEPTH};
-use exact_core::keyed::tree::{Leaves, Node, Refreshed, REFRESHES};
+use exact_core::keyed::tree::{
+    Leaves, Node, Refreshed, COMPONENT_CALLS, REFRESHES, TAB_STACK_READS,
+};
 use exact_core_eval::{ReadSite, Scope, Trap};
 use exact_plan::{ArmsId, NodesId, Opcode, Plan, RegionKind, Value};
 
@@ -296,6 +298,9 @@ impl<G: Gate> Walk<'_, G> {
 
     /// Whether no changed stack of a tab reaches `site`, or the content of an arm.
     fn unedited(&self, site: Result<Site, u32>) -> bool {
+        if !TAB_STACK_READS {
+            return true;
+        }
         let reads = |&tabs: &u32| self.forest.reads_tab(self.p, tabs, site);
         !self.every && !self.edited.iter().any(reads)
     }
@@ -680,7 +685,7 @@ impl<G: Gate> Walk<'_, G> {
                                     ) else {
                                         return Ok(());
                                     };
-                                    edited = parts.edited(index);
+                                    edited = TAB_STACK_READS && parts.edited(index);
                                     self.first_branch = None;
                                 } else {
                                     self.first_branch.get_or_insert(branch);
@@ -726,6 +731,9 @@ impl<G: Gate> Walk<'_, G> {
                         Ok(())
                     })
                     .map_err(|e| e.at(ReadSite::Region(i)))?,
+                Site::Use(_) | Site::Slot(_) if !COMPONENT_CALLS => {
+                    return Err(Trap::Constraint("components.unlinked"));
+                }
                 Site::Use(id) => self.descend(true, |this| {
                     let caller = run.caller(context, scope);
                     let mut call = forest.enter_component(

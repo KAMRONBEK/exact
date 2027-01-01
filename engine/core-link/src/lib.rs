@@ -671,6 +671,12 @@ fn link_product<const EMIT: bool>(
         Some("regions_with")
     };
     let mut options = String::new();
+    if any || p.router.is_some() {
+        out.push_str(exact_plan::code_links::TAB_STACK_READS);
+    }
+    if any || has_components {
+        out.push_str(exact_plan::code_links::COMPONENT_CALLS);
+    }
     if any || has_components || exact_core_plan::refreshes_leaves(p) {
         out.push_str(exact_plan::code_links::LEAF_REFRESH);
     }

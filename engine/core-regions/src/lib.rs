@@ -543,7 +543,7 @@ impl Region {
             prefixes.push(template::address(path, id));
         });
         if let Some((parts, _)) = scope.siblings() {
-            let tabs = template::over_tabs(p, region);
+            let tabs = exact_core::keyed::tree::TAB_STACK_READS && template::over_tabs(p, region);
             parts.occurrences(
                 &prefixes,
                 &items,

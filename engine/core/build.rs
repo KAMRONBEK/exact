@@ -21,6 +21,14 @@ fn main() {
     product::marked("exact_text_language", product::code_links::TEXT_LANGUAGE);
     product::marked("exact_text_transform", product::code_links::TEXT_TRANSFORM);
     product::marked("exact_run_room", product::code_links::RUN_ROOM);
+    product::marked(
+        "exact_tab_stack_reads",
+        product::code_links::TAB_STACK_READS,
+    );
+    product::marked(
+        "exact_component_calls",
+        product::code_links::COMPONENT_CALLS,
+    );
     product::marked("exact_list_refresh", product::code_links::LIST_REFRESH);
     product::marked("exact_moved_rows", product::code_links::MOVED_ROWS);
     let modes = product::marked("exact_theme_modes", product::code_links::THEME_MODES);

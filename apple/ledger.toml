@@ -303,37 +303,37 @@ bundle_bytes = 5029888
 
 [images]
 # Image load and error events use the shown publisher without the native controls catalogue.
-# Store build (LLP 1047.001.002 D1). Measured 4,278,208 bytes for the executable and 4,283,579 bytes for the bundle.
-executable_bytes = 4292608
-bundle_bytes = 4284416
+# Store build (LLP 1047.001.002 D1). Measured 4,261,976 bytes for the executable and 4,267,347 bytes for the bundle.
+executable_bytes = 4276224
+bundle_bytes = 4268032
 "build-source-paths" = 1024
 "headers-alignment-and-linkedit" = 159744
-"linker-synthesized" = 61440
+"linker-synthesized" = 57344
 "resource:Info.plist" = 2048
 "resource:assets/sample.png" = 1024
 "resource:hello.plan" = 4096
 "resource:launch.exls" = 1024
 "rust-unnamed-data" = 299008
 "rust:___rust" = 1024
-"rust:alloc" = 348160
+"rust:alloc" = 344064
 "rust:arcstr" = 1024
 "rust:compiler_builtins" = 2048
 "rust:core" = 249856
 "rust:exact_apple_session" = 32768
 "rust:exact_apple_shown" = 1024
-"rust:exact_core" = 413696
+"rust:exact_core" = 409600
 "rust:exact_core_data" = 57344
 "rust:exact_core_engine" = 147456
-"rust:exact_core_eval" = 28672
+"rust:exact_core_eval" = 24576
 "rust:exact_core_fetch" = 28672
 "rust:exact_core_http" = 4096
 "rust:exact_core_layout" = 159744
 "rust:exact_core_plan" = 442368
-"rust:exact_core_regions" = 90112
+"rust:exact_core_regions" = 81920
 "rust:exact_engine_api" = 2048
-"rust:exact_js_value" = 6144
+"rust:exact_js_value" = 3072
 # Layout reuses measurements on resize and preserves the width of a wrapping
-# column when an item changes. Both products link 522,568 bytes.
+# column when an item changes. Both products link 524,492 bytes.
 "rust:exact_layout" = 524288
 "rust:exact_layout_block" = 122880
 "rust:exact_layout_flex" = 233472
@@ -345,27 +345,27 @@ bundle_bytes = 4284416
 "rust:exact_plan" = 86016
 "rust:exact_scene" = 110592
 "rust:exact_schema" = 14336
-"rust:exact_sort" = 6144
+"rust:exact_sort" = 3072
 "rust:exact_text" = 2048
 "rust:foldhash" = 1024
-"rust:hashbrown" = 36864
+"rust:hashbrown" = 32768
 "rust:itoa" = 1024
 "rust:libm" = 4096
 "rust:serde_json" = 5120
 "rust:std" = 12288
 "rust:triomphe" = 2048
-"rust:zmij" = 2048
+"rust:zmij" = 1024
 # Images decodes covers at the displayed scale, reports upright dimensions
 # and checks only views waiting for pictures on scroll.
 "swift" = 516096
 "system-imports" = 15360
 
 [images-control]
-# Store build (LLP 1047.001.002 D1). Measured 3,542,344 bytes for the executable and 3,546,405 bytes for the bundle.
+# Store build (LLP 1047.001.002 D1). Measured 3,663,472 bytes for the executable and 3,667,533 bytes for the bundle.
 executable_bytes = 3555328
 bundle_bytes = 3547136
 "build-source-paths" = 1024
-"headers-alignment-and-linkedit" = 118784
+"headers-alignment-and-linkedit" = 94208
 "linker-synthesized" = 36864
 "resource:Info.plist" = 2048
 "resource:hello.plan" = 3072
@@ -378,7 +378,7 @@ bundle_bytes = 3547136
 "rust:core" = 241664
 "rust:exact_apple_session" = 24576
 "rust:exact_apple_shown" = 1024
-"rust:exact_core" = 425984
+"rust:exact_core" = 413696
 "rust:exact_core_data" = 57344
 "rust:exact_core_engine" = 131072
 "rust:exact_core_eval" = 24576
@@ -386,9 +386,9 @@ bundle_bytes = 3547136
 "rust:exact_core_http" = 4096
 "rust:exact_core_layout" = 155648
 "rust:exact_core_plan" = 389120
-"rust:exact_core_regions" = 86016
+"rust:exact_core_regions" = 77824
 "rust:exact_engine_api" = 2048
-"rust:exact_js_value" = 6144
+"rust:exact_js_value" = 3072
 # The same resize and wrapping paths as Images.
 "rust:exact_layout" = 524288
 "rust:exact_layout_block" = 122880
@@ -401,16 +401,16 @@ bundle_bytes = 3547136
 "rust:exact_num" = 8192
 "rust:exact_plan" = 86016
 "rust:exact_scene" = 65536
-"rust:exact_schema" = 3072
-"rust:exact_sort" = 6144
+"rust:exact_schema" = 2048
+"rust:exact_sort" = 3072
 "rust:foldhash" = 1024
-"rust:hashbrown" = 36864
+"rust:hashbrown" = 32768
 "rust:itoa" = 1024
 "rust:libm" = 4096
 "rust:serde_json" = 5120
 "rust:std" = 12288
 "rust:triomphe" = 2048
-"rust:zmij" = 2048
+"rust:zmij" = 1024
 "swift" = 188416
 "system-imports" = 8192
 

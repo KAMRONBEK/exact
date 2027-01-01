@@ -370,7 +370,15 @@ component App:
 
 The `bytes::feature_bytes_follow_the_image_plan` test in `exact-apple-tool`
 builds the sample and a control with empty boxes in place of its images.
-`target/image-size/products.json` lists each build's stripped bytes by crate.
+Both use keyed rows. Neither declares routes or calls a compiled component,
+so the link maps must omit the tab stack dependency check and component entry.
+A build that accepts replacement plans keeps both readers. Run the comparison
+from the repository root and read the stripped bytes by crate in
+`target/image-size/products.json`.
+
+```sh
+cargo test -p exact-apple-tool --test images feature_bytes_follow_the_image_plan -- --ignored
+```
 
 ## Boundary calls
 
