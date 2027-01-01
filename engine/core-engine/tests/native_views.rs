@@ -1420,13 +1420,13 @@ fn placeholder_choices_reach_one_ios_field() {
     let app = |tag: &str, hints: &str| {
         format!("component App:\n  view:\n    {tag} testId=\"q\" aria-label=\"Catalog\" placeholder={hints}\n")
     };
-    let choices = r#"["Search by title or author", "Search"]"#;
+    let choices = r#"["Search by title\nor author", "\n", "Search"]"#;
     std::fs::write(&path, app("input type=\"search\"", choices)).unwrap();
     let compile = |host| contract::CompileSession::for_target(Some(host)).compile_path(&path);
     let plan = compile("ios").unwrap();
     let (_, scene, nodes) = mount(plan, &["q"]);
     let (row, words) = scene.row::<exact_scene::FieldHints>(nodes[0]).unwrap();
-    assert_eq!(words, "Search by title or author\nSearch");
+    assert_eq!(words, "Search by title or author\n \nSearch");
     assert_ne!(row.editor_events & (1 << 17), 0);
     for host in [
         "macos", "android", "web", "linux", "windows", "tvos", "watchos",
@@ -1442,7 +1442,6 @@ fn placeholder_choices_reach_one_ios_field() {
         ("input field-sizing=\"content\"", choices),
         ("input", "[]"),
         ("input", r#"["ok", ""]"#),
-        ("input", r#"["one\ntwo"]"#),
         ("input", r#"["one", 2]"#),
     ] {
         std::fs::write(&path, app(tag, hints)).unwrap();

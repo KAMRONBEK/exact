@@ -1132,7 +1132,7 @@ impl Lowerer<'_> {
                 self.errors.push(e);
                 continue;
             }
-            let choices = self.placeholder_choices(tag, expanded, a)?;
+            let choices = self.placeholder_choices(tag, expanded, a, scope)?;
             let a = choices.as_ref().unwrap_or(a);
             let scoped = self.hint_ids.scoped(a, *instance, arm);
             if let Err(e) = self.attr(

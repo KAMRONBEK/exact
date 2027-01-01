@@ -684,6 +684,7 @@ impl Lowerer<'_> {
         tag: &str,
         attrs: &[Attr],
         a: &Attr,
+        scope: &Scope,
     ) -> Result<Option<Attr>, LowerError> {
         if !matches!(tag, "input" | "textarea") || !hint_choices(a) {
             return Ok(None);
@@ -710,24 +711,51 @@ impl Lowerer<'_> {
         let Expr::List(items, span) = &a.value else {
             unreachable!()
         };
-        let choices = items
-            .iter()
-            .map(|item| match item {
-                Expr::Str(value, _) if !value.is_empty() && !value.contains(['\r', '\n']) => {
-                    Some(value.as_str())
-                }
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>();
-        let Some(choices) = choices.filter(|list| !list.is_empty()) else {
+        use contract_syntax::TemplatePart::{Expr as Part, Text};
+
+        if items.is_empty()
+            || items
+                .iter()
+                .any(|item| matches!(item, Expr::Str(s, _) if s.is_empty()))
+        {
             return err(
                 "lower-attr-value",
-                "Give `placeholder` at least one single-line string literal. Each string must contain text.",
+                "Give `placeholder` at least one string. Each string must contain text.",
                 a.span,
             );
-        };
+        }
+        // Only the separators inserted here may reach the field as line feeds.
+        let mut parts = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 {
+                parts.push(Text("\n".into()));
+            }
+            if let Expr::Str(text, _) = item {
+                parts.push(Text(text.replace("\r\n", " ").replace(['\r', '\n'], " ")));
+                continue;
+            }
+            if !contract_types::infer(item, scope, &self.types.shapes)
+                .is_ok_and(|ty| ty.is_string())
+            {
+                return err(
+                    "lower-attr-value",
+                    "Use a string for each `placeholder` alternative.",
+                    item.span(),
+                );
+            }
+            let mut text = item.clone();
+            for end in ["\r\n", "\r", "\n"] {
+                let at = item.span();
+                text = Expr::Call(
+                    contract_types::BUILTIN_REPLACE_ALL.into(),
+                    vec![text, Expr::Str(end.into(), at), Expr::Str(" ".into(), at)].into(),
+                    at,
+                );
+            }
+            parts.push(Part(text));
+        }
         Ok(Some(Attr {
-            value: Expr::Str(choices.join("\n"), *span),
+            value: Expr::Template(parts, *span),
             ..a.clone()
         }))
     }

@@ -8,10 +8,14 @@ private let choicesKey = NSAttributedString.Key("ExactPlaceholderChoices")
   guard let row: ExactSceneFieldHints = scene.row(id, .fieldhints),
     row.editor_events & (1 << 17) != 0, let hint = field.attributedPlaceholder, hint.length > 0
   else { return }
-  let choices = hint.string.components(separatedBy: "\n")
+  let choices = hint.string.components(separatedBy: "\n").filter { !$0.isEmpty }
+  guard let first = choices.first else {
+    field.placeholder = nil
+    return
+  }
   var attributes = hint.attributes(at: 0, effectiveRange: nil)
   attributes[choicesKey] = choices
-  field.attributedPlaceholder = NSAttributedString(string: choices[0], attributes: attributes)
+  field.attributedPlaceholder = NSAttributedString(string: first, attributes: attributes)
   field.setNeedsLayout()
 }
 

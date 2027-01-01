@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub const BUILTIN_FLAT: &str = "builtin flat";
 /// `map`, as [`BUILTIN_FLAT`] is `flat`.
 pub const BUILTIN_MAP: &str = "builtin map";
+/// Generated string replacements must still run when the app defines `replaceAll`.
+pub const BUILTIN_REPLACE_ALL: &str = "builtin replaceAll";
 
 /// A value for an optional field: an option stays as it is, and any other value is wrapped.
 pub const BUILTIN_SOME: &str = "builtin some";
@@ -77,6 +79,7 @@ pub fn resolve_stdlib(name: &str) -> Option<Stdlib> {
     match name {
         BUILTIN_FLAT => Some(Stdlib::Flat),
         BUILTIN_MAP => Some(Stdlib::Map),
+        BUILTIN_REPLACE_ALL => Some(Stdlib::ReplaceAll),
         _ => Stdlib::from_name(name),
     }
 }

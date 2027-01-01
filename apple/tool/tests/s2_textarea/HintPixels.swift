@@ -114,15 +114,42 @@ extension TextAreaProbeMain {
       resize(200, "Search")
     }
     resize(20, "Find")
+    resize(360, "Search by title or author")
+    let original = scene.placeholders[1]
+    func translate() {
+      scene.placeholders[1] = String(repeating: "Bücher ", count: 12) + "\nSuchen"
+      host.fieldFace(1)
+      resize(360, "Suchen")
+    }
+    translate()
+    scene.placeholders[1] = "\nFind"
+    host.fieldFace(1)
+    resize(360, "Find")
+    for empty in ["\n", ""] {
+      scene.placeholders[1] = empty
+      host.fieldFace(1)
+      field.layoutIfNeeded()
+      check(field.placeholder == nil, "empty alternatives left a hint")
+    }
+    scene.placeholders[1] = " \nFind"
+    host.fieldFace(1)
+    resize(360, " ")
+    scene.placeholders[1] = original
+    host.fieldFace(1)
+    resize(360, "Search by title or author")
     field.setMarkedText("にほん", selectedRange: NSRange(location: 1, length: 1))
     let selection = field.text(in: field.selectedTextRange!)
     resize(360, "Search by title or author")
+    translate()
     check(
       field.markedTextRange.map { field.text(in: $0) } == "にほん"
         && field.text(in: field.selectedTextRange!) == selection,
       "hint ended composition")
     field.unmarkText()
     field.text = ""
+    resize(360, "Suchen")
+    scene.placeholders[1] = original
+    host.fieldFace(1)
     resize(field is UISearchTextField ? 200 : 100, "Search")
     resize(360, "Search by title or author")
     // A stacked mark raises the line. Clearing it rewrites the paragraph of the empty field.

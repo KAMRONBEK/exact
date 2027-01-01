@@ -671,6 +671,10 @@ fn placeholder_alternatives_need_a_fixed_input_in_an_ios_page() {
         Some(format!("{errors:?}"))
     };
     assert_eq!(refusal(field, "ios"), None);
+    for invalid in ["[]", "[1]", r#"[""]"#] {
+        let broken = format!(r#"input aria-label="Catalog" placeholder={invalid}"#);
+        assert!(refusal(&broken, "ios").is_some(), "{invalid}");
+    }
     for host in ["android", "linux", "macos", "web", "windows"] {
         let said = refusal(field, host).expect(host);
         assert!(said.contains("needs iOS"), "{host}: {said}");
@@ -937,4 +941,57 @@ fn a_colour_picker_has_no_hint_to_resize() {
             .any(|e| e.id == "lower-attr-tag" && e.message.contains("text field")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn localized_placeholder_alternatives() {
+    let dir = crate::folder::Folder::new();
+    dir.write("strings/en.json", r#"{"long":"Find books","short":"Find"}"#);
+    dir.write(
+        "strings/de.json",
+        r#"{"long":"Nach\r\nTitel\noder\rAutor suchen","short":"Suchen"}"#,
+    );
+    let source = r#"fn replaceAll(value: string) -> string = value
+component App:
+  action german:
+    setLocale("de")
+  action english:
+    setLocale("en")
+  view:
+    column:
+      Search(name="Catalog", longHint=t("long"), shortHint=t("short"))
+      input aria-label="Books" placeholder=[t("long"), t("short")] testId="direct"
+      button "Deutsch" press=german testId="de"
+      button "English" press=english testId="en"
+component Search(name: string, longHint: string, shortHint: string):
+  view:
+    input type="search" aria-label=name placeholder=[longHint, shortHint] testId="query"
+"#;
+    let path = dir.write("app.contract", source);
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&path, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let mut r = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let field = id(&r, "query");
+    for (language, expected) in [
+        ("en", "Find books\nFind"),
+        ("de", "Nach Titel oder Autor suchen\nSuchen"),
+        ("en", "Find books\nFind"),
+    ] {
+        r.dispatch(id(&r, language), Event::Press).unwrap();
+        assert_eq!(field, id(&r, "query"));
+        for node in [field, id(&r, "direct")] {
+            let props = r.kernel().node(node).unwrap().props;
+            assert_eq!(props.str(PropId::Placeholder), Some(expected));
+        }
+    }
 }

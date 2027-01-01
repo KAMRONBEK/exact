@@ -93,6 +93,20 @@ fn seeded_sources(
         "expected one mixed textarea completion",
     );
     seed(
+        "empty-hint",
+        "HintChoices.swift",
+        ".filter { !$0.isEmpty }",
+        ".filter { $active || !$0.isEmpty }",
+        "expected Find, saw ",
+    );
+    seed(
+        "all-empty-hints",
+        "HintChoices.swift",
+        "field.placeholder = nil",
+        "if !$active { field.placeholder = nil }",
+        "empty alternatives left a hint",
+    );
+    seed(
         "hint-width",
         "HintChoices.swift",
         "field.placeholderRect(forBounds: field.bounds).width",
