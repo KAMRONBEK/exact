@@ -938,3 +938,55 @@ fn wall_correction_reaches_the_next_tick_without_moving_its_deadline() {
         Some(&Value::Number(corrected + 1000.))
     );
 }
+
+#[cfg(all(exact_native_measure, not(feature = "windows")))]
+#[test]
+fn a_local_collection_measures_native_views() {
+    use exact_engine_api::Engine as _;
+    #[no_mangle]
+    extern "C" fn exact_measure_native(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        width: f32,
+        _: *mut f32,
+    ) -> f32 {
+        width * 2.
+    }
+    let source = CLOCK_FIXTURE.replace(
+        "      button",
+        "      wrap-field width=45 min-height=1\n      button",
+    );
+    let dir = clock_app(&source);
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"test.wrap","name":"Wrap"},"modules":["wrap-field"]}"#,
+    )
+    .unwrap();
+    let app = contract::compile_path_collection_mapped(&entry).unwrap();
+    let launch = Launched {
+        app_id: app.plan.plan().app_id.clone(),
+        epoch: 1,
+    };
+    let links = CollectionLinks::for_admitted_plan(&app.plan);
+    let mut session = open_styled(
+        links.select(app.plan).unwrap(),
+        1,
+        Box::new(Styled),
+        DEFAULT_VIEWPORT,
+        launch,
+        None,
+    )
+    .unwrap()
+    .0;
+    session.open("/").unwrap();
+    let revision = session.take_revision().unwrap().unwrap();
+    let field = revision
+        .nodes
+        .iter()
+        .find(|n| n.kind == exact_scene::Kind::NativeView as u32)
+        .unwrap();
+    assert_eq!((field.width, field.height), (45., 90.));
+}

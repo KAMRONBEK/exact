@@ -494,6 +494,11 @@ open class ExactNativeInstance {
 /// Factory registering one custom hyphenated tag on an `ExactModule`.
 @MainActor
 public final class ExactNativeFactory {
+  public typealias Measurement = (height: CGFloat, firstBaseline: CGFloat?)
+  public typealias Measure = @MainActor (CGFloat, [String: String]) throws -> Measurement?
+
+  /// Layout can ask at several widths before it creates or updates the live view.
+  public let measureAtWidth: Measure?
   public let firstFrame: Bool
   private let builder:
     (ExactModule, [String: String], ExactNativeEvents) throws -> ExactNativeInstance
@@ -501,9 +506,11 @@ public final class ExactNativeFactory {
   public init<M: ExactModule>(
     for _: M.Type,
     firstFrame: Bool = false,
+    measureAtWidth: Measure? = nil,
     _ make: @escaping (M, [String: String], ExactNativeEvents) throws -> ExactNativeInstance
   ) {
-    self.firstFrame = firstFrame
+    self.measureAtWidth = measureAtWidth
+    self.firstFrame = firstFrame || measureAtWidth != nil
     self.builder = { module, props, events in
       guard let typed = module as? M else {
         throw NSError(domain: "ExactNativeFactory", code: 1)

@@ -1436,3 +1436,36 @@ fn restored_selection_belongs_to_the_returning_account() {
     host.sign_in(ACCOUNTS[0]);
     check(&mut host, "");
 }
+
+#[cfg(all(target_vendor = "apple", exact_native_measure))]
+#[test]
+fn the_account_view_measures_native_controls_before_placement() {
+    use exact_engine_api::Engine as _;
+    use std::fs;
+
+    let mut world = World::local();
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    let source = source(world.port, true).replace(
+        "      if failed(account):",
+        "      wrap-field width=130 min-height=1\n      if failed(account):",
+    );
+    let manifest = fs::read_to_string(root().join("apps/notes/release/app.json"))
+        .unwrap()
+        .replace(":8787", &format!(":{}", world.port));
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["modules"] = serde_json::json!(["wrap-field"]);
+    fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(&entry, source).unwrap();
+    world.app = contract::compile_path_collection_mapped(&entry).unwrap();
+    let mut host = world.begin();
+    host.presents = |_| false;
+    host.settle();
+    let revision = host.engine().take_revision().unwrap().unwrap();
+    let field = revision
+        .nodes
+        .iter()
+        .find(|n| n.kind == exact_scene::Kind::NativeView as u32)
+        .unwrap();
+    assert_eq!((field.width, field.height), (130., 65.));
+}

@@ -13,7 +13,7 @@ use std::time::Duration;
 use support::{acknowledge, post, Backend, Loopback, Signal, World};
 
 #[path = "../tests/support/mod.rs"]
-mod support;
+pub(crate) mod support;
 
 #[cfg(feature = "account-modules")]
 #[path = "modules_tests.rs"]

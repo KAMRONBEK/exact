@@ -397,6 +397,7 @@ selection_flags! {
         lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
+        native_measure: false,
         account_windows: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),

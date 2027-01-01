@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::tests::support;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 /// What a host double heard: its wakes and releases, counted in its context.
@@ -185,9 +186,6 @@ fn seeded_macos_account_lease_follows_the_rows_even_with_a_different_home() {
     let store = account_store(app, &support, None).unwrap();
     assert_eq!(store.lease_path().parent(), Some(support.as_path()));
 }
-
-#[path = "../tests/support/mod.rs"]
-mod support;
 
 #[test]
 fn a_share_joins_the_apps_turn_and_never_follows_a_new_login() {

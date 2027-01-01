@@ -825,7 +825,7 @@ private let macSendSplitWidth = ";
     if selected.mac_file_open || !config.url_schemes.is_empty() {
         compile.arg(work.join("ProtocolRoutes.swift"));
     }
-    if matches!(name, "Presenter" | "Size" | "Frames") {
+    if matches!(name, "Presenter" | "Size" | "Frames" | "Fit") {
         compile
             .arg(work.join("AppModules.swift"))
             .arg(ws.join("modules/apple-runtime/ExactAppModules.swift"))

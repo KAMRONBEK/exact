@@ -133,7 +133,11 @@ impl PresentedApp {
                 config.url_schemes.push(scheme.into());
             }
         }
+        // Measuring a detached AppKit control needs the main actor during layout.
+        let measure = self.packages.measures_native_views();
+        config.worker_engine &= !measure;
         let mut selected = self.select_modules(config, release);
+        selected.archive_plan.native_measure = measure;
         if self.origin_envelope.is_some() {
             selected.origin = true;
             selected.archive_plan.share_files = false;

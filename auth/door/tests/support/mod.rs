@@ -551,6 +551,16 @@ pub fn product(draws: Rc<Cell<u128>>) -> Product {
         }),
         #[cfg(not(target_os = "android"))]
         row_pairs: None,
+        #[cfg(all(
+            target_vendor = "apple",
+            any(
+                exact_wall_clock,
+                exact_page,
+                exact_account_display,
+                exact_native_measure
+            )
+        ))]
+        prepare: |_| {},
     }
 }
 

@@ -269,6 +269,8 @@ enum HostText {
 /// Host measurements shared by the session's layout leaves.
 #[derive(Default, Clone)]
 pub struct TextSource {
+    #[cfg(exact_native_measure)]
+    pub native_measure: Option<NativeMeasure>,
     host: Option<Rc<HostText>>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
@@ -375,6 +377,8 @@ pub type ShaperAttachHook =
 
 /// Inputs consumed when booting a fresh layout session.
 pub struct SessionInputs {
+    #[cfg(exact_native_measure)]
+    pub native_measure: Option<NativeMeasure>,
     #[cfg(exact_markdown_runs)]
     pub markdown_runs: Option<MarkdownRuns>,
     /// Host dimensions before rounding the layout constraints.
@@ -417,6 +421,8 @@ impl From<u64> for SessionInputs {
             layout_env: None,
             viewport_preferences: 0,
             measure: None,
+            #[cfg(exact_native_measure)]
+            native_measure: None,
             #[cfg(exact_button_metrics)]
             buttons: None,
             #[cfg(all(target_os = "ios", exact_button_subtitles))]
@@ -470,6 +476,8 @@ impl SessionInputs {
         };
         result.layout_links.text = TextSource {
             host: self.measure.map(platform),
+            #[cfg(exact_native_measure)]
+            native_measure: self.native_measure,
             #[cfg(exact_button_metrics)]
             buttons: self.buttons,
             #[cfg(all(target_os = "ios", exact_button_subtitles))]

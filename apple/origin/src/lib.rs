@@ -404,6 +404,10 @@ fn open_styled(
         Collecting::from_styled_dynamic(selection, session, platform, viewport, origin)?;
     #[cfg(all(target_os = "ios", exact_button_subtitles))]
     exact_apple_session::prepare_buttons(collecting.engine_mut());
+    #[cfg(exact_native_measure)]
+    collecting
+        .engine_mut()
+        .set_native_view_measure(exact_apple_session::measure_native);
     collecting.set_row_pairs(row_pairs);
     #[cfg(exact_root_settings)]
     if let Some(store) = exact_apple_session::root_settings() {

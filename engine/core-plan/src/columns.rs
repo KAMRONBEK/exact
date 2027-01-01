@@ -241,6 +241,14 @@ fn publish(
         operand => operand,
     };
     let ok = turn.set_column(store, id, column, kind, operand)?;
+    #[cfg(exact_native_measure)]
+    {
+        use crate::vocab::PropId;
+        let tag = column == PropId::NativeViewModuleName as u16;
+        if tag || column == PropId::NativeViewProps as u16 {
+            turn.native_measure_input(id, tag, value.and_then(Value::as_str))?;
+        }
+    }
     if column == crate::vocab::PropId::ButtonStyle as u16 {
         use exact_core::style_ir::{StyleOperand, StylePropId, StyleValue};
         let ordinal = value

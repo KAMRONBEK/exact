@@ -836,6 +836,26 @@ fn native_view_measures_during_creation_and_after_mount() -> exact_apple_tool::R
 }
 
 #[cfg(target_os = "macos")]
+#[test]
+#[ignore = "fits a wrapping field before placement on the iOS simulator"]
+fn native_view_measures_proposed_widths() -> exact_apple_tool::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let app = temp.path();
+    fs::create_dir_all(app.join("modules/apple"))?;
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.fit","name":"Fit"},"modules":["wrapping-field"]}"#,
+    )?;
+    let source = app.join("app.contract");
+    fs::write(&source, include_str!("appearance/ProposedSize.contract"))?;
+    fs::write(
+        app.join("modules/apple/Fit.swift"),
+        include_str!("appearance/ProposedSize.swift"),
+    )?;
+    run_native_panel(&source, "fit")
+}
+
+#[cfg(target_os = "macos")]
 fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()> {
     use exact_apple_tool::{build, simulator::Simulator};
     use std::time::{Duration, Instant};

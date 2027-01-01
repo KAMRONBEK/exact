@@ -48,6 +48,34 @@ pub struct AtomSource {
     pub kinds: alloc::string::String,
     pub faces: alloc::string::String,
 }
+/// A native view factory answers a width in points from the tag and the current props.
+/// The optional baseline is measured from the top of the returned height.
+#[cfg(exact_native_measure)]
+pub type NativeMeasure = fn(&str, &str, f32) -> Option<(f32, Option<f32>)>;
+
+#[cfg(exact_native_measure)]
+impl crate::Turn<'_> {
+    /// Native leaves use the driver's transactional text and reservation for their two inputs.
+    pub fn native_measure_input(
+        &mut self,
+        id: SlotId,
+        tag: bool,
+        value: Option<&str>,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                if tag {
+                    driver.set_text_reservation(id, value)?;
+                } else {
+                    while !driver.set_text(id, value.unwrap_or("{}"))? {}
+                }
+                s.layout.needs_flush = true;
+            }
+            Ok(())
+        })
+    }
+}
+
 mod session;
 mod shift;
 #[cfg(exact_text_limit)]

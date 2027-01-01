@@ -230,6 +230,8 @@ pub(super) struct KeptStore {
 
 /// Host measurement, layout driver hooks, style column, and host-supplied facts.
 pub(super) struct HostConfig {
+    #[cfg(exact_native_measure)]
+    pub(super) native_measure: Option<exact_core::layout_seam::NativeMeasure>,
     pub(super) facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,
     #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]
     measure: MeasurePoints,
@@ -273,6 +275,8 @@ impl HostConfig {
     pub(super) fn new(measure: MeasurePoints, column: usize) -> Self {
         Self {
             facts: None,
+            #[cfg(exact_native_measure)]
+            native_measure: None,
             #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]
             measure,
             #[cfg(all(target_os = "ios", exact_button_subtitles))]
@@ -320,6 +324,8 @@ impl HostConfig {
         host.text_scale.set(self.text_scale.get());
         Self {
             facts: self.facts.clone(),
+            #[cfg(exact_native_measure)]
+            native_measure: self.native_measure,
             #[cfg(all(target_os = "ios", exact_button_subtitles))]
             measure: self.measure.clone(),
             #[cfg(all(
@@ -376,6 +382,10 @@ impl HostConfig {
         #[cfg(all(target_os = "ios", exact_button_subtitles))]
         {
             inputs.scales_small_subtitles = self.measure.scales;
+        }
+        #[cfg(exact_native_measure)]
+        {
+            inputs.native_measure = self.native_measure;
         }
         inputs.body = window.body;
         inputs.viewport_points = window.points;

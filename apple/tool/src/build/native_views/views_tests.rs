@@ -63,7 +63,22 @@ typealias SceneNativeEvent = ExactNativeAction
 }
 final class EditorModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
-    [Editor.tag: Editor.factory { _, events in Editor(events: events) }]
+    [Editor.tag: Editor.factory(measureAtWidth: { width, props in
+      precondition(props.lines.isEmpty && props.card == ExactId_Card(rawValue: "01"))
+      switch width {
+      case 1: return (.nan, nil)
+      case 2: return (10, 11)
+      case 3: return nil
+      case 4: return (CGFloat(Float.greatestFiniteMagnitude), nil)
+      case 5: return (33_554_432, nil)
+      case 6: return (33_554_430, 33_554_430)
+      case 7: return (10, -0.0)
+      case 8: return (10, CGFloat(10).nextUp)
+      case 9: return (CGFloat(10).nextUp, CGFloat(10).nextUp)
+      case 10: return (0.001, nil)
+      default: return (width / 2, 8)
+      }
+    }) { _, events in Editor(events: events) }]
   }
 }
 struct EditorError: Error, CustomStringConvertible { let description: String }
@@ -137,6 +152,21 @@ final class Editor: LocalEditor_TextEditor {
       precondition(text == "Native view unavailable")
     }
     let good = #"{"lines":[],"card":"01"}"#
+    func measure(_ width: Float, _ json: String) -> [Float] {
+      let tag = Array("probe".utf8)
+      let props = Array(json.utf8)
+      var baseline: Float = -1
+      let height = exactMeasureNative(tag, tag.count, props, props.count, width, &baseline)
+      return [height, baseline]
+    }
+    precondition(measure(100, good) == [50, 8])
+    precondition(measure(6, good) == [33_554_430, 33_554_430])
+    precondition(measure(7, good) == [10, 0])
+    precondition(measure(9, good) == [10, 10])
+    for width: Float in [1, 2, 3, 4, 5, 8, 10] {
+      precondition(measure(width, good) == [0, -1])
+    }
+    precondition(measure(100, #"{"lines":[123456789]}"#) == [0, -1])
     for parkEarly in [false, true] {
       try show(good)
       let editor = mount.instance as! Editor
@@ -233,6 +263,10 @@ final class Editor: LocalEditor_TextEditor {
         let log = String::from_utf8_lossy(&run.stderr);
         let out = String::from_utf8_lossy(&run.stdout);
         assert!(run.status.success(), "{out}\n{log}");
+        assert_eq!(
+            log.matches("Exact ignored a measurement for probe").count(),
+            6
+        );
         for value in [
             "PRIVATE_INPUT",
             "PRIVATE_KEY",

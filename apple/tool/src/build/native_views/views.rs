@@ -89,8 +89,17 @@ public enum ExactSlotted: Identifiable {
         writeln!(out,r#"
 @MainActor class {class}: {base} {{
   static let tag = {:?}
-  static func factory(_ make: @escaping ({provider_type}, ExactNativeEvents) -> {class}) -> ExactNativeFactory {{
-    ExactNativeFactory(for: {provider_type}.self, firstFrame: true) {{ module, props, events in
+  static func factory(
+    measureAtWidth: (@MainActor (CGFloat, Props) -> ExactNativeFactory.Measurement?)? = nil,
+    _ make: @escaping ({provider_type}, ExactNativeEvents) -> {class}
+  ) -> ExactNativeFactory {{
+    let measure: ExactNativeFactory.Measure?
+    if let fit = measureAtWidth {{
+      measure = {{ width, raw in fit(width, try decodeProps(raw)) }}
+    }} else {{
+      measure = nil
+    }}
+    return ExactNativeFactory(for: {provider_type}.self, firstFrame: true, measureAtWidth: measure) {{ module, props, events in
       let instance = make(module,events)
       do {{
         try instance.setProps(props)
@@ -119,9 +128,12 @@ public enum ExactSlotted: Identifiable {
         writeln!(
             out,
             r#"  func update(_ props: Props) throws {{}}
-  final override func setProps(_ raw: [String: String]) throws {{
+  private static func decodeProps(_ raw: [String: String]) throws -> Props {{
     let bytes = try ExactNativeInstance.encodeProps(raw, structured: [{keys}])
-    try update(JSONDecoder().decode(Props.self, from: {props})){empty}
+    return try JSONDecoder().decode(Props.self, from: {props})
+  }}
+  final override func setProps(_ raw: [String: String]) throws {{
+    try update(Self.decodeProps(raw)){empty}
   }}"#
         )
         .unwrap();

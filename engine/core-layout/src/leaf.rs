@@ -236,6 +236,38 @@ impl CoreLeaf {
             .map(|(w, m)| [w, m.height, m.baseline].map(LayoutUnit::from_raw)))
     }
 
+    /// A props edit replaces the leaf. Reuse a fit only for the same offer on this leaf.
+    #[cfg(exact_native_measure)]
+    fn native_fit(&self, width: Option<LayoutUnit>) -> Option<Measurement> {
+        let width = width.filter(|w| w.raw() > 0)?;
+        if let Some((_, fit)) = self.at_width.get().filter(|(w, _)| *w == width.raw()) {
+            // A declined offer has no positive width. Keep using the reported size.
+            return (fit.width > 0).then_some(fit);
+        }
+        let measure = self.measurer.borrow().native_measure?;
+        let tag = self.reservation()?;
+        self.asked.host.set(self.asked.host.get() + 1);
+        let Some((height, baseline)) = measure(tag, &self.text, width.to_f64() as f32) else {
+            self.at_width
+                .set(Some((width.raw(), Measurement::default())));
+            return None;
+        };
+        let units = |p: f32| {
+            LayoutUnit::from_f64(f64::from(p), Rounding::NearestAway)
+                .ok()
+                .map(LayoutUnit::raw)
+        };
+        let fit = Measurement {
+            width: width.raw(),
+            height: units(height)?,
+            baseline: baseline
+                .and_then(units)
+                .unwrap_or(exact_core::layout_seam::BASELINE_NOT_KNOWN),
+        };
+        self.at_width.set(Some((fit.width, fit)));
+        Some(fit)
+    }
+
     fn measure_with(
         &self,
         known: [Option<LayoutUnit>; 2],
@@ -427,6 +459,15 @@ impl CoreLeaf {
             }
             LayoutKind::Svg | LayoutKind::Video | LayoutKind::WebView | LayoutKind::NativeView => {
                 let native = self.kind == LayoutKind::NativeView;
+                #[cfg(exact_native_measure)]
+                if native {
+                    if let Some(fit) = self.native_fit(known[0]) {
+                        let mut m = constrained(u(fit.width), u(fit.height));
+                        m.contributions[0].min_content = LayoutUnit::ZERO;
+                        m.baseline = (fit.baseline >= 0).then(|| u(fit.baseline).min(m.size[1]));
+                        return Ok(m);
+                    }
+                }
                 // An `svg`'s `viewBox` gives it a ratio and no size.
                 let natural = self.natural().filter(|_| self.kind != LayoutKind::Svg);
                 let (w, h) = natural.unwrap_or(if native { (0., 0.) } else { (300., 150.) });
@@ -912,7 +953,9 @@ impl super::CoreLayoutDriver {
             .filter_map(|(_, meta)| {
                 let key = meta.key?;
                 let kind = meta.kind;
+                let native = cfg!(exact_native_measure) && kind == LayoutKind::NativeView;
                 if !ALL
+                    && !native
                     && kind != LayoutKind::Button
                     && !(cfg!(exact_date_metrics) && kind == LayoutKind::Date)
                     && !(cfg!(exact_checkbox_control) && kind == LayoutKind::Checkbox)
@@ -922,7 +965,10 @@ impl super::CoreLayoutDriver {
                 }
                 if meta.is_caption
                     || !self.uses_measured_leaf(kind, &meta.style)
-                    || !(kind.is_text() || kind.is_form_control() || kind == LayoutKind::Button)
+                    || !(native
+                        || kind.is_text()
+                        || kind.is_form_control()
+                        || kind == LayoutKind::Button)
                 {
                     return None;
                 }

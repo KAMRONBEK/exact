@@ -32,7 +32,12 @@ pub struct Product {
     pub display_scale: f32,
     #[cfg(all(
         target_vendor = "apple",
-        any(exact_wall_clock, exact_page, exact_account_display)
+        any(
+            exact_wall_clock,
+            exact_page,
+            exact_account_display,
+            exact_native_measure
+        )
     ))]
     pub prepare: fn(&mut AccountEngine),
     /// What `exactDelivery()` reads.
@@ -77,7 +82,12 @@ impl Product {
         collecting.set_delivery(self.delivery.clone());
         #[cfg(all(
             target_vendor = "apple",
-            any(exact_wall_clock, exact_page, exact_account_display)
+            any(
+                exact_wall_clock,
+                exact_page,
+                exact_account_display,
+                exact_native_measure
+            )
         ))]
         (self.prepare)(&mut collecting);
         Ok(collecting)

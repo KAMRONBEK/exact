@@ -1,0 +1,10 @@
+component App:
+  state step = "wide"
+  action next(value: string):
+    step = value
+  view:
+    main:
+      column width=(step == "narrow" || step == "large" ? 130 : 260):
+        wrapping-field width="100%" min-height=1 points=(step == "wide" || step == "narrow" ? 14 : 22) note=(step == "short" ? "Short" : "A field that wraps onto more lines in a narrow pane.") message=next
+        button "Continue"
+        text step testId="seen"

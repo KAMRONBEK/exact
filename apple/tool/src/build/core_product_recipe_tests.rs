@@ -1328,3 +1328,50 @@ pub(in crate::build) fn dynamic_recipe_compiles_the_engine_on_the_host() {
         .unwrap();
     assert!(status.success(), "dynamic recipe: {status}");
 }
+
+#[test]
+fn native_measurement_selects_only_the_necessary_ios_archive_hooks() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let provider = root.join("modules/apple");
+    std::fs::create_dir_all(&provider).unwrap();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"test.wrap","name":"Wrap"},"modules":["wrap-field"]}"#,
+    )
+    .unwrap();
+    let entry = root.join("app.contract");
+    std::fs::write(
+        &entry,
+        "component App:\n  view:\n    wrap-field width=130\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    for (source, measure) in [
+        (
+            "Field.factory(measureAtWidth: fit) { _, events in Field(events) }",
+            true,
+        ),
+        ("Field.factory { _, events in Field(events) }", false),
+    ] {
+        std::fs::write(provider.join("Field.swift"), source).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        assert!(own.supports_worker());
+        own.packages = native_views::local::ios(&plan, root).unwrap();
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        assert!(!own.supports_worker());
+        let target = "aarch64-apple-ios";
+        let archive = own.ios_plan(false, ("rust-native", target, "session"), false);
+        for args in [
+            core_archive_recipe("out", &archive, Some("links.rs")).unwrap(),
+            core_archive::ios_dynamic_recipe("out", target, ("rust-typography", "inputs"), &own),
+        ] {
+            assert_eq!(
+                args.join(" ").contains("exact_native_measure"),
+                measure,
+                "{source}"
+            );
+        }
+    }
+}

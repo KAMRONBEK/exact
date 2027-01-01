@@ -971,6 +971,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.host.border_grid = Some(grid);
     }
 
+    /// Supply the selected native view factories before opening the session.
+    #[cfg(exact_native_measure)]
+    pub fn set_native_view_measure(&mut self, measure: exact_core::layout_seam::NativeMeasure) {
+        self.host.native_measure = Some(measure);
+    }
+
     /// Install a host preference store before the first open. A store is
     /// scoped to this engine, never shared implicitly between applications.
     #[cfg(not(exact_core_no_std))]

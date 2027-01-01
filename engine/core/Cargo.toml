@@ -57,6 +57,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(exact_mac_margins)',
     'cfg(exact_markdown_runs)',
     'cfg(exact_material_type)',
+    'cfg(exact_native_measure)',
     'cfg(exact_native)',
     'cfg(exact_positions)',
     'cfg(exact_reader_edges)',

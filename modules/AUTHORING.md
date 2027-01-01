@@ -6678,6 +6678,36 @@ an action does not run, look for the event's name in the browser console, in the
 log on iOS and Android, or in the terminal that runs the app on macOS and Linux.
 The message omits the payload.
 
+On iOS and macOS, a widget whose height depends on its width can answer
+before placement. Give it a width, such as `width="100%"`, and leave the
+height automatic. Pass `measureAtWidth` to the generated Swift factory.
+For example, a UIKit label with a string prop named `note` can wrap like this.
+
+```swift
+Note.factory(measureAtWidth: { width, props in
+  let label = UILabel()
+  label.numberOfLines = 0
+  label.text = props.note
+  let size = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+  return (ceil(size.height), nil)
+}) { _, events in Note(events: events) }
+```
+
+The main actor can ask at several widths before creating or updating the
+widget. Use the current props and a detached sizing control. Leave the live
+editor, selection and marked text alone. On macOS, constrain the sizing
+control to the proposed width and read `fittingSize.height`. A Mac app with
+this hook runs layout on the main thread. The build looks for the
+`measureAtWidth:` label in provider code. It also selects the main thread
+when a view can come from a Swift package or framework whose implementation
+the build cannot inspect.
+
+Return a positive finite height in points and, optionally, the distance from
+the top to the first baseline within that height. Explicit dimensions still
+apply. Pass text and font changes as props so a change at the same width
+triggers measurement. Return `nil` to use the usual sizing rules, including
+the last size reported by an asynchronous widget such as a web page.
+
 Explicit width and height work across hosts. When its preferred size
 changes, a widget can call `events.intrinsicSize(width, height)` on Android,
 with positive dimensions in dp, or `events.intrinsicSize(size)` on iOS and

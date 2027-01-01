@@ -1303,3 +1303,52 @@ fn a_compiled_stream_or_refresh_needs_direct_access_to_the_list_session() {
         assert_eq!(plan.worker_engine, worker, "{body}");
     }
 }
+
+#[test]
+fn native_measurement_selects_the_direct_mac_session() {
+    use crate::build::{compile_presented_app, core_archive_recipe, MacosAppConfig};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let provider = root.join("modules/apple");
+    fs::create_dir_all(&provider).unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"test.wrap","name":"Wrap"},"modules":["wrap-field"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"component App:
+  view:
+    column:
+      wrap-field width=130
+      list virtualized=true height=240 estimated-item-height=48:
+        for i in range(80) key=i:
+          row height=48:
+            text i
+"#,
+    )
+    .unwrap();
+    for (source, measure) in [
+        (
+            "Field.factory(measureAtWidth: fit) { _, events in Field(events) }",
+            true,
+        ),
+        (
+            "func measureAtWidth(_ width: CGFloat) -> CGFloat { width }",
+            false,
+        ),
+        ("", false),
+    ] {
+        fs::write(provider.join("Field.swift"), source).unwrap();
+        let app = compile_presented_app(root, None, true).unwrap();
+        let mut config = MacosAppConfig::load(root).unwrap();
+        config.worker_engine = true;
+        let selected = app.select(&mut config, true);
+        let plan = &selected.archive_plan;
+        assert_eq!(plan.native_measure, measure, "{source}");
+        assert_eq!(selected.worker_engine, !measure, "{source}");
+        let args = core_archive_recipe("out", plan, Some("links.rs")).unwrap();
+        assert_eq!(args.join(" ").contains("exact_native_measure"), measure);
+    }
+}

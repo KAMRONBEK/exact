@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_wall_clock)", "cfg(exact_page)", "cfg(exact_account_display)", "cfg(exact_native_measure)"] }
+
 [dependencies]
 contract = { path = "../../contract/cli" }
 exact-auth-door = { path = "../../auth/door" }

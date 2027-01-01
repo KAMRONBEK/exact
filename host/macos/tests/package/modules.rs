@@ -372,16 +372,22 @@ import ExactAppModules
 
 final class DialModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
-    [Dial.tag: Dial.factory { _, events in Dial(events: events) }]
+    [Dial.tag: Dial.factory(measureAtWidth: Dial.fit) { _, events in Dial(events: events) }]
   }
 }
 
 final class Dial: LocalDial_DialBox {
+  static func fit(_ width: CGFloat, _ props: Props) -> ExactNativeFactory.Measurement? {
+    (width * 2, nil)
+  }
   private let box = NSView()
   override var view: ExactNativeView { box }
   override init(events: ExactNativeEvents) {
     super.init(events: events)
-    DispatchQueue.main.async { [weak self] in try? self?.emitTurned(90) }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      try? self.emitTurned(Double(self.box.bounds.height))
+    }
   }
 }
 "#,
@@ -398,7 +404,7 @@ component App:
   view:
     column:
       text `Version ${release.version} (${release.buildNumber})`
-      dial-box turned=turn width=40 height=40
+      dial-box turned=turn width=45 min-height=1
       if degrees > 0:
         text `Turned ${degrees}` testId="turned"
       list virtualized=true height=240 estimated-item-height=48:
@@ -555,6 +561,38 @@ fn readers_of_one_stream_share_an_observation() {
         "Streams",
         &include_str!("StreamsWindow.swift").replace("STEPS", &steps),
         true,
+    );
+}
+
+#[test]
+#[ignore = "fits a wrapping field before placement in an AppKit window"]
+fn native_view_measures_proposed_widths() {
+    let ws = workspace_root();
+    let app = tempfile::tempdir().unwrap();
+    let modules = app.path().join("modules/apple");
+    fs::create_dir_all(&modules).unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.fit","name":"Fit"},"modules":["wrapping-field"]}"#,
+    )
+    .unwrap();
+    let fixture = ws.join("apple/tool/tests/appearance");
+    fs::copy(
+        fixture.join("ProposedSize.swift"),
+        modules.join("Fit.swift"),
+    )
+    .unwrap();
+    fs::copy(
+        fixture.join("ProposedSize.contract"),
+        app.path().join("app.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &ws.join("target/macos-native-fit"),
+        "Fit",
+        include_str!("SizeWindow.swift"),
+        false,
     );
 }
 

@@ -760,7 +760,7 @@ pub(super) fn link(
             && !saves
             && hooks.worker_engine_enabled(
                 app_dir,
-                own.is_core() && !own.has_companions(),
+                own.supports_worker(),
                 own.config.uikit.button_metrics,
                 simulator,
             )
@@ -774,7 +774,6 @@ pub(super) fn link(
             && !owner.element_scroll
             && !canvas
             && !companion
-            && !own.packages.selected()
             && !own.config.screen_requests()
             && !own.config.uikit.scene_capture
             && own.config.event_streams.is_empty()

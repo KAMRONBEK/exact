@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_positions --cfg exact_tab_images --cfg exact_popover_anchor --cfg exact_later_rows --cfg exact_advisory --cfg exact_access_options --cfg exact_access_focus --cfg exact_mac_margins' cargo test -p exact-core-engine --test all -- --skip oracle::"
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_native_measure --cfg exact_positions --cfg exact_tab_images --cfg exact_popover_anchor --cfg exact_later_rows --cfg exact_advisory --cfg exact_access_options --cfg exact_access_focus --cfg exact_mac_margins' cargo test -p exact-core-engine --test all -- --skip oracle::"
 hourly_seconds = 24.0
 gate = false
 paths = ["apple/tool/tests/accessibility/input-labels.contract", "apple/tool/tests/accessibility/activation-point.contract", "apple/tool/tests/accessibility/access-focus.contract", "apple/tool/tests/accessibility/button-value.contract"]
