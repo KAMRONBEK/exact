@@ -548,9 +548,9 @@ component App:
       text "Ask @\"Kim Lee\", then @ada." markup="markdown" atoms="mention" atomFaces=faces
 ```
 
-Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
+Copy the pill in this field on iOS, macOS, Android or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
 
-Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, both a `text` and a `textarea` copy the source as plain text.
+Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, Share sends the visible words. Use Paste in a field with `atoms` to restore the source, or Paste as plain text to insert the label.
 
 With `markup="markdown"`, the same mention in `**hi @ada there**` takes the bold style. Inside a code span or a link label, `@ada` stays text. A link can itself be a pill when its address matches a declared `link` kind.
 

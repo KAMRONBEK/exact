@@ -1,9 +1,13 @@
 package exact.android
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.PersistableBundle
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
@@ -11,11 +15,44 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.ReplacementSpan
 import android.view.KeyEvent
+import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import android.widget.TextView
 import exact.android.images.ImageStore
 import kotlin.math.ceil
 import org.json.JSONArray
+
+internal const val PILL_TRANSFER = true
+internal const val ATOM_SOURCE = "application/x-exact-atom-source"
+
+// Android pastes every item. Keep the alternate spelling on the description of one plain item.
+internal fun atomClip(label: String, source: String): ClipData {
+    val types = arrayOf(ClipDescription.MIMETYPE_TEXT_PLAIN, ATOM_SOURCE)
+    return ClipData(null, types, ClipData.Item(label)).apply {
+        description.extras = PersistableBundle().apply { putString(ATOM_SOURCE, source) }
+    }
+}
+
+internal fun View.shareLabels(label: String) {
+    val send = Intent(Intent.ACTION_SEND).setType(ClipDescription.MIMETYPE_TEXT_PLAIN)
+        .putExtra(Intent.EXTRA_TEXT, label)
+    try {
+        context.startActivity(Intent.createChooser(send, null))
+    } catch (_: RuntimeException) {
+        android.util.Log.w("Exact", "Android refused the share sheet. Try sharing less text.")
+    }
+}
+
+internal fun View.dragLabels(label: String, source: String, state: Any? = null): Boolean {
+    val shadow = TextView(context).apply {
+        text = label
+        maxLines = 1
+        measure(View.MeasureSpec.makeMeasureSpec(resources.displayMetrics.widthPixels, View.MeasureSpec.AT_MOST), 0)
+        layout(0, 0, measuredWidth, measuredHeight)
+    }
+    return startDragAndDrop(atomClip(label, source), View.DragShadowBuilder(shadow), state, View.DRAG_FLAG_GLOBAL)
+}
 
 internal const val ATOM_PRESS = 62
 

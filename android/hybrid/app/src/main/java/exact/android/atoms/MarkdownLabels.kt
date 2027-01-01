@@ -11,6 +11,11 @@ import android.widget.EditText
 
 // A Markdown text in an app without inline atoms: styled runs, and no pills among them.
 
+internal const val PILL_TRANSFER = false
+internal inline fun atomClip(label: String, source: String): android.content.ClipData = error("No atoms")
+internal inline fun android.view.View.shareLabels(label: String) {}
+internal inline fun android.view.View.dragLabels(label: String, source: String) = false
+
 internal const val ATOM_PRESS = 0
 
 internal typealias AtomHit = ToggleHit

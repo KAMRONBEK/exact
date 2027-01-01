@@ -419,6 +419,19 @@ internal class TextSelection(
         if (character < 0) return
         val under = base + character
         val text = document?.text ?: scene.selectableText(node)
+        if (PILL_TRANSFER) {
+            val previous = scene.selection
+            val selected = previous?.takeIf { it.on(canvas) && it.shows(node) }?.local(node)
+            if (selected != null && character in selected.first until selected.last) {
+                val range = previous.range ?: return
+                val source = previous.source(range)
+                val label = range.toString()
+                if (source != label && canvas.dragLabels(label, source)) {
+                    previous.clear()
+                    return
+                }
+            }
+        }
         // A press between two words takes the nearer one.
         val word = SelectedText.word(text, under, atom)
             ?: SelectedText.word(text, if (under < gap) gap else gap - 1, atom) ?: return
@@ -796,6 +809,11 @@ internal class TextSelection(
     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
         menu.add(0, android.R.id.copy, 0, android.R.string.copy).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         menu.add(0, android.R.id.selectAll, 1, android.R.string.selectAll).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        if (PILL_TRANSFER) {
+            val id = canvas.resources.getIdentifier("share", "string", "android")
+            val title = canvas.resources.getText(id, "Share")
+            menu.add(0, android.R.id.shareText, 2, title).setIcon(android.R.drawable.ic_menu_share)
+        }
         return true
     }
 
@@ -816,17 +834,24 @@ internal class TextSelection(
             anchor = range.start
             mode.invalidate()
             changed()
+        } else if (PILL_TRANSFER && item.itemId == android.R.id.shareText) {
+            canvas.shareLabels(range.toString())
+            clear()
         } else copy(range)
         return true
     }
 
+    private fun source(range: SelectedText) = when {
+        TEXT_GROUPS && document != null -> document!!.copy(range)
+        INLINE_ATOMS -> scene.atomSource(node, range.start, range.end)
+        else -> "$range"
+    }
+
     fun copy(range: SelectedText) {
-        val text = when {
-            TEXT_GROUPS && document != null -> document!!.copy(range)
-            INLINE_ATOMS -> scene.atomSource(node, range.start, range.end)
-            else -> "$range"
-        }
-        canvas.context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
+        val text = source(range)
+        val label = if (PILL_TRANSFER) range.toString() else text
+        val clip = if (PILL_TRANSFER && text != label) atomClip(label, text) else ClipData.newPlainText(null, text)
+        canvas.context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         clear()
     }
 

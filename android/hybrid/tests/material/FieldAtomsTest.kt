@@ -1,7 +1,9 @@
 package exact.android
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.text.SpanWatcher
@@ -9,6 +11,7 @@ import android.text.Spannable
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.TextUtils
+import android.view.DragEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -27,6 +30,25 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowView
+import org.robolectric.util.ReflectionHelpers
+
+// Capture the handoff to the window. A simulated window cannot draw a drag surface.
+@Implements(View::class)
+class DragView : ShadowView() {
+    class Transfer(val clip: ClipData, val state: Any?)
+
+    companion object {
+        @JvmStatic @Implementation
+        fun startDragAndDrop(data: ClipData, shadow: View.DragShadowBuilder, local: Any?, flags: Int): Boolean {
+            val activity = shadow.view.context as Activity
+            activity.window.decorView.tag = Transfer(data, local)
+            return true
+        }
+    }
+}
 
 /** A text area shows a mention as one pill over its source, and no edit leaves a part of it (LLP 1045.000). */
 @RunWith(RobolectricTestRunner::class)
@@ -53,10 +75,14 @@ class FieldAtomsTest {
     private val canvas = ExactCanvasView(
         activity, scene, TextMeasurer(1f), images, ExactVectorRenderer(activity.assets), ExactThemeState(),
         { _, _, _ -> }, { _, _ -> }, { _, id, generation, kind, payload ->
-            assertEquals(field.id, id)
-            assertEquals(field.generation, generation)
-            assertEquals(ATOM_PRESS, kind)
-            events.add(payload)
+            if (id == field.id) {
+                assertEquals(field.generation, generation)
+                assertEquals(ATOM_PRESS, kind)
+                events.add(payload)
+            } else {
+                assertEquals(2, id)
+                assertEquals(44, kind) // Selection change on the reader.
+            }
         }, {},
     )
     private val fields = ExactFieldHost(
@@ -425,15 +451,187 @@ class FieldAtomsTest {
         return text.toString() != before
     }
 
-    @Test fun aCopiedMentionIsItsSource() {
+    @Test fun aCopiedMentionShowsItsLabelAndPastesItsSource() {
         open("a @ada b")
         edit.setSelection(1, 7)
         edit.onTextContextMenuItem(android.R.id.copy)
         val clip = activity.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text
-        assertEquals(" @ada ", clip.toString())
+        assertEquals(" Ada Lovelace ", clip.toString())
         edit.setSelection(8)
-        edit.onTextContextMenuItem(android.R.id.pasteAsPlainText)
+        edit.onTextContextMenuItem(android.R.id.paste)
         assertEquals("a <@ada> b <@ada> |", shown())
+    }
+
+    @Test fun cutAndPasteUndoWholeMentions() {
+        open("hi @ada @bo there")
+        edit.setSelection(12, 3)
+        edit.onTextContextMenuItem(android.R.id.cut)
+        val clip = activity.getSystemService(ClipboardManager::class.java).primaryClip!!
+        assertEquals(1, clip.itemCount)
+        assertEquals("Ada Lovelace Bo ", clip.getItemAt(0).text.toString())
+        assertEquals("hi there", edit.text.toString())
+        edit.onTextContextMenuItem(android.R.id.undo)
+        assertEquals("hi <@ada> <@bo> there", shown().replace("|", ""))
+        edit.setSelection(3, 8)
+        edit.onTextContextMenuItem(android.R.id.paste)
+        assertEquals("hi @ada @bo @bo there", edit.text.toString())
+        edit.onTextContextMenuItem(android.R.id.undo)
+        assertEquals("hi <@ada> <@bo> there", shown().replace("|", ""))
+        edit.setSelection(0, 3)
+        edit.onTextContextMenuItem(android.R.id.pasteAsPlainText)
+        assertEquals("Ada Lovelace Bo @ada @bo there", edit.text.toString())
+    }
+
+    @Test fun shareSendsOnlyTheLabelAndSecureFieldsKeepTheClipboard() {
+        open("hi @ada there")
+        edit.setSelection(3, 7)
+        assertTrue(edit.onTextContextMenuItem(android.R.id.shareText))
+        val chooser = org.robolectric.Shadows.shadowOf(activity).nextStartedActivity
+        val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals(Intent.ACTION_SEND, send.action)
+        assertEquals("text/plain", send.type)
+        assertEquals("Ada Lovelace", send.getStringExtra(Intent.EXTRA_TEXT))
+        val clipboard = activity.getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText(null, "before"))
+        edit.transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
+        edit.setSelection(3, 7)
+        assertFalse(edit.onTextContextMenuItem(android.R.id.copy))
+        assertFalse(edit.onTextContextMenuItem(android.R.id.cut))
+        assertFalse(edit.onTextContextMenuItem(android.R.id.shareText))
+        assertEquals("before", clipboard.primaryClip!!.getItemAt(0).text)
+        assertEquals("hi @ada there", edit.text.toString())
+    }
+
+    @Test fun pasteDuringTheFirstCompositionUsesTheSource() {
+        open("")
+        activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(atomClip("Ada", "@ada"))
+        edit.onCreateInputConnection(EditorInfo())!!.setComposingText("Hi", 1)
+        edit.onTextContextMenuItem(android.R.id.paste)
+        assertEquals("Hi@ada", edit.text.toString())
+    }
+
+    @Test fun aMissingChooserDoesNotCrashShare() {
+        val context = object : android.content.ContextWrapper(activity) {
+            override fun startActivity(intent: Intent) = throw android.content.ActivityNotFoundException()
+        }
+        View(context).shareLabels("Ada")
+    }
+
+    private val drag get() = activity.window.decorView.tag as? DragView.Transfer
+
+    private fun drop(clip: ClipData, state: Any? = null) {
+        val event = ReflectionHelpers.callStaticMethod<DragEvent>(DragEvent::class.java, "obtain")
+        ReflectionHelpers.setField(event, "mAction", DragEvent.ACTION_DROP)
+        ReflectionHelpers.setField(event, "mX", edit.totalPaddingLeft.toFloat())
+        ReflectionHelpers.setField(event, "mY", edit.totalPaddingTop.toFloat())
+        ReflectionHelpers.setField(event, "mClipDescription", clip.description)
+        ReflectionHelpers.setField(event, "mClipData", clip)
+        ReflectionHelpers.setField(event, "mLocalState", state)
+        edit.onDragEvent(event)
+    }
+
+    @Test fun aDropFromAnotherViewInsertsTheSource() {
+        open("hi")
+        drop(atomClip("Ada ", "@ada "))
+        assertEquals("@ada hi", edit.text.toString())
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(shadows = [DragView::class])
+    fun draggingWithinAFieldMovesThePillInOneEdit() {
+        open("hi @ada ")
+        edit.setSelection(3, 8)
+        edit.performLongClick(edit.totalPaddingLeft + edit.layout.getPrimaryHorizontal(3) + 1, edit.totalPaddingTop + 2f)
+        val clip = checkNotNull(drag) { "The view did not start a drag" }.clip
+        assertEquals("Ada Lovelace ", clip.getItemAt(0).text)
+        drop(clip, drag?.state)
+        assertEquals("@ada hi ", edit.text.toString())
+        edit.onTextContextMenuItem(android.R.id.undo)
+        assertEquals("hi @ada ", edit.text.toString())
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(shadows = [DragView::class])
+    fun holdingBlankSpaceDoesNotDragTheSelection() {
+        open("hi @ada ")
+        edit.setSelection(3, 8)
+        edit.performLongClick(edit.width - 1f, edit.totalPaddingTop + 2f)
+        assertEquals(null, drag?.clip)
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(shadows = [DragView::class])
+    fun holdingAPressablePillDragsItsLabelWithoutPressingIt() {
+        openPressable("hi @ada ")
+        edit.setSelection(3, 7)
+        edit.draw(Canvas(Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)))
+        val box = edit.text!!.getSpans(0, edit.length(), AtomSpan::class.java).single().box
+        val x = box.left + edit.totalPaddingLeft + 2
+        val y = box.centerY() + edit.totalPaddingTop
+        pillTouch(MotionEvent.ACTION_DOWN, x, y)
+        org.robolectric.Shadows.shadowOf(activity.mainLooper).idleFor(
+            java.time.Duration.ofMillis(android.view.ViewConfiguration.getLongPressTimeout().toLong()))
+        pillTouch(MotionEvent.ACTION_UP, x, y)
+        assertTrue(events.isEmpty())
+        assertEquals("Ada Lovelace", drag?.clip?.getItemAt(0)?.text)
+    }
+
+    private fun reader(): SceneNode {
+        open("a @ada b")
+        val node = SceneNode(2).apply {
+            kind = KIND_TEXT
+            text = "Ada"
+            flags = FLAG_SELECTABLE
+        }
+        scene.nodes[node.id] = node
+        val run = java.nio.ByteBuffer.allocate(28).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(3).putFloat(16f)
+        val wire = android.util.Base64.encodeToString(run.array(), android.util.Base64.NO_WRAP)
+        scene.setAtoms(node, wire + "\n" + """[[0,3,"2 0 0 ",0,"","[Ada](who:1)",0,-1,null,null,null,0,0,"Mention"]]""", false)
+        node.width = 200f
+        node.height = 40f
+        node.fontSize = 16f
+        scene.roots = intArrayOf(field.id, node.id)
+        page.addView(canvas)
+        layout()
+        return node
+    }
+
+    @Test @Config(qualifiers = "fr")
+    fun readerSharesTheLabelFromALocalizedMenu() {
+        val node = reader()
+        val selection = TextSelection(scene, canvas, node, null)
+        selection.selectLocal(node, SelectedText.between(node.text, 0, 3, null), 0)
+        val mode = activity.startActionMode(selection)!!
+        val share = mode.menu.findItem(android.R.id.shareText)
+        assertEquals("Partager", share.title.toString())
+        assertTrue(selection.onActionItemClicked(mode, share))
+        val chooser = org.robolectric.Shadows.shadowOf(activity).nextStartedActivity
+        val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals("Ada", send.getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(shadows = [DragView::class])
+    fun readerDragsTheLabelAndTheLink() {
+        val node = reader()
+        TextSelection(scene, canvas, node, null).selectLocal(node, SelectedText.between(node.text, 0, 3, null), 0)
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 2f, 5f, 0)
+        scene.held = TextSelection(scene, canvas, node, down)
+        down.recycle()
+        scene.held!!.run()
+        val clip = checkNotNull(drag) { "The view did not start a drag" }.clip
+        assertEquals("Ada", clip.getItemAt(0).text)
+        assertEquals("[Ada](who:1)", clip.description.extras!!.getString(ATOM_SOURCE))
+    }
+
+    @Test fun readerCopiesTheLabelAndPastesTheLink() {
+        val node = reader()
+        TextSelection(scene, canvas, node, null).copy(SelectedText.between(node.text, 0, 3, null))
+        val clip = activity.getSystemService(ClipboardManager::class.java).primaryClip!!
+        assertEquals("Ada", clip.getItemAt(0).text.toString())
+        edit.setSelection(2, 6)
+        edit.onTextContextMenuItem(android.R.id.paste)
+        assertEquals("a [Ada](who:1) b", edit.text.toString())
     }
 
     @Test fun theKeyboardReadsNoWordInAMention() {
