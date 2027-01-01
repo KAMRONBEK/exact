@@ -96,6 +96,21 @@ pub(crate) fn lower(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
             ))
         }
+        (exact_plan::OPEN_HERE, args) => {
+            // The page around the app is someone else's, and it can hold work in progress.
+            if plan.facts.route_options.hosted {
+                return Err("An app built with `--embed` or `--fragment` cannot replace the page that holds it. Remove `target` from `openURL`, or show a link to the address.".into());
+            }
+            if let Some(Ok(target)) = args.get(1).map(|id| serde_json::from_str::<String>(id)) {
+                crate::focus::validate(plan, handler.map(|site| site.node), &target, "openURL")?;
+            }
+            let key = pick(args.len() == 2, key);
+            let comma = pick(!key.is_empty(), ",");
+            return Ok(format!(
+                "browserCommands.push([openHere,[{}]{comma}{key}]);",
+                args.join(",")
+            ));
+        }
         ("canOpenURL" | "openURL", _) => {
             return Err(format!(
                 "The browser cannot report a result for `{name}`. Use `openURL(url)` with the web link."

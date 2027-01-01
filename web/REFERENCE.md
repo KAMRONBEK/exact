@@ -220,6 +220,10 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+An embedded app, or one built with `--fragment`, cannot call
+`openURL(url, target="_self")`, which would replace the page around it. Use
+`openURL(url)` or a link.
+
 The app loads its own files from the folder of `index.js`: the pictures, videos,
 sounds, icons and fonts of `assets/`, its app code, and its modules with their
 WebAssembly, workers and

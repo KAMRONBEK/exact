@@ -6,7 +6,8 @@ fn chosen(login: bool, send: bool) -> String {
         "login",
         login,
     );
-    let script = files + include_str!("show-file.js") + include_str!("outbound.js");
+    let script =
+        files + include_str!("show-file.js") + &super::with_address(include_str!("outbound.js"));
     let script = super::select_template(&script, "account", false);
     super::select_template(&script, "send", send)
 }

@@ -203,6 +203,10 @@ pub const NAMED_SENDS: [(&str, &str); 4] = [
 /// turn that makes it stored the initial value first, and removes the kept value when it commits.
 pub const FORGET: &str = "forget";
 
+/// `openURL(url, target="_self")` in a plan for the web, with the same arguments. In any other
+/// plan the command is a plain `openURL`, because only a browser has a current tab.
+pub const OPEN_HERE: &str = "@openHere";
+
 /// Commands drained together after a successful turn (LLP 1096).
 pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
 

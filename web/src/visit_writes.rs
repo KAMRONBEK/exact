@@ -463,7 +463,9 @@ impl Graph {
                             name,
                         };
                         match plan.str(name) {
-                            "openURL" => self.sink(sink, [*args.first().ok_or_else(shape)?]),
+                            "openURL" | exact_plan::OPEN_HERE => {
+                                self.sink(sink, [*args.first().ok_or_else(shape)?])
+                            }
                             "share" => self.sink(sink, [*args.get(2).ok_or_else(shape)?]),
                             _ => {}
                         }

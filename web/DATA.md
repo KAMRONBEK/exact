@@ -70,7 +70,52 @@ A keyed read can use a declared HTTP source or a pure TypeScript export. Members
 
 To copy plain text from a button press, call `copyText(value)` and declare the `clipboard.write` grant in `app.json`. On account pages the same grant also allows `writeText` and `writeHtml` from the [clipboard package](../modules/PACKAGES.md#exactclipboard). In Contract, `writeText` has no reply. Send `writeHtml` to a string mutation to check whether the browser allowed the copy. When the login changes, Exact drops queued writes and ignores late answers. It cannot undo a write already handed to the browser.
 
-Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. URLs must use HTTP or HTTPS, or start with a single `/`. The web host rejects credentials in URLs and completion handlers for `openURL`.
+Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. An address passes if it starts with `http://` or `https://`, or with a single `/` for a page of the same origin. It can hold no user name or password, and no space, tab, line break, other control character or backslash. So `javascript:`, `data:`, `mailto:`, `//host` and `checkout` are refused, and the console says so without the address. On the web, `openURL(url, id)` needs `target="_self"`.
+
+### Open a hosted checkout in this tab
+
+`openURL(url, target="_self")` opens the address in the current tab. It opens no window, so it needs no active gesture and can follow the answer to a request.
+
+```contract
+type Checkout = { url: string }
+api store:
+  url "https://api.example.com"
+  source checkout() -> Checkout:
+    post "/checkout"
+
+component App:
+  state blocked = false
+  mutation order as shape Checkout then follow
+  action start:
+    blocked = false
+    send order = store.checkout()
+  action cancel:
+    order = none
+  action follow:
+    match order:
+      case some(v)
+        openURL(v.url, "pay", target="_self")
+      case none
+        cancel()
+  action opened(result: string):
+    blocked = result == "failed"
+  view:
+    column id="pay" change=opened:
+      button "Continue" press=start
+      button "Cancel" press=cancel
+      if pending(order):
+        text "Preparing checkout"
+      if failed(order) || blocked:
+        text "Could not open checkout"
+```
+
+- `follow` does not run for a request that `cancel` ended, for one that a second Continue replaced, or after the component that declares `order` has left the screen. In an app with routes, declare the mutation in a component that only the checkout page shows.
+- The address passes the same checks as for a new tab. Any `https://` host passes, so let your server choose the address.
+- An address of your own site loads from the server, also where the app has a route for it. To move inside the app, set its router, as in `nav = push(nav, "/cart")`.
+- With an `id`, which must name one element on the page, that element's `change` receives `"failed"` if the address is refused and `"opened"` if the browser took it. `"opened"` does not say that the page loaded or that anybody paid.
+- Every other host opens the address as `openURL` without `target` does. Only iOS and macOS answer an `id` there, so leave it out in an app that you share with Android, Windows or Linux.
+- `target` takes `"_self"` or `"_blank"`, written out. `"_blank"` is the default.
+- A build with `--embed` or `--fragment` refuses `target="_self"`, because the page around the app is not the app's own and can hold unsaved work.
 
 ### Trusted browser sources
 

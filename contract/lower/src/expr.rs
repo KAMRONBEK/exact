@@ -49,6 +49,10 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
         }
         return values;
     }
+    if name == "openURL" {
+        let positional = args.iter().filter(|a| !matches!(a, Expr::NamedArg(..)));
+        return positional.map(Some).collect();
+    }
     if let ("motion", [id, Expr::NamedArg(then, ..)]) = (name, args) {
         if then == "then" {
             return vec![Some(id)];

@@ -3,7 +3,7 @@ use crate::{diagnostic, plan::Plan, projection::props, provenance, visit_writes}
 use exact_data_seam::fetch_template::{self, Part};
 use exact_diag::{Diagnostic, Range};
 use exact_kernel_style::PropId;
-use exact_plan::{Stdlib, StrId, LOAD_MODEL_SEND, SHARE_SEND};
+use exact_plan::{Stdlib, StrId, LOAD_MODEL_SEND, OPEN_HERE, SHARE_SEND};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -153,7 +153,13 @@ impl Sink {
                 )
             }
             Self::Command { action, pc, name } => (
-                format!("the URL passed to `{}`", plan.str(name)),
+                format!(
+                    "the URL passed to `{}`",
+                    match plan.str(name) {
+                        OPEN_HERE => "openURL",
+                        name => name,
+                    }
+                ),
                 provenance::command(map, exact_plan::ActionsId(action as u32), pc, app),
             ),
             Self::Resource(id) => {

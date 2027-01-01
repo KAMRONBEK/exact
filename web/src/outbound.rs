@@ -82,6 +82,11 @@ pub(crate) fn show_file(plan: &Plan, path: &str, title: &str) -> Result<String, 
     ))
 }
 
+/// Puts in the check that each address passes before the browser gets it.
+fn with_address(script: &str) -> String {
+    script.replace("/*address*/\n", include_str!("web-address.js"))
+}
+
 pub(crate) fn script(plan: &Plan) -> String {
     let modules = &plan.facts.modules;
     let mut files = String::new();
@@ -95,11 +100,18 @@ pub(crate) fn script(plan: &Plan) -> String {
         files += include_str!("show-file.js");
     }
     let selection = crate::commands::selected(plan);
+    if selection.open_here {
+        let source = with_address(include_str!("open-here.js"));
+        let source = select_template(&source, "answer", selection.open_here_answer);
+        let source = select_template(&source, "routed", plan.router.is_some());
+        files += &crate::events::compact_script(&source);
+    }
     let sends = crate::commands::sends_share(plan);
     if !selection.outbound && !sends {
         return files;
     }
-    let script = select_template(include_str!("outbound.js"), "files", modules.shares_files);
+    let outbound = with_address(include_str!("outbound.js"));
+    let script = select_template(&outbound, "files", modules.shares_files);
     let account = crate::admission::auth::declared(plan);
     let script = select_template(&script, "account", account);
     let start = "new Promise((done,refuse)=>outbound(['share',...share],refuse,done))";
@@ -110,3 +122,7 @@ pub(crate) fn script(plan: &Plan) -> String {
 #[cfg(test)]
 #[path = "outbound_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "open_here_tests.rs"]
+mod open_here_tests;

@@ -1157,4 +1157,6 @@ fn commands_cannot_open_or_share_a_credential_url() {
         r#"type="password""#,
     );
     refuses("outbound", &source, &["openURL", "share"], "Credential");
+    let source = field("    openURL(draft, target=\"_self\")", r#"type="password""#);
+    refuses("open-here", &source, &["openURL"], "Credential");
 }

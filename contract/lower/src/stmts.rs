@@ -988,6 +988,12 @@ impl Lowerer<'_> {
                         sites.copy_image.get_or_insert(*span);
                     }
                 }
+                let here = name == "openURL"
+                    && self.cx.shortcut_platform == Some("web")
+                    && args.iter().any(|arg| {
+                        matches!(arg, Expr::NamedArg(_, target, _)
+                            if matches!(&**target, Expr::Str(word, _) if word == "_self"))
+                    });
                 let then = expr::command_then(args);
                 let args = expr::command_args(name, args);
                 let files = match (name.as_str(), args.as_slice()) {
@@ -1036,6 +1042,7 @@ impl Lowerer<'_> {
                 // A motion and its action are one command, with the element's `id` first.
                 if name != "motion" || then.is_none() {
                     let argc = args.len() + usize::from(iframe);
+                    let name = if here { exact_plan::OPEN_HERE } else { name };
                     self.emit_command(asm, action, name, argc, *span)?;
                 }
                 if let Some(then) = then {

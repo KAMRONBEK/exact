@@ -3643,7 +3643,7 @@ component A:
 ```
 
 ```text
-3:5 [type-open-url-argument] `openURL` takes the URL, then optionally the `id` of the element whose `change` hears `opened` or `failed`: `openURL(url)`, `openURL(url, "opened")`
+3:5 [type-open-url-argument] `openURL` takes the URL, then optionally the `id` of the element whose `change` hears `opened` or `failed`: `openURL(url)`, `openURL(url, "opened")`. Add `target="_self"` to open it in the current tab on the web. `target="_blank"` is the default
 ```
 
 ### `type-open-window`
