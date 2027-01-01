@@ -36,7 +36,8 @@ fn box_changes_read_each_new_set_of_dimensions_once() {
                 tree.set_measured_leaf(k, tree.epoch(k), source).unwrap();
             }
             if measured {
-                assert_eq!(tree.hints(k).node_flags, SubtreeHints::OF_MEASURED);
+                let sized = SubtreeHints::OF_MEASURED & !SubtreeHints::NODE_PLAIN_TEXT;
+                assert_eq!(tree.hints(k).node_flags, sized);
                 assert_eq!(
                     before,
                     tree.calc.box_scans.get(),

@@ -235,10 +235,10 @@ impl BoxStyle {
                 }
     }
 
-    /// The yes answers of `is_simple_flex` and `is_plain_item` that one short look at a style
-    /// proves, for `SubtreeHints::node_flags`. Every style write pays for it.
+    /// The yes answers of `is_simple_flex`, `is_plain_item` and `NodeInfo::is_plain_text` that one
+    /// short look at a style proves, for `SubtreeHints::node_flags`. Every style write pays for it.
     #[inline]
-    pub(crate) fn cold_flex_flags(&self) -> u32 {
+    pub(crate) fn cold_flags(&self) -> u32 {
         let keyword = |v: &LengthValue| matches!(v, LengthValue::Keyword(_));
         let keywords = keyword(&self.size[0])
             | keyword(&self.size[1])
@@ -253,12 +253,25 @@ impl BoxStyle {
         let flex = self.display == Display::Flex
             && matches!(self.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
             && self.has_no_gutter();
-        let item = crate::in_flow(self)
-            & (self.order == 0)
-            & (self.float == FloatSide::None)
-            & (self.flex_item_keywords == FlexItemKeywords::default());
+        let flows = crate::in_flow(self) & (self.float == FloatSide::None);
+        let text = flows
+            && self.leaf_sizing == crate::LeafSizing::BlockText
+            && self.display == Display::Block
+            && [self.size, self.max_size] == [[LengthValue::Auto; 2]; 2]
+            && self.min_size.iter().all(|v| v.is_auto() || v.is_zero_px())
+            && self.aspect_ratio.is_none()
+            && self.clear == ClearSide::None
+            && self.part.is_none()
+            && matches!(
+                self.grid_item.justify_self,
+                GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal)
+            )
+            && !self.has_gutter();
+        let item =
+            flows & (self.order == 0) & (self.flex_item_keywords == FlexItemKeywords::default());
         (u32::from(flex) * SubtreeHints::NODE_SIMPLE_FLEX)
             | (u32::from(item) * SubtreeHints::NODE_PLAIN_ITEM)
+            | (u32::from(text) * SubtreeHints::NODE_PLAIN_TEXT)
     }
 
     /// The flags for `NodeInfo::has_no_edges` and `NodeInfo::has_no_margin`.

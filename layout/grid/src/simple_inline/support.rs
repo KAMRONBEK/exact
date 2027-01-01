@@ -705,7 +705,7 @@ fn keep_content_layout(
     let mut space = obs.content_space(arena);
     let solved = if info.has_leaf {
         let memos = &mut *cold.leaf_memos;
-        solve_leaf_grid_item(ctx.tree, ch, info.style, &mut space, false, memos, calc)
+        solve_leaf_grid_item(ctx.tree, (ch, info), &mut space, false, memos, calc)
     } else {
         solve_empty_grid_item(info.style, &space, calc)
     };
@@ -1311,18 +1311,15 @@ fn minimum_contribution(
 #[inline]
 pub(crate) fn solve_childless_item(
     tree: &dyn LayoutTree,
-    node: NodeKey,
-    style: &BoxStyle,
+    (node, info): (NodeKey, &NodeInfo<'_>),
     geometry: &mut ItemGeometry,
-    is_leaf: bool,
     memos: &mut Pages<LeafMemo>,
 ) -> Option<ChildlessSolved> {
-    let calc = tree.calc_table();
-    if is_leaf {
+    let (style, calc) = (info.style, tree.calc_table());
+    if info.has_leaf {
         return solve_leaf_grid_item(
             tree,
-            node,
-            style,
+            (node, info),
             &mut geometry.space,
             geometry.fit_inline,
             memos,
@@ -1423,17 +1420,15 @@ fn solve_empty_grid_item(
 }
 
 #[inline]
-#[allow(clippy::too_many_arguments)]
 fn solve_leaf_grid_item(
     tree: &dyn LayoutTree,
-    ch: NodeKey,
-    cs: &BoxStyle,
+    (ch, info): (NodeKey, &NodeInfo<'_>),
     space: &mut ConstraintSpace,
     fit_inline: bool,
     leaf_memos: &mut Pages<LeafMemo>,
     calc: &CalcTable,
 ) -> Option<ChildlessSolved> {
-    let src = tree.leaf_source(ch).flatten()?;
+    let (src, cs) = (tree.leaf_source(ch).flatten()?, info.style);
     let (pad, border, edges) = box_pad_edges(cs, space.percent_basis[0], calc)?;
     if fit_inline {
         let Available::Definite(offer) = space.available[0] else {
@@ -1454,7 +1449,7 @@ fn solve_leaf_grid_item(
         space.fixed[0] = Some((fitted.min(max).max(min), Definite(true)));
     }
     let ([w, h], baseline, proof) =
-        measure_simple_leaf(tree, ch, src.as_ref(), space, edges, leaf_memos)?;
+        measure_simple_leaf(tree, (ch, info), src.as_ref(), space, edges, leaf_memos)?;
     let bl_box = baseline.map(|b| leaf_baseline(tree, ch, h, pad[0] + border.top, b));
     Some((w, h, physical_sides(pad), bl_box, proof))
 }

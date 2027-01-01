@@ -149,6 +149,49 @@ impl Pages<LeafMemo> {
     }
 }
 
+/// What a leaf that [`is_simple_leaf`] accepts answers, from its memo or else from its source.
+#[inline(always)]
+pub(super) fn ask_memoized(
+    tree: &dyn LayoutTree,
+    (node, epoch): (NodeKey, Epoch),
+    src: &dyn MeasureLeaf,
+    env: EnvRevision,
+    known: [Option<U>; 2],
+    leaf_memos: &mut Pages<LeafMemo>,
+) -> Option<LeafMetrics> {
+    let memo = leaf_memos.current(node, epoch, env);
+    let empty = memo.last_w == NO_LEAF_UNIT && memo.max_w == NO_LEAF_UNIT;
+    let mut hit = (!empty).then(|| lookup_memo(memo, Some(src), known, false));
+    if matches!(hit, Some(None)) && had_one_line(memo) && src.is_one_line_wherever_it_fits() {
+        // Its line then answers for each width that it fits (LLP 1186, "Few questions").
+        if let Some(text) = unwrapped(src).ok()? {
+            record_unwrapped(tree, node, src, text, memo);
+            hit = Some(lookup_memo(memo, Some(src), known, false));
+        }
+    }
+    let m = match hit.flatten() {
+        Some(m) => m,
+        None => {
+            let mut m = src.measure(known).ok()?;
+            if m.compresses {
+                m.compress(tree, node);
+            }
+            if !m.cacheable(known[0]) {
+                return None;
+            }
+            let inv = known[0].and_then(|_| invariant_from(src, tree, node, m.widest_line));
+            debug_assert!(keeps_natural_height(tree.style(node), src, known, &m));
+            record_memo(memo, known, &m, inv);
+            m
+        }
+    };
+    if m.overflows() && shows_overflow(src, tree, node) {
+        memo.reaches = true;
+        leaf_memos.reaches |= reach_bit(node);
+    }
+    Some(m)
+}
+
 /// The `(min_w, max_w)` of a `natural_block_is_final()` leaf. A text no wider than `enough`
 /// unwrapped is not asked for its minimum, and `min_w` is then its unwrapped width.
 #[inline(never)]

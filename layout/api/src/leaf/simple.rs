@@ -42,7 +42,47 @@ pub fn is_simple_absolute_image(style: &BoxStyle, source: &dyn MeasureLeaf) -> b
 /// Measure a horizontal leaf that [`is_simple_leaf`] accepts, or an image of given width. A leaf
 /// with a ratio in its style needs a width of its own, and no limits to an automatic height.
 /// The returned size includes the edges. The baseline is relative to the content.
+#[inline(always)]
 pub fn measure_simple_leaf(
+    tree: &dyn LayoutTree,
+    (node, info): (NodeKey, &NodeInfo<'_>),
+    src: &dyn MeasureLeaf,
+    space: &ConstraintSpace,
+    edges: [U; 2],
+    memos: &mut Pages<LeafMemo>,
+) -> Option<([U; 2], Option<U>, HeightProof)> {
+    if let (true, [Some((width, _)), None]) = (info.is_plain_text(), space.fixed) {
+        let width = (width - edges[0]).max(ZERO);
+        let leaf = (node, info.epoch);
+        let (height, baseline) = measure_lines(tree, leaf, src, space.env, width, memos)?;
+        let size = [width + edges[0], height + edges[1]];
+        let answer = Some((size, baseline, HeightProof::Measured));
+        debug_assert_eq!(
+            answer,
+            measure_sized_leaf(tree, node, src, space, edges, memos)
+        );
+        return answer;
+    }
+    measure_sized_leaf(tree, node, src, space, edges, memos)
+}
+
+/// The height and the baseline of a text in lines of `width`.
+#[inline(never)]
+fn measure_lines(
+    tree: &dyn LayoutTree,
+    leaf: (NodeKey, Epoch),
+    src: &dyn MeasureLeaf,
+    env: EnvRevision,
+    width: U,
+    memos: &mut Pages<LeafMemo>,
+) -> Option<(U, Option<U>)> {
+    let m = ask_memoized(tree, leaf, src, env, [Some(width), None], memos)?;
+    Some((m.contributions[1].max_content, m.baseline))
+}
+
+/// [`measure_simple_leaf`] for any style.
+#[inline(never)]
+fn measure_sized_leaf(
     tree: &dyn LayoutTree,
     node: NodeKey,
     src: &dyn MeasureLeaf,

@@ -1249,7 +1249,7 @@ impl SimpleTree {
             | (u32::from(matches!(s.display, Display::Flex | Display::InlineFlex))
                 * SubtreeHints::NODE_NO_OWN_BLOCK_OFFER)
             | (u32::from(s.is_wrapper()) * SubtreeHints::NODE_WRAPPER)
-            | s.cold_flex_flags();
+            | s.cold_flags();
         if s.max_size[0].is_nonneg_finite_px() {
             return flags | s.held_width(calc, flags).map_or(0, SubtreeHints::hold);
         }
@@ -1271,7 +1271,7 @@ impl SimpleTree {
     pub(crate) fn refresh_node_flags(&mut self, k: NodeKey, known: Option<SubtreeDeps>) {
         let n = self.node(k);
         let flags = if n.has_leaf {
-            n.style.cold_flex_flags() & SubtreeHints::NODE_PLAIN_ITEM
+            n.style.cold_flags() & SubtreeHints::OF_MEASURED
         } else {
             let deps = known.unwrap_or_else(|| n.style.dependencies(&self.calc));
             Self::compute_node_flags(&n.style, &n.text_style, &self.calc, &deps)

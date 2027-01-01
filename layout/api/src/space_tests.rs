@@ -274,18 +274,18 @@ fn a_node_holds_every_greatest_width_it_can() {
     for width in [
         px(0, 1),
         px(1_200, 0),
-        px(32_767, 63),
-        px(32_768, 0),
+        px(16_383, 63),
+        px(16_384, 0),
         px(100_000, 16),
-        px(524_287, 48),
+        px(262_143, 48),
     ] {
         assert_eq!(held(width), Some(width));
     }
     for width in [
         px(-1, 0),
         px(0, 0),
-        px(32_768, 1),
-        px(524_288, 0),
+        px(16_384, 1),
+        px(262_144, 0),
         px(33_554_431, 0),
     ] {
         assert_eq!(held(width), None, "{width:?}");

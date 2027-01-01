@@ -278,7 +278,7 @@ impl ColdContext<'_> {
                 space.available[0] = Available::Definite(fit);
             }
             let ([width, height], baseline, proof) =
-                measure_simple_leaf(tree, node, source, space, *edges, memos)?;
+                measure_simple_leaf(tree, (node, info), source, space, *edges, memos)?;
             let baseline = baseline.map(|b| b + padding.top + style.border.top);
             out.size = LayoutSize { width, height };
             out.baselines = Baselines {

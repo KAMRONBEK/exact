@@ -800,6 +800,10 @@ fn kept_style_answers_follow_every_change_and_its_undoing() {
             s.position = Position::Static;
             s.size[1] = LengthValue::Percent(1.);
         }),
+        edit(|s| {
+            s.display = Display::Block;
+            s.leaf_sizing = LeafSizing::BlockText;
+        }),
         edit(|s| s.position = Position::Absolute),
         edit(|s| s.inset[0] = LengthValue::Px(3.)),
         edit(|s| s.margin[1] = LengthValue::Auto),
@@ -849,7 +853,11 @@ fn kept_style_answers_follow_every_change_and_its_undoing() {
         let style = info.style;
         let kept = info.hints.node_flags & both;
         let measured = [both, SubtreeHints::NODE_PLAIN_ITEM][usize::from(info.has_leaf)];
-        assert_eq!(kept, style.cold_flex_flags() & measured, "{step}");
+        assert_eq!(kept, style.cold_flags() & measured, "{step}");
+        let text = SubtreeHints::NODE_PLAIN_TEXT;
+        let is_plain = style.cold_flags() & text != 0;
+        assert_eq!(info.hints.node_flags & text != 0, is_plain, "{step}");
+        assert_eq!(info.is_plain_text(), is_plain && info.has_leaf, "{step}");
         let wrapper = info.hints.node_flags & SubtreeHints::NODE_WRAPPER != 0;
         assert_eq!(wrapper, style.is_wrapper() && !info.has_leaf, "{step}");
         let zero = |sides: &[LengthValue; 4]| sides.iter().all(|side| side.is_zero_px());

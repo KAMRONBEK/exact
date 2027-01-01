@@ -982,7 +982,7 @@ pub(crate) fn try_answer_cold_grid(
         } else {
             let fitted = mgeo.fit_inline;
             let (w, h, pad, bl, pr) =
-                solve_childless_item(tree, it.node, cs, &mut mgeo, it.is_leaf, cold.leaf_memos)?;
+                solve_childless_item(tree, (it.node, &cinfo), &mut mgeo, cold.leaf_memos)?;
             it.nat_size = [w, h];
             it.nat_proof = pr;
             it.nat = ItemNat::Childless {
@@ -1223,9 +1223,7 @@ pub(crate) fn try_answer_cold_grid(
                         it.nat_proof,
                     )
                 }
-                _ => {
-                    solve_childless_item(tree, it.node, cs, &mut fgeo, it.is_leaf, cold.leaf_memos)?
-                }
+                _ => solve_childless_item(tree, (it.node, &cinfo), &mut fgeo, cold.leaf_memos)?,
             };
             let node = (it.node, &cinfo);
             insert_or_reuse_childless(ctx, cold, slot, node, &fgeo.space, solved)

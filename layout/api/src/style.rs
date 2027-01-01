@@ -1027,6 +1027,18 @@ impl NodeInfo<'_> {
             && self.deps.nan_lengths == 0
     }
 
+    /// Whether the box is a text whose style gives it no size, limit, ratio or alignment.
+    #[inline(always)]
+    pub fn is_plain_text(&self) -> bool {
+        let flag = SubtreeHints::NODE_PLAIN_TEXT;
+        let kept = self.hints.node_flags & flag != 0;
+        debug_assert!(
+            !kept || self.style.cold_flags() & flag != 0,
+            "a stale style flag"
+        );
+        kept && self.has_leaf && self.children.is_empty() && !self.has_text
+    }
+
     #[inline(always)]
     fn keeps_plain_item(&self) -> bool {
         let kept = self.hints.node_flags & SubtreeHints::NODE_PLAIN_ITEM != 0;

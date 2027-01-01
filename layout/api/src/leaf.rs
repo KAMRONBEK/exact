@@ -354,33 +354,7 @@ pub fn measure_leaf_cached(
             return Some((width, width, height, Some(Baselines::UNREAD)));
         }
     }
-    let epoch = tree.epoch(node);
-    let memo = leaf_memos.current(node, epoch, env);
-    let empty = memo.last_w == NO_LEAF_UNIT && memo.max_w == NO_LEAF_UNIT;
-    let mut hit = (!empty).then(|| lookup_memo(memo, Some(src), known, false));
-    if matches!(hit, Some(None)) && had_one_line(memo) && src.is_one_line_wherever_it_fits() {
-        // Its line then answers for each width that it fits (LLP 1186, "Few questions").
-        if let Some(text) = unwrapped(src).ok()? {
-            record_unwrapped(tree, node, src, text, memo);
-            hit = Some(lookup_memo(memo, Some(src), known, false));
-        }
-    }
-    let measure = || {
-        let mut m = src.measure(known).ok()?;
-        if m.compresses {
-            m.compress(tree, node);
-        }
-        let m = Some(m).filter(|m| m.cacheable(known[0]))?;
-        let inv = known[0].and_then(|_| invariant_from(src, tree, node, m.widest_line));
-        debug_assert!(keeps_natural_height(tree.style(node), src, known, &m));
-        record_memo(memo, known, &m, inv);
-        Some(m)
-    };
-    let m = hit.flatten().or_else(measure)?;
-    if m.overflows() && shows_overflow(src, tree, node) {
-        memo.reaches = true;
-        leaf_memos.reaches |= reach_bit(node);
-    }
+    let m = ask_memoized(tree, (node, tree.epoch(node)), src, env, known, leaf_memos)?;
     Some((
         known[0].unwrap_or(m.contributions[0].min_content),
         known[0].unwrap_or(m.contributions[0].max_content),

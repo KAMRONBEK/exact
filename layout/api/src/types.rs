@@ -610,12 +610,16 @@ impl SubtreeHints {
     /// Each side of the margin is `0px`.
     pub(crate) const NODE_NO_MARGIN: u32 = 1 << 9;
 
+    /// A block that, where a text measures it, is as wide as its parent and as high as its lines.
+    /// Read by `NodeInfo::is_plain_text`.
+    pub(crate) const NODE_PLAIN_TEXT: u32 = 1 << 10;
+
     /// The flags that hold of a measured box, too.
     pub(crate) const OF_MEASURED: u32 =
-        Self::NODE_PLAIN_ITEM | Self::NODE_NO_EDGES | Self::NODE_NO_MARGIN;
+        Self::NODE_PLAIN_ITEM | Self::NODE_NO_EDGES | Self::NODE_NO_MARGIN | Self::NODE_PLAIN_TEXT;
 
     /// How many bits of `node_flags` are flags.
-    const FLAGS: u32 = 10;
+    const FLAGS: u32 = 11;
     /// The bits above it hold quarters of a px, for a width that is too large in layout units.
     const HELD_QUARTERS: u32 = 1 << Self::FLAGS;
 
@@ -638,8 +642,8 @@ impl SubtreeHints {
         })
     }
 
-    /// The bits of `held_width`. None for a width that they do not hold: one of 524,288 px or
-    /// more, or one of 32,768 px or more that is no whole number of quarters.
+    /// The bits of `held_width`. None for a width that they do not hold: one of 262,144 px or
+    /// more, or one of 16,384 px or more that is no whole number of quarters.
     pub(crate) fn hold(width: LayoutUnit) -> u32 {
         let units = u32::try_from(width.raw()).unwrap_or(0);
         let large = units >> (31 - Self::FLAGS) != 0;

@@ -67,6 +67,8 @@ mod nests;
 mod own_alignment;
 #[path = "cold_and_general/photo_grids.rs"]
 mod photo_grids;
+#[path = "cold_and_general/plain_texts.rs"]
+mod plain_texts;
 #[path = "cold_and_general/positioned.rs"]
 mod positioned;
 #[path = "cold_and_general/ratios.rs"]

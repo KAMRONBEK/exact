@@ -52,8 +52,28 @@ fn is_simple_block(tree: &dyn LayoutTree, node: NodeKey, info: &NodeInfo<'_>) ->
 type Source<'a> = Option<&'a Rc<dyn MeasureLeaf>>;
 
 /// What measures the child, a leaf or not, if this path lays it out; `None` if not.
-#[inline]
+#[inline(always)]
 fn simple_child<'a>(
+    tree: &'a dyn LayoutTree,
+    ch: NodeKey,
+    info: &NodeInfo<'_>,
+    cold: &mut ColdContext<'_>,
+) -> Option<Source<'a>> {
+    if info.is_plain_text() && cold.has_builtin_leaf() && tree.text_style(ch).properties.is_none() {
+        let source = tree.leaf_source(ch).flatten();
+        let source = source.filter(|src| src.natural_block_is_final()).map(Some);
+        debug_assert_eq!(
+            source.is_some(),
+            styled_child(tree, ch, info, cold).is_some()
+        );
+        return source;
+    }
+    styled_child(tree, ch, info, cold)
+}
+
+/// [`simple_child`] for any style.
+#[inline(never)]
+fn styled_child<'a>(
     tree: &'a dyn LayoutTree,
     ch: NodeKey,
     info: &NodeInfo<'_>,
@@ -921,17 +941,27 @@ fn solve_childless(
     let calc = tree.calc_table();
     let cs = cinfo.style;
     let mut child = ChildSummary::default();
-    let padding;
+    let mut padding = LayoutSides::default();
     if let Some(src) = source {
-        padding = paddings(cs, space.padding_basis(), calc).ok()?;
-        let inset = cs.padding_edge_inset();
-        let edges = [
-            padding.left + padding.right + inset.left + inset.right,
-            padding.top + padding.bottom + inset.top + inset.bottom,
-        ];
-        let ([width, height], baseline, proof) =
-            measure_simple_leaf(tree, ch, src.as_ref(), space, edges, cold.leaf_memos)?;
-        let top = padding.top + inset.top;
+        let (mut edges, mut top) = ([Z; 2], Z);
+        // No leaf on this path has a gutter.
+        if !cinfo.has_no_edges() {
+            padding = paddings(cs, space.padding_basis(), calc).ok()?;
+            let inset = cs.padding_edge_inset();
+            top = padding.top + inset.top;
+            edges = [
+                padding.left + padding.right + inset.left + inset.right,
+                top + padding.bottom + inset.bottom,
+            ];
+        }
+        let ([width, height], baseline, proof) = measure_simple_leaf(
+            tree,
+            (ch, cinfo),
+            src.as_ref(),
+            space,
+            edges,
+            cold.leaf_memos,
+        )?;
         let baseline = baseline.map(|b| leaf_baseline(tree, ch, height, top, b));
         child.size = LayoutSize { width, height };
         child.baselines = Baselines {

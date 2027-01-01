@@ -172,7 +172,7 @@ fn solve_lanes_child(
     {
         return None;
     }
-    let (has_kids, is_leaf) = p.solvers.supports(tree, ch, &cinfo)?;
+    let (has_kids, _) = p.solvers.supports(tree, ch, &cinfo)?;
     if !p.fits(ch, at, ctx, cold, budget) {
         return None;
     }
@@ -213,7 +213,7 @@ fn solve_lanes_child(
         )?;
         (cid, run, ctx.arena.read_child(cid, cs)?)
     } else {
-        let solved = solve_childless_item(tree, ch, cs, &mut item_geom, is_leaf, cold.leaf_memos)?;
+        let solved = solve_childless_item(tree, (ch, &cinfo), &mut item_geom, cold.leaf_memos)?;
         publish_childless(ctx, cold, (ch, &cinfo), &item_geom.space, solved)
     };
     let axis = p.grid_axis;

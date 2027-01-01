@@ -525,7 +525,7 @@ impl Patch<'_, '_> {
             *slot = Some((id, space.fixed[0], run));
             height
         } else {
-            solve_childless_item(tree, ch, cs, &mut geometry, is_leaf, cold.leaf_memos)?.1
+            solve_childless_item(tree, (ch, &info), &mut geometry, cold.leaf_memos)?.1
         };
         Some(height + before + after)
     }
@@ -581,8 +581,7 @@ impl Patch<'_, '_> {
             };
             (id, run, in_slot, arena.read_child(id, cs)?)
         } else {
-            let solved =
-                solve_childless_item(tree, ch, cs, &mut geometry, is_leaf, cold.leaf_memos)?;
+            let solved = solve_childless_item(tree, (ch, &info), &mut geometry, cold.leaf_memos)?;
             insert_or_reuse_childless(self.ctx, cold, slot, (ch, &info), &geometry.space, solved)
         };
         let placed = positioned_item_offset(&geometry, cs, child.size, calc)
