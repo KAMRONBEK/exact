@@ -1382,6 +1382,11 @@ impl Emitter<'_> {
             Stmt::More { span, .. } | Stmt::Retry { span, .. } => {
                 return Err(refuse("resource pagination is outside the model", *span))
             }
+            Stmt::Refresh {
+                visit: Some(_),
+                span,
+                ..
+            } => return Err(refuse("a refresh of one visit is outside the model", *span)),
             Stmt::Refresh { target, .. } => format!("(.refresh {})", string(target)),
             // Outside a merged record edit, emit the call by name so
             // difftest checks expansion against the Lean semantics (LLP 1089 D9).

@@ -206,6 +206,17 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         if !DATA || self.allowed.is_none() {
             return Err(Trap::Malformed { pc });
         }
+        // The action stored its visit for this request only, so the store ends here.
+        #[cfg(exact_visit_status)]
+        let demand = match self.turn.writes.last() {
+            Some(&(slot, Value::Number(visit)))
+                if demand == Demand::Refresh && self.state.asks_for_visit(slot, index) =>
+            {
+                self.turn.writes.pop();
+                Demand::Visit(visit.to_bits())
+            }
+            _ => demand,
+        };
         self.turn
             .demands
             .entry(index)

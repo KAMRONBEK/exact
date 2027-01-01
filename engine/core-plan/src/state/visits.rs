@@ -30,6 +30,16 @@ pub(super) type StatusSlot = (SlotsId, exact_plan::ResourcesId, exact_plan::Visi
 
 #[cfg(exact_visit_status)]
 impl State {
+    /// Whether an action stores in `slot` the visit that asks for `resource` again.
+    pub(super) fn asks_for_visit(&self, slot: SlotsId, resource: usize) -> bool {
+        let asks = (
+            slot,
+            exact_plan::ResourcesId(resource as u32),
+            exact_plan::VisitStatus::Asks,
+        );
+        self.visit_status.contains(&asks)
+    }
+
     /// The slots that tell the status of each visit's request, as `question` leaves them.
     pub(super) fn visit_status(
         &self,

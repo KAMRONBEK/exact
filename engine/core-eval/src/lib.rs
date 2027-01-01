@@ -602,6 +602,8 @@ pub enum Demand {
     More,
     Retry,
     MoreOrRetry,
+    /// Ask again for the member whose key is the number with these bits.
+    Visit(u64),
     Refresh,
     /// Forget every answer, show the first value and ask again. The answers can be the last person's.
     Restart,
@@ -614,6 +616,8 @@ impl Demand {
             (Self::Refresh, _) | (_, Self::Refresh) => Self::Refresh,
             (Self::Observe, d) | (d, Self::Observe) => d,
             (a, b) if a == b => a,
+            // One action runs for one visit. More requests than asked for keep every answer fresh.
+            (Self::Visit(_), _) | (_, Self::Visit(_)) => Self::Refresh,
             _ => Self::MoreOrRetry,
         }
     }

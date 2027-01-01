@@ -366,6 +366,9 @@ fn eval_ast_stmts(
             Stmt::More { .. } | Stmt::Retry { .. } => {
                 return Err("resource pagination outside Stage 2".into())
             }
+            Stmt::Refresh { visit: Some(_), .. } => {
+                return Err("refresh of one visit outside Stage 2".into())
+            }
             Stmt::Refresh { target, .. } => {
                 let &rid = ctx
                     .px

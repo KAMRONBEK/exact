@@ -669,6 +669,12 @@ component Home:
   view:
     text `${x}${y}`
 "#;
+    let gated = |gate: &str| {
+        screen
+            .replace("  resource y = first(x) as shape string\n", "")
+            .replace("ELSE", "ELSE\n  resource y = first(x) as shape string")
+            .replace("first(\"a\") as", &format!("first(\"a\") when {gate} as"))
+    };
     let files = super::diagnostics::App::new();
     for (line, app, expected) in [
         ("", root("ELSE\n", reload), None),
@@ -696,6 +702,9 @@ component Home:
             Some("source-line"),
         ),
         ("", screen.into(), Some("syntax-child-request-state")),
+        ("", gated("x == \"\""), Some("syntax-child-request-state")),
+        ("", gated("!pending(x)"), Some("syntax-child-request-state")),
+        ("", gated("y == \"\""), Some("syntax-child-request-state")),
         (
             "",
             row("first(id) with \"e\"", "x"),

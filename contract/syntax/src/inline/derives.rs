@@ -884,7 +884,10 @@ pub(super) fn stmt_reads<'a>(body: &'a [Stmt], out: &mut BTreeSet<&'a str>) {
                 args.iter().for_each(|a| expr_reads(a, out));
                 stmt_reads(body, out);
             }
-            Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
+            Stmt::Refresh { visit, .. } | Stmt::Retry { visit, .. } => {
+                visit.iter().for_each(|e| expr_reads(e, out));
+            }
+            Stmt::More { .. } => {}
             Stmt::If {
                 cond,
                 then,

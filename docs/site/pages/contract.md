@@ -1412,7 +1412,7 @@ A request that follows a form field, such as a search, can live in the root toge
 
 A component can also ask with its own state in three places:
 
-- On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can read the value of `item`, but it cannot use `current(item)`, `pending(item)`, `failed(item)` or `failure(item)`.
+- On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can also [wait for the status of `item`](#read-a-resource), as in `when !pending(item) && !failed(item)`.
 - At a fixed place outside every route's screen. No `for`, `if` or `match` surrounds the component, and neither the component nor one around it has a `key=`. One tab panel can surround it, but not a panel inside another panel. In a tab panel, the request does not wait for its tab to be selected and continues while another tab is selected.
 - Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
 
@@ -1479,7 +1479,50 @@ To count late screen updates in a shipped app, declare [`resource frames = exact
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
-On a screen that a route opens, all of these read the request of that visit. Another open visit of the same screen that waits or has failed does not change them. `refresh items` there asks again for every open visit of the screen. Another resource of the screen cannot read them in its `when` or arguments. Pass the value as a prop to a component that declares that resource.
+On a screen that a route opens, all of these read the request of that visit. Another open visit of the same screen that waits or has failed does not change them. A resource declared below `items` on the same screen can read them in its `when` and its arguments, also through a `derive`. The requests of a screen run in the order of their declarations, so a resource cannot wait for itself or for one below it (`syntax-child-request-state`).
+
+On such a screen, `refresh items` and `retry items` ask again for the visit whose action runs them, and the other open visits keep their answers. To ask again for every open visit of the screen, write `refresh all items`. `refreshes items` on a mutation of the screen also asks for every open visit, because the write can change what the other pages show. Outside a route's screen, `refresh` asks for the whole resource, with all its rows if it has `for`, and `refresh all` is refused (`syntax-refresh-all`).
+
+This page asks for the author once its article has arrived. Pulling down asks again for this article only, and the author follows when it arrives:
+
+```contract
+type Article = { title: string, author: string }
+
+source getArticle(slug: string) -> Article:
+  url "https://api.example.com/articles/{slug}"
+
+source getAuthor(id: string) -> string:
+  url "https://api.example.com/authors/{id}"
+
+routes nav:
+  home "/" Home
+  article "/articles/:slug" ArticlePage
+
+component App:
+  view:
+    main display="flex" flex-direction="column" height="100vh":
+      outlet
+
+component Home:
+  view:
+    a "Read the guide" href=path("article", "guide")
+
+component ArticlePage:
+  props:
+    slug: string
+  resource article = getArticle(slug)
+  resource author = getAuthor(article.author) when !pending(article) && !failed(article)
+  action reload:
+    refresh article
+  view:
+    scroll flex=1 refresh=reload refreshing=pending(article):
+      if failed(article):
+        text "Could not load the article. Pull down to try again."
+      else:
+        text article.title
+        text (pending(author) ? "Loading the author" : author)
+      a "Read the next article" href=path("article", "next")
+```
 
 A `Failure` keeps at most one string of the server's error body: `reason`, or the field that [`refusal`](#declare-http-sources) names. The app cannot read the other fields from it. To show them, let the server answer an expected refusal with HTTP 200, and declare its fields, each with a default:
 

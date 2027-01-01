@@ -1061,6 +1061,10 @@ pub(super) fn lower_ops(
                     None
                 }
                 Opcode::Refresh => {
+                    // The store before it asks for one visit.
+                    if at > 0 && crate::visit_status::asks(plan, &ops[at - 1]) == Some(id) {
+                        return Ok(None);
+                    }
                     let effect = match (
                         transactional,
                         scope.guarded_resource
@@ -1107,6 +1111,11 @@ pub(super) fn lower_ops(
                     None
                 }
                 Opcode::StoreSlot => {
+                    if let Some(family) = crate::visit_status::asks(plan, i) {
+                        let visit = store_input(&mut stack, &mut statements)?;
+                        statements.push_str(&format!("forced.add('{family}:'+{});", visit.js));
+                        return Ok(None);
+                    }
                     let slot = &plan.slots[id as usize];
                     let mut value = store_input(&mut stack, &mut statements)?;
                     // A queued store evaluates its input here. Only the check and the

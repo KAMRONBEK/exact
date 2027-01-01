@@ -269,13 +269,20 @@ fn a_refused_visit_request_keeps_no_partial_inputs() {
             r#"state query = ""
   resource hits = lookup(query, later) as shape string
   resource later = read() as shape string"#,
-            "earlier resource of this visit",
+            "declare `later` above `hits`",
         ),
         (
             r#"resource item = read() as shape string
   state query = item
   resource hits = lookup(query) as shape string"#,
             "before its input state initializes",
+        ),
+        // The next request reads the refused one, which is no second mistake.
+        (
+            r#"state query = ""
+  resource hits = lookup(query) when !pending(hits) as shape string
+  resource more = lookup(hits) when !pending(hits) as shape string"#,
+            "its own answer or status",
         ),
     ] {
         let file = crate::parse(&format!(

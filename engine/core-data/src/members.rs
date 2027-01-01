@@ -163,6 +163,10 @@ impl ResourceRows<'_> {
         status: VisitStatus,
     ) -> Option<Value> {
         let row = self.rows.get(resource)?;
+        // An action writes this slot.
+        if status == VisitStatus::Asks {
+            return None;
+        }
         let Question::Family(change) = question else {
             return None;
         };
@@ -196,6 +200,7 @@ impl ResourceRows<'_> {
                 },
                 VisitStatus::Failed => failure.is_some(),
                 VisitStatus::Failures => return failure?.report().cloned(),
+                VisitStatus::Asks => false,
             };
             holds.then_some(visit)
         });
@@ -643,6 +648,11 @@ impl Family {
             )
             .map_err(|t| t.asking(QuestionSite::Key))?;
             let key = MemberKey::from_value(keyed, key_pc)?;
+            let asks = match demand {
+                Demand::Refresh => true,
+                Demand::Visit(visit) => key == MemberKey::Number(visit),
+                _ => false,
+            };
             let id = if same_order && self.live.keys.get(&key) == Some(&self.live.order[i]) {
                 let id = self.live.order[i];
                 if self.live.positions[id].first() != i {
@@ -710,9 +720,7 @@ impl Family {
                 plan,
                 run,
                 &mut Parameters(scope, core::slice::from_ref(item)),
-                restart
-                    || demand == Demand::Refresh
-                    || (asked_ref.owes_read() && asked_ref.active.is_none()),
+                restart || asks || (asked_ref.owes_read() && asked_ref.active.is_none()),
                 None,
                 seal,
             )?;

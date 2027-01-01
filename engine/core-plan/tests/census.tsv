@@ -346,7 +346,7 @@ used	opcode.FailedMutation	30
 used	opcode.FailedResource	90
 used	opcode.FailureMutation	14
 used	opcode.FailureResource	9
-used	opcode.Field	6202
+used	opcode.Field	6203
 used	opcode.Filter	270
 used	opcode.Ge	133
 used	opcode.Gt	275
@@ -359,9 +359,9 @@ used	opcode.List	560
 used	opcode.LoadBound	73
 used	opcode.LoadDerive	4923
 used	opcode.LoadIndex	129
-used	opcode.LoadItem	2228
+used	opcode.LoadItem	2229
 used	opcode.LoadLocal	8732
-used	opcode.LoadParam	836
+used	opcode.LoadParam	837
 used	opcode.LoadResource	1094
 used	opcode.LoadSlot	3581
 used	opcode.Lt	313
@@ -373,7 +373,7 @@ used	opcode.Ne	486
 used	opcode.Neg	205
 used	opcode.None	780
 used	opcode.Not	647
-used	opcode.Number	23041
+used	opcode.Number	23042
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	49
 used	opcode.PendingResource	106
@@ -382,17 +382,17 @@ used	opcode.Record	738
 used	opcode.Refresh	36
 used	opcode.Rem	218
 used	opcode.RetryResource	2
-used	opcode.Return	54140
+used	opcode.Return	54142
 used	opcode.Send	97
 used	opcode.Some	131
-used	opcode.StoreSlot	2094
+used	opcode.StoreSlot	2095
 used	opcode.Str	42470
 used	opcode.Sub	1115
 used	opcode.Unit	1160
 used	opcode.Unwrap	1140
-used	pool.code	400761
+used	pool.code	400776
 used	pool.data	992
-used	pool.strings	23905
+used	pool.strings	23907
 used	prop.accessibilityBusy	4
 used	prop.accessibilityChecked	36
 used	prop.accessibilityControls	29
@@ -555,7 +555,7 @@ used	send.scheduled	42
 used	send.sources	56
 used	send.startActivity	2
 used	send.updateActivity	1
-used	slots.init	723
+used	slots.init	724
 used	slots.late	2
 used	slots.owner	74
 used	slots.persist	13
@@ -731,7 +731,7 @@ used	surfaces.mode.named	5
 used	surfaces.mode.positional	7
 used	table.actions	969
 used	table.activity_slots	16
-used	table.args	1113
+used	table.args	1114
 used	table.arms	2334
 used	table.bindings	47355
 used	table.component_def_frames	13
@@ -755,7 +755,7 @@ used	table.mutation_failures	4
 used	table.mutation_refreshes	19
 used	table.mutations	57
 used	table.nodes	8404
-used	table.params	348
+used	table.params	349
 used	table.query_params	10
 used	table.redirects	2
 used	table.refusals	11
@@ -768,7 +768,7 @@ used	table.route_sheet_placements	1
 used	table.route_sheet_sizes	3
 used	table.route_splits	1
 used	table.routes	249
-used	table.slots	723
+used	table.slots	724
 used	table.source_params	209
 used	table.sources	254
 used	table.stack_members	1295
@@ -780,7 +780,7 @@ used	table.theme	2993
 used	table.timers	26
 used	table.types	1456
 used	table.views	21
-used	table.writes	1432
+used	table.writes	1433
 used	timers.change	9
 used	timers.frame	2
 used	timers.gate	20

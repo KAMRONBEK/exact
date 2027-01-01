@@ -291,7 +291,11 @@ impl<'a> Pass<'a> {
             origins: origin::Origins::new(),
             steady: origin::steady(plan),
             visits: (plan.covered_slot().into_iter())
-                .chain(plan.visit_status().map(|(slot, ..)| slot))
+                .chain(
+                    plan.visit_status()
+                        .filter(|row| row.2 != exact_plan::VisitStatus::Asks)
+                        .map(|(slot, ..)| slot),
+                )
                 .collect(),
             #[cfg(test)]
             seed: tests::Seed::None,

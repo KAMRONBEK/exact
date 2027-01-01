@@ -5,7 +5,7 @@
 //! resource first, as a status that holds for one visit holds for the resource. So whatever looks
 //! for the reads of a resource finds this one.
 use crate::{expr, LowerError, Lowerer};
-use contract_syntax::{Expr, Span};
+use contract_syntax::{Component, Expr, Span, Stmt};
 use contract_types::{Scope, Ty};
 use exact_plan::{asm::Asm, Opcode, SlotsId, Stdlib, Value, VisitStatus};
 
@@ -81,6 +81,54 @@ impl Lowerer<'_> {
         Ok(failure)
     }
 
+    /// Ask for the resource at `index` again, for one `visit` or for the whole resource.
+    pub(crate) fn ask_again(
+        &mut self,
+        asm: &mut Asm,
+        index: usize,
+        visit: Option<&Expr>,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        if let Some(visit) = visit {
+            let asks = self.visit_slot(index, VisitStatus::Asks, visit.span())?;
+            expr::compile(self, asm, visit, scope, locals)?;
+            asm.store_slot(asks);
+        }
+        asm.refresh(self.resources[index]);
+        Ok(())
+    }
+
+    /// An action may write the slots that [`Self::ask_again`] uses in `body`.
+    pub(crate) fn visit_asks(
+        &mut self,
+        body: &[Stmt],
+        root: &Component,
+        writes: &mut Vec<SlotsId>,
+    ) -> Result<(), LowerError> {
+        for stmt in body {
+            if let Stmt::Refresh {
+                target,
+                visit: Some(visit),
+                ..
+            }
+            | Stmt::Retry {
+                target,
+                visit: Some(visit),
+                ..
+            } = stmt
+            {
+                let index = root.resources.iter().position(|r| &r.name == target);
+                let index = index.expect("the type pass resolved it");
+                writes.push(self.visit_slot(index, VisitStatus::Asks, visit.span())?);
+            }
+            for block in stmt.blocks() {
+                self.visit_asks(block, root, writes)?;
+            }
+        }
+        Ok(())
+    }
+
     fn visit_slot(
         &mut self,
         index: usize,
@@ -91,12 +139,16 @@ impl Lowerer<'_> {
         if let Some(slot) = self.b.plan().visit_status_slot(resource, status) {
             return Ok(slot);
         }
-        let item = match status {
-            VisitStatus::Failures => Ty::Record("Failure".into()),
-            _ => Ty::Number,
+        let (ty, none) = match status {
+            VisitStatus::Asks => (Ty::Number, Value::Number(0.)),
+            VisitStatus::Failures => (
+                Ty::List(Box::new(Ty::Record("Failure".into()))),
+                Value::List([].into()),
+            ),
+            _ => (Ty::List(Box::new(Ty::Number)), Value::List([].into())),
         };
-        let ty = self.ty_id(&Ty::List(Box::new(item)))?;
-        let none = self.b.constant(&Value::List([].into()));
+        let ty = self.ty_id(&ty)?;
+        let none = self.b.constant(&none);
         let plan = self.b.plan();
         let of = plan.str(plan.resource(resource).name);
         let name = format!("{}{of}", status.prefix());

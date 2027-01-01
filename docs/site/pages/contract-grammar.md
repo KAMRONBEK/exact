@@ -1017,7 +1017,8 @@ statement = "requires" expr NL
           | "let" NAME "=" expr NL
           | NAME [ "." NAME ] "(" [ args ] ")" NL
           | "send" NAME "=" call NL
-          | ( "refresh" | "more" | "retry" | "forget" ) NAME NL
+          | "refresh" [ "all" ] NAME NL
+          | ( "more" | "retry" | "forget" ) NAME NL
           | "write" [ NAME "=" ] NAME "." write-op "(" args ")" NL
           | "if" expr block(statement)
             { "elif" expr block(statement) }
@@ -1033,7 +1034,7 @@ write-op  = "add" | "put" | "set" | "remove" ;
 | `let next = count + 1` | Names a value for the rest of its block. It cannot be written again (`type-let-reassign`) or reuse a name in scope (`type-let-shadow`). |
 | `reset()`, `mod.cmd(…)` | Runs another action, a [host command](#host-commands) or a module command. |
 | `send saved = save(draft)` | Starts a request for a mutation (`type-send-not-mutation`). |
-| `refresh`, `retry` | Asks a resource again. `retry` does so only when it failed. |
+| `refresh`, `retry` | Asks a resource again. `retry` does so only when it failed. On a route's screen, both ask for the visit whose action runs them, and `refresh all items` [asks for every open visit](contract.md#read-a-resource). |
 | `forget units` | Removes the saved value of a [`persist`](data.md#save-a-small-value) or [`restore`](data.md#keep-a-value-with-its-window) state (`syntax-forget-target`) and evaluates its declared value again. An action that uses `forget` cannot reuse a name that the declared value reads (`syntax-forget-name`). |
 | `more feed` | Asks for the next page of a resource with `pages` (`type-more-not-paginated`). |
 | `write notes.add(…)` | Changes an `origin` collection. |

@@ -781,23 +781,30 @@ fn prepare_use<'a>(
             }
             id
         };
+        // A request reads the status of another one as the view does, for the visit that asks.
+        let mut asked = subst::Resources::default();
         for r in &data_resources {
+            let asking = Expr::Member(
+                Box::new(Expr::Ident("@rv".into(), r.span)),
+                "id".into(),
+                r.span,
+            );
             let answer = super::routes::route_resource_lookup_expr(
                 &visits_expr,
                 &visit_name(&r.name),
-                Expr::Member(
-                    Box::new(Expr::Ident("@rv".into(), r.span)),
-                    "id".into(),
-                    r.span,
-                ),
+                asking.clone(),
                 &r.shape,
                 super::routes::zero_expr_for_type(&r.shape, r.placeholder.as_ref(), file, r.span),
                 r.span,
             );
             visit_subst.insert(r.name.clone(), answer);
+            asked.names.insert(r.name.clone(), visit_name(&r.name));
+            asked.visits.insert(r.name.clone(), asking);
         }
         for (d, dexpr) in derives.iter() {
-            let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
+            let mut vs = Subst::new(&visit_subst, records)
+                .with_value_only(&value_names)
+                .with_resources(&asked);
             let resolved = subst_expr(dexpr, &mut vs);
             visit_subst.insert(d.name.clone(), resolved);
         }
@@ -825,7 +832,9 @@ fn prepare_use<'a>(
                 continue;
             }
             let lifted_name = visit_name(&r.name);
-            let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
+            let mut vs = Subst::new(&visit_subst, records)
+                .with_value_only(&value_names)
+                .with_resources(&asked);
             let r_args: Vec<_> = r.args.iter().map(|a| subst_expr(a, &mut vs)).collect();
             let r_gate = r.gate.as_ref().map(|g| subst_expr(g, &mut vs));
             if r.keep || r.each.is_some() {

@@ -328,7 +328,8 @@ impl Stmt {
             }
             Self::Command { args, .. } | Self::Call { args, .. } => (None, args, None),
             Self::Send { args, key, .. } => (None, args, key.as_ref()),
-            Self::Refresh { .. } | Self::More { .. } | Self::Retry { .. } => (None, &[], None),
+            Self::Refresh { visit, .. } | Self::Retry { visit, .. } => (visit.as_ref(), &[], None),
+            Self::More { .. } => (None, &[], None),
         };
         first.into_iter().chain(args).chain(key)
     }
@@ -343,7 +344,10 @@ impl Stmt {
             }
             Self::Command { args, .. } | Self::Call { args, .. } => (None, args, None),
             Self::Send { args, key, .. } => (None, args, key.as_mut()),
-            Self::Refresh { .. } | Self::More { .. } | Self::Retry { .. } => (None, &mut [], None),
+            Self::Refresh { visit, .. } | Self::Retry { visit, .. } => {
+                (visit.as_mut(), &mut [], None)
+            }
+            Self::More { .. } => (None, &mut [], None),
         };
         first.into_iter().chain(args).chain(key)
     }

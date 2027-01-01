@@ -28,6 +28,8 @@ component Search:
   action again:
     if failed(hits):
       refresh hits
+  action everywhere:
+    refresh all hits
   action another:
     nav = push(nav, path("search", q="second"))
   action toggle:
@@ -41,6 +43,7 @@ component Search:
         text (match hits { case Ok(v) => "ok " + v, case Pending => "wait", case Failed(e) => e.code, case Idle => "off" }) testId=`match-${visitId}`
         text (current(hits) ? "current" : "stale") testId=`current-${visitId}`
       button "Again" press=again testId=`again-${visitId}`
+      button "All" press=everywhere testId=`all-${visitId}`
       text hits testId=`hits-${visitId}`
       button "Push" press=another testId=`push-${visitId}`
       button "Toggle" press=toggle testId=`toggle-${visitId}`

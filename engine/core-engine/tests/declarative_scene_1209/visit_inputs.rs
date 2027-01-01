@@ -99,7 +99,7 @@ fn unavailable_inputs_name_the_binding_and_remedy() {
     let error = contract::compile(&forward).unwrap_err();
     assert_eq!(error.id, "syntax-child-request-state", "{error}");
     assert!(
-        error.message.contains("later") && error.message.contains("earlier"),
+        error.message.contains("declare `later` above `hits`"),
         "{error}"
     );
     let cycle = SEARCH.replace("state query = q", "state query = hits");
@@ -260,11 +260,11 @@ fn status_screen() -> String {
     SEARCH
         .replace(
             "  action another:",
-            "  derive label = failed(hits) ? `failed ${failure(hits)?.code ?? \"\"}` : pending(hits) ? \"loading\" : hits is Ok ? \"ready\" : \"idle\"\n  action again:\n    if failed(hits):\n      refresh hits\n  action another:",
+            "  derive label = failed(hits) ? `failed ${failure(hits)?.code ?? \"\"}` : pending(hits) ? \"loading\" : hits is Ok ? \"ready\" : \"idle\"\n  action again:\n    if failed(hits):\n      refresh hits\n  action everywhere:\n    refresh all hits\n  action another:",
         )
         .replace(
             "      text hits testId",
-            "      Frame():\n        text label testId=`status-${visitId}`\n        text (match hits { case Ok(v) => \"ok \" + v, case Pending => \"wait\", case Failed(e) => e.code, case Idle => \"off\" }) testId=`match-${visitId}`\n        text (current(hits) ? \"current\" : \"stale\") testId=`current-${visitId}`\n      button \"Again\" press=again testId=`again-${visitId}`\n      text hits testId",
+            "      Frame():\n        text label testId=`status-${visitId}`\n        text (match hits { case Ok(v) => \"ok \" + v, case Pending => \"wait\", case Failed(e) => e.code, case Idle => \"off\" }) testId=`match-${visitId}`\n        text (current(hits) ? \"current\" : \"stale\") testId=`current-${visitId}`\n      button \"Again\" press=again testId=`again-${visitId}`\n      button \"All\" press=everywhere testId=`all-${visitId}`\n      text hits testId",
         )
         + "\ncomponent Frame:\n  slot\n  view:\n    column:\n      children\n"
 }
@@ -350,7 +350,15 @@ fn a_visit_reads_only_the_status_of_its_own_request() {
         assert_text(&mut engine, "status-1", "failed offline");
         settled(&mut engine);
 
-        // `refresh` asks for every visit, and each one waits for its own answer.
+        // `refresh` asks for the visit whose action runs it.
+        post(&mut engine, "again-1", None);
+        let second = lookup(&mut engine, "second");
+        assert_text(&mut engine, "status-1", "loading");
+        settled(&mut engine);
+        assert_eq!(engine.deliver(&second, refused()), Verdict::Accepted);
+        present(&mut engine);
+
+        // `refresh all` asks for every visit, and each one waits for its own answer.
         let both = |engine: &mut CoreEngine| {
             let mut asked = engine.take_work();
             assert_eq!(asked.len(), 2, "{asked:?}");
@@ -359,7 +367,7 @@ fn a_visit_reads_only_the_status_of_its_own_request() {
                 .unwrap()
                 .map(|work| work.capability)
         };
-        post(&mut engine, "again-1", None);
+        post(&mut engine, "all-1", None);
         let [first, _] = both(&mut engine);
         assert_text(&mut engine, "status-0", "loading");
         assert_eq!(engine.deliver(&first, refused()), Verdict::Accepted);
@@ -368,7 +376,7 @@ fn a_visit_reads_only_the_status_of_its_own_request() {
         assert_text(&mut engine, "current-0", "current");
         assert_text(&mut engine, "hits-0", "Notes");
         assert_text(&mut engine, "status-1", "loading");
-        post(&mut engine, "again-0", None);
+        post(&mut engine, "all-0", None);
         let [first, retried] = both(&mut engine);
         assert_eq!(engine.deliver(&first, reply("Notes")), Verdict::Accepted);
         present(&mut engine);
@@ -380,6 +388,137 @@ fn a_visit_reads_only_the_status_of_its_own_request() {
         assert_eq!(engine.deliver(&retried, reply("Late")), Verdict::Cancelled);
         settled(&mut engine);
     }
+}
+
+/// A screen whose second request waits for the first one of the same visit. Its own actions ask
+/// for one of them again.
+const CHAIN: &str = r#"
+routes nav:
+  page "/" ?q: string = "first" Page
+
+source lookup(term: string) -> string:
+  url "https://notes.example/search?q={term}"
+
+source detail(id: string, note: string) -> string:
+  url "https://notes.example/search?q={id}-{note}"
+
+component App:
+  view:
+    main:
+      outlet
+
+component Page:
+  props:
+    q: string
+    visitId: string
+  resource found = lookup(q) as shape string
+  derive ready = !pending(found)
+  resource more = detail(found, failed(found) ? "lost" : "ok") when ready as shape string
+  action again:
+    refresh found
+  action everywhere:
+    refresh found
+    refresh all found
+  action repeat:
+    retry found
+  action another:
+    nav = push(nav, path("page", q="second"))
+  view:
+    column:
+      text more testId=`more-${visitId}`
+      button "Again" press=again testId=`again-${visitId}`
+      button "All" press=everywhere testId=`all-${visitId}`
+      button "Retry" press=repeat testId=`retry-${visitId}`
+      button "Push" press=another testId=`push-${visitId}`
+"#;
+
+#[test]
+fn a_request_waits_for_an_earlier_one_of_its_own_visit() {
+    let mut engine = visit_engine(CHAIN);
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let first = lookup(&mut engine, "first");
+    post(&mut engine, "push-0", None);
+    let second = lookup(&mut engine, "second");
+
+    // The second page's answer starts only its own second request.
+    assert_eq!(engine.deliver(&second, reply("B")), Verdict::Accepted);
+    present(&mut engine);
+    let more = lookup(&mut engine, "B-ok");
+    assert_eq!(engine.deliver(&more, reply("B more")), Verdict::Accepted);
+    present(&mut engine);
+    assert_text(&mut engine, "more-1", "B more");
+    assert_text(&mut engine, "more-0", "");
+
+    // The argument reads the failure of the same visit.
+    let refused = || Reply::Failed {
+        kind: FailureKind::Network,
+        message: "offline".into(),
+    };
+    assert_eq!(engine.deliver(&first, refused()), Verdict::Accepted);
+    present(&mut engine);
+    let lost = lookup(&mut engine, "-lost");
+
+    // Asking again for the first page closes the gate of its second request, and only there.
+    post(&mut engine, "retry-1", None);
+    assert!(engine.take_work().is_empty());
+    post(&mut engine, "retry-0", None);
+    let first = lookup(&mut engine, "first");
+    assert_eq!(engine.deliver(&lost, reply("Late")), Verdict::Cancelled);
+    assert_eq!(engine.deliver(&first, reply("A")), Verdict::Accepted);
+    present(&mut engine);
+    let more = lookup(&mut engine, "A-ok");
+    assert_eq!(engine.deliver(&more, reply("A more")), Verdict::Accepted);
+    present(&mut engine);
+    assert_text(&mut engine, "more-0", "A more");
+    assert_text(&mut engine, "more-1", "B more");
+
+    // One action that asks for its visit and for all of them asks once for each.
+    post(&mut engine, "again-1", None);
+    lookup(&mut engine, "second");
+    post(&mut engine, "all-1", None);
+    let asked = engine.take_work();
+    let mut asked: Vec<_> = asked.iter().map(|work| work.url.as_str()).collect();
+    asked.sort_unstable();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[0].ends_with("q=first") && asked[1].ends_with("q=second"));
+}
+
+/// A write can change what the other pages show, so they all ask again.
+#[test]
+fn a_write_of_a_screen_refreshes_every_visit() {
+    let source = CHAIN
+        .replace(
+            "component App:",
+            "source save() -> string:\n  method POST\n  url \"https://notes.example/save\"\n\ncomponent App:",
+        )
+        .replace(
+            "  action again:\n    refresh found",
+            "  mutation saved as shape string refreshes found\n  action again:\n    send saved = save()",
+        );
+    let mut engine = visit_engine(&source);
+    engine.open("/").unwrap();
+    present(&mut engine);
+    post(&mut engine, "push-0", None);
+    for work in engine.take_work() {
+        let refused = Reply::Failed {
+            kind: FailureKind::Network,
+            message: "offline".into(),
+        };
+        assert_eq!(engine.deliver(&work.capability, refused), Verdict::Accepted);
+        present(&mut engine);
+    }
+    engine.take_work();
+    post(&mut engine, "again-1", None);
+    let [save] = <[_; 1]>::try_from(engine.take_work()).unwrap();
+    let saved = reply("Saved");
+    assert_eq!(engine.deliver(&save.capability, saved), Verdict::Accepted);
+    present(&mut engine);
+    let asked = engine.take_work();
+    let mut asked: Vec<_> = asked.iter().map(|work| work.url.as_str()).collect();
+    asked.sort_unstable();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[0].ends_with("q=first") && asked[1].ends_with("q=second"));
 }
 
 /// A `with` value repeats a request, and another request of the screen can hold its answer. The

@@ -47,7 +47,8 @@ impl SubstitutionValue for Expr {
     }
 }
 
-/// A `refresh` addresses the whole lifted resource, and a status read the member of its visit.
+/// A `refresh all` addresses the whole lifted resource. The other operations and the status reads
+/// address the member of their visit.
 /// For a row use remember the first such reference, including through a slot fill.
 #[derive(Clone, Default)]
 pub(super) struct Resources {
@@ -674,7 +675,16 @@ pub(super) fn subst_stmts(
                 span: *span,
             },
             Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {
-                st.rename_resource(|target| {
+                let owner = match st {
+                    Stmt::Refresh {
+                        target, all: false, ..
+                    }
+                    | Stmt::Retry { target, .. } => (s.resources)
+                        .and_then(|resources| resources.visits.get(target))
+                        .cloned(),
+                    _ => None,
+                };
+                let mut st = st.rename_resource(|target| {
                     if let Some(lifted) = s.resource_name(target) {
                         lifted.to_owned()
                     } else {
@@ -684,7 +694,14 @@ pub(super) fn subst_stmts(
                             _ => target.to_owned(),
                         }
                     }
-                })
+                });
+                if let Stmt::Refresh { visit, .. } | Stmt::Retry { visit, .. } = &mut st {
+                    *visit = match visit.take() {
+                        Some(e) => Some(subst_expr(&e, s)),
+                        None => owner,
+                    };
+                }
+                st
             }
             Stmt::If {
                 cond,
@@ -842,7 +859,10 @@ pub(super) fn stmt_occurs(st: &Stmt, name: &str) -> bool {
         Stmt::Call { args, body, .. } => {
             args.iter().any(|a| occurs(a, name)) || body.iter().any(|s| stmt_occurs(s, name))
         }
-        Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => false,
+        Stmt::Refresh { visit, .. } | Stmt::Retry { visit, .. } => {
+            visit.as_ref().is_some_and(|e| occurs(e, name))
+        }
+        Stmt::More { .. } => false,
         Stmt::If {
             cond,
             then,

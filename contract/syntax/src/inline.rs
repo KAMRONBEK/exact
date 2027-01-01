@@ -826,6 +826,9 @@ fn expand_once<'a>(
     root.tasks.extend(ctx.extra_tasks);
     owned::check_task_actions(&root, &owners, &ctx.requests, &mut ctx.errors);
     let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
+    for action in &root.actions {
+        routes::shared_refreshes(&action.body, &root.resources, &ctx.visits, &mut ctx.errors);
+    }
     let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {

@@ -1159,15 +1159,31 @@ impl<'src> Parser<'src> {
             let more = self.at_ident("more");
             let retry = self.at_ident("retry");
             if more || retry || self.at_ident("refresh") {
+                let refresh = !more && !retry;
                 let span = self.bump();
+                // A resource can have the name `all`.
+                let all =
+                    refresh && self.at_ident("all") && matches!(self.peek2(), TokenKind::Ident(_));
+                if all {
+                    self.bump();
+                }
                 let target = self.named_ident(span)?;
                 self.item_end()?;
                 return Ok(if more {
                     Stmt::More { target, span }
                 } else if retry {
-                    Stmt::Retry { target, span }
+                    Stmt::Retry {
+                        target,
+                        visit: None,
+                        span,
+                    }
                 } else {
-                    Stmt::Refresh { target, span }
+                    Stmt::Refresh {
+                        target,
+                        all,
+                        visit: None,
+                        span,
+                    }
                 });
             }
         }

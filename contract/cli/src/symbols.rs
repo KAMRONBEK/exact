@@ -1141,9 +1141,9 @@ impl<'a> Resolver<'a> {
                         self.expr(arg);
                     }
                 }
-                Stmt::Refresh { target, span }
+                Stmt::Refresh { target, span, .. }
                 | Stmt::More { target, span }
-                | Stmt::Retry { target, span } => {
+                | Stmt::Retry { target, span, .. } => {
                     self.target(&["resource"], target, self.file.names.name(*span))
                 }
                 Stmt::If {

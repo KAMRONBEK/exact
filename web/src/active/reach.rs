@@ -269,9 +269,12 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
         pending.extend_from_slice(inputs);
     });
     result.stack |= result.alias_top;
-    result.slots = slots
-        .into_iter()
-        .filter(|id| plan.router != Some(exact_plan::SlotsId(*id)))
-        .collect();
+    // The script takes the visit that asks again from the store itself.
+    let visits = plan.visit_status();
+    let visits = visits.filter(|row| row.2 == exact_plan::VisitStatus::Asks);
+    for slot in plan.router.into_iter().chain(visits.map(|row| row.0)) {
+        slots.remove(&slot.0);
+    }
+    result.slots = slots.into_iter().collect();
     result
 }

@@ -868,19 +868,23 @@ impl Lowerer<'_> {
                     .position(|r| &r.name == target)
                     .unwrap();
                 let r = self.resources[index];
+                let visit = match stmt {
+                    Stmt::Refresh { visit, .. } | Stmt::Retry { visit, .. } => visit.as_ref(),
+                    _ => None,
+                };
                 if matches!(stmt, Stmt::Retry { .. }) && root.resources[index].pages.is_none() {
                     // Emit the ordinary if statement with an empty else arm.
                     let done = asm.label();
-                    asm.failed_resource(r)
-                        .jump_if_false(done)
-                        .refresh(r)
-                        .jump(done)
-                        .place(done);
+                    self.resource_read(asm, "failed", index, visit, scope, locals)?;
+                    asm.jump_if_false(done);
+                    self.ask_again(asm, index, visit, scope, locals)?;
+                    asm.jump(done).place(done);
+                } else if matches!(stmt, Stmt::Refresh { .. }) {
+                    self.ask_again(asm, index, visit, scope, locals)?;
                 } else {
                     let op = match stmt {
                         Stmt::More { .. } => Opcode::MoreResource,
-                        Stmt::Retry { .. } => Opcode::RetryResource,
-                        _ => Opcode::Refresh,
+                        _ => Opcode::RetryResource,
                     };
                     asm.op(op, &[exact_plan::asm::Arg::Idx(r.0)]);
                 }

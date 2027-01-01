@@ -657,6 +657,9 @@ fn apart(
                 if let Some(renamed) = env.get(target) {
                     target.clone_from(renamed);
                 }
+                if let Stmt::Refresh { visit, .. } | Stmt::Retry { visit, .. } = stmt {
+                    visit.iter_mut().for_each(apply);
+                }
             }
             Stmt::If {
                 cond,

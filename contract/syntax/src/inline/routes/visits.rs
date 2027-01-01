@@ -29,8 +29,13 @@ pub(in crate::inline) fn visit_inputs(
         .chain(root.derives.iter().map(|d| d.name.as_str()))
         .collect();
     let mut inputs = Vec::new();
-    let mut earlier = BTreeSet::new();
+    let mut seen = errors.len();
     'request: for (resource, r) in root.resources.iter().enumerate() {
+        // A second source follows the first one and has its gate, so one refusal stands for both.
+        let refused = errors.len() > std::mem::replace(&mut seen, errors.len());
+        if refused && r.name.contains("@else") {
+            continue;
+        }
         let Some((owner, entry)) = visits.get(&r.name) else {
             continue;
         };
@@ -56,10 +61,15 @@ pub(in crate::inline) fn visit_inputs(
                     continue 'request;
                 }
                 if let Some((source, _)) = visits.get(&name) {
-                    if source == owner && earlier.contains(name.as_str()) {
+                    if source == owner && root.resources[..resource].iter().any(|r| r.name == name)
+                    {
                         continue;
                     }
-                    errors.push(refuse("unless it is an earlier resource of this visit"));
+                    errors.push(match source == owner {
+                        true if authored(&name) == authored(&r.name) => own(r),
+                        true => later(r, &name),
+                        false => refuse("unless it is an earlier resource of this visit"),
+                    });
                     continue 'request;
                 }
                 if name.contains('#') && name != *entry && !settled.contains(name.as_str()) {
@@ -85,7 +95,6 @@ pub(in crate::inline) fn visit_inputs(
                 pending.extend(init.into_iter().map(|id| (id, Some(slot))));
             }
         }
-        earlier.insert(r.name.as_str());
         inputs.extend(
             required
                 .into_iter()
@@ -93,6 +102,70 @@ pub(in crate::inline) fn visit_inputs(
         );
     }
     inputs
+}
+
+/// `refresh all` names a resource that each visit of a route's screen has for itself.
+pub(in crate::inline) fn shared_refreshes(
+    body: &[crate::Stmt],
+    resources: &[crate::ast::ResourceDecl],
+    visits: &std::collections::BTreeMap<String, (super::Owner, String)>,
+    errors: &mut Vec<super::SyntaxError>,
+) {
+    for stmt in body {
+        match stmt {
+            crate::Stmt::Refresh {
+                target,
+                all: true,
+                span,
+                ..
+            } if !visits.contains_key(target) && resources.iter().any(|r| r.name == *target) => {
+                let name = target.split('#').next().unwrap();
+                errors.push(super::SyntaxError {
+                    id: "syntax-refresh-all",
+                    message: format!(
+                        "`refresh all` asks for every open visit of a route's screen, and no such \
+                         screen declares `{name}`. Write `refresh {name}`, which asks for all of it."
+                    ),
+                    span: *span,
+                });
+            }
+            _ => {}
+        }
+        for block in stmt.blocks() {
+            shared_refreshes(block, resources, visits, errors);
+        }
+    }
+}
+
+/// The name that the author wrote, also for a request of a resource with a second source.
+fn authored(name: &str) -> &str {
+    name.split(['#', '@']).next().unwrap()
+}
+
+fn own(r: &crate::ast::ResourceDecl) -> super::SyntaxError {
+    let resource = r.name.split('#').next().unwrap();
+    super::SyntaxError {
+        id: "syntax-child-request-state",
+        message: format!(
+            "Route resource `{resource}` cannot read its own answer or status to decide what it \
+             asks. Keep what it needs in a state, or read another resource declared above it."
+        ),
+        span: r.span,
+    }
+}
+
+fn later(r: &crate::ast::ResourceDecl, read: &str) -> super::SyntaxError {
+    let resource = r.name.split('#').next().unwrap();
+    let input = read.split('#').next().unwrap();
+    super::SyntaxError {
+        id: "syntax-child-request-state",
+        message: format!(
+            "Route resource `{resource}` reads `{input}`, which is declared below it. The requests \
+             of a screen run in the order of their declarations, so declare `{input}` above \
+             `{resource}`."
+        ),
+        span: r.span,
+    }
 }
 
 /// List of all active `Entry` visits currently on one of the routes `names`, which share an arm.

@@ -487,7 +487,7 @@ impl Cx<'_, '_> {
                     );
                 }
             }
-            Stmt::Retry { target, span } => {
+            Stmt::Retry { target, span, .. } => {
                 if !matches!(scope.lookup(target), Some((Ref::Resource(i), _)) if (i as usize) < c.resources.len())
                 {
                     return err(
@@ -497,7 +497,7 @@ impl Cx<'_, '_> {
                     );
                 }
             }
-            Stmt::Refresh { target, span } => {
+            Stmt::Refresh { target, span, .. } => {
                 let served = (self.shapes.collections.as_ref())
                     .and_then(|collections| collections.collection(target, *span))
                     .is_some_and(|decl| decl.served.is_some());

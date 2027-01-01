@@ -840,6 +840,7 @@ pub(crate) fn wire(
         if (plan.resources.iter()).any(|r| !r.each.is_empty() && r.gate.len == 2) {
             gates = gates.replace("f.gate(item)", "f.gate(item,row)");
         }
+        crate::visit_status::gates(plan, &mut gates);
         replace_section(&mut runtime, head, GATES_END, &gates)?;
     } else if !bare {
         runtime = scalar_gate_rows(plan, runtime)?;

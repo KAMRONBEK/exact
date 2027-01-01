@@ -3031,6 +3031,16 @@ component Row:
   view:
     text name
 ---
+== syntax-refresh-all
+source getName() -> string:
+  url "https://api.example.com/name"
+component App:
+  resource name = getName()
+  action reload:
+    refresh all name
+  view:
+    button name press=reload
+---
 == syntax-collection-authority
 type Note = {
   id: string

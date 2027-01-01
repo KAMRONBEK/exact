@@ -1430,6 +1430,23 @@ component App:
 range refinement `…..…` has lower bound greater than upper bound
 ```
 
+### `syntax-refresh-all`
+
+```contract
+source getName() -> string:
+  url "https://api.example.com/name"
+component App:
+  resource name = getName()
+  action reload:
+    refresh all name
+  view:
+    button name press=reload
+```
+
+```text
+6:5 [syntax-refresh-all] `refresh all` asks for every open visit of a route's screen, and no such screen declares `name`. Write `refresh name`, which asks for all of it.
+```
+
 ### `syntax-refused-idiom`
 
 ```contract

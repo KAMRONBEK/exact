@@ -172,6 +172,70 @@ fn a_late_second_source_does_not_replace_the_first_answer() {
     }
 }
 
+/// Each of two open visits waits for its own first source, and asks only that one again.
+#[test]
+fn a_request_of_a_screen_waits_for_the_first_source_of_its_visit() {
+    let source = format!(
+        r#"
+routes nav:
+  page "/" ?q: string = "a" Page
+{SOURCES}
+component App:
+  view:
+    main:
+      outlet
+
+component Page:
+  props:
+    q: string
+    visitId: string
+  resource x = first(q) as shape string else second()
+  resource y = first(`more-${{x}}`) when !pending(x) as shape string
+  action again:
+    refresh x
+  action everywhere:
+    refresh all x
+  action another:
+    nav = push(nav, path("page", q="b"))
+  view:
+    column:
+      text x testId=`x-${{visitId}}`
+      text y testId=`y-${{visitId}}`
+      button "Again" press=again testId=`again-${{visitId}}`
+      button "All" press=everywhere testId=`all-${{visitId}}`
+      button "Push" press=another testId=`push-${{visitId}}`
+"#
+    );
+    let asks = |engine: &mut CoreEngine, urls: &[&str]| {
+        let asked = work(engine);
+        let found: Vec<_> = asked.iter().map(|w| w.0.as_str()).collect();
+        assert_eq!(found, urls);
+        asked.into_iter().map(|w| w.1).collect::<Vec<_>>()
+    };
+    let mut engine = visit_engine(&source);
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let a = asks(&mut engine, &["first/a", "second"]);
+    post(&mut engine, "push-0", None);
+    let b = asks(&mut engine, &["first/b", "second"]);
+
+    // The second source's answer shows, and ends no wait.
+    deliver(&mut engine, &b[1], reply("Cached"));
+    assert_text(&mut engine, "x-1", "Cached");
+    asks(&mut engine, &[]);
+    deliver(&mut engine, &b[0], reply("B"));
+    let more = asks(&mut engine, &["first/more-B"]);
+    deliver(&mut engine, &more[0], reply("More"));
+    assert_text(&mut engine, "y-1", "More");
+    deliver(&mut engine, &a[0], reply("A"));
+    asks(&mut engine, &["first/more-A"]);
+
+    post(&mut engine, "again-1", None);
+    asks(&mut engine, &["first/b"]);
+    post(&mut engine, "all-1", None);
+    asks(&mut engine, &["first/a", "first/b"]);
+}
+
 /// A screen can also declare an optional answer. Its zero is `none`.
 #[test]
 fn a_screen_reads_an_optional_answer() {

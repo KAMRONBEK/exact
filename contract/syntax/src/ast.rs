@@ -969,6 +969,10 @@ pub enum Stmt {
     Refresh {
         /// The resource.
         target: String,
+        /// `refresh all target`, which asks for every open visit of a route's screen.
+        all: bool,
+        /// The visit that asks, once inlining has lifted the resource of a route's screen.
+        visit: Option<Expr>,
         /// Where.
         span: Span,
     },
@@ -983,6 +987,8 @@ pub enum Stmt {
     Retry {
         /// The resource.
         target: String,
+        /// The visit that asks, as on [`Stmt::Refresh`].
+        visit: Option<Expr>,
         /// Where.
         span: Span,
     },

@@ -4,14 +4,33 @@
 use crate::app_data::esm;
 use crate::plan::Plan;
 use crate::resource::sources;
-use exact_plan::VisitStatus;
+use exact_plan::{bytecode::Instruction, Opcode, VisitStatus};
 
 /// The slots that the document reads, each with its variable, resource and status.
 fn told<'a>(plan: &'a Plan) -> impl Iterator<Item = (usize, usize, VisitStatus)> + 'a {
-    plan.visit_status().filter_map(|(slot, resource, status)| {
+    let listed = (plan.visit_status()).filter(|row| row.2 != VisitStatus::Asks);
+    listed.filter_map(|(slot, resource, status)| {
         let variable = crate::resource::slots(plan).binary_search(&slot.0).ok()?;
         Some((variable, resource.0 as usize, status))
     })
+}
+
+/// The resource that an action asks for again after `store`, which names the visit.
+pub(crate) fn asks(plan: &Plan, store: &Instruction) -> Option<u32> {
+    plan.visit_status()
+        .filter(|_| store.op == Opcode::StoreSlot)
+        .find(|row| u64::from(row.0 .0) == store.args[0] && row.2 == VisitStatus::Asks)
+        .map(|(_, resource, _)| resource.0)
+}
+
+/// The gates of a family also ask again for the visit that an action names.
+pub(crate) fn gates(plan: &Plan, gates: &mut String) {
+    if plan.visit_status().any(|row| row.2 == VisitStatus::Asks) {
+        *gates = gates.replace(
+            "forced.has(family)",
+            "(forced.has(family)||forced.has(family+':'+row.key))",
+        );
+    }
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -45,6 +64,7 @@ pub(crate) fn member(plan: &Plan, row: &exact_plan::ResourcesRow) -> String {
                 "key",
             ),
             VisitStatus::Failures => ("r.failed".to_owned(), "failure"),
+            VisitStatus::Asks => unreachable!("the page writes no slot for it"),
         };
         tell.push_str(&format!("next=rows.filter(r=>{holds}).map(r=>r.{value});if(!cacheEqual(next,s{variable}))s{variable}=next;"));
     }
@@ -60,5 +80,50 @@ fn asked(plan: &Plan, row: &exact_plan::ResourcesRow) -> String {
         format!("JSON.stringify(JSON.parse(r.signature).slice(0,{own}))")
     } else {
         "r.signature".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::regressions_tests::fixture;
+
+    /// The page takes the visit from the store itself, so its script holds no variable for it.
+    #[test]
+    fn asking_for_one_visit_adds_no_state_to_the_page() {
+        let states = |refresh: &str| {
+            let (_temp, mut request) = fixture(&format!(
+                r#"source lookup(term: string) -> string:
+  url "https://notes.example/search?q={{term}}"
+
+routes nav:
+  search "/" ?q: string = "" Search
+
+component App:
+  view:
+    main:
+      outlet
+
+component Search:
+  props:
+    q: string
+  state draft = ""
+  resource hits = lookup(q) as shape string
+  action again:
+    {refresh} hits
+  view:
+    column:
+      input bind=draft aria-label="Draft"
+      text hits
+      button "Again" press=again
+"#
+            ));
+            request.development = false;
+            let site = crate::prepare(&request).unwrap();
+            let page = String::from_utf8(site.files["index.html"].to_vec()).unwrap();
+            assert!(page.contains("forced.add("), "{page}");
+            let held = page.split("const read=()=>[").nth(1).unwrap();
+            held.split(']').next().unwrap().to_owned()
+        };
+        assert_eq!(states("refresh"), states("refresh all"));
     }
 }
