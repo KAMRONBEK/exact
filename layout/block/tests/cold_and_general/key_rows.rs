@@ -273,6 +273,48 @@ fn an_item_at_its_minimum_width_keeps_the_layout_by_its_ratio() {
     assert_eq!(wrapped(&lines, percentage, 5.)[..2], [0., 16.]);
 }
 
+/// An item with a ratio in it keeps the lines and the percentage gap by its own ratio too, where the
+/// row is as high as the item already. Both browsers lay it out so.
+#[test]
+fn an_item_around_a_ratio_keeps_the_lines_and_the_gap_by_its_ratio() {
+    let block = |size: [LengthValue; 2], ratio: Option<f32>, children| {
+        let mut s = style(Display::Block);
+        (s.size, s.aspect_ratio) = (size, ratio.map(|v| AspectRatio::new(v, 1.)));
+        node(s, children)
+    };
+    let auto = LengthValue::Auto;
+    let in_rows = |item: BoxStyle, children| {
+        let row = || flex(FlexDirection::Row);
+        let root = node(row(), vec![node(row(), vec![node(item, children)])]);
+        let [cold, general, turn] = LAYOUTS.map(|solve| boxes(&solve(&root)));
+        assert_eq!(cold, general);
+        assert_eq!(turn, general);
+        general
+    };
+    let mut item = flex(FlexDirection::Column);
+    (item.size[0], item.aspect_ratio) = (px(50.), Some(AspectRatio::new(1.5, 1.)));
+    // The first line is 75px high, more than the 33⅓px by the ratio.
+    let mut wraps = item.clone();
+    wraps.flex_wrap = FlexWrap::Wrap;
+    let mut first = flex(FlexDirection::Row);
+    first.size[0] = px(150.);
+    let mut grows = block([auto; 2], Some(2.), vec![]);
+    grows.0.flex_grow = 1.;
+    let first = node(first, vec![grows]);
+    let boxes = in_rows(wraps, vec![first, block([auto; 2], None, vec![])]);
+    assert_eq!(boxes[2], [0., 0., 50., 75.]);
+    assert_eq!(boxes.last(), Some(&[150., 0., 0., 0.]));
+
+    (item.size[0], item.aspect_ratio) = (px(150.), Some(AspectRatio::new(1., 1.)));
+    item.gap[1] = LengthValue::Percent(0.1);
+    let content = block([px(80.), px(40.)], None, vec![]);
+    let ratio = block([auto; 2], Some(2.), vec![content]);
+    let second = node(flex(FlexDirection::Row), vec![ratio]);
+    let boxes = in_rows(item, vec![block([auto, px(120.)], None, vec![]), second]);
+    assert_eq!(boxes[3], [0., 0., 150., 120.]);
+    assert_eq!(boxes[4], [0., 135., 150., 40.]);
+}
+
 /// A percentage gap between an item's lines follows the height by the item's ratio, 13⅓px here. The
 /// item keeps it where it is already as high as the row gets, at a percentage width too if the row
 /// has a given width. Both browsers lay it out so.

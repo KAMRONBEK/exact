@@ -1308,6 +1308,8 @@ fn keyword_size(keyword: IntrinsicSizeKeyword, offer: U, sizes: MinMaxSizes) -> 
     }
 }
 
+/// Whether `id` already has the size `target` along `axis`. Its height needs a proof, unless the item
+/// `keeps` the layout by its ratio.
 #[inline]
 pub(crate) fn natural_fragment_matches(
     arena: &FragmentArena,
@@ -1315,12 +1317,13 @@ pub(crate) fn natural_fragment_matches(
     axis: usize,
     target: U,
     style: &BoxStyle,
+    keeps: bool,
 ) -> bool {
     arena.with(id, |frag| {
         let fits = if axis == 0 {
             target == frag.size.width
         } else {
-            target == frag.size.height && frag.proof != HeightProof::Unproved
+            target == frag.size.height && (keeps || frag.proof != HeightProof::Unproved)
         };
         fits && frag.out_of_flow.is_empty() && (frag.scroll.is_none() || !style.has_gutter())
     })
