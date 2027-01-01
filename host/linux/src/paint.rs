@@ -1305,8 +1305,13 @@ fn node<'scene, const HARDWARE: bool>(
                 let barred = false;
                 #[cfg(feature = "pull-refresh")]
                 let barred = barred || view.pulls.is_some();
+                // Rows whose pixels are copied would have no places.
+                #[cfg(feature = "places")]
+                let whole = barred || view.places;
+                #[cfg(not(feature = "places"))]
+                let whole = barred;
                 if batch.is_none()
-                    && !barred
+                    && !whole
                     && rect == out.frame.bounds()
                     && below.clip == Clip::to(rect)
                     && widths == [0; 4]
@@ -1332,9 +1337,7 @@ fn node<'scene, const HARDWARE: bool>(
         let port =
             (flags & flag::SCROLLS != 0 && !delegated).then(|| *out.scrollers.last().unwrap());
         #[cfg(feature = "poses")]
-        let rounded =
-            (from.posed && below.clip.round.is_some() && below.clip.round != from.clip.round)
-                .then(|| posed::Targets::start(out));
+        let rounded = posed::Targets::clip(out, from, below.clip);
         for &child in &children[range] {
             let from = fixed::inherit(
                 view,
@@ -1370,8 +1373,8 @@ fn node<'scene, const HARDWARE: bool>(
             }
         }
         #[cfg(feature = "poses")]
-        if let Some(targets) = rounded {
-            targets.rounded(out, below.clip);
+        if let Some(record) = rounded {
+            record(out);
         }
         #[cfg(feature = "pointing")]
         if let Some(port) = port {

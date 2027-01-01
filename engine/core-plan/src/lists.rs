@@ -1271,7 +1271,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Android, iOS, Linux, macOS and Windows report a failed import to the app."),
         #[cfg(not(exact_core_product))]
-        ("handlers.drop-error", "Remove `error` from this drop target. On Android, Linux and macOS, use `error` with a file filter such as `dropAccept=\"text/csv,.csv\"`."),
+        ("handlers.drop-error", "Remove `error` from this drop target. On Android, Linux, macOS and Windows, use `error` with a file filter such as `dropAccept=\"text/csv,.csv\"`."),
         #[cfg(not(exact_core_product))]
         ("prop.keyboardContext", "Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
         #[cfg(not(exact_core_product))]

@@ -73,6 +73,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// Open a confirmed folder in a new window. Runs on a worker thread.
     #[cfg(feature = "folder-drop")]
     const OPEN_FOLDER: Option<fn(&std::path::Path) -> Result<(), String>> = None;
+    /// Take what another application drops on an element with `dropAccept`.
+    #[cfg(feature = "drops")]
+    const DROPS: bool = false;
     /// One unshifted Ctrl+letter and the only picker result it may return.
     const PICKER_SHORTCUT: Option<&'static (char, &'static str)> = None;
     const NAMES: &'static [&'static str];

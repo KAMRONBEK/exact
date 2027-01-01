@@ -70,7 +70,7 @@ pub(super) fn pattern(accept: &str) -> String {
 }
 
 /// The files of a folder that `accept` takes, by name. A list with no readable entry takes all.
-pub(super) fn matcher(accept: &str) -> impl Fn(&str) -> bool {
+pub(crate) fn matcher(accept: &str) -> impl Fn(&str) -> bool {
     let mut kinds = Vec::new();
     for token in accept.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         if file_filter(token) {

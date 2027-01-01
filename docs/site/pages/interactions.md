@@ -2902,7 +2902,7 @@ While the editor is open, no line stands between it and its deck. The other line
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source. A `drop` action marks a target. On iOS, a target without `dropAccept` takes any typed item dragged within the same session. Add `dropAccept="x-exact/card"` to take only cards. A bare `drop` takes files on the web. Android, iOS, macOS and Linux require an explicit file target such as `dropAccept="x-exact/file"` on a view. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android takes files from other apps but does not start a drag. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. A `drop` action marks a target. On iOS, a target without `dropAccept` takes any typed item dragged within the same session. Add `dropAccept="x-exact/card"` to take only cards. A bare `drop` takes files on the web. Android, iOS, macOS, Linux and Windows require an explicit file target such as `dropAccept="x-exact/file"` on a view. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android takes files from other apps but does not start a drag. Windows takes [files, text and links](#take-files-text-and-links-on-windows) from other apps. `exact check windows` refuses drag sources, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
 
 To drag files out of the app, give the link `files` and a name for each of them. This link gives another app a copy of a file that `app.ts` [saved](typescript.md#save-a-reply-to-an-app-file):
 
@@ -3028,7 +3028,7 @@ component App:
 
 Android describes the whole drag before release. `dragenter`, `dragover` and `dragleave` report `"Files"` and the advertised media types in `e.types`. An extension such as `.csv` can light up the target before the names are known. At release every file must match. A mixed selection that includes a file the column refuses sends `dragleave` without a drop. If the source denies access or a copy fails, `error` receives `"copy-failed"` once. A successful drop gives you the same `Picked` records as a file input, with copies under `app:/tmp/picked/` that stay until the activity closes.
 
-Windows does not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on Android, iOS, macOS, Linux or Windows. `exact check macos` refuses a file input in an app with an `origin` collection.
+To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on Android, iOS, macOS, Linux or Windows. `exact check macos` refuses a file input in an app with an `origin` collection.
 
 On the web, an element with a `drop` action takes files of any type. To take only some, list them in `dropAccept` as in the `accept` of a [file input](controls.md#which-control-each-host-draws). To show where the files can be dropped, bind `dragenter` and `dragleave`:
 
@@ -3169,6 +3169,42 @@ component App:
 For three fixed columns, replace `display="flex" flex-wrap="wrap"` with `display="grid" grid-template-columns="100px 100px 100px"`. Drag **b** to the first position in the second row. **c** moves left and **d** moves up to the end of the first row. Releasing calls `move("b", some("e"))` once.
 
 On the web, focus a handle and press Space to lift, use the arrows to move, then press Enter to drop or Escape to cancel. VoiceOver on iOS and TalkBack on Android offer “Move earlier” and “Move later” in list order.
+
+### Take files, text and links on Windows
+
+Drag pictures or tables from File Explorer, or text or a link from a browser, onto this column:
+
+```contract
+component App:
+  state over = false
+  state got: string[] = []
+  state status = "Drag pictures, tables, text or a link here"
+  action enter:
+    over = true
+  action leave:
+    over = false
+  action receive(e: DragEvent):
+    over = false
+    got = e.files.slice(0, 64).map(f => `${f.name}: ${f.size} B`).concat(e.items.slice(0, 2).map(i => i.data))
+  action failed(reason: string):
+    over = false
+    status = "Could not read what was dropped. Try again."
+  view:
+    column padding=24 dropAccept="image/*, .csv, text/plain, text/uri-list" dragenter=enter dragleave=leave drop=receive error=failed:
+      text (over ? "Drop it here" : status)
+      for line in got key=line:
+        text line
+```
+
+- The pointer shows a copy over an element that takes the whole drag, and a no-entry sign everywhere else. If one file of several does not match the list, the element does not take any.
+- In `dropAccept`, `text/plain` takes dragged text and `text/uri-list` takes a link. For text files, write `.txt`. Each text arrives in `e.items` as a record with its `type` and `data`, in the order of the list. It can have 64 KiB. A drag with files that match gives only the files.
+- `e.files` has the records of a [file input](contract-grammar.md#records-and-lists). `path` names a copy, such as `app:/tmp/picked/…/0`. The app cannot read the original, its folder or any other file there. The copies stay until the window closes.
+- One drop can have 64 files. Dropped and chosen files together share the limits of the window, 10,000 files and 512 MiB.
+- Windows follows up to eight shortcuts to the file they point to. A longer chain, a folder, a symbolic link or a junction shows the no-entry sign.
+- If a file is too large or cannot be read, the element hears `dragleave`, then `error` with `"copy-failed"`, and no `drop`. Without an `error` action, the window names the file and the reason in a message. The same happens if no text or link of the drag can be read.
+- While files are copied, the element keeps its highlight, and the window takes no other drag.
+- Windows does not take a file that has no path yet, such as an attachment dragged from a mail app. Save it first.
+- `exact check windows` refuses `dropReject` and a type of your own app, because Windows does not drag an item from one element to another.
 
 ## Gestures and pointer events
 

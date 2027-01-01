@@ -40,6 +40,8 @@ pub mod choosing;
 mod cuts;
 #[cfg(feature = "dialogs")]
 mod dialogs;
+#[cfg(feature = "drop-targets")]
+mod drops;
 #[cfg(feature = "native-fields")]
 mod fields;
 mod focus;

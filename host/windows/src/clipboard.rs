@@ -7,10 +7,10 @@ use windows::Win32::{
     System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT},
 };
 
-#[cfg(any(feature = "text-drag", feature = "field-drop"))]
+#[cfg(any(feature = "text-drag", feature = "drops", feature = "field-drop"))]
 pub(crate) const DRAG_BYTES: usize = 64 * 1024;
 
-#[cfg(any(feature = "text-drag", feature = "field-drop"))]
+#[cfg(any(feature = "text-drag", feature = "drops", feature = "field-drop"))]
 pub(crate) fn drag_format() -> windows::Win32::System::Com::FORMATETC {
     use windows::Win32::System::Com::*;
     FORMATETC {
@@ -169,7 +169,7 @@ unsafe fn decode(block: HGLOBAL, multiline: bool, units: usize) -> Result<String
     })
 }
 
-#[cfg(feature = "field-drop")]
+#[cfg(any(feature = "drops", feature = "field-drop"))]
 pub(crate) unsafe fn dropped(block: HGLOBAL) -> Result<String> {
     // Each LF can arrive as a CRLF pair. Include the terminator.
     let text = decode(block, true, 2 * DRAG_BYTES + 1)?;

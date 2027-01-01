@@ -54,6 +54,7 @@ fn runners_that_lack_a_rule_have_a_different_protocol() {
         "the size of a hint",
         "toggle on a dialog with popover",
         "a rectangle in the source of a popover",
+        "files, text and links from another application",
     ] {
         let mut earlier = STANDARD.to_vec();
         earlier.retain(|&entry| entry != rule);

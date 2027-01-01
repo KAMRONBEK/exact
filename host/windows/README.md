@@ -104,7 +104,10 @@ keeping the original message for copying.
 Windows checks the whole plan before opening a window, including
 hidden branches. It supports [dragging plain text](#drag-text-to-an-editor)
 from a packaged link. The [Notes editor](#drop-text-into-a-note)
-can accept plain text. Windows plans cannot declare drop handlers.
+can accept plain text. An element with `dropAccept` and `drop` can take
+[files, text and links](../../docs/site/pages/interactions.md#take-files-text-and-links-on-windows)
+in a packaged app. An app with its own host turns this on with the `drops`
+feature and `Sources::DROPS`.
 
 ## Name a display window
 

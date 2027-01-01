@@ -6,6 +6,8 @@ use std::path::Path;
 
 #[path = "admit/cursor.rs"]
 mod cursor;
+#[path = "admit/drops.rs"]
+mod drops;
 #[path = "admit/effects.rs"]
 mod effects;
 #[path = "admit/events.rs"]

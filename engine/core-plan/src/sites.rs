@@ -1107,13 +1107,26 @@ pub fn unkept_date_step(p: &Plan, node: &NodesRow) -> Option<BindingsId> {
 pub fn file_drop_filter(list: &str) -> bool {
     list.split(',').map(str::trim).all(|token| {
         !token.is_empty()
-            && !token.eq_ignore_ascii_case("text/plain")
-            && !token.eq_ignore_ascii_case("text/uri-list")
+            && !dragged_text(token)
             && (!token
                 .get(..8)
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("x-exact/"))
                 || token.eq_ignore_ascii_case("x-exact/file"))
     })
+}
+
+/// The web's names for text and a link that another application drags.
+pub fn dragged_text(token: &str) -> bool {
+    ["text/plain", "text/uri-list"]
+        .iter()
+        .any(|name| token.eq_ignore_ascii_case(name))
+}
+
+/// Whether each token of a `dropAccept` names something that another application can drag.
+pub fn outside_drop_filter(list: &str) -> bool {
+    list.split(',')
+        .map(str::trim)
+        .all(|token| file_drop_filter(token) || dragged_text(token))
 }
 
 /// Only an explicit file filter registers a native destination for files from another app.

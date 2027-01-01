@@ -25,6 +25,13 @@ fn seeded_picture_alone_keeps_the_window_notifier() {
         Program::preview(&plan.encode(), "/").unwrap()
     };
     let text = preview("text \"Offline\"");
+    #[cfg(all(feature = "drops", not(feature = "system-theme")))]
+    assert!(text
+        .notifier(
+            &(),
+            super::Targets::for_program::<()>(&text).platform_events()
+        )
+        .is_none());
     assert!(text.notifier(&(), false).is_none());
     assert!(text.notifier(&(), true).is_some());
     let picture =

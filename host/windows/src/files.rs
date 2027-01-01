@@ -1,4 +1,6 @@
 //! One file dialog at a time. Only the engine thread commits a selection (LLP 1069.002).
+#[cfg(feature = "drops")]
+use super::drops::{Import, Opened};
 use super::{tree::Id, Host, Sources};
 use display::{
     folder::{self, Refused, MAX_FILES},
@@ -12,9 +14,12 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-mod filter;
+pub(crate) mod filter;
 
 const MAX_BYTES: u64 = 512 << 20;
+
+/// The most files of one selection or one drop.
+pub(crate) const MAX_BATCH: usize = 64;
 
 #[derive(Default)]
 pub struct Files {
@@ -22,6 +27,9 @@ pub struct Files {
     copies: Vec<Arc<File>>,
     count: usize,
     bytes: u64,
+    /// Files of a drop are being copied. They share the limits of the window.
+    #[cfg(feature = "drops")]
+    dropped: std::sync::Weak<Import>,
 }
 
 type Slot = Arc<Mutex<Option<Pending>>>;
@@ -57,11 +65,11 @@ impl Drop for Dialog {
     }
 }
 
-struct Batch {
+pub(crate) struct Batch {
     copy: Arc<File>,
     entries: Vec<(String, Range<u64>)>,
     bytes: u64,
-    wire: String,
+    pub wire: String,
     title: String,
 }
 
@@ -70,7 +78,7 @@ impl Files {
         let (node, picker, input) = host.take_file()?;
         let id = Id::of(host, node)?;
         let mut pending = self.pending.lock().unwrap();
-        if pending.is_some() {
+        if pending.is_some() || self.imports_drop() {
             return Some(Err(Busy));
         }
         *pending = Some(Pending {
@@ -92,7 +100,7 @@ impl Files {
                 }
                 .into()
             });
-        let batch = if input.folder { MAX_FILES } else { 64 };
+        let batch = if input.folder { MAX_FILES } else { MAX_BATCH };
         Some(Ok(Dialog {
             title,
             input,
@@ -145,23 +153,72 @@ impl Files {
             }
             Ok(Some(batch)) => {
                 // A change handler can send the bytes in this very turn.
-                #[cfg(any(feature = "script-http", feature = "provider-images"))]
-                for (path, span) in &batch.entries {
-                    host.register_file(path, &batch.copy, span.clone());
-                }
+                batch.register(host);
                 if host.pick_files_from(node, Some(&batch.wire), press)? {
-                    self.count += batch.entries.len();
-                    self.bytes += batch.bytes;
-                    if !batch.entries.is_empty() {
-                        self.copies.push(batch.copy);
-                    }
                     if live(host) {
                         host.show_draft(node, &batch.title);
                     }
+                    self.keep(batch);
                 }
             }
         }
         Ok(None)
+    }
+
+    fn imports_drop(&self) -> bool {
+        #[cfg(feature = "drops")]
+        return self.dropped.strong_count() > 0;
+        #[cfg(not(feature = "drops"))]
+        false
+    }
+
+    /// Hold the copies that the app has, until the window closes.
+    pub(crate) fn keep(&mut self, batch: Batch) {
+        self.count += batch.entries.len();
+        self.bytes += batch.bytes;
+        if !batch.entries.is_empty() {
+            self.copies.push(batch.copy);
+        }
+    }
+
+    /// Copy the files of a drop on a worker. `wake` runs when [`Import::take`] has the answer.
+    #[cfg(feature = "drops")]
+    pub(crate) fn import(
+        &mut self,
+        files: Opened,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Result<Arc<Import>, String> {
+        if self.imports_drop() || self.pending.lock().unwrap().is_some() {
+            return Err("Wait for the current import to finish.".into());
+        }
+        let import = Arc::new(Import::default());
+        let window = Arc::downgrade(&import);
+        let room = (MAX_FILES - self.count, MAX_BYTES - self.bytes);
+        let work = move || {
+            let files = files
+                .recv()
+                .unwrap_or_else(|_| Err("The drag ended.".into()));
+            let copied = files.and_then(|files| {
+                copy(files, Ok, false, room, &window).map_err(|why| why.to_string())
+            });
+            if let Some(import) = window.upgrade() {
+                import.answer(copied);
+            }
+            wake();
+        };
+        let started = std::thread::Builder::new().spawn(work);
+        started.map_err(|why| why.to_string())?;
+        self.dropped = Arc::downgrade(&import);
+        Ok(import)
+    }
+}
+
+impl Batch {
+    pub(crate) fn register<C: Sources>(&self, _host: &Host<C>) {
+        #[cfg(any(feature = "script-http", feature = "provider-images"))]
+        for (path, span) in &self.entries {
+            _host.register_file(path, &self.copy, span.clone());
+        }
     }
 }
 
@@ -222,7 +279,7 @@ impl Dialog {
                         copy_folder(&paths[0], &accept, count, bytes, &window)
                     } else {
                         named(paths)
-                            .and_then(|files| copy(files, false, (count, bytes), &window))
+                            .and_then(|files| copy(files, open, false, (count, bytes), &window))
                             .map_err(|_| Refused::Unreadable)
                     };
                     deliver(batch.map(Some));
@@ -253,7 +310,8 @@ fn copy_folder(
     window: &Weak<Mutex<Option<Pending>>>,
 ) -> Result<Batch, Refused> {
     let files = folder::files(root, filter::matcher(accept), || window.strong_count() == 0)?;
-    let mut batch = copy(files, true, (count, bytes), window).map_err(|_| Refused::Unreadable)?;
+    let mut batch =
+        copy(files, open, true, (count, bytes), window).map_err(|_| Refused::Unreadable)?;
     if let Some(name) = root.file_name().and_then(|s| s.to_str()) {
         batch.title = name.into();
     }
@@ -275,39 +333,56 @@ fn left_out(error: &io::Error) -> bool {
         )
 }
 
-/// Append the file at `path`, of at most `room` bytes.
-fn append(path: &Path, copy: &mut File, room: u64) -> io::Result<u64> {
-    let file = super::open_selection(path)?;
+fn open(path: PathBuf) -> io::Result<File> {
+    super::open_selection(&path)
+}
+
+/// Append a file of at most `room` bytes.
+fn append(file: File, copy: &mut File, room: u64) -> io::Result<u64> {
+    let large = || {
+        let why = format!(
+            "It is larger than the {} MiB that this window can still hold of its {} MiB.",
+            room >> 20,
+            MAX_BYTES >> 20
+        );
+        io::Error::new(io::ErrorKind::FileTooLarge, why)
+    };
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > room {
-        return Err(io::ErrorKind::InvalidInput.into());
+    if !metadata.is_file() {
+        let why = "It is a folder or a link, and not a file.";
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
+    if metadata.len() > room {
+        return Err(large());
     }
     let size = io::copy(&mut file.take(room + 1), copy)?;
     if size > room {
-        return Err(io::ErrorKind::InvalidData.into());
+        return Err(large());
     }
     Ok(size)
 }
 
 /// One unnamed file per selection. The page can name each slice only by its opaque path.
 /// `room` is what the window can still hold, in files and in bytes.
-/// `skips` leaves out each file that [`left_out`] names. Any other failure ends the import.
-fn copy(
-    files: Vec<(PathBuf, String)>,
+/// `skips` leaves out each file that [`left_out`] names. Any other failure ends the import and names
+/// its file.
+fn copy<F, W>(
+    files: Vec<(F, String)>,
+    open: impl Fn(F) -> io::Result<File>,
     skips: bool,
     room: (usize, u64),
-    window: &Weak<Mutex<Option<Pending>>>,
+    window: &Weak<W>,
 ) -> io::Result<Batch> {
     let mut copy = tempfile::tempfile()?;
     let key = getrandom::u64().map_err(|_| io::ErrorKind::Other)?;
     let mut fields = Vec::new();
     let mut entries = Vec::new();
     let mut offset = 0;
-    for (path, name) in files {
+    for (file, name) in files {
         if window.strong_count() == 0 {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        let size = match append(&path, &mut copy, room.1 - offset) {
+        let size = match open(file).and_then(|file| append(file, &mut copy, room.1 - offset)) {
             Err(why) if skips && left_out(&why) => {
                 eprintln!("A file input leaves out `{name}`: {why}");
                 // A lock can end the read after some bytes.
@@ -315,10 +390,11 @@ fn copy(
                 copy.seek(io::SeekFrom::Start(offset))?;
                 continue;
             }
-            size => size?,
+            size => size.map_err(|why| io::Error::new(why.kind(), format!("“{name}”: {why}")))?,
         };
         if entries.len() == room.0 {
-            return Err(io::ErrorKind::QuotaExceeded.into());
+            let why = format!("A window holds {MAX_FILES} files at most.");
+            return Err(io::Error::new(io::ErrorKind::QuotaExceeded, why));
         }
         let id = format!("app:/tmp/picked/{key:016x}/{}", entries.len());
         let mime = filter::mime(name.rsplit('/').next().unwrap());
@@ -353,12 +429,12 @@ fn each_file_counts_towards_the_remaining_window_budget() {
     let file = root.path().join("part");
     std::fs::write(&file, b"abc").unwrap();
     let files = named(vec![file.clone(), file]).unwrap();
-    assert!(copy(files.clone(), false, (2, 5), &window).is_err());
-    let batch = copy(files.clone(), false, (2, 6), &window).unwrap();
+    assert!(copy(files.clone(), open, false, (2, 5), &window).is_err());
+    let batch = copy(files.clone(), open, false, (2, 6), &window).unwrap();
     assert_eq!(batch.entries[1].1, 3..6);
     drop(slot);
     assert!(
-        copy(files, false, (2, 6), &window).is_err(),
+        copy(files, open, false, (2, 6), &window).is_err(),
         "the window closed"
     );
 }
@@ -512,8 +588,8 @@ fn a_folder_leaves_out_a_file_with_locked_bytes() {
     locked.lock().unwrap();
     let files = named(paths.into()).unwrap();
     let window = Arc::downgrade(&slot);
-    assert!(copy(files.clone(), false, (3, 9), &window).is_err());
-    let batch = copy(files, true, (3, 9), &window).unwrap();
+    assert!(copy(files.clone(), open, false, (3, 9), &window).is_err());
+    let batch = copy(files, open, true, (3, 9), &window).unwrap();
     let spans: Vec<_> = batch.entries.iter().map(|(_, span)| span.clone()).collect();
     assert_eq!(spans, [0..1, 1..2]);
     assert_eq!(batch.copy.metadata().unwrap().len(), 2);

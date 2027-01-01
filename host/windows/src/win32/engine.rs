@@ -35,14 +35,25 @@ pub(super) fn engine<C: crate::Sources>(
     let shared = app.calls.preview_files();
     #[cfg(feature = "sounds")]
     let sounds = app.calls.sounds().cloned();
+    #[cfg(feature = "drops")]
+    let mut dropped = targets
+        .tree
+        .drops
+        .is_some()
+        .then(Box::<crate::drops::Drops>::default);
     #[cfg(feature = "controls")]
-    let mut files = exact_core_plan::needs_file_picker(app.program.app.plan())
-        .then(Box::<crate::files::Files>::default);
+    let files = exact_core_plan::needs_file_picker(app.program.app.plan());
+    #[cfg(feature = "drops")]
+    let files = files || dropped.is_some();
+    #[cfg(feature = "controls")]
+    let mut files = files.then(Box::<crate::files::Files>::default);
     let window = targets.clone();
     let wake = {
         let sender = sender.clone();
         move || tick(&window, &sender)
     };
+    #[cfg(feature = "drops")]
+    let ended = wake.clone();
     let mut display = Display::start(
         &app.program,
         app.calls,
@@ -433,6 +444,18 @@ pub(super) fn engine<C: crate::Sources>(
                     }
                 }
                 break;
+            }
+            #[cfg(feature = "drops")]
+            if let Some((dropped, files)) = dropped.as_mut().zip(files.as_mut()) {
+                if let Some(why) = display.follow_drag(dropped, files, &ended)? {
+                    targets.drop_failed(why);
+                    if unsafe { PostMessageW(handle as HWND, drops::FAILED, 0, 0) } == 0 {
+                        return Err(error("posting a failed drop"));
+                    }
+                }
+                if display.host.stale() {
+                    pending.get_or_insert_with(|| targets.capture(Input::Tick));
+                }
             }
             // The window hides only once an icon can bring it back.
             #[cfg(feature = "tray")]
