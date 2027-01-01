@@ -239,7 +239,8 @@ pub(crate) fn runtime(
     ] {
         script = script.replacen(from, &to, 1);
     }
-    if handlers || sources::queued(plan) {
+    script = crate::mutation::kept_template(plan, &script);
+    if handlers || sources::queued(plan) || plan.has_kept_mutations() {
         // A request can fail during preparation, before it reaches accountSend.
         template.after(
             crate::control_emission::choose(
@@ -263,7 +264,11 @@ pub(crate) fn runtime(
         });
         let quoted = quote(&config.to_string());
         let public = replace_once(
-            include_str!("auth-public.js"),
+            &crate::routes::select_template(
+                include_str!("auth-public.js"),
+                "kept",
+                plan.has_kept_mutations(),
+            ),
             "/*public.client*/{}",
             &format!("JSON.parse({quoted})"),
         )?;
@@ -286,7 +291,10 @@ pub(crate) fn runtime(
         "accountFetch(request,options)",
     )?;
     template.patch(
-        "const result=turn(apply(decodeReply(entry,reply)));",
+        &crate::mutation::kept_template(
+            plan,
+            "const result=/*kept.reply-open*/apply(decodeReply(entry,reply))/*kept.reply-close*/;",
+        ),
         "const result=accountReceive(entry,reply,apply);",
     )?;
     replace_once(&template, ACCOUNT_RUNTIME, &script)
@@ -300,11 +308,12 @@ mod tests;
 /// the provider's query before the window that opened it sees the code.
 pub(crate) fn publish_client(
     files: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    kept: bool,
 ) -> Result<(), String> {
     let callback = br#"<!doctype html><meta name="referrer" content="no-referrer"><link rel="icon" href="data:,"><title>Completing sign-in</title>"#;
-    let worker = include_bytes!("async-oauth.js");
+    let worker = crate::routes::select_template(include_str!("async-oauth.js"), "kept", kept);
     for (path, bytes) in [
-        (WORKER, worker.as_slice()),
+        (WORKER, worker.as_bytes()),
         ("exact-oauth.html", callback.as_slice()),
     ] {
         if files.insert(path.into(), bytes.to_vec()).is_some() {

@@ -55,6 +55,6 @@ function publicSend(request, options) {
     };
     const {method, headers, body} = options;
     clientWorker.postMessage({method, headers, body, url: new URL(request.url, location.href).href,
-      check: request.check, login: request.login, change: request.change}, [port2]);
+      /*kept{*/kept: request.kept, /*}else{*//*}kept*/check: request.check, login: request.login, change: request.change}, [port2]);
   });
 }

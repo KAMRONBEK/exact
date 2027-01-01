@@ -1,0 +1,13 @@
+check = "bun test web/tests/kept-tabs.test.mjs web/tests/kept-browser.test.mjs"
+
+builds = "The script publishes its pages through Cargo."
+
+exclusive = ["build-directory", "browser"]
+
+gate = false
+
+package = "exact-static-web"
+
+paths = ["web", "engine/kept", "contract", "plan", "tools/browser/launch.mjs"]
+
+reason = "Random events in several tabs, then a real browser: a kept order is sent once and its end is told through a lost connection, a reload, a closed tab and a change of account."

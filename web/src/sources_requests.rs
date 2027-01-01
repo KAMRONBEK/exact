@@ -54,9 +54,11 @@ pub(crate) fn carried(plan: &Plan, f: &exact_plan::FetchesRow) -> bool {
 }
 
 pub(super) fn request_helpers(plan: &Plan) -> bool {
-    plan.fetches
-        .iter()
-        .any(|f| carried(plan, f) || (!transactional(plan) && !plan.str(f.body).is_empty()))
+    plan.has_kept_mutations()
+        || plan
+            .fetches
+            .iter()
+            .any(|f| carried(plan, f) || (!transactional(plan) && !plan.str(f.body).is_empty()))
 }
 
 fn template(text: &str, names: &[&str], url: bool) -> Checked<String> {
@@ -71,6 +73,11 @@ fn template(text: &str, names: &[&str], url: bool) -> Checked<String> {
         let name = &rest[at + 1..end];
         if name.starts_with("secret:") {
             carrier(Carrier::SecretHeader)?;
+        }
+        if name == "operation" && !names.contains(&name) {
+            parts.push("operation".into());
+            rest = &rest[end + 1..];
+            continue;
         }
         let i = names
             .iter()
@@ -207,10 +214,17 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
             !plan.mutation_failures.is_empty() || queued(plan),
             ",{cause:'refused'}",
         );
-        url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({message}{cause});return new URL(origin+path).href}})({url})");
+        url = format!(
+            "((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({message}{cause});return new URL(origin+path).href}})({url})"
+        );
     }
     Ok(format!(
-        "args=>({{{}{}{}method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
+        "{}=>({{{}{}{}method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
+        if plan.fetch_uses_operation(f) {
+            "(args,operation)"
+        } else {
+            "args"
+        },
         limit(plan, f),
         pick(plan.answers_picture(f), "picture:true,"),
         (plan.facts.kept_pictures.as_ref()).map_or_else(String::new, |kept| kept.mark(plan, f)),

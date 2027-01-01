@@ -16,7 +16,7 @@ while(result!=='CommitRefused'){
   /*handlers{*/if(--remaining<0)return stopLanding();/*}else{*//*}handlers*/
   /*queues{*/if(m&&(!q||m.due<=q.next)){/*}else{*//*}queues*/
     m.due=Infinity;
-    result=/*handlers{*/runReply(m)/*}else{*/turn(m.then)/*}handlers*/;
+    result=/*handlers{*/runReply(m)/*}else{*//*kept.handler*/m.then)/*}handlers*/;
   /*queues{*/}else{
     m=q;
     m.next=Infinity;

@@ -642,11 +642,23 @@ pub(crate) fn script(
             delivery,
             [bare, draft, preparation_failures, has_kept],
         );
-        if paths.as_ref().is_some_and(|paths| paths.cache) {
-            // Reentry suspends the outer table until the nested turn accepts or refuses.
-            template.after("function turn(body){", "const p=paths;try{paths={};")?;
-            template.after("return verdict;/*}delivery*/", "}finally{paths=p}")?;
-        }
+        let cached_paths = paths.as_ref().is_some_and(|paths| paths.cache);
+        template.patch(
+            "/*paths.turn-enter*/",
+            if cached_paths {
+                "const p=paths;try{paths={};"
+            } else {
+                ""
+            },
+        )?;
+        template.patch(
+            "/*paths.turn-leave*/",
+            if cached_paths {
+                "}finally{paths=p}"
+            } else {
+                ""
+            },
+        )?;
         let template = crate::admission::auth::reply_fields(plan, &template)?;
         let template = reply_recovery(&template, reply_source, reply_cause)?;
         let template = crate::resource::request_mount(&template, plan)?;
@@ -710,6 +722,7 @@ pub(crate) fn script(
         }
         crate::admission::auth::runtime(plan, census.web_auth.as_ref(), data_module, runtime)?
     };
+    kept::writes(plan, &mut head)?;
     let runtime = crate::bindings::cache_turn(plan, &runtime, instances, data_module)?;
     let shaped = plan
         .view_nodes()
@@ -854,7 +867,7 @@ pub(crate) fn script(
         shaped,
         offsets,
     };
-    let (mut runtime, turn) = turn::wire(
+    let (runtime, turn) = turn::wire(
         plan,
         (page, census),
         build,
@@ -864,6 +877,7 @@ pub(crate) fn script(
         &derive_validation,
         runtime,
     )?;
+    let mut runtime = kept::wire(plan, &reached, runtime)?;
     let Turn {
         locals,
         window_pins,
@@ -1339,6 +1353,9 @@ pub(crate) fn script(
 mod boot;
 #[path = "mutation_gates.rs"]
 mod gates;
+#[path = "kept_mutations.rs"]
+mod kept;
+pub(crate) use kept::select as kept_template;
 #[path = "mutation_rows.rs"]
 mod rows;
 #[path = "mutation_selection.rs"]

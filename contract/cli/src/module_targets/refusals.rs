@@ -837,7 +837,7 @@ pub(crate) fn browser_refusal(target: &str) -> String {
     format!("`Browser` from `@exact/webview` is unavailable on `{target}`. Remove the view and its commands or build a standalone macOS app.")
 }
 
-/// The target's compiler accepts the words before its host can run them.
+/// A target accepts the words when its host can run them.
 pub(crate) fn kept_mutation_refusal(
     plan: &Plan,
     target: &str,
@@ -855,6 +855,9 @@ pub(crate) fn kept_mutation_refusal(
             "Rebuild this plan. An operation slot or marker requires a kept mutation row.".into(),
             Span::point(1, 1),
         ));
+    }
+    if target == "web" {
+        return None;
     }
     let row = plan.kept_mutations.first()?;
     let name = plan.str(plan.mutations[row.mutation.0 as usize].name);

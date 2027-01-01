@@ -265,6 +265,7 @@ fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
             .iter()
             .copied()
             .chain(others.map(|slot| slot.0))
+            .chain(plan.kept_mutations.iter().map(|row| row.operation.0))
             .collect()
     })
 }

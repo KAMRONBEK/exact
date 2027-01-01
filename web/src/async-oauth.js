@@ -167,9 +167,9 @@ async function dispatch(data, port, controller) {
     referrerPolicy: 'no-referrer'});
   if (token && data.login === login && Date.now() >= expires) watchExpiry();
   if (token && response.status === 401 && data.login === login) clear();
-  if (data.login !== login) return port.postMessage({changed: true});
+  if (data.login !== login/*kept{*/ && !data.kept/*}else{*//*}kept*/) return port.postMessage({changed: true});
   const stream = response.body;
-  port.postMessage({login, status: response.status, stream}, stream ? [stream] : []);
+  port.postMessage({login/*kept{*/: data.login/*}else{*//*}kept*/, status: response.status, stream}, stream ? [stream] : []);
 }
 self.onmessage = ({data, ports: [port]}) => {
   if (!config) {

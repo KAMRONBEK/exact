@@ -339,7 +339,7 @@ fn the_transaction_selects_owners_failure_handlers_and_newest_sends() {
         let source = request_template(include_str!("mutation.js"), |choice| {
             choice == "writes" || chosen.contains(&choice)
         });
-        crate::routes::select_template(&source, "delivery", true)
+        super::super::kept::plain(&crate::routes::select_template(&source, "delivery", true))
     };
     let newest = emit(&[]);
     let queued = emit(&["queues", "scheduled"]);

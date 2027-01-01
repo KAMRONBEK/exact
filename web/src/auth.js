@@ -336,7 +336,7 @@ function accountHeard(data){
 function accountReceive(entry,reply,apply){
   const answer=decodeReply(entry,reply),request=entry.request;
   if(request.check)return accountConfirm(request,answer.raw,answer.failure?.[1]);
-  const result=turn(apply(answer));
+  const result=/*kept.reply-open*/apply(answer)/*kept.reply-close*/;
   if(request.change){
     if(entry.source===accountSignIn&&!answer.failure){
       const next=accountContinue(answer.raw);

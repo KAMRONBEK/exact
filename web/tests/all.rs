@@ -65,6 +65,8 @@ mod headings;
 mod height_drag;
 #[path = "inherited_dials.rs"]
 mod inherited_dials;
+#[path = "kept_mutations.rs"]
+mod kept_mutations;
 #[path = "keyed-stack.rs"]
 mod keyed_stack;
 #[path = "list_decl.rs"]

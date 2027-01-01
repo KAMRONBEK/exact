@@ -165,6 +165,7 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
         _ => true,
     };
     let mut codes = Vec::new();
+    codes.extend(plan.kept_mutations.iter().map(|row| row.owner));
     let mut hidden = Vec::new();
     for (_, node) in plan.view_nodes() {
         let shown = visible(node.arm);

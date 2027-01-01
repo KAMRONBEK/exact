@@ -13,10 +13,10 @@ component App:
 "#;
 
 #[test]
-fn every_target_refuses_kept_mutations_at_the_declaration() {
+fn native_targets_refuse_kept_mutations_at_the_declaration() {
     let app = App::new();
     let path = app.write("app.contract", APP);
-    for target in ["web", "ios", "macos", "android", "linux", "windows", "tvos"] {
+    for target in ["ios", "macos", "android", "linux", "windows", "tvos"] {
         let errors = contract::CompileSession::new()
             .check_target(&path, Some(target), &mut Default::default())
             .err()
@@ -27,6 +27,15 @@ fn every_target_refuses_kept_mutations_at_the_declaration() {
         assert_eq!(e.span.line, 5, "{target}: {e:?}");
         assert!(e.message.contains("Remove `keep`"));
     }
+}
+
+#[test]
+fn web_pages_accept_kept_mutations() {
+    let app = App::new();
+    let path = app.write("app.contract", APP);
+    contract::CompileSession::new()
+        .check_target(&path, Some("web"), &mut Default::default())
+        .unwrap_or_else(|error| panic!("{error:?}"));
 }
 
 #[test]

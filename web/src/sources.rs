@@ -414,7 +414,7 @@ const RECORD: &str = "function $record(v,fields){if(!v||typeof v!=='object'||Arr
 const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
 pub(crate) fn helpers(plan: &Plan) -> String {
-    let pointer = pick(has_pointers(plan), POINTER);
+    let pointer = pick(has_pointers(plan) || plan.has_kept_mutations(), POINTER);
     let requests = pick(request_helpers(plan), REQUEST_HELPERS);
     let record = pick(has_record(plan), RECORD);
     let skip = pick(plan.has_skipped_lists(), skipped::HELPER);
@@ -642,7 +642,10 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
     }
     let paths = (plan.refusals.iter()).any(|row| plan.str(row.field).starts_with('/'));
     // The decoders already carry the reader when a source selects its answer with `pointer`.
-    runtime.push_if(paths && !has_pointers(plan), POINTER);
+    runtime.push_if(
+        paths && !has_pointers(plan) && !plan.has_kept_mutations(),
+        POINTER,
+    );
     let failure = select_template(include_str!("http-failure.js"), "refusal-path", paths);
     let mut failure = select_template(&failure, "refusal", fallback);
     if writes {

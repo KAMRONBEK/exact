@@ -41,15 +41,23 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String) -> Result<String, String> {
             &format!("const answer=feedAnswer(entry,reply),request=entry.request;{UNCHANGED}"),
         )?;
         runtime.patch(
-            "const result=turn(apply(answer));",
-            &format!("const result=turn(apply(answer));{REFUSED}"),
+            &crate::mutation::kept_template(
+                plan,
+                "const result=/*kept.reply-open*/apply(answer)/*kept.reply-close*/;",
+            ),
+            &crate::mutation::kept_template(
+                plan,
+                &format!(
+                    "const result=/*kept.reply-open*/apply(answer)/*kept.reply-close*/;{REFUSED}"
+                ),
+            ),
         )?;
     } else {
         runtime.patch(
-            "const result=turn(apply(decodeReply(entry,reply)));",
-            &format!(
-                "const answer=feedAnswer(entry,reply);{UNCHANGED}const result=turn(apply(answer));{REFUSED}"
-            ),
+            &crate::mutation::kept_template(plan, "const result=/*kept.reply-open*/apply(decodeReply(entry,reply))/*kept.reply-close*/;"),
+            &crate::mutation::kept_template(plan, &format!(
+                "const answer=feedAnswer(entry,reply);{UNCHANGED}const result=/*kept.reply-open*/apply(answer)/*kept.reply-close*/;{REFUSED}"
+            )),
         )?;
     }
     let request = if sources::tracks_inputs(plan) {

@@ -1167,7 +1167,7 @@ fn prepare_inner(
     if admission::auth::declared(&plan)
         && census.web_auth.as_ref().is_some_and(|a| a.pkce.is_some())
     {
-        admission::auth::publish_client(&mut files)
+        admission::auth::publish_client(&mut files, plan.has_kept_mutations())
             .map_err(input_error("Move the colliding route or asset"))?;
     }
     let static_route_reasons = native_route::settle_reasons(

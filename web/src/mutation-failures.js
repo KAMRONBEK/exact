@@ -15,9 +15,9 @@ function recordReply(m, failure/*keys{*/, key/*}else{*//*}keys*//*replies{*/, va
 function runReply(m) {
   /*replies{*/const [error, value/*keys{*/, key/*}else{*//*}keys*/] = m.completed?.shift() ?? [];/*}else{*//*keys{*/const [error, key] = m.completed?.shift() ?? [];/*}else{*/const error = m.completed?.shift();/*}keys*//*}replies*/
   if (m.completed?.length) m.due = sample();
-  /*replies{*/if (!error && m.takes) return turn(mode => m.then(value, /*keys{*/key, /*}else{*//*}keys*/mode));/*}else{*//*}replies*/
-  if (!error) return turn(m.then);
-  return turn(mode => {
+  /*replies{*/if (!error && m.takes) return /*kept.value-handler*/mode => m.then(value, /*keys{*/key, /*}else{*//*}keys*/mode));/*}else{*//*}replies*/
+  if (!error) return /*kept.handler*/m.then);
+  return /*kept.failure-handler*/mode => {
     m.failed(error, /*keys{*/key, /*}else{*//*}keys*/mode);
     edits = edits.filter(([i, value]) => {
       if (value !== null || mutations[/*instances{*/i<0?~i:/*}else{*//*}instances*/writes[i]] !== m) return true;
@@ -29,7 +29,7 @@ function runReply(m) {
 
 /*preparation{*/
 const sends = [];
-function send(index,source,args/*keys{*/,key/*}else{*//*}keys*/){
+function send(index,source,args/*keys{*/,key/*}else{*//*}keys*/){/*kept.send*/
   sends.push([index, source, args/*keys{*/, key/*}else{*//*}keys*/]);
 }
 
