@@ -291,6 +291,33 @@ The web, Android, Linux, Windows and standalone iOS and macOS apps run it. `exac
 - `then=` can give the action values, as in `then=advance(card.id)`. They are the values at the time of the call.
 - An action cannot name itself. To repeat a motion, use `keyframes` with `infinite`.
 
+When a name occurs twice, Exact pairs entries from the end of the list. Press Start, then Add while the pulse is running. The last pulse keeps its clock. Only the new 200 ms pulse delays `done`. Pressing Add again without changing the list runs `done` right away.
+
+```contract
+keyframes pulse:
+  from opacity=0
+  to opacity=1
+component App:
+  state playing = false
+  state added = false
+  state count = 0
+  action start:
+    playing = true
+    added = false
+  action add:
+    added = true
+    motion("card", then=done)
+  action done:
+    count = count + 1
+  view:
+    column:
+      box id="card" width=80 height=40 background-color="AccentColor"
+        animation=(added ? "pulse 200ms linear, pulse 2s linear" : playing ? "pulse 2s linear" : "none")
+      button "Start" testId="start" press=start
+      button "Add" testId="add" press=add
+      text `Finished ${count}`
+```
+
 ### Animate a drawing
 
 A `transition` on an SVG element animates the values that the same element binds. This ring for iOS and Android follows `done`, and a change during the 400 ms goes on from what the ring shows.

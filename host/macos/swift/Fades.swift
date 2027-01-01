@@ -416,17 +416,19 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       #else
         let turn: Turn? = nil
       #endif
-      let continuing = !newStart && !wasDriven
+      func prior(_ i: Int) -> Int? {
+        guard !newStart, !wasDriven, let old else { return nil }
+        return decoded.enter.predecessor(i, in: old.enter)
+      }
       let clocks =
         driven
         ? []
         : decoded.enter.enumerated().map { i, spec -> Clock in
           var elapsed = sinceStart ?? 0
-          if continuing, let old, old.enter.indices.contains(i),
-            start.ms == nil || (spec.paused && old.clocks[i].pause != nil),
-            Self.sameSpecIgnoringPaused(old.enter[i], spec)
+          if let old, let j = prior(i),
+            start.ms == nil || (spec.paused && old.clocks[j].pause != nil)
           {
-            elapsed = old.clocks[i].pause ?? (now - old.clocks[i].start)
+            elapsed = old.clocks[j].pause ?? (now - old.clocks[j].start)
           }
           return (now - elapsed, spec.paused ? elapsed : nil)
         }
@@ -449,15 +451,37 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         if driven, let turn {
           play([], layer, basis, now, fill: fill, clocks: [], turn: turn)
         } else if !driven {
+          var watched = 0
+          func watch(_ i: Int, _ animation: CAAnimation?) {
+            let previous = prior(i).flatMap { old?.enter[$0] }
+            let resumes = previous.map { !$0.paused && !$0.infinite } ?? false
+            if animation != nil || resumes {
+              watchEntry(host, id, animation, decoded.enter.entryKey(i), resumes)
+            }
+          }
           play(
             decoded.enter, layer, basis, now, fill: fill, clocks: clocks, channels: channels,
             turn: turn
-          ) {
-            animation, key, i in
-            watchEntry(
-              host, id, animation, key,
-              continuing && old?.enter.indices.contains(i) == true
-                && old?.enter[i] == decoded.enter[i])
+          ) { animation, i in
+            guard watchesEntries(host), watched & (1 << i) == 0 else { return }
+            watched |= 1 << i
+            watch(i, animation)
+          }
+          if watchesEntries(host), !reduced {
+            for (i, spec) in decoded.enter.enumerated()
+            where watched & (1 << i) == 0 && !spec.paused && !spec.infinite {
+              let end = clocks[i].start + Double(spec.delayMs) / 1000 + spec.activeDuration
+              if end <= now {
+                watch(i, nil)
+              } else {
+                // The last writer paints the property. An earlier entry still has its own end.
+                let clock = CAAnimationGroup()
+                clock.beginTime = now
+                clock.duration = end - now
+                watch(i, clock)
+                layer.add(clock, forKey: "exact.keyframe.\(i).clock")
+              }
+            }
           }
         }
       }
@@ -477,7 +501,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     _ specs: [MotionAnimSpec], _ layer: CALayer, _ b: Basis, _ now: Double, fill: CALayer? = nil,
     clocks: [Clock]? = nil,
     channels: Channels? = nil, turn: Turn? = nil,
-    observe: (CAAnimation, String, Int) -> Void = { _, _, _ in }
+    observe: (CAAnimation, Int) -> Void = { _, _ in }
   ) {
     let writers = channels ?? Channels(specs)
     let prefix = clocks == nil ? "exact.exit" : "exact.keyframe"
@@ -517,7 +541,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         specs[i], layer, key, elapsed, paused != nil || specs[i].paused, b.reduced, clocks == nil,
         now, track, resting, lerp, encode, adapt, first: first
       ) {
-        if !specs[i].infinite { observe($0, key, i) }
+        if !specs[i].infinite { observe($0, i) }
       }
     }
     if let i = specs.lastIndex(where: { !$0.transforms.isEmpty }) {
@@ -564,7 +588,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           hold.fillMode = delayed ? .backwards : .both
           hold.isRemovedOnCompletion = delayed
           hold.values = [value, value]
-          if delayed { observe(hold, key, i) }
+          if delayed { observe(hold, i) }
           layer.add(hold, forKey: key)
         }
         if delayed { fill(at: now + delay) }
@@ -577,7 +601,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           anim.isRemovedOnCompletion = true
           fill(at: anim.beginTime + spec.activeDuration)
         }
-        if !spec.infinite { observe(anim, key, i) }
+        if !spec.infinite { observe(anim, i) }
         layer.add(anim, forKey: key)
       }
     }
@@ -1003,6 +1027,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 }
 
 @inline(__always) private func macExitResult<T>(_: T, _: UInt32) -> (Bool) -> Void { { _ in } }
+@inline(__always) private func watchesEntries<T>(_: T) -> Bool { false }
 @inline(__always) private func watchEntry<T>(
-  _: T, _: UInt32, _: CAAnimation, _: String, _: @autoclosure () -> Bool
+  _: T, _: UInt32, _: CAAnimation?, _: String, _: Bool
 ) {}

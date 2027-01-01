@@ -11,10 +11,9 @@ fn ended(over: bool) -> &'static str {
 }
 
 impl HybridGestureSession {
-    /// The motions of `node` at `now` that end by themselves, one to a line: a property and its
-    /// target, or the name of an animation. One that has come to its end is there too, with
-    /// ` ended` after it. `starting` is the row of keyframes that the box takes up with its next
-    /// frame, in place of those that it has.
+    /// One line per property and target or animation name, in list order. The suffix is
+    /// ` ended` for a completed track and ` inactive` for one that cannot end by itself.
+    /// `starting` replaces the animation list with the one due on the next frame.
     pub fn tracks(&mut self, node: u64, now: f64, starting: Option<&str>) -> String {
         if now > self.engine.now() {
             let _ = self.engine.advance(now);
@@ -44,16 +43,23 @@ impl HybridGestureSession {
     fn write_animations(&self, out: &mut String, node: u64, starting: Option<&str>) {
         let now = self.engine.sample_time();
         let plays = self.engine.animation_plays(node);
-        // Whether it has ended, unless it cannot end by itself.
-        let over = |play: &exact_motion::AnimationPlay| {
-            let end = play.end_at(now);
-            (play.hold.is_none() && end.is_finite()).then_some(end <= now)
+        // Paused and endless entries occupy a position when pairing names, but have no answer.
+        let mut entry = |name: &str, paused: bool, end: f64, elapsed: f64| {
+            let suffix = if paused || !end.is_finite() {
+                " inactive"
+            } else {
+                ended(end <= elapsed)
+            };
+            let _ = writeln!(out, "@{name}{suffix}");
         };
         let Some(wire) = starting else {
             for play in plays {
-                if let Some(over) = over(play) {
-                    let _ = writeln!(out, "@{}{}", play.animation.name, ended(over));
-                }
+                entry(
+                    &play.animation.name,
+                    play.hold.is_some(),
+                    play.end_at(now),
+                    now,
+                );
             }
             return;
         };
@@ -65,18 +71,19 @@ impl HybridGestureSession {
         if motion.timeline.is_some_and(|t| t.consumer != 0) {
             return;
         }
-        for animation in motion.enter.iter().map(crate::keyframes::animation) {
-            // An animation that the box already has goes on, or has ended.
-            let over = match plays.iter().find(|p| p.animation.name == animation.name) {
-                Some(play) => over(play),
-                None => {
-                    let end = animation.end_time();
-                    (!animation.paused && end.is_finite()).then_some(end <= 0.)
-                }
-            };
-            if let Some(over) = over {
-                let _ = writeln!(out, "@{}{}", animation.name, ended(over));
-            }
+        for (index, spec) in motion.enter.iter().enumerate() {
+            let animation = crate::keyframes::animation(spec);
+            let later = motion.enter[index + 1..]
+                .iter()
+                .filter(|a| a.name == spec.name)
+                .count();
+            let elapsed = plays
+                .iter()
+                .rev()
+                .filter(|p| p.animation.name == spec.name)
+                .nth(later)
+                .map_or(0., |play| exact_motion::AnimationPlay::local(play, now));
+            entry(&spec.name, animation.paused, animation.end_time(), elapsed);
         }
     }
 
@@ -265,7 +272,30 @@ mod tests {
     }
 
     #[test]
-    fn only_an_animation_that_ends_by_itself_is_a_track() {
+    fn pending_entries_pair_from_the_end_and_use_the_new_timing() {
+        let mut session = HybridGestureSession::new(8.);
+        let pulse = ("pulse", false, false);
+        let single = row(&[pulse]);
+        let both = row(&[pulse, pulse]);
+        session.play_keyframes(2, &single, 0., false).unwrap();
+        assert_eq!(
+            session.tracks(2, 0.4, Some(&both)),
+            "@pulse\n@pulse ended\n"
+        );
+        session.play_keyframes(2, &both, 0.4, false).unwrap();
+        assert_eq!(session.tracks(2, 0.5, None), "@pulse\n@pulse ended\n");
+        assert_eq!(session.tracks(2, 0.5, Some(&single)), "@pulse ended\n");
+        let mut faster = crate::keyframes::wire::decode_base64_wire(&both).unwrap();
+        faster.enter[0].duration_ms = 20.;
+        let wire = encode_base64_motion(&faster.enter, &[], None).unwrap();
+        assert_eq!(
+            session.tracks(2, 0.55, Some(&wire)),
+            "@pulse ended\n@pulse ended\n"
+        );
+    }
+
+    #[test]
+    fn entries_without_an_end_are_inactive() {
         let mut session = HybridGestureSession::new(8.);
         let wire = row(&[
             ("enter", false, false),
@@ -273,13 +303,22 @@ mod tests {
             ("wait", false, true),
         ]);
         // The box starts them with its next frame.
-        assert_eq!(session.tracks(2, 0., Some(&wire)), "@enter\n");
+        assert_eq!(
+            session.tracks(2, 0., Some(&wire)),
+            "@enter\n@spin inactive\n@wait inactive\n"
+        );
         assert!(session.play_keyframes(2, &wire, 0., false).is_some());
-        assert_eq!(session.tracks(2, 0.25, None), "@enter\n");
+        assert_eq!(
+            session.tracks(2, 0.25, None),
+            "@enter\n@spin inactive\n@wait inactive\n"
+        );
         // The next row keeps one animation, and has one more that is yet to start.
         let next = row(&[("enter", false, false), ("leave", false, false)]);
         assert_eq!(session.tracks(2, 0.25, Some(&next)), "@enter\n@leave\n");
-        assert_eq!(session.tracks(2, 0.31, None), "@enter ended\n");
+        assert_eq!(
+            session.tracks(2, 0.31, None),
+            "@enter ended\n@spin inactive\n@wait inactive\n"
+        );
         assert_eq!(
             session.tracks(2, 0.31, Some(&next)),
             "@enter ended\n@leave\n"

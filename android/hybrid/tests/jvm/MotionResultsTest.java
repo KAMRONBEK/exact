@@ -373,7 +373,46 @@ final class MotionResultsTest {
         trial.quiet();
     }
 
+    private static void eachEntryKeepsItsOwnEnd() {
+        var added = new MotionResultsTest();
+        plays("@pulse");
+        added.update(() -> plays("@pulse", "@pulse"), 7, CARD);
+        same(List.of(), added.frame(), "the new first pulse is playing");
+        plays("@pulse ended", "@pulse");
+        added.frame();
+        same(List.of("7 finished at 2"), added.frame(), "only the new pulse counts");
+        added.quiet();
+
+        var original = new MotionResultsTest();
+        original.update(() -> plays("@pulse"), 7, CARD);
+        original.update(() -> plays("@pulse", "@pulse"));
+        same(List.of(), original.frame(), "the original pulse is still playing");
+        plays("@pulse", "@pulse ended");
+        original.frame();
+        same(List.of("7 finished at 3"), original.frame(), "the new pulse cannot delay the original");
+        original.quiet();
+
+        var removed = new MotionResultsTest();
+        removed.update(() -> plays("@pulse", "@pulse"), 7, CARD);
+        removed.update(() -> plays("@pulse"));
+        same(List.of("7 cancelled at 3"), removed.frame(), "the first pulse was removed");
+        removed.quiet();
+
+        var paused = new MotionResultsTest();
+        paused.update(() -> plays("@pulse", "@pulse inactive"), 7, CARD);
+        paused.update(() -> plays("@pulse"));
+        same(List.of("7 cancelled at 3"), paused.frame(), "the paused entry kept the last slot");
+        paused.quiet();
+
+        var shorter = new MotionResultsTest();
+        shorter.update(() -> plays("@pulse"), 7, CARD);
+        shorter.update(() -> plays("@pulse ended"));
+        same(List.of("7 finished at 3"), shorter.frame(), "the new end has passed");
+        shorter.quiet();
+    }
+
     static void run() {
+        eachEntryKeepsItsOwnEnd();
         removingACardFromASheetCancelsItsMotion();
         refusesTheTicketWithTheScene();
         destroyingThePageStopsTheAnswer();

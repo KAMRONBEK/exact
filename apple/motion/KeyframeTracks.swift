@@ -187,6 +187,26 @@ struct ResolvedTrack<T> {
   let timings: [CAMediaTimingFunction]
 }
 
+// CSS Animations pairs entries of each name from the end of the list.
+extension Array where Element == MotionAnimSpec {
+  private func laterEntries(_ index: Int) -> Int {
+    self[(index + 1)...].count { $0.name == self[index].name }
+  }
+
+  func entryKey(_ index: Int) -> String {
+    "\(laterEntries(index)).\(self[index].name)"
+  }
+
+  func predecessor(_ index: Int, in old: [MotionAnimSpec]) -> Int? {
+    var skip = laterEntries(index)
+    for i in old.indices.reversed() where old[i].name == self[index].name {
+      if skip == 0 { return i }
+      skip -= 1
+    }
+    return nil
+  }
+}
+
 @MainActor protocol AppleKeyframeTracks {}
 
 extension AppleKeyframeTracks {

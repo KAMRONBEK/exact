@@ -38,6 +38,9 @@ keyframes swing:
   from scale="0.5 0.25" rotate="-90deg" translate="50% 0"
 
 component App:
+  state playing = "none"
+  action setPlay(value: string):
+    playing = value
   state shown = true
   action toggle:
     let next = !shown
@@ -150,3 +153,7 @@ component App:
           box id="gone" testId="gone" width=40 height=10 background-color="red" -exact-exit-animation="grow 600ms linear both"
       box testId="plain" width=32 height=10 border-radius=4 animation="appear 30s linear"
       box testId="scheme" background-color="Canvas" width=40 height=10 border-radius=4 animation="scheme 30s linear forwards"
+      box testId="repeat" width=20 height=20 background-color="red"
+        animation=(playing == "single" ? "dim 10s" : playing == "pair" ? "dim 200ms, dim 10s" : playing == "short" ? "dim 100ms" : playing == "longFirst" ? "dim 10s, dim 100ms" : playing == "delay" ? "dim 0ms linear 250ms both" : playing == "unfilled" ? "dim 0ms linear 250ms" : "none")
+      for choice in ["single", "pair", "short", "longFirst", "delay", "unfilled", "none"] key=choice:
+        button choice testId=`play-${choice}` press=setPlay(choice)

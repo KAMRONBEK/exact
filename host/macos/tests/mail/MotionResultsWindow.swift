@@ -378,5 +378,6 @@ extension ExactMacAppDelegate {
       until("tick did not publish") { text("count") == "1" }
       for layer in layers("fade") { layer.removeAllAnimations() }
     }
+    checkRepeatedEntries(host, find("repeat")!) { press("play-" + $0) }
   }
 }
