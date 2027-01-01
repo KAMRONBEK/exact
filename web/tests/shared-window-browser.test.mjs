@@ -290,3 +290,240 @@ published('only the mounted list reports its edge', 'window-edges', edges, '/', 
   await page.getByTestId('f1').evaluate(list => { list.scrollTop = 0; });
   await page.getByRole('button', {name: 'f1 row 0 1', exact: true}).waitFor();
 });
+
+// In each pair, one list has stateful rows and the other has plain text.
+// Both alternate between 36 and 40 px.
+// The first list's edge action appends only to the second pair.
+const single = follow => `component App:
+  state count = 100
+  state loads = ""
+  action load(id: string):
+    if id == "0":
+      count = 110
+    loads = \`\${loads}\${id}\`
+  view:
+    column:
+      text loads testId="loads"
+${[0, 1, 2, 3].map(i => `      Feed(id="f${i}", more=load("${i}")):
+        for n in range(${i < 2 ? 100 : 'count'}) key=n:
+          column padding-bottom=(n % 2 * 4):
+            ${i % 2 ? 'text n.toString() min-height=36' : 'Tall(name=n.toString())'}`).join('\n')}
+${counter('Tall', 'min-height=36')}component Feed(id: string, more: action):
+  slot
+  view:
+    list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30 reachend=more scrollFollowEnd=${follow}:
+      children
+`;
+const landings = page => page.evaluate(() => [...document.querySelectorAll('[data-testid^=f]')].map(list => {
+  const bottom = list.getBoundingClientRect().bottom;
+  const row = [...list.querySelectorAll('[aria-posinset]')].find(row => row.getBoundingClientRect().bottom === bottom);
+  return [row?.ariaPosInSet, row?.ariaSetSize, list.scrollTop + list.clientHeight === list.scrollHeight];
+}));
+for (const follow of [false, true]) {
+  const source = single(follow), destination = follow ? '110' : '100';
+  const unchanged = ['100', '100', true], appended = [destination, '110', follow];
+  published(`a neighbour appends during a jump with scrollFollowEnd=${follow}`, `window-single-${follow}`, source, '/', async page => {
+    await settle(page);
+    await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      for (const list of document.querySelectorAll('[data-testid^=f]')) list.scrollTop = list.scrollHeight;
+    });
+    await page.waitForFunction(() => document.querySelector('[data-testid=loads]').textContent.includes('0'));
+    await settle(page);
+    expect(await landings(page)).toEqual([unchanged, unchanged, appended, appended]);
+  });
+
+  published(`a neighbour appends during End with scrollFollowEnd=${follow}`, `window-key-${follow}`, source, '/', async page => {
+    await settle(page);
+    const target = page.getByTestId('f2');
+    await target.locator('button').first().click();
+    await page.evaluate(() => addEventListener('keydown', () => {
+      const list = document.querySelector('[data-testid=f0]');
+      list.scrollTop = list.scrollHeight;
+    }, {once: true}));
+    await page.keyboard.press('End');
+    await target.locator(`[aria-posinset="${destination}"][aria-setsize="110"]`).waitFor();
+    await settle(page);
+    expect((await landings(page))[2]).toEqual(appended);
+  });
+}
+
+// The rows of the first list need no measurement, so its edge action runs before the browser
+// measures the last rows of the others.
+const list = (id, rest, rows) => `      list testId="${id}" height=90 listStyle="none" virtualized=true ${rest}:
+        for n in range(${id === 'kept' ? 100 : 'count'}) key=n:
+          ${rows}`;
+const uneven = `column padding-bottom=(n % 2 * 4):
+            text n.toString() min-height=36`;
+const early = `component App:
+  state count = 100
+  action add:
+    count = count + 10
+  view:
+    column:
+      button "Add" press=add
+${list('fixed', 'reachend=add', 'text n.toString() height=30')}
+${list('taller', 'estimated-item-height=30', uneven)}
+${list('shorter', 'estimated-item-height=60', 'text n.toString() min-height=24')}
+${list('kept', 'estimated-item-height=30 keep-mounted=[99]', uneven)}
+`;
+const landing = (page, id) => page.getByTestId(id).evaluate(list => {
+  const last = [...list.querySelectorAll('[aria-posinset]')]
+    .find(row => row.getBoundingClientRect().bottom === list.getBoundingClientRect().bottom);
+  return [last?.ariaPosInSet, last?.ariaSetSize];
+});
+published('a jump ends at its row when rows arrive first, are shorter or are mounted', 'window-early', early, '/', async page => {
+  await settle(page);
+  await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    for (const list of document.querySelectorAll('[data-testid]')) list.scrollTop = list.scrollHeight;
+  });
+  await page.locator('[data-testid=taller] [aria-setsize="110"]').first().waitFor();
+  await settle(page);
+  expect(await Promise.all(['taller', 'shorter', 'kept'].map(id => landing(page, id))))
+    .toEqual([['100', '110'], ['100', '110'], ['100', '100']]);
+});
+
+published('End goes to the last row before the list has drawn its rows', 'window-early', early, '/', async page => {
+  const End = async () => {
+    await page.getByTestId('taller').evaluate(list => {
+      list.tabIndex = 0;
+      list.focus();
+    });
+    await page.keyboard.press('End');
+  };
+  await page.addInitScript(() => {
+    const frame = requestAnimationFrame, held = [];
+    window.requestAnimationFrame = run => held.push(run);
+    window.draw = () => {
+      window.requestAnimationFrame = frame;
+      held.forEach(run => frame(run));
+    };
+    // This listener runs before those of the page.
+    addEventListener('keydown', () => window.beforeKey?.(), {capture: true});
+  });
+  await page.reload();
+  await End();
+  await page.waitForFunction(() => document.querySelector('[data-testid=taller]').scrollTop > 0, null, {polling: 20});
+  await page.evaluate(() => draw());
+  await page.locator('[data-testid=taller] [aria-posinset="100"]').waitFor();
+  await settle(page);
+  expect(await landing(page, 'taller')).toEqual(['100', '100']);
+
+  // Rows that arrive with the key are in the list before its next frame.
+  await page.getByTestId('taller').evaluate(list => { list.scrollTop = 0; });
+  await settle(page);
+  await page.evaluate(() => { window.beforeKey = () => document.querySelector('button').click(); });
+  await End();
+  await page.locator('[data-testid=taller] [aria-posinset="110"]').waitFor();
+  await settle(page);
+  expect(await landing(page, 'taller')).toEqual(['110', '110']);
+});
+
+const tail = (attributes, rows) => `component App:
+  state count = 100
+  view:
+    column:
+${list('tail', attributes, rows)}
+`;
+const pressEnd = async page => {
+  await page.getByTestId('tail').evaluate(list => {
+    list.tabIndex = 0;
+    list.focus();
+    window.ended = new Promise(resolve => list.addEventListener('scrollend', () => resolve(), {once: true}));
+  });
+  await page.keyboard.press('End');
+  await page.evaluate(() => window.ended);
+  await settle(page);
+};
+
+const loading = tail('estimated-item-height=60', `column:
+            if n == 99:
+              image "/row.svg" width=60 alt=""
+            else:
+              text n.toString() height=60`);
+published('End follows the last image when the preceding row shrinks', 'window-image-end', loading, '/', async page => {
+  await page.route('**/row.svg', () => {});
+  await settle(page);
+  await pressEnd(page);
+  await page.getByTestId('tail').evaluate(list => {
+    // Give the image its size in the same frame that the browser clamps the scroll offset.
+    const height = list.scrollHeight;
+    new MutationObserver((_, observer) => {
+      if (list.scrollHeight >= height) return;
+      observer.disconnect();
+      list.querySelector('img').style.height = '144px';
+    }).observe(list, {attributes: true, attributeFilter: ['style'], subtree: true});
+    list.querySelector('[aria-posinset="99"]').firstElementChild.style.height = '24px';
+  });
+  await page.locator('img').waitFor();
+  await settle(page);
+  expect(await landing(page, 'tail')).toEqual(['100', '100']);
+});
+
+const snapping = tail('estimated-item-height=30 scroll-snap-type="y mandatory" padding-bottom=20',
+  `column scroll-snap-align="start" padding-bottom=(n % 2 * 4):
+            text n.toString() min-height=120`);
+published('End accepts the snap point of a measured last row', 'window-snap-end', snapping, '/', async page => {
+  const list = page.getByTestId('tail');
+  await settle(page);
+  await list.evaluate(list => { list.scrollTop = list.scrollHeight; });
+  await list.locator('[aria-posinset="100"]').waitFor();
+  await settle(page);
+  await scroll('tail', 0)(page);
+  await settle(page);
+  await list.evaluate(list => {
+    const move = list.scrollTo.bind(list);
+    window.ends = [];
+    list.scrollTo = options => {
+      if (options.behavior === 'instant' && options.top === list.scrollHeight - list.clientHeight) {
+        window.ends.push(options.top);
+      }
+      move(options);
+    };
+  });
+  await pressEnd(page);
+  await list.locator('[aria-posinset="100"]').waitFor();
+  await settle(page);
+  const ends = await page.evaluate(() => window.ends);
+  expect(ends.length).toBeGreaterThan(0);
+  expect(ends.length).toBe(new Set(ends).size);
+});
+
+const following = `component App:
+  state count = 100
+  action trim:
+    count = 90
+  view:
+    column:
+      button "Trim" press=trim
+${list('tail', 'estimated-item-height=30 scrollFollowEnd=true', uneven)}
+`;
+published('Home keeps its destination when the tail changes after scrollend', 'window-home', following, '/', async page => {
+  const list = page.getByTestId('tail');
+  await settle(page);
+  await scroll('tail', 1234)(page);
+  await settle(page);
+  await list.evaluate(list => {
+    list.tabIndex = 0;
+    list.focus();
+    const frame = requestAnimationFrame, held = [];
+    let hold = false;
+    window.requestAnimationFrame = run => frame(time => hold ? held.push(run) : run(time));
+    list.addEventListener('scrollend', async () => {
+      // Leave one pixel for Home to correct. Deliver the resize before the frame that corrects it.
+      hold = true;
+      list.scrollTop = 1;
+      list.querySelector('[aria-posinset="1"]').firstElementChild.style.height = '75px';
+      await new Promise(frame);
+      await new Promise(frame);
+      document.querySelector('button').click();
+      window.requestAnimationFrame = frame;
+      held.forEach(run => frame(run));
+    }, {once: true});
+  });
+  await page.keyboard.press('Home');
+  await list.locator('[aria-setsize="90"]').first().waitFor();
+  await settle(page);
+  expect(await list.evaluate(list => list.scrollTop)).toBe(0);
+});

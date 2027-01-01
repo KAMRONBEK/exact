@@ -202,24 +202,24 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }/*}else{*//*}window-kept*/
     /*window-element{*/
     /*end-keys{*//*glides{*/if(state.glide)travel=null;/*}else{*//*}glides*/if(travel){
-      if(rows!==next||invalid||anchor||state.pressed||travel.event.defaultPrevented||performance.now()>travel.late)travel=null;
-      else{
-        if(node.scrollTop!==travel.from)travel.late=1/0;
-        travel.y=actual;
-      }
+      if(moved()||invalid||anchor||state.pressed||travel.event.defaultPrevented||performance.now()>travel.late)travel=null;
+      else if(node.scrollTop!==travel.from)travel.late=1/0;
     }
     /*}else{*//*}end-keys*/
-    // Preserve a jump to the old end only for the tail's first measurement.
-    // A change of rows, geometry or scroll position cancels the landing.
-    if(state.jump||pending.size){
-      const atEnd=actual>0&&Math.abs(state.total+foot()-actual-state.height)<1;
-      // A browser that snaps has moved to an item by the time the tail is measured.
-      if(/*end-keys{*/travel||/*}else{*//*}end-keys*/port!==node||rows!==next||invalid||anchor||state.pressed||!atEnd/*loose{*/&&!(state.jump&&state.marks)/*}else{*//*}loose*/)state.jump=0;
-      else{
-        const last=rows.at(-1)?.key;
-        if(pending.has(last)&&!state.measured(last))state.jump=actual;
+    // Measuring the tail of a list at its estimated end shows a jump. Rows can arrive before that
+    // measurement, so compare with the rail of the rows before this band.
+    if(/*end-keys{*/!travel&&/*}else{*//*}end-keys*/!state.jump&&actual>0&&(pending.size||rows!==next)){
+      const last=rows.at(-1)?.key,total=rows===next?state.total:state.offsetAt(rows.length);
+      // A last row that stays mounted keeps its measurement, so its neighbours show the jump.
+      if((state.measured(last)?[...pending.keys()].some(key=>!state.measured(key)):rows!==next||pending.has(last))&&
+        Math.abs(total+foot()-state.height-actual)<1){
+        aim(rows,rows.length-1);
+        state.jump=actual;
       }
     }
+    // A browser that snaps has moved to an item by the time the tail is measured.
+    if(state.jump&&(/*end-keys{*/travel||/*}else{*//*}end-keys*/port!==node||invalid||anchor||state.pressed||moved()||
+      Math.abs(state.jump-actual)>=1/*loose{*/&&!state.marks/*}else{*//*}loose*/))state.jump=0;
     /*}else{*//*}window-element*/
     const y=(anchor||invalid)&&port.scrollTop;
     if(anchor&&(anchor.k!==key||anchor.y!==y||!state.keys.has(key)))anchor=undefined;
@@ -293,23 +293,35 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }/*}else{*//*}section-headers*/
     return changed;
   };
-  state.restore=(offset,d,placing)=>{
+  /*window-element{*/let target,chosen;
+  const aim=(rows,i)=>{target=i;chosen=rows[i]?.key;};
+  const moved=()=>state.keys.get(chosen)!==target;
+  const bottom=()=>Math.max(0,Math.ceil(state.offsetAt(target+1)+foot()-state.height));
+  /*}else{*//*}window-element*/state.restore=(offset,d,placing/*window-element{*/,actual/*}else{*//*}window-element*/)=>{
     /*work{*/node.windowRowWork.resetChecks=(node.windowRowWork.resetChecks??0)+1;/*}else{*//*}work*/
-    /*window-element{*/
+    /*holds-end{*//*end-keys{*/if(travel?.done&&travel.event.key==='End'&&state.hold&2)aim(rows,rows.length-1);
+    /*}else{*//*}end-keys*//*}else{*//*}holds-end*//*window-element{*/
     /*end-keys{*/if(travel){
       // A correction during the browser's animation can stop it mid-list.
-      if(placing||!travel.done)return travel.y;
+      if(placing||!travel.done)return actual;
       const end=travel.event.key==='End';
       travel=null;
-      return end?/*loose{*/state.jump=/*}else{*//*}loose*/Math.max(0,Math.ceil(state.offsetAt(rows.length)+foot()-state.height)):/*padded{*/-(state.inset??0)/*}else{*/0/*}padded*/;
+      if(!end)return /*padded{*/-(state.inset??0)/*}else{*/0/*}padded*/;
+      // Rows on screen can still wait for their measurement.
+      queue();
+      return state.jump=bottom();
     }
     /*}else{*//*}end-keys*/
     if(state.jump){
-      // Placement moves the slots. Only the frame can extend the rail.
-      const y=state.jump,end=state.offsetAt(rows.length)+foot()-state.height;
-      if(!placing/*loose{*/&&!(state.marks&&windowTail(state,y,end))/*}else{*//*}loose*/)state.jump=0;
-      // Round toward the end. The scroller clamps to its actual limit.
-      if(end>y)return placing?y:Math.ceil(end);
+      // Only the frame can extend the rail.
+      if(placing)return actual;
+      const y=bottom();
+      // The rail can shrink before a late image extends it again. Track both changes.
+      if(y!==state.jump)return state.jump=y;
+      if([...state.slots.keys()].every(i=>state.measured(rows[i]?.key)))state.jump=0;
+      /*loose{*/// A shift of the content still has to reach the scroller. Otherwise keep its snap position.
+      if(state.slip)return y;
+      /*}else{*//*}loose*/return actual;
     }
     /*}else{*//*}window-element*/
     if(!anchor)return offset;
@@ -338,7 +350,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*}else{*//*}window-element*//*end-keys{*/
   let travel,pressed=[];
   if(port===node&&'onscrollend' in node){
-    const cancel=()=>{travel=null;/*loose{*/if(state.marks)state.jump=0;/*}else{*//*}loose*/};
+    const cancel=()=>{travel=null;state.jump=0;};
     const early={...options,capture:true};
     // After a press in a row that takes no focus, the key goes to the page, and the browser still
     // moves this list.
@@ -354,7 +366,10 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       // A scroller in the row takes the key.
       if(at<0||path.slice(0,at).some(e=>e.scrollHeight>e.clientHeight&&/auto|scroll/.test(getComputedStyle(e).overflowY)))return;
       // A list that has not moved by then does not have the key, and its next scroll has another cause.
-      if(key==='End'?from+node.clientHeight+1<node.scrollHeight:key==='Home'&&from>0)travel={event,from,late:event.timeStamp+500};
+      if(key==='End'?from+node.clientHeight+1<node.scrollHeight:key==='Home'&&from>0){
+        aim(state.next,key==='End'?state.next.length-1:0);
+        travel={event,from,late:event.timeStamp+500};
+      }
     },early);
     for(const name of ['blur','wheel','touchstart'])node.addEventListener(name,cancel,options);
   }

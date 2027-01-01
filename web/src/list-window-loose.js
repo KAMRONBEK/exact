@@ -27,10 +27,3 @@ function windowSettle(state){
   // pixel so a browser that rounds to the nearest pixel can keep the same one.
   port.scrollTo({top:y-.25/devicePixelRatio,behavior:'smooth'});
 }
-// Rows taller than their estimate move the end that the End key goes to. The rows that come into
-// view there are measured before the key is done.
-function windowTail(state,y,end){
-  const {rows,slots}=state;
-  if(end>y)state.jump=Math.ceil(end);
-  return end>y||[...slots.keys()].some(i=>!state.measured(rows[i]?.key));
-}

@@ -220,7 +220,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
     if(resized)offset+=state.leant-windowLead(state);/*}else{*//*}exact*/
   }/*exact{*/
   if(state.exact)state.leant=windowLead(state);/*}else{*//*}exact*/
-  /*measured{*/offset=state.restore/*either-extent{*/?./*}else{*//*}either-extent*/(offset,actual-top,placing)/*either-extent{*/??offset/*}else{*//*}either-extent*/;/*glides{*/if(state.glide)offset=actual;/*}else{*//*}glides*//*loose{*/if(state.marks&&!state.exact)actual=windowSlip(state,offset,actual,placing);/*}else{*//*}loose*//*}else{*//*}measured*/
+  /*measured{*/offset=state.restore/*either-extent{*/?./*}else{*//*}either-extent*/(offset,actual-top,placing/*window-element{*/,actual/*}else{*//*}window-element*/)/*either-extent{*/??offset/*}else{*//*}either-extent*/;/*glides{*/if(state.glide)offset=actual;/*}else{*//*}glides*//*loose{*/if(state.marks&&!state.exact)actual=windowSlip(state,offset,actual,placing);/*}else{*//*}loose*//*}else{*//*}measured*/
   /*document-kept-port{*/
   // Of lists side by side, the first to correct the window in a frame keeps its row. Corrections of
   // lists above one another add up.
