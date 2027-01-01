@@ -239,6 +239,8 @@ mod start;
 mod surface;
 #[cfg(feature = "videos")]
 mod video;
+#[cfg(all(feature = "providers", feature = "commands"))]
+pub use start::run_provider_windows;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
 #[cfg(all(feature = "query-clock", feature = "commands"))]

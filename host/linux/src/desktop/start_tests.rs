@@ -172,13 +172,18 @@ component App:
 /// Runs the test `name` in a process of its own, unless this is that process. Fonts and GTK's
 /// thread belong to a process.
 fn alone(name: &str, prepare: impl FnOnce(&mut std::process::Command)) -> bool {
+    alone_at(&format!("seeded_{name}"), prepare)
+}
+
+/// `alone` with the path of the test in this module.
+fn alone_at(name: &str, prepare: impl FnOnce(&mut std::process::Command)) -> bool {
     if std::env::var_os("EXACT_TEST_EMBEDDED").is_some() {
         return true;
     }
     let data = tempfile::tempdir().unwrap();
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     child
-        .arg(format!("desktop::start::tests::seeded_{name}"))
+        .arg(format!("desktop::start::tests::{name}"))
         .args(["--exact", "--include-ignored", "--nocapture"])
         .env("EXACT_TEST_EMBEDDED", "1")
         .env("XDG_DATA_HOME", data.path());
@@ -325,7 +330,12 @@ component App:
 /// The application in `root`, whose words a worker beside it answers.
 #[cfg(feature = "queries")]
 fn pack_live(root: &Path, grants: &str) -> (Vec<u8>, Vec<u8>) {
-    let source = NOTE
+    pack_live_from(root, NOTE, grants)
+}
+
+#[cfg(feature = "queries")]
+fn pack_live_from(root: &Path, source: &str, grants: &str) -> (Vec<u8>, Vec<u8>) {
+    let source = source
         .replace(
             "derive words = \"Two teas\"",
             "resource words = note() as shape string",
@@ -432,6 +442,10 @@ fn seeded_a_press_copies_the_answer_of_a_live_query_and_opens_the_browser() {
     let copied = Some("note: Two teas".to_owned());
     assert_eq!(seen.take(), Some((copied, opened.to_owned())));
 }
+
+#[cfg(feature = "commands")]
+#[path = "start_tests/windows.rs"]
+mod windows;
 
 /// Keeps the texts that actions copy.
 #[derive(Default)]

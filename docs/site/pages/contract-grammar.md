@@ -462,7 +462,7 @@ On the web, the colours and lines need a browser with the [CSS Custom Highlight 
 
 In a Windows contrast theme, the system supplies the text and background colours. Italics, weight and lines still apply.
 
-Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with server regions or a game refuses them too, and so does one with `openWindow()` beside native modules or the clipboard. A Linux app with live activities or signed updates needs [a presenter that paints them](platforms/linux.md#decorations-beside-updates-or-activities). A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
+Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with server regions or a game refuses them too. A Linux app with live activities or signed updates needs [a presenter that paints them](platforms/linux.md#decorations-beside-updates-or-activities). A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
 
 A Linux app that posts reminders can use `decorations` on a field. This one needs `"packages": ["@exact/notifications"]` and the grant `notifications.deliver` in `app.json`:
 

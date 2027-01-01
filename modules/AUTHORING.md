@@ -3119,7 +3119,9 @@ receives the object it returned as `implementation`, beside `element`, `props`
 and `events`.
 
 On Linux, a module's operations and views share nothing. Exact creates the
-`Provider` and each view's `Implementation` separately.
+`Provider` and each view's `Implementation` separately. An app with
+[several windows](https://exact.expo.dev/docs/learn/windows#use-native-modules-in-several-windows)
+gets new ones for each window.
 
 ### Package the files that a module reads
 

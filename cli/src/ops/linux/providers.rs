@@ -26,6 +26,8 @@ struct Sources {
     paste: bool,
     /// The app reads or requests permission for its reminders.
     permission: bool,
+    /// An action opens another window, which needs packages of its own.
+    windows: bool,
     /// Some reminders of the app have a time.
     timed: bool,
     /// The app's id and name.
@@ -38,6 +40,7 @@ impl Sources {
         let mut out = Self {
             clipboard: exact_core_link::app_clipboard_writer(plan, &root.join("app.json"))?,
             timed: local::timed_reminders(plan),
+            windows: api::opens_windows(plan),
             ..Self::default()
         };
         // Planning works without the SDK. Link binds the installed source.
@@ -211,11 +214,15 @@ impl Sources {
             packages.push_str(&format!("{name}::package()?,\n"));
         }
         let digest: [u8; 32] = Sha256::digest(data).into();
+        let (run, packages) = match self.windows {
+            true => ("run_provider_windows", format!("|| Ok(vec![{packages}])")),
+            false => ("run_providers", format!("vec![{packages}]")),
+        };
         let run = format!(
-            r#"exact_linux::desktop::run_providers(
+            r#"exact_linux::desktop::{run}(
         {digest:?},
         include_bytes!("release.json"),
-        vec![{packages}],
+        {packages},
         &[{views}],
     )"#
         );
@@ -668,9 +675,30 @@ fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
         }
     }
     let routes = "routes nav:\n  home \"/\"\n";
-    let open = format!("{copy}    openWindow(path(\"home\"))\n");
-    let refused = build(routes, &open, "pointerdown=go").unwrap_err();
-    assert!(refused.contains("pointer"), "{refused}");
+    for (packages, call) in [("", copy), (meter, call)] {
+        let head = format!("{packages}{routes}");
+        let opens = format!("{call}    openWindow(path(\"home\"))\n");
+        let linked = build(&head, &opens, "press=go").unwrap();
+        let commands = (
+            r#"desktop", "commands"#.to_owned(),
+            "commands-Provider.lock".to_owned(),
+        );
+        assert_eq!(linked, commands, "{head}");
+        // Each window links packages of its own.
+        let main = |source: &str| {
+            write("app.contract", source);
+            let (app, plan, _) = super::compile(root, false, None).unwrap();
+            let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+            sources.main(b"");
+            String::from_utf8(sources.stage.files["src/main.rs"].clone()).unwrap()
+        };
+        let view = "  view:\n    button \"Go\" press=go\n";
+        let several = main(&format!("{head}component Reader:\n{opens}{view}"));
+        assert!(several.contains("run_provider_windows("), "{several}");
+        assert!(several.contains("|| Ok(vec!["), "{several}");
+        let one = main(&format!("{head}component Reader:\n{call}{view}"));
+        assert!(one.contains("run_providers("), "{one}");
+    }
 }
 
 #[test]

@@ -107,37 +107,82 @@ pub(super) fn query_windows(
     file: std::path::PathBuf,
 ) -> Result<(), String> {
     let transport = linked_transport(&app, &plan)?;
-    let supervisors = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let started = supervisors.clone();
-    // What a worker may ask for does not depend on the pictures, which can be large.
-    let images = std::mem::take(&mut app.images);
-    let asks = app.clone();
-    app.images = images;
-    let open = move || {
-        let needs = query_needs(&asks)?;
-        let (calls, supervisor) = crate::live::Queries::start(file.clone(), needs)?;
-        let mut started = started.lock().unwrap();
-        started.retain(|s: &std::thread::JoinHandle<()>| !s.is_finished());
-        started.push(supervisor);
-        Ok(calls)
-    };
+    let workers = QueryWorkers::new(&mut app, file);
     let result = match transport {
         api::Transport::Offline => {
-            windows::run::<QUERY_MOTION, _>(app, plan, entry, dev, move |_| open())
+            let workers = workers.clone();
+            windows::run::<QUERY_MOTION, _>(app, plan, entry, dev, move |_| {
+                workers.start(crate::live::Queries::start)
+            })
         }
         #[cfg(feature = "reads")]
-        api::Transport::Reads => data::read_windows::<QUERY_MOTION, _>(app, plan, entry, dev, open),
+        api::Transport::Reads => {
+            data::read_windows::<QUERY_MOTION, _, _>(&app, plan, entry, dev, |_| {
+                let workers = workers.clone();
+                move |_: &_, _: &mut _| workers.start(crate::live::Queries::start)
+            })
+        }
         #[cfg(feature = "sends")]
-        api::Transport::Sends => data::send_windows::<QUERY_MOTION, _>(app, plan, entry, dev, open),
+        api::Transport::Sends => {
+            data::send_windows::<QUERY_MOTION, _, _>(&app, plan, entry, dev, |_| {
+                let workers = workers.clone();
+                move |_: &_, _: &mut _| workers.start(crate::live::Queries::start)
+            })
+        }
         #[cfg(not(feature = "sends"))]
         _ => unreachable!("refused above"),
     };
-    for supervisor in supervisors.lock().unwrap().drain(..) {
-        supervisor
-            .join()
-            .map_err(|_| "Linux query supervisor failed")?;
-    }
+    workers.join()?;
     result
+}
+
+/// Starts a query worker for each window of an app, and ends after all of them.
+#[cfg(all(feature = "queries", feature = "commands"))]
+#[derive(Clone)]
+pub(super) struct QueryWorkers {
+    file: std::path::PathBuf,
+    asks: std::sync::Arc<api::App>,
+    supervisors: std::sync::Arc<std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>>,
+}
+
+#[cfg(all(feature = "queries", feature = "commands"))]
+impl QueryWorkers {
+    pub fn new(app: &mut api::App, file: std::path::PathBuf) -> Self {
+        // What a worker may ask for does not depend on the pictures, which can be large.
+        let images = std::mem::take(&mut app.images);
+        let asks = std::sync::Arc::new(app.clone());
+        app.images = images;
+        Self {
+            file,
+            asks,
+            supervisors: Default::default(),
+        }
+    }
+
+    /// `start` gets the worker's file and what it may ask for.
+    pub fn start<T>(
+        &self,
+        start: impl FnOnce(
+            std::path::PathBuf,
+            crate::live::Needs,
+        ) -> Result<(T, std::thread::JoinHandle<()>), String>,
+    ) -> Result<T, String> {
+        let (calls, supervisor) = start(self.file.clone(), query_needs(&self.asks)?)?;
+        let mut supervisors = self.supervisors.lock().unwrap();
+        supervisors.retain(|s| !s.is_finished());
+        supervisors.push(supervisor);
+        Ok(calls)
+    }
+
+    pub fn join(&self) -> Result<(), String> {
+        let supervisors = std::mem::take(&mut *self.supervisors.lock().unwrap());
+        for supervisor in supervisors {
+            supervisor
+                .join()
+                .map_err(|_| "Linux query supervisor failed")?;
+        }
+        Ok(())
+    }
 }
 
 /// How the app reaches the network, if this build links the client for it.
@@ -222,9 +267,20 @@ pub fn run_providers(
         #[cfg(feature = "account")]
         return account::run_linked_product(identity, linked);
     }
+    let Some((app, plan, launch)) = packaged(identity)? else {
+        return Ok(());
+    };
+    show_providers(app, plan, linked, launch)
+}
+
+/// The app beside this program, and how the program was started.
+#[cfg(feature = "providers")]
+fn packaged(
+    identity: [u8; 32],
+) -> Result<Option<(api::App, exact_plan::Plan, Launch<'static>)>, String> {
     let provider = api::Provider::Providers;
     let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
-        return Ok(());
+        return Ok(None);
     };
     let (app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
     let launch = Launch {
@@ -233,7 +289,33 @@ pub fn run_providers(
         flag: std::env::args_os().nth(1),
         ..Default::default()
     };
-    show_providers(app, plan, linked, launch)
+    Ok(Some((app, plan, launch)))
+}
+
+/// `run_providers` for an app that calls `openWindow`. Each window gets packages of its own, so
+/// that it hears only its own calls and streams, and a provider that fails in one window goes on
+/// in the others.
+#[cfg(all(feature = "providers", feature = "commands"))]
+pub fn run_provider_windows(
+    identity: [u8; 32],
+    release: &[u8],
+    packages: fn() -> Result<Vec<crate::providers::Package>, String>,
+    factories: &[views::Bindings],
+) -> Result<(), String> {
+    if super::try_headless_background()? {
+        return Ok(());
+    }
+    let Some((app, plan, launch)) = packaged(identity)? else {
+        return Ok(());
+    };
+    let linked = || {
+        Ok(Linked {
+            release,
+            packages: packages()?,
+            factories,
+        })
+    };
+    provider_windows(app, plan, linked, launch)
 }
 
 /// An application that a program opens in its own process.
@@ -362,6 +444,180 @@ pub(super) fn connect(
     })
 }
 
+/// Checks a launch and opens the pictures that the app keeps.
+#[cfg(feature = "providers")]
+pub(super) fn admit(
+    app: &mut api::App,
+    plan: &exact_plan::Plan,
+    entry: &LaunchUrl,
+    dev: bool,
+) -> Result<(), String> {
+    let data = data_dir(app).ok();
+    #[cfg(feature = "queries")]
+    api::live::open_pictures(app, plan, data);
+    #[cfg(not(feature = "queries"))]
+    app.images.open_saved(plan, data);
+    entry.check(plan)?;
+    if dev && !app.dev {
+        return Err("wrong Linux module launch mode".into());
+    }
+    Ok(())
+}
+
+/// Starts GTK with the fonts of `plan`, which are in `folder` or beside the program.
+#[cfg(feature = "providers")]
+fn open_fonts(plan: &exact_plan::Plan, folder: Option<&std::path::Path>) -> Result<(), String> {
+    gtk4::init().map_err(|e| e.to_string())?;
+    match folder {
+        Some(folder) => fonts::register(plan, folder),
+        None => fonts::load(plan),
+    }
+}
+
+/// The path of `file`, which is in `folder` or beside the program.
+#[cfg(any(feature = "queries", all(feature = "providers", feature = "app-code")))]
+fn beside(folder: Option<&std::path::Path>, file: &str) -> Result<std::path::PathBuf, String> {
+    Ok(match folder {
+        Some(folder) => folder.join(file),
+        None => std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name(file),
+    })
+}
+
+/// The worker that answers the other sources of an app with packages, if it has one.
+#[cfg(all(feature = "providers", feature = "queries"))]
+pub(super) fn query_worker(
+    app: &api::App,
+    plan: &exact_plan::Plan,
+    folder: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let file = beside(folder, api::live::FILE)?;
+    Ok(api::live::beside_modules(app, plan, &file)?.then_some(file))
+}
+
+/// The library of `app.rs` and `app.c`, checked against the package.
+#[cfg(all(feature = "providers", feature = "app-code"))]
+#[derive(Clone)]
+pub(super) struct AppLibrary {
+    path: std::path::PathBuf,
+    digest: [u8; 32],
+    http: bool,
+    identity: crate::app_code::AppIdentity,
+}
+
+#[cfg(all(feature = "providers", feature = "app-code"))]
+impl AppLibrary {
+    pub fn find(app: &api::App, folder: Option<&std::path::Path>) -> Result<Option<Self>, String> {
+        let Some(code) = &app.app_code else {
+            return Ok(None);
+        };
+        let path = beside(folder, api::app_code::FILE)?;
+        code.check(&path)?;
+        Ok(Some(Self {
+            digest: code.digest_bytes()?,
+            path,
+            http: cfg!(feature = "app-code-http") && code.http,
+            identity: crate::app_code::AppIdentity::new(&app.id, app.dev),
+        }))
+    }
+}
+
+/// What the app itself answers, beside its packages.
+#[cfg(feature = "providers")]
+#[derive(Clone)]
+pub(super) struct Answers {
+    #[cfg(feature = "app-code")]
+    code: Option<AppLibrary>,
+    /// app.ts, unless the client below runs it.
+    #[cfg(feature = "script")]
+    module: Option<Vec<u8>>,
+    #[cfg(feature = "script-actor")]
+    client: Option<script::actor::Client>,
+}
+
+/// The client that the calls of a collection keep.
+#[cfg(all(feature = "providers", feature = "script-actor"))]
+pub(super) type Collected = Option<script::actor::Collected>;
+#[cfg(all(feature = "providers", not(feature = "script-actor")))]
+pub(super) type Collected = ();
+
+#[cfg(feature = "providers")]
+impl Answers {
+    pub fn take(
+        _app: &mut api::App,
+        #[cfg(feature = "app-code")] code: Option<AppLibrary>,
+    ) -> Result<Self, String> {
+        #[cfg(feature = "script-actor")]
+        let client = (!_app.data_actor.is_empty())
+            .then(|| script::actor::Client::take(_app))
+            .transpose()?;
+        #[cfg(feature = "script")]
+        let module = match &_app.payload {
+            #[cfg(feature = "script-actor")]
+            _ if client.is_some() => None,
+            Some(api::Payload::Providers(data)) => data.module.clone(),
+            _ => None,
+        };
+        Ok(Self {
+            #[cfg(feature = "app-code")]
+            code,
+            #[cfg(feature = "script")]
+            module,
+            #[cfg(feature = "script-actor")]
+            client,
+        })
+    }
+
+    /// Connects the app to the packages of one window, which keeps the client unless it has a
+    /// collection (`_collected`). `_nav` is where a development window keeps its place.
+    pub fn link(
+        self,
+        _calls: &mut crate::providers::Services,
+        _plan: &exact_plan::Plan,
+        _nav: Option<std::path::PathBuf>,
+        _collected: bool,
+    ) -> Result<Collected, String> {
+        #[cfg_attr(not(feature = "script-actor"), allow(unused_mut))]
+        let mut _kept = Collected::default();
+        #[cfg(feature = "app-code")]
+        if let Some(code) = self.code {
+            let app_code = crate::app_code::AppCode::open_file(
+                &code.path,
+                Some(code.digest),
+                _plan,
+                code.http,
+                code.identity,
+            )?
+            .with_dev_nav(_nav);
+            #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
+            if let Some(client) = self.client {
+                let keep = app_code.lending(client.keep());
+                _kept = client.link(_calls, _plan, keep, _collected)?;
+            }
+            #[cfg(feature = "script")]
+            if let Some(module) = self.module {
+                #[cfg(feature = "app-code-direct")]
+                _calls.run_script_with_libraries(_plan, module, app_code.libraries())?;
+                #[cfg(not(feature = "app-code-direct"))]
+                _calls.run_script(_plan, module)?;
+            }
+            _calls.run_app_code(app_code);
+            return Ok(_kept);
+        }
+        #[cfg(feature = "script-actor")]
+        if let Some(client) = self.client {
+            let keep = client.keep();
+            _kept = client.link(_calls, _plan, keep, _collected)?;
+        }
+        #[cfg(feature = "script")]
+        if let Some(module) = self.module {
+            _calls.run_script(_plan, module)?;
+        }
+        Ok(_kept)
+    }
+}
+
 #[cfg(feature = "providers")]
 pub(super) fn show_providers(
     mut app: api::App,
@@ -376,28 +632,15 @@ pub(super) fn show_providers(
         folder,
         size,
     } = launch;
-    let data = data_dir(&app).ok();
-    #[cfg(feature = "queries")]
-    api::live::open_pictures(&mut app, &plan, data);
-    #[cfg(not(feature = "queries"))]
-    app.images.open_saved(&plan, data);
-    entry.check(&plan)?;
-    if dev && !app.dev {
-        return Err("wrong Linux module launch mode".into());
+    admit(&mut app, &plan, &entry, dev)?;
+    if api::opens_windows(&plan) {
+        return Err("This program shows one window of the app. Remove `openWindow` from its Linux entry, or open the app that `exact build linux` makes.".into());
     }
     let catalogue = vector::decode(&app)?;
     #[cfg(feature = "queries")]
-    let worker = {
-        let file = match folder {
-            Some(folder) => folder.join(api::live::FILE),
-            None => std::env::current_exe()
-                .map_err(|e| e.to_string())?
-                .with_file_name(api::live::FILE),
-        };
-        match api::live::beside_modules(&app, &plan, &file)? {
-            true => Some((file, query_needs(&app)?)),
-            false => None,
-        }
+    let worker = match query_worker(&app, &plan, folder)? {
+        Some(file) => Some((file, query_needs(&app)?)),
+        None => None,
     };
     #[cfg_attr(
         not(any(
@@ -425,18 +668,7 @@ pub(super) fn show_providers(
     #[cfg(all(feature = "notifications", feature = "tray"))]
     let badges = Some(calls.badges());
     #[cfg(feature = "app-code")]
-    let app_code_lib = if let Some(code) = &app.app_code {
-        let path = match folder {
-            Some(folder) => folder.join(api::app_code::FILE),
-            None => std::env::current_exe()
-                .map_err(|e| e.to_string())?
-                .with_file_name(api::app_code::FILE),
-        };
-        code.check(&path)?;
-        Some((code.digest_bytes()?, path, code.http))
-    } else {
-        None
-    };
+    let code = AppLibrary::find(&app, folder)?;
     if flag.as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return entry::check_surfaces(&app);
     }
@@ -464,80 +696,21 @@ pub(super) fn show_providers(
     };
     #[cfg(any(feature = "origin", feature = "commands"))]
     let commands = module_commands || row_commands;
-    #[cfg(feature = "script-actor")]
-    let mut client = (!app.data_actor.is_empty())
-        .then(|| script::actor::Client::take(&mut app))
-        .transpose()?;
-    #[cfg(feature = "script-actor")]
+    let answers = Answers::take(
+        &mut app,
+        #[cfg(feature = "app-code")]
+        code,
+    )?;
     let collected =
         matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_some());
-    #[cfg(feature = "script-actor")]
-    let (keeps_client, mut actor) = (client.is_some(), None);
-    #[cfg(not(feature = "script-actor"))]
-    let keeps_client = false;
-    #[cfg(feature = "app-code")]
-    let beside_code = app_code_lib.is_some();
-    #[cfg(not(feature = "app-code"))]
-    let beside_code = false;
-    #[cfg(feature = "script-actor")]
-    if let Some(client) = client.take_if(|_| !beside_code) {
-        let keep = client.keep();
-        actor = client.link(&mut calls, &plan, keep, collected)?;
-    }
-    #[cfg(not(feature = "script-actor"))]
-    let _ = beside_code;
-    #[cfg(feature = "app-code")]
-    #[cfg_attr(not(feature = "script"), allow(unused_variables))]
-    let opened_app_code = if let Some((digest, path, code_http)) = app_code_lib {
-        let dev_nav = (dev && plan.router.is_some())
-            .then(|| data_dir(&app).ok())
-            .flatten();
-        let app_code = crate::app_code::AppCode::open_file(
-            &path,
-            Some(digest),
-            &plan,
-            cfg!(feature = "app-code-http") && code_http,
-            crate::app_code::AppIdentity::new(&app.id, app.dev),
-        )?
-        .with_dev_nav(dev_nav);
-        #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
-        if let Some(client) = client.take() {
-            let keep = app_code.lending(client.keep());
-            actor = client.link(&mut calls, &plan, keep, collected)?;
-        }
-        #[cfg(feature = "script")]
-        if let Some(api::Payload::Providers(data)) = &app.payload {
-            if let Some(module) = data.module.as_ref().filter(|_| !keeps_client) {
-                #[cfg(feature = "app-code-direct")]
-                calls.run_script_with_libraries(&plan, module.clone(), app_code.libraries())?;
-                #[cfg(not(feature = "app-code-direct"))]
-                calls.run_script(&plan, module.clone())?;
-            }
-        }
-        calls.run_app_code(app_code);
-        true
-    } else {
-        false
-    };
-    #[cfg(all(not(feature = "app-code"), feature = "script"))]
-    let opened_app_code = false;
-    #[cfg(feature = "script")]
-    if !opened_app_code && !keeps_client {
-        if let Some(api::Payload::Providers(data)) = &app.payload {
-            if let Some(module) = &data.module {
-                calls.run_script(&plan, module.clone())?;
-            }
-        }
-    }
+    let dev_nav = (dev && plan.router.is_some())
+        .then(|| data_dir(&app).ok())
+        .flatten();
+    #[cfg_attr(not(feature = "script-actor"), allow(unused_variables))]
+    let actor = answers.link(&mut calls, &plan, dev_nav, collected)?;
     // All text of the process sees the fonts, so they enter it after the last refusal. GTK
     // refuses without a display.
-    let fonts = || {
-        gtk4::init().map_err(|e| e.to_string())?;
-        match folder {
-            Some(folder) => fonts::register(&plan, folder),
-            None => fonts::load(&plan),
-        }
-    };
+    let fonts = || open_fonts(&plan, folder);
     #[cfg(feature = "origin")]
     if let Some(envelope) = api::origin::collection(&app)? {
         fonts()?;
@@ -643,6 +816,104 @@ pub(super) fn show_providers(
         supervisor
             .join()
             .map_err(|_| "Linux query supervisor failed")?;
+    }
+    result
+}
+
+/// Opens the windows of an app with packages. `linked` makes what each of them links.
+#[cfg(all(feature = "providers", feature = "commands"))]
+pub(super) fn provider_windows<'a>(
+    mut app: api::App,
+    plan: exact_plan::Plan,
+    linked: impl Fn() -> Result<Linked<'a>, String>,
+    launch: Launch,
+) -> Result<(), String> {
+    let Launch {
+        entry,
+        dev,
+        flag,
+        folder,
+        ..
+    } = launch;
+    admit(&mut app, &plan, &entry, dev)?;
+    let transport = linked_transport(&app, &plan)?;
+    #[cfg(feature = "queries")]
+    let workers = match query_worker(&app, &plan, folder)? {
+        Some(file) => {
+            query_needs(&app)?;
+            Some(QueryWorkers::new(&mut app, file))
+        }
+        None => None,
+    };
+    let connected = connect(&app, &plan, linked()?)?;
+    #[cfg(feature = "app-code")]
+    let code = AppLibrary::find(&app, folder)?;
+    if flag.as_deref() == Some(std::ffi::OsStr::new("--verify")) {
+        return entry::check_surfaces(&app);
+    }
+    let Some(entry) = entry.first(&plan, dev)? else {
+        return Ok(());
+    };
+    let answers = Answers::take(
+        &mut app,
+        #[cfg(feature = "app-code")]
+        code,
+    )?;
+    open_fonts(&plan, folder)?;
+    // A development run returns to the place of its first window. The others open at their URL.
+    let nav = Cell::new(dev.then(|| data_dir(&app).ok()).flatten());
+    let first = Cell::new(Some(connected));
+    let prepare = |options: &mut Options| {
+        let connected = first.take().map_or_else(
+            || linked().and_then(|linked| connect(&app, &plan, linked)),
+            Ok,
+        );
+        let calls = connected.map(|connected| {
+            options.views = connected.views;
+            options.editors = connected.editors;
+            connected.calls
+        });
+        let (answers, nav) = (answers.clone(), nav.take());
+        #[cfg(feature = "queries")]
+        let workers = workers.clone();
+        move |plan: &exact_plan::Plan, images: &mut api::Images| {
+            let mut calls = calls?;
+            calls.install_decoders(images);
+            let _ = answers.link(&mut calls, plan, nav, false)?;
+            #[cfg(feature = "queries")]
+            if let Some(workers) = workers {
+                workers.start(|file, needs| Ok(((), calls.run_queries(file, needs)?)))?;
+            }
+            Ok::<_, String>(calls)
+        }
+    };
+    let result = match transport {
+        api::Transport::Offline => windows::sessions::<LINKED_MOTION, _, _, _>(
+            &app,
+            plan.clone(),
+            entry,
+            dev,
+            |options, _, _, _| {
+                let open = prepare(options);
+                move |plan: &exact_plan::Plan, images: &mut api::Images| {
+                    Ok((open(plan, images)?, ()))
+                }
+            },
+        ),
+        #[cfg(feature = "reads")]
+        api::Transport::Reads => {
+            data::read_windows::<LINKED_MOTION, _, _>(&app, plan.clone(), entry, dev, prepare)
+        }
+        #[cfg(feature = "sends")]
+        api::Transport::Sends => {
+            data::send_windows::<LINKED_MOTION, _, _>(&app, plan.clone(), entry, dev, prepare)
+        }
+        #[cfg(not(feature = "sends"))]
+        _ => unreachable!("refused above"),
+    };
+    #[cfg(feature = "queries")]
+    if let Some(workers) = workers {
+        workers.join()?;
     }
     result
 }

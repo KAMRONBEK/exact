@@ -42,7 +42,13 @@ component App:
     let sends = module
         .replace("  action", "  mutation more as shape number\n  action")
         .replace("  view:", "    send more = articles(2)\n  view:");
-    for source in [module, copy, &*both, &*opens, &*sends] {
+    let windows = module
+        .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
+        .replace(
+            "    send reading",
+            "    openURL(\"https://help.example/\")\n    openWindow(path(\"home\"))\n    send reading",
+        );
+    for source in [module, copy, &*both, &*opens, &*sends, &*windows] {
         assert_eq!(check(source, &[]), (0, String::new()), "{source}");
     }
     let grants = br#"fn grants(&self) -> &str { "secret.keep token\nfs.write app:/data" }"#;
@@ -50,21 +56,13 @@ component App:
         let kept = check(source, &[("data/src/lib.rs", &grants[..])]);
         assert_eq!(kept, (0, String::new()), "{source}");
     }
-    let windows = module
-        .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
-        .replace(
-            "    send reading",
-            "    openURL(\"https://help.example/\")\n    openWindow(path(\"home\"))\n    send reading",
-        );
     let uniform = br#"{"app":{"id":"org.example.live","name":"Live"},"renderer":"uniform","grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
     let drawn = check(copy, &[("app.json", uniform)]);
     assert_eq!(drawn, (0, String::new()));
     for (source, more, reason) in [
-        // Without `openWindow` the app can open its address.
-        (&*windows, &[][..], "Linux commands require"),
         (
             copy,
-            &[("rust/answers.json", &b"{}"[..])],
+            &[("rust/answers.json", &b"{}"[..])][..],
             "in place of rust/answers.json",
         ),
         (

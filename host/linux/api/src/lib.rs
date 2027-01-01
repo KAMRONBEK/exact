@@ -247,11 +247,11 @@ use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
     clock, context_menus, context_part, context_presenter, field_groups, keeps_pictures, menus,
-    module_commands, popover_actions, reads_formats, sidebar, unsupported, DataWindow,
-    MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
-    PICTURES, PICTURES_REPAIR, POPOVERS, POPOVERS_REPAIR, READER, READER_REPAIR, REFRESH,
-    REFRESH_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
+    module_commands, opens_windows, popover_actions, reads_formats, sidebar, unsupported,
+    DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS,
+    DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION,
+    ORIENTATION_REPAIR, PICTURES, PICTURES_REPAIR, POPOVERS, POPOVERS_REPAIR, READER,
+    READER_REPAIR, REFRESH, REFRESH_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;

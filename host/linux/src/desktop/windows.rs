@@ -334,22 +334,24 @@ pub(super) fn run<const MOTION: bool, C: crate::Calls + 'static>(
     open: impl Fn(&Plan) -> Result<C, String> + Send + Sync + 'static,
 ) -> Result<(), String> {
     let open = Arc::new(open);
-    sessions::<MOTION, _, _, _>(app, plan, entry, dev, move |options, _, _, _| {
+    sessions::<MOTION, _, _, _>(&app, plan, entry, dev, move |options, _, _, _| {
         options.drain_on_close = C::durable();
         let open = open.clone();
-        move |plan: &Plan| open(plan).map(|calls| (calls, ()))
+        move |plan: &Plan, _: &mut api::Images| open(plan).map(|calls| (calls, ()))
     })
 }
 
+/// `prepare` sets up a window before it is built. What it returns runs on the thread of the
+/// window's engine, and can add to the pictures of that window.
 pub(super) fn sessions<const MOTION: bool, C: crate::Calls + 'static, H: Http + 'static, F>(
-    app: api::App,
+    app: &api::App,
     plan: Plan,
     entry: LaunchUrl,
     dev: bool,
     prepare: impl Fn(&mut Options, u64, Sender<Action>, Arc<AtomicBool>) -> F,
 ) -> Result<(), String>
 where
-    F: FnOnce(&Plan) -> Result<(C, H), String> + Send + 'static,
+    F: FnOnce(&Plan, &mut api::Images) -> Result<(C, H), String> + Send + 'static,
 {
     glib::set_prgname(Some(&app.id));
     glib::set_application_name(&app.name);
@@ -359,17 +361,18 @@ where
     #[cfg(feature = "tray")]
     if let Some(spec) = &mut tray {
         spec.launches = entry.launches();
+        spec.hidden = entry.at_login();
     }
-    let catalogue = vector::decode(&app)?;
+    let catalogue = vector::decode(app)?;
     let routes = if exact_core_link::plan_uses_open_window(&plan) {
         Some((exact_core_plan::ROUTES.launch)(&plan, entry.url())?.0)
     } else {
         None
     };
     let files = Arc::new(forms::files::Budget::default());
-    let settings = settings::open(&plan, || data_dir(&app));
+    let settings = settings::open(&plan, || data_dir(app));
     #[cfg(feature = "reader")]
-    let pages = reader::App::shared(&app);
+    let pages = reader::App::shared(app);
     let group = routes.as_ref().and_then(|_| Group::of(&plan));
     let current = |epoch| group.as_ref().is_none_or(|g| g.app.auth_epoch() == epoch);
     // The declared policy and an explicit reuse request can name different keys.
@@ -415,19 +418,19 @@ where
                     Port {
                         files: files.clone(),
                         asks: api::before_unload(&plan),
-                        ..Port::new(&app, (id, url), ticket, updates.clone())
+                        ..Port::new(app, (id, url), ticket, updates.clone())
                     },
                 );
                 let mut options = Options {
                     #[cfg(feature = "transfers")]
-                    drag: drag::Store::new(&app),
+                    drag: drag::Store::new(app),
                     settings: settings.clone(),
                     #[cfg(feature = "event-streams")]
                     streams: app.streams.clone(),
                     #[cfg(feature = "reader")]
                     pages: pages.clone(),
                     #[cfg(feature = "surfaces")]
-                    surfaces: surface::App::new(&app),
+                    surfaces: surface::App::new(app),
                     member: Some(member),
                     commands: Some(commands::Policy::read(&plan)),
                     slider: exact_core_plan::needs_slider(&plan),
@@ -444,13 +447,13 @@ where
                 let reorder = options.reorder;
                 let open = prepare(&mut options, id, entry.input.clone(), entry.closing.clone());
                 live.insert(id, entry);
-                let images = app.images.clone();
+                let mut images = app.images.clone();
                 let start = worker::work::<MOTION, _, _>(
                     plan.clone(),
                     reorder,
                     catalogue.clone(),
                     move |plan| {
-                        let (calls, http) = open(plan)?;
+                        let (calls, http) = open(plan, &mut images)?;
                         Ok((images, calls, http))
                     },
                 );
