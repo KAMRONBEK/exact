@@ -203,7 +203,10 @@ impl Http for Reads {
                 && work.body.is_empty()
                 && exact_linux_api::read_url(&work.url)
         }) else {
-            return answer.give(refused("request outside the declared read provider"));
+            return answer.give(not_started(
+                work,
+                "request outside the declared read provider",
+            ));
         };
         let job = Read {
             url: work.url.clone(),
@@ -241,7 +244,7 @@ impl Http for Option<Reads> {
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
         match self {
             Some(reads) => reads.submit(work, answer),
-            None => answer.give(refused("this session has no read provider")),
+            None => answer.give(not_started(work, "this session has no read provider")),
         }
     }
 }
@@ -264,7 +267,7 @@ impl Http for Option<Box<dyn Http>> {
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
         match self {
             Some(http) => http.submit(work, answer),
-            None => answer.give(refused("this session has no HTTP provider")),
+            None => answer.give(not_started(work, "this session has no HTTP provider")),
         }
     }
 
@@ -415,14 +418,14 @@ impl Loopback {
         owner: Option<exact_core_engine::HttpOwner<'_>>,
     ) {
         let Some(exact_core_engine::HttpOwner::Mutation(name)) = owner else {
-            return answer.give(refused("use a fresh press for this request"));
+            return answer.give(not_started(work, "use a fresh press for this request"));
         };
         if self.active.is_some()
             || !self.plan.fetch_named(name).is_some_and(|row| {
                 self.plan.str(row.method) == work.method && self.plan.str(row.url) == work.url
             })
         {
-            return answer.give(refused("expected one declared loopback request"));
+            return answer.give(not_started(work, "expected one declared loopback request"));
         }
         let accept =
             |(k, v): &(String, String)| k.eq_ignore_ascii_case("accept") && v == "application/json";
@@ -441,7 +444,7 @@ impl Loopback {
                         stream.start(work, answer);
                         return;
                     }
-                    Err(reason) => return answer.give(refused(reason)),
+                    Err(reason) => return answer.give(not_started(work, reason)),
                     Ok(false) => (),
                 }
             }
@@ -454,7 +457,10 @@ impl Loopback {
             || !work.body.is_empty()
             || !matches!(work.headers.as_slice(), [a] if accept(a))
         {
-            return answer.give(refused("use a JSON GET or a JSON POST of at most 64 KiB"));
+            return answer.give(not_started(
+                work,
+                "use a JSON GET or a JSON POST of at most 64 KiB",
+            ));
         }
         self.active = Some((id, false));
         self.reads.queue(Read {
@@ -498,6 +504,37 @@ pub(crate) fn send(work: &Work<Capability>, limit: Option<u32>) -> Result<Reply,
         _ => return Ok(refused("unsupported submission")),
     };
     submit(allow(request, limit), &work.body, client(work)).and_then(response)
+}
+
+#[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
+pub(crate) fn send_saved(
+    work: &Work<Capability>,
+    limit: Option<u32>,
+) -> Result<Reply, ureq::Error> {
+    if work
+        .headers
+        .iter()
+        .any(|(_, value)| value.contains('\u{1}'))
+    {
+        return Ok(unsent("a saved header requires its credential provider"));
+    }
+    let agent = agent();
+    let mut request = ureq::http::Request::builder()
+        .method(work.method.as_str())
+        .uri(&work.url);
+    for (name, value) in &work.headers {
+        request = request.header(name, value);
+    }
+    let request = match request.body(work.body.as_slice()) {
+        Ok(request) => request,
+        Err(_) => return Ok(unsent("the saved request cannot be sent")),
+    };
+    let limit = std::time::Duration::from_millis(u64::from(limit.unwrap_or(60_000)));
+    let request = agent
+        .configure_request(request)
+        .timeout_global(Some(limit))
+        .build();
+    agent.run(request).and_then(response)
 }
 
 #[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
@@ -623,6 +660,23 @@ fn picture(mut response: Response) -> Result<Vec<u8>, ureq::Error> {
     let body = response.body_mut().with_config().limit(most + 1).reader();
     body.take(most).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// The host starts no request for `work`. A kept mutation hears that no server has it, and is sent
+/// again within its time (LLP 1283.000 D4).
+pub(crate) fn not_started(work: &Work<Capability>, message: &str) -> Reply {
+    if work.capability.is_kept_mutation() {
+        unsent(message)
+    } else {
+        refused(message)
+    }
+}
+
+pub(crate) fn unsent(message: &str) -> Reply {
+    Reply::Failed {
+        kind: FailureKind::Unsent,
+        message: message.into(),
+    }
 }
 
 pub(crate) fn refused(message: &str) -> Reply {

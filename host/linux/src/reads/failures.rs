@@ -24,6 +24,7 @@ fn check_failures(report: fn(ureq::Error) -> Reply) {
         (format!("http://{}/", closed_port()), FailureKind::Unsent),
         (server.url("/drop"), FailureKind::Network),
         (server.url("/cut"), FailureKind::Network),
+        (server.url("/too-large"), FailureKind::Refused),
     ] {
         let error = agent()
             .post(&url)

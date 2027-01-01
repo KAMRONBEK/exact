@@ -15,7 +15,9 @@ use std::{
 pub(crate) type Store = Arc<Files>;
 
 pub(crate) struct Files {
+    settings: bool,
     path: Option<PathBuf>,
+    pub(crate) kept: Option<Arc<crate::host::ExactApp>>,
     // The first worker opens the directory. All windows keep the same lease.
     folder: OnceLock<Option<Folder>>,
     // Encoded values that no file holds. The app's windows share them until it closes.
@@ -28,15 +30,28 @@ struct Folder {
 }
 
 pub(crate) fn open(plan: &Plan, data: impl FnOnce() -> Result<PathBuf, String>) -> Option<Store> {
-    if !plan.root_settings_required() {
+    if !plan.root_settings_required() && !plan.has_kept_mutations() {
         return None;
     }
-    let path = data()
-        .inspect_err(|e| eprintln!("This app cannot save its settings: {e}"))
-        .ok()
-        .map(|dir| dir.join("settings"));
+    let settings = plan.root_settings_required();
+    let label = if settings { "settings" } else { "operations" };
+    let data = data()
+        .inspect_err(|e| eprintln!("This app cannot save its {label}: {e}"))
+        .ok();
+    let kept = plan.has_kept_mutations().then(|| {
+        let app = crate::host::ExactApp::new(plan.clone());
+        if let Some(folder) = &data {
+            app.set_kept_folder(folder.join("operations"));
+        } else {
+            app.set_kept_store(Box::new(exact_kept_store::Unavailable));
+        }
+        app
+    });
+    let path = data.filter(|_| settings).map(|dir| dir.join("settings"));
     Some(Arc::new(Files {
+        settings,
         path,
+        kept,
         folder: OnceLock::new(),
         unsaved: Mutex::default(),
     }))
@@ -117,8 +132,11 @@ impl Files {
             .as_ref()
     }
 
+    pub(crate) fn has_settings(&self) -> bool {
+        self.settings
+    }
     pub(crate) fn writable(&self) -> bool {
-        self.folder().is_some_and(|f| f.writable)
+        !self.settings || self.folder().is_some_and(|f| f.writable)
     }
 }
 

@@ -16,6 +16,16 @@ use std::{
     thread::JoinHandle,
 };
 
+pub(crate) struct NoForms;
+impl Record for NoForms {
+    fn read(&self) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+    fn write(&mut self, _: Vec<u8>) -> Result<(), String> {
+        Err("ordinary form storage is unavailable".into())
+    }
+}
+
 /// An app's folder, which one process holds at a time.
 pub struct Folder {
     pub(super) path: PathBuf,

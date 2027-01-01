@@ -98,8 +98,14 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             "exact_account_display",
         ),
         (plan.appkit_host && plan.development, "exact_names_issuers"),
+        (plan.development, "exact_preview_clock"),
         (plan.root_settings, "exact_root_settings"),
         (plan.restoration_state, "exact_restoration_state"),
+        (plan.kept_mutations, "exact_kept_mutations"),
+        (
+            plan.kept_mutations && !plan.development,
+            "exact_kept_release",
+        ),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
         (plan.app_code, "exact_app_library"),
@@ -393,6 +399,13 @@ pub(super) fn command(
     }
     for (needed, suffix, flag) in [
         (development, "-development", IOS_DEVELOPMENT),
+        (development, "", "exact_preview_clock"),
+        (selected.kept_mutations, "-kept", "exact_kept_mutations"),
+        (
+            selected.kept_mutations && !development,
+            "",
+            "exact_kept_release",
+        ),
         (selected.widget_values, "-widgets", "exact_widget_values"),
         (hooks.link_moves, "-link-moves", "exact_link_drags"),
         (hooks.drag_results, "-drag-results", "exact_drag_results"),

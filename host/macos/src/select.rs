@@ -476,8 +476,9 @@ selection_flags! {
         forget: true from exact_core_plan::calls_command(plan, exact_plan::FORGET),
         root_settings: true from plan.root_settings_required(),
         restoration_state: true from plan.has_restoration_state(),
+        kept_mutations: true from plan.has_kept_mutations(),
         // The scene's entry is for iOS; this host publishes its window itself.
-        shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
+        shared_settings: true derived((base.multi_window || plan.has_kept_mutations()) && base.archive_plan.root_settings),
         timer_delays: true from selection::timer_delays(plan, config.any_expression),
         any_expression: false from config.any_expression,
     }
@@ -712,6 +713,7 @@ selection_flags! {
             || !config.documents.is_empty()
             || !config.viewers.is_empty()
             || embeds_routes(plan),
+        shared_app: true [standard_library] => "macosHasSharedApp" derived(base.multi_window || plan.has_kept_mutations()),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.non_scroll_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
@@ -967,7 +969,7 @@ impl SelectedPlan {
     }
 
     pub(crate) fn has_window_registry(&self) -> bool {
-        self.nav_chrome || self.material || self.router || self.multi_window || self.workspace
+        self.nav_chrome || self.material || self.router || self.shared_app || self.workspace
     }
 
     pub(crate) fn toolbar_menus(&self) -> bool {

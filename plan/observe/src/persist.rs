@@ -297,6 +297,11 @@ pub fn check_persisted_change(
         Ok(())
     }
     for (reader, writer, rollback) in [(candidate, recovery, false), (recovery, candidate, true)] {
+        for (name, ty) in reader.kept_answers() {
+            if let Some((_, other)) = writer.kept_answers().find(|(n, _)| *n == name) {
+                reads(reader, ty, writer, other, &format!("operation({name})"), 0)?;
+            }
+        }
         for slot in reader
             .slots
             .iter()

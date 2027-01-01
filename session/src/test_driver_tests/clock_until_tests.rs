@@ -173,6 +173,7 @@ component App:
     let session = Dir::fresh().unwrap();
     let case = Case {
         faults: Faults::default(),
+        kept: Default::default(),
         settings: None,
         clock: None,
         locale: None,

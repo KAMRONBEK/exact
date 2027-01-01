@@ -43,3 +43,28 @@ fn android_links_the_store_for_persisted_slots_and_shares_it_between_windows() {
         );
     }
 }
+
+#[test]
+fn kept_query_selects_only_plans_with_the_table() {
+    let source = r#"api shop:
+  url "https://shop.example"
+  source buy() -> string:
+    post "/orders/{operation}"
+component App:
+  mutation bought as shape string keep 5m
+  action buy:
+    send bought = shop.buy()
+  view:
+    text bought ?? ""
+"#;
+    let kept = contract::compile(source).unwrap();
+    let plain = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    assert_eq!(
+        exact_core_link::command::answer(&kept, "--has-kept-mutations"),
+        Some(true)
+    );
+    assert_eq!(
+        exact_core_link::command::answer(&plain, "--has-kept-mutations"),
+        Some(false)
+    );
+}

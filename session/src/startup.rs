@@ -269,6 +269,23 @@ fn process(
             facts.time_zone.clone_from(zone);
         });
     }
+    if engine.plan().has_kept_mutations() {
+        let app = exact_core_engine::app::ExactApp::new(engine.plan().clone());
+        let store: Box<dyn exact_kept_store::Records> = case.as_ref().map_or_else(
+            || Box::new(exact_kept_store::Memory::default()) as Box<dyn exact_kept_store::Records>,
+            |test| Box::new(test.kept.clone()),
+        );
+        app.set_kept_store(store);
+        let tell = begun.tell.clone();
+        engine.attach_app(app, true, move || {
+            let _ = tell.send(crate::Msg::Collected);
+        });
+        let epoch = case
+            .as_ref()
+            .and_then(|test| test.clock.as_ref())
+            .map_or(0, |(time, _)| time.epoch_at_zero as i64);
+        engine.set_kept_epoch(epoch);
+    }
     if let Some(store) = case.and_then(|test| test.settings) {
         engine.set_root_settings(store);
     }

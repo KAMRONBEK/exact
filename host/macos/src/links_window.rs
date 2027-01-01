@@ -98,7 +98,7 @@ pub(crate) fn emit_window_records(
         } else {
             let prefix = selected.view_prefix();
             if selected.origin
-                || selected.captured.is_some() && !(selected.router || selected.multi_window)
+                || selected.captured.is_some() && !(selected.router || selected.shared_app)
             {
                 writeln!(header, "const uint8_t *{prefix}export_nav(void *, size_t *);\nbool {prefix}restore_nav(void *, const uint8_t *, size_t);").unwrap();
             }
@@ -115,7 +115,7 @@ pub(crate) fn emit_window_records(
 "#,
             );
         }
-        let windows = selected.multi_window && !selected.origin;
+        let windows = selected.shared_app && !selected.origin;
         let handle = optional(
             windows,
             "  guard let handle = app.appHandle else { return }\n",
@@ -173,7 +173,7 @@ struct MacPickerFocus {
 "#);
     swift_sources!(swift; selected.window_commands => [include_str!("../swift/WindowCommands.swift")]
         else "struct MacWindowFade { @inline(__always) mutating func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false } }\n@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
-    let windows = selected.multi_window && !selected.origin;
+    let windows = selected.shared_app && !selected.origin;
     let local_origin = selected.origin && selected.account.is_none();
     swift_sources!(header; local_origin => ["bool exact_origin_view_waiting_for_records(void *);\n"]);
     hooks! { swift, local_origin;
@@ -306,7 +306,7 @@ struct MacPickerFocus {
             "withDecodedPlanBytes(planData) { exact_app_create($0.baseAddress, $0.count) }", "nil";
         "destroyMacExactApp(_ app: UnsafeMutableRawPointer)" => "exact_app_destroy(app)";
     }
-    let local = selected.multi_window && local_origin;
+    let local = selected.shared_app && local_origin;
     if !local {
         hooks! { swift, windows;
             "findAppWindowByTarget(_ app: UnsafeMutableRawPointer?, _ targetId: String) -> UInt64" => [r#"{

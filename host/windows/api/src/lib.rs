@@ -16,7 +16,9 @@ pub use exact_linux_api::app_code::AppCode;
 pub use package::sends;
 #[cfg(feature = "modules")]
 pub use package::WINDOW_ONLY;
-pub use package::{decode, describe, encode, is_package, keeps, writes, App, Window, WindowKind};
+pub use package::{
+    decode, describe, encode, is_package, keeps, keeps_state, writes, App, Window, WindowKind,
+};
 
 /// The standard runner handles the package's plain text command itself.
 pub fn needs_modules(plan: &exact_plan::Plan) -> bool {

@@ -360,7 +360,7 @@ struct Others {
     replaced: bool,
 }
 
-/// Decides what to save, send and tell. One machine runs for a store.
+/// Decides what to save, send and tell for one mutation and owner.
 #[derive(Clone, Debug, Default)]
 pub struct Machine {
     entries: Vec<Entry>,
@@ -370,6 +370,10 @@ pub struct Machine {
 }
 
 impl Machine {
+    /// No operation, record or storage work remains.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
     /// The operations of the current owner, in the order of their sends.
     pub fn operations(&self) -> impl Iterator<Item = (&Record, State)> {
         self.entries

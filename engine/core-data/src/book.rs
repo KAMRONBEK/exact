@@ -1102,6 +1102,49 @@ book! {
         (self.issued.extract_if(.., |issued| issued.call.source == source)).collect()
     }
 
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    fn kept_transport(
+        &mut self,
+        target: Option<Target>,
+        old: Option<Capability>,
+        turn: &mut dyn FnMut(
+            Option<CapabilityRecord>,
+            bool,
+        ) -> Result<Option<CapabilityRecord>, exact_core::CoreVerdict>,
+    ) -> Result<Option<Capability>, exact_core::CoreVerdict> {
+        let next = self
+            .next
+            .checked_add(1)
+            .ok_or(exact_core::CoreVerdict::ResourceExhausted)?;
+        self.live
+            .try_reserve(1)
+            .map_err(|_| exact_core::CoreVerdict::ResourceExhausted)?;
+        if let Some(cap) = old {
+            self.retired
+                .reserve_for(cap.ticket)
+                .map_err(|_| exact_core::CoreVerdict::ResourceExhausted)?;
+        }
+        let record = turn(old.map(|c| c.record), target.is_some())?;
+        if let Some(cap) = old {
+            self.live.remove(&cap.ticket);
+            self.retired.insert(cap.ticket);
+            self.cancelled.push(cap.ticket);
+            self.events.cancelled.push(cap.ticket);
+        }
+        if let Some((record, target)) = record.zip(target) {
+            let cap = Capability {
+                ticket: self.next,
+                record,
+            };
+            self.next = next;
+            self.live.insert(cap.ticket, (cap, target));
+            self.events.released.push(cap.ticket);
+            Ok(Some(cap))
+        } else {
+            Ok(None)
+        }
+    }
+
     fn take_http(&mut self) -> Vec<IssuedHttp> {
         core::mem::take(&mut self.http)
     }

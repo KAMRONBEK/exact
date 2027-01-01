@@ -42,7 +42,7 @@ final class MacWakeHost {
   }
 
   /// An armed timer did not count the time asleep.
-  @objc private func woke() {
+  @objc func woke() {
     guard armedAt != nil, let host = timerHost else { return }
     stopTimer()
     rearm(host)

@@ -134,3 +134,38 @@ fn widget_snapshots_require_the_saved_shape() {
     assert!(restore_snapshot(&plan, br#"["{id:n,note:?s,}",[7,null]]"#).is_ok());
     assert!(restore_snapshot(&plan, br#"["{id:n,}",[7]]"#).is_err());
 }
+
+#[test]
+fn kept_answers_require_readability_in_both_directions() {
+    fn kept(spec: serde_json::Value) -> Plan {
+        let (mut plan, ty) = shared::plan(&spec);
+        plan.slots[0].persist = false;
+        plan.mutations.push(exact_plan::MutationsRow {
+            name: plan.slots[0].name,
+            slot: exact_plan::SlotsId(0),
+            ty,
+            refreshes: exact_plan::MutationRefreshesRange { start: 0, len: 0 },
+            then: None,
+            mode: exact_plan::MutationMode::Newest,
+        });
+        plan.kept_mutations.push(exact_plan::KeptMutationsRow {
+            mutation: exact_plan::MutationsId(0),
+            keep_ms: 300_000.,
+            operation: exact_plan::SlotsId(0),
+            owner: exact_plan::Code { offset: 0, len: 0 },
+            closes: None,
+            within_ms: 0.,
+        });
+        plan
+    }
+    let short = kept(serde_json::json!({"record":[["id","s"]]}));
+    let required = kept(serde_json::json!({"record":[["id","s"],["amount","n"]]}));
+    let default = kept(serde_json::json!({"record":[["id","s"],["amount","n",0]]}));
+    for (a, b) in [(&short, &required), (&required, &short)] {
+        let error = check_persisted_pair(a, b).unwrap_err();
+        assert!(error.contains("operation(cart).amount"), "{error}");
+    }
+    for (a, b) in [(&short, &default), (&default, &short)] {
+        check_persisted_pair(a, b).unwrap();
+    }
+}

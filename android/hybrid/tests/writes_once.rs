@@ -5,6 +5,10 @@
 
 #[path = "writes_once/failure_proof.rs"]
 mod failure_proof;
+#[path = "writes_once/kept_folder.rs"]
+mod kept_folder;
+#[path = "writes_once/kept_process.rs"]
+mod kept_process;
 #[path = "jvm/tools.rs"]
 mod tools;
 

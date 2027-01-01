@@ -270,6 +270,7 @@ fn origin_archive_matches_the_swift_readers() {
         let mut swift = String::new();
         hooks.emit(&mut swift);
         let mut selected = crate::selection::OriginArchive {
+            kept_mutations: false,
             widget_values: false,
             collection: OriginCollection::Flat,
             markdown_runs: false,

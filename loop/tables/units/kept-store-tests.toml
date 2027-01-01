@@ -1,0 +1,10 @@
+check = "cargo test -p exact-kept-store"
+measured_ms = 313
+budget_ms = 700
+readings_ms = [313, 296, 310, 285, 301]
+
+gate = true
+
+package = "exact-kept-store"
+
+reason = "Records survive a failed or torn write, a second process is locked out of the folder, and the storage thread retries what it could not save."

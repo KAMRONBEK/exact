@@ -150,6 +150,9 @@ impl Account {
         )
         .map_err(|e| format!("Unsupported Linux account collection: {e}"))?;
         let plan = envelope.plan();
+        if plan.has_kept_mutations() {
+            return Err("The Linux account presenter has no kept-mutation store. Remove `keep` and use a source without `{operation}`.".into());
+        }
         if envelope.account_partition().is_none()
             || envelope.declaration().authority != ORIGIN
             || plan.app_id.is_empty()

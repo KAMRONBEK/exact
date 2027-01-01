@@ -138,6 +138,13 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
         // Attach after installing the store so the engine can share it across windows.
         if let Some(store) = &channels.settings {
             engine.set_root_settings(store.clone());
+            if let Some(app) = &store.kept {
+                let input = channels.input.clone();
+                app.register_window(id, None, move || {
+                    let _ = input.send(Action::Wake);
+                });
+                engine.share_kept(app.clone());
+            }
         }
         // The first requests can depend on what the window reports.
         let now = engine.viewport_sample().preferences;

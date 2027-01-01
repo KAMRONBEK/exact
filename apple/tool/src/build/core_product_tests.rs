@@ -5,7 +5,7 @@ mod admission;
 #[path = "core_product_button_tests.rs"]
 mod buttons;
 #[path = "core_product_recipe_tests.rs"]
-mod recipes;
+pub(super) mod recipes;
 #[path = "visible_visits_tests.rs"]
 mod visible_visits;
 use recipes::{recipe, recipe_with_options};

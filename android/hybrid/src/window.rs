@@ -16,6 +16,8 @@ pub(crate) mod settings;
 
 #[derive(Clone)]
 pub struct AndroidApp {
+    #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+    kept_bound: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(any(test, exact_android_delivery))]
     pub(crate) release_sequence: u64,
     /// Why the device last refused an update, and the refused sequence.
@@ -32,9 +34,25 @@ pub struct AndroidApp {
 }
 
 impl AndroidApp {
+    #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+    pub fn set_kept_folder(&self, folder: impl AsRef<std::path::Path>) {
+        if self.app.plan().has_kept_mutations() {
+            self.app.set_kept_folder(folder);
+            self.kept_bound
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+    pub fn release_kept(&self) {
+        self.app.release_kept();
+    }
+
     pub fn from_bytes(plan_bytes: &[u8]) -> Result<Self, String> {
         let plan = crate::core_engine::decode(plan_bytes)?;
         Ok(Self {
+            #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+            kept_bound: Default::default(),
             app: exact_core_engine::ExactApp::new(plan),
             #[cfg(any(test, exact_android_delivery))]
             release_sequence: 0,
@@ -100,6 +118,10 @@ pub(crate) fn url_scheme(url: &str) -> Option<&str> {
 #[cfg(test)]
 #[path = "window_url_tests.rs"]
 mod url_tests;
+
+#[cfg(all(test, not(exact_core_product)))]
+#[path = "window/kept_tests.rs"]
+mod kept_tests;
 
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
 fn tier2_hook(
@@ -328,6 +350,15 @@ impl Session {
         wake: impl Fn() + Send + Sync + 'static,
         before_open: impl FnOnce(&mut crate::core_engine::CoreEngine) -> Result<(), String>,
     ) -> Result<Self, String> {
+        #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+        if app.app.plan().has_kept_mutations()
+            && !app.kept_bound.load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(
+                "Kept mutations require the host to call bindKeptMutations before opening a window"
+                    .into(),
+            );
+        }
         #[cfg(all(feature = "ibex-carrier", any(test, exact_android_delivery)))]
         if let (1.., Some(ibc)) = (app.release_sequence, inputs.ibc.as_deref()) {
             exact_core_engine::ibex_carrier::IbexAppCarrier::verify_update_load::<
@@ -501,20 +532,25 @@ impl Session {
             self.pump_loader(now_ms);
         }
         #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
-        if self.engine.take_answers() {
-            self.pump_loader(now_ms);
-            return true;
-        }
+        let answered = self.engine.take_answers();
+        #[cfg(not(any(exact_collection, not(any(target_os = "android", exact_core_product)))))]
+        let answered = false;
         #[cfg(all(feature = "data-actor", exact_local_calls))]
-        if self
+        let answered = self
             .data_actor
             .as_mut()
             .is_some_and(|actor| actor.drain(&mut self.engine))
-        {
+            || answered;
+        if answered {
+            self.pump_loader(now_ms);
+        }
+        #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+        if self.engine.plan().has_kept_mutations() {
+            self.run_due(now_ms);
             self.pump_loader(now_ms);
             return true;
         }
-        fenced || adopted
+        fenced || adopted || answered
     }
 
     /// Drain pending outbound multi-window intents (`Open` / `Close`).

@@ -17,6 +17,8 @@ pub(crate) struct Server {
     stopped: Arc<AtomicBool>,
     connections: Arc<AtomicUsize>,
     worker: Option<JoinHandle<()>>,
+    #[allow(dead_code)]
+    orders: std::sync::mpsc::Receiver<String>,
 }
 
 impl Server {
@@ -26,6 +28,7 @@ impl Server {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let stopped = Arc::new(AtomicBool::new(false));
         let count = Arc::new(AtomicUsize::new(0));
+        let (ordered, orders) = std::sync::mpsc::channel();
         let connections_count = count.clone();
         let (seen, stop) = (requests.clone(), stopped.clone());
         let worker = thread::spawn(move || {
@@ -41,15 +44,26 @@ impl Server {
                 let stream = Arc::new(stream);
                 connections.push(Arc::downgrade(&stream));
                 let seen = seen.clone();
+                let ordered = ordered.clone();
                 workers.push(thread::spawn(move || {
                     let mut reader = BufReader::new(&*stream);
                     let mut writer = &*stream;
                     while let Some((line, body)) = request(&mut reader) {
                         let path = line.split_whitespace().nth(1).unwrap();
                         let mut requests = seen.lock().unwrap();
+                        let first_order = path.starts_with("/orders/")
+                            && !requests.iter().any(|(_, earlier, _)| earlier == &line);
                         requests.push((connection, line.clone(), body));
                         let repeated = requests.iter().filter(|(_, line, _)| line.contains(" /drop ")).count() > 1;
                         drop(requests);
+                        if let Some(id) = path.strip_prefix("/orders/") {
+                            if first_order {
+                                stream.shutdown(Shutdown::Both).unwrap();
+                                let _ = ordered.send(id.to_owned());
+                                break;
+                            }
+                            let _ = ordered.send(id.to_owned());
+                        }
                         match path {
                             "/drop" if !repeated => break,
                             "/silent" => (),
@@ -69,6 +83,11 @@ impl Server {
                             "/reset" => {
                                 reset(&stream);
                                 return;
+                            }
+                            "/too-large" => {
+                                writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8388609\r\n\r\n").unwrap();
+                                let _ = writer.write_all(&vec![b'x'; 8 * 1024 * 1024 + 1]);
+                                break;
                             }
                             "/cut" => {
                                 writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\nx").unwrap();
@@ -99,11 +118,34 @@ impl Server {
             stopped,
             connections: count,
             worker: Some(worker),
+            orders,
         }
     }
 
     pub fn url(&self, path: &str) -> String {
         format!("http://{}{path}", self.at)
+    }
+
+    #[allow(dead_code)]
+    pub fn next_order(&self) -> String {
+        self.orders
+            .recv_timeout(WAIT)
+            .expect("no order reached the server")
+    }
+
+    #[allow(dead_code)]
+    pub fn order_attempts(&self) -> Vec<String> {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(_, line, _)| {
+                line.split_whitespace()
+                    .nth(1)?
+                    .strip_prefix("/orders/")
+                    .map(str::to_owned)
+            })
+            .collect()
     }
 
     pub fn connections(&self) -> usize {

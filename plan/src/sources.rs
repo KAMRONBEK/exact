@@ -46,6 +46,16 @@ pub fn authored_source(source: &str) -> &str {
 }
 
 impl crate::Plan {
+    /// Named answer types that an update and its rollback must both read.
+    pub fn kept_answers(&self) -> impl Iterator<Item = (&str, crate::TypesId)> {
+        #[cfg(exact_kept_mutations)]
+        return self.kept_mutations.iter().map(|row| {
+            let mutation = &self.mutations[row.mutation.0 as usize];
+            (self.str(mutation.name), mutation.ty)
+        });
+        #[cfg(not(exact_kept_mutations))]
+        core::iter::empty()
+    }
     /// Whether the plan declares operations that survive interruption.
     pub fn has_kept_mutations(&self) -> bool {
         #[cfg(exact_kept_mutations)]

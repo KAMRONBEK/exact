@@ -344,6 +344,8 @@ fn require_grant(manifest: &serde_json::Value, grant: &str) -> Result<(), String
 pub struct Program {
     app: Arc<ExactApp>,
     needs_wake: bool,
+    #[cfg(feature = "storage")]
+    kept_ready: std::sync::OnceLock<()>,
     admitted: Admitted<true, { u32::MAX }>,
     #[cfg(all(windows, feature = "before-unload"))]
     guarded: bool,
@@ -368,6 +370,20 @@ impl Program {
         (platform_events || self.needs_wake).then(|| Arc::new(tx.clone()))
     }
 
+    #[cfg(feature = "storage")]
+    fn prepare_kept<C: Sources>(&self, calls: &C) {
+        if self.app.plan().has_kept_mutations() {
+            self.kept_ready.get_or_init(|| match calls.kept_folder() {
+                Ok(folder) => self.app.set_kept_folder(folder),
+                Err(error) => {
+                    eprintln!("Kept operations storage: {error}");
+                    self.app
+                        .set_kept_store(Box::new(exact_kept_store::Unavailable));
+                }
+            });
+        }
+    }
+
     pub fn decode(bytes: &[u8], url: &str) -> Result<Self, String> {
         Self::admit(preview::decode(bytes)?, url)
     }
@@ -379,7 +395,7 @@ impl Program {
         self
     }
 
-    pub fn app(&self) -> &ExactApp {
+    pub fn app(&self) -> &Arc<ExactApp> {
         &self.app
     }
 
@@ -732,6 +748,8 @@ impl Program {
         Ok(Self {
             app,
             needs_wake,
+            #[cfg(feature = "storage")]
+            kept_ready: std::sync::OnceLock::new(),
             admitted,
             #[cfg(all(windows, feature = "before-unload"))]
             guarded,
@@ -1054,6 +1072,8 @@ impl<C: Sources> Display<C> {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let size = layout(pixels, dpi)?;
+        #[cfg(feature = "storage")]
+        program.prepare_kept(&calls);
         #[cfg(feature = "web")]
         let frames = frames::Frames::new(calls.web().cloned());
         let id = program.next.fetch_add(1, Ordering::Relaxed);

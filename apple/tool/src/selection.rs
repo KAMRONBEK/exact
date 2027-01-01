@@ -1069,7 +1069,9 @@ pub(crate) fn moving_mounts(plan: &Plan) -> bool {
 /// Select a native wake handler when the engine can report a deadline, and for sounds, whose
 /// voices start and end on the engine's clock.
 pub fn clock(plan: &Plan) -> bool {
-    !exact_core_plan::never_wakes(plan) || exact_core_plan::sounds_required(plan)
+    plan.has_kept_mutations()
+        || !exact_core_plan::never_wakes(plan)
+        || exact_core_plan::sounds_required(plan)
 }
 
 /// Wake with the display's frames for `every(frame)`.

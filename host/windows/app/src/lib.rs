@@ -1,4 +1,6 @@
 //! Load the package beside this program, check it and run it (LLP 1271.000).
+#[cfg(all(feature = "standard", any(windows, test)))]
+mod claim;
 #[cfg(all(windows, feature = "login-item"))]
 pub mod login;
 #[cfg(feature = "modules")]
@@ -102,12 +104,41 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
 /// Everything this program keeps for an app is under one folder.
 #[cfg(any(windows, feature = "standard"))]
 pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
-    let data = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
-    let data = PathBuf::from(data);
+    let data = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?);
     if !data.is_absolute() {
         return Err("LOCALAPPDATA is not a full path".into());
     }
     Ok(app.data_dir(&data))
+}
+
+#[cfg(all(windows, feature = "standard"))]
+fn operations_folder(app: &App) -> Result<PathBuf, String> {
+    let data = {
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
+        let mut path = std::ptr::null_mut();
+        let result = unsafe {
+            SHGetKnownFolderPath(
+                &FOLDERID_LocalAppData,
+                KF_FLAG_DONT_VERIFY as u32,
+                std::ptr::null_mut(),
+                &mut path,
+            )
+        };
+        if result < 0 {
+            return Err(format!("Cannot find local app data: {result:#x}"));
+        }
+        let mut len = 0;
+        unsafe {
+            while *path.add(len) != 0 {
+                len += 1;
+            }
+            let data = PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(path, len)));
+            CoTaskMemFree(path.cast());
+            data
+        }
+    };
+    Ok(app.data_dir(&data).join("state/operations"))
 }
 
 #[cfg(any(feature = "canvas-capture", feature = "query-files"))]
@@ -141,6 +172,8 @@ pub struct Standard {
     manifest: String,
     #[cfg(feature = "standard")]
     kept: Option<Kept>,
+    #[cfg(feature = "standard")]
+    _instance: Option<saved::Folder>,
     /// How to ask the system for the date, zone and locale.
     #[cfg(feature = "standard")]
     pub place: Option<exact_windows::place::Read>,
@@ -366,6 +399,19 @@ impl Calls for Standard {
 }
 
 impl Sources for Standard {
+    #[cfg(feature = "standard")]
+    fn kept_folder(&self) -> Result<PathBuf, String> {
+        #[cfg(windows)]
+        if let Some(app) = &self.app {
+            return operations_folder(app);
+        }
+        if let Some(kept) = &self.kept {
+            return Ok(kept.folder.path.join("operations"));
+        }
+        folder(self.app.as_ref().ok_or("the app has no identity")?)
+            .map(|path| path.join("state/operations"))
+    }
+
     #[cfg(feature = "canvas-capture")]
     fn capture_files(&self) -> Option<([PathBuf; 3], String)> {
         let app = self.app.as_ref()?;
@@ -503,25 +549,42 @@ impl Sources for Standard {
         if local.is_none() && !stored && !writes(plan) {
             return Ok(None);
         }
-        let kept = self.kept.as_ref().ok_or("the app has no folder")?;
+        let kept = self.kept.as_ref();
         #[cfg(feature = "picture-cache")]
-        let pictures = pictures.map(|policy| (kept.folder.path.join("pictures"), policy.clone()));
+        let pictures =
+            pictures.and_then(|policy| Some((kept?.folder.path.join("pictures"), policy.clone())));
         #[cfg(feature = "picture-cache")]
         if let Some((root, policy)) = pictures.clone().filter(|_| !writes(plan)) {
             let reads = exact_windows::Reads::cached(root, policy)?;
             return Ok(Some(Box::new(reads)));
         }
         if let Some(local) = local {
-            let rows = Box::new(kept.folder.entry("rows"));
+            let rows = Box::new(kept.ok_or("the app has no folder")?.folder.entry("rows"));
             return Ok(Some(Box::new(exact_windows::Local::over(rows, local)?)));
         }
+        let record: Box<dyn exact_windows::Record> = if plan.has_kept_mutations()
+            && (plan.kept_mutations.len() == plan.mutations.len() || kept.is_none())
+        {
+            Box::new(saved::NoForms)
+        } else {
+            Box::new(kept.ok_or("the app has no folder")?.folder.entry("write"))
+        };
         #[cfg_attr(not(feature = "picture-cache"), allow(unused_mut))]
-        let mut service = exact_windows::Service::over(Box::new(kept.folder.entry("write")), plan)?;
+        let mut service = exact_windows::Service::over(record, plan)?;
         #[cfg(feature = "picture-cache")]
         if let Some((root, policy)) = pictures {
             service.keep_pictures(root, policy)?;
         }
-        let (notify, answered) = (kept.notify, wake.clone());
+        let notify: Notify = kept.map_or(
+            |text| {
+                #[cfg(windows)]
+                exact_windows::alert("Exact", text);
+                #[cfg(not(windows))]
+                eprintln!("{text}");
+            },
+            |k| k.notify,
+        );
+        let answered = wake.clone();
         let notice = move |notice: exact_windows::Notice| {
             let answered = answered.clone();
             std::thread::spawn(move || {
@@ -812,6 +875,8 @@ fn check_linked_for(
         #[cfg(feature = "standard")]
         kept: None,
         #[cfg(feature = "standard")]
+        _instance: None,
+        #[cfg(feature = "standard")]
         place: None,
         #[cfg(feature = "script")]
         script: match script && !_has_app_code && !joined {
@@ -1025,3 +1090,6 @@ fn removal_leaves_a_new_profile_alone_and_respects_the_running_app() {
     drop(owner);
     assert!(lock_for_removal(data).unwrap().is_some());
 }
+
+#[cfg(all(test, feature = "standard"))]
+mod kept_tests;

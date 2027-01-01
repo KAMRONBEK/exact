@@ -18,6 +18,8 @@ pub struct Send {
     pub index: usize,
     pub source: exact_plan::StrId,
     pub args: Vec<Value>,
+    #[cfg(exact_kept_mutations)]
+    pub kept_reply: bool,
     /// Names this send to the app. No request carries it.
     #[cfg(exact_send_keys)]
     pub key: Option<Value>,
@@ -632,6 +634,8 @@ impl<
             index,
             source,
             args,
+            #[cfg(exact_kept_mutations)]
+            kept_reply,
             #[cfg(exact_send_keys)]
             key,
             ..
@@ -639,6 +643,12 @@ impl<
         {
             let row = &plan.mutations[self.declaration(index)];
             let fetch = self.fetch_by_source.get(&source.0).copied();
+            #[cfg(exact_kept_mutations)]
+            let fetch = if kept_reply { None } else { fetch };
+            #[cfg(exact_kept_mutations)]
+            let synthetic = kept_reply;
+            #[cfg(not(exact_kept_mutations))]
+            let synthetic = false;
             let work = if let Some(fetch) = fetch {
                 let link = self.fetch_link.ok_or(CoreFault::InvalidPlan)?;
                 let decl = &plan.fetches[fetch];
@@ -668,7 +678,7 @@ impl<
                             finite: true,
                         })
                     })
-            } else if CALLS {
+            } else if CALLS || synthetic {
                 Ok(host_call(plan.str(row.name), plan.str(source), args))
             } else {
                 return Err(CoreFault::InvalidPlan);

@@ -243,8 +243,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                             table.unsigned.insert(ticket);
                         }
                         if self.test_live(ticket) {
+                            // A kept mutation hears that no server has it, and is sent again.
+                            let kept = self.engine.read_engine().is_kept_request(ticket);
                             let reply = Reply::Failed {
-                                kind: exact_engine_api::FailureKind::Refused,
+                                kind: if kept {
+                                    exact_engine_api::FailureKind::Unsent
+                                } else {
+                                    exact_engine_api::FailureKind::Refused
+                                },
                                 message: unsigned.why,
                             };
                             if let Err(why) = self.test_delivery(ticket, reply, false) {

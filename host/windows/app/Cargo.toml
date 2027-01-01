@@ -129,7 +129,7 @@ taskbar-badge = ["modules", "exact-windows/taskbar-badge"]
 reminders = ["modules", "exact-windows/reminders"]
 toast-identity = ["reminders", "exact-windows/toast-identity"]
 toast-activation = ["reminders", "exact-windows/toast-activation"]
-modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "exact-windows-api/modules", "dep:windows-sys"]
+modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "exact-windows-api/modules"]
 # Draw the page with the uniform renderer (LLP 1172.023.007 D19).
 uniform = ["standard", "exact-windows/uniform"]
 script = ["standard", "dep:exact-js-ibex", "exact-windows-api/script", "exact-windows/script-http", "exact-windows/own-pictures"]
@@ -154,7 +154,7 @@ streams = ["script", "streams-only"]
 sockets = ["script", "sockets-only"]
 # Play bundled and network video (LLP 1042).
 video = ["sockets", "exact-windows-api/video", "exact-windows/video-feed"]
-standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/field-decorations", "exact-windows/field-markdown", "exact-windows/hints", "exact-windows/list-seek", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
+standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/field-decorations", "exact-windows/field-markdown", "exact-windows/hints", "exact-windows/list-seek", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2", "dep:windows-sys"]
 
 [dependencies]
 exact-engine-carrier = { path = "../../../engine/carrier", optional = true }
@@ -171,14 +171,19 @@ serde_json = { version = "1", optional = true }
 sha2 = { version = "0.10", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", optional = true }
+windows-sys = { version = "0.61", optional = true, features = ["Win32_UI_Shell", "Win32_System_Com"] }
 
 [dev-dependencies]
+ureq = { version = "=3.5.2", default-features = false }
+exact-kept = { path = "../../../engine/kept" }
+exact-kept-store = { path = "../../../engine/kept/store" }
+exact-engine-api = { path = "../../../engine/api" }
+exact-core-engine = { path = "../../../engine/core-engine" }
 exact-motion = { path = "../../../motion" }
 base64 = "0.23"
 ring = "0.17"
 contract = { path = "../../../contract/cli" }
-exact-linux = { path = "../../linux", features = ["bitmap-wrap"] }
+exact-linux = { path = "../../linux", features = ["bitmap-wrap", "app-surfaces"] }
 exact-linux-api = { path = "../../linux/api" }
 exact-grants = { path = "../../../grants" }
 exact-js-ibex = { path = "../../../js/ibex" }

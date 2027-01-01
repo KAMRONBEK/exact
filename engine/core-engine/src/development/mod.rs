@@ -20,6 +20,8 @@ pub(crate) mod authored_scroll;
 mod edits;
 mod focus;
 mod headers;
+#[cfg(exact_kept_mutations)]
+mod kept_verification;
 mod menus;
 #[cfg(exact_motion_results)]
 pub(crate) mod motions;

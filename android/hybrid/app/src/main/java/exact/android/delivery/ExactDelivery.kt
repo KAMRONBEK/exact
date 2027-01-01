@@ -99,6 +99,7 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) : Refuse
     private fun drop(refusal: Exception?) {
         Log.w(TAG, "The app refused the update: ${refusal?.message}")
         // Another window can hold the refused app, so its native object stays.
+        if (KEPT_MUTATIONS && appHandle != 0L) releaseKeptMutations(appHandle)
         appHandle = 0L
         files.update = work.submit(Callable {
             try {
@@ -124,6 +125,7 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) : Refuse
             } else {
                 Native.appCreate(plan)
             }
+            if (KEPT_MUTATIONS && handle != 0L) app.bindKeptMutations(handle)
             if (handle != 0L && sequence != 0L) bindRelease(handle, sequence)
             publishRefusal(session) { handle }
             appHandle = handle

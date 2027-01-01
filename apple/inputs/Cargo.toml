@@ -31,6 +31,8 @@ exact-scene = { path = "../../scene" }
 serde_json = "1"
 
 [dev-dependencies]
+exact-kept = { path = "../../engine/kept" }
+exact-kept-store = { path = "../../engine/kept/store" }
 contract = { path = "../../contract/cli" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-plan = { path = "../../plan" }

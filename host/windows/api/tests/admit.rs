@@ -1460,6 +1460,25 @@ fn seeded_only_a_virtualized_list_follows_its_end() {
     assert!(message.contains("list virtualized=true"), "{message}");
 }
 
+#[test]
+fn kept_mutations_require_the_standard_runner_and_a_folder() {
+    let app = App {
+        id: "test.exact.orders".into(),
+        ..Default::default()
+    };
+    let plan = plan(
+        r#"component App:
+  mutation bought as shape number keep 5m
+  view:
+    text "Orders"
+"#,
+    );
+    assert!(keeps(&app, &plan));
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Standard);
+    assert!(!keeps(&app, &hello().1));
+    assert_eq!(admit(&hello().1, &app).unwrap(), Runner::Plain);
+}
+
 /// A program without the player cannot open an app that declares a sound.
 #[cfg(not(feature = "sounds"))]
 #[test]

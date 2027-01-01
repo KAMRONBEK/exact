@@ -228,8 +228,11 @@ pub(super) struct WindowProduct {
 #[cfg(all(exact_core_product, not(exact_core_no_std)))]
 impl WindowProduct {
     pub(super) fn new(input: PlanInput) -> Self {
+        let app = exact_core_engine::ExactApp::new(input);
+        #[cfg(all(target_vendor = "apple", exact_kept_mutations))]
+        crate::kept_folder::install(&app);
         Self {
-            app: exact_core_engine::ExactApp::new(input),
+            app,
             admission: Default::default(),
         }
     }

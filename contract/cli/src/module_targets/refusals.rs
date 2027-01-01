@@ -856,7 +856,10 @@ pub(crate) fn kept_mutation_refusal(
             Span::point(1, 1),
         ));
     }
-    if target == "web" {
+    if matches!(
+        target,
+        "hostless tests" | "web" | "linux" | "ios" | "macos" | "windows" | "android"
+    ) {
         return None;
     }
     let row = plan.kept_mutations.first()?;

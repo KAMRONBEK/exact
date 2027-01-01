@@ -255,7 +255,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       }
       planData = loadMacLaunchPlan(self, embedded: Data(referencing: bundledPlan))
     }
-    if macosHasMultiWindow && !macosUsesOrigin {
+    if macosHasSharedApp && !macosUsesOrigin {
       guard let handle = createMacExactApp(planData) else {
         refuseLaunch("exact-macos: cannot open Resources/plan.bin. Rebuild the app.\n")
       }

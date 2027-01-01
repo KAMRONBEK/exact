@@ -1016,8 +1016,10 @@ fn archive_variant(
 ) -> Result<(std::process::Command, Vec<String>)> {
     let root = root();
     let package = format!("exact-apple-{unit}");
+    let kept = unit == "development" || account.is_some_and(|a| a.archive.kept_mutations);
     let suffix: String = selected([
         (development, "-development"),
+        (kept, "-kept"),
         (
             refusals || account.is_some_and(|a| a.archive.update_refusals),
             "-refusals",
@@ -1201,7 +1203,12 @@ fn archive_variant(
     if refusals {
         args.extend(strings(&["--features", "refusals"]));
     }
-    let mut flags = Vec::new();
+    let mut flags: Vec<_> = cfgs([
+        (kept, "exact_kept_mutations"),
+        (kept && !development, "exact_kept_release"),
+        (development, "exact_preview_clock"),
+    ])
+    .collect();
     if let Some(account) = account {
         let app = account.origin;
         super::streams::archive(&app.account_streams, &mut args, &mut flags);

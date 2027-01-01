@@ -207,7 +207,7 @@ motion = ["dep:exact-linux-api", "scales", "appearance", "dep:exact-schema", "di
 # The date, zone and locale (LLP 1271.004 D2).
 place = ["display/place", "windows/Globalization", "windows/Foundation_Collections", "windows/System_UserProfile", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Time"]
 # Give the embedding the app's writes, sample rows and saved values to store.
-storage = ["reads", "display/web-writes", "display/saved-state"]
+storage = ["reads", "display/web-writes", "display/saved-state", "dep:exact-kept-store"]
 # What an app hands to the rest of the computer (LLP 1271.005 D3).
 outside = ["dep:exact-fs", "dep:tempfile", "windows/System", "windows/Storage_Streams", "windows/Win32_System_WinRT", "shell", "text-export", "display/web-links", "windows-sys/Win32_System_Registry", "windows-sys/Win32_UI_Shell"]
 # The system's share panel, in the program of an app that shares (LLP 1069.003).
@@ -421,6 +421,7 @@ surface-readback = ["warp"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
+exact-kept-store = { path = "../../engine/kept/store", optional = true }
 exact-uniform = { path = "../../uniform", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 tempfile = { version = "3", optional = true }

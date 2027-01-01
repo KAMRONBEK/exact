@@ -90,6 +90,7 @@ open class ExactApplication : LaunchingApplication(), ExactAppHost {
             } catch (_: UnsatisfiedLinkError) {
                 0L
             }
+            if (KEPT_MUTATIONS && created != 0L) bindKeptMutations(created)
             appHandle = created
             return created
         }

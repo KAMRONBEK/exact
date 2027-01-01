@@ -61,6 +61,10 @@ fn request(
         ));
     }
     let push_arg = |name: &str, url_encode: bool, out: &mut String| -> Option<()> {
+        if name == "operation" && plan.fetch_uses_operation(row) {
+            out.push_str(exact_plan::OPERATION_MARKER);
+            return Some(());
+        }
         let pos = plan
             .fetch_parts(row.params)
             .position(|(field, _)| field == name)?;
@@ -433,11 +437,43 @@ fn with_selection<T, U: Default>(
     held: Option<&Value>,
     f: impl FnOnce(&select::Selection<'_>) -> (Option<T>, U),
 ) -> (Option<T>, U) {
+    with_saved_selection(
+        plan,
+        ty,
+        held,
+        plan.str(row.pointer),
+        plan.str(row.body) == "graphql",
+        f,
+    )
+}
+
+/// Decode a saved answer with its original selection and the current mutation type.
+pub fn decode_saved(
+    plan: &Plan,
+    ty: TypesId,
+    body: &[u8],
+    pointer: &str,
+    graphql: bool,
+) -> Option<Value> {
+    with_saved_selection(plan, ty, None, pointer, graphql, |selection| {
+        select::select::<select::Converted>(body, selection)
+    })
+    .0
+    .filter(|value| listed::conforming(plan, ty, value, None, None).is_some())
+}
+
+fn with_saved_selection<T, U: Default>(
+    plan: &Plan,
+    ty: TypesId,
+    held: Option<&Value>,
+    path: &str,
+    graphql: bool,
+    f: impl FnOnce(&select::Selection<'_>) -> (Option<T>, U),
+) -> (Option<T>, U) {
     let refused = (None, U::default());
     let Ok(shape) = Shape::from_plan(plan, ty) else {
         return refused;
     };
-    let path = plan.str(row.pointer);
     let pointer: Vec<String> = if path.is_empty() {
         Vec::new()
     } else {
@@ -452,7 +488,7 @@ fn with_selection<T, U: Default>(
     let selection = select::Selection {
         pointer: &pointer,
         shape: &shape,
-        errors: plan.str(row.body) == "graphql",
+        errors: graphql,
         held,
         #[cfg(test)]
         repeat: false,

@@ -6,6 +6,47 @@ mod lists;
 mod streams;
 
 #[test]
+fn kept_folders_select_an_own_archive_and_clock() {
+    for kept in [false, true] {
+        let plan = contract::compile(&format!(
+            "component App:\n  mutation bought as shape string{}\n  view:\n    text \"Ready\"\n",
+            if kept { " keep 5m" } else { "" }
+        ))
+        .unwrap();
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let mut header = String::new();
+        let mut registry = String::new();
+        selected
+            .register(
+                &plan,
+                None,
+                false,
+                false,
+                false,
+                false,
+                &mut header,
+                &mut registry,
+            )
+            .unwrap();
+        assert_eq!(selected.config.kept_mutations, kept);
+        assert_eq!(registry.contains("exact_kept_protect"), kept);
+        assert_eq!(crate::selection::clock(&plan), kept);
+        if kept {
+            assert_eq!(selected.own, Some(Own::Core));
+        }
+        let archive = selected.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+        assert_eq!(archive.uses_no_std(), !kept);
+        let args = core_archive_recipe("out", &archive, Some("links.rs"))
+            .unwrap()
+            .join(" ");
+        assert_eq!(args.contains("exact_kept_mutations"), kept, "{args}");
+    }
+}
+
+#[test]
 fn open_find_admission_matches_the_archive() {
     let dir = tempfile::tempdir().unwrap();
     for frame in [
@@ -1247,4 +1288,43 @@ fn only_large_ios_release_plans_build_the_reader_for_speed() {
             );
         }
     }
+}
+
+#[test]
+#[ignore = "checks the dynamic engine with real Cargo; run alone"]
+pub(in crate::build) fn dynamic_recipe_compiles_the_engine_on_the_host() {
+    let selected = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+    let recipe = core_archive::ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-native", "session"),
+        &selected,
+    );
+    let flags = recipe
+        .iter()
+        .find_map(|arg| arg.strip_prefix("build.rustflags=['"))
+        .unwrap()
+        .strip_suffix("']")
+        .unwrap()
+        .split("','")
+        .collect::<Vec<_>>()
+        .join(" ");
+    let inherited = std::env::var("RUSTFLAGS").unwrap_or_default();
+    let status = std::process::Command::new(env!("CARGO"))
+        .current_dir(root())
+        .args([
+            "check",
+            "--offline",
+            "--locked",
+            "-p",
+            "exact-core-engine",
+            "--lib",
+        ])
+        .env("RUSTFLAGS", format!("{inherited} {flags}"))
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("EXACT_CORE_LINKS")
+        .env_remove("EXACT_ORIGIN_CODE")
+        .status()
+        .unwrap();
+    assert!(status.success(), "dynamic recipe: {status}");
 }

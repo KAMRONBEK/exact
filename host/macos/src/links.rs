@@ -264,6 +264,7 @@ class MacMenuView: SceneSelectView {
     }
     emit_session_and_input_links(selected, &mut header, &mut swift);
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
+    swift_sources!(swift; selected.archive_plan.kept_mutations => [include_str!("../../../apple/transport/KeptProtection.swift")]);
     emit_feature_flags_and_rows(selected, &mut header, &mut swift);
     emit_dialog_and_origin_links(selected, &mut swift);
     swift_sources!(swift; selected.archive_plan.editor_find && selected.field => [
@@ -675,14 +676,14 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 native: selected.native_hints,
                 reports: selected.scroll,
                 development: selected.archive_plan.development,
-                navigation: !selected.worker_engine && (selected.router || selected.multi_window),
+                navigation: !selected.worker_engine && (selected.router || selected.shared_app),
                 back_history: selected.video_picture,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
                 slot_owner: (selected.native_slots
                     || selected.archive_plan.mac_sidebar_content
                     || selected.custom_sidebar)
                     && !selected.worker_engine,
-                core_in_app: !selected.worker_engine && selected.multi_window,
+                core_in_app: !selected.worker_engine && selected.shared_app,
                 styled: selected.styled_measure,
                 worker: selected.worker_engine,
                 ..LinkSelection::default()
@@ -1033,7 +1034,7 @@ fn emit_dialog_and_origin_links(selected: &SelectedPlan, swift: &mut String) {
         include_str!("../swift/PopoverRect.swift")
     ] else "typealias MacSourceRect = Never\n@inline(__always) func macSourceRect(_: UnsafePointer<Double>?) -> Never? { nil }\n");
     swift_sources!(swift; selected.dialogs || selected.origin => ["struct MacDialogCommand { let target, action, generation, source, sourceGeneration: UInt32\n var sourceRect: MacSourceRect? = nil }\n"]);
-    if selected.account.is_some() || selected.origin && selected.multi_window {
+    if selected.account.is_some() || selected.origin && selected.shared_app {
         return;
     }
     hooks! { swift, selected.origin;

@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "kept_recipe_tests.rs"]
+mod kept_recipes;
+
 #[test]
 fn an_account_origin_carries_each_stream_format() {
     for (address, accept, format) in [

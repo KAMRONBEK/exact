@@ -158,6 +158,36 @@ pub unsafe extern "C" fn Java_exact_android_Native_appCreate(
     create_app(env, plan_bytes, |_| {})
 }
 
+#[cfg(exact_kept_mutations)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_KeptMutationsNative_bind(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    folder: JString,
+) {
+    if handle == 0 {
+        return;
+    }
+    let app = &*(handle as *const crate::window::AndroidApp);
+    // An empty path cannot open a store. The app stays open and sends fail with storage.
+    let folder = try_read_jstring(env, folder).unwrap_or_default();
+    app.set_kept_folder(folder);
+}
+
+#[cfg(exact_kept_mutations)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_KeptMutationsNative_release(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) {
+    if handle != 0 {
+        let app = &*(handle as *const crate::window::AndroidApp);
+        app.release_kept();
+    }
+}
+
 unsafe fn create_app(
     env: JNIEnv,
     plan_bytes: JByteArray,

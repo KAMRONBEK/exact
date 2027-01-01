@@ -578,6 +578,7 @@ pub fn run<T>(
 #[derive(Clone)]
 pub(super) struct Case {
     pub(super) faults: Faults,
+    pub(super) kept: exact_kept_store::Memory,
     pub(super) settings: Option<Arc<Settings>>,
     pub(super) clock: Option<(WallTime, String)>,
     pub(super) locale: Option<String>,
@@ -665,6 +666,7 @@ fn run_case<T>(
     let settings = reloads(test) || initial.iter().any(|s| matches!(s, Step::Stored { .. }));
     let mut case = Case {
         faults: faults.clone(),
+        kept: exact_kept_store::Memory::new(0),
         settings: settings.then(|| Arc::new(Settings::new(mode.platform()))),
         clock: launch::time(initial).map_err(&at_line)?,
         locale: launch::locale(initial).map_err(&at_line)?,

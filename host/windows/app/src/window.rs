@@ -5,31 +5,6 @@ use exact_windows::{alert, Shell, Sources, Window, WindowKind};
 use exact_windows_api::{App, Runner};
 use std::io::{Read, Write};
 
-/// Take the app's folder. When a window of the app is already open, bring it
-/// forward instead. A window that is closing frees the folder soon.
-#[cfg(feature = "standard")]
-fn claim(app: &App, page: &mut Standard) -> Result<bool, String> {
-    let path = folder(app)?.join("state");
-    let owner = path.join("window");
-    for _ in 0..200 {
-        if let Some(folder) = crate::saved::Folder::open(path.clone())? {
-            std::fs::write(owner, std::process::id().to_string()).map_err(|e| e.to_string())?;
-            page.keep(folder, |text| alert("Exact", text))?;
-            return Ok(true);
-        }
-        #[cfg(feature = "login-item")]
-        if exact_windows::launched_at_login() {
-            return Ok(false);
-        }
-        let process = std::fs::read_to_string(&owner).ok();
-        if process.is_some_and(|id| id.parse().is_ok_and(exact_windows::raise)) {
-            return Ok(false);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    Err("Another copy of this app is still finishing. Try again in a moment.".into())
-}
-
 fn report(window: Window) {
     let mut out = std::io::stdout();
     let _ = writeln!(out, "ready").and_then(|()| out.flush());
@@ -126,8 +101,25 @@ fn run(
             } else {
                 exact_windows::system_place::<false>
             });
-            if exact_windows_api::keeps(&app, &plan) && !claim(&app, &mut page)? {
-                return Ok(());
+            if exact_windows_api::keeps(&app, &plan) {
+                let existing = |process: Option<u32>| {
+                    #[cfg(feature = "login-item")]
+                    if exact_windows::launched_at_login() {
+                        return true;
+                    }
+                    process.is_some_and(exact_windows::raise)
+                };
+                if !crate::claim::claim(
+                    &app,
+                    &plan,
+                    &mut page,
+                    folder(&app),
+                    existing,
+                    || std::thread::sleep(std::time::Duration::from_millis(100)),
+                    |text| alert("Exact", text),
+                )? {
+                    return Ok(());
+                }
             }
             #[cfg(feature = "toast-activation")]
             let _listener = if let Some(active) = &page.activation {

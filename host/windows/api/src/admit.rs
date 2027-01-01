@@ -1149,7 +1149,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         [NodeType::Image as u8, NodeType::Svg as u8].contains(&n.node_type)
     };
     let art = plan.nodes.iter().any(drawn);
-    let saved = plan.root_settings_required();
+    let saved = plan.root_settings_required() || plan.has_kept_mutations();
     let controls = report.controls;
     // The plain program has no reader for font files.
     let fonts = !plan.faces.is_empty();

@@ -25,6 +25,8 @@ pub(super) use surfaces::SurfaceCommand;
 pub struct Capability {
     pub(super) record: WorkCapability,
     pub picture: Option<Picture>,
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    pub(super) kept_mutation: bool,
     info: CapabilityInfo,
     stamp: reply_authority::ReplyStamp,
 }
@@ -32,6 +34,19 @@ pub struct Capability {
 impl Capability {
     pub fn ticket(&self) -> Ticket {
         self.record.ticket()
+    }
+
+    /// Only a machine Start mints a kept mutation attempt.
+    pub fn is_kept_mutation(&self) -> bool {
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        return self.kept_mutation;
+        #[cfg(not(all(exact_kept_mutations, not(exact_core_no_std))))]
+        false
+    }
+
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    pub(super) fn same_issue(&self, other: &Self) -> bool {
+        self.record == other.record && self.info == other.info && self.stamp == other.stamp
     }
 
     pub fn info(&self) -> CapabilityInfo {
@@ -101,6 +116,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The milliseconds the source of `cap`'s live request allows, for a host that would
     /// otherwise stop the transfer sooner. The engine ends the request itself.
     pub fn request_limit(&self, cap: &Capability) -> Option<u32> {
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        if let Some(limit) = self.kept_limit(cap.ticket()) {
+            return self.check_reply_admitted(cap).ok().map(|_| limit);
+        }
         if !self.plan.has_timeouts() {
             return None;
         }
@@ -181,6 +200,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         self.check_reply_admitted(cap).ok()?;
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        if cap.is_kept_mutation() {
+            let epoch = self.reply_epoch.as_ref()?;
+            if epoch.admit(self.view.scene.session(), &cap.info, &cap.stamp, |ticket| {
+                Some((ticket, Verdict::Queued))
+            }) != Verdict::Queued
+            {
+                return None;
+            }
+            return self.kept_source(cap.ticket()).map(HttpOwner::Mutation);
+        }
         let session = self.session.as_ref()?;
         if !session.is_http(cap.record) {
             return None;
@@ -239,6 +269,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_live_streams)]
             self.divert_stream(&mut out);
         }
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        out.extend(self.kept_work());
         out
     }
 
@@ -409,12 +441,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         let session = self.session.as_ref()?;
-        let (at_ms, _) = session.due_for_clock(self.timing.clock.is_some())?;
-        Some(Deadline {
-            at_ms,
-            now_ms: session.now(),
-            tolerance_ms: 0.,
-        })
+        let deadline = session
+            .due_for_clock(self.timing.clock.is_some())
+            .map(|(at_ms, _)| Deadline {
+                at_ms,
+                now_ms: session.now(),
+                tolerance_ms: 0.,
+            });
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        return self
+            .kept_deadline()
+            .into_iter()
+            .chain(deadline)
+            .min_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
+        #[cfg(not(all(exact_kept_mutations, not(exact_core_no_std))))]
+        deadline
     }
 
     pub fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict> {
@@ -767,6 +808,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .expect("selected data carrier")
             .issue_for_owner(self.view.scene.session(), record.ticket(), record.ticket());
         Capability {
+            #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+            kept_mutation: false,
             picture: None,
             record,
             info,
@@ -789,6 +832,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (Some(session), Some(epoch)) = (&self.session, &self.reply_epoch) else {
             return Err(Verdict::StaleGeneration);
         };
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        if !self.retired && self.kept_admits(cap) {
+            return Ok(());
+        }
         let verdict = epoch.admit(self.view.scene.session(), &cap.info, &cap.stamp, |ticket| {
             let verdict = match stream.unwrap_or_else(|| session.work_state(cap.record)) {
                 TicketState::Live => Verdict::Queued,
@@ -903,6 +950,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let empty = |verdict| (verdict, Vec::new());
         if let Err(verdict) = self.admit(cap, None) {
             return empty(verdict);
+        }
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        if self.kept_limit(cap.ticket()).is_some() {
+            if let Some(reply) = reply {
+                self.end_kept(cap.ticket(), reply);
+            }
+            self.poll_kept();
+            return empty(Verdict::Accepted);
         }
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();

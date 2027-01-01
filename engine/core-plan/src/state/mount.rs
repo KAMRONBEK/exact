@@ -92,6 +92,8 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
         state: MountedState::default(),
         mounted: Sites::default(),
         pending_views: None,
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        kept_mutations: Default::default(),
     };
     let core = &mut session.core;
     if let Some(enable) = links.styles.and_then(|unit| unit.insets) {

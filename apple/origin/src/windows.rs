@@ -73,6 +73,8 @@ pub(super) fn opener(
     let writer = wake.clone();
     let open = move |launched: Launched, selection: SelectedCollection| {
         let app = ExactApp::new(selection.plan().plan().clone());
+        #[cfg(exact_kept_mutations)]
+        exact_apple_session::kept_folder::install(&app);
         let mut home = Home::new(app.clone(), selection.plan(), launched.epoch)?;
         let peers = Rc::new(Factory {
             app,

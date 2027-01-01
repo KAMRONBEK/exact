@@ -123,10 +123,19 @@ struct MacAnimationStart {
   }"#,
     );
     let frame_paced = selected.frame_timers;
+    let resumed = optional(
+        selected.archive_plan.kept_mutations,
+        r#"if let wake = host.wakeStorage as? MacWakeHost {
+    NotificationCenter.default.addObserver(
+      wake, selector: #selector(MacWakeHost.woke),
+      name: NSApplication.didBecomeActiveNotification, object: nil)
+  }"#,
+    );
     swift_sources!(swift; selected.clock => [&format!(r#"@MainActor func installAppClock(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{
   {observer}
   _ = exact_session_live_clock(session, macHostNowMs)
   host.wakeStorage = MacWakeHost(framePaced: {frame_paced})
+  {resumed}
 }}
 func rearmAppClock(_ host: SessionView) {{
   (host.wakeStorage as? MacWakeHost)?.rearm(host)

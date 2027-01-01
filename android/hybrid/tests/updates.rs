@@ -566,3 +566,128 @@ test "$has_audio $sound_session $material_sp" = '1 ambient 12,16'
     }
     std::fs::remove_dir_all(stage).unwrap();
 }
+
+#[test]
+#[ignore = "compiles delivery's app binding and refusal on the JVM"]
+fn a_refused_update_releases_kept_storage_before_recovery() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let source = read("delivery/ExactDelivery.kt");
+    let drop = source
+        .split_once("    @Synchronized\n    private fun drop(")
+        .unwrap()
+        .1;
+    let drop = &drop[..drop.find("\n    private external fun bindRelease").unwrap()];
+    let bind = source
+        .split_once("    @Synchronized\n    fun appHandle(")
+        .unwrap()
+        .1;
+    let bind = &bind[..bind.find("\n    /**").unwrap()];
+    let stage = tempfile::tempdir().unwrap();
+    let mut compile = kotlinc();
+    compile
+        .args([
+            "-jvm-target",
+            "17",
+            "-no-stdlib",
+            "-no-reflect",
+            "-nowarn",
+            "-cp",
+        ])
+        .arg(&stdlib);
+    for seed in [false, true] {
+        let drop = if seed {
+            drop.replace(
+                "if (KEPT_MUTATIONS && appHandle != 0L) releaseKeptMutations(appHandle)",
+                "",
+            )
+        } else {
+            drop.to_owned()
+        };
+        let code = format!(
+            r#"package case{seed}
+import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+const val KEPT_MUTATIONS = true
+const val ROOT_SETTINGS = false
+object Context {{ const val MODE_PRIVATE = 0 }}
+object Log {{ fun w(tag: String, text: String) {{}} }}
+class JSONObject(value: String) {{ fun getLong(key: String) = 0L }}
+object Native {{
+    var next = 0L
+    fun ensureLoaded() {{}}
+    fun appCreate(plan: ByteArray) = ++next
+}}
+object KeptMutationsNative {{
+    var holder = 0L
+    var delivered = 0
+    fun bind(handle: Long) {{
+        if (holder == 0L) {{ holder = handle; if (handle != 1L) delivered++ }}
+    }}
+    fun release(handle: Long) {{ check(holder == handle); holder = 0L }}
+}}
+fun releaseKeptMutations(handle: Long) = KeptMutationsNative.release(handle)
+class App {{
+    fun bindKeptMutations(handle: Long) = KeptMutationsNative.bind(handle)
+    fun getSharedPreferences(name: String, mode: Int) = Unit
+}}
+object DeliveryNative {{
+    fun refuse(session: Long) {{}}
+    fun status(session: Long) = byteArrayOf()
+}}
+class Files {{ var update = CompletableFuture.completedFuture<Map<String, ByteArray?>?>(mapOf("app.plan" to byteArrayOf())) as java.util.concurrent.Future<Map<String, ByteArray?>?> }}
+class Delivery {{
+    val app = App()
+    val work = ScheduledThreadPoolExecutor(1)
+    val files = Files()
+    var appHandle = 0L
+    val session = 1L
+    val TAG = "test"
+    fun selected(): Map<String, ByteArray?>? = null
+    fun embedded(failure: Throwable): Map<String, ByteArray?>? = null
+    fun createApp(plan: ByteArray, prefs: Unit) = Native.appCreate(plan)
+    fun bindRelease(handle: Long, sequence: Long) {{}}
+    fun publishRefusal(session: Long, app: () -> Long) {{}}
+    @Synchronized private fun drop({drop}
+    @Synchronized fun appHandle({bind}
+    fun run() {{
+        try {{
+            check(appHandle(byteArrayOf()) == 1L)
+            check(KeptMutationsNative.holder == 1L)
+            drop(IllegalStateException("cannot open the update"))
+            files.update.get()
+            check(appHandle(byteArrayOf()) == 2L)
+            check(KeptMutationsNative.delivered == 1) {{ "refused update keeps store locked" }}
+        }} finally {{ work.shutdownNow() }}
+    }}
+}}
+fun main() = Delivery().run()
+"#
+        );
+        let path = stage.path().join(format!("Case{seed}.kt"));
+        std::fs::write(&path, code).unwrap();
+        compile.arg(path);
+    }
+    let jar = stage.path().join("delivery.jar");
+    assert!(run(compile.arg("-d").arg(&jar), "compile refusal boundary")
+        .status
+        .success());
+    for seed in [false, true] {
+        let output = run(
+            jdk.command("java")
+                .arg("-cp")
+                .arg(std::env::join_paths([&jar, &stdlib]).unwrap())
+                .arg(format!("case{seed}.Case{seed}Kt")),
+            "refused update",
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), !seed, "{stderr}");
+        if seed {
+            assert!(
+                stderr.contains("refused update keeps store locked"),
+                "{stderr}"
+            );
+        }
+    }
+}

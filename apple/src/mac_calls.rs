@@ -872,6 +872,11 @@ impl Worker {
                     }
                 }
             }
+            let settle = session.settler();
+            let loaded = session.engine()?;
+            if loaded.engine.take_adopted_settings() {
+                settle(loaded);
+            }
             #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
             let mut calls = session.ordinary_calls()?;
             #[cfg(exact_live_queries)]

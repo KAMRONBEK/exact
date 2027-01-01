@@ -175,11 +175,17 @@ fn error(operation: &str) -> String {
 
 #[cfg(feature = "warp")]
 mod composition;
+#[cfg(feature = "app-code")]
+mod main_queue;
 #[cfg(feature = "quads")]
 mod quads;
 mod retained;
 mod start;
+#[cfg(feature = "app-code")]
+use main_queue::Win32MainQueue;
 pub use start::*;
+#[cfg(feature = "storage")]
+mod wake;
 
 #[cfg(any(feature = "warp", feature = "motion"))]
 mod alarm;
@@ -344,73 +350,9 @@ pub unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 #[cfg(feature = "slider")]
 pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
-#[cfg(feature = "app-code")]
-struct Win32MainQueue {
-    inner: std::sync::Arc<
-        std::sync::Mutex<Option<(isize, Vec<display::app_code::PendingMainClosure>)>>,
-    >,
-}
-
-#[cfg(feature = "app-code")]
-impl Win32MainQueue {
-    fn new(hwnd: HWND) -> Self {
-        Self {
-            inner: std::sync::Arc::new(std::sync::Mutex::new(Some((hwnd as isize, Vec::new())))),
-        }
-    }
-
-    fn hook(&self) -> display::app_code::DesktopPlatformMainHook {
-        let inner = self.inner.clone();
-        std::sync::Arc::new(move |closure, done| {
-            let pending = display::app_code::PendingMainClosure::new(closure, done);
-            let target = {
-                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                // One message drains the whole queue, so a burst cannot fill the window's own.
-                guard.as_mut().and_then(|(hwnd, queue)| {
-                    queue.push(pending);
-                    (queue.len() == 1).then_some(*hwnd)
-                })
-            };
-            if let Some(hwnd) = target {
-                if unsafe { PostMessageW(hwnd as HWND, PLATFORM_MAIN, 0, 0) } == 0 {
-                    // Window message queue is gone; cancel queued jobs if still present.
-                    let leftover = {
-                        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                        guard.take().map(|(_, q)| q).unwrap_or_default()
-                    };
-                    for job in leftover {
-                        job.cancel("Win32 window closed");
-                    }
-                }
-            }
-        })
-    }
-
-    fn drain(&self, hwnd: HWND) {
-        let jobs = {
-            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            guard
-                .as_mut()
-                .map(|(_, q)| std::mem::take(q))
-                .unwrap_or_default()
-        };
-        for job in jobs {
-            job.run_windows(hwnd.cast());
-        }
-    }
-
-    fn close(&self) {
-        let leftover = {
-            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            guard.take().map(|(_, q)| q).unwrap_or_default()
-        };
-        for job in leftover {
-            job.cancel("Win32 window closed");
-        }
-    }
-}
-
 struct Port {
+    #[cfg(feature = "storage")]
+    kept_mutations: bool,
     #[cfg(feature = "app-code")]
     platform_main: Win32MainQueue,
     #[cfg(feature = "appearance")]
@@ -627,6 +569,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(feature = "system-theme")]
     let settings = theme::settings().ok();
     let port = Box::new(Port {
+        #[cfg(feature = "storage")]
+        kept_mutations: app.program.app.plan().has_kept_mutations(),
         #[cfg(feature = "app-code")]
         platform_main,
         #[cfg(feature = "appearance")]
@@ -1183,6 +1127,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             PostQuitMessage(2);
         }
     };
+    #[cfg(feature = "storage")]
+    if hwnd == (*sender).hwnd && (*sender).kept_mutations && wake::wakes(message, wparam) {
+        post(Input::Tick);
+    }
     #[cfg(feature = "dialog-blur")]
     if hwnd == (*sender).hwnd {
         if let Some(result) =

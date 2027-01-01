@@ -40,6 +40,8 @@ pub fn run_app<C: crate::Sources>(
 }
 
 fn product<C: crate::Sources>(program: Program, calls: C) -> App<C> {
+    #[cfg(feature = "storage")]
+    program.prepare_kept(&calls);
     #[cfg(feature = "directwrite")]
     let program = program.with_directwrite();
     App {

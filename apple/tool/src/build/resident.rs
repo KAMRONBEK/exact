@@ -663,6 +663,10 @@ fn inspect(
         }
     };
     let whole = |node| AdmissionSite::Node(exact_plan::NodesId(node as u32));
+    if plan.has_kept_mutations() {
+        let message = "The prebuilt iOS host cannot open a plan with keep. Run `exact dev ios` from a source checkout to build a host for this app, or run `exact build ios`.";
+        admission.push(message.into(), message.into());
+    }
     if let Err(error) = crate::admit::product_menus(plan) {
         let message = error.to_string();
         admission.push(error, message);

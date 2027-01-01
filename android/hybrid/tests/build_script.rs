@@ -1381,7 +1381,7 @@ fn rust_query_services_link_only_for_their_grants() {
         let tail = &BUILD[BUILD.find(start).expect(start)..];
         &tail[..tail.find(end).expect(end)]
     };
-    let secrets = part("has_app_secrets=0", "if [ \"$app_code_http\"");
+    let secrets = part("has_app_secrets=0", "[ \"$app_code_http\"");
     let flags = part(
         "rustflags=\"--cfg exact_android_canvas",
         "\nlink_extra_flags=",

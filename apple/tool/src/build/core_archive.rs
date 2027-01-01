@@ -243,6 +243,11 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.forget, "exact_forget"),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.restoration_state, "exact_restoration_state"),
+        (plan.kept_mutations, "exact_kept_mutations"),
+        (
+            plan.kept_mutations && !plan.development,
+            "exact_kept_release",
+        ),
         (plan.uikit.app_intents, "exact_app_intents"),
         (plan.glass_availability, "exact_glass_availability"),
         (plan.screen_turn, "exact_screen_turn"),
@@ -927,6 +932,7 @@ pub struct CoreArchivePlan {
     pub forget: bool,
     pub root_settings: bool,
     pub restoration_state: bool,
+    pub kept_mutations: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
@@ -1081,6 +1087,7 @@ impl CoreArchivePlan {
             && !self.event_facts
             && !self.root_settings
             && !self.restoration_state
+            && !self.kept_mutations
             && !self.uikit.watch_state
             && !self.uikit.button_metrics
             && !self.uikit.widget_values

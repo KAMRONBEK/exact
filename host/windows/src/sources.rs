@@ -11,6 +11,12 @@ pub type SoundFiles = Arc<std::collections::BTreeMap<String, Vec<u8>>>;
 
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    /// The app's lasting, local folder. The shared app opens it on its storage worker.
+    #[cfg(feature = "storage")]
+    fn kept_folder(&self) -> Result<std::path::PathBuf, String> {
+        Err("This embedding has no kept operations folder".into())
+    }
+
     #[cfg(feature = "canvas-capture")]
     fn capture_files(&self) -> Option<([std::path::PathBuf; 3], String)> {
         None

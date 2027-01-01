@@ -220,6 +220,13 @@ EOF
     if [ "$base" = SettingsStub.kt ] && [ "$has_root_settings" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/settings/Settings.kt"
     fi
+    if [ "$base" = KeptMutationsStub.kt ] && [ "$has_kept_mutations" = 1 ]; then
+        f="$host_dir/kept/KeptMutations.kt"
+        kept_development=false
+        [ "$development" = 0 ] || kept_development=true
+        printf 'package exact.android\ninternal const val KEPT_DEVELOPMENT = %s\n' "$kept_development" > "$stage/KeptBuild.kt"
+        set -- "$@" "$stage/KeptBuild.kt"
+    fi
     if [ "$base" = WakeActivityStub.kt ] && [ "$has_wakelock" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/power/WakeActivity.kt"
     fi

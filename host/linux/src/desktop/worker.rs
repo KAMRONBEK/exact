@@ -211,7 +211,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
 ) -> Result<(), String> {
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
-    let drain_on_close = drain_on_close || settings.is_some();
+    let drain_on_close = drain_on_close || settings.as_ref().is_some_and(|s| s.has_settings());
     let read_only = settings.is_some_and(|s| !s.writable());
     let mut live = LiveRegions::default();
     #[cfg_attr(not(feature = "reader"), allow(unused_mut))]

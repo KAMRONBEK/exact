@@ -370,6 +370,14 @@ impl Carries for CoreEngine {
         Ok(true)
     }
 
+    fn collected(&mut self) {
+        self.sync_auth_fence();
+    }
+
+    fn collection_waits(&self) -> bool {
+        self.kept_storage_waits()
+    }
+
     fn reread(&mut self) -> bool {
         self.refresh_app_sources()
     }

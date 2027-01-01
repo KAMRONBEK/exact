@@ -399,3 +399,154 @@ fn seeded_only_an_installed_package_marks_its_settings() {
         }
     }
 }
+
+const KEPT: &str = r#"api shop:
+  url "https://shop.example"
+  source buy() -> string:
+    post "/orders"
+    header "Idempotency-Key" "{operation}"
+component App:
+  state failure = ""
+  mutation bought as shape string keep 5m
+    on failed(e):
+      failure = e.code
+  action buy:
+    send bought = shop.buy()
+  view:
+    column:
+      button "Buy" testId="buy" press=buy
+      text bought ?? "" testId="order"
+      text failure testId="failure"
+"#;
+struct KeptHttp {
+    folder: PathBuf,
+    sent: Arc<std::sync::atomic::AtomicUsize>,
+}
+impl crate::host::Http for KeptHttp {
+    fn submit(
+        &mut self,
+        work: &exact_engine_api::Work<exact_core_engine::Capability>,
+        answer: crate::HttpAnswer,
+    ) {
+        let id = &work
+            .headers
+            .iter()
+            .find(|(name, _)| name == "Idempotency-Key")
+            .unwrap()
+            .1;
+        assert!(
+            self.folder.join("operations").join(id).is_file(),
+            "the request left before its record"
+        );
+        self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        answer.give(exact_engine_api::Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: br#""order""#.to_vec(),
+        });
+    }
+}
+fn kept_window(
+    plan: &Plan,
+    data: &std::path::Path,
+    sent: Arc<std::sync::atomic::AtomicUsize>,
+) -> (crate::Host<(), KeptHttp>, std::sync::mpsc::Receiver<()>) {
+    let store = open(plan, || Ok(data.into())).unwrap();
+    let app = store.kept.as_ref().unwrap().clone();
+    let (wake, wakes) = std::sync::mpsc::channel();
+    app.register_window(1, None, move || {
+        let _ = wake.send(());
+    });
+    let host = crate::Host::start_measured(
+        plan.clone(),
+        (1, "/", move |engine: &mut exact_core_engine::CoreEngine| {
+            engine.set_root_settings(store);
+            engine.share_kept(app);
+        }),
+        (),
+        KeptHttp {
+            folder: data.into(),
+            sent,
+        },
+        (540, 480),
+        exact_linux_api::desktop_links(),
+        Box::new(Measurer),
+    )
+    .unwrap();
+    (host, wakes)
+}
+#[track_caller]
+fn kept_until(
+    host: &mut crate::Host<(), KeptHttp>,
+    wakes: &std::sync::mpsc::Receiver<()>,
+    id: &str,
+    text: &str,
+) {
+    let bound = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        host.settle().unwrap();
+        host.frame().unwrap();
+        if host.text(id).as_deref().unwrap_or("") == text && !host.engine.kept_storage_waits() {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < bound,
+            "kept Linux window did not settle: {id} expected {text}, saw {:?}, storage waiting {}",
+            host.text(id),
+            host.engine.kept_storage_waits()
+        );
+        wakes
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .ok();
+    }
+}
+#[test]
+fn kept_folder_survives_relaunch_and_refuses_another_writer() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut plan = contract::compile(KEPT).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let unnamed = exact_linux_api::describe(data.path(), &plan, false);
+    assert!(unnamed.err().unwrap().contains("app.id"));
+    fs::write(
+        data.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.purchase","name":"Purchase"}}"#,
+    )
+    .unwrap();
+    plan.app_id = "dev.exact.purchase".into();
+    exact_linux_api::describe(data.path(), &plan, false).unwrap();
+    let sent = Arc::new(AtomicUsize::new(0));
+    let (mut first, wakes) = kept_window(&plan, data.path(), sent.clone());
+    first.settle().unwrap();
+    first.frame().unwrap();
+    kept_until(&mut first, &wakes, "order", "");
+    first.press(first.find("buy").unwrap()).unwrap();
+    kept_until(&mut first, &wakes, "order", "order");
+    let (mut second, wakes2) = kept_window(&plan, data.path(), sent.clone());
+    second.settle().unwrap();
+    second.frame().unwrap();
+    second.press(second.find("buy").unwrap()).unwrap();
+    kept_until(&mut second, &wakes2, "failure", "storage");
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+    drop(second);
+    drop(first);
+    let (mut next, wakes3) = kept_window(&plan, data.path(), sent.clone());
+    kept_until(&mut next, &wakes3, "order", "order");
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn kept_without_settings_does_not_open_the_settings_folder() {
+    let plan = contract::compile(KEPT).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let store = open(&plan, || Ok(data.path().into())).unwrap();
+    assert!(store.writable());
+    assert!(
+        !data.path().join("settings").exists(),
+        "the window opened an unused settings folder"
+    );
+    let missing = open(&plan, || Err("no data folder".into())).unwrap();
+    assert!(
+        missing.writable(),
+        "kept storage must not produce a settings title"
+    );
+}

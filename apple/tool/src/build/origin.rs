@@ -206,7 +206,8 @@ pub(super) fn select_collection(
         .map_err(at_collection)?;
     let (plan, mut origin) =
         Origin::select(source, target, compiled, collection_declaration_range)?;
-    origin.account_windows = super::publication::supports_multiple_scenes(&plan.0);
+    origin.account_windows =
+        plan.0.has_kept_mutations() || super::publication::supports_multiple_scenes(&plan.0);
     let incoming = crate::admit::links_incoming_calls(&plan.0);
     if incoming && origin.account_windows {
         let (why, remedy) = crate::admit::COLLECTION_CALL_WINDOW;

@@ -1480,3 +1480,6 @@ fn canvas_wake_drains_queued_input_without_owner_gone_refusal() {
         assert_eq!(texts, ["1:1"], "live={use_live_clock}");
     }
 }
+
+#[path = "kept_tests.rs"]
+mod kept;

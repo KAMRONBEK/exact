@@ -127,6 +127,18 @@ fn valid(work: &Work<Capability>) -> bool {
         && read_url(&work.url)
 }
 
+#[cfg(any(test, all(target_os = "linux", feature = "sends")))]
+struct NoForms;
+#[cfg(any(test, all(target_os = "linux", feature = "sends")))]
+impl Record for NoForms {
+    fn read(&self) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+    fn write(&mut self, _: Vec<u8>) -> Result<(), String> {
+        Err("ordinary form storage is unavailable".into())
+    }
+}
+
 impl Service {
     #[cfg(all(target_os = "linux", feature = "sends"))]
     pub(crate) fn open(
@@ -134,7 +146,16 @@ impl Service {
         plan: &Plan,
         reads: reads::Reads,
     ) -> Result<Self, String> {
-        let entry = crate::record::database::Entry::open(path, b"form-notice")?;
+        if plan.has_kept_mutations() && plan.kept_mutations.len() == plan.mutations.len() {
+            return Self::with(Box::new(NoForms), plan, reads);
+        }
+        let entry = match crate::record::database::Entry::open(path, b"form-notice") {
+            Ok(entry) => entry,
+            Err(_) if plan.has_kept_mutations() => {
+                return Self::with(Box::new(NoForms), plan, reads)
+            }
+            Err(error) => return Err(error),
+        };
         Self::with(Box::new(entry), plan, reads)
     }
 
@@ -355,33 +376,41 @@ impl Sends {
         (self.notices)(notice);
     }
 
-    fn start(&mut self, work: Work<Capability>, answer: HttpAnswer, marker: Value) {
-        // A failed spawn drops the permit without sending. A panic after
-        // starting the request must leave the warning in place.
-        let mut attempt = Attempt {
+    fn start(&mut self, work: Work<Capability>, answer: HttpAnswer, marker: Option<Value>) {
+        // A form holds a warning permit. A kept request has its own record (LLP 1283.000 D4).
+        let kept = marker.is_none();
+        let mut attempt = marker.map(|marker| Attempt {
             writer: self.service.writer.clone(),
             marker,
             uncertain: false,
-        };
+        });
         let ticket = work.capability.ticket();
         let result = thread::Builder::new()
             .name("exact-submit".into())
             .spawn(move || {
-                attempt.uncertain = true;
-                let result = reads::send(&work, answer.limit);
-                attempt.uncertain = match &result {
-                    Ok(Reply::Response { status, .. }) => {
-                        !matches!(status, 200..=299 | 400..=407 | 409..=499)
-                    }
-                    Err(
-                        ureq::Error::BadUri(_)
-                        | ureq::Error::Http(_)
-                        | ureq::Error::HostNotFound
-                        | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect),
-                    ) => false,
-                    Err(error) if crate::http_agent::unsent(error) => false,
-                    _ => true,
+                if let Some(attempt) = &mut attempt {
+                    attempt.uncertain = true;
+                }
+                let result = if kept {
+                    reads::send_saved(&work, answer.limit)
+                } else {
+                    reads::send(&work, answer.limit)
                 };
+                if let Some(attempt) = &mut attempt {
+                    attempt.uncertain = match &result {
+                        Ok(Reply::Response { status, .. }) => {
+                            !matches!(status, 200..=299 | 400..=407 | 409..=499)
+                        }
+                        Err(
+                            ureq::Error::BadUri(_)
+                            | ureq::Error::Http(_)
+                            | ureq::Error::HostNotFound
+                            | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect),
+                        ) => false,
+                        Err(error) if crate::http_agent::unsent(error) => false,
+                        _ => true,
+                    };
+                }
                 drop(attempt);
                 answer.give(result.unwrap_or_else(reads::failure));
             });
@@ -400,6 +429,10 @@ impl Sends {
 impl Drop for Sends {
     fn drop(&mut self) {
         self.notice(true);
+        for request in self.queue.drain(..) {
+            let reply = reads::not_started(&request.work, "submission canceled before sending");
+            request.answer.give(reply);
+        }
         self.join();
     }
 }
@@ -418,8 +451,21 @@ impl Http for Sends {
         // Pictures go on to a queue of their own at the next dispatch.
         let picture = |work: &Work<Capability>| work.capability.picture.is_some();
         let waiting = self.queue.iter().filter(|r| !picture(&r.work)).count();
-        if (waiting >= 32 && !picture(work)) || !valid(work) {
-            return answer.give(reads::refused("request outside the submission budget"));
+        let kept = work.capability.is_kept_mutation();
+        let valid = if kept {
+            !picture(work)
+                && !work.cacheable
+                && work.body.len() <= 1024 * 1024
+                && work.url.len() <= 8192
+                && read_url(&work.url)
+        } else {
+            valid(work)
+        };
+        if (waiting >= 32 && !picture(work)) || !valid {
+            return answer.give(reads::not_started(
+                work,
+                "request outside the submission budget",
+            ));
         }
         let generation = self.service.writer.lock().ok().and_then(|w| w.generation());
         self.queue.push_back(Request {
@@ -437,9 +483,8 @@ impl Http for Sends {
             // The active attempt owns its durable outcome. Nothing waiting
             // behind it has crossed the handoff to the network.
             for request in self.queue.drain(..) {
-                request
-                    .answer
-                    .give(reads::refused("submission canceled by sign-out"));
+                let reply = reads::not_started(&request.work, "submission canceled by sign-out");
+                request.answer.give(reply);
             }
         }
     }
@@ -460,12 +505,22 @@ impl Http for Sends {
             let mut request = self.queue.pop_front().unwrap();
             let work = &request.work;
             let Some(owner) = live(&work.capability) else {
+                let reply = reads::not_started(work, "the request no longer has its owner");
+                request.answer.give(reply);
                 continue;
             };
             let (name, write) = match owner {
                 HttpOwner::Resource(name) => (name, false),
                 HttpOwner::Mutation(name) => (name, true),
             };
+            if write && work.capability.is_kept_mutation() {
+                if self.active.is_some() {
+                    self.queue.push_back(request);
+                } else {
+                    self.start(request.work, request.answer, None);
+                }
+                continue;
+            }
             if !self
                 .service
                 .sources
@@ -512,7 +567,7 @@ impl Http for Sends {
                         request.waiting = true;
                         self.queue.push_back(request);
                     }
-                    Ok(Some(marker)) => self.start(request.work, request.answer, marker),
+                    Ok(Some(marker)) => self.start(request.work, request.answer, Some(marker)),
                 }
             }
         }
@@ -522,3 +577,7 @@ impl Http for Sends {
 #[cfg(all(test, target_os = "linux", feature = "sends"))]
 #[path = "sends_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sends_kept_tests.rs"]
+mod kept_tests;

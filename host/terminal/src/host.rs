@@ -435,6 +435,16 @@ impl<
         }
     }
 
+    /// Give kept mutations the application's private data folder before processing input.
+    pub fn set_kept_folder(&mut self, folder: impl AsRef<std::path::Path>) {
+        if !self.engine.plan().has_kept_mutations() {
+            return;
+        }
+        let app = exact_core_engine::ExactApp::new(self.engine.plan().clone());
+        app.set_kept_folder(folder);
+        self.engine.attach_app(app, true, || {});
+    }
+
     /// Navigate to `url` via `CoreEngine::open`.
     pub fn open_url_route(&mut self, url: &str) -> Result<(), String> {
         self.engine.open(url).map_err(|r| format!("{r:?}"))?;

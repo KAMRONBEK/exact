@@ -409,6 +409,20 @@ fn the_shared_host_of_this_mac_skips_whole_program_optimization() {
     assert!(host.archive_plan.development && host.archive_plan.quick);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_kept_app_with_beforeunload_typechecks() {
+    let source = include_str!("../tests/mail/unload.contract").replace(
+        "component App:",
+        "component App:\n  mutation bought as shape string keep 5m",
+    );
+    let plan = contract::compile(&source).unwrap();
+    crate::admit::admit_plan(&plan, std::path::Path::new("."), false).unwrap();
+    let host = select_for_plan(&plan, &MacosAppConfig::defaults_for("orders"), true);
+    assert!(host.shared_app && !host.multi_window);
+    typechecks(&host, false);
+}
+
 #[test]
 fn only_an_app_with_a_glass_union_links_the_shared_glass() {
     let source = include_str!("../../../apple/tool/tests/scene_admission/glass-union.contract");

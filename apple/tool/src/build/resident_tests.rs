@@ -1,5 +1,84 @@
 use super::*;
 
+fn kept_app() -> tempfile::TempDir {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.orders","name":"Orders"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  mutation bought as shape string keep 5m\n  view:\n    text \"Orders\"\n",
+    )
+    .unwrap();
+    app
+}
+
+#[test]
+fn kept_app_takes_its_own_ios_host() {
+    let app = kept_app();
+    let message = Resident::preflight("orders", app.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("keep") && message.contains("exact dev ios"),
+        "{message}"
+    );
+    if links_whole_apps() {
+        let host = Resident::preflight_interactive("orders", app.path())
+            .unwrap()
+            .host;
+        assert!(matches!(host, InteractiveHost::Standalone(_)), "{host:?}");
+    }
+}
+
+#[test]
+fn prebuilt_ios_host_refuses_reload_that_adds_keep() {
+    let app = kept_app();
+    let output = tempfile::tempdir().unwrap();
+    let previous = publication::Publication::new(
+        Product {
+            bundle: output.path().into(),
+            executable: output.path().join("Orders"),
+            identifier: "org.example.orders".into(),
+            executable_bytes: 0,
+            bundle_bytes: 0,
+            ledger: Default::default(),
+        },
+        exact_session_host::BuildRecord {
+            target: "ios".into(),
+            key: "previous".into(),
+            previous_key: None,
+            steps: Vec::new(),
+            publication: None,
+        },
+        publication::Output::claim(output.path()).unwrap(),
+        app.path(),
+        read_manifest(app.path()).unwrap(),
+    );
+    let message = prebuilt::stamp_with(
+        "orders",
+        || Err("publication reached".into()),
+        &app.path().join("app.contract"),
+        app.path(),
+        prebuilt::Mode::Live(None),
+        |_| Ok(()),
+        Some(prebuilt::Edit {
+            previous: &previous,
+            compiler: None,
+            input: None,
+        }),
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(
+        message.contains("keep") && message.contains("exact dev ios"),
+        "{message}"
+    );
+}
+
 fn check_canvas_colours(dir: &Path) {
     let source = |colour: &str| {
         contract::compile(&format!(

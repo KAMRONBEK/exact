@@ -150,11 +150,12 @@ fn exercise(method: HttpMethod, body: &str, over: &str, fault: Fault) {
         Arc::new(move || Ok(chosen.clone())),
     )
     .unwrap();
-    let table = Box::new(exact_app::__private::library::<Fetch>(
+    // A caught fault drops the carrier without waiting for its thread, which still reads the table.
+    let table = Box::leak(Box::new(exact_app::__private::library::<Fetch>(
         exact_app::__private::exports(&["fetch"]),
         &[],
-    ));
-    let library = unsafe { Library::new(table.as_ref()) }.unwrap();
+    )));
+    let library = unsafe { Library::new(table) }.unwrap();
     let carrier = Carrier::start(library, make);
     let answer = ask(&carrier, method.as_str(), server.url("/drop"), body, over);
     assert!(

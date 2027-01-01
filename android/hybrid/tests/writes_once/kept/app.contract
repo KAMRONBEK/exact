@@ -1,0 +1,21 @@
+api shop:
+  url "http://127.0.0.1:47981"
+  source buy(item: string) -> string:
+    post "/orders"
+    header "Idempotency-Key" "{operation}"
+    body json
+component App:
+  resource ready = ready() as shape string else empty()
+  state problem = ""
+  mutation bought as shape string keep 5m
+    on failed(e):
+      problem = e.code
+  derive phase = operation(bought)?.state ?? "idle"
+  action buy:
+    send bought = shop.buy("ticket")
+  view:
+    column padding=24 gap=16:
+      text ready
+      button "Buy" testId="buy" press=buy
+      text bought ?? problem testId="answer"
+      text phase testId="phase"

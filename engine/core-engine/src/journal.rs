@@ -109,6 +109,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         writes: Vec<Write>,
         arrival: Option<Arrival>,
     ) -> Verdict {
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        let mut writes = writes;
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        let clock_wake = matches!(cause, Cause::Event(Event::Clock { .. }));
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        if verdict == Verdict::Accepted && !self.kept_mutations.busy {
+            if matches!(&cause, Cause::Event(Event::Press { .. })) {
+                self.retry_kept_read();
+            }
+            self.kept_mutations.time |= clock_wake;
+            self.kept_mutations.input_writes = Some(Vec::new());
+            self.poll_kept();
+            writes.extend(self.kept_mutations.input_writes.take().unwrap());
+        }
         let verdict = self.record_turn(cause, verdict, writes, arrival);
         #[cfg(not(exact_core_no_std))]
         if matches!(verdict, Verdict::Accepted | Verdict::CommitRefused) {

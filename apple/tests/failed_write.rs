@@ -4,6 +4,9 @@ use std::{fs, path::Path, process::Command};
 #[path = "../src/url_session/relay.rs"]
 mod relay;
 
+#[path = "failed_write/kept.rs"]
+mod kept;
+
 fn relay_writes(repeat: bool) -> usize {
     use std::{
         io::{Read, Write},

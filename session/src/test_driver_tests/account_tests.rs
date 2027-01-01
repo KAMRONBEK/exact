@@ -317,3 +317,95 @@ component App:
     let remedy = "For `exactAccount()`, declare one type with all the fields that the app reads.";
     assert!(told.contains(remedy), "{told}");
 }
+
+#[test]
+fn the_kept_reply_waits_for_the_owner_after_sign_out() {
+    let source = format!("type Account = {{ state: string, subject: string }}\ntype Outcome = {{ ok: bool }}\n{}", super::kept_mutations_tests::APP)
+        .replace("component App:", "component App:\n  resource account = exactAccount() as shape Account\n  mutation entered as shape Outcome\n  mutation left as shape Outcome\n  action signIn:\n    send entered = exactSignIn()\n  action signOut:\n    send left = exactSignOut()")
+        .replace("keep 5m", "keep 5m for account.subject")
+        .replace("      button \"Buy\"", "      button \"Sign in\" testId=\"sign-in\" press=signIn\n      button \"Sign out\" testId=\"sign-out\" press=signOut\n      button \"Buy\"");
+    let out = run(
+        MANIFEST,
+        &source,
+        r#"answer fetch "https://shop.example/orders/" with 200 {"id":"order"}
+test "answer during sign-out":
+  stored secret "auth.access_token" "abc"
+  defer fetch "https://shop.example/orders/"
+  tap "buy"
+  tap "sign-out"
+  release fetch "https://shop.example/orders/"
+  expect state result == ""
+  expect state bought == none
+  answer call "exactSignIn" with {"ok":true}
+  tap "sign-in"
+  clock until state result == "order" within 5000
+  expect fetch "https://shop.example/orders/" times == 1
+"#,
+    );
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn two_kept_mutations_follow_their_own_account_owner() {
+    let source = format!("type Account = {{ state: string, subject: string }}\ntype Outcome = {{ ok: bool }}\n{}", super::kept_mutations_tests::APP)
+        .replace("component App:", "component App:\n  resource account = exactAccount() as shape Account\n  mutation entered as shape Outcome\n  mutation left as shape Outcome\n  mutation publicOrder as shape Order keep 1d for none\n  derive accountState = account.state\n  derive publicId = publicOrder?.id ?? \"\"\n  derive privateId = bought?.id ?? \"\"\n  action buyPublic:\n    send publicOrder = shop.buy(\"public\")\n  action signIn:\n    send entered = exactSignIn()\n  action signOut:\n    send left = exactSignOut()")
+        .replace("keep 5m\n    then", "keep 5m for account.subject\n    then")
+        .replace("      button \"Buy\"", "      button \"Public\" testId=\"public\" press=buyPublic\n      button \"Sign in\" testId=\"sign-in\" press=signIn\n      button \"Sign out\" testId=\"sign-out\" press=signOut\n      button \"Buy\"");
+    let out = run(
+        MANIFEST,
+        &source,
+        r#"answer fetch "https://shop.example/orders/" with 200 {"id":"order"}
+test "independent owners":
+  answer call "exactSignIn" with {"ok":true}
+  tap "sign-in"
+  clock until state accountState == "signed-in" within 5000
+  tap "buy"
+  tap "public"
+  clock until state publicId == "order" within 5000
+  clock until state privateId == "order" within 5000
+  expect fetch "https://shop.example/orders/" times == 2
+  tap "sign-out"
+  expect state accountState == "signed-out"
+  tap "buy"
+  tap "public"
+  clock until state publicId == "order" within 5000
+  clock until state privateId == "order" within 5000
+  expect fetch "https://shop.example/orders/" times == 4
+"#,
+    );
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn an_unsigned_request_without_keep_is_refused() {
+    let source = super::kept_mutations_tests::APP
+        .replace("    post \"/orders/{operation}\"", "    post \"/orders\"\n    header \"Authorization\" \"Bearer {secret:auth.access_token}\"")
+        .replace("    keep 5m\n", "")
+        .replace("operation(bought)?.state ?? \"none\"", "\"none\"");
+    let out = run(
+        MANIFEST,
+        &source,
+        r#"test "unsigned purchase":
+  tap "buy"
+  expect state result == "refused"
+"#,
+    );
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn an_unsigned_kept_request_has_not_left() {
+    let source = super::kept_mutations_tests::APP
+        .replace("    post \"/orders/{operation}\"", "    post \"/orders/{operation}\"\n    header \"Authorization\" \"Bearer {secret:auth.access_token}\"")
+        .replace("keep 5m", "keep 1s for none");
+    let out = run(
+        MANIFEST,
+        &source,
+        r#"test "unsigned purchase":
+  tap "buy"
+  clock +1100
+  clock until state result == "offline" within 5000
+"#,
+    );
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}

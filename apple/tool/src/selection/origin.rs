@@ -18,6 +18,7 @@ pub(crate) enum OriginCollection {
 /// The envelope reader and the owned code representation compiled into its archive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OriginArchive {
+    pub kept_mutations: bool,
     pub widget_values: bool,
     pub list_pins: bool,
     pub list_selection: bool,
@@ -57,6 +58,7 @@ impl OriginArchive {
     pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
         let opened = open_collection(envelope)?;
         Ok(Self {
+            kept_mutations: opened.plan().has_kept_mutations(),
             widget_values: false,
             markdown_runs: super::markdown_labels(opened.plan()),
             localized: exact_origin_state::time::reads_region(opened.plan()),

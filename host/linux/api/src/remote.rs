@@ -59,6 +59,9 @@ pub fn asks_by_post(plan: &Plan) -> bool {
 /// Only an account fills a secret. For an ordinary GET the engine supplies Accept.
 /// A picture source can choose its own format (LLP 1162.003).
 pub fn request_headers(plan: &Plan, request: &FetchesRow) -> bool {
+    if plan.fetch_uses_operation(request) {
+        return true;
+    }
     plan.fetch_parts(request.headers).all(|(name, value)| {
         if name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
             loopback_client(plan.str(request.url), value)
@@ -212,6 +215,11 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
         let headers = request_headers(plan, &read);
         let valid = match method {
             _ if message => true,
+            "GET" | "POST" | "PATCH" | "PUT" | "DELETE" | "HEAD" | "OPTIONS"
+                if plan.fetch_uses_operation(read) =>
+            {
+                matches!(body, "" | "json" | "graphql")
+            }
             "GET" => body.is_empty() && (headers || sends_headers(&app.streams, plan, &read)),
             "POST" | "PATCH" => matches!(body, "" | "json" | "graphql") && headers,
             _ => false,

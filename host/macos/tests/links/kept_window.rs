@@ -1,6 +1,23 @@
 use exact_macos::build::{emit_links, select_for_plan};
 use exact_macos::MacosAppConfig;
 
+#[test]
+fn kept_mutations_share_an_app_without_opening_more_windows() {
+    use exact_macos::admit::admit_plan;
+    use std::path::Path;
+    let source = include_str!("../mail/unload.contract").replace(
+        "component App:",
+        "component App:\n  mutation bought as shape string keep 5m",
+    );
+    let plan = contract::compile(&source).unwrap();
+    assert!(plan.has_kept_mutations(), "{source}");
+    admit_plan(&plan, Path::new("."), false).unwrap();
+    let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("kept"), false);
+    assert!(!selected.multi_window);
+    let (_, swift) = emit_links(&selected);
+    assert!(swift.contains("exact_app_create("));
+}
+
 /// A reminder's tap is compiled into an app that keeps its window and into one that does not.
 #[test]
 fn macos_reminder_tap_reads_only_what_every_app_declares() {

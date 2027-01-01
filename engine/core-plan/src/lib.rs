@@ -1411,3 +1411,6 @@ pub use tabs::{
 };
 #[cfg(test)]
 use tests::{admit, boot, DYNAMIC};
+
+#[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+pub use state::kept_mutations;

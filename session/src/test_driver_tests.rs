@@ -1400,3 +1400,5 @@ fn unsent_and_lost_writes_have_distinct_codes_in_exact_test() {
     assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
     assert_eq!(outcome.text, "1 tests, 0 failed");
 }
+#[path = "test_driver_tests/kept_mutations_tests.rs"]
+mod kept_mutations_tests;

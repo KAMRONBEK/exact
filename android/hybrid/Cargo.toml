@@ -158,6 +158,8 @@ exact-service-secrets = { path = "../../services/secrets" }
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+exact-kept = { path = "../../engine/kept" }
+exact-kept-store = { path = "../../engine/kept/store" }
 exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
 exact-data-seam = { path = "../../data/seam" }
 base64 = "0.23"
@@ -189,6 +191,7 @@ test = false
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(exact_kept_mutations)',
   'cfg(exact_native)',
   'cfg(exact_material_type)',
   'cfg(exact_typography)',

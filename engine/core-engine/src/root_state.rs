@@ -48,6 +48,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .into_iter()
                     .filter_map(|id| Some(crate::journal::write(&self.plan, id, session.slot(id)?)))
                     .collect();
+                #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+                if self.kept_mutations.busy {
+                    if let Some(writes) = &mut self.kept_mutations.input_writes {
+                        writes.extend(recorded);
+                        self.apply_changes(windows);
+                        return Verdict::Accepted;
+                    }
+                    self.kept_mutations.adopted = true;
+                    if self.kept_mutations.projecting {
+                        self.apply_changes(windows);
+                        return Verdict::Accepted;
+                    }
+                }
                 self.record(cause, Verdict::Accepted, recorded);
                 self.apply_changes(windows);
                 Verdict::Accepted
@@ -56,6 +69,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let index = self.log.next_index();
                 let (reason, verdict) = crate::refusal::Reason::delivery(None, error);
                 self.log.refused.push((index, reason));
+                #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+                if self.kept_mutations.input_writes.is_some() {
+                    return verdict;
+                }
                 self.record(cause, verdict, Vec::new());
                 verdict
             }

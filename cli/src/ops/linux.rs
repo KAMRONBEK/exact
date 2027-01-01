@@ -750,6 +750,7 @@ fn keeps(app: &api::App, plan: &exact_plan::Plan) -> bool {
     submits
         || api::keeps_pictures(app)
         || plan.root_settings_required()
+        || plan.has_kept_mutations()
         || (app.app_code.is_some() && plan.router.is_some())
 }
 

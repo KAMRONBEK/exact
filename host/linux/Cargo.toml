@@ -32,6 +32,7 @@ name = "desktop_services"
 required-features = ["app-code-services"]
 
 [dependencies]
+exact-kept-store = { path = "../../engine/kept/store" }
 base64 = { version = "0.23", optional = true }
 contract = { path = "../../contract/cli", optional = true, default-features = false }
 exact-painted = { path = "../../painted", optional = true }
@@ -152,7 +153,12 @@ exact-gpu-bake = { path = "../../gpu/bake", optional = true, features = ["vulkan
 exact-gpu-manifest = { path = "../../gpu/manifest", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
+# The crate does not build on Windows, where these tests also run.
+[target.'cfg(unix)'.dev-dependencies]
+exact-auth-door = { path = "../../auth/door" }
+
 [dev-dependencies]
+exact-kept = { path = "../../engine/kept" }
 exact-app = { path = "../../app-library/sdk" }
 exact-canvas = { path = "../../canvas" }
 exact-data-seam = { path = "../../data/seam" }

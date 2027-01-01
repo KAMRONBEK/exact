@@ -264,6 +264,7 @@ pub(super) const GRANTS: &[(&str, &str)] = &[
 /// Each rule that no list above holds. A program built before the rule then has
 /// another digest.
 pub(super) const STANDARD: &[&str] = &[
+    "kept mutations in local data",
     "translated",
     "menu bar",
     "shortcuts",

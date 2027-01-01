@@ -159,6 +159,7 @@ open class ExactActivity : IconActivity() {
         if (OWNS_APP && appHost == null) {
             check(!ROOT_SETTINGS) { "Persisted state requires a shared Android app session" }
         }
+        if (KEPT_MUTATIONS) check(appHost != null) { "Kept mutations require an ExactAppHost that calls bindKeptMutations" }
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
         if (EXACT_WALL_CLOCK) wallClock?.register()
         if (LIVE_UPDATES) liveUpdates?.listen()
@@ -171,6 +172,7 @@ open class ExactActivity : IconActivity() {
         if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         if (POINTERS) watchPointers(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         bootStartMs = SystemClock.elapsedRealtime()
+        if (KEPT_MUTATIONS) watchKeptTime()
 
         // Only a UI launch can start these workers. Neither needs window geometry.
         httpTransport = if (appHost != null) {

@@ -13,10 +13,10 @@ component App:
 "#;
 
 #[test]
-fn native_targets_refuse_kept_mutations_at_the_declaration() {
+fn hosts_without_a_folder_refuse_kept_mutations_at_the_declaration() {
     let app = App::new();
     let path = app.write("app.contract", APP);
-    for target in ["ios", "macos", "android", "linux", "windows", "tvos"] {
+    for target in ["tvos"] {
         let errors = contract::CompileSession::new()
             .check_target(&path, Some(target), &mut Default::default())
             .err()
@@ -27,15 +27,20 @@ fn native_targets_refuse_kept_mutations_at_the_declaration() {
         assert_eq!(e.span.line, 5, "{target}: {e:?}");
         assert!(e.message.contains("Remove `keep`"));
     }
+    let plan = contract::compile(APP).unwrap();
+    let errors = contract::check_plan_target(&plan, "watchos", None, &path).unwrap_err();
+    assert_eq!(errors[0].id, "lower-keep-target");
 }
 
 #[test]
-fn web_pages_accept_kept_mutations() {
+fn hosts_with_a_folder_accept_kept_mutations() {
     let app = App::new();
     let path = app.write("app.contract", APP);
-    contract::CompileSession::new()
-        .check_target(&path, Some("web"), &mut Default::default())
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    for target in ["web", "linux", "ios", "macos", "windows", "android"] {
+        contract::CompileSession::new()
+            .check_target(&path, Some(target), &mut Default::default())
+            .unwrap_or_else(|error| panic!("{target}: {error:?}"));
+    }
 }
 
 #[test]
@@ -71,7 +76,11 @@ fn authored_operation_names_keep_their_meaning() {
         "component operation:\n  view:\n    text \"ok\"\n",
     ] {
         contract::compile(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
-        let with_mutation = src.replacen("  view:", "  mutation saved as shape string keep 1s\n  view:", 1);
+        let with_mutation = src.replacen(
+            "  view:",
+            "  mutation saved as shape string keep 1s\n  view:",
+            1,
+        );
         contract::compile(&with_mutation).unwrap_or_else(|e| panic!("{with_mutation}: {e:?}"));
     }
 }
@@ -98,7 +107,9 @@ component App:
 #[test]
 fn a_root_kept_mutation_has_the_same_plan_with_a_component_scenario() {
     let before = contract::compile(APP).unwrap();
-    let source = format!("{APP}\ncomponent Counter:\n  view:\n    text \"Counter\"\nassert Counter():\n  expect true\n");
+    let source = format!(
+        "{APP}\ncomponent Counter:\n  view:\n    text \"Counter\"\nassert Counter():\n  expect true\n"
+    );
     let after = contract::compile(&source).unwrap();
     assert_eq!(before.encode(), after.encode());
 }
@@ -158,20 +169,14 @@ fn a_terminal_refuses_kept_mutations() {
 }
 
 #[test]
-fn hostless_authored_tests_refuse_kept_mutations() {
+fn hostless_authored_tests_accept_kept_mutations() {
     let app = App::new();
     let path = app.write("app.contract", APP);
     let mut session = contract::CompileSession::for_test(None);
-    let error = session
-        .compile_path_mapped(&path)
-        .err()
-        .expect("kept test refused");
-    assert_eq!(error.id, "lower-keep-target", "{error:?}");
-    let error = session
+    session.compile_path_mapped(&path).unwrap();
+    session
         .compile_path_captured(&path, contract_lower::CaptureSites::Verification)
-        .err()
-        .expect("kept ported test refused");
-    assert_eq!(error.id, "lower-keep-target", "{error:?}");
+        .unwrap();
 }
 
 #[test]
@@ -227,4 +232,35 @@ fn the_component_query_omits_operation_slots() {
         contract::why_json(&file, "App")["matches"][0]["states"],
         serde_json::json!([])
     );
+}
+
+#[test]
+fn kept_secrets_are_headers_only() {
+    let app = App::new();
+    for (source, expected) in [
+        (
+            APP.replace(
+                "/orders/{operation}",
+                "/orders/{secret:device.key}/{operation}",
+            ),
+            "never the URL",
+        ),
+        (
+            APP.replace(
+                "  method \"POST\"",
+                "  method \"POST\"\n  body \"{secret:device.key}\"",
+            ),
+            "only body",
+        ),
+    ] {
+        let path = app.write("app.contract", &source);
+        let errors = contract::CompileSession::new()
+            .check_target(&path, Some("linux"), &mut Default::default())
+            .err()
+            .expect("the source is refused");
+        assert!(
+            errors.iter().any(|e| e.message.contains(expected)),
+            "{errors:?}"
+        );
+    }
 }

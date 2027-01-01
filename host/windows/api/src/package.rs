@@ -346,6 +346,11 @@ fn downloads(module: &[u8]) -> bool {
 /// Whether the app needs a folder. Its processes then share one at a time. An overlay and a
 /// window that a person closed have no taskbar button, so a second start has to find them.
 pub fn keeps(app: &App, plan: &Plan) -> bool {
+    plan.has_kept_mutations() || keeps_state(app, plan)
+}
+
+/// Whether the app needs the saved-state folder as well as its instance lease.
+pub fn keeps_state(app: &App, plan: &Plan) -> bool {
     #[cfg(feature = "picture-cache")]
     if app.picture_cache.is_some() {
         return true;
@@ -374,7 +379,10 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
         || plan.root_settings_required()
         || exact_core_plan::show_file_required(plan)
         || exact_core_plan::uses_canvas_capture(plan)
-        || writes(plan)
+        || plan.fetches.iter().any(|request| {
+            !matches!(plan.str(request.method), "GET" | "socket")
+                && !plan.fetch_uses_operation(&request)
+        })
 }
 
 /// Whether the plan sends anything that a server could act on.

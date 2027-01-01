@@ -264,6 +264,8 @@ impl Shows for Many {
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<AccountDoor<'static, B, D, Self>, String> {
         let app = ExactApp::new(AccountEngine::running_plan(&config.envelope)?);
+        #[cfg(exact_kept_mutations)]
+        exact_apple_session::kept_folder::install(&app);
         let windows = Many::new(app, product.window_opener());
         AccountDoor::open_windows(config, store, directories, windows, wake)
     }

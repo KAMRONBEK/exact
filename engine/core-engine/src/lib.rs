@@ -417,6 +417,8 @@ pub struct CoreEngine<
     timing: ClockState,
     view: PublicationState<SELECT>,
     kept: Option<Box<KeptStore>>,
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    kept_mutations: kept_mutations::Local,
     /// Present in the engine of a document that a server renders for a request.
     #[cfg(feature = "ssr")]
     pub document: Option<Box<data::DocumentReads>>,
@@ -876,6 +878,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             document: None,
             view,
             kept: None,
+            #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+            kept_mutations: Default::default(),
             #[cfg(any(exact_wakelock, feature = "development"))]
             wake: wake::Holders::of(plan),
             #[cfg(any(exact_window_requests, feature = "development"))]
@@ -1349,3 +1353,10 @@ mod selection_tests;
 mod timeout_tests;
 #[cfg(all(test, debug_assertions))]
 mod work_tests;
+
+#[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+mod kept_mutations;
+#[cfg(all(exact_engine_development, exact_kept_mutations))]
+pub use kept_mutations::KeptEvent;
+#[cfg(all(test, exact_kept_mutations, not(exact_core_no_std)))]
+mod kept_mutations_tests;

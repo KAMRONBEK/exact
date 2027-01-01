@@ -1,5 +1,53 @@
 //! The flags that the build script takes from what a plan uses.
 
+#[test]
+fn kept_folder_selection_leaves_hello_out_and_separates_development() {
+    let sources = include_str!("../../host-sources.sh");
+    let start = sources
+        .find("    if [ \"$base\" = KeptMutationsStub.kt ]")
+        .unwrap();
+    let selection = &sources[start..];
+    let selection = &selection[..selection.find("    fi\n").unwrap() + 7];
+    let query = include_str!("../../plan-features.sh");
+    assert!(query.contains("has_kept_mutations:--has-kept-mutations"));
+    assert!(super::BUILD.contains("\"$has_kept_mutations:kept_mutations\""));
+    assert!(query.contains("if [ \"$has_kept_mutations\" = 1 ]; then has_clock=1; fi"));
+    assert!(super::BUILD.contains("Java_exact_android_KeptMutationsNative_*;"));
+    let dir = tempfile::tempdir().unwrap();
+    for (used, profile, development, expected) in [
+        (0, "release", 0, "stub:0"),
+        (0, "host-dev", 1, "stub:0"),
+        (1, "release", 0, "host/kept/KeptMutations.kt:1:false"),
+        (1, "release", 1, "host/kept/KeptMutations.kt:1:true"),
+        (1, "host-dev", 0, "host/kept/KeptMutations.kt:1:false"),
+        (1, "host-dev", 1, "host/kept/KeptMutations.kt:1:true"),
+    ] {
+        let constant = dir.path().join("KeptBuild.kt");
+        let _ = std::fs::remove_file(&constant);
+        let script = format!(
+            r#"set -eu
+host_dir=host
+base=KeptMutationsStub.kt
+f=stub
+set --
+{selection}
+printf '%s:%s' "$f" "$#"
+if [ -f "$stage/KeptBuild.kt" ]; then printf ':%s' "$(sed -n 's/.* = //p' "$stage/KeptBuild.kt")"; fi
+"#
+        );
+        let output = std::process::Command::new("sh")
+            .args(["-c", &script])
+            .env("has_kept_mutations", used.to_string())
+            .env("profile", profile)
+            .env("development", development.to_string())
+            .env("stage", dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    }
+}
+
 /// The script asks about the plan once and reads the answers in the same order.
 #[test]
 fn a_plan_with_sizing_titles_selects_their_layout() {

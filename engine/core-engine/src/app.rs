@@ -53,6 +53,12 @@ struct WindowRegistration {
     waker: Arc<WindowWaker>,
 }
 
+type WindowRegistry = Mutex<std::collections::BTreeMap<u64, WindowRegistration>>;
+#[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+type SharedWindows = Arc<WindowRegistry>;
+#[cfg(not(all(exact_kept_mutations, not(exact_core_no_std))))]
+type SharedWindows = WindowRegistry;
+
 /// Instance-owned application handle shared across windows of one Exact app (`LLP 1172.017` E11,
 /// `LLP 1212.000` D1). `Send + Sync`, zero globals, never nests `fence` and `windows` locks.
 pub struct ExactApp {
@@ -64,9 +70,11 @@ pub struct ExactApp {
     /// across all windows of this `ExactApp` (`LLP 1258.001` D3, `P12`).
     app_scheme: AtomicU8,
     fence: Mutex<AuthFence>,
-    windows: Mutex<std::collections::BTreeMap<u64, WindowRegistration>>,
+    windows: SharedWindows,
     #[cfg(any(not(exact_core_product), exact_shared_settings))]
     pub(crate) saves: crate::shared_settings::Saves,
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    pub(crate) kept_mutations: crate::kept_mutations::Shared,
 }
 
 impl ExactApp {
@@ -81,9 +89,11 @@ impl ExactApp {
                 epoch: 0,
                 url: "/".into(),
             }),
-            windows: Mutex::default(),
+            windows: Default::default(),
             #[cfg(any(not(exact_core_product), exact_shared_settings))]
             saves: Default::default(),
+            #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+            kept_mutations: Default::default(),
         })
     }
 
@@ -113,8 +123,18 @@ impl ExactApp {
 
     // Collect, unlock, then wake: no callback runs under the `windows` lock.
     pub(crate) fn wake_siblings(&self, origin_session: u64) {
+        Self::wake_registered(&self.windows, origin_session);
+    }
+
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    pub(crate) fn storage_wake(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let windows = self.windows.clone();
+        Arc::new(move || Self::wake_registered(&windows, u64::MAX))
+    }
+
+    fn wake_registered(windows: &WindowRegistry, origin_session: u64) {
         let siblings: Vec<Arc<WindowWaker>> = {
-            let windows = self.windows.lock().expect("ExactApp windows lock poisoned");
+            let windows = windows.lock().expect("ExactApp windows lock poisoned");
             windows
                 .iter()
                 .filter(|(&sid, reg)| sid != origin_session && !reg.waker.is_closed())
@@ -426,6 +446,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     for crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     fn drop(&mut self) {
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        self.close_kept();
         if let Some(app) = self.window.app.take() {
             app.unregister_window(self.view.scene.session());
         }
@@ -816,20 +838,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.adopt_saved_settings();
         // Its requests read the settings of the next person.
         self.hear_reset(remaining);
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        self.poll_kept();
         fenced
     }
 
-    /// Whether this window took a setting that another one saved since the last call
-    /// (`LLP 1172.009` E7). An input can take it before the wake arrives, so a host that
-    /// draws only what changed asks on each wake, after [`Self::sync_auth_fence`].
+    /// Whether shared settings or kept operations changed outside an input.
+    /// A host asks on each wake after [`Self::sync_auth_fence`] and draws when true.
     pub fn take_adopted_settings(&mut self) -> bool {
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        let kept = core::mem::take(&mut self.kept_mutations.adopted);
+        #[cfg(not(all(exact_kept_mutations, not(exact_core_no_std))))]
+        let kept = false;
         #[cfg(any(not(exact_core_product), exact_shared_settings))]
         if let Some(shared) = &self.shared_settings {
             return shared
                 .adopted
-                .swap(false, core::sync::atomic::Ordering::Relaxed);
+                .swap(false, core::sync::atomic::Ordering::Relaxed)
+                || kept;
         }
-        false
+        kept
     }
 
     /// Another window called `reset`. This window's answers are from before it.
