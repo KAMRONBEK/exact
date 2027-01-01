@@ -23,6 +23,104 @@ const place = (page, row) => page.evaluate(row => {
   return box(`row-${row}`) - box('rows');
 }, row);
 
+published('a fragment checks arrival against the host scroll padding', 'fragment-padding',
+  `component App:
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    scrollIntoView("mark", block="start", behavior="instant", then=done)
+  view:
+    column:
+      button "Jump" press=jump
+      text result testId="result"
+      view height=400 flex-shrink=0
+      view id="mark" testId="mark" height=300 flex-shrink=0
+`, null, async (page, mode, html) => {
+    await page.setContent(`<!doctype html><section style="height:300px;overflow:auto;scroll-padding-top:10%">
+      <div id="mount">${html}</div></section>`);
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+    const top = await page.getByTestId('mark').evaluate(mark =>
+      mark.getBoundingClientRect().top - mark.closest('section').getBoundingClientRect().top);
+    expect(top).toBe(30);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+  }, ['--fragment', 'mount']);
+
+published('a keyed reveal reads the document padding from the site stylesheet', 'document-padding',
+  `component App:
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    scrollIntoView("rows", 70, block="start", behavior="instant", then=done)
+  view:
+    column width=320:
+      button "Jump" press=jump
+      text result testId="result"
+      list id="rows" virtualized=true display="block" max-height="none" estimated-item-height=40 scroll-padding-top="10%":
+        for i in range(100) key=i:
+          view height=40 testId=\`row-\${i}\`
+`, '/', async page => {
+    await page.setViewportSize({width: 800, height: 600});
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+    expect(await page.getByTestId('row-70').evaluate(row => row.getBoundingClientRect().top)).toBe(64);
+  }, [], {
+    'app.json': JSON.stringify({app: {id: 'org.example.list', name: 'List'},
+      host: {web: {head: [{link: {rel: 'stylesheet', href: '/assets/list.css'}}]}}}),
+    'assets/list.css': 'html{scroll-padding-top:calc(10% + 4px)}',
+  });
+
+published('a reveal resolves percentage padding against the current scrollport', 'percent-padding',
+  `component App:
+  state height = 200
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    result = ""
+    scrollIntoView("rows", 700, block="start", behavior="instant", then=done)
+  action grow:
+    height = 300
+  action mark:
+    result = ""
+    scrollIntoView("mark", block="start", behavior="instant", then=done)
+  view:
+    column width=380:
+      list id="rows" testId="rows" virtualized=true listStyle="none" height=height scroll-padding-top="calc(10% + 4px)" estimated-item-height=40:
+        for i in range(1000) key=i:
+          view testId=\`row-\${i}\` height=40
+      scroll testId="box" height=120 scroll-padding-top="calc(25% - 2px)":
+        view height=400 flex-shrink=0
+        view id="mark" height=200 flex-shrink=0
+      button "Jump" press=jump
+      button "Grow" press=grow
+      button "Mark" press=mark
+      text result testId="result"
+`, '/', async page => {
+    const reveal = async name => {
+      await page.getByRole('button', {name}).click();
+      await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+      expect(await page.getByTestId('result').textContent()).toBe('arrived');
+    };
+    await reveal('Jump');
+    expect(await place(page, 700)).toBe(24);
+    await page.getByRole('button', {name: 'Grow'}).click();
+    await reveal('Jump');
+    expect(await place(page, 700)).toBe(34);
+    await reveal('Mark');
+    expect(await page.getByTestId('box').evaluate(box => box.scrollTop)).toBe(372);
+    // WebKit can keep NaN in computed CSS. Compare with the browser's own jump.
+    await page.addStyleTag({content: '[data-testid=rows]{scroll-padding-top:calc(10% + 0px / 0)!important}'});
+    await reveal('Jump');
+    const top = await place(page, 700);
+    expect(top).toBeGreaterThanOrEqual(0);
+    await page.getByTestId('row-700').evaluate(row => row.scrollIntoView({block: 'start'}));
+    expect(top).toBe(await place(page, 700));
+  });
+
 for (const [kind, row, behavior] of [['fixed rows', 'estimated-item-height=40', 'instant'],
   ['measured rows', 'estimated-item-height=25', 'instant'], ['a smooth scroll', 'estimated-item-height=40', 'smooth']])
   published(`a keyed reveal keeps scroll-padding clear: ${kind}`, `padding-${kind.replaceAll(' ', '-')}`, page(row, behavior), '/', async page => {

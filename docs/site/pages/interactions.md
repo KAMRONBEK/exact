@@ -1916,7 +1916,7 @@ component App:
     column width=390:
       button "Jump" press=jump
       button "Wider" press=wider
-      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding-left=20 estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
+      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding="0 10%" estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
         for i in range(2000) key=i:
           view width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
             text `Card ${i}`
@@ -1924,7 +1924,9 @@ component App:
 
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
-Press **Jump** in a left-to-right strip. Card 40 starts 25 points from the left edge. The list keeps 20 points clear and the card asks for 5 more. The 6-point margin affects the spacing between cards but adds nothing to those 25 points. For a vertical list, use `block="start"`, `scroll-padding-top` and `scroll-margin-top`.
+Press **Jump** in a left-to-right strip. With `scroll-padding="0 10%"`, the list keeps 10% of its visible width clear on each side. At 390 points wide, that leaves 39 points on the left. The card asks for 5 more with `scroll-margin-left`, so card 40 starts 44 points from the left edge. The 6-point margin affects the spacing between cards but adds nothing to those 44 points.
+
+For a fixed distance, use `scroll-padding-left=20`. For a vertical list, use `block="start"` and `scroll-padding-top="10%"` to leave a tenth of the visible height above the row. A row can ask for extra space with `scroll-margin-top`.
 
 In `exact test`, a jump to the start still aligns the wrapper around the item. In this example the card starts 6 points from the left edge there.
 

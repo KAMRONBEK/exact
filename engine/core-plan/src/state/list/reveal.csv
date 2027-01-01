@@ -1,5 +1,8 @@
-axis,direction,marginBefore,marginAfter,scrollBefore,scrollAfter,paddingBefore,paddingAfter,nearest,start,center,end
-x,ltr,6,2,5,3,20,6,191,25,108,191
-x,rtl,6,2,5,3,20,6,25,191,108,25
-y,ltr,6,2,5,3,20,6,191,25,108,191
-y,rtl,6,2,5,3,20,6,191,25,108,191
+axis,direction,marginBefore,marginAfter,scrollBefore,scrollAfter,padding,nearest,start,center,end
+x,ltr,6,2,5,3,0 6 0 20,191,25,108,191
+x,rtl,6,2,5,3,0 6 0 20,25,191,108,25
+y,ltr,6,2,5,3,20 0 6,191,25,108,191
+y,rtl,6,2,5,3,20 0 6,191,25,108,191
+x,ltr,6,2,5,3,0 10%,167,35,101,167
+x,rtl,6,2,5,3,0 4% 0 10%,35,185,110,35
+y,ltr,6,2,5,3,10% 0 4%,185,35,110,185

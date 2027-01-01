@@ -491,6 +491,7 @@ fn prepare_inner(
     }
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
+    plan.facts.route_options.head_scroll_padding = collected.site_head.scroll_padding;
     plan.facts.templates = std::sync::Arc::new(collected.templates);
     if let Some(client) = &app_module.client {
         collected.head_sources.connect(&client.sockets);

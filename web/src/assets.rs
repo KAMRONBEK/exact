@@ -71,6 +71,8 @@ pub(crate) struct Fingerprint {
     pub dims: Option<Option<(u32, u32)>>,
     /// The file was an icon of the app when it was read.
     icon: bool,
+    // A cached stylesheet can be published again without reading its bytes.
+    scroll_padding: bool,
 }
 
 #[derive(Clone)]
@@ -1331,6 +1333,8 @@ pub(crate) fn collect(
             font,
             dims: Some(crate::img_dims::decode(&bytes)),
             icon,
+            scroll_padding: name.ends_with(".css")
+                && head::scroll_padding(&String::from_utf8_lossy(&bytes).to_ascii_lowercase()),
         };
         Ok(Some((file, bytes)))
     };

@@ -23,13 +23,13 @@ function seek([id,item,block,inline,behavior,,offset],key){
     if(state.across){block=asked.inline;behavior=asked.behavior;}
     /*}else{*//*}across*/windowBand(node,state);
     const {port,rail,offsetAt}=state;
+    const px=value=>/*percent{*/value.includes('%')?revealPercent(value,port.clientHeight):/*}else{*//*}percent*/parseFloat(value)||0;
     // An offset counts from the row itself. Any other reveal keeps the scroll padding clear.
     /*results{*/// A large scroll margin can leave the item outside the band even on arrival.
     let before=0,after=0;
     /*}else{*//*}results*/const edges=at=>{
       if(offset!=null)return [offsetAt(at),offsetAt(at+1)-port.clientHeight];
       const outer=getComputedStyle(port),row=state.slots.get(at)?.firstElementChild;
-      const px=value=>parseFloat(value)||0;
       let start=offsetAt(at),end=offsetAt(at+1);
       if(row){
         const box=row.getBoundingClientRect(),top=rail.getBoundingClientRect().top,own=getComputedStyle(row);
@@ -49,7 +49,6 @@ function seek([id,item,block,inline,behavior,,offset],key){
       const shown=built();
       if(!shown)return state.across?[offsetAt(at),offsetAt(at+1)-port.clientHeight]:edges(at);
       const box=shown.getBoundingClientRect(),own=getComputedStyle(shown),outer=getComputedStyle(port);
-      const px=value=>parseFloat(value)||0;
       const x=port.scrollLeft-(state.inset??0)-port.getBoundingClientRect().left-port.clientLeft;
       return [x+box.left-px(own.scrollMarginLeft)-px(outer.scrollPaddingLeft),
         x+box.right+px(own.scrollMarginRight)+px(outer.scrollPaddingRight)-port.clientWidth];

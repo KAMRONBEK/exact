@@ -312,8 +312,7 @@ fn the_flex_shorthand_text_bounds_as_its_longhands_do() {
     assert_eq!(e.id, "lower-scroll-unbounded", "{e}");
 }
 
-/// Scroll padding applies to every scroller; virtual lists still require
-/// resolvable main-axis lengths.
+/// Scroll padding resolves against the scrollport even when the list builds only visible rows.
 #[test]
 fn scroll_padding_applies_to_any_scroller_and_takes_lengths() {
     for attrs in [
@@ -322,19 +321,19 @@ fn scroll_padding_applies_to_any_scroller_and_takes_lengths() {
         "scroll-padding=\"92 0 49\"",
         "scroll-padding-top=grow",
         "scroll-padding-left=\"5%\"",
+        "scroll-padding-top=\"10%\"",
+        "scroll-padding=\"0 0 10%\"",
+        "scroll-padding-bottom=(grow > 0 ? \"10%\" : \"calc(5% + 2px)\")",
+        "display=\"flex\" width=300 scroll-padding=\"0 10%\"",
     ] {
         contract::compile(&source(&format!("virtualized=true height=200 {attrs}")))
             .unwrap_or_else(|e| panic!("{attrs}: {e}"));
     }
-    for attrs in [
-        "scroll-padding-top=\"10%\"",
-        "scroll-padding=\"0 0 10%\"",
-        "scroll-padding-bottom=bound",
-    ] {
-        let e = contract::compile(&source(&format!("virtualized=true height=200 {attrs}")))
-            .unwrap_err();
-        assert_eq!(e.id, "lower-collection-flow", "{attrs}: {e}");
-    }
+    let invalid = source(r#"virtualized=true height=200 scroll-padding-top="-10%""#);
+    assert_eq!(
+        contract::compile(&invalid).unwrap_err().id,
+        "lower-attr-value"
+    );
     for attrs in [
         "virtualized=false height=200 scroll-padding-top=92",
         "height=200 scroll-padding=8",

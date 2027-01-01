@@ -363,18 +363,19 @@ published('a strip from the right reaches its end in a browser without scrollend
 // Physical distances from the left or top of a 300 point port, shared with the engine.
 const cases = await Bun.file(new URL('../../engine/core-plan/src/state/list/reveal.csv', import.meta.url)).text();
 for (const line of cases.trim().split('\n').slice(1)) {
-  const [axis, dir, m, n, a, b, p, q, ...expected] = line.split(',');
+  const [axis, dir, m, n, a, b, padding, ...expected] = line.split(',');
   const [flow, near, far, size, align] = axis === 'x'
     ? ['display="flex"', 'left', 'right', 'width', 'inline']
     : ['', 'top', 'bottom', 'height', 'block'];
   const edges = ['nearest', 'start', 'center', 'end'];
-  published(`keyed reveals match the item border box ${axis} ${dir}`, `box-${axis}-${dir}`,
+  const unit = padding.includes('%') ? 'percent' : 'points';
+  published(`keyed reveals match the item border box ${axis} ${dir} ${unit}`, `box-${axis}-${dir}-${unit}`,
     `component App:
 ${edges.map(edge => `  action ${edge}:
     scrollIntoView("feed", 700, ${align}="${edge}", behavior="instant")`).join('\n')}
   view:
     column width=300:
-      list id="feed" testId="feed" direction="${dir}" virtualized=true listStyle="none" ${flow} width=300 height=300 estimated-item-${size}=108 scroll-padding-${near}=${p} scroll-padding-${far}=${q}:
+      list id="feed" testId="feed" direction="${dir}" virtualized=true listStyle="none" ${flow} width=300 height=300 estimated-item-${size}=108 scroll-padding="${padding}":
         for i in range(1000) key=i:
           view width=100 height=100 margin-${near}=${m} margin-${far}=${n} scroll-margin-${near}=${a} scroll-margin-${far}=${b} testId=\`row-\${i}\`
 ${edges.map(edge => `      button "${edge}" press=${edge}`).join('\n')}

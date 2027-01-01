@@ -267,7 +267,7 @@ ${calls.map(([item, call], i) => `  action show${i}:
     column width=390:
       row flex-wrap="wrap":
 ${calls.map((_, i) => `        button "Show ${i}" press=show${i}\n`).join('')}      view height=1500
-      list virtualized=true id="strip" testId="strip" display="flex" listStyle="none" height=96 gap=8 estimated-item-width=96 scroll-padding-left=24 scroll-padding-right=39:
+      list virtualized=true id="strip" testId="strip" display="flex" listStyle="none" height=96 gap=8 estimated-item-width=96 scroll-padding-left="calc(10% - 15px)" scroll-padding-right="10%":
         for i in range(2000) key=i:
           view width=(40 + (i * 37) % 160) height=96 margin-left=6 scroll-margin-left=10 scroll-margin-right=4 testId=\`item-\${i}\`:
             text \`\${i}\`

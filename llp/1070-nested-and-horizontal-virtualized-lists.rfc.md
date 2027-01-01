@@ -66,7 +66,12 @@ saved offset from the maximum travel.
 
 A keyed reveal takes its edge from `inline`, whose default is `nearest`. `block`
 names the edge of a vertical list. A reveal keeps clear the scroll padding of the list and
-the scroll margin of the item. On either axis, align the item's border box.
+the scroll margin of the item. Resolve percentage scroll padding against
+the current scrollport width for left and right and its height for top and
+bottom. The web uses the same dimensions when it adjusts a smooth scroll
+after measurement and when it checks for arrival. The shared cases in
+`engine/core-plan/src/state/list/reveal.csv` give the positions for a
+300-point scrollport. On either axis, align the item's border box.
 Ordinary margins affect the distance between items. They add no clearance.
 On native hosts and in the test runner a key names a wrapper, so subtract
 the distance from each wrapper edge to the item from that edge's scroll margin.

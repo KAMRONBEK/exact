@@ -253,9 +253,11 @@ test('an answer can start the next reveal, and two scrollers answer for themselv
   const page = await open();
   await press(page, 'start');
   await answers(page, 'try 1 arrived, try 2 arrived, try 3 arrived, ');
+  await page.getByTestId('box').evaluate(box => { box.style.scrollPaddingTop = '10%'; });
   await press(page, 'both');
   await until(async () => /rows .*mark |mark .*rows /.test(await log(page)), 'both answers');
   expect((await log(page)).split(', ').slice(3).sort()).toEqual(['', 'mark arrived', 'rows arrived']);
+  expect(await top(page, 'target', 'box')).toBe(20);
   await page.close();
 });
 

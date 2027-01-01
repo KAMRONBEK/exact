@@ -65,6 +65,16 @@ pub(crate) struct SiteHead {
     module: bool,
     map: Option<(String, SiteMap)>,
     needs_policy: bool,
+    pub(crate) scroll_padding: bool,
+}
+
+// Imported rules and substitutions can supply a percentage from another sheet.
+pub(super) fn scroll_padding(css: &str) -> bool {
+    css.contains("@import")
+        || css.split("scroll-padding").skip(1).any(|tail| {
+            let value = tail.split([';', '}']).next().unwrap_or_default();
+            value.contains('%') || value.contains("var(")
+        })
 }
 
 impl SiteHead {
@@ -282,6 +292,8 @@ fn entry(
                     .ascii_serialization();
                 if tag == "script" {
                     sources.add("script-src", &origin)?;
+                } else {
+                    site.scroll_padding = true;
                 }
             }
         }
@@ -303,6 +315,7 @@ fn entry(
             }
             ("script" | "style", Value::String(s)) => {
                 let lower = s.to_ascii_lowercase();
+                site.scroll_padding |= tag == "style" && scroll_padding(&lower);
                 if s.contains("<!--")
                     || lower.contains("</script")
                     || tag == "style" && lower.contains("</style")
@@ -331,6 +344,7 @@ pub(super) fn emit(
     site: &mut Collected,
     mut add: impl FnMut(&mut Collected, &str) -> Result<(), String>,
 ) -> Result<(), String> {
+    let mut local_padding = false;
     let mut url = |path: &str, suffixes: &[&str]| {
         let path = path.strip_prefix('/').unwrap_or(path);
         if !path.starts_with("assets/")
@@ -345,7 +359,9 @@ pub(super) fn emit(
             ));
         }
         add(site, path)?;
-        Ok(format!("/{}", site.fingerprints[path].published_path()))
+        let file = &site.fingerprints[path];
+        local_padding |= file.scroll_padding;
+        Ok(format!("/{}", file.published_path()))
     };
     let web = &m["host"]["web"];
     let mut sources = crate::chunk_api::HeadSources::default();
@@ -382,6 +398,7 @@ pub(super) fn emit(
         icons.push(Value::Object(item));
     }
     sources.configure(web)?;
+    config.scroll_padding |= local_padding;
     site.site_head = config;
     site.head_sources = sources;
     site.head = html;

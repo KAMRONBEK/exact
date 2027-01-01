@@ -60,6 +60,31 @@ function instantiateHover() {
   };
 }
 
+test('a reveal reuses one style for CSS math and clears an earlier result', () => {
+  const source = readFileSync(resolve(root, 'web/src/reveal-px.js'), 'utf8');
+  let created = 0;
+  const px = new Function('document', `${source}\nreturn revealPercent;`)({
+    createElement() {
+      created++;
+      let width = '';
+      return {style: {
+        get width() { return width; },
+        set width(value) {
+          // A CSS declaration keeps the old value after an invalid assignment.
+          if (value === '' || value === 'calc(30px + 4px)') width = value && '34px';
+        },
+      }};
+    },
+  });
+  expect(px('10%', 300)).toBe(30);
+  expect(created).toBe(0);
+  expect(px('calc(10% + 4px)', 300)).toBe(34);
+  expect(px('bad(10%)', 300)).toBe(0);
+  expect(created).toBe(1);
+  expect(px('NaN%', 300)).toBe(0);
+  expect(px('Infinity%', 300)).toBe(0);
+});
+
 // CSSOM View cancels a pending smooth scroll when another scroll starts.
 function instantiateReveal(scrollBehavior = 'auto') {
   let pending;

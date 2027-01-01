@@ -1349,29 +1349,27 @@ impl Lowerer<'_> {
     /// host reports the padding it laid out with the list's offset.
     /// A percentage is refused: Apple's hosts place rows from the authored
     /// padding, which has no containing block to resolve one against.
-    /// `scroll-padding` along the axis takes the same forms: the inset a
-    /// `scrollIntoView` aligns within, which the runner reads from the
-    /// list's style when the request is made.
+    /// `scroll-padding` resolves against the scrollport at reveal time and
+    /// does not affect the positions in the index.
     fn collection_inset(&self, attrs: &[Attr], row: bool, scope: &Scope) -> Result<(), LowerError> {
         let (ends, sides) = if row {
-            (["left", "right"], [3, 1])
+            (["padding-left", "padding-right"], [3, 1])
         } else {
-            (["top", "bottom"], [0, 2])
+            (["padding-top", "padding-bottom"], [0, 2])
         };
         let main_axis = |name: &str| {
-            row && matches!(
-                name,
-                "padding-inline" | "padding-inline-start" | "padding-inline-end"
-            ) || ["padding", "scroll-padding"].into_iter().any(|family| {
-                name == family || ends.iter().any(|end| name == format!("{family}-{end}"))
-            })
+            name == "padding"
+                || ends.contains(&name)
+                || row
+                    && matches!(
+                        name,
+                        "padding-inline" | "padding-inline-start" | "padding-inline-end"
+                    )
         };
         for a in attrs.iter().filter(|a| main_axis(&a.name)) {
             let main = match super::shorthands::sides(&a.name, &a.value)? {
                 Some(pair) if a.name == "padding-inline" => pair,
-                Some(four) if matches!(a.name.as_str(), "padding" | "scroll-padding") => {
-                    sides.map(|i| four[i].clone()).to_vec()
-                }
+                Some(four) if a.name == "padding" => sides.map(|i| four[i].clone()).to_vec(),
                 _ => vec![a.value.clone()],
             };
             for value in &main {

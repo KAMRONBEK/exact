@@ -517,7 +517,7 @@ fn a_reveal_in_a_wide_card_counts_from_the_start_of_the_card() {
 fn keyed_reveals_match_the_item_border_box() {
     for case in include_str!("reveal.csv").lines().skip(1) {
         let fields: Vec<_> = case.split(',').collect();
-        let [axis, dir, m, n, a, b, p, q, expected @ ..] = fields.as_slice() else {
+        let [axis, dir, m, n, a, b, padding, expected @ ..] = fields.as_slice() else {
             unreachable!()
         };
         let (flow, near, far, size, d) = if *axis == "x" {
@@ -529,7 +529,7 @@ fn keyed_reveals_match_the_item_border_box() {
             r#"component App:
   view:
     column width=300:
-      list id="feed" testId="feed" direction="{dir}" virtualized=true listStyle="none" {flow} width=300 height=300 estimated-item-{size}=108 scroll-padding-{near}={p} scroll-padding-{far}={q}:
+      list id="feed" testId="feed" direction="{dir}" virtualized=true listStyle="none" {flow} width=300 height=300 estimated-item-{size}=108 scroll-padding="{padding}":
         for i in range(1000) key=i:
           view width=100 height=100 margin-{near}={m} margin-{far}={n} scroll-margin-{near}={a} scroll-margin-{far}={b}
 "#
