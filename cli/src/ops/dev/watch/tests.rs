@@ -436,6 +436,20 @@ fn contents_are_compared_only_until_the_clock_has_moved_on() {
 }
 
 #[test]
+fn dev_watch_keeps_the_stamp_of_a_save_during_a_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().canonicalize().unwrap().join("app.ts");
+    fs::write(&source, "old").unwrap();
+    let mut inputs = InputWatch::new(dir.path());
+    inputs.capture();
+
+    // The last walk still describes the old file when the contents check sees the save.
+    fs::write(&source, "changed").unwrap();
+    assert!(!inputs.confirm_unchanged());
+    assert_eq!(inputs.scratch.files[0].1, probe(&source).unwrap());
+}
+
+#[test]
 fn a_large_file_is_known_by_its_stamp_alone() {
     let app = tempfile::tempdir().unwrap();
     let words = app.path().canonicalize().unwrap().join("words.json");
@@ -473,6 +487,98 @@ fn a_dependency_added_after_an_idle_poll_keeps_its_contents_for_one_clock_step()
     let mut builds = 0;
     watch.rebuild(false, |_| builds += 1);
     assert_eq!(builds, 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dev_watch_wakes_for_a_save_among_two_thousand_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().canonicalize().unwrap();
+    fs::write(app.join("app.json"), r#"{"modules":["app-sources"]}"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  resource title = load() as shape string\n  view:\n    text title\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.ts"),
+        "import {value} from './src/m0'; export function load() { return value; }",
+    )
+    .unwrap();
+    fs::create_dir(app.join("src")).unwrap();
+    for i in 0..1997 {
+        fs::write(
+            app.join(format!("src/m{i}.ts")),
+            "export const value = 'old'",
+        )
+        .unwrap();
+    }
+    let mut inputs = InputWatch::new(&app);
+    let wait = input(&app, false, None);
+    let interval = super::super::poll_interval(true, false, Duration::from_millis(2));
+    let source = app.join("src/m0.ts");
+    let start = Instant::now();
+    fs::write(&source, "export const value = 'changed'").unwrap();
+    let wake = wait(interval);
+    let waited = start.elapsed();
+    assert!(wake.scan_due(start, interval));
+    let mut builds = Vec::new();
+    inputs.rebuild(false, |inputs| {
+        builds.push(start.elapsed());
+        assert_eq!(inputs.changed().unwrap(), &[source.clone()].into());
+    });
+    eprintln!("2,000 files, {wake:?} after {waited:?}, save to build {builds:?}");
+    assert_eq!(builds.len(), 1);
+    // A busy system can deliver the event after the timer has already started the build.
+    if wake == Input::Timeout {
+        assert_eq!(wait(Duration::from_secs(45)), Input::Saved);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dev_watch_builds_without_a_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().canonicalize().unwrap().join("app");
+    // The root is absent when the watcher tries to open its stream.
+    let wait = input(&app, false, None);
+    fs::create_dir_all(app.join("src")).unwrap();
+    fs::write(app.join("src/old.ts"), "old").unwrap();
+    let mut inputs = InputWatch::new(&app);
+    let interval = super::super::poll_interval(true, false, Duration::ZERO);
+    let last = Instant::now();
+    fs::rename(app.join("src"), app.join("lib")).unwrap();
+    let wake = wait(interval);
+    assert_eq!(wake, Input::Timeout);
+    assert!(wake.scan_due(last, interval));
+    let mut builds = 0;
+    inputs.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dev_watch_wakes_for_a_replacement_in_a_renamed_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::create_dir(app.join("src")).unwrap();
+    fs::write(app.join("src/item.ts"), "old").unwrap();
+    let mut inputs = InputWatch::new(app);
+    let wait = idle(app);
+    let mut builds = 0;
+    fs::rename(app.join("src"), app.join("lib")).unwrap();
+    assert!(wait(Duration::from_secs(45)));
+    inputs.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 1);
+    let source = app.join("lib/item.ts");
+    let staged = app.join(".saving");
+    let time = source.metadata().unwrap().modified().unwrap();
+    fs::write(&staged, "new").unwrap();
+    fs::File::open(&staged).unwrap().set_modified(time).unwrap();
+    fs::rename(staged, source).unwrap();
+    assert!(wait(Duration::from_secs(45)));
+    inputs.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 2);
 }
 
 #[cfg(target_os = "linux")]
@@ -598,6 +704,20 @@ fn the_walk_covers_only_what_it_would_report() {
     let paths = covered.iter().chain(&missed).map(|path| app.join(path));
     let missed: Vec<_> = missed.iter().map(|path| app.join(path)).collect();
     assert_eq!(unwalked(&app, Some(&app.join("data")), paths), missed);
+}
+
+#[test]
+fn dev_watch_finds_walked_inputs_without_extensions() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().canonicalize().unwrap();
+    fs::create_dir(app.join("src")).unwrap();
+    let files = [app.join("src/file"), app.join("src-file")];
+    for path in &files {
+        fs::write(path, "value").unwrap();
+    }
+    let mut inputs = InputWatch::new(&app);
+    inputs.observe(SourceTarget::Web, files.to_vec(), true);
+    assert!(inputs.readers.is_empty());
 }
 
 #[test]

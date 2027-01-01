@@ -42,7 +42,7 @@ use server::DevServer;
 use sharing::Sharing;
 use simulators::{resolve_simulator, simulator_json, simulator_label};
 use terminal::TerminalGuard;
-use watch::{InputWatch, SourceTarget};
+use watch::{Input, InputWatch, SourceTarget};
 
 const DEV_SESSION: &str = "dev-interactive";
 
@@ -237,24 +237,21 @@ pub fn run(request: &Request) -> Outcome {
         print_keybar(phone.is_some());
     }
 
-    let idle = watch::idle(&app);
-    let mut stdin = io::stdin();
-    let mut byte = [0u8; 1];
-
+    let wait = watch::input(&app, interactive, macos.data_dir.as_deref());
     loop {
         let mut manual = false;
-        let mut saved = false;
-        if !interactive {
-            let left = interval.saturating_sub(last_poll.elapsed());
-            saved = !left.is_zero() && idle(left.min(Duration::from_millis(200)));
+        let input = if interactive {
+            wait(Duration::from_millis(100))
         } else {
-            match stdin.read(&mut byte) {
-                Ok(0) => {
-                    // Timeout from `stty min 0 time 1`; not EOF.
-                    saved = idle(Duration::ZERO);
-                }
-                Ok(_) if phone.is_some() && !phone::acts(byte[0]) => {}
-                Ok(_) => match byte[0] {
+            let left = interval.saturating_sub(last_poll.elapsed());
+            wait(left.min(Duration::from_millis(200)))
+        };
+        if input == Input::Closed {
+            break;
+        }
+        if let Input::Key(key) = input {
+            if phone.is_none() || phone::acts(key) {
+                match key {
                     b'q' | 0x03 => break,
                     b'w' => {
                         if let Some(s) = server.as_ref() {
@@ -307,13 +304,11 @@ pub fn run(request: &Request) -> Outcome {
                     }
                     b'?' => print_keybar(phone.is_some()),
                     _ => {}
-                },
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => break,
-                Err(_) => break,
+                }
             }
         }
 
-        if saved || manual || last_poll.elapsed() >= interval {
+        if manual || input.scan_due(last_poll, interval) {
             last_poll = Instant::now();
             let mut scan = last_poll;
             if let Some(server) = &mut server {
