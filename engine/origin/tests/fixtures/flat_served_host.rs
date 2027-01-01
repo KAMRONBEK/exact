@@ -9,7 +9,7 @@ fn main() {
     run(
         engine,
         &envelope,
-        CollectionPlan::decode_flat,
+        |bytes, admission| include!("flat_served.expr").decode(bytes, admission),
         BODY,
         1,
         &[("row-1", "first"), ("row-2", "second")],

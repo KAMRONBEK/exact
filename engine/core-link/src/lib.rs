@@ -107,8 +107,13 @@ const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | KEYWORDS | exact_core_
 /// Emit the native collection entries named by the admitted plan's census, the page loop
 /// among them when the plan was read from a paged envelope.
 pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String {
+    let pages = if plan.plan().resource_pages.is_empty() {
+        ""
+    } else {
+        ".with_resource_pages()"
+    };
     if exact_plan::collection::notebook_write_stamps(plan) {
-        return String::from("exact_engine_origin::CollectionLinks::NOTEBOOK");
+        return format!("exact_engine_origin::CollectionLinks::NOTEBOOK{pages}");
     }
     let declaration = plan.declaration();
     let mut links = String::from("exact_engine_origin::CollectionLinks::FLAT");
@@ -127,6 +132,7 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     if plan.paging().is_some() {
         links.push_str(".with_paging()");
     }
+    links.push_str(pages);
     links
 }
 
@@ -140,6 +146,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
     use exact_core_plan::BindingKey;
     exact_plan::code_links::Archive {
         paged: plan.needs_code_paging(),
+        resource_pages: !plan.resource_pages.is_empty(),
         defaults: !plan.declared_defaults().is_empty(),
         functions: plan.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0,
         live: plan.has_live_sources(),
@@ -386,6 +393,9 @@ fn link_product<const EMIT: bool>(
         || reach == Reach::Expressions
         || exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, any)?;
+    if !p.resource_pages.is_empty() {
+        out.push_str(exact_plan::code_links::RESOURCE_PAGES);
+    }
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
     }

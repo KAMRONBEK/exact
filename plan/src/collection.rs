@@ -79,7 +79,8 @@ use exact_sort::SmallSort;
 
 include!(concat!(env!("OUT_DIR"), "/collection.rs"));
 
-// Collection bodies inline components. A declared HTTP source may select a refusal field.
+// Collection bodies inline components. The product selects cursor resources separately
+// from these source, default and routing tables.
 const BODY_TABLES: u128 = table_id::BASE_MASK
     | table_id::REFUSAL_MASK
     | table_id::LIVE_MASK
@@ -87,6 +88,12 @@ const BODY_TABLES: u128 = table_id::BASE_MASK
     | table_id::DEFAULT_MASK
     | (1 << table_id::ROUTE_SPLITS)
     | (1 << table_id::ROUTE_GUARDS);
+
+const SELECTED_BODY_TABLES: u128 = if cfg!(exact_resource_pages) {
+    BODY_TABLES | table_id::PAGINATED_MASK
+} else {
+    BODY_TABLES
+};
 
 struct OriginOrder {
     field: FieldsId,
@@ -529,7 +536,7 @@ impl CollectionPlan {
             .into());
         }
         let mut body = plan.encode();
-        let wire = Body::read(&body)?;
+        let wire = Body::read::<SELECTED_BODY_TABLES>(&body)?;
         let at = wire.check::<true, true>(first, RegionKind::Each as u8)?;
         plan.validate()?;
         first.check_decoded::<true>(plan, wire.code, sets)?;
@@ -599,6 +606,28 @@ impl CollectionPlan {
         bytes: &[u8],
         admission: Admission,
     ) -> Result<Self, Error> {
+        Self::decode_body::<EXTENDED, PROJECTED, PAGED, SELECTED_BODY_TABLES>(bytes, admission)
+    }
+
+    /// Read a fixed collection whose product links omit cursor resources.
+    pub fn decode_unpaginated<const EXTENDED: bool, const PROJECTED: bool>(
+        bytes: &[u8],
+        admission: Admission,
+    ) -> Result<Self, Error> {
+        Self::decode_body::<EXTENDED, PROJECTED, { crate::code_pool::PAGING_AVAILABLE }, BODY_TABLES>(
+            bytes, admission,
+        )
+    }
+
+    fn decode_body<
+        const EXTENDED: bool,
+        const PROJECTED: bool,
+        const PAGED: bool,
+        const TABLES: u128,
+    >(
+        bytes: &[u8],
+        admission: Admission,
+    ) -> Result<Self, Error> {
         let sets = set_check();
         let mut reader = Reader::new(bytes);
         if reader.bytes(4)? != MAGIC {
@@ -628,11 +657,11 @@ impl CollectionPlan {
         if !reader.is_empty() {
             return Err(PlanError::TrailingBytes(reader.remaining()).into());
         }
-        let wire = Body::read(body)?;
+        let wire = Body::read::<TABLES>(body)?;
         let at = wire.check::<EXTENDED, PROJECTED>(&declaration, COLLECTION_EACH)?;
         let mut ordinary = body.to_vec();
         ordinary[at] = RegionKind::Each as u8;
-        let plan = Plan::decode_product::<BODY_TABLES, PAGED>(&ordinary)?;
+        let plan = Plan::decode_product::<TABLES, PAGED>(&ordinary)?;
         declaration.check_decoded::<EXTENDED>(&plan, wire.code, sets)?;
         let projected = if PROJECTED {
             declaration.projected_order()

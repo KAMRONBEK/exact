@@ -4981,6 +4981,51 @@ test "Both pages stay live":
   expect sent packets times == 2
 ```
 
+**Save a snapshot in a device collection.** In a hostless test, use the
+same `revisions` function to show a live log beside saved entries. The
+write copies the labels at the time of the tap. Later frames update the
+log and leave the saved entry alone.
+
+```contract
+type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+type Batch = { label: string, next: string? }
+component App:
+  resource log = revisions("notes", cursor)
+    pages cursor: string
+    next batch => batch.next
+    limit 2
+    as shape Batch
+  action older:
+    more log
+  action save:
+    write notes.add(Note(title=log.map(p => p.label).join(", ")))
+  view:
+    column:
+      text log.map(p => p.label).join(", ") testId="log"
+      button "Older" press=older testId="older"
+      button "Save snapshot" press=save testId="save"
+      list virtualized=true height=96 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title testId="snapshot"
+```
+
+```contract-test
+test "A saved snapshot stays unchanged as both pages advance":
+  answer events "packets" with [at 0 {"room":"any","body":"KQ=="}, at 100 {"room":"any","body":"Kg=="}]
+  expect text "log" == "recent 41"
+  tap "older"
+  expect text "log" == "recent 41, older 41"
+  tap "save"
+  clock +100
+  expect text "log" == "recent 42, older 42"
+  expect text "snapshot" == "recent 41, older 41"
+  expect sent packets.0.room == "notes/older"
+  expect sent packets times == 2
+```
+
 ### Approve Android library declarations
 
 Create `android/AndroidManifest.xml` at the app root. Copy the declarations

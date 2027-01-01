@@ -552,6 +552,32 @@ component App:
             text n.id
 "#;
 
+#[test]
+fn a_second_window_reopens_the_same_cursor_resources_as_the_first() {
+    for projected in [false, true] {
+        let mut source = CLOCK_FIXTURE.replace(
+            "resource wall = exactTime() as shape Clock",
+            "resource rows = read(c) pages c: string next p => some(p) limit 2 as shape string",
+        );
+        if !projected {
+            source = source.replace("order (updatedAt desc)", "order (id)");
+        }
+        let app = clock_fixture(&source);
+        let mut product = Product::flat(listing(), ClockEntries::for_plan(&app.plan), false);
+        if projected {
+            product.select_projected(CollectionLinks::FLAT.with_projected_order());
+        }
+        let first = (product.read)(&app.envelope, Admission::Open).unwrap();
+        let second = product
+            .product_links
+            .collection
+            .decode(&app.envelope, Admission::Open)
+            .unwrap();
+        assert_eq!(first.plan().resource_pages.len(), 1);
+        assert_eq!(first.plan(), second.plan());
+    }
+}
+
 pub(crate) fn clock_fixture(source: &str) -> contract::CompiledCollection {
     let dir = clock_app(source);
     contract::compile_path_collection_mapped(&dir.path().join("app.contract")).unwrap()

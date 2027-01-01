@@ -15,7 +15,7 @@ fn main() {
     run(
         engine,
         &envelope,
-        CollectionPlan::decode_served_extended,
+        |bytes, admission| include!("mapped_served.expr").decode(bytes, admission),
         BODY,
         1,
         &[("row-1", "one"), ("row-2", "two")],
