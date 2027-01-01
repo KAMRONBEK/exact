@@ -750,7 +750,19 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         }
         let end = "})();</script>";
         if let Some(body) = script.strip_suffix(end) {
-            let back = split::back_script(&selected);
+            let loads = match census.tx_split {
+                true => split::BackLoads::Region {
+                    router: page.boot.nav.is_some(),
+                },
+                false => split::BackLoads::Nothing,
+            };
+            let back = split::back_script(&selected, loads);
+            if census.split_regions && plan.facts.cold_region.is_none() {
+                let edit = split::continued_back(&selected, census.literal_regions, &back);
+                page.region_edits.extend(
+                    edit.map(|(at, from, to)| crate::regions::Edit::at(body.len() + at, from, to)),
+                );
+            }
             if !back.is_empty() {
                 page.boot.extend_tail(back.len());
                 script = format!("{body}{back}{end}");

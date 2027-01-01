@@ -238,15 +238,22 @@ pub(crate) fn maybe_wrap_documents(
     }
     let kept_prefix = (!crate::web_keep::eligible_indices(plan, census).is_empty())
         .then(|| format!("exact:kept:v1:{}:", crate::web_keep::plan_digest12(plan)));
-    let mut built: HashMap<([u8; 32], bool, bool, bool), Option<BuiltWrap>> = HashMap::new();
+    let mut built: HashMap<([u8; 32], bool, bool, bool, bool), Option<BuiltWrap>> = HashMap::new();
     let mut pending = BTreeMap::new();
     for (cand, external) in candidates {
         let html = std::str::from_utf8(files.get(&cand.file).unwrap()).unwrap();
         let raw_body = &html[cand.body.clone()];
         let opens = cand.boot.reads_address && cand.boot.pattern;
-        let key = (cand.raw_hash, cand.is_startup, external, opens);
+        // A shared script checks which page is showing when the key arrives.
+        let escape = if external {
+            crate::routes::split::has_route_modal(plan)
+        } else {
+            crate::tx_wake::opens_modal(plan, &html[..cand.script_start])
+        };
+        let key = (cand.raw_hash, cand.is_startup, external, opens, escape);
         let entry = built.entry(key).or_insert_with(|| {
-            build_wrap_payload(raw_body, cand.boot, external, kept_prefix.as_deref(), plan)
+            let kept = kept_prefix.as_deref();
+            build_wrap_payload(raw_body, cand.boot, external, escape, kept, plan)
         });
         let Some(payload) = entry.as_ref() else {
             continue;
@@ -455,6 +462,7 @@ fn build_wrap_payload(
     raw_body: &str,
     boot: Boot,
     external: bool,
+    escape: bool,
     kept_prefix: Option<&str>,
     plan: &Plan,
 ) -> Option<BuiltWrap> {
@@ -479,6 +487,12 @@ fn build_wrap_payload(
         "return {};"
     };
     boot_body.push_str(ret_tail);
+    // The page holds an Escape until its script arrives.
+    if external && escape {
+        boot_body.truncate(boot_body.len() - "};".len());
+        boot_body.push_str(pick(ret_tail != "return {};", ","));
+        boot_body.push_str("esc:routeEscape};");
+    }
 
     // A reload or a return after eviction must restore the entry before a
     // traversal can move the browser to another record. The markup cannot show what the view
@@ -540,6 +554,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
             &settle_hook,
             &first_link,
             external,
+            escape,
             boot,
             plan,
         );
@@ -565,6 +580,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
         &resume,
         &first_link,
         external,
+        escape,
         boot,
         plan,
     );
@@ -593,7 +609,9 @@ on(r,'click',e=>{const t=e.target?.closest?.('/*buttons*/');\
 if(!t||/*closed*/)return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);});\
 on(r,'submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);});\
 const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
-on(r,'input',mk);on(r,'change',mk);";
+on(r,'input',mk);on(r,'change',mk);/*escape*/";
+    let modal = crate::tx_wake::opens_modal(plan, &html[..cand.script_start]);
+    let escape = optional(modal, || crate::tx_wake::hold_escape(""));
     let closed = crate::control::Inert::for_plan(plan).closest("t", crate::tx_wake::CLOSED_OR_LINK);
     let mut door = CAPTURE
         .replace("/*press*/", cand.boot.held(&html[cand.body.clone()]))
@@ -604,7 +622,8 @@ on(r,'input',mk);on(r,'change',mk);";
             "/*point*/",
             &crate::active::events::hold_point(plan.uses_mouse_offsets()),
         )
-        .replace("/*closed*/", &closed);
+        .replace("/*closed*/", &closed)
+        .replace("/*escape*/", &escape);
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {
             &init["routeShape(".len()..init.len() - 1]
@@ -674,11 +693,12 @@ fn build_lazy_door_body(
     settle_hook: &str,
     first_link: &str,
     held_clicks: bool,
+    escape: bool,
     boot: Boot,
     plan: &Plan,
 ) -> String {
     use crate::tx_wake::{CLOSED, CLOSED_OR_LINK, HELD_EDITS, LISTEN, NOTE_EDIT};
-    let replay = crate::tx_wake::replay(plan, held_clicks);
+    let replay = crate::tx_wake::replay(plan, held_clicks, "api.esc");
     let buttons = buttons(boot);
     let inert = crate::control::Inert::for_plan(plan);
     let (asleep, closed) = (
@@ -688,11 +708,11 @@ fn build_lazy_door_body(
     let external = crate::routes::external_guard(plan, "a");
     let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
     // Window capture can install the document listener before this same key reaches it.
-    let (key_target, key_test) = if crate::events::root_capture(plan) {
-        ("self", "e.key!=null")
-    } else {
-        ("r", "/^(Arrow|Enter$| $)/.test(e.key)")
+    let (key_target, key_test) = match crate::events::root_capture(plan) {
+        true => ("self", "e.key!=null"),
+        false => ("r", "/^(Arrow|Enter$| $)/.test(e.key)"),
     };
+    let escape = optional(escape, || crate::tx_wake::on_escape("wake();"));
     let head = format!("{root_init}function _boot(_s,initUrl){{");
     let native = crate::routes::NATIVE_LINK;
     // Let the click finish after synchronous startup. A nested click() on the same button
@@ -718,7 +738,7 @@ api=_boot(1,iu);\
 return api;}}\
 on(r,'pointerdown',e=>{{{warm}if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
-on({key_target},'keydown',e=>{{{warm}if({key_test})wake();}});\
+on({key_target},'keydown',e=>{{{warm}if({key_test})wake();}});{escape}\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
 on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||{asleep})return;{toggle}{point}wake();\

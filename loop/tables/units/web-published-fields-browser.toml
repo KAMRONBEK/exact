@@ -1,6 +1,6 @@
 prepare = "bun install --frozen-lockfile"
 tool_build = "cargo build --locked -p exact-cli --bin exact"
-check = "bun test --timeout 60000 web/tests/animation-start-browser.test.mjs web/tests/fragment-styles-browser.test.mjs web/tests/option-lines-browser.test.mjs web/tests/repeated-ids-browser.test.mjs web/tests/sign-out-fields-browser.test.mjs"
+check = "bun test --timeout 60000 web/tests/animation-start-browser.test.mjs web/tests/escape-first-input-browser.test.mjs web/tests/fragment-styles-browser.test.mjs web/tests/option-lines-browser.test.mjs web/tests/repeated-ids-browser.test.mjs web/tests/sign-out-fields-browser.test.mjs"
 
 builds = "Build the publisher once for the browser fixtures."
 
@@ -16,4 +16,4 @@ paths = ["web", "cli", "apps/hello/app.json", "tools/browser", "package.json", "
 
 requires = ["command -v bun"]
 
-reason = "Check animation start times, the styles of fragments, option labels, repeated row identifiers and cleared fields after sign-out in three engines."
+reason = "Check animation start times, the styles of fragments, option labels, repeated row identifiers, cleared fields after sign-out and Escape on a modal page that still loads in three engines."

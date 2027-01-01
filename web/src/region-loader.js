@@ -26,6 +26,6 @@ const regionDoor=event=>{
   }});};
 if(typeof navigation!=='undefined'){
   navigation.addEventListener('navigate',regionDoor);
-  const regionSettle=()=>{const first=navigation.activation?.entry;if(first?.index>=0&&first.index!==navigation.currentEntry.index&&first.url?.split('#')[0]!==location.href.split('#')[0])location.reload();};
+  const regionSettle=()=>{const first=navigation.activation?.entry;if(first?.index>=0&&first.index!==navigation.currentEntry.index&&first.url?.split('#')[0]!==location.href.split('#')[0])location.reload();/*escape{*/regionState.door=regionDoor;regionState.held?.();/*}else{*//*}escape*/};
   document.readyState==='loading'?addEventListener('DOMContentLoaded',regionSettle):regionSettle();
 }

@@ -12,8 +12,9 @@ mod sheets;
 mod storage;
 use sheets::sheet_rows;
 pub(crate) use sheets::{
-    back_script, has_sheet_preferences, limits_stops, names_back, owns_stops, presents_declared,
-    sheet_notes, sheet_runtime, sheet_selector, sheet_style,
+    back_script, cold_escape, continued_back, has_sheet_preferences, limits_stops, names_back,
+    owns_stops, presents_declared, sheet_notes, sheet_runtime, sheet_selector, sheet_style,
+    BackLoads,
 };
 
 const SPLIT_MINIMUM_PX: u16 = 900;

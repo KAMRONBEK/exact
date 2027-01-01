@@ -85,6 +85,11 @@ pub(super) fn loader(
     };
     let source = loader_template(template, fallback, aliases, single, redirects, integrity);
     let source = crate::routes::select_template(&source, "literal", literal_build);
+    let source = crate::routes::select_template(
+        &source,
+        "escape",
+        crate::routes::split::has_route_modal(plan),
+    );
     let source = source.replace("/*external*/", &crate::routes::external_guard(plan, "a"));
     // The page that a link opens can read its fragment, and so can its guard.
     let part = plan.facts.route_options.stack_hash;

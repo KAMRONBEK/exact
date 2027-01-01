@@ -179,7 +179,7 @@ function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limi
   const back=()=>{
     if(node.inert||!node.isConnected)return;
     /*back{*/if(routeBackPress(node))return;
-    /*}else{*//*}back*//*page-fade{*/routeSlide(()=>/*}else{*//*}page-fade*/turn(()=>{nav=routeMove('back',nav);})/*page-fade{*/)/*}else{*//*}page-fade*/;
+    /*}else{*//*}back*/routeBack(()=>/*page-fade{*/routeSlide(()=>/*}else{*//*}page-fade*/turn(()=>{nav=routeMove('back',nav);})/*page-fade{*/)/*}else{*//*}page-fade*/);
   };
   node.addEventListener('cancel',e=>{
     if(e.defaultPrevented)return;
