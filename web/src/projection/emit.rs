@@ -71,6 +71,7 @@ fn emit_checked(
         interactive,
         label,
         saved_preloads,
+        saved_live_markdown,
         literal_press,
         enabled,
         window,
@@ -134,6 +135,9 @@ fn emit_checked(
     page.disabled_fieldset = outer;
     if let Some(len) = saved_preloads {
         page.hero_preloads.truncate(len);
+    }
+    if let Some(shows) = saved_live_markdown {
+        page.shows_live_markdown = shows;
     }
     close(page, context);
     if let Some(script) = literal_press {

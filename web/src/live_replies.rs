@@ -135,7 +135,8 @@ impl Replies {
         let adopt = "if(row.text===undefined";
         if self.editor {
             // An editor needs the reader before its first key.
-            let start = "if(row.tag==='textarea'&&'data-exact-editor' in row.attrs)ensureReader();";
+            let start =
+                "if(row.tag==='textarea'&&'data-exact-editor' in row.attrs)ensureReader(node);";
             dom.before(anchor, start)?;
             if cold_patch {
                 dom.before(adopt, start)?;
@@ -143,7 +144,7 @@ impl Replies {
         }
         if cold_patch && !self.sites.is_empty() {
             // Adoption by position does not format the opening text.
-            dom.before(adopt, "if(row.reader&&row.text)ensureReader();")?;
+            dom.before(adopt, "if(row.reader&&row.text)ensureReader(node);")?;
         }
         for (used, project) in [
             (self.atoms, "if(row.atoms)syncAtoms(node,row);else "),
@@ -585,8 +586,8 @@ fn theme_colors(plan: &Plan) -> String {
     out
 }
 
-/// Whether a node of the opening view needs the reader at once: a field that it edits, or a text
-/// that it formats and that is not empty.
+/// Whether the reader in the browser works on a node of the markup: a field that it edits, or a
+/// text that it formats and that is not empty.
 pub(crate) fn opens(
     plan: &Plan,
     site: usize,
@@ -603,7 +604,7 @@ pub(crate) fn opens(
     replies.sites.contains(&site) && props.str(PropId::Text).is_some_and(|text| !text.is_empty())
 }
 
-/// Asks for the shared reader in the head of a document whose markup needs it, because its
+/// Asks for the shared reader in the head of a document whose page in view needs it, because its
 /// script can start as late as the first input. A client shell also opens at the addresses
 /// of other views, so its script asks.
 pub(crate) fn preload(plan: &Plan, page: &crate::projection::Page) -> Option<String> {
@@ -782,6 +783,9 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         let reader = select_template(&reader, "offsets", mapped || formats);
         let reader = select_template(&reader, "ranges", preview || formats);
         let reader = select_template(&reader, "dev", development);
+        let pages = crate::focus::pages(plan);
+        let reader = select_template(&reader, "covered", pages.is_some())
+            .replace("COVERED", pages.map_or("", |pages| pages.covered));
         let reader = select_template(&reader, "file", replies.files.is_some());
         let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
         if let Some(files) = &replies.files {

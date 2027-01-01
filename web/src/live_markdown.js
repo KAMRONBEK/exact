@@ -1,27 +1,81 @@
 // Only the module loads asynchronously. Never capture a node or a source
 // across that boundary. The new turn reads the current document.
 let liveReader,readerWarning=false/*dev{*/,linkWarning=false/*}else{*//*}dev*/;
-function readerUnavailable(){
-  liveReader=null;
+function readerWarn(){
   if(!readerWarning)console.warn('Exact could not load live Markdown. Showing literal text.');
   readerWarning=true;
 }
-// Undefined until something needs the reader, and null while it loads or after it failed.
-function ensureReader(){
+function readerUnavailable(){
+  liveReader=null;
+  readerWarn();
+}
+// Undefined until the reader arrives, and null where it cannot run.
+/*file{*/// The elements that wait for it. A load that failed starts again when the browser is online,
+// when another element needs the reader, and after a pause that doubles.
+const readerNodes=new Set();
+let readerAsks=false,readerFailed,readerTimer,readerPause=2000/*covered{*/,readerCover/*}else{*//*}covered*/;
+function ensureReader(node){
+  if(liveReader!==undefined||readerNodes.has(node))return;
+  readerNodes.add(node);
+  // The turn that calls this has not placed the node yet. Rows that mount one after
+  // another ask at most once a second.
+  if(readerFailed===undefined)queueMicrotask(askReader);
+  else{
+    clearTimeout(readerTimer);
+    readerTimer=setTimeout(askReader,readerFailed+1000-performance.now());
+  }
+}
+function readerRefused(){
+  readerAsks=false;
+  readerFailed=performance.now();
+  clearTimeout(readerTimer);
+  readerTimer=setTimeout(askReader,readerPause);
+  readerPause=Math.min(readerPause*2,36e5);
+  readerWarn();
+}
+addEventListener('online',()=>{readerPause=2000;askReader();});
+async function askReader(){
+  if(liveReader!==undefined||readerAsks||hidden)return;
+  for(const node of readerNodes)if(!r.contains(node))readerNodes.delete(node);
+  /*covered{*/readerCover?.disconnect();
+  removeEventListener('resize',askReader);
+  // A page under a sheet is inert but in view, so only its style tells. The page above
+  // it can leave or become a sheet, and a wider window can have room for a list.
+  if(readerNodes.size&&[...readerNodes].every(node=>node.closest('COVERED')?.checkVisibility({visibilityProperty:true})===false)){
+    readerCover??=new MutationObserver(askReader);
+    readerCover.observe(r,{subtree:true,childList:true,attributeFilter:['inert','navigationpresentation','data-route-list','data-route-pane','data-route-top','data-route-width']});
+    // A media query alone can show a list.
+    addEventListener('resize',askReader);
+    return;
+  }
+  /*}else{*//*}covered*/if(!readerNodes.size)return;
+  readerAsks=true;
+  let bytes;
+  try{
+    // The cache can hold the answer that failed.
+    const reply=await fetch('//*path*/',{integrity:'sha256-/*integrity*/',cache:readerFailed===undefined?'default':'reload'});
+    bytes=await reply.arrayBuffer();
+  }catch{return readerRefused();}
+  await startReader(bytes);
+  readerNodes.clear();
+}/*}else{*/function ensureReader(){
   if(liveReader!==undefined)return;
   liveReader=null;
-  /*file{*/fetch('//*path*/',{integrity:'sha256-/*integrity*/'}).then(reply=>reply.arrayBuffer()).then(bytes=>WebAssembly.instantiate(bytes))/*}else{*/Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))))/*}file*/
-    .then(({instance})=>{
-      if(hidden)return;
-      liveReader=instance.exports;
-      /*editor{*/for(const editor of r.querySelectorAll('[data-exact-editor]'))editor._styled?.refresh();
-      const field=document.activeElement;
-      if(field?.hasAttribute('data-exact-editor')){
-        field.dispatchEvent(new Event('select'));
-        if(field===document.activeElement)field.dispatchEvent(new Event('selectionchange'));
-      }/*}else{*//*}editor*/
-      if(turn(()=>{})!=='Accepted')readerUnavailable();
-    }).catch(readerUnavailable);
+  Promise.resolve().then(()=>startReader(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))));
+}/*}file*/
+async function startReader(bytes){
+  try{
+    const {instance}=await WebAssembly.instantiate(bytes);
+    if(hidden)return;
+    liveReader=instance.exports;
+    /*editor{*/for(const editor of r.querySelectorAll('[data-exact-editor]'))editor._styled?.refresh();
+    const field=document.activeElement;
+    if(field?.hasAttribute('data-exact-editor')){
+      field.dispatchEvent(new Event('select'));
+      if(field===document.activeElement)field.dispatchEvent(new Event('selectionchange'));
+    }/*}else{*//*}editor*/
+    if(turn(()=>{})!=='Accepted')readerUnavailable();
+  }catch{readerUnavailable();}
 }
 // The part of a text that the reader takes: all of it, or its whole lines within 64 KiB,
 // without the blank lines at their end. Undefined when only blank lines fit.
@@ -60,7 +114,7 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
     if(node._atoms?.join()!==atoms.join())node._markdown=null;
     node._atoms=atoms;
   }/*}else{*//*}atoms*/
-  if(text)ensureReader();
+  if(text)ensureReader(node);
   if(liveReader&&node._markdown===text)return;/*preview{*/
   // Markdown delimiters can change without changing any rendered text.
   const preview=node.parentElement,range=preview?._sourceRange;

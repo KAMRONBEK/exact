@@ -122,7 +122,8 @@ pub(crate) struct Page {
     pub destructive_ink: props::destructive::Ink,
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
-    /// The markup holds a Markdown text or field that the reader in the browser formats.
+    /// A page that no other covers has a Markdown text or field that the reader in the browser
+    /// formats.
     pub(crate) shows_live_markdown: bool,
     pub elements: BTreeMap<String, Range>,
     /// What the media events of the document's own nodes need.
