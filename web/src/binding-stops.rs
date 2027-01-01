@@ -1,4 +1,4 @@
-//! Prove the finite values of a root numeric slot before printing its length.
+//! Prove the values of a root numeric slot, so that its length prints without a check.
 use crate::{expr::Scope, plan::Plan};
 use contract_syntax::{Expr, Span, Stmt, UnOp};
 use exact_plan::bytecode::{instructions, js_number};
@@ -13,38 +13,8 @@ use std::{
 
 const MAX_STOPS: usize = 16;
 
-#[derive(Clone, Copy)]
-enum Refusal {
-    Writer,
-    Arms,
-    Delivery,
-    Persisted,
-    Instance,
-    Initializer,
-    Limit,
-}
-
-impl Refusal {
-    fn message(self) -> String {
-        let fix = match self {
-            Self::Writer => "assign the result of a pure function with two constant numeric arms",
-            Self::Arms => "make both arms of the writer's conditional function constant numbers",
-            Self::Delivery => "resource delivery can supply an unbounded length",
-            Self::Persisted => "remove persist from the length's state slot",
-            Self::Instance => "use a root-owned state slot for the length",
-            Self::Initializer => "initialize the length's state slot with a constant number",
-            Self::Limit => {
-                return format!("value needs finite constant alternatives; use at most {MAX_STOPS} distinct numeric values for the length")
-            }
-        };
-        format!("value needs finite constant alternatives; {fix}")
-    }
-}
-
-type Proof = Result<Arc<[f64]>, Refusal>;
-
 #[derive(Clone, Default)]
-pub(crate) struct Stops(Arc<BTreeMap<SlotsId, Proof>>);
+pub(crate) struct Stops(Arc<BTreeMap<SlotsId, Arc<[f64]>>>);
 
 impl Stops {
     pub(crate) fn collect(plan: &Plan, map: &contract::SourceMap, entry: &Path) -> Self {
@@ -58,7 +28,7 @@ impl Stops {
                 _ => None,
             })
             .filter(|id| {
-                delivered.contains(id) || plan.type_(plan.slot(*id).ty).kind == TypeKind::Number
+                !delivered.contains(id) && plan.type_(plan.slot(*id).ty).kind == TypeKind::Number
             })
             .map(|id| (id, Vec::new()))
             .collect();
@@ -88,40 +58,15 @@ impl Stops {
         Self(Arc::new(
             stores
                 .into_iter()
-                .map(|(id, stores)| (id, prove(plan, id, &delivered, &stores, &mut sources)))
+                .filter_map(|(id, stores)| Some((id, prove(plan, id, &stores, &mut sources)?)))
                 .collect(),
         ))
     }
 
-    pub(super) fn for_binding(
-        &self,
-        plan: &Plan,
-        code: Code,
-        continuous: bool,
-    ) -> Result<Option<Arc<[f64]>>, String> {
-        match direct_read(plan, code) {
-            Some((Opcode::LoadSlot, id)) => self
-                .0
-                .get(&SlotsId(id))
-                .filter(|proof| {
-                    !continuous
-                        || !matches!(
-                            proof,
-                            Err(Refusal::Writer
-                                | Refusal::Arms
-                                | Refusal::Limit
-                                | Refusal::Instance)
-                        )
-                })
-                .cloned()
-                .transpose()
-                .map_err(Refusal::message),
-            Some((Opcode::LoadResource, id))
-                if plan.type_(plan.resources[id as usize].ty).kind == TypeKind::Number =>
-            {
-                Err(Refusal::Delivery.message())
-            }
-            _ => Ok(None),
+    pub(super) fn for_binding(&self, plan: &Plan, code: Code) -> Option<Arc<[f64]>> {
+        match direct_read(plan, code)? {
+            (Opcode::LoadSlot, id) => self.0.get(&SlotsId(id)).cloned(),
+            _ => None,
         }
     }
 }
@@ -148,44 +93,39 @@ pub(crate) fn slot_text(plan: &Plan, code: Code) -> Option<(u32, bool)> {
         .then_some((load.args[0] as u32, true))
 }
 
+/// Every number that the slot can hold, where the build knows them all.
 fn prove(
     plan: &Plan,
     id: SlotsId,
-    delivered: &BTreeSet<SlotsId>,
     stores: &[u64],
     sources: &mut Sources<'_>,
-) -> Proof {
+) -> Option<Arc<[f64]>> {
     let slot = plan.slot(id);
-    if delivered.contains(&id) {
-        return Err(Refusal::Delivery);
-    }
-    if slot.owner.is_some() {
-        return Err(Refusal::Instance);
-    }
-    if slot.persist {
-        return Err(Refusal::Persisted);
-    }
-    if stores.is_empty() || [plan.router, plan.locale, plan.format].contains(&Some(id)) {
-        return Err(Refusal::Writer);
+    if slot.owner.is_some()
+        || slot.persist
+        || stores.is_empty()
+        || [plan.router, plan.locale, plan.format].contains(&Some(id))
+    {
+        return None;
     }
     let Some(Value::Number(initial)) = super::constants::evaluate(plan, slot.init) else {
-        return Err(Refusal::Initializer);
+        return None;
     };
     if !initial.is_finite() {
-        return Err(Refusal::Initializer);
+        return None;
     }
     let mut values = vec![initial];
     for &store in stores {
         for value in sources.arms(store)? {
             if values.iter().all(|n| n.to_bits() != value.to_bits()) {
                 if values.len() == MAX_STOPS {
-                    return Err(Refusal::Limit);
+                    return None;
                 }
                 values.push(value);
             }
         }
     }
-    Ok(values.into())
+    Some(values.into())
 }
 
 pub(super) fn print(
@@ -241,7 +181,7 @@ struct Symbols {
 #[derive(Default)]
 struct File {
     assignments: BTreeMap<Point, Point>,
-    functions: BTreeMap<Point, Result<[f64; 2], Refusal>>,
+    functions: BTreeMap<Point, [f64; 2]>,
 }
 
 impl File {
@@ -249,15 +189,13 @@ impl File {
         let source = contract_syntax::parse(text).ok()?;
         let mut file = Self::default();
         for f in &source.fns {
-            let arms = match &f.body {
-                Expr::Ternary(_, yes, no, _) => number(yes)
-                    .zip(number(no))
-                    .map(|(yes, no)| [yes, no])
-                    .ok_or(Refusal::Arms),
-                _ => Err(Refusal::Writer),
+            let Expr::Ternary(_, yes, no, _) = &f.body else {
+                continue;
             };
-            file.functions
-                .insert(point(source.names.name(f.span)), arms);
+            if let Some((yes, no)) = number(yes).zip(number(no)) {
+                file.functions
+                    .insert(point(source.names.name(f.span)), [yes, no]);
+            }
         }
         for component in source.components.iter().chain(source.members.iter()) {
             for action in &component.actions {
@@ -333,11 +271,7 @@ impl<'a> Sources<'a> {
             .as_ref()
     }
 
-    fn arms(&mut self, store: u64) -> Result<[f64; 2], Refusal> {
-        self.call_arms(store).ok_or(Refusal::Writer)?
-    }
-
-    fn call_arms(&mut self, store: u64) -> Option<Result<[f64; 2], Refusal>> {
+    fn arms(&mut self, store: u64) -> Option<[f64; 2]> {
         let (file, (span, _)) = self.map.write(store)?;
         let (line, col) = *self.file(file)?.assignments.get(&point(span))?;
         let site = Location {

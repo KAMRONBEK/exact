@@ -967,6 +967,12 @@ fn p1_motion_dynamic_style_sanitizes_css_injection() {
         if ($mcss('translate', '12px -4px') !== 'translate:12px -4px;') throw Error('valid translate altered');
         if ($mcss('height', 120, 'px') !== 'height:120px;') throw Error('valid numeric height altered');
         if ($mcss('opacity', 0.5) !== 'opacity:0.5;') throw Error('valid opacity altered');
+        for (const [name, n] of [['height', -1], ['height', NaN], ['opacity', 1 / 0], ['scale', -1 / 0], ['rotate', NaN]]) {{
+          let refused = false;
+          try {{ $mcss(name, n) }} catch {{ refused = true }}
+          if (!refused) throw Error('$mcss admitted ' + name + ' ' + n);
+        }}
+        if ($mcss('scale', -1) !== 'scale:-1;') throw Error('valid negative scale altered');
         if ($mcss('translate', '') !== '' || $mcss('translate', null) !== '') throw Error('empty/null must return empty');
         "#
     ));

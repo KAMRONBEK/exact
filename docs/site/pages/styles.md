@@ -1443,6 +1443,21 @@ component App:
 
 ## Calculated sizes, padding and offsets
 
+Most styles that take a number can read one that changes. Write the state or the calculation in its place:
+
+```contract
+component App:
+  state level = 1
+  action fade:
+    level = level / 2
+  view:
+    column gap=12:
+      button "Fade" press=fade
+      text "Hello" opacity=level letter-spacing=(level * 2)
+```
+
+On the web, a number that the style refuses as a literal, such as a negative `padding-top` or a fraction for `z-index`, undoes the action that set it. The last valid style stays.
+
 `space.xl` defaults to 35 points on iOS and 32 on macOS and Android. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 36 points on iOS and 33 on macOS and Android when `wide` is true. On those three hosts, `gap` cannot use a changing number, so choose between complete lengths that resolve to points. On every host, a literal `gap` calculation refuses percentages and viewport units.
 
 For sizes and offsets, put a changing number in a `calc()`, `min()`, `max()` or `clamp()` template. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.

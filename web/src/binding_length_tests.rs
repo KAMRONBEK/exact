@@ -1174,10 +1174,9 @@ component App:
         }
     }
     let (_temp, request) = publish(named, open);
-    refused(
-        &request,
-        "make both arms of the writer's conditional function constant numbers",
-    );
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains("Invalid padding-top") && !html.contains("20px"));
     let (_temp, request) = publish(named, "fn other(n: number) -> number = n\n");
     let result = crate::build(&request);
     let absent = "`stop.web.contract` declares no fn `stop`";

@@ -356,6 +356,8 @@ fn numeric_css(
 ) -> Checked<String> {
     use exact_kernel_style::StyleId::*;
     let prop = crate::projection::styles::css_name(id);
+    // A page that shares its literals marks each one. This printer writes only parts of them.
+    let map = &mut |value: &Value| map(value).map(|css| css.replace('\0', ""));
     if id == LineClamp {
         // Native hosts admit the same counts: a u32, where zero sets no limit.
         let count = checked_in(plan, value, &value.js, "line-clamp", "||v!==v>>>0");
@@ -485,7 +487,7 @@ fn numeric_css(
         let whole = bare && takes(1.0) && !takes(0.5);
         let below_zero = whole && takes(-1.0);
         // The compiler refuses a literal zero for a count and for a weight.
-        let positive = matches!(id, Orphans | Widows);
+        let positive = matches!(id, Orphans | Widows | ColumnCount);
         let checked = |js: &str, signed| {
             let domain = match (whole, signed) {
                 (true, true) => "||v!==(v|0)",

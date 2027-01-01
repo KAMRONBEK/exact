@@ -114,7 +114,17 @@ fn sized(id: StyleId) -> bool {
         )
 }
 
-/// Whether the page checks each number that it writes in the style `id`.
+/// Whether the style `id` takes a number. The page checks one that the build does not know.
+pub(crate) fn takes_number(id: StyleId) -> bool {
+    use crate::projection::styles::Printer::{Length, Number, Percent, Px};
+    checked(id)
+        || matches!(
+            disposition(id),
+            Disposition::Print(Length | Number | Percent | Px)
+        )
+}
+
+/// Whether the signs and units of the style `id` are listed here. Its row answers for another.
 pub(crate) fn checked(id: StyleId) -> bool {
     sized(id) || spacing(id)
 }
@@ -435,10 +445,9 @@ impl Site<'_> {
             );
             return Ok(());
         }
-        style_scope.numeric_style = numeric(b);
+        style_scope.numeric_style = takes_number(style).then_some(style);
         style_scope.block_gutter = crate::projection::styles::gutter_side(style)
             && plan.facts.replies.handle_sites.contains(&node_site);
-        let length = crate::bindings::length(b);
         style_scope.root_background = root_background && style == StyleId::BackgroundColor;
         let icon_tint =
             matches!(tag, "svg" | "img") && style == StyleId::TextColor && !demand.resets;
@@ -454,28 +463,14 @@ impl Site<'_> {
             (!document_root && (style == StyleId::BackgroundColor || icon_tint))
                 .then(|| swatch(String::new()))
         };
-        let stops = if length {
-            plan.facts
-                .length_stops
-                .get()
-                .unwrap_or(&census.length_stops)
-                .for_binding(plan, b.expr, style_scope.numeric_style.is_some())?
-        } else {
-            None
-        };
-        // A direct padding or margin slot needs finite stops. A computed length
-        // can use the numeric printer after that check.
-        // In a shared body, so can each other style that takes a number.
-        let number = || {
-            use crate::projection::styles::Printer::{Length, Number, Percent, Px};
-            matches!(
-                disposition(style),
-                Disposition::Print(Length | Number | Percent | Px)
-            )
-        };
-        if spacing(style) || scope.component_def.is_some() && number() {
-            style_scope.numeric_style = Some(style);
-        }
+        // The page needs no check of a number from a short list that the build knows.
+        let stops = crate::bindings::length(b)
+            .then(|| {
+                let stops = plan.facts.length_stops.get();
+                let stops = stops.unwrap_or(&census.length_stops);
+                stops.for_binding(plan, b.expr)
+            })
+            .flatten();
         if plan.facts.motion.enabled()
             && matches!(
                 style,

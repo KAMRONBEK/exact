@@ -1487,16 +1487,15 @@ that list's first item. It still checks other lengths in the body and
 ignores conditions on enclosing views, even when an `if` would guarantee
 an empty list.
 
-The publisher keeps up to 16 distinct numeric stops for a bound length.
-Offsets, box dimensions, flex basis, flex factors and scale can also read
-continuous numbers. Each number must be finite. Offsets and scale allow
-negative values. Sizes and flex factors must be nonnegative.
-
-A component that a page calls more than once can also use a numeric prop in
-any other style that takes a number, such as `opacity`, `letter-spacing` or
-`border-top-width`. The page writes the number as it writes the literal, and
-keeps the last valid style at a number that the literal refuses, such as a
-fraction for `z-index`.
+Every style that takes a number, such as `opacity`, `letter-spacing`,
+`border-top-width`, `z-index` or `width`, can read a changing one, as in
+`opacity=level`. The line works the same in the view of a page and in a
+component, however often the page calls it. The page writes the number as it
+writes the literal. A number that is not finite or that the literal refuses,
+such as a fraction for `z-index` or a negative width, refuses the action that
+set it: its writes are undone and the last valid style stays. An `:active`
+block is the exception. It takes a literal or a choice between literals, as in
+`opacity=(on ? 0.5 : 0.8)`.
 
 A line height must be nonnegative. Use `line-height=n` to multiply the font
 size by `n`, or a unit for a length, as in `` line-height=`${n}px` ``. Write

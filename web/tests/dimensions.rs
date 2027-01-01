@@ -151,93 +151,34 @@ fn sheet_with_rows(shell: &str, size: usize) -> String {
     format!("{routes}{sheet}{rows}")
 }
 
+/// The page checks each number that the build does not know. A short list of known ones prints as
+/// lengths.
 #[test]
-fn finite_stops_still_bound_padding() {
-    let writer = "value needs finite constant alternatives; assign the result of a pure function with two constant numeric arms";
-    let mut cases = [
-        "height + velocity * 0.15",
-        "height",
-        "turns",
-        "height < 300 ? 200 : 400",
-    ]
-    .into_iter()
-    .map(|rhs| {
-        (
-            rhs,
-            SHEET.replace(SHEET_ASSIGNMENT, &format!("sheetPx = {rhs}")),
-            writer,
-        )
-    })
-    .collect::<Vec<_>>();
-    cases.extend([
-        (
-            "second writer",
-            SHEET.replace("turns = turns + 1", "sheetPx = sheetPx + 1"),
-            writer,
-        ),
-        (
-            "unbound writer",
-            SHEET.replace("  view:", "  action unbound:\n    sheetPx = 300\n  view:"),
-            writer,
-        ),
-        (
-            "open function arm",
-            SHEET.replace("? 200 : 400", "? projected : 400"),
-            "value needs finite constant alternatives; make both arms of the writer's conditional function constant numbers",
-        ),
-        (
-            "resource delivery",
-            format!("source load() -> number:\n  url \"https://dimensions.example/reply\"\ncomponent Sheet:\n  resource sheetPx = load() as shape number else empty()\n  view:\n    column:\n      {SHEET_NODE}\n"),
-            "value needs finite constant alternatives; resource delivery can supply an unbounded length",
-        ),
-        (
-            "persisted state",
-            SHEET.replace("state sheetPx = 400", "state sheetPx = 400 persist"),
-            "value needs finite constant alternatives; remove persist from the length's state slot",
-        ),
-        (
-            "instance state",
-            SHEET.replace("component Sheet:", "component Root:\n  view:\n    column:\n      for row in [0] key=row:\n        Sheet()\n\ncomponent Sheet:"),
-            "value needs finite constant alternatives; use a root-owned state slot for the length",
-        ),
-        (
-            "alternative limit",
-            sheet_with_alternatives(17),
-            "value needs finite constant alternatives; use at most 16 distinct numeric values for the length",
-        ),
-    ]);
-    let mut failures = Vec::new();
-    for development in [false, true] {
-        for (case, source, expected) in &cases {
-            let padding = SHEET_NODE.replace("height=", "padding-top=");
-            let source = source.replace(SHEET_NODE, &padding);
-            let (app, result) = publish(&source, development);
-            let at = source
-                .find("padding-top=")
-                .expect("the length site is present");
-            let file = format!(
-                "{}/app.contract",
-                app.path().file_name().unwrap().to_str().unwrap()
-            );
-            let range = exact_diag::Range::in_text(file, &source, at, at + "padding-top".len());
-            let diagnostics = result
-                .findings
-                .iter()
-                .flat_map(exact_op::every)
-                .collect::<Vec<_>>();
-            if result.exit_code == 0
-                || app.path().join("site").exists()
-                || !diagnostics.iter().any(|d| {
-                    d.id == "web.static-required"
-                        && d.message == *expected
-                        && d.range.as_ref() == Some(&range)
-                })
-            {
-                failures.push(format!("development={development} {case}: expected {expected:?} at {range:?}, got {diagnostics:?}"));
+fn only_an_open_number_is_checked_on_the_page() {
+    let known = [SHEET.to_owned(), sheet_with_alternatives(16)];
+    let open = [
+        SHEET.replace(SHEET_ASSIGNMENT, "sheetPx = height + velocity * 0.15"),
+        SHEET.replace("turns = turns + 1", "sheetPx = sheetPx + 1"),
+        SHEET.replace("? 200 : 400", "? projected : 400"),
+        format!("source load() -> number:\n  url \"https://dimensions.example/reply\"\ncomponent Sheet:\n  resource sheetPx = load() as shape number else empty()\n  view:\n    column:\n      {SHEET_NODE}\n"),
+        SHEET.replace("state sheetPx = 400", "state sheetPx = 400 persist"),
+        SHEET.replace("component Sheet:", "component Root:\n  view:\n    column:\n      for row in [0] key=row:\n        Sheet()\n\ncomponent Sheet:"),
+        sheet_with_alternatives(17),
+    ];
+    for (sources, checked) in [(&known[..], false), (&open[..], true)] {
+        for source in sources {
+            for style in ["height", "padding-top"] {
+                let node = SHEET_NODE.replace("height=", &format!("{style}="));
+                let source = source.replace(SHEET_NODE, &node);
+                for development in [false, true] {
+                    let (app, result) = publish(&source, development);
+                    assert_eq!(result.exit_code, 0, "{source}\n{:?}", result.findings);
+                    let check = format!("Invalid {style}");
+                    assert_eq!(html(app.path()).contains(&check), checked, "{source}");
+                }
             }
         }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 fn sheet_with_alternatives(count: usize) -> String {

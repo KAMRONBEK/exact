@@ -56,6 +56,7 @@ async function visit(name, sourceCode, dev, check) {
     page = await browser.newPage({ viewport: { width: 800, height: 600 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+    await page.route('https://rows.example/**', route => route.fulfill({ json: [1, 2], headers: { 'access-control-allow-origin': '*' } }));
     await page.goto(server.url.href);
     await check(page);
     expect(errors).toEqual([]);
@@ -134,7 +135,95 @@ ${texts('live', 'points').replaceAll('testId="live"', 'testId=kind')}
 `;
 }
 
+// The attribute, the property that it sets, what else the text needs, and the numbers that follow 1:
+// a valid one, one that the literal refuses, and a later valid one.
+const changing = [
+  ['opacity', 'opacity', '', '0.5', '1 / 0', '0.25'],
+  ['letter-spacing', 'letterSpacing', '', '-2', '1 / 0', '3'],
+  ['border-top-width', 'borderTopWidth', 'border-top-style="solid"', '4', '-1', '6'],
+  ['z-index', 'zIndex', 'position="relative"', '-4', '2.5', '7'],
+  ['font-weight', 'fontWeight', '', '700', '0', '300'],
+  ['padding-top', 'paddingTop', '', '5', '-1', '9'],
+  ['margin-left', 'marginLeft', '', '-5', '1 / 0', '8'],
+  ['scroll-margin-top', 'scrollMarginTop', '', '-5', '1 / 0', '8'],
+  ['column-count', 'columnCount', '', '3', '0', '2'],
+  ['line-clamp', 'webkitLineClamp', '', '3', '-1', '2'],
+  ['-webkit-text-stroke-width', 'webkitTextStrokeWidth', '', '4', '-1', '6'],
+  ['height', 'height', '', '40', '-1', '60'],
+  ['scale', 'scale', '', '0.5', '1 / 0', '2'],
+];
+
+// Where the same line stands: in the view, in a part that opens later, or in a component.
+const places = {
+  page: { text: (i, line) => `        ${line(`n${i}`)}` },
+  closed: { open: false, text: (i, line) => `        ${line(`n${i}`)}` },
+  reply: {
+    open: false,
+    source: 'source load() -> number[]:\n  url "https://rows.example/"\n\n',
+    state: '  resource rows = load() as shape number[] else empty()\n',
+    text: (i, line) => `        ${line(`n${i}`)}`,
+  },
+  // Beside a list, a page of this size shares its repeated literals.
+  rows: {
+    text: (i, line) => `        ${line(`n${i}`)}
+        ${line(`n${i}`).replace('style-', 'copy-')}
+        for row in [1, 2] key=row:
+          ${line(`n${i}`)}`,
+  },
+  // A page with a gesture writes some styles through the helper of its motion.
+  gesture: {
+    state: '  state far = 0\n  action moved(dx: number, dy: number):\n    far = far + dx\n',
+    text: (i, line) => `        column pan=moved:\n          ${line(`n${i}`)}`,
+  },
+  once: { uses: ['n'] },
+  shared: { uses: ['n', '1'] },
+};
+
+function changes({ open = true, source = '', state = '', text, uses = [] }) {
+  const line = i => number => `text "Sample" ${changing[i][0]}=${number} ${changing[i][2]} testId="style-${i}"`;
+  const each = print => changing.map(print).join('\n');
+  return `${source}component App:
+  state open = ${open}
+${state}${each((_, i) => `  state n${i} = 1`)}
+  action show:
+    open = true
+${each(([, , , valid, invalid, later], i) => [['Valid', valid], ['Invalid', invalid], ['Later', later]]
+    .map(([name, n]) => `  action set${name}${i}:\n    n${i} = ${n}`).join('\n'))}
+  view:
+    column:
+      button "Show" press=show
+${source && '      text `${rows.length} rows`\n'}${each((_, i) => ['Valid', 'Invalid', 'Later']
+    .map(name => `      button "${name} ${i}" press=set${name}${i}`).join('\n'))}
+      if open:
+${each((_, i) => `        text \`\${n${i}}\` testId="number-${i}"\n` +
+    (text?.(i, line(i)) ?? uses.map(use => `        Sample${i}(points=${use === 'n' ? use + i : use})`).join('\n')))}
+${uses.length ? each((_, i) => `\ncomponent Sample${i}(points: number):\n  view:\n    ${line(i)('points')}`) : ''}
+`;
+}
+
 for (const dev of [false, true]) {
+  test(`a style takes a changing number wherever the line stands (dev=${dev})`, async () => {
+    await Promise.all(Object.entries(places).map(([place, options]) =>
+      visit(`changes-${place}`, changes(options), dev, async page => {
+        if (options.open === false) await page.getByRole('button', { name: 'Show', exact: true }).click();
+        const seen = await page.evaluate(properties => properties.map((property, i) => {
+          const read = () => [
+            document.querySelector(`[data-testid="number-${i}"]`).textContent,
+            getComputedStyle(document.querySelector(`[data-testid="style-${i}"]`))[property],
+          ];
+          const buttons = [...document.querySelectorAll('button')];
+          return [read(), ...['Valid', 'Invalid', 'Later'].map(name => {
+            buttons.find(button => button.textContent === `${name} ${i}`).click();
+            return read();
+          })];
+        }), changing.map(([, property]) => property));
+        expect(seen, place).toEqual(changing.map(([style, , , valid, , later]) => {
+          const unit = /opacity|index|weight|count|clamp|scale/.test(style) ? '' : 'px';
+          return ['1', valid, valid, later].map(n => [n, n + unit]);
+        }));
+      })));
+  });
+
   test(`a shared body gives each number the style of its literal in Chrome (dev=${dev})`, async () => {
     await visit('numbers', numbers(), dev, async page => {
       const read = kind => page.evaluate(([kind, names]) => [...document.querySelectorAll(`[data-testid="${kind}"]`)]

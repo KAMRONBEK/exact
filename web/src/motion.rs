@@ -880,7 +880,7 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
 
 /// Runtime helper guarding dynamic motion CSS values against declaration/URL/escape injection
 /// (`LLP 1191` D2.4, `LLP 1241` D4).
-pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==null||v==='')return '';const s=u&&typeof v==='number'?v+u:String(v);if(s.length>256||/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\s*\\(|image-set\\s*\\(|@import|expression\\s*\\(|javascript:|data:|\\/\\*/i.test(s))return '';return p+':'+s+';';}";
+pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==null||v==='')return '';if(typeof v==='number'&&(!Number.isFinite(v)||v<0&&p==='height'))throw Error('Invalid '+p);const s=u&&typeof v==='number'?v+u:String(v);if(s.length>256||/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\s*\\(|image-set\\s*\\(|@import|expression\\s*\\(|javascript:|data:|\\/\\*/i.test(s))return '';return p+':'+s+';';}";
 
 /// The gesture module and the engine it fetches as it starts.
 pub(crate) fn addresses(plan: &Plan) -> Option<(String, String)> {
