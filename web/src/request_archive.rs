@@ -109,6 +109,8 @@ pub(crate) struct Archive {
     fonts: bool,
     icons: BTreeSet<String>,
     atom_texts: BTreeSet<usize>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    handle_sites: BTreeSet<usize>,
     field_press: bool,
     frame_sizing: crate::preview::FrameSizing,
     asset_urls: BTreeMap<String, String>,
@@ -259,8 +261,7 @@ impl Server {
         }
         let unsupported = [
             (replies.has_streams(), "event streams"),
-            (replies.atoms, "text fields with atoms"),
-            (replies.reads(), "live Markdown"),
+            (!replies.sites.is_empty(), "live Markdown"),
             (*sdui_document, "server-driven surfaces"),
             (worlds.enabled(), "game surfaces"),
             (drawings.enabled(), "drawing surfaces"),
@@ -277,10 +278,10 @@ impl Server {
             ));
         }
         let inputs!(Replies {
-            fonts, icons, field_press, atom_texts
+            fonts, icons, field_press, atom_texts, handle_sites
         } omit {
-            // The feature checks above exclude live readers, atom fields and streams.
-            live, editor, styled, handle_sites, atoms, markdown_editor, sites, reader_inputs,
+            // Route policies exclude editors. The archive excludes live readers and streams.
+            live, editor, styled, atoms, markdown_editor, sites, reader_inputs,
             sends, streams, files
         } tests {}) = replies;
         let contract::TooltipSettings {
@@ -318,6 +319,7 @@ impl Server {
             fonts,
             icons,
             atom_texts,
+            handle_sites,
             field_press,
             frame_sizing: frame_sizing.clone(),
             asset_urls: Arc::unwrap_or_clone(self.asset_urls),
@@ -513,6 +515,7 @@ fn load(
     plan.facts.replies.fonts = archive.fonts;
     plan.facts.replies.icons = archive.icons;
     plan.facts.replies.atom_texts = archive.atom_texts;
+    plan.facts.replies.handle_sites = archive.handle_sites;
     plan.facts.replies.field_press = archive.field_press;
     plan.facts.motion = census.motion.clone();
     plan.facts.media = census.media.clone();

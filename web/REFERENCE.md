@@ -1130,8 +1130,11 @@ one interactive `render=request` route whose published script can read answers f
 
 The server preserves each document's keyboard controls, motion settings, media players, module
 views and viewport styles. The browser still runs the published scripts. If a request needs a
-browser-only package operation, the build names it. Export also refuses live Markdown, text fields
-with `atoms`, event streams, server-driven surfaces, games and drawing surfaces. For these sites,
+browser-only package operation, the build names it. A client route can use a `textarea` with
+`markup="markdown"`, `atoms` or both. Put it in a branch such as `if route.name == "compose":`
+so the build can tell that no request route displays it. Export refuses editors a request route
+can display. It also refuses live Markdown readers, event streams, server-driven surfaces,
+games and drawing surfaces anywhere in the app. For these sites,
 serve the published page or use `prepare_public` with the app directory where it supports the route.
 
 #### Answer `app.ts` reads from the server
