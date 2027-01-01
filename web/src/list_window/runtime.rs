@@ -196,7 +196,7 @@ pub(crate) fn runtime(
             ),
             ("either-extent", either_extent),
             ("proven", selection.proven),
-            ("resize-pitch", selection.resize_pitch),
+            ("variable-estimate", selection.variable_estimate),
             ("direct-width", kept && !either_port),
             (
                 "saves-height",
@@ -256,6 +256,7 @@ pub(crate) fn runtime(
             ("recorded", record_scroll),
             ("window-kept", kept),
             ("across", selection.across),
+            ("resize-pitch", selection.resize_pitch),
             ("sized", selection.sections || selection.across),
             ("reuses", kept || selection.across),
             // A measured end distinguishes retreat from forward travel. The rail's

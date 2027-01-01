@@ -1082,7 +1082,13 @@ impl<'a> NodeContext<'a> {
                     } else {
                         children
                     };
-                    let children = if tag == "select" || boundary {
+                    // The port can read state that none of its rows read. A supplied loop
+                    // already keeps its rows at the call.
+                    let own_rows = window.is_some_and(|w| w.measured)
+                        && plan.slots_at(Some(node_id), node.arm).next().is_none()
+                        && crate::plan::bindings(plan, &node)
+                            .any(|b| active::depends(plan, b.expr));
+                    let children = if tag == "select" || boundary || own_rows {
                         crate::bindings::kept_children(
                             plan,
                             &format!("'o{id}'"),
@@ -1309,10 +1315,10 @@ fn finish(
     let mut direct = lazy_window;
     for (id, sl) in plan.slots_at(parent, arm) {
         let key = crate::component_factories::fill_key(plan, census, scope, id);
-        // A window reads its rows by position from the array that the call supplies. When two
-        // lists share a fill, a new array around its kept rows would stop a jump to the end.
-        direct |= plan.keyed_fills().contains(&sl.def)
-            && parent.is_some_and(|list| crate::list_window::pitch(plan, list).is_some());
+        // Spreading the supplied rows would give the window a new array on every turn.
+        direct |= parent
+            .and_then(|list| crate::list_window::pitch(plan, list))
+            .is_some_and(|window| window.measured || plan.keyed_fills().contains(&sl.def));
         let spread = choose(direct, "", "...");
         rows.push((sl.order, format!("{spread}($s?$s({key}):[])")));
     }

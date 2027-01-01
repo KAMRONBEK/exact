@@ -164,16 +164,22 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*}else{*//*}sections*//*across{*/
   // The gap follows every item but one that is not displayed, whose size is null.
   /*}else{*//*}across*//*sized{*/const size=(i,h)=>h===undefined?pitch:/*across{*/h===null?0:state.gap+(/*}else{*//*}across*//*sections{*/i===0?h+state.sectionInset:/*}else{*//*}sections*/h/*across{*/)/*}else{*//*}across*/;
-  /*}else{*//*}sized*/function adjust(i,from,to){
+  /*}else{*//*}sized*//*variable-estimate{*/
+  // A changing estimate needs two prefix sums, the measured heights and their count.
+  // A row measured at the old estimate counts too.
+  const counts=new Map();
+  /*}else{*//*}variable-estimate*/function adjust(i,from,to){
     const delta=/*sized{*/size(i,to)-size(i,from)/*}else{*/(to??pitch)-(from??pitch)/*}sized*/;
-    if(!delta)return false;
+    /*variable-estimate{*/const count=(to!==undefined)-(from!==undefined);
+    if(!delta&&!count)return false;/*}else{*/if(!delta)return false;/*}variable-estimate*/
     for(i++;i<=state.next.length;i+=i&-i){
       /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
-      tree.set(i,(tree.get(i)||0)+delta);
+      /*variable-estimate{*/if(count)counts.set(i,(counts.get(i)||0)+count);
+      /*}else{*//*}variable-estimate*/tree.set(i,(tree.get(i)||0)+delta/*variable-estimate{*/+count*pitch/*}else{*//*}variable-estimate*/);
     }
-    return true;
+    return !!delta;
   }
-  function deviationAt(i){
+  function prefix(tree,i){
     let y=0;
     for(;i>0;i-=i&-i){
       /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
@@ -181,19 +187,39 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }
     return y;
   }
-  state.offsetAt=i=>i*pitch+deviationAt(Math.min(i,rows.length))/*section-gaps{*/+edge(i)/*}else{*//*}section-gaps*/;
+  function resize(tree,before,after){
+    for(let i=after+1;i<=before;i++)tree.delete(i);
+    let inherited;
+    for(let i=before+1;i<=after;i++){
+      const left=i-(i&-i);
+      if(left>=before)continue;
+      inherited??=prefix(tree,before);
+      const value=inherited-prefix(tree,left);
+      if(value)tree.set(i,value);
+    }
+  }
+  state.offsetAt=i=>i*pitch+prefix(tree,Math.min(i,rows.length))/*variable-estimate{*/-prefix(counts,Math.min(i,rows.length))*pitch/*}else{*//*}variable-estimate*//*section-gaps{*/+edge(i)/*}else{*//*}section-gaps*/;
   state.rowAt=y=>{
     /*section-headers{*/if(state.sectionHeader>=0)y-=opening;/*}else{*//*}section-headers*/
     let i=0;
     for(let step=2**Math.floor(Math.log2(rows.length||1));step>=1;step/=2){
       /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
-      const j=i+step,cost=(tree.get(j)||0)+step*pitch;
+      const j=i+step,cost=(tree.get(j)||0)+/*variable-estimate{*/(step-(counts.get(j)||0))/*}else{*/step/*}variable-estimate*/*pitch;
       if(j<=rows.length&&cost<=y){y-=cost;i=j;}
     }
     return i;
   };
   state.revise=(next,key,d,actual)=>{
-    /*resize-pitch{*/if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}/*}else{*//*}resize-pitch*//*row-content{*/
+    /*resize-pitch{*//*across{*/const gap=state.across?parseFloat(getComputedStyle(node).columnGap)||0:0;
+    const spaced=!invalid&&gap!==state.gap/*variable-estimate{*/&&!state.exact/*}else{*/&&pitch===state.nextPitch+state.gap/*}variable-estimate*/;
+    if(gap!==state.gap){state.gap=gap;invalid=true;}
+    /*}else{*//*}across*/const nextPitch=state.nextPitch/*across{*/+gap/*}else{*//*}across*/;
+    const resized=nextPitch&&pitch!==nextPitch;
+    if(resized){
+      pitch=state.pitch=nextPitch;
+      /*variable-estimate{*//*exact{*/if(state.exact)invalid=true;/*}else{*//*}exact*//*}else{*/invalid=true;/*}variable-estimate*/
+    }
+    /*}else{*//*}resize-pitch*//*row-content{*/
     const rendered=rows!==next;/*}else{*//*}row-content*//*window-kept{*/
     let reuse;
     if(rows!==next&&visit!==/*presented{*/owner()/*}else{*/routeTop()[0]/*}presented*/){
@@ -223,11 +249,11 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     /*}else{*//*}window-element*/
     const y=(anchor||invalid)&&port.scrollTop;
     if(anchor&&(anchor.k!==key||anchor.y!==y||!state.keys.has(key)))anchor=undefined;
-    let changed=invalid;
+    let changed=invalid/*variable-estimate{*/||resized/*}else{*//*}variable-estimate*/;
     if(invalid){
       if(/*exact{*/!state.exact&&/*}else{*//*}exact*/actual>=0&&y>0&&state.keys.has(key))anchor??={k:key,d,y};
       invalid=false;
-      tree.clear();/*fresh{*/fresh.clear();/*}else{*//*}fresh*//*across{*/
+      tree.clear();/*variable-estimate{*/counts.clear();/*}else{*//*}variable-estimate*//*fresh{*/fresh.clear();/*}else{*//*}fresh*//*across{*/
       heights.gap=state.gap;/*}else{*//*}across*//*window-kept{*/
       heights.width=width;/*}else{*//*}window-kept*//*reuses{*/
       // Equal row keys can have different heights in another visit of the same list.
@@ -241,14 +267,9 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       if(spaced){rows=next;dirty.clear();}/*}else{*//*}across*/
     }
     const before=rows.length,after=next.length;
-    for(let i=after+1;i<=before;i++)tree.delete(i);
-    let inherited;
-    for(let i=before+1;i<=after;i++){
-      const left=i-(i&-i);
-      if(left>=before)continue;
-      inherited??=deviationAt(before);
-      const value=inherited-deviationAt(left);
-      if(value)tree.set(i,value);
+    if(before!==after){
+      resize(tree,before,after);/*variable-estimate{*/
+      resize(counts,before,after);/*}else{*//*}variable-estimate*/
     }
     for(const i of dirty){
       /*work{*/node.windowRowWork.reindexed++;/*}else{*//*}work*/

@@ -755,3 +755,100 @@ published('Home keeps its destination when the tail changes after scrollend', 'w
   await settle(page);
   expect(await list.evaluate(list => list.scrollTop)).toBe(0);
 });
+
+// The first ten rows add 240 px to the estimate of 30. Once they scroll away,
+// only the window's index can account for that distance.
+const measuredRows = count => `        for i in range(${count}) key=i:
+          column padding-bottom=(i < 10 ? 20 + i % 2 * 8 : 0):
+            text \`Row \${i}\` height=30`;
+const editableRows = measuredRows(36) + `
+            if i == 0 && extra:
+              view height=12`;
+const measuredFeed = (estimate, short, other = '') => `component App:
+  state extra = false
+  action edit:
+    extra = !extra
+  view:
+    column width=300:
+      button "Edit" press=edit
+${other}      Feed(id="short"):
+${short}
+      Feed(id="long"):
+${measuredRows(4096)}
+component Feed(id: string):
+  slot
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button \`Add \${id} \${count}\` press=add
+      list testId=id height=110 listStyle="none" virtualized=true estimated-item-height=${estimate}:
+        children
+`;
+const measuredPosition = list => list.evaluate(node => {
+  const top = node.getBoundingClientRect().top;
+  const first = [...node.querySelectorAll('[aria-posinset]')].find(row => row.getBoundingClientRect().bottom > top);
+  return [node.scrollHeight, node.scrollTop, first.textContent, first.getBoundingClientRect().top - top];
+});
+published('a shared list applies a new estimate only to unmeasured rows', 'window-estimate',
+  measuredFeed('(count == 1 ? 31 : 30)', editableRows), '/', async page => {
+    const list = page.getByTestId('short');
+    await settle(page);
+    for (const y of [100, 200, 300, 400, 500, 600, 700, 800, 850]) {
+      await scroll('short', y)(page);
+      await settle(page);
+    }
+    const at = [1320, 850, 'Row 20', -10];
+    expect(await measuredPosition(list)).toEqual(at);
+    await press(page, 'Add short 0');
+    await settle(page);
+    const [height, ...position] = await measuredPosition(list);
+    expect(height).toBeGreaterThan(at[0]);
+    // All 24 rows up to the visible bottom have been measured, including rows of exactly 30 px.
+    expect(height).toBeLessThanOrEqual(at[0] + 12);
+    expect(position).toEqual(at.slice(1));
+    await press(page, 'Add short 1');
+    await settle(page);
+    expect(await measuredPosition(list)).toEqual(at);
+    await scroll('short', 1e6)(page);
+    await settle(page);
+    expect(await measuredPosition(list)).toEqual([1320, 1210, 'Row 32', -10]);
+
+    // A changed row loses its measurement until its old content returns.
+    await press(page, 'Edit');
+    await settle(page);
+    expect(await measuredPosition(list)).toEqual([1300, 1190, 'Row 32', -10]);
+    await press(page, 'Edit');
+    await settle(page);
+    expect(await measuredPosition(list)).toEqual([1320, 1210, 'Row 32', -10]);
+    await list.evaluate(node => { node.style.width = '220px'; });
+    await settle(page);
+    expect(await measuredPosition(list)).toEqual([1080, 970, 'Row 32', -10]);
+  });
+
+// Both an eager array and a lazy one keep their identity. The third list owns its loop
+// and reads the app's state in an attribute.
+const eagerRows = `        for i in range(36) key=i:
+          text \`Row \${i}\` height=(i < 10 ? 50 + i % 2 * 8 : 30)`;
+const ownList = `      list testId="own" aria-label=(extra ? "Later" : "Now") height=110 listStyle="none" virtualized=true estimated-item-height=30:
+${eagerRows}
+`;
+published('a counter above a shared list visits no row keys', 'window-counter',
+  measuredFeed(30, eagerRows, ownList), '/', async (page, mode) => {
+    await settle(page);
+    const work = () => page.evaluate(() => [...document.querySelectorAll('[data-testid]')].map(node => {
+      const counts = node.windowRowWork;
+      return [node.scrollHeight, counts?.discovered, counts?.patches, counts?.signatures];
+    }));
+    const before = await work();
+    if (mode === 'development') expect(before.map(row => row[1])).toEqual([36, 36, 4096]);
+    await press(page, 'Add short 0');
+    await page.getByText('Add short 1').waitFor();
+    await settle(page);
+    expect(await work()).toEqual(before);
+    await press(page, 'Edit');
+    await settle(page);
+    expect(await page.getByTestId('own').getAttribute('aria-label')).toBe('Later');
+    expect(await work()).toEqual(before);
+  });

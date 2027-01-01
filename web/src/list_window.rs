@@ -964,7 +964,6 @@ const ACROSS: &[(&str, &str)] = &[
     ("pending.set(key,height", "pending.set(key,!height&&state.across&&!slot.firstElementChild.getClientRects().length?null:height"),
     ("state.offsetAt=i=>i*pitch", "state.offsetAt=i=>i*pitch-(i&&i>=rows.length?state.gap:0)"),
     ("useVisit();state.reuse", "useVisit();if(heights.gap)pitch=state.pitch+=state.gap=heights.gap;state.reuse"),
-    ("if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;", "const gap=state.across?parseFloat(getComputedStyle(node).columnGap)||0:0,wide=state.nextPitch+gap;let spaced=false;if(gap!==state.gap||pitch!==wide){spaced=!invalid&&pitch===state.nextPitch+state.gap;state.gap=gap;pitch=state.pitch=wide;"),
     // Home and End scroll no strip.
     ("if(port===node&&'onscrollend'", "if(!state.across&&port===node&&'onscrollend'"),
     ("!/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test", "!(state.across?/^Arrow(Left|Right)$/:/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/).test"),
@@ -1359,6 +1358,7 @@ window_flags! {
     loose => window.loose(),
     pins => window.pins,
     keep => window.keep.is_some(),
+    variable_estimate => window.estimate.is_some() && window.measured && !window.exact,
     resize_pitch => window.estimate.is_some()
         || window.across
         || window.share
