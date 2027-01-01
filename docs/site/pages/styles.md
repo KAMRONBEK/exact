@@ -917,6 +917,8 @@ component App:
         font-size=16
 ```
 
+On Android, iOS and macOS, you can write `field-sizing="fixed"` on the search input above. This is the default. The field stays on one line, and the size of the hint does not change the field’s height.
+
 On iOS, macOS and Linux, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`.
 
 On Android, use the same range on text inputs and textareas with fixed bounds. Leave out the hint size on growing textareas and vertical inputs because the field measures its content in the editor’s font. Here the hint stays at 16dp when the reader changes the body size.

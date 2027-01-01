@@ -98,6 +98,38 @@ fn address() -> exact_plan::Plan {
 }
 
 #[test]
+fn explicit_fixed_sizing_keeps_a_single_line_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.contract");
+    fs::write(
+        &file,
+        r#"component App:
+  view:
+    input aria-label="Search" field-sizing="fixed" placeholder="Search by title or author":
+      ::placeholder:
+        font-size=16
+"#,
+    )
+    .unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&file, "android").unwrap()
+    else {
+        panic!("expected an ordinary plan")
+    };
+    let links = exact_core_link::dynamic(StyleColumn::Web);
+    for host in [
+        AdmissionHost::AndroidCanvas,
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+    ] {
+        let admission = links.admit_on(host, &plan, |_, _| {}).unwrap();
+        assert!(admission.missing.is_empty(), "{:?}", admission.missing);
+    }
+    assert!(!exact_core_link::plan_uses_growing_textarea(&plan));
+    assert!(!exact_core_link::plan_uses_vertical_input(&plan));
+}
+
+#[test]
 fn apple_and_android_admit_a_vertical_input() {
     let plan = address();
     let links = exact_core_link::dynamic(StyleColumn::Web);
