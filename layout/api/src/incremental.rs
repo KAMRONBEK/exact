@@ -998,7 +998,9 @@ impl LayoutJob {
             self.leaves_containing_blocks(key);
         }
         let shown = self.tree.style(key).display == Display::None && style.display != Display::None;
-        let holds = |s: &BoxStyle| (s.display.child_solver(), s.display == Display::Contents);
+        let in_lines = |s: &BoxStyle| observe::has_no_record(Solver::Block, s);
+        let no_box = |s: &BoxStyle| s.display == Display::Contents;
+        let holds = |s: &BoxStyle| (s.display.child_solver(), in_lines(s), no_box(s));
         if holds(self.tree.style(key)) != holds(&style) {
             self.forget_spans(self.tree.children(key).to_vec());
         }

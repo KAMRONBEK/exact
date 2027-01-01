@@ -367,3 +367,101 @@ fn an_edit_after_a_move_does_not_end_at_a_span_that_was_an_item() {
         }
     }
 }
+
+/// The box around the lines asks for a block in a span. Once the span is a box of its own again, an
+/// edit in the block must reach it, and not go to the box that asked last.
+#[test]
+fn an_edit_in_a_block_of_a_former_span_reaches_the_box_around_it() {
+    let still = |display| (display, Position::Static);
+    let [block, flex, grid, span, contents] = [
+        Display::Block,
+        Display::Flex,
+        Display::Grid,
+        Display::Inline,
+        Display::Contents,
+    ]
+    .map(still);
+    let long = "one two three four five six seven eight nine ten";
+    for first in [None, Some(span), Some(block)] {
+        for kind in [block, flex, grid, (Display::Inline, Position::Absolute)] {
+            for inner in [None, Some(span), Some(contents)] {
+                for around in [span, contents] {
+                    let mut page: Page = vec![(0, block, ""), (0, block, ""), (1, kind, "")];
+                    page.extend(inner.map(|inner| (2, inner, "")));
+                    page.push((page.len() - 1, block, ""));
+                    page.push((page.len() - 1, block, long));
+                    page.extend(first.map(|first| (1, first, "")));
+                    let words = page.iter().position(|b| b.2 == long).unwrap();
+                    let [mut in_lines, mut short] = [0; 2].map(|_| page.clone());
+                    in_lines[2].1 = around;
+                    short[words].2 = "one";
+                    assert_turns(&[&page, &in_lines, &page, &short]);
+                    assert_turns(&[&in_lines, &page, &short, &page]);
+                    // The container around the inline box makes it an item, or a span.
+                    let [mut item, mut edited] = [in_lines.clone(), in_lines.clone()];
+                    item[1].1 = flex;
+                    (edited[1].1, edited[words].2) = (flex, "one");
+                    assert_turns(&[&item, &in_lines, &item, &edited]);
+                }
+            }
+        }
+    }
+}
+
+/// Lays out all `pages` in one turn after the first, and compares the last layout with a new job's.
+fn assert_layouts_of_a_turn(pages: &[&Page]) {
+    let (first, last) = (pages[0], pages[pages.len() - 1]);
+    for fast in [true, false] {
+        let mut shown = Shown::new(first, fast);
+        shown.turn(first, first, 300, false);
+        shown.job.begin_txn();
+        let rows = pages.windows(2).map(|p| shown.lay_out(p[0], p[1], 300));
+        let edited = rows.last().unwrap();
+        while !shown.job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let fresh = Shown::new(last, fast).turn(last, last, 300, false);
+        assert_eq!(edited, fresh, "{pages:?}, fast paths {fast}");
+    }
+}
+
+/// An item of a flex container that is a span or `display: contents` holds the boxes in it
+/// otherwise, and a turn can lay out both.
+#[test]
+fn an_item_becomes_contents_or_a_span_between_two_layouts_of_a_turn() {
+    let still = |display| (display, Position::Static);
+    let [block, flex, span, contents] = [
+        Display::Block,
+        Display::Flex,
+        Display::Inline,
+        Display::Contents,
+    ]
+    .map(still);
+    for (kind, other) in [(contents, span), (span, contents)] {
+        let mut page: Page = vec![(0, block, ""), (0, flex, ""), (1, kind, ""), (2, span, "")];
+        page.push((3, block, "one two"));
+        let [mut between, mut short, mut both] = [0; 3].map(|_| page.clone());
+        between[2].1 = other;
+        short[4].2 = "one";
+        (both[2].1, both[4].2) = (other, "one");
+        assert_layouts_of_a_turn(&[&page, &between, &short]);
+        assert_layouts_of_a_turn(&[&page, &between, &both]);
+    }
+}
+
+/// The position alone ends a span, whose absolute box then has another containing block.
+#[test]
+fn a_span_becomes_absolute_between_two_layouts_of_a_turn() {
+    let block = (Display::Block, Position::Static);
+    let absolute = (Display::Block, Position::Absolute);
+    let page: Page = vec![
+        (0, block, ""),
+        (0, absolute, ""),
+        (1, absolute, ""),
+        (2, block, ""),
+    ];
+    let [mut span, mut boxed] = [0; 2].map(|_| page.clone());
+    span[1].1 = (Display::Inline, Position::Static);
+    boxed[1].1 = (Display::Inline, Position::Absolute);
+    let mut longer = boxed.clone();
+    longer.push((2, block, ""));
+    assert_layouts_of_a_turn(&[&page, &span, &boxed, &longer]);
+}

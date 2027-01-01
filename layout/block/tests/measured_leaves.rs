@@ -1034,3 +1034,55 @@ fn a_line_asked_at_a_second_width_answers_for_every_width_it_fits() {
         assert_eq!(asked(text, &[300, 200]), [vec![300], vec![200]]);
     }
 }
+
+/// An empty `display: contents` child has no placement, so the children after it are not placed at
+/// their own index. An edit of one replaces its placement and adds no second one.
+#[test]
+fn an_edit_after_an_empty_contents_box_keeps_one_layout_of_the_text() {
+    let text_of = |height| -> Option<Rc<dyn MeasureLeaf>> {
+        Some(Rc::new(LeafMetrics::fixed([px(60), px(height)])))
+    };
+    let lay_out = |job: &mut LayoutSession, root| {
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, space(200), Solver::Block)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        (slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))).unwrap();
+        drop(task);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let page = job.arena().get(job.accepted_fragment(root).unwrap());
+        let of = |c: &PlacedChild| {
+            let f = job.arena().get(c.fragment);
+            (f.node, c.offset, f.size)
+        };
+        page.children.iter().map(of).collect::<Vec<_>>()
+    };
+    let page = |before: Display, height| {
+        let mut solvers =
+            SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+        exact_layout_flex::register_flex(&mut solvers);
+        solvers.register_measured_leaves();
+        let tree = SimpleTree::default();
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
+        job.begin_txn();
+        let root = job.txn_insert(None, block());
+        for display in [before, Display::Flex] {
+            let style = BoxStyle { display, ..block() };
+            job.txn_insert(Some(root), style);
+        }
+        let style = BoxStyle {
+            size: [LengthValue::Px(60.), LengthValue::Auto],
+            ..block()
+        };
+        let text = job.txn_insert(Some(root), style);
+        job.txn_set_leaf(text, text_of(height));
+        let placed = lay_out(&mut job, root);
+        (job, root, text, placed)
+    };
+    for before in [Display::Contents, Display::None] {
+        let (mut job, root, text, _) = page(before, 32);
+        job.begin_txn();
+        job.txn_set_leaf(text, text_of(16));
+        let edited = lay_out(&mut job, root);
+        assert_eq!(edited, page(before, 16).3, "{before:?}");
+    }
+}

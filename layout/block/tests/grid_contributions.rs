@@ -369,3 +369,39 @@ fn a_fitted_empty_item_keeps_the_column_offer_across_row_edits() {
     };
     assert_eq!(layout(u32::MAX, true), layout(1, false));
 }
+
+/// A `display: contents` child is no item and its own width counts for nothing: the boxes in it are
+/// the items.
+#[test]
+fn the_widths_of_a_grid_are_those_of_the_boxes_in_its_contents_children() {
+    let width = |outer: f32, inner: Option<f32>, budget| {
+        let mut tree = SimpleTree::default();
+        let flex = BoxStyle {
+            display: Display::Flex,
+            ..block()
+        };
+        let root = tree.insert(None, flex);
+        let grid = BoxStyle {
+            display: Display::Grid,
+            ..block()
+        };
+        let grid = tree.insert(Some(root), grid);
+        let contents = BoxStyle {
+            display: Display::Contents,
+            ..sized(outer, 10.)
+        };
+        let contents = tree.insert(Some(grid), contents);
+        if let Some(inner) = inner {
+            tree.insert(Some(contents), sized(inner, 10.));
+        }
+        let mut job = session(tree);
+        job.start(root, space(200), Solver::Flex).unwrap();
+        let root = finish(&mut job, budget).root;
+        let grid = job.arena().get(root).children.get(0).unwrap().fragment;
+        job.arena().get(grid).size.width
+    };
+    for budget in [1, u32::MAX] {
+        assert_eq!(width(60., None, budget), px(0), "{budget}");
+        assert_eq!(width(60., Some(40.), budget), px(40), "{budget}");
+    }
+}

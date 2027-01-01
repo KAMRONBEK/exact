@@ -402,10 +402,11 @@ fn try_answer_cold_grid_intrinsic(
         if cs.display == Display::None {
             continue;
         }
-        // A table is at least as wide as its cells, whatever its own width.
+        // A table is at least as wide as its cells, whatever its own width. A `display: contents`
+        // child is no item: those in it are.
         if !plain_box(&cinfo)
             || cold.declines_text(&cinfo)
-            || cs.display == Display::Table
+            || matches!(cs.display, Display::Table | Display::Contents)
             || cs.grid_container.projected_subgrid
             || cs.uses_intrinsic_keyword(0)
             || cs.leaf_sizing.is_replaced()

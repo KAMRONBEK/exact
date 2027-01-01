@@ -1138,13 +1138,14 @@ impl MeasuredBlockFrame {
                 self.complete_flow(ctx);
                 return FrameStep::Continue;
             }
-            FlowChild::Advanced => return FrameStep::Continue,
+            // A bookmark finds children by index, and `display: contents` has no placement of its own.
+            FlowChild::Advanced => {
+                self.independent = false;
+                return FrameStep::Continue;
+            }
             FlowChild::Text(_) => unreachable!(),
         };
         let s = ctx.tree.style(n);
-        if !self.walk().is_empty() {
-            self.independent = false;
-        }
         self.bump();
         if s.display == Display::None {
             self.independent = false;
