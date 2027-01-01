@@ -3401,10 +3401,20 @@ On iOS and macOS, the same calls work for regular files that a view with
 `dropAccept="x-exact/file"` receives from another app, such as Files on iOS or
 Finder on macOS. Pass the `path` of a file in the drop action’s `e.files`.
 
-`exact check macos` refuses `requires fs.write`. On macOS, use
-`releasePickedFile` with `requires fs.read` instead. On iOS, `removeFile`
-requires both `requires fs.write` in the module and `"fs.write app:/tmp"` in
-`app.json`.
+On iOS, `removeFile` requires both `requires fs.write` in the module and
+`"fs.write app:/tmp"` in `app.json`. On macOS, use `releasePickedFile`
+for a pick. The session deletes its recordings when it closes.
+
+For a macOS provider that writes its own files with Foundation, declare
+`requires fs.write` in `module.contract` and add `"fs.write"` without a path
+to `grants` in `app.json`. Swift runs in the app’s process, so Exact cannot
+restrict its writes to a path such as `app:/tmp`. A scoped grant alone fails
+`exact check macos`. If the same module uses `removeFile` on iOS, list both
+`"fs.write"` and `"fs.write app:/tmp"`.
+
+The bare grant approves the provider at build time. It adds no entitlement
+and gives no access to `removeFile` on macOS. A [sandboxed Mac app](https://developer.apple.com/documentation/xcode/configuring-the-macos-app-sandbox)
+can write in its container. Access outside it needs separate permission.
 
 #### Hash a picked file
 

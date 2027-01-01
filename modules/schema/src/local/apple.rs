@@ -127,13 +127,6 @@ pub(super) fn check_provider_requirements(
             .iter()
             .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == key))
     };
-    if target == Target::Macos && requires("fs.write") {
-        return Err(
-            "Remove `requires fs.write` from the macOS provider. To release a picked file, \
-             declare `requires fs.read`, grant `fs.read app:/tmp` and call `releasePickedFile`."
-                .into(),
-        );
-    }
     for (capability, base) in [(RECORDING, "geolocation"), (CALLS, "media.microphone")] {
         if !requires(capability) {
             continue;
@@ -629,6 +622,11 @@ pub fn apple_access(
     let permissions = &manifest["apple"]["permissions"];
     for grant in required {
         if let GrantSpec::Capability { name } = grant {
+            if target == Target::Macos && name == "fs.write" {
+                check_macos_write(&manifest, id)?;
+                result.names.push(name.clone());
+                continue;
+            }
             if picked_file_grant(target, name) {
                 let viewer =
                     target == Target::Macos && name == "fs.read" && permits_launch_file(&manifest);

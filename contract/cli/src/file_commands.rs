@@ -51,7 +51,8 @@ pub fn folders(config: &serde_json::Value, verb: &str) -> Result<Vec<PathPrefix>
     let grants = config["grants"].as_array().into_iter().flatten();
     let lines = grants
         .filter_map(|grant| grant.as_str())
-        .filter(|grant| grant.starts_with(verb));
+        // A macOS provider's bare approval grants no path to a file command.
+        .filter(|grant| *grant != "fs.write" && grant.starts_with(verb));
     let lines: Vec<_> = lines.collect();
     let set = GrantSet::parse(&lines.join("\n"))?;
     let folder = |grant: &Grant| {
@@ -65,6 +66,16 @@ pub fn folders(config: &serde_json::Value, verb: &str) -> Result<Vec<PathPrefix>
         (namespace == "app:" && app_root).then(|| path.clone())
     };
     Ok(set.iter().filter_map(folder).collect())
+}
+
+#[test]
+fn mac_provider_writes_grant_no_folders_to_file_commands() {
+    let writes = |grants: &[&str]| {
+        let config = serde_json::json!({"grants": grants});
+        staged(&folders(&config, "fs.write").unwrap())
+    };
+    assert!(writes(&["fs.write"]).is_empty());
+    assert_eq!(writes(&["fs.write", "fs.write app:/tmp"]), ["app:/tmp"]);
 }
 
 /// The first two arguments of each call of a command, where the source writes them as literals.
