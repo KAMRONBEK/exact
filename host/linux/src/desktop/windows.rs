@@ -290,13 +290,19 @@ impl Entry {
     }
 }
 
+/// Carry out what the window `source` asked. A window that `leaves` also asked to close, so it does
+/// not answer its own request. Its frame closes it, because the person can still keep it.
 fn request(
     intent: WindowIntent,
     source: u64,
     live: &BTreeMap<u64, Entry>,
     launch: &mut Vec<(u64, String)>,
     owns: impl Fn(&str, &str) -> bool,
+    leaves: bool,
 ) {
+    if matches!(intent, WindowIntent::Close { force: false, .. }) {
+        return;
+    }
     let WindowIntent::Open {
         url,
         target_id,
@@ -309,8 +315,9 @@ fn request(
         return;
     };
     if let (true, Some(target)) = (reuse, target_id) {
-        if let Some(entry) = live.values().find(|e| {
-            !e.closing.load(Ordering::Acquire)
+        if let Some((_, entry)) = live.iter().find(|(id, e)| {
+            !(leaves && **id == source)
+                && !e.closing.load(Ordering::Acquire)
                 && e.ticket.accepts(issued_epoch)
                 && owns(&e.url, &target)
         }) {
@@ -398,7 +405,7 @@ where
     F: FnOnce(&Plan, &mut api::Images) -> Result<(C, H), String> + Send + 'static,
 {
     let settings = settings::open(&plan, || data_dir(app));
-    let group = exact_core_link::plan_uses_open_window(&plan).then(|| Group::of(&plan));
+    let group = api::opens_windows(&plan).then(|| Group::of(&plan));
     grouped::<MOTION, _>(
         app,
         &plan,
@@ -445,7 +452,7 @@ where
         spec.launches = entry.launches();
         spec.hidden = entry.at_login();
     }
-    let routes = if exact_core_link::plan_uses_open_window(plan) {
+    let routes = if api::opens_windows(plan) {
         Some((exact_core_plan::ROUTES.launch)(plan, entry.url())?.0)
     } else {
         None
@@ -570,11 +577,12 @@ where
                         continue;
                     }
                     source.url = url;
+                    let leaves = (intents.iter()).any(|i| matches!(i, WindowIntent::Close { .. }));
                     for intent in intents {
                         let (WindowIntent::Open { issued_epoch, .. }
                         | WindowIntent::Close { issued_epoch, .. }) = &intent;
                         if *issued_epoch == epoch && current(epoch) {
-                            request(intent, id, &live, &mut launch, owns);
+                            request(intent, id, &live, &mut launch, owns, leaves);
                         }
                     }
                 }

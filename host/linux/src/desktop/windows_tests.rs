@@ -1,5 +1,20 @@
 use super::*;
 
+fn port_at(id: u64, url: &str, updates: UnboundedSender<Event>) -> Port {
+    Port {
+        files: Arc::default(),
+        ticket: Ticket::default(),
+        reported: 0,
+        id,
+        url: url.into(),
+        asks: false,
+        workspace: None,
+        #[cfg(feature = "facts")]
+        installed: None,
+        updates,
+    }
+}
+
 #[test]
 fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
     use super::super::backend::Backend;
@@ -22,18 +37,7 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
         host
     };
     let (updates, mut events) = unbounded();
-    let mut port = Port {
-        files: Arc::default(),
-        ticket: Ticket::default(),
-        reported: 0,
-        id: 1,
-        url: "/".into(),
-        asks: false,
-        workspace: None,
-        #[cfg(feature = "facts")]
-        installed: None,
-        updates,
-    };
+    let mut port = port_at(1, "/", updates.clone());
     let mut home = open(&port);
     home.input(Action::Active(true)).unwrap();
     home.frame().unwrap();
@@ -51,18 +55,7 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
         panic!("expected a fresh window");
     };
     assert_eq!(url, "/note");
-    let mut note = open(&Port {
-        files: Arc::default(),
-        ticket: Ticket::default(),
-        reported: 0,
-        id: 2,
-        url: url.to_owned(),
-        asks: false,
-        workspace: None,
-        #[cfg(feature = "facts")]
-        installed: None,
-        updates: port.updates.clone(),
-    });
+    let mut note = open(&port_at(2, url, updates.clone()));
     assert_eq!(note.text("focus").as_deref(), Some("Inactive"));
     assert!(!note.navigation.back);
     note.input(Action::Active(true)).unwrap();
@@ -163,9 +156,9 @@ fn seeded_two_requests_from_one_commit_reuse_only_the_matched_destination() {
     };
     let owns = |url: &str, target: &str| target == "notes" && url.starts_with("/note/");
     let live = BTreeMap::new();
-    request(open(true), 1, &live, &mut launch, owns);
+    request(open(true), 1, &live, &mut launch, owns, false);
     assert_eq!(launch, [(0, "/other".into()), (0, "/note/2".into())]);
-    request(open(false), 1, &live, &mut launch, owns);
+    request(open(false), 1, &live, &mut launch, owns, false);
     assert_eq!(
         launch,
         [
@@ -493,4 +486,301 @@ fn a_window_alone_follows_its_focus() {
     };
     let name = "windows::tests::a_window_alone_follows_its_focus";
     in_window(name, contract::compile(FOCUS).unwrap(), hand);
+}
+
+const LINKS: &str = r#"routes nav:
+  home "/" Home
+  note "/notes/:id" Note
+  tool "/tools/:name" Tool window=single
+component App:
+  view:
+    column:
+      outlet
+component Home:
+  state presses = 0
+  action pressed:
+    presses = presses + 1
+  view:
+    column width=300:
+      head title="Start"
+      link href="/notes/1" target="_blank" testId="blank":
+        text "Blank"
+      link href="/notes/2" window="new" testId="new":
+        text "New"
+      link href="/notes/1" window="reuse" testId="reuse":
+        text "Reuse"
+      link href="/tools/pen" window="auto" testId="single":
+        text "Single"
+      link href="/tools/brush" window="auto" testId="other":
+        text "Other"
+      link href="/notes/5" window="auto" testId="auto":
+        text "Auto"
+      link href="/notes/3" testId="plain":
+        text "Plain"
+      link href="/notes/4" press=pressed testId="both":
+        text "Both"
+      text `Presses ${presses}` testId="presses"
+component Note(id: string):
+  action again:
+    openWindow(path("note", id), reuse=true)
+    close()
+  view:
+    column width=300:
+      head title=`Note ${id}`
+      text `Note ${id}`
+      button "Again" press=again testId="again"
+component Tool(name: string):
+  view:
+    column width=300:
+      head title=`Tool ${name}`
+      text `Tool ${name}`
+"#;
+
+/// Press a link of [`LINKS`] and tell what it asks of the windows and where its own window is then.
+fn follows(source: &str, press: impl FnOnce(&mut crate::Host) -> Result<(), String>) -> String {
+    let plan = contract::compile(source).unwrap();
+    let mut host: crate::Host = crate::Host::start_measured(
+        plan,
+        (1, "/", |_: &mut exact_core_engine::CoreEngine| {}),
+        (),
+        (),
+        (540, 480),
+        api::desktop_links(),
+        Box::new(crate::font::Measurer),
+    )
+    .unwrap();
+    host.settle().unwrap();
+    host.frame().unwrap();
+    press(&mut host).unwrap();
+    let asked = host.take_window_intents().into_iter().map(|intent| {
+        let WindowIntent::Open { url, reuse, .. } = intent else {
+            panic!("a link closed its window")
+        };
+        format!("{} {url}", if reuse { "reuse" } else { "new" })
+    });
+    let asked: Vec<_> = asked.chain([format!("at {}", host.url())]).collect();
+    asked.join(", ")
+}
+
+#[test]
+fn a_link_opens_the_window_that_it_or_the_person_names() {
+    let press = |id: &'static str, modifiers: u8| {
+        follows(LINKS, move |host| {
+            let node = host.find(id).unwrap();
+            let release = exact_engine_api::MouseRelease {
+                client: [0.; 2],
+                border: None,
+                modifiers,
+                detail: 1,
+            };
+            host.press_with(node, release.press(node))
+        })
+    };
+    let middle = |source: &str, id: &str| {
+        follows(source, |host| {
+            let node = host.find(id).unwrap();
+            host.open_apart(node)
+        })
+    };
+    const CONTROL: u8 = 2;
+    assert_eq!(press("blank", 0), "new /notes/1, at /");
+    assert_eq!(press("new", 0), "new /notes/2, at /");
+    assert_eq!(press("reuse", 0), "reuse /notes/1, at /");
+    // The line of the route decides for `auto`.
+    assert_eq!(press("single", 0), "reuse /tools/pen, at /");
+    assert_eq!(press("auto", 0), "new /notes/5, at /");
+    assert_eq!(press("plain", 0), "at /notes/3");
+    assert_eq!(press("plain", 1), "at /notes/3");
+    assert_eq!(press("plain", CONTROL), "new /notes/3, at /");
+    assert_eq!(press("reuse", CONTROL), "new /notes/1, at /");
+    assert_eq!(middle(LINKS, "plain"), "new /notes/3, at /");
+    // The action of a link decides what a press does. A middle click does not run it.
+    assert_eq!(press("both", CONTROL), "at /");
+    assert_eq!(middle(LINKS, "both"), "new /notes/4, at /");
+
+    // The program of an app that opens no window runs only one.
+    let alone = alone();
+    assert!(!api::opens_windows(&contract::compile(&alone).unwrap()));
+    assert_eq!(middle(&alone, "plain"), "at /");
+}
+
+/// [`LINKS`] without a link or an action that opens another window.
+fn alone() -> String {
+    LINKS
+        .replace(" target=\"_blank\"", "")
+        .replace(" window=\"new\"", "")
+        .replace(" window=\"reuse\"", "")
+        .replace(" window=\"auto\"", "")
+        .replace("    openWindow(path(\"note\", id), reuse=true)\n", "")
+}
+
+/// A link listens for the middle button only in an app whose program runs several windows.
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_link_hears_the_middle_button_only_where_windows_open_on_a_display() {
+    use super::super::layers::tests::{in_window, labelled, Hand};
+    let hand = async {
+        let app = Hand::opened("Plain").await;
+        let text = labelled(app.0.upcast_ref(), "Plain").unwrap();
+        let around = std::iter::successors(Some(text), |w| w.parent());
+        let clicks = around.flat_map(|w| {
+            let all = w.observe_controllers();
+            (0..all.n_items()).filter_map(move |i| all.item(i))
+        });
+        let clicks = clicks.filter_map(|c| c.downcast::<gtk4::GestureClick>().ok());
+        let middle = clicks.filter(|c| c.button() == gdk::BUTTON_MIDDLE).count();
+        assert_eq!(middle, 0);
+        app.0.close();
+    };
+    let name =
+        "windows::tests::a_link_hears_the_middle_button_only_where_windows_open_on_a_display";
+    in_window(name, contract::compile(&alone()).unwrap(), hand);
+}
+
+/// A page that asks for a window and closes its own reports both at once.
+#[test]
+fn a_page_that_leaves_says_so_with_its_request() {
+    use super::super::backend::Backend;
+    let plan = contract::compile(LINKS).unwrap();
+    let (updates, mut events) = unbounded();
+    let mut port = port_at(4, "/notes/3", updates);
+    let mut host: crate::Host = crate::Host::start_measured(
+        plan,
+        start(Some(&port), None, "/notes/3", &mpsc::channel().0),
+        (),
+        (),
+        (540, 480),
+        api::desktop_links(),
+        Box::new(crate::font::Measurer),
+    )
+    .unwrap();
+    host.settle().unwrap();
+    host.frame().unwrap();
+    host.press(host.find("again").unwrap()).unwrap();
+    host.report(&mut port);
+    let Event::Update(4, 0, _, intents) = events.try_recv().unwrap() else {
+        panic!("lost the request")
+    };
+    assert!(matches!(
+        intents.as_slice(),
+        [
+            WindowIntent::Open { reuse: true, .. },
+            WindowIntent::Close { force: false, .. }
+        ]
+    ));
+    assert!(host.take_close());
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn a_window_that_leaves_does_not_answer_its_own_request_on_a_display() {
+    gtk4::init().unwrap();
+    let (updates, _events) = unbounded();
+    let entry = |id| Entry::new("Notes", port_at(id, "/notes/3", updates.clone())).0;
+    let asks = |live: &BTreeMap<u64, Entry>, leaves| {
+        let mut launch = Vec::new();
+        let open = WindowIntent::Open {
+            url: "/notes/3".into(),
+            target_id: Some("note 3".into()),
+            reuse: true,
+            placement: Default::default(),
+            issued_epoch: 0,
+        };
+        request(open, 1, live, &mut launch, |_, _| true, leaves);
+        launch.len()
+    };
+    let mut live = BTreeMap::from([(1, entry(1))]);
+    assert_eq!(asks(&live, false), 0);
+    assert!(live[&1].window.is_visible());
+    assert_eq!(asks(&live, true), 1);
+    // Another window of the page answers.
+    live.insert(2, entry(2));
+    assert_eq!(asks(&live, true), 0);
+    assert!(live[&2].window.is_visible());
+    live.values().for_each(|e| e.window.destroy());
+}
+
+async fn use_links() {
+    use super::super::layers::tests::{labelled, xdotool, Hand};
+    let open = || Window::list_toplevels().len();
+    let count = |wanted: usize| async move {
+        for _ in 0..1000 {
+            if open() == wanted {
+                return;
+            }
+            glib::timeout_future(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("{} windows, not {wanted}", open());
+    };
+    let home = Hand::opened("Blank").await;
+    let click = async |link: &str, then: &[&str]| {
+        home.run(&["windowraise", "%1"]).await;
+        let link = labelled(home.0.upcast_ref(), link).unwrap();
+        home.over(&link, 0.5, then).await;
+    };
+    click("Blank", &["click", "1"]).await;
+    let first = Hand::opened("Note 1").await;
+    click("New", &["click", "1"]).await;
+    Hand::opened("Note 2").await;
+    click("Reuse", &["click", "1"]).await;
+    first.eventually(|window| window.is_active()).await;
+    click("Single", &["click", "1"]).await;
+    let tool = Hand::opened("Tool pen").await;
+    click("Other", &["click", "1"]).await;
+    let shows = |window: &Window| labelled(window.upcast_ref(), "Tool brush").is_some();
+    tool.eventually(|window| window.is_active() && shows(window))
+        .await;
+    count(4).await;
+    tool.0.close();
+    count(3).await;
+    // A middle click that ends beside its link opens nothing.
+    click("Plain", &["mousedown", "2"]).await;
+    click("Both", &["mouseup", "2"]).await;
+    xdotool(&["keydown", "ctrl"]).await;
+    click("Plain", &["click", "1"]).await;
+    xdotool(&["keyup", "ctrl"]).await;
+    let third = Hand::opened("Note 3").await;
+    count(4).await;
+    click("Both", &["click", "2"]).await;
+    Hand::opened("Note 4").await;
+    count(5).await;
+    assert!(labelled(home.0.upcast_ref(), "Presses 0").is_some());
+
+    // The window that shows the note is closing, so the note gets another one.
+    third.0.set_title(Some("Third"));
+    third.run(&["windowraise", "%1"]).await;
+    third.click("1", "Again").await;
+    for _ in 0..1000 {
+        if !third.0.is_visible() {
+            break;
+        }
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
+    let again = Hand::opened("Note 3").await;
+    assert_ne!(again.0, third.0);
+    count(5).await;
+
+    click("Plain", &["click", "1"]).await;
+    for _ in 0..1000 {
+        if labelled(home.0.upcast_ref(), "Note 3").is_some() {
+            break;
+        }
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(labelled(home.0.upcast_ref(), "Note 3").is_some());
+    count(5).await;
+    assert!(labelled(first.0.upcast_ref(), "Note 1").is_some());
+    for window in Window::list_toplevels() {
+        window.downcast::<Window>().unwrap().close();
+    }
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn links_open_and_reuse_windows_on_a_display() {
+    let name = "windows::tests::links_open_and_reuse_windows_on_a_display";
+    let plan = contract::compile(LINKS).unwrap();
+    super::super::layers::tests::in_app(name, plan, use_links(), |app, plan| {
+        run::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
 }

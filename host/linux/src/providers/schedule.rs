@@ -66,6 +66,8 @@ impl Package {
                     started: clock.now(),
                     clock,
                     held: BTreeMap::new(),
+                    #[cfg(feature = "reminder-clicks")]
+                    setters: BTreeMap::new(),
                     reported: None,
                 })
             }),
@@ -227,6 +229,9 @@ struct Timed<S, C> {
     started: i64,
     /// What this process gave the system.
     held: BTreeMap<String, Vec<i64>>,
+    /// The window that set each reminder in this process.
+    #[cfg(feature = "reminder-clicks")]
+    setters: BTreeMap<String, Opener>,
     reported: Option<String>,
 }
 
@@ -248,7 +253,13 @@ impl<S: System, C: Clock> Timed<S, C> {
             if self.held.remove(id).is_some() {
                 let _ = self.system.set(ctx, id, args, &[]);
             }
-        })
+        })?;
+        #[cfg(feature = "reminder-clicks")]
+        match &ctx.opener {
+            Some(window) => self.setters.insert(id.into(), window.clone()),
+            None => self.setters.remove(id),
+        };
+        Ok(())
     }
 
     fn forget(&mut self, ctx: &Context, id: &str, args: &Fields) -> Result<(), String> {
@@ -299,6 +310,15 @@ impl<S: System, C: Clock> Timed<S, C> {
             if held && !self.system.take(ctx, &id, at, now, at >= self.started) {
                 continue;
             }
+            // A click goes to the window that set the reminder, while that is open.
+            #[cfg(feature = "reminder-clicks")]
+            let own = self.setters.get(&id).filter(|window| window.live());
+            #[cfg(feature = "reminder-clicks")]
+            let own = own.map(|window| {
+                Context::standing(ctx.folders.clone(), ctx.clicks, Some(window.clone()))
+            });
+            #[cfg(feature = "reminder-clicks")]
+            let ctx = own.as_ref().unwrap_or(ctx);
             match self.reminders.invoke(ctx, local::SCHEDULE, &row.0) {
                 Err(e) if !e.starts_with("PermissionDenied") => {
                     self.report(e);
@@ -312,6 +332,8 @@ impl<S: System, C: Clock> Timed<S, C> {
             self.reported = None;
         }
         self.held.retain(|id, _| store.rows.contains_key(id));
+        #[cfg(feature = "reminder-clicks")]
+        self.setters.retain(|id, _| store.rows.contains_key(id));
         for (id, row) in &mut store.rows {
             self.hand_over(ctx, id, row, now);
         }

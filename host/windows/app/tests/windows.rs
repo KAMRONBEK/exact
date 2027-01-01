@@ -1,9 +1,10 @@
 //! Several windows of one packaged app, on the display that stands in for the desktop
 //! (LLP 1271.005 D17).
 #![cfg(feature = "standard")]
+mod support;
 use exact_windows::{
     app_windows::{run, AppWindows, Reach, Seat},
-    Display, Input, Program, Targets,
+    Display, Held, Input, Program, Targets,
 };
 use exact_windows_api::{admit, encode, App, Art, Runner};
 use exact_windows_app::{check, Standard};
@@ -22,6 +23,7 @@ const WAIT: Duration = Duration::from_secs(20);
 const NOTES: &str = r#"routes nav:
   home "/" Home
   note "/note/:id" ?filter: string = "" Note
+  tool "/tool/:name" Tool window=single
 component App:
   view:
     column:
@@ -51,7 +53,14 @@ component Home:
       button "Open and close" press=leave testId="leave"
       button "Start again" press=again testId="again"
       link "Open" href=path("note", "2") target="_blank" testId="blank"
+      link "New" href=path("note", "3") window="new" testId="new"
+      link "Reuse" href=path("note", "2") window="reuse" testId="reuse"
+      link "Plain" href=path("note", "4") testId="plain"
+      link "Both" href=path("note", "5") press=add testId="both"
       text `${count}` testId="count"
+      link "Pen" href=path("tool", "pen") window="auto" testId="pen"
+      link "Brush" href=path("tool", "brush") window="auto" testId="brush"
+      link "Auto" href=path("note", "6") window="auto" testId="auto"
 component Note(id: string, filter: string):
   state count = 0
   action add:
@@ -66,6 +75,9 @@ component Note(id: string, filter: string):
       button "Home" press=home testId="home"
       button "Done" press=done testId="done"
       text `${count}` testId="count"
+component Tool(name: string):
+  view:
+    text "0" testId="count"
 "#;
 
 /// The windows after the sign-in belong to the person who signed in.
@@ -127,6 +139,10 @@ enum Shown {
 
 enum Event {
     Press(&'static str),
+    /// A click of the left button with Control held or without.
+    Click(&'static str, bool),
+    /// The middle button goes down on the first and comes up on the second.
+    Middle(&'static str, &'static str),
     Input(Input),
 }
 
@@ -189,8 +205,19 @@ fn window(
         if !running || !stays {
             break;
         }
+        let middle = |name| support::middle(&display, name);
         input = match rx.recv().unwrap() {
             Event::Input(input) => input,
+            Event::Middle(down, up) => Input::Middle(middle(down), middle(up)),
+            Event::Click(id, control) => {
+                let (x, y) = middle(id);
+                let held = Held {
+                    control,
+                    ..Held::NONE
+                };
+                display.dispatch(Input::MouseDown(x, y, held), |frame, _| Ok(frame))?;
+                Input::MouseUp(x, y, held)
+            }
             Event::Press(id) => {
                 let node = display.host.find(id).expect(id);
                 display.host.press(node)?;
@@ -247,9 +274,12 @@ impl Desktop {
             done,
         }
     }
-    fn press(&self, window: u64, id: &'static str) {
+    fn send(&self, window: u64, event: Event) {
         let inputs = self.inputs.lock().unwrap();
-        inputs[&window].send(Event::Press(id)).unwrap();
+        inputs[&window].send(event).unwrap();
+    }
+    fn press(&self, window: u64, id: &'static str) {
+        self.send(window, Event::Press(id));
     }
     #[track_caller]
     fn see(&self, want: Shown) {
@@ -328,6 +358,48 @@ fn a_blank_link_opens_a_window_and_a_reused_page_comes_to_the_front() {
     closed.sort();
     assert_eq!(closed, [1, 2]);
     desktop.ends();
+}
+
+#[test]
+fn a_link_opens_the_window_that_it_or_the_person_names() {
+    let desktop = Desktop::launched(6);
+    desktop.press(1, "new");
+    desktop.see(Shown::Opened(2, 1, "/note/3".into()));
+    desktop.page(2, "/note/3", 0);
+    desktop.press(1, "blank");
+    desktop.see(Shown::Opened(3, 2, "/note/2".into()));
+    desktop.page(3, "/note/2", 0);
+    desktop.press(1, "reuse");
+    desktop.see(Shown::Front(3));
+    desktop.send(1, Event::Click("plain", true));
+    desktop.see(Shown::Opened(4, 3, "/note/4".into()));
+    desktop.page(4, "/note/4", 0);
+    desktop.send(1, Event::Middle("plain", "plain"));
+    desktop.see(Shown::Opened(5, 4, "/note/4".into()));
+    desktop.page(5, "/note/4", 0);
+    // A middle click opens the page of a link and runs no action. One between two links does nothing.
+    desktop.send(1, Event::Middle("plain", "both"));
+    desktop.send(1, Event::Middle("both", "both"));
+    desktop.see(Shown::Opened(6, 5, "/note/5".into()));
+    desktop.page(6, "/note/5", 0);
+    desktop.send(1, Event::Click("both", true));
+    desktop.page(1, "/", 1);
+    desktop.send(1, Event::Click("plain", false));
+    // The page below it keeps its count, which is found first.
+    desktop.page(1, "/note/4", 1);
+}
+
+#[test]
+fn the_line_of_a_route_decides_for_an_automatic_link() {
+    let desktop = Desktop::launched(3);
+    desktop.press(1, "pen");
+    desktop.see(Shown::Opened(2, 1, "/tool/pen".into()));
+    desktop.page(2, "/tool/pen", 0);
+    desktop.press(1, "brush");
+    desktop.see(Shown::Front(2));
+    desktop.page(2, "/tool/brush", 0);
+    desktop.press(1, "auto");
+    desktop.see(Shown::Opened(3, 2, "/note/6".into()));
 }
 
 #[test]

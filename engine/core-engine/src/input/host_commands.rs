@@ -54,6 +54,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         target.is_some_and(|target| self.open_link_target(url, &target).is_some())
     }
 
+    /// Ask for a new window at `url`, for a press that asks for one itself, such as a middle click.
+    #[cfg(not(exact_core_no_std))]
+    pub fn open_new_window(&mut self, url: &str) {
+        self.open_link_target(url, "_blank");
+    }
+
     pub(super) fn window_target(
         session: &Session<DATA, SELECT>,
         window: &WindowState,

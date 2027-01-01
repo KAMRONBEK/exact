@@ -170,6 +170,8 @@ impl<S: System> App<S> {
             started: clock.now(),
             clock: clock.clone(),
             held: BTreeMap::new(),
+            #[cfg(feature = "reminder-clicks")]
+            setters: BTreeMap::new(),
             reported: None,
         };
         Self {

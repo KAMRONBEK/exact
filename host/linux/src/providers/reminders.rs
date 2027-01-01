@@ -169,56 +169,6 @@ impl Package {
     }
 }
 
-/// The provider of reminders that the windows of one app share. One at a time reads and writes
-/// what is scheduled.
-#[cfg(feature = "app-windows")]
-#[derive(Clone, Default)]
-pub struct Together(Arc<std::sync::Mutex<Option<Box<dyn Service>>>>);
-
-#[cfg(feature = "app-windows")]
-impl Together {
-    /// A window that closes leaves its reminders to the others, which look this often.
-    const LOOK: std::time::Duration = std::time::Duration::from_secs(60);
-
-    fn with<T>(&self, run: impl FnOnce(&mut dyn Service) -> T) -> T {
-        // A panic ends the provider's work in one window. The others go on.
-        let mut service = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        run(&mut **service.as_mut().expect("an opened provider"))
-    }
-}
-
-#[cfg(feature = "app-windows")]
-impl Service for Together {
-    fn invoke(&mut self, ctx: &Context, operation: &str, args: &Fields) -> Result<Json, String> {
-        self.with(|service| service.invoke(ctx, operation, args))
-    }
-
-    fn tick(&mut self, ctx: &Context) -> Option<std::time::Duration> {
-        let wait = self.with(|service| service.tick(ctx));
-        Some(wait.map_or(Self::LOOK, |wait| wait.min(Self::LOOK)))
-    }
-}
-
-#[cfg(feature = "app-windows")]
-impl Package {
-    /// Let every window of the app use one provider, if this package has reminders.
-    pub fn together(self, all: &Together) -> Self {
-        if self.schema.package_id != NOTIFICATIONS {
-            return self;
-        }
-        let (all, open) = (all.clone(), self.open);
-        Self {
-            open: Box::new(move || {
-                let mut service = all.0.lock().unwrap_or_else(|e| e.into_inner());
-                service.get_or_insert_with(open);
-                drop(service);
-                Box::new(all)
-            }),
-            ..self
-        }
-    }
-}
-
 impl Context {
     /// For what a package does without a call. The numbers of calls begin with 1.
     pub(super) fn standing(

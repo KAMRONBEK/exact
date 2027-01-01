@@ -10,11 +10,11 @@ pub use exact_windows::clipboard::write_rgba;
 pub use exact_windows::launched_at_login;
 pub use exact_windows::modules::{Context, Fields, Json, Package, Sender, Service};
 use exact_windows::modules::{Services, SessionGrants, Target};
+#[cfg(feature = "reminders")]
+pub use exact_windows::reminders;
 /// The app's own window, and the shape that its page keeps.
 #[cfg(windows)]
 pub use exact_windows::{app_window, copy_screenshot, hold_shape, shaped};
-#[cfg(feature = "reminders")]
-pub use exact_windows::{modules::Together, reminders};
 pub use exact_windows_api::Runner;
 #[cfg(feature = "authored-tests")]
 pub use serde_json;
@@ -401,7 +401,7 @@ pub fn main(
     #[cfg(feature = "toast-activation")]
     let activation = reminders::Activation::default();
     #[cfg(feature = "reminders")]
-    let reminding = Together::default();
+    let reminding = std::sync::OnceLock::new();
     #[cfg(windows)]
     let folder = |app: &App| crate::folder(app).ok();
     #[cfg(not(windows))]
@@ -447,7 +447,10 @@ pub fn main(
                 if !exact_windows::app_windows::uses(plan) {
                     return Ok(linked);
                 }
-                Ok(linked.into_iter().map(|p| p.together(&reminding)).collect())
+                Ok(linked
+                    .into_iter()
+                    .map(|p| p.for_window(&reminding))
+                    .collect())
             };
             #[cfg(all(
                 any(

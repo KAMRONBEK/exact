@@ -1,5 +1,32 @@
 use super::*;
 
+/// A press of the middle button, aimed at the frame on which it went down.
+#[cfg(all(feature = "app-windows", any(windows, test)))]
+#[derive(Default)]
+pub(crate) struct Middle(std::cell::Cell<Option<Message>>);
+
+#[cfg(all(feature = "app-windows", any(windows, test)))]
+impl Middle {
+    pub fn down(&self, targets: &Targets, at: (i32, i32)) {
+        if targets.apart {
+            self.0.set(Some(targets.capture(Input::Middle(at, at))));
+        }
+    }
+
+    /// The click that ends at this point. None if its press was not here or was cancelled.
+    pub fn up(&self, at: (i32, i32)) -> Option<Message> {
+        let mut click = self.0.take()?;
+        if let Input::Middle(_, up) = &mut click.input {
+            *up = at;
+        }
+        Some(click)
+    }
+
+    pub fn cancel(&self) {
+        self.0.take();
+    }
+}
+
 impl Viewport {
     pub(super) fn accept_for<C: Sources>(&self, message: &Message) -> Option<Input> {
         let input = self.accept(message)?;
@@ -65,6 +92,8 @@ impl Viewport {
             // An element can hold the pointer, and neither message ends that.
             #[cfg(feature = "pointers")]
             Input::Wheel(..) | Input::Context(..) if message.version == 0 || stale => Input::Tick,
+            #[cfg(feature = "app-windows")]
+            Input::Middle(..) if message.version == 0 || stale => Input::Tick,
             Input::Down(..)
             | Input::Up(..)
             | Input::MouseUp(..)
@@ -283,4 +312,58 @@ pub(super) fn admit_drag<C: Sources>(plan: &Plan, writer: bool) -> Result<(), St
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "app-windows"))]
+mod middle_tests {
+    use super::*;
+
+    fn page(target: &str) -> Display {
+        let page = format!(
+            r#"routes nav:
+  home "/" Home
+component App:
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    column:
+      link "Home" href=path("home"){target}
+"#
+        );
+        let program = Program::admit(contract::compile(&page).unwrap(), "/").unwrap();
+        let targets = Targets::for_program::<()>(&program);
+        Display::start(&program, (), (100, 100), 96, targets, || {}).unwrap()
+    }
+
+    #[test]
+    fn a_middle_click_belongs_to_the_frame_of_its_press() {
+        let mut page = page(" target=\"_blank\"");
+        page.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+        let (targets, middle) = (page.targets(), Middle::default());
+        let mut click = |moved: bool| {
+            middle.down(&targets, (5, 5));
+            page.view.publish(true, moved, true);
+            page.view.accept(&middle.up((6, 5)).unwrap())
+        };
+        assert!(matches!(click(false), Some(Input::Middle((5, 5), (6, 5)))));
+        // The link that went under the pointer after the press is not the one that the person meant.
+        assert!(matches!(click(true), Some(Input::Tick)));
+    }
+
+    #[test]
+    fn a_cancelled_middle_press_is_no_click() {
+        let (targets, middle) = (page(" window=\"new\"").targets(), Middle::default());
+        middle.down(&targets, (5, 5));
+        middle.cancel();
+        assert!(middle.up((5, 5)).is_none());
+    }
+
+    #[test]
+    fn an_app_with_one_window_takes_no_middle_press() {
+        let (targets, middle) = (page("").targets(), Middle::default());
+        middle.down(&targets, (5, 5));
+        assert!(middle.up((5, 5)).is_none());
+    }
 }

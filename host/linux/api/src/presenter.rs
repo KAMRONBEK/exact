@@ -138,7 +138,7 @@ pub const POPOVERS_REPAIR: &str = "This presenter was built without `showPopover
 /// Ends the protocol of a presenter whose windows share a collection.
 pub const COLLECTION_WINDOWS: &str = "+windows";
 
-pub const COLLECTION_WINDOWS_REPAIR: &str = "This presenter was built without `openWindow` in an app with a collection. Install it again with the `collection-windows` Cargo feature.";
+pub const COLLECTION_WINDOWS_REPAIR: &str = "This presenter was built without support for multiple windows over a collection. Install it again with the `collection-windows` Cargo feature.";
 
 /// Ends the protocol of a presenter that links the pane of an `aside`.
 pub const SIDEBAR: &str = "+sidebar";
@@ -269,12 +269,6 @@ pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
     format!("{advice}.")
 }
 
-#[derive(Default)]
-pub(super) struct Commands {
-    pub editor: bool,
-    pub open_window: bool,
-}
-
 pub(super) fn shows_picker(plan: &Plan) -> bool {
     exact_core_plan::any_command(plan, |name, _| name == "showPicker")
 }
@@ -287,17 +281,12 @@ pub(super) fn editor_answers(plan: &Plan) -> bool {
         })
 }
 
-pub(super) fn commands(plan: &Plan) -> Commands {
-    let mut found = Commands {
-        editor: exact_core_plan::uses_range_frame(plan),
-        ..Default::default()
-    };
-    exact_core_plan::any_command(plan, |name, _| {
-        found.editor |= exact_core_plan::text_method(name).is_some();
-        found.open_window |= name == "openWindow";
-        found.editor && found.open_window
-    });
-    found
+/// Whether an action commands an editor of the window.
+pub(super) fn editor_commands(plan: &Plan) -> bool {
+    exact_core_plan::uses_range_frame(plan)
+        || exact_core_plan::any_command(plan, |name, _| {
+            exact_core_plan::text_method(name).is_some()
+        })
 }
 
 pub(super) fn check_geometry(plan: &Plan) -> Result<(), String> {
@@ -333,7 +322,7 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if provider.collection() && super::origin::field_actions(plan) {
         protocol.push_str("-fields");
     }
-    if provider != Provider::Plain && commands(plan).editor {
+    if provider != Provider::Plain && editor_commands(plan) {
         protocol.push_str("-editor");
     }
     if editor_answers(plan) {
@@ -344,6 +333,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if opens_browser(plan) {
         protocol.push_str("-links");
+    }
+    if links_windows(plan) {
+        protocol.push_str("-windows");
     }
     if super::remote::asks_by_post(plan) {
         protocol.push_str("-posts");
@@ -425,9 +417,14 @@ pub(super) fn window_commands(plan: &Plan) -> bool {
         || sources.any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry"))
 }
 
-/// Whether an action opens another window.
+/// Whether an action or a link opens another window.
 pub fn opens_windows(plan: &Plan) -> bool {
-    commands(plan).open_window
+    exact_core_link::plan_opens_windows(plan, &["https://"])
+}
+
+/// Whether a link opens another window.
+pub fn links_windows(plan: &Plan) -> bool {
+    exact_core_link::plan_links_windows(plan, &["https://"])
 }
 
 /// Whether several windows of the app share its collection. Only the presenter of such an app
@@ -461,7 +458,7 @@ pub(super) fn opens_beside_records(app: &App, plan: &Plan) -> Result<(), String>
         }
         false => "a collection and a route guard",
     };
-    Err(format!("An app with {one} has one window on Linux, because a sign-out reaches only the window that asks for it. Remove `openWindow` from its Linux entry."))
+    Err(format!("An app with {one} has one window on Linux, because a sign-out reaches only the window that asks for it. Remove `openWindow` and the `window` and `target` attributes on links to its pages from its Linux entry."))
 }
 
 /// Whether an element answers a secondary click. Only some presenters link the code for it.

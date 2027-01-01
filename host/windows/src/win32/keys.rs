@@ -137,3 +137,33 @@ pub fn name(message: u32, key: u16, held: Held) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// Snapshot modifiers and toggles together on the thread that took the message.
+pub unsafe fn message_keys() -> Held {
+    let mut state = [0; 256];
+    let ready = GetKeyboardState(state.as_mut_ptr()) != 0;
+    let key = |vk: u16| {
+        if ready {
+            state[usize::from(vk)]
+        } else {
+            let value = GetKeyState(vk.into());
+            (value as u8 & 1) | if value < 0 { 0x80 } else { 0 }
+        }
+    };
+    let down = |vk| key(vk) & 0x80 != 0;
+    let held = Held {
+        shift: down(VK_SHIFT),
+        control: down(VK_CONTROL),
+        alt: down(VK_MENU),
+        meta: down(VK_LWIN) || down(VK_RWIN),
+        locks: 0,
+    };
+    crate::turns::with_locks(held, key(VK_CAPITAL), key(VK_NUMLOCK), key(VK_SCROLL))
+}
+
+pub unsafe fn modifiers() -> Held {
+    Held {
+        locks: 0,
+        ..message_keys()
+    }
+}

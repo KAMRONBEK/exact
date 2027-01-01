@@ -109,6 +109,8 @@ pub(super) struct Control {
     pub hidden: bool,
     /// A button with `aria-actions`.
     pub acts: bool,
+    /// A link whose page the person can open in another window.
+    pub apart: bool,
     pub parent: Option<Target>,
     pub group: bool,
     pub passive: bool,
@@ -713,12 +715,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         exact_core_plan::visibility::outlasts_hidden(surface.engine.plan())
                     });
                 let observed = watch.hears(surface.engine);
-                let (has_details, has_actions, has_active) = *detailed.get_or_insert_with(|| {
-                    let plan = surface.engine.plan();
-                    use exact_core_plan::{access_actions, access_details, active_descendants};
-                    let active = active_descendants(plan);
-                    (access_details(plan), access_actions(plan), active)
-                });
+                let (has_details, has_actions, has_active, apart) =
+                    *detailed.get_or_insert_with(|| {
+                        let plan = surface.engine.plan();
+                        use exact_core_plan::{access_actions, access_details, active_descendants};
+                        let active = active_descendants(plan);
+                        let apart = cfg!(feature = "commands") && api::opens_windows(plan);
+                        (access_details(plan), access_actions(plan), active, apart)
+                    });
                 let mut fills = Vec::new();
                 let (staged, controls, mut dialog) = project::<MOTION>(
                     &mut fills,
@@ -751,6 +755,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         observed,
                         nests,
                         acts: has_actions,
+                        apart,
                         drawings,
                         photos,
                         #[cfg(feature = "videos")]
@@ -1369,6 +1374,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
+                #[cfg(feature = "commands")]
+                Action::Apart(t) if input::takes_press(&surface, *t, shown(*t)) => {}
                 Action::Choice(t, ..) if live(*t) => changed = true,
                 Action::Spin(t, to) if live(*t) => {
                     input::spin(host, *t, *to)?;

@@ -44,6 +44,7 @@ fn runners_that_lack_a_rule_have_a_different_protocol() {
     for rule in [
         "kept mutations in local data",
         "several windows of an app",
+        "links with a window of their own",
         "setMode",
         "hover records",
         "drags with pan",

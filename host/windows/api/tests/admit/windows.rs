@@ -32,6 +32,8 @@ component Home:
         app("openWindow(path(\"home\"))", ""),
         app("openWindow(path(\"home\"), reuse=false)", ""),
         app(stays, " target=\"_blank\""),
+        app(stays, " window=\"new\""),
+        app(stays, " window=\"reuse\""),
     ] {
         assert_eq!(admit(&opens, &framed).unwrap(), Runner::Standard);
         let refused = admit(&opens, &overlay).unwrap_err();

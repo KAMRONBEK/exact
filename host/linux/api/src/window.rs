@@ -65,13 +65,12 @@ pub(super) fn beside_decorations(plan: &Plan, drawing: bool) -> Interactions {
     use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
     use PropId::*;
     let mut drags = false;
-    let commands = presenter::commands(plan);
-    let mut collection_commands = commands.editor
+    let mut collection_commands = presenter::editor_commands(plan)
         || presenter::shows_picker(plan)
         || presenter::takes_pointers(plan)
         || presenter::text_selection(plan);
     let mut placed = false;
-    let other_commands = commands.open_window || reads_page(plan);
+    let other_commands = presenter::opens_windows(plan) || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
         match PropId::from_wire(b.id) {
             Some(Dataset) => drags |= exact_core_link::literal_gesture(plan, &b).is_some(),

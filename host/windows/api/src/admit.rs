@@ -666,10 +666,10 @@ const RUN_POINTER: &str =
     "Windows does not send `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup`, `pointercancel` or `contextmenu` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
 
 const BLANK: &str =
-    "Windows opens a link with `target=\"_blank\"` to a page of the app in another window and one to the web in the person's browser. Start its `href` with / in an app with `routes`, or with https://. Otherwise remove `target` or `window`.";
+    "Windows opens a link with `target=\"_blank\"` or `window` to a page of the app in another window, and one with `target=\"_blank\"` to the web in the person's browser. Start its `href` with / in an app with `routes`, or with https:// for the browser. Otherwise remove `target` or `window`.";
 
 const OVERLAY: &str =
-    "An overlay covers the screen, so Windows opens no other window of its app. Remove `openWindow` and `target=\"_blank\"`, or remove `\"kind\": \"overlay\"` under `host.windows.window` in app.json.";
+    "An overlay covers the screen, so Windows opens no other window of its app. Remove `openWindow`, and `target=\"_blank\"` or `window` on links, or remove `\"kind\": \"overlay\"` under `host.windows.window` in app.json.";
 
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";

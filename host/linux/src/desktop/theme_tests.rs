@@ -150,7 +150,7 @@ fn at_a_themed_desk(
             let root = tempfile::tempdir().unwrap();
             let mut app = api::describe(root.path(), &plan, false)?;
             app.name = name;
-            if exact_core_link::plan_uses_open_window(&plan) {
+            if api::opens_windows(&plan) {
                 return windows::run::<false, ()>(app, plan, LaunchUrl::default(), false, |_| {
                     Ok(())
                 });

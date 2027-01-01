@@ -351,6 +351,8 @@ impl<
 
     /// What a press on `node` does, apart from opening a menu.
     pub(super) fn run(&mut self, node: u32, event: Event) -> Result<(), String> {
+        let control =
+            matches!(&event, Event::MousePress { release, .. } if release.modifiers & 2 != 0);
         let meta = self.companion.nodes.get(&node);
         if meta.is_some_and(|m| !m.has_press && m.href.is_some()) {
             if self.engine.bubbles_presses() {
@@ -360,7 +362,7 @@ impl<
                     return Ok(());
                 }
             }
-            return self.follow_link(node);
+            return self.follow_link(node, control);
         }
         let command = meta.and_then(|m| m.dialog_command.clone());
         self.prevented = false;
@@ -391,13 +393,20 @@ impl<
         Ok(())
     }
 
-    fn follow_link(&mut self, node: u32) -> Result<(), String> {
+    /// `_control` says that the person held Control, which asks for a new window.
+    fn follow_link(&mut self, node: u32, _control: bool) -> Result<(), String> {
         let Some(path) = self.companion.node(node).and_then(|m| m.href.as_deref()) else {
             return Ok(());
         };
         if path.starts_with('/') && !path.starts_with("//") {
-            #[cfg(feature = "app-windows")]
-            if self.engine.open_link_window(node, path) {
+            #[cfg(any(
+                feature = "app-windows",
+                all(target_os = "linux", feature = "commands")
+            ))]
+            if _control && super::siblings::opens(self.engine.plan()) {
+                self.engine.open_new_window(path);
+                return self.settle();
+            } else if self.engine.open_link_window(node, path) {
                 return self.settle();
             }
             let fragment = path.split_once('#').map(|(_, part)| part.to_owned());

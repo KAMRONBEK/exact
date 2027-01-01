@@ -915,6 +915,10 @@ impl Native {
                 let menu = c.menu.clone();
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 let link = c.link.clone();
+                #[cfg(feature = "commands")]
+                if c.apart {
+                    pressed::middle(button.upcast_ref(), target, &tx);
+                }
                 let click = move |_button: &Button| {
                     let release = release.as_ref().and_then(|read| read());
                     #[cfg(all(feature = "commands", feature = "origin"))]

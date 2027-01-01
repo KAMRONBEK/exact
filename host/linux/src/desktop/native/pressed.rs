@@ -184,7 +184,7 @@ fn listen(widget: &Widget, c: &Control, tx: &Sender<Action>) {
     let clicks = Rc::<aim::Clicks>::default();
     let target = c.target;
     clicks.follow(&gesture);
-    let (input, mouse) = (tx.clone(), c.meta.mouse_press);
+    let (input, mouse) = (tx.clone(), aim::hears_mouse(c));
     gesture.connect_released(move |gesture, _, x, y| {
         let widget = gesture.widget().filter(|w| w.contains(x, y));
         let Some(widget) = widget.filter(|w| !concealed(w)) else {
@@ -197,9 +197,29 @@ fn listen(widget: &Widget, c: &Control, tx: &Sender<Action>) {
         let _ = input.send(action);
     });
     widget.add_controller(gesture);
+    #[cfg(feature = "commands")]
+    if c.apart {
+        middle(widget, target, tx);
+    }
     if stops(c) {
         press_by_key(widget, c.role != Role::Link);
     }
+}
+
+/// Hear a middle click on a link, which asks for its page in a new window.
+#[cfg(feature = "commands")]
+pub(super) fn middle(link: &Widget, target: Target, tx: &Sender<Action>) {
+    let gesture = gtk4::GestureClick::new();
+    gesture.set_button(gdk::BUTTON_MIDDLE);
+    let input = tx.clone();
+    gesture.connect_released(move |gesture, _, x, y| {
+        let inside = gesture.widget().filter(|w| w.contains(x, y));
+        if inside.is_some_and(|w| !concealed(&w)) {
+            gesture.set_state(gtk4::EventSequenceState::Claimed);
+            let _ = input.send(Action::Apart(target));
+        }
+    });
+    link.add_controller(gesture);
 }
 
 /// Whether a key belongs to a shortcut of the app or the desktop.

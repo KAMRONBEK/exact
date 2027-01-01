@@ -1,4 +1,4 @@
-//! One reminder service for all the windows of an app (LLP 1231.000 D29).
+//! One reminder service for all the windows of an app (LLP 1231.000 D29, LLP 1271.008 D14).
 //!
 //! Each window calls it through a worker of its own, so a window replaces and withdraws what
 //! another one posted, and a reminder outlives the window that set it.
@@ -30,6 +30,9 @@ struct Owner {
     /// Tells the clock that a call may have changed what is due next. `None` until a window
     /// starts the clock.
     changed: Mutex<Option<mpsc::Sender<()>>>,
+    /// Each window that started or joined the clock.
+    #[cfg(feature = "reminder-clicks")]
+    windows: Mutex<Vec<Opener>>,
 }
 
 impl Owner {
@@ -41,8 +44,17 @@ impl Owner {
 
     /// Show what is due while any window is open, whichever of them set it.
     fn start_clock(self: &Arc<Self>, from: &Context) {
+        #[cfg(feature = "reminder-clicks")]
+        if let Some(window) = &from.opener {
+            // A worker ticks again after each call.
+            let mut windows = self.windows.lock().unwrap();
+            if !windows.iter().any(|known| known.0.ptr_eq(&window.0)) {
+                windows.push(window.clone());
+            }
+        }
         let mut started = self.changed.lock().unwrap();
-        if started.is_some() {
+        if let Some(changed) = &*started {
+            let _ = changed.send(());
             return;
         }
         let (changed, changes) = mpsc::channel();
@@ -55,20 +67,29 @@ impl Owner {
         );
         let owner = Arc::downgrade(self);
         let clock = thread::Builder::new().name("reminders".into());
-        if let Err(e) = clock.spawn(move || tick(&owner, &context, &changes)) {
+        if let Err(e) = clock.spawn(move || tick(&owner, context, &changes)) {
             eprintln!("Reminders with a time cannot show. {e}");
         }
     }
 }
 
-fn tick(owner: &Weak<Owner>, context: &Context, changes: &mpsc::Receiver<()>) {
+#[cfg_attr(not(feature = "reminder-clicks"), allow(unused_mut))]
+fn tick(owner: &Weak<Owner>, mut context: Context, changes: &mpsc::Receiver<()>) {
     loop {
-        let Some(Ok(wait)) = owner
-            .upgrade()
-            .map(|owner| owner.run(|service| service.tick(context)))
-        else {
+        let Some(owner) = owner.upgrade() else {
             return;
         };
+        // For a reminder whose own window has closed, or that an earlier run set.
+        #[cfg(feature = "reminder-clicks")]
+        {
+            let mut windows = owner.windows.lock().unwrap();
+            windows.retain(Opener::live);
+            context.opener = windows.first().cloned();
+        }
+        let Ok(wait) = owner.run(|service| service.tick(&context)) else {
+            return;
+        };
+        drop(owner);
         let changed = match wait {
             Some(wait) => changes.recv_timeout(wait),
             None => changes.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -109,8 +130,20 @@ impl Package {
             owner: Arc::new(Owner {
                 shown: Mutex::new(Shown::Closed(Some(self.open))),
                 changed: Mutex::default(),
+                #[cfg(feature = "reminder-clicks")]
+                windows: Mutex::default(),
             }),
         }
+    }
+
+    /// As [`Self::shared`], for a host that links the packages of each window again. The first
+    /// window supplies the service of `all`.
+    #[cfg(feature = "app-windows")]
+    pub fn for_window(self, all: &std::sync::OnceLock<SharedPackage>) -> Self {
+        if self.schema.package_id != NOTIFICATIONS {
+            return self;
+        }
+        all.get_or_init(|| self.shared()).package()
     }
 }
 

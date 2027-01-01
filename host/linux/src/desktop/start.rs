@@ -642,7 +642,7 @@ pub(super) fn show_providers(
     } = launch;
     admit(&mut app, &plan, &entry, dev)?;
     if api::opens_windows(&plan) {
-        return Err("This program shows one window of the app. Remove `openWindow` from its Linux entry, or open the app that `exact build linux` makes.".into());
+        return Err("This program shows one window of the app. Remove `openWindow`, and `window` and `target` on links to its pages, from its Linux entry. Or open the app that `exact build linux` makes.".into());
     }
     let catalogue = vector::decode(&app)?;
     #[cfg(feature = "queries")]

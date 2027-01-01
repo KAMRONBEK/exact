@@ -73,6 +73,21 @@ component App:
     .unwrap();
     let bare = describe(root.path(), &simple, false).unwrap();
     assert_eq!(bare.provider(&simple), Provider::Commands);
+    let link = contract::compile(
+        r#"routes nav:
+  home "/"
+component App:
+  view:
+    link "Another" href="/" window="new"
+"#,
+    )
+    .unwrap();
+    let linked = describe(root.path(), &link, false).unwrap();
+    assert_eq!(linked.provider(&link), Provider::Commands);
+    // An earlier presenter would leave the link without its window.
+    let bytes = encode(&linked, &link).unwrap();
+    let said = |part: &[u8]| bytes.windows(part.len()).any(|w| w == part);
+    assert!(said(b"commands-v8-windows"));
     let (_, hello) = super::app("hello");
     assert_eq!(
         describe(root.path(), &hello, false)

@@ -129,10 +129,15 @@ pub fn plan_uses_hrefs(p: &Plan) -> bool {
         .any(|b| b.is_prop(PropId::Href) && may_supply(p, &b, external))
 }
 
-fn targets_blank(p: &Plan, node: &NodesRow) -> bool {
+/// Whether a link has a `target` and `known` takes each one that it can have.
+fn targets(p: &Plan, node: &NodesRow, known: impl Fn(&str) -> bool) -> bool {
     node_bindings(p, node)
         .find(|b| b.is_prop(PropId::Target))
-        .is_some_and(|b| !may_supply(p, &b, |word| !word.eq_ignore_ascii_case("_blank")))
+        .is_some_and(|b| !may_supply(p, &b, |word| !known(word)))
+}
+
+fn blank(target: &str) -> bool {
+    target.eq_ignore_ascii_case("_blank")
 }
 
 /// Whether `known` takes the start of each address that a link can have. `unknown` answers for an
@@ -154,19 +159,21 @@ fn leads(p: &Plan, node: &NodesRow, unknown: bool, known: impl Fn(&str) -> bool)
 pub fn opens_browser(p: &Plan, node: &NodesRow, schemes: &[&str]) -> bool {
     let on_the_web = |address: &str| schemes.iter().any(|scheme| address.starts_with(scheme));
     // Without routes, no address leads into the app.
-    targets_blank(p, node) && leads(p, node, p.router.is_none(), on_the_web)
+    targets(p, node, blank) && leads(p, node, p.router.is_none(), on_the_web)
 }
 
-/// As [`opens_browser`], for a host that opens a page of the app in a window of its own.
+/// As [`opens_browser`], for a host that opens a page of the app in a window of its own. A link with
+/// `window="new"`, `"reuse"` or `"auto"` names such a window and leads only to a page.
 pub fn opens_apart(p: &Plan, node: &NodesRow, schemes: &[&str]) -> bool {
-    let known = |address: &str| {
-        (address.starts_with('/') && !address.starts_with("//"))
-            || schemes.iter().any(|scheme| address.starts_with(scheme))
-    };
     if p.router.is_none() {
         return opens_browser(p, node, schemes);
     }
-    targets_blank(p, node) && leads(p, node, true, known)
+    let page = |address: &str| address.starts_with('/') && !address.starts_with("//");
+    let known =
+        |address: &str| page(address) || schemes.iter().any(|scheme| address.starts_with(scheme));
+    let window = |target: &str| matches!(target, "_exact_new" | "_exact_reuse" | "_exact_auto");
+    targets(p, node, blank) && leads(p, node, true, known)
+        || targets(p, node, window) && leads(p, node, true, page)
 }
 
 /// Whether the element is the app's search tab and its `rel` says nothing else. A host that draws

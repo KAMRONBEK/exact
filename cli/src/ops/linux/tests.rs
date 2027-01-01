@@ -256,6 +256,26 @@ fn an_action_that_awaits_a_motion_requires_presenter_verification() {
     assert!(verified("    motion(\"card\", then=count)\n"));
 }
 
+#[test]
+fn a_link_to_another_window_requires_presenter_verification() {
+    let verified = |target| {
+        let plan = contract::compile(&format!(
+            "routes nav:\n  home \"/\" Home\ncomponent App:\n  view:\n    column:\n      outlet\ncomponent Home:\n  view:\n    link \"Again\" href=\"/\" {target}\n"
+        ))
+        .unwrap();
+        super::plan_needs_verification(&plan)
+    };
+    assert!(!verified(""));
+    for target in [
+        "target=\"_blank\"",
+        "window=\"new\"",
+        "window=\"reuse\"",
+        "window=\"auto\"",
+    ] {
+        assert!(verified(target), "{target}");
+    }
+}
+
 /// An installed presenter can be older than the CLI, with the same protocol.
 #[test]
 fn seeded_a_read_with_a_header_asks_the_presenter_whether_it_can_open_the_app() {

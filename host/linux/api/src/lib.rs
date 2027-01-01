@@ -247,11 +247,11 @@ pub use window::{
 use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
-    clock, context_menus, context_part, context_presenter, field_groups, keeps_pictures, menus,
-    module_commands, opens_windows, popover_actions, reads_formats, shares_collection, sidebar,
-    unsupported, DataWindow, MotionWindow, CLIENT, CLIENT_REPAIR, CLOCK, CLOCK_REPAIR,
-    COLLECTION_WINDOWS, COLLECTION_WINDOWS_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS,
-    DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR,
+    clock, context_menus, context_part, context_presenter, field_groups, keeps_pictures,
+    links_windows, menus, module_commands, opens_windows, popover_actions, reads_formats,
+    shares_collection, sidebar, unsupported, DataWindow, MotionWindow, CLIENT, CLIENT_REPAIR,
+    CLOCK, CLOCK_REPAIR, COLLECTION_WINDOWS, COLLECTION_WINDOWS_REPAIR, CONTEXT, CONTEXT_REPAIR,
+    DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR,
     OPEN_REPLY_REPAIR, ORIENTATION, ORIENTATION_REPAIR, PICTURES, PICTURES_REPAIR, POPOVERS,
     POPOVERS_REPAIR, READER, READER_REPAIR, REFRESH, REFRESH_REPAIR, SIDEBAR, SIDEBAR_REPAIR,
     TRANSFERS, TRANSFERS_REPAIR, TRAY, TRAY_REPAIR,
@@ -724,7 +724,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut photo_scales = std::collections::BTreeSet::new();
     let mut gestured = std::collections::BTreeSet::new();
     let mut panes = std::collections::BTreeSet::new();
-    let mut browser_links = std::collections::BTreeSet::new();
+    let mut apart = std::collections::BTreeSet::new();
     let mut search_tabs = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
     let hints = hints::named(p);
@@ -848,8 +848,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             (n.bindings.iter().map(|id| p.binding(id)))
                 .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
         };
-        if exact_core_plan::opens_browser(p, &n, &["https://"]) {
-            browser_links.extend(n.bindings.iter().map(|id| id.0));
+        if exact_core_plan::opens_apart(p, &n, &["https://"]) {
+            apart.extend(n.bindings.iter().map(|id| id.0));
         }
         if exact_core_plan::marks_search_tab(p, &n) {
             search_tabs.extend(n.bindings.iter().map(|id| id.0));
@@ -1179,10 +1179,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     return Ok(());
                 }
                 if prop == Target {
-                    if browser_links.contains(&(index as u32)) {
+                    if apart.contains(&(index as u32)) {
                         return Ok(());
                     }
-                    return Err(r#"Linux opens a link with `target="_blank"` in the person's browser. Start its `href` with https://, or remove `target` or `window`"#.into());
+                    return Err(r#"Linux opens a link with `target="_blank"` or `window` to a page of the app in another window, and one with `target="_blank"` to the web in the person's browser. Start its `href` with / in an app with `routes`, or with https:// for the browser. Otherwise remove `target` or `window`"#.into());
                 }
                 if !vocabulary::property(prop) && prop.widget_aria().is_none() {
                     if let Some(why) = exact_core_plan::spin_value_refusal(&b, "Linux") {

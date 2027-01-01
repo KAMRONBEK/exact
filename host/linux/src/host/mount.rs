@@ -137,7 +137,11 @@ impl<
             );
             calls
         };
-        let clicks = engine.plan().reads_mouse_record().then(Box::default);
+        let clicks = engine.plan().reads_mouse_record();
+        // A link asks whether Control was held.
+        #[cfg(feature = "app-windows")]
+        let clicks = clicks || super::siblings::opens(engine.plan());
+        let clicks = clicks.then(Box::default);
         #[cfg(feature = "field-ranges")]
         let ranges =
             exact_core_plan::native_tables::popover_range(engine.plan()).then(Box::default);

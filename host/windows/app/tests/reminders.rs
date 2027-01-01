@@ -562,7 +562,7 @@ fn seeded_a_reply_after_exit_reaches_the_first_frame_once() {
 fn two_windows_share_the_reminders_of_their_app() {
     let dir = tempfile::tempdir().unwrap();
     let active = listening(dir.path());
-    let all = Together::default();
+    let all = std::sync::OnceLock::new();
     let (send, changed) = mpsc::channel();
     let open = |toasts: &Arc<Mutex<_>>| {
         let screen = Screen {
@@ -572,7 +572,7 @@ fn two_windows_share_the_reminders_of_their_app() {
         };
         let service = Box::new(Reminders(screen));
         let clicks = Some((active.clone(), "Start page"));
-        open_with(service, "/", BUTTONS, clicks, |p| p.together(&all))
+        open_with(service, "/", BUTTONS, clicks, |p| p.for_window(&all))
     };
     let [first, second] = [(); 2].map(|()| Arc::<Mutex<BTreeMap<_, _>>>::default());
     let mut windows = [open(&first), open(&second)];

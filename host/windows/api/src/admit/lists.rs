@@ -305,6 +305,7 @@ pub(super) const STANDARD: &[&str] = &[
     "fitted frames",
     "links to the browser",
     "several windows of an app",
+    "links with a window of their own",
     "search tabs",
     "a client header to loopback",
     "a page that asks with POST",

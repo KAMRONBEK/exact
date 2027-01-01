@@ -72,6 +72,8 @@ pub(super) struct Pictures<'a> {
     pub nests: bool,
     /// Whether an element of the app has `aria-actions`.
     pub acts: bool,
+    /// Whether the app opens other windows.
+    pub apart: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
     #[cfg(feature = "videos")]
@@ -191,6 +193,7 @@ pub(super) fn project<const MOTION: bool>(
         observed,
         nests,
         acts,
+        apart,
         mut drawings,
         mut photos,
         #[cfg(feature = "videos")]
@@ -1139,6 +1142,7 @@ pub(super) fn project<const MOTION: bool>(
             acts: acts
                 && matches!(kind, Kind::Button | Kind::Pressable)
                 && companion.names_actions(host.engine, node),
+            apart: apart && meta.href.is_some(),
             multiline,
             state: authored.state,
             value: authored.value,

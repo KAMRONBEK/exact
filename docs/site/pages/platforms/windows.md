@@ -178,7 +178,7 @@ One page covers all displays, at one scale. The check refuses `width`, `height`,
 
 ## Open another window
 
-In an app with `routes`, `openWindow()` and a link with `target="_blank"` open a page of the app in another window. Each window has its own page, history, state and title. Run this app, press **New window** and count in both:
+In an app with `routes`, `openWindow()` and a link with `target="_blank"` or `window="new"` open a page of the app in another window. Each window has its own page, history, state and title. Run this app, press **New window** and count in both:
 
 ```contract
 routes nav:
@@ -212,9 +212,9 @@ component Note(id: string):
       button "Done" press=done
 ```
 
-**Done** closes only the note. The app ends with its last window. [Open more than one window](../windows.md) covers `reuse=`, a route's `window=`, and what the windows share.
+**Done** closes only the note. The app ends with its last window. [Open more than one window](../windows.md) covers `reuse=`, a route's `window=`, and what the windows share. In such an app, a person can also [hold Control or press the middle button](../windows.md#open-a-window-from-a-link-on-linux-and-windows) on any link to a page.
 
-If the app posts reminders, a click on a saved reminder goes to the oldest window still open. Try posting one from the first window, pressing **New window** and closing the first. The second window now receives the click. Under `exact dev`, a click belongs to the window that posted the reminder and does nothing once that window closes.
+If the app posts reminders, a click on a saved reminder goes to the oldest window still open. Try posting one from the first window, pressing **New window** and closing the first. The second window now receives the click. Under `exact dev`, a click belongs to the window that posted the reminder and does nothing once that window closes. A reminder whose time comes after that goes to the oldest open window too.
 
 Background file transfers from compiled app code belong to the app. Start a download, open a second window and look up the same transfer ID there. You can follow it to completion even if you close the first window.
 

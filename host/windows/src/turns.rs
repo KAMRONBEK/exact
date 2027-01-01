@@ -416,6 +416,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             };
             host.pointer_release(hit, at, held)?;
         }
+        #[cfg(feature = "app-windows")]
+        Input::Middle(down, up) => {
+            let [down, up] =
+                [down, up].map(|(x, y)| pointer_positions(host, view.as_deref(), x, y).0);
+            host.middle_click(down, up)?;
+        }
         Input::Context(at, held, pointer) => {
             let at = at.map(|(x, y)| pointer_positions(host, view.as_deref(), x, y));
             host.context_menu(at.map(Into::into), held, pointer)?;
