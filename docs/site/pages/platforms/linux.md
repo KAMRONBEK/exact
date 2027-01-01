@@ -551,7 +551,7 @@ An app that puts [its own controls in a sidebar](../navigation.md#tabs) with `as
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,custom-sidebar,wayland-desktop --bins
 ```
 
-An app with native modules or `copyText` needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps has such a sidebar.
+An app with native modules, `copyText` or [compiled app code](../compiled-app-code.md) needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps has such a sidebar.
 
 ## Start a command-line tool
 

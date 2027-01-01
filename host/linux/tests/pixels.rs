@@ -402,6 +402,8 @@ fn disagreements(source: &str, page: &str) -> Vec<(u32, u32)> {
     out
 }
 
+// `toggles` draws a switch of its own, which `palette_tests` covers.
+#[cfg(not(feature = "toggles"))]
 #[test]
 fn the_switch_thumb_follows_the_checked_state() {
     let source = r#"component App:
@@ -436,6 +438,8 @@ fn the_switch_thumb_follows_the_checked_state() {
     assert_eq!(frame.pixel(10, 30), ink);
 }
 
+// `toggles` draws a switch of its own, which `palette_tests` covers.
+#[cfg(not(feature = "toggles"))]
 #[test]
 fn the_switch_thumb_shares_the_scaled_clip_and_disabled_ink() {
     use exact_linux::frame::Grid;
