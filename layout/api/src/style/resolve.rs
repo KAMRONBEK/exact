@@ -82,6 +82,15 @@ impl BoxStyle {
         ratio.transfer(from - e[1 - to], width) + e[to]
     }
 
+    /// The least height `min` of a box with a ratio. If it is only that of its edges, it leaves out
+    /// the scrollbar: browsers take that from the content, so an empty box gets no size from it.
+    pub fn least_ratio_height(&self, min: LayoutUnit, edges: [LayoutUnit; 2]) -> LayoutUnit {
+        match self.min_size[1].is_auto() && min == edges[1] {
+            true => min - self.gutter_extent(1),
+            false => min,
+        }
+    }
+
     /// A non-scrollable axis can use its content for an automatic minimum.
     /// The formatting context decides when that minimum applies.
     pub fn automatic_content_minimum(&self, axis: usize) -> bool {
@@ -509,7 +518,7 @@ impl InlineTransfer {
         };
         Self {
             size: block.map(transfer),
-            limits: [transfer(lo), upper],
+            limits: [transfer(style.least_ratio_height(lo, edges)), upper],
             content_minimum: style.ratio_can_grow_to_content(0),
         }
     }

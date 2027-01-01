@@ -104,3 +104,44 @@ fn a_row_of_equal_ratios_keeps_no_old_answer_after_a_new_size() {
     ];
     assert_fresh(page, &edits.map(|size| Edit::Style(3, tile(size))));
 }
+
+/// A horizontal scrollbar takes its height from the content of a box with a ratio. An empty one has
+/// no size, and one with content is as wide as that, as in Chromium and Firefox.
+#[test]
+fn a_scrollbar_gives_a_box_with_a_ratio_no_least_size() {
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        let mut scroller = style(display);
+        scroller.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        scroller.overflow = [Overflow::Auto, Overflow::Hidden];
+        scroller.scrollbar_gutter.bottom = units(12);
+        let mut around = style(Display::Flex);
+        around.align_self = AlignSelf::FlexStart;
+        let items = vec![
+            node(
+                around,
+                vec![node(scroller, vec![text(style(Display::Block), 5)])],
+            ),
+            node(style(Display::Block), vec![]),
+        ];
+        let root = node(
+            style(Display::Block),
+            vec![node(style(Display::Flex), items)],
+        );
+        let small = sized(LengthValue::Px(5.), LengthValue::Px(4.));
+        for (edits, side) in [
+            (vec![Edit::Move(4, 5, 0)], 0),
+            (vec![Edit::Remove(4)], 0),
+            (vec![Edit::Remove(4), Edit::Add(3, small)], 5),
+        ] {
+            assert_fresh(root.clone(), &edits);
+            for how in [Lay::Fresh, Lay::FreshInSteps] {
+                let size = turns(&in_width(320), &root, &edits, how).0[0][3].2;
+                let wanted = LayoutSize {
+                    width: units(side),
+                    height: units(side),
+                };
+                assert_eq!(size, wanted, "{display:?}");
+            }
+        }
+    }
+}

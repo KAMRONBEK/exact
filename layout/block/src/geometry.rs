@@ -276,6 +276,7 @@ impl Metrics {
             return Ok(());
         };
         let edges = self.edges;
+        self.min[1] = s.least_ratio_height(self.min[1], edges);
         let raw = |value, to| s.transfer_border_size(r, edges, to, value);
         if let [None, Some(h)] = self.size {
             if !sp.ignore_own_size[0] {
