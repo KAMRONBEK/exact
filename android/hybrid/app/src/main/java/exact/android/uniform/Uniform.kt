@@ -35,6 +35,8 @@ private const val LACKS_MS = 500L
 
 /** How often the pixels of pictures are let go while pages are drawn. A scroll brings many, and each is a megabyte. */
 private const val PIXELS_MS = 250L
+/** The most device pixels that the picture of a control that moves has, as that is drawn and copied for each refresh. */
+private const val LARGE = 1 shl 18
 
 internal object DecoderNative {
     /** Whether the renderer's library is here, which has these. */
@@ -69,7 +71,7 @@ internal object UniformNative {
     @JvmStatic external fun looks(view: Long, looks: IntArray)
     @JvmStatic external fun fields(view: Long, nodes: IntArray)
     @JvmStatic external fun lacks(view: Long, node: Int): Boolean
-    @JvmStatic external fun field(view: Long, node: Int, bitmap: Bitmap)
+    @JvmStatic external fun field(view: Long, node: Int, bitmap: Bitmap, moves: Boolean)
     @JvmStatic external fun controls(view: Long): IntArray
     @JvmStatic external fun face(view: Long, revision: Long): String?
     @JvmStatic external fun font(view: Long, face: String, file: ByteBuffer?, index: Int, axes: String)
@@ -478,12 +480,13 @@ internal class UniformPage {
         if (KEYBOARD_MOTION) place(scene)
         val moves = moves(host)
         if (HOVER_LOOK) giveLooks(host, top)
-        controls.renew(host, view, ids)
+        val isWhole = screen?.takes(canvas) == true
+        controls.renew(host, view, ids, isWhole && ids.size == still.size + slid)
         if (BOUND_DASHES) {
             val still = MOTION_TRANSACTION && scene.still || !ValueAnimator.areAnimatorsEnabled()
             UniformNative.course(view, SystemClock.uptimeMillis(), still)
         }
-        whole(host, canvas, ground, density, moves)?.let { return it }
+        if (isWhole) whole(host, canvas, ground, density, moves)?.let { return it }
         val news = withControls(host) {
             UniformNative.refresh(view, top, scene.revision, host.width, host.height, density, host.isDarkMode, ground, moves)
         }
@@ -526,7 +529,7 @@ internal class UniformPage {
 
     /** Shows the page as a whole frame. False if the host draws this one, and null if the page is to be in parts. */
     private fun whole(host: ExactCanvasView, canvas: Canvas, ground: Int, density: Float, moves: IntArray): Boolean? {
-        val screen = screen?.takeIf { host === page && it.takes(canvas) } ?: return null
+        val screen = screen ?: return null
         // While the splash screen goes, the window has a background of its own, which this is beneath.
         val colour = if (ground == 0) host.themeState.surfaceArgb(host.isDarkMode) else ground
         if (!windowed) UniformNative.window(view, window?.surface)
@@ -534,7 +537,8 @@ internal class UniformPage {
         screen.fields.give(view)
         val pulled = if (host.edges.active) host.activeScrollId else 0
         if (pulled != 0) screen.pull(pulled)
-        val news = if (ids.size > still.size + slid) -1 else withControls(host) {
+        val isSlid = ids.size == still.size + slid
+        val news = if (!isSlid) -1 else withControls(host) {
             UniformNative.whole(
                 view, host.scene.revision, host.width, host.height, density, host.isDarkMode, colour, moves,
                 pulled, screen.pulledX, screen.pulledY, if (screen.shows) screen.due else 0, screen.by, screen.refresh,
@@ -542,7 +546,7 @@ internal class UniformPage {
         }
         if (news < 0) {
             val drew = screen.shows
-            screen.leave()
+            if (isSlid) screen.refused() else screen.leave()
             // The window draws the page then.
             return if (drew) true else null
         }
@@ -865,24 +869,28 @@ internal class UniformPage {
         if (SHARED_ELEMENTS) scene.shared.forEachHidden(scene) { ids.add(it) }
         if (PRESS_FEEDBACK) host.press?.forEachPressed { ids.add(it) }
         if (TEXT_SELECTION) scene.forEachSelected(host) { ids.add(it.id) }
-        // A control that moves by itself, or with a finger, is drawn by the host for each refresh.
+        val slides = { id: Int -> if (ids.add(id) && slides(host, id)) slid++ }
+        controls.moving.clear()
+        val density = host.primitives.density
+        val turns = { node: SceneNode ->
+            controls.moving.add(node.id)
+            if (node.shownWidth * node.shownHeight * density * density <= LARGE) slides(node.id) else ids.add(node.id)
+        }
+        // The host draws a control that moves by itself, or with a finger, for each refresh: all of it, or its picture.
         if (PROGRESS && ValueAnimator.areAnimatorsEnabled()) {
-            val density = host.primitives.density
-            scene.forEachRing(host.width / density, host.height / density, host.renderRootOverride) { ids.add(it.id) }
+            scene.forEachRing(host.width / density, host.height / density, host.renderRootOverride) { turns(it) }
         }
         if (IMAGE_FADES) {
-            val density = host.primitives.density
             scene.forEachStandIn(host.width / density, host.height / density, host.renderRootOverride, known::shows) { ids.add(it.id) }
         }
-        if (TOGGLES) scene.forEachTurn { ids.add(it.id) }
-        if (SLIDERS) scene.slides?.let { ids.add(it.id) }
+        if (TOGGLES) scene.forEachTurn { turns(it) }
+        if (SLIDERS) scene.slides?.let { turns(it) }
         if (LAYOUT_MOTION) scene.layoutMotion.forEachNode { if (scene.nodes[it]?.animatingLayout == true) ids.add(it) }
         if (MATERIAL_BACKDROPS) {
             blurred.clear()
             host.primitives.addBlurred(host, blurred)
             ids.addAll(blurred)
         }
-        val slides = { id: Int -> if (ids.add(id) && slides(host, id)) slid++ }
         scene.transforms.forEachSticky(slides)
         // The renderer gives a box with an animation a surface also while that rests.
         if (KEYFRAMES) for (id in scene.motionIds) if (scene.nodes[id]?.hasKeyframes == true) slides(id)
@@ -899,7 +907,6 @@ internal class UniformPage {
             back?.incomingNodeIds?.forEach { ids.add(it) }
         }
         if (ids.any { scene.nodes[it] == null }) ids.removeAll { scene.nodes[it] == null }
-        val density = host.resources.displayMetrics.density
         val moves = IntArray(ids.size * 4)
         var at = 0
         for (id in ids) {
@@ -917,7 +924,8 @@ internal class UniformPage {
     private fun slides(host: ExactCanvasView, id: Int): Boolean {
         val node = host.scene.nodes[id] ?: return false
         val moved = host.gestureTransform(id)
-        return !node.isHosts && moved.drawnOpacity(node.opacity) >= 1f && !host.scene.transforms.hasAuthoredTransform(id) &&
+        if (node.isHosts && !node.isDrawnControl || LAYOUT_MOTION && node.animatingLayout) return false
+        return moved.drawnOpacity(node.opacity) >= 1f && !host.scene.transforms.hasAuthoredTransform(id) &&
             (moved == null || moved.heightOverride.isNaN() && !moved.unfaded().hasNonIdentity())
     }
 

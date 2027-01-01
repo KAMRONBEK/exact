@@ -45,7 +45,7 @@ internal class FieldPictures {
             val (width, height) = node.bounds.width to node.bounds.height
             if (width <= 0 || height <= 0) continue
             if (!editor.stale && editor.width == width && editor.height == height && !UniformNative.lacks(view, node.id)) continue
-            UniformNative.field(view, node.id, draw(editor, width, height))
+            UniformNative.field(view, node.id, draw(editor, width, height), false)
         }
     }
 

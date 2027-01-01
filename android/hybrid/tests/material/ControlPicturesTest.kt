@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.os.SystemClock
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
@@ -66,7 +67,7 @@ class ControlPicturesTest {
     }
 
     @Test fun onlyAControlThatLooksDifferentIsDrawnAgain() {
-        fun changed(moves: Set<Int> = emptySet()) = pictures.changed(canvas, moves).map { it.id }
+        fun changed(moves: Set<Int> = emptySet(), whole: Boolean = false) = pictures.changed(canvas, moves, whole).map { it.id }
         assertEquals("The renderer has none", emptyList<Int>(), changed())
         for (node in all) pictures.picture(canvas, node)
         assertEquals(emptyList<Int>(), changed())
@@ -77,8 +78,22 @@ class ControlPicturesTest {
         bar.textColor = Color.RED
         assertEquals("As under a pointer", listOf(bar.id), changed())
         assertEquals("The host draws it where it moves", emptyList<Int>(), changed(setOf(bar.id)))
+        assertEquals("A whole frame has its picture", listOf(bar.id), changed(setOf(bar.id), whole = true))
+        pictures.picture(canvas, bar)
+        assertEquals("It is moved as it is", emptyList<Int>(), changed(setOf(bar.id), whole = true))
+        pictures.moving.add(bar.id)
+        for (frame in 1..2) assertEquals("Each whole frame has its own", listOf(bar.id), changed(setOf(bar.id), whole = true))
+        pictures.moving.clear()
+        assertEquals(emptyList<Int>(), changed())
         scene.nodes.remove(bar.id)
         assertEquals("It is gone", emptyList<Int>(), changed())
+    }
+
+    @Test fun theRingOfAPictureTurns() {
+        val ring = node(7, KIND_PROGRESS)
+        val first = pictures.picture(canvas, ring).copy(Bitmap.Config.ARGB_8888, false)
+        SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 300)
+        assertFalse(first.sameAs(pictures.picture(canvas, ring)))
     }
 
     @Test fun aControlThatMovesByItselfIsDrawnByTheHost() {
@@ -93,7 +108,9 @@ class ControlPicturesTest {
         switch.flags = 0
         scene.trackToggle(switch)
         assertEquals(listOf(ring.id, switch.id), moving())
+        pictures.picture(canvas, switch)
         scene.turnToggles(0, animated = false)
         assertEquals(listOf(ring.id), moving())
+        assertEquals("Its picture is of how it turned", listOf(switch.id), pictures.changed(canvas, emptySet(), whole = true).map { it.id })
     }
 }

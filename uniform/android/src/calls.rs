@@ -183,6 +183,7 @@ pub extern "system" fn Java_exact_android_UniformNative_open(
                 by: [0.; 2],
                 fill: None,
                 fields: false,
+                face: false,
             };
             view.colours(palette);
             let tiles = view.tiles();
@@ -550,7 +551,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_lacks(
     unsafe { held(view) }.lacks_field(node as u32)
 }
 
-/// Gives a picture of one of them.
+/// Gives a picture of one of them, or of a control, which has another for each frame while it `moves`.
 ///
 /// # Safety
 /// The view is open.
@@ -561,10 +562,11 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_field(
     view: jlong,
     node: jint,
     bitmap: JObject,
+    moves: jboolean,
 ) {
     env.with_env(|env| -> jni::errors::Result<_> {
         if let Some(bitmap) = Bitmap::of(env, &bitmap)? {
-            unsafe { held(view) }.draw_field(node as u32, &bitmap);
+            unsafe { held(view) }.draw_field(node as u32, &bitmap, moves);
         }
         Ok(())
     })

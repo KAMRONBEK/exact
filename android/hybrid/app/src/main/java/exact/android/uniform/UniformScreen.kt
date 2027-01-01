@@ -63,6 +63,8 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     private var places = 0
     /** Until when the canvas draws the page itself. */
     private var until = 0L
+    /** How often the renderer has refused a whole frame since the last one. */
+    private var refusals = 0
 
     private val clock = Choreographer.getInstance()
     // A message that waits for no layout, as the window can have asked for one.
@@ -185,6 +187,16 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     /** The window system has a whole frame, before the window's next one. */
     fun show() {
         shows = true
+        refusals = 0
+    }
+
+    /**
+     * The renderer found something that it cannot show in a whole frame. Mostly that stays for as long as the page does, so
+     * it is asked after twice as long each time.
+     */
+    fun refused() {
+        leave(CALM_MS shl refusals)
+        refusals = minOf(refusals + 1, 3)
     }
 
     /** Has the canvas draw the page from its next frame on, and for so long. */

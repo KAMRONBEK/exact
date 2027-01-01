@@ -18,6 +18,8 @@ pub struct Look {
     pub fill: Option<u32>,
     /// Whether it has the text fields in scrollers. The host draws them over tiles itself.
     pub fields: bool,
+    /// Whether a surface that is for a control has that. The host draws it over tiles itself.
+    pub face: bool,
 }
 
 impl Look {
@@ -198,6 +200,7 @@ mod tests {
             by: [0.; 2],
             fill: None,
             fields: false,
+            face: false,
         };
         let tiles = Tiles::new(Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1));
         Ahead {

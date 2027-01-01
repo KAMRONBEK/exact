@@ -28,6 +28,8 @@ impl Kept {
 enum New {
     /// To be written, and how many rows were.
     Bytes(Bytes, u32),
+    /// To be written into the texture that it has.
+    Again(Bytes),
     /// In memory that the host gives the texture.
     Lent,
 }
@@ -67,6 +69,19 @@ impl Renderer {
         };
         self.pictures.insert(key, kept);
         Some(texture)
+    }
+
+    /// Gives a picture that it has other pixels, for the whole frames from the next one on. A tile that shows
+    /// the picture is not drawn again for that.
+    pub fn repaint(&mut self, key: &RasterKey, pixels: Bytes) {
+        let Some(kept) = self.pictures.get_mut(key).filter(|kept| !kept.lent) else {
+            return;
+        };
+        kept.new = Some(match kept.is_made() {
+            true => New::Again(pixels),
+            false => New::Bytes(pixels, 0),
+        });
+        self.drawing = DRAWINGS.fetch_add(1, Ordering::Relaxed);
     }
 
     /// The textures in memory of the host's that the frames so far ended.
@@ -212,6 +227,23 @@ impl Renderer {
             let kept = self.pictures.get_mut(&key).expect("a new picture");
             let (pixels, from) = match kept.new.take() {
                 Some(New::Bytes(pixels, from)) => (pixels, from),
+                Some(New::Again(pixels)) => {
+                    let [width, height] = key.size;
+                    let (x, y) = (0, 0);
+                    let region = Rect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    };
+                    let row = width * key.depth() as u32;
+                    let bytes = append(frame, &pixels);
+                    let texture = Handle::new(index, 1);
+                    frame
+                        .commands
+                        .push(Command::WriteTexture(texture, region, bytes, row, 0));
+                    continue;
+                }
                 Some(New::Lent) => {
                     let read = TextureUsage::TEXTURE_BINDING;
                     self.create_texture(frame, index, key.size, Format::Rgba8Unorm, read, None);
@@ -225,7 +257,7 @@ impl Renderer {
                 true => Format::R8Unorm,
                 false => Format::Rgba8Unorm,
             };
-            let room = (end - frame.bytes.len()) / row;
+            let room = end.saturating_sub(frame.bytes.len()) / row;
             let rows = room.max(usize::from(frame.bytes.is_empty()));
             let to = height.min(from.saturating_add(rows.try_into().unwrap_or(height)));
             let bytes = append(frame, &pixels[from as usize * row..to as usize * row]);

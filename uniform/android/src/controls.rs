@@ -33,13 +33,12 @@ fn is_filled(control: RoleDrawing) -> bool {
 }
 
 impl Controls {
-    /// Puts its box and a picture in the place of each control. The host draws all of `moved`, the box
-    /// that a surface of its own is for. `filled` is the light and the dark colour of a picker's box that
-    /// has no background.
+    /// Puts its box and a picture in the place of each control, but for the one that the host draws all of.
+    /// `filled` is the light and the dark colour of a picker's box that has no background.
     pub fn show(
         &mut self,
         display: &mut Vec<Drawing>,
-        moved: u32,
+        hosts: Option<u32>,
         (scale, by): (f32, [f32; 2]),
         filled: [u32; 2],
         pictures: &mut Pictures,
@@ -47,7 +46,7 @@ impl Controls {
         for mut drawing in std::mem::take(display) {
             if !is_control(&drawing) {
                 display.push(drawing);
-            } else if drawing.node != moved {
+            } else if hosts != Some(drawing.node) {
                 let face = Drawing {
                     // No press or pointer changes it, as those change the box.
                     node: 0,
@@ -81,6 +80,11 @@ impl Controls {
 
     pub fn holds(&self, node: u32) -> bool {
         self.faces.holds(node)
+    }
+
+    /// As [`Fields::replace`], for one that moves.
+    pub fn replace(&mut self, node: u32, size: [u32; 2], pixels: Vec<u8>) -> Result<u32, Vec<u8>> {
+        self.faces.replace(node, size, pixels)
     }
 
     /// Takes a picture of one. Whether what shows it is to be lowered again.
@@ -170,18 +174,20 @@ mod tests {
     }
 
     /// The page of a dialog that is not on a whole pixel, for the surface `top`.
+    const PAGE: u32 = 0;
+
     fn lowered(
         controls: &mut Controls,
         pictures: &mut Pictures,
         looks: &Looks,
-        top: u32,
+        hosts: Option<u32>,
     ) -> (Page, Vec<String>) {
         let mut display = vec![
             control(SWITCH, Kind::Switch),
             control(TEXT_FIELD, Kind::Field),
         ];
         let (scale, by) = (2.625, [-0.3, 11.7]);
-        controls.show(&mut display, top, (scale, by), FILLED, pictures);
+        controls.show(&mut display, hosts, (scale, by), FILLED, pictures);
         let manner = Manner {
             scheme: Scheme::Light,
             scale,
@@ -191,7 +197,7 @@ mod tests {
             colours: Default::default(),
         };
         let (page, refused) = lower_rest(&display, &[], pictures, &Vectors::default(), manner);
-        controls.place(top, &page.images);
+        controls.place(PAGE, &page.images);
         (looks.show(page), refused)
     }
 
@@ -199,7 +205,7 @@ mod tests {
     fn a_control_is_its_box_and_a_picture_that_the_host_draws() {
         let (mut controls, mut pictures) = (Controls::default(), Pictures::default());
         let looks = Looks::default();
-        let (page, refused) = lowered(&mut controls, &mut pictures, &looks, 0);
+        let (page, refused) = lowered(&mut controls, &mut pictures, &looks, None);
         assert_eq!(refused, [""; 0]);
         assert!(matches!(page.items[..], [Item::Quad(_), Item::Image(_)]));
         assert!(controls.holds(SWITCH));
@@ -235,7 +241,7 @@ mod tests {
         let (mut controls, mut pictures) = (Controls::default(), Pictures::default());
         let red = 0xffff_0000_u32 as i32;
         let looks = Looks::read(&[SWITCH as i32, 1, red, 0, 0, 0, 0, 0]);
-        let (page, _) = lowered(&mut controls, &mut pictures, &looks, 0);
+        let (page, _) = lowered(&mut controls, &mut pictures, &looks, None);
         assert!(matches!(page.items[..], [Item::Quad(_), Item::Image(_)]));
         assert_eq!(page.quads[0].colour, [255, 0, 0, 255]);
     }
@@ -248,7 +254,7 @@ mod tests {
             change(&mut drawing);
             let mut display = vec![drawing];
             let (mut controls, mut pictures) = (Controls::default(), Pictures::default());
-            controls.show(&mut display, 0, (1., [0.; 2]), FILLED, &mut pictures);
+            controls.show(&mut display, None, (1., [0.; 2]), FILLED, &mut pictures);
             let paint = display[0].paint;
             paint.map(|paint| [paint.background_light, paint.background_dark])
         };
@@ -274,10 +280,32 @@ mod tests {
     }
 
     #[test]
-    fn the_host_draws_all_of_a_control_that_moves() {
+    fn the_host_draws_all_of_a_control_that_moves_over_tiles() {
         let (mut controls, mut pictures) = (Controls::default(), Pictures::default());
         let looks = Looks::default();
-        let (page, refused) = lowered(&mut controls, &mut pictures, &looks, SWITCH);
+        let (page, refused) = lowered(&mut controls, &mut pictures, &looks, Some(SWITCH));
         assert_eq!((page.items.len(), refused), (0, vec![]));
+    }
+
+    #[test]
+    fn a_control_that_moves_in_whole_frames_keeps_the_number_of_its_picture() {
+        let (mut controls, mut pictures) = (Controls::default(), Pictures::default());
+        let looks = Looks::default();
+        assert_eq!(controls.replace(SWITCH, [1; 2], vec![]), Err(vec![]));
+        let (page, _) = lowered(&mut controls, &mut pictures, &looks, None);
+        let key = page.images[0].key;
+        let pixels = |grey| vec![grey; (key.size[0] * key.size[1] * 4) as usize];
+        assert!(!controls.draw(SWITCH, key.size, pixels(1), &mut pictures));
+        assert_eq!(controls.replace(SWITCH, [1; 2], vec![]), Err(vec![]));
+        for grey in [2, 3] {
+            assert_eq!(controls.replace(SWITCH, key.size, pixels(grey)), Ok(PAGE));
+            let mut given = vec![];
+            controls.give(PAGE, |key, pixels| given.push((key, pixels[0])));
+            assert_eq!(given, [(key, grey)]);
+        }
+        // At rest another surface shows it, which can have an older picture of that number.
+        assert!(controls.draw(SWITCH, key.size, pixels(3), &mut pictures));
+        let (page, _) = lowered(&mut controls, &mut pictures, &looks, None);
+        assert_ne!(page.images[0].key, key);
     }
 }

@@ -454,8 +454,24 @@ impl View {
     }
 
     /// Takes a picture of a text field in a scroller, or of what is in a control.
-    pub fn draw_field(&mut self, node: u32, bitmap: &Bitmap) {
-        let (size, pixels) = (bitmap.size, bitmap.pixels());
+    pub fn draw_field(&mut self, node: u32, bitmap: &Bitmap, moves: bool) {
+        let (size, mut pixels) = (bitmap.size, bitmap.pixels());
+        // A control that moves has other pixels in each whole frame, and nothing is lowered again for them.
+        if moves {
+            match self.controls.replace(node, size, pixels) {
+                Ok(surface) => {
+                    if let Some(Surface { tiles, .. }) = self.surfaces.get_mut(&surface) {
+                        self.controls
+                            .give(surface, |key, pixels| match tiles.has(&key) {
+                                true => tiles.repaint(&key, pixels),
+                                false => tiles.give(key, pixels),
+                            });
+                    }
+                    return;
+                }
+                Err(back) => pixels = back,
+            }
+        }
         let pictures = &mut self.pictures;
         if match self.controls.holds(node) {
             true => self.controls.draw(node, size, pixels, pictures),
@@ -607,6 +623,7 @@ impl View {
             by,
             fill: None,
             fields: false,
+            face: false,
         };
         loop {
             let busy = self.show(top, [0; 2], size, ground, look);
@@ -655,6 +672,7 @@ impl View {
             by: [0.; 2],
             fill: None,
             fields: !self.fields.is_empty(),
+            face: false,
         };
         let screen = [0, 0, size.width as i32, size.height as i32];
         // A page that changed is made in the memory of the frame.
@@ -761,7 +779,8 @@ impl View {
             let by = moved.map_or([0; 2], |moved| moved.by);
             let at = [0, 1].map(|i| place.offset[i] + by[i]);
             let fill = moved.map(|moved| moved.fill);
-            let look = Look { fill, ..look };
+            let face = true;
+            let look = Look { fill, face, ..look };
             if moved.is_some() && place.round.is_none() {
                 return self.ready(size, place.node, at, place.clip, look, stands);
             }
@@ -895,7 +914,11 @@ impl View {
             self.begin(node);
         }
         let at = [x + look.by[0], y + look.by[1]].map(|at| -(at * look.scale) as i32);
-        let look = Look { fill: None, ..look };
+        let look = Look {
+            fill: None,
+            face: false,
+            ..look
+        };
         // The pictures in it are at most this far away.
         for _ in 0..30 {
             self.take();
@@ -1066,6 +1089,12 @@ impl View {
                 surface.extent = surface.tiles.extent();
             }
         }
+        let own = || {
+            let mut display = surface.read.as_ref()?.display.iter();
+            display.find(|drawing| drawing.node == node)
+        };
+        let face = look.face && own().is_some_and(is_control);
+        let look = Look { face, ..look };
         let scrolled = |node: u32| {
             let by = self.scrolled.get(&node).copied().unwrap_or_default();
             by.map(|by| -(by * look.scale).round() as i32)
@@ -1111,8 +1140,9 @@ impl View {
         if has_controls {
             let at = (look.scale, look.by);
             let filled = colours::picker(&self.scene, self.palette.as_ref());
+            let hosts = Some(node).filter(|_| !look.face);
             self.controls
-                .show(display.to_mut(), node, at, filled, &mut self.pictures);
+                .show(display.to_mut(), hosts, at, filled, &mut self.pictures);
         }
         let (pictures, vectors) = (&self.pictures, &self.vectors);
         if let Some(fill) = look.fill {

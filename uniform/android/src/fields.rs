@@ -14,6 +14,8 @@ struct Field {
     drawn: Option<u64>,
     /// Those pixels, until the surface has them.
     pixels: Option<Bytes>,
+    /// Whether [`Fields::replace`] gave a surface others for its number. Another surface can have older ones.
+    moved: bool,
 }
 
 #[derive(Default)]
@@ -67,7 +69,8 @@ impl Fields {
         let drawn = hasher.finish();
         let same = known
             .as_mut()
-            .filter(|field| field.size == size && field.drawn.is_none_or(|before| before == drawn));
+            .filter(|field| !field.moved && field.size == size)
+            .filter(|field| field.drawn.is_none_or(|before| before == drawn));
         if let Some(field) = same {
             (field.drawn, field.pixels) = (Some(drawn), Some(pixels.into()));
             return false;
@@ -79,8 +82,23 @@ impl Fields {
             shown: None,
             drawn: Some(drawn),
             pixels: Some(pixels.into()),
+            moved: false,
         });
         true
+    }
+
+    /// Takes the pixels of one that has others in each frame. Gives the surface that shows it, where those that
+    /// [`Self::give`] gives are to replace the ones before. Gives them back if none shows it in this size.
+    pub fn replace(&mut self, node: u32, size: [u32; 2], pixels: Vec<u8>) -> Result<u32, Vec<u8>> {
+        let field = self.all.get_mut(&node).and_then(Option::as_mut);
+        match field.and_then(|field| Some((field.shown?.0, field))) {
+            Some((surface, field)) if field.size == size => {
+                field.drawn.get_or_insert_default();
+                (field.moved, field.pixels) = (true, Some(pixels.into()));
+                Ok(surface)
+            }
+            _ => Err(pixels),
+        }
     }
 
     /// Puts a picture in the place of each field.
@@ -121,6 +139,7 @@ impl Fields {
                 shown: None,
                 drawn: None,
                 pixels: None,
+                moved: false,
             });
         }
         // On whole pixels, as the host draws it.

@@ -419,6 +419,12 @@ impl Tiles {
         self.renderer.give(key, pixels);
     }
 
+    /// Gives a picture that it has other pixels, as [`Renderer::repaint`] does.
+    pub fn repaint(&mut self, key: &RasterKey, pixels: Bytes) {
+        self.rests = false;
+        self.renderer.repaint(key, pixels);
+    }
+
     /// Whether it has a picture.
     pub fn has(&self, key: &RasterKey) -> bool {
         self.renderer.has(key)

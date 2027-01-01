@@ -1,4 +1,5 @@
 use super::*;
+use exact_gpu_device::Command;
 
 const SIZE: Size = Size {
     width: 100,
@@ -149,4 +150,12 @@ fn a_picture_that_arrives_is_drawn() {
     assert_eq!(copied(&page, 10, was), Some([0, 0, 100, 90]));
     let was = &stand(&page, 10);
     assert_eq!(copied(&page, 20, was), Some([0, 0, 100, 190]));
+    // Other pixels for it are written into the texture that it has, and the page is drawn with them.
+    let was = &stand(&page, 20);
+    let mut frame = page.renderer.feed().unwrap();
+    frame.commands.clear();
+    page.repaint(&image.key, image.key.resample(&photo));
+    page.renderer.upload(&mut frame);
+    assert!(matches!(frame.commands[..], [Command::WriteTexture(..)]));
+    assert_eq!(copied(&page, 20, was), None);
 }
