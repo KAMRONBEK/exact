@@ -679,7 +679,8 @@ impl DeferredReplies {
 
 #[derive(Default)]
 pub(crate) struct Table {
-    pub time_zone: Option<Arc<tz::TimeZoneRef<'static>>>,
+    /// The date and zone that `app.ts` reads.
+    pub clock: Option<exact_js_ibex::TestClock>,
     fetch: Prefixes,
     /// Each `defer fetch` or `defer call` that has held no reply. A reload drops its rule and
     /// keeps this.

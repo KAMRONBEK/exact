@@ -698,6 +698,129 @@ test "Pacific":
     assert!(rows.iter().all(|row| row.2.is_empty()), "{rows:?}");
 }
 
+#[test]
+fn a_stateless_function_reads_each_tick_of_one_clock_step() {
+    let rows = reported_of(&[
+        ("grants.txt", "clock"),
+        (
+            "app.ts",
+            r#"function stamp() {
+  const ms = Date.now();
+  if (Date() !== new Date(ms).toString()) throw Error("Date and Date.now disagree");
+  return ms + "," + new Date().getHours();
+}
+export { stamp };"#,
+        ),
+        (
+            "app.contract",
+            r#"component App:
+  state log = ""
+  mutation sample as shape string then record
+  task pulse mount:
+    every(1000, tick)
+  action tick:
+    send sample = stamp()
+  action record(value: string):
+    log = log + value + ";"
+  view:
+    text log
+"#,
+        ),
+        (
+            "app.test.contract",
+            r#"test "the local hour skips two":
+  epoch "2026-03-08T06:59:58Z"
+  time-zone "America/New_York"
+  clock +3000
+  expect state log == "1772953199000,1;1772953200000,3;1772953201000,3;"
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].2.is_empty(), "{rows:?}");
+}
+
+/// A timer, a reply that the test held and a reload each read the date that the clock has reached.
+#[test]
+fn the_date_in_app_ts_follows_the_clock_of_the_test() {
+    const APP: &str = r#"component App:
+  mutation plain as shape string
+  mutation shared as shape string
+  mutation later as shape string
+  mutation loaded as shape string
+  action look:
+    send plain = plainly()
+  action share:
+    send shared = sharing()
+  action pause:
+    send later = pausing()
+  action load:
+    send loaded = loading()
+  view:
+    column:
+      button("Look", press=look, testId="look")
+      button("Share", press=share, testId="share")
+      button("Pause", press=pause, testId="pause")
+      button("Load", press=load, testId="load")
+"#;
+    const SCRIPT: &str = r#"
+const opened = Date.now();
+const look = () => Date.now() + "," + new Date().getHours();
+function plainly() { return look(); }
+function sharing() { return opened + "," + look(); }
+async function pausing() {
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  return look();
+}
+async function loading() {
+  await fetch("https://api.example.test/item", {});
+  return look();
+}
+export { plainly, sharing, pausing, loading };
+"#;
+    const TESTS: &str = r#"test "the date of the test":
+  epoch "2026-01-01T00:00:00Z"
+  time-zone "America/New_York"
+  answer fetch "https://api.example.test/item" with 200 "ok"
+  clock +60000
+  tap "look"
+  expect state plain == "1767225660000,19"
+  tap "share"
+  expect state shared == "1767225660000,1767225660000,19"
+  clock +1000
+  tap "share"
+  expect state shared == "1767225660000,1767225661000,19"
+  tap "pause"
+  clock +10000
+  expect state later == "1767225666000,19"
+  defer fetch "https://api.example.test/item"
+  tap "load"
+  clock +500
+  release fetch "https://api.example.test/item"
+  expect state loaded == "1767225671500,19"
+  reload
+  tap "share"
+  expect state shared == "1767225671500,1767225671500,19"
+test "a test without a date":
+  clock +3600000
+  tap "look"
+  expect state plain == "3600000,1"
+"#;
+    let manifest = r#"{"app":{"id":"dev.exact.date","name":"Date"},
+  "dataActor":{"scope":"session-reset","sources":["sharing","pausing"]}}"#;
+    let rows = reported_of(&[
+        ("app.json", manifest),
+        ("app.contract", APP),
+        ("app.ts", &with_globals(SCRIPT)),
+        ("grants.txt", "clock\nnet.fetch https://api.example.test"),
+        ("app.test.contract", TESTS),
+    ]);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in &rows {
+        assert!(row.2.is_empty(), "{row:?}");
+    }
+}
+
 /// `script` after the names that the build binds in an actor's bundle.
 pub(super) fn with_globals(script: &str) -> String {
     const NAMES: &str = include_str!("../../../js/ts-build/src/exact-actor.mjs");

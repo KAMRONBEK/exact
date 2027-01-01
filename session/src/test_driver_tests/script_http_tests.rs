@@ -21,8 +21,12 @@ fn compile(input: TypeScriptInput) -> Result<Vec<u8>, String> {
     let bundle = BundleInput::admit(&source, range.clone(), &names)
         .map_err(|e| e.to_string())?
         .with_http();
-    let lines: Vec<String> = grants.lines().map(str::to_owned).collect();
-    let module = compile_bundle("app.ts", &bundle, Some(range)).map_err(|e| e.to_string())?;
+    let (clock, lines): (Vec<_>, Vec<_>) =
+        (grants.lines().map(str::to_owned)).partition(|line| line == "clock");
+    let mut module = compile_bundle("app.ts", &bundle, Some(range)).map_err(|e| e.to_string())?;
+    if !clock.is_empty() {
+        module = module.with_grants(exact_js_api::StatelessGrants::CLOCK);
+    }
     Ok(module.with_fetch_grants(&lines).bytes)
 }
 

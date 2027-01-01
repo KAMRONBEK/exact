@@ -35,20 +35,56 @@ static NO_CLOCK: DateHooks = DateHooks {
 /// milliseconds on a fixed clock. Preserve that distinction under a marked clock.
 pub(crate) fn now(
     allowed: bool,
-    fixed: impl Fn() -> Option<i64> + 'static,
+    system: impl Fn() -> bool + 'static,
     counters: Arc<TurnCounters>,
 ) -> CapCallback {
     if !allowed {
         return Box::new(|vm, _, _| Err(denied(vm)));
     }
     Box::new(move |vm, _, _| {
-        counters.clock_reads.fetch_add(1, Ordering::Relaxed);
-        let ms = fixed().map_or_else(
-            || vm.start_instant.elapsed().as_secs_f64() * 1000.0,
-            |ms| ms as f64,
-        );
+        let ms = if system() {
+            counters.clock_reads.fetch_add(1, Ordering::Relaxed);
+            vm.start_instant.elapsed().as_secs_f64() * 1000.0
+        } else {
+            // Date's callback counts this read and sees advances during a suspended call.
+            vm.host_env_mut().clock.now_ms() as f64
+        };
         Ok(Value::from_f64(ms))
     })
+}
+
+/// All realms of one authored test read the same instant and time zone.
+#[cfg(feature = "test-zone")]
+#[derive(Clone, Debug)]
+pub struct TestClock(Arc<TestTime>);
+
+#[cfg(feature = "test-zone")]
+#[derive(Debug)]
+struct TestTime {
+    epoch_ms: std::sync::atomic::AtomicI64,
+    zone: tz::TimeZoneRef<'static>,
+}
+
+#[cfg(feature = "test-zone")]
+impl TestClock {
+    /// Start at Unix time zero until the session supplies its first reading.
+    pub fn new(zone: tz::TimeZoneRef<'static>) -> Self {
+        Self(Arc::new(TestTime {
+            epoch_ms: 0.into(),
+            zone,
+        }))
+    }
+
+    pub fn set(&self, epoch_ms: i64) {
+        self.0.epoch_ms.store(epoch_ms, Ordering::Relaxed);
+    }
+}
+
+#[cfg(feature = "test-zone")]
+impl PartialEq for TestClock {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,20 +92,22 @@ pub(crate) enum Clock {
     System,
     Fixed(i64),
     #[cfg(feature = "test-zone")]
-    Test(Arc<tz::TimeZoneRef<'static>>),
+    Test(TestClock),
 }
 
 impl Clock {
+    /// The Unix time now in milliseconds, unless the system gives it.
     pub(crate) fn fixed(&self) -> Option<i64> {
         match self {
             Self::Fixed(ms) => Some(*ms),
-            _ => None,
+            #[cfg(feature = "test-zone")]
+            Self::Test(test) => Some(test.0.epoch_ms.load(Ordering::Relaxed)),
+            Self::System => None,
         }
     }
 }
 
 pub(crate) fn bind(vm: &mut Vm, allowed: bool, clock: &Clock, counters: Arc<TurnCounters>) {
-    let fixed = clock.fixed();
     // A reset restores the template's functions but keeps the shell's subsystem hooks.
     vm.subsystems.date = Some(if allowed { &DATE_HOOKS } else { &NO_CLOCK });
     #[cfg(any(
@@ -86,10 +124,10 @@ pub(crate) fn bind(vm: &mut Vm, allowed: bool, clock: &Clock, counters: Arc<Turn
         };
     }
     vm.host_env_mut().clock = if allowed {
-        let source = fixed.map_or(HostClock::System, HostClock::Fixed);
+        let clock = clock.clone();
         HostClock::Callback(Arc::new(move || {
             counters.clock_reads.fetch_add(1, Ordering::Relaxed);
-            source.now_ms()
+            clock.fixed().unwrap_or_else(|| HostClock::System.now_ms())
         }))
     } else {
         HostClock::Fixed(0)
@@ -120,9 +158,9 @@ mod zone {
     ) -> Option<ibex_vm::host::HostTimeZone> {
         let zone: Arc<dyn TimeZone> = match clock {
             #[cfg(feature = "test-zone")]
-            Clock::Test(rules) => Arc::new(Zone {
+            Clock::Test(test) => Arc::new(Zone {
                 counters,
-                rules: rules.clone(),
+                rules: test.clone(),
             }),
             #[cfg(any(target_vendor = "apple", target_os = "android", target_os = "linux"))]
             Clock::System => Arc::new(Zone {
@@ -139,9 +177,11 @@ mod zone {
     }
 
     #[cfg(feature = "test-zone")]
-    impl Rules for Arc<tz::TimeZoneRef<'static>> {
+    impl Rules for TestClock {
         fn offset(&self, utc_ms: i64) -> i32 {
-            self.find_local_time_type(utc_ms.div_euclid(1000))
+            self.0
+                .zone
+                .find_local_time_type(utc_ms.div_euclid(1000))
                 .map_or(0, |local| local.ut_offset())
         }
     }

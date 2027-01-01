@@ -1029,7 +1029,7 @@ test "Two callers share a refresh":
 - `nav = reset(…)` starts a new module and discards the held replies. Waiting mutations and pages of results fail.
 - After that reset, a resource that still waits for an answer asks the new module again if it stays open. In a resource declared with `for`, one waiting item makes every item ask again. In `exact test web`, a resource that waits for a single answer fails instead, as [on the web](typescript.md#keep-a-client-on-the-web).
 - The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
-- `clock +5000` runs the actor’s timers as their time comes. `clock settle` runs only those that are due now. `Date` keeps the real time.
+- `clock +5000` runs the actor’s timers as their time comes. `clock settle` runs only those that are due now. `Date` [follows the clock](#test-a-date-in-typescript).
 - [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a `WebSocket`.
 - `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, in a standalone Android APK built from source, or in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account).
 - The actor can [keep a secret](typescript.md#keep-a-secret). A `reload` starts a new module and keeps the store, so a test can check that a sign-in outlives the app. `stored secret` seeds a token before launch.
@@ -1163,6 +1163,33 @@ test "Keep the reply selected when the request arrived":
 ```
 
 `before data` lets you inspect the loading screen. `clock data` delivers the held reply and waits for TypeScript to finish. Changing the fixture affects only future requests.
+
+### Test a date in TypeScript
+
+In `exact test` and `exact test web`, `Date` in `app.ts` starts at the test’s `epoch` and follows the test clock. `Date.now()` gives the whole milliseconds in Contract’s [`time.epochAtZero + performanceNow()`](contract.md#the-date). Set `time-zone` to test local hours. A function that reads the date needs the [`clock` grant](typescript.md#what-a-function-can-use).
+
+```ts
+export const grants = `clock`;
+
+export function greeting(presses: number): string {
+  return new Date().getHours() < 12 ? "Good morning" : "Good afternoon";
+}
+```
+
+In `app.contract`, `resource words = greeting(presses) as shape string else empty()` asks again each time the `greet` button adds one to `presses`.
+
+```contract-test
+test "The greeting changes at noon":
+  epoch "2026-09-21T11:59:00-04:00"
+  time-zone "America/New_York"
+  tap "greet"
+  expect text "greeting" == "Good morning"
+  clock +60000
+  tap "greet"
+  expect text "greeting" == "Good afternoon"
+```
+
+Without `epoch` and `time-zone`, the date starts at 1970-01-01 00:00 UTC. Use `epoch now` to sample the real time once at launch. A `reload` keeps the date the clock has reached.
 
 ## Test a live read
 

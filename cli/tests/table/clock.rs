@@ -174,6 +174,7 @@ component App:
   state shown = "1"
   state copied = ""
   state read = 0
+  mutation date as shape number
   state beats = 0
   resource news = feed() as shape Item else empty(title="none")
   resource wall = exactTime() as shape Clock
@@ -193,10 +194,13 @@ component App:
     read = wall.epochAtZero + performanceNow()
   action beat:
     beats = beats + 1
+  action sample:
+    send date = stamp()
   action choose(next: string):
     mode = next
   view:
     column:
+      button "Sample" testId="sample" press=sample
       button "Copy" testId="copy" press=choose("copy")
       button "Soon" testId="soon" press=choose("soon")
       button "Pulse" testId="pulse" press=choose("pulse")
@@ -223,6 +227,12 @@ test "date":
   expect state read == 1600
   reload
   expect state wall.epochAtZero == 1900
+  clock +0.5
+  tap "sample"
+  expect state date == 1900
+  clock +0.5
+  tap "sample"
+  expect state date == 1901
 test "live":
   expect state news.title == "old"
   answer fetch "https://api.example.com/feed" with 200 {"title":"new"}
@@ -231,5 +241,8 @@ test "live":
   clock +1
   expect state news.title == "new"
 "#;
-    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+    let module = r#"export const grants = "clock";
+export function stamp(): number { return Date.now(); }
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, module, suite);
 }

@@ -886,3 +886,44 @@ export async function* received(room: string) {
         "{failed:?}"
     );
 }
+
+#[test]
+fn every_function_beside_a_stream_reads_the_date_of_the_test() {
+    let page = r#"component App:
+  resource seen = dated() as shape string else empty()
+  mutation plain as shape string
+  action look:
+    send plain = stamp()
+  view:
+    column:
+      text seen testId="seen"
+      text (plain ?? "") testId="plain"
+      button "Look" press=look testId="look"
+"#;
+    let script = r#"import { packets } from "local/link";
+
+export const grants = `clock`;
+
+export function stamp(): string {
+  return `${Date.now()} ${new Date().getHours()}`;
+}
+
+export async function* dated() {
+  for await (const _ of packets({ room: "birds" })) yield stamp();
+}
+"#;
+    let dir = app(page, script, MODULE);
+    let suite = r#"test "The date at each packet":
+  epoch "2026-03-08T06:59:59Z"
+  time-zone "America/New_York"
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}, at 1000 {"room":"birds","body":"AQ=="}]
+  tap "look"
+  expect text "plain" == "1772953199000 1"
+  expect text "seen" == "1772953199000 1"
+  clock +1500
+  expect text "seen" == "1772953200000 3"
+  tap "look"
+  expect text "plain" == "1772953200500 3"
+"#;
+    passes(dir.path(), suite);
+}

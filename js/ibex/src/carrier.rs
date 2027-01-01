@@ -514,9 +514,10 @@ impl IbexAppCarrier {
         Ok(())
     }
 
-    /// Local calls have private realms and share the ordinary carrier's HTTP policy.
+    /// Local calls have private realms and share the ordinary carrier's clock and HTTP policy.
     pub(crate) fn engine_for(&self, config: EngineConfig) -> Result<IbexEngine, RuntimeFault> {
         let mut engine = IbexEngine::new(config)?;
+        engine.clock = self.engine.clock.clone();
         if let Some(install) = &self.install_http {
             (install.stateless)(&mut engine);
         }

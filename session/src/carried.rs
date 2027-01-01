@@ -1183,8 +1183,8 @@ fn script(
         }) as _
     });
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());
-    let zone = faults.and_then(|table| table.lock().time_zone.clone());
-    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, zone, direct, streams)
+    let clock = faults.and_then(|table| table.lock().clock.clone());
+    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, clock, direct, streams)
 }
 
 fn inline_carrier(running: impl FnOnce(ModuleNotice) -> Running, tell: Tell) -> Hostless {
@@ -1207,7 +1207,7 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
     use crate::test_faults::Release;
     loop {
         if let Some(faults) = faults {
-            state.follow_account(faults);
+            state.sync_test_context(faults);
         }
         let mut moved = faults.is_some_and(|f| state.serve_fetches(f));
         #[cfg(not(any(target_os = "android", target_os = "ios")))]

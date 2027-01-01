@@ -220,9 +220,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.test_work = Some(std::mem::take(&mut self.work));
     }
 
-    /// Give the test's credentials the sign-in or sign-out that landed since the last call.
-    pub fn follow_account(&mut self, faults: &Faults) {
-        faults.lock().follow_account(self.account_change.take());
+    /// Update the account and date before a call or a resumed script can read them.
+    pub fn sync_test_context(&mut self, faults: &Faults) {
+        let mut table = faults.lock();
+        table.follow_account(self.account_change.take());
+        if let Some(clock) = &table.clock {
+            let engine = self.engine.read_engine();
+            let (epoch, _) = engine.wall_time();
+            clock.set((epoch + engine.now_ms()) as i64);
+        }
     }
 
     /// Tell the test which deferrals have held a reply.
@@ -488,7 +494,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     pub fn land_released(&mut self, ready: Ready, faults: Option<&Faults>) {
         let landed = self.land_held(vec![ready]);
         if let Some(faults) = faults {
-            self.follow_account(faults);
+            self.sync_test_context(faults);
             if let Err(why) = landed {
                 faults.lock().error(why);
             }

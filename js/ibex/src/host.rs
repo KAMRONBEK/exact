@@ -574,10 +574,10 @@ fn make_subtle_digest_cb() -> CapCallback {
 pub(crate) fn prelude_callbacks(
     state: Rc<RefCell<CallHostState>>,
     grants: StatelessGrants,
-    fixed: impl Fn() -> Option<i64> + 'static,
+    system_clock: impl Fn() -> bool + 'static,
 ) -> [CapCallback; PRELUDE_CAP_COUNT] {
     let deny = || -> CapCallback { Box::new(|vm, _, _| Err(vm.make_type_error(RANDOM_DENIED))) };
-    let now = crate::clock::now(grants.clock, fixed, state.borrow().counters.clone());
+    let now = crate::clock::now(grants.clock, system_clock, state.borrow().counters.clone());
     let [values, uuid, digest] = if grants.crypto_random {
         [
             make_get_random_values_cb(state.clone()),
