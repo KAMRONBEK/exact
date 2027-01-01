@@ -29,10 +29,10 @@ pub(super) struct Declared<'a> {
     pub fns: &'a [FnDecl],
 }
 
-/// The resources of `c` that a second source stands in for, with the name of the request that
+/// The `resources` that a second source stands in for, with the name of the request that
 /// their status and `refresh` mean.
-pub(super) fn requests(c: &Component, file: Declared<'_>) -> BTreeMap<String, String> {
-    c.resources
+pub(super) fn requests(resources: &[ResourceDecl], file: Declared<'_>) -> BTreeMap<String, String> {
+    resources
         .iter()
         .filter(|r| stands_in(r, file))
         .map(|r| (r.name.clone(), format!("{}@first", r.name)))

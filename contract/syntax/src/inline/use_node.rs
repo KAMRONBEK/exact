@@ -633,6 +633,7 @@ fn prepare_use<'a>(
     // for the child's derive `a`.
     // A resolved derive reads no other derive by name, so every
     // one is substituted against the same props, states and actions.
+    let store_calls = ctx.store_calls;
     let records = ctx.records;
     let derives = if let Some(cached) = ctx.resolved_derives_cache.get(c.name.as_str()) {
         Rc::clone(cached)
@@ -661,6 +662,14 @@ fn prepare_use<'a>(
     };
     let mut action_bindings: Vec<(String, Expr)> = Vec::new();
     let mut action_visits = BTreeMap::new();
+    super::store::bind_statuses(
+        c,
+        n,
+        &child_subst,
+        &mut lifted_resources,
+        &mut action_visits,
+        &mut captures,
+    );
     let data_resources: Vec<&ResourceDecl> = c
         .resources
         .iter()
@@ -945,6 +954,7 @@ fn prepare_use<'a>(
         };
         let mut base = Subst::new(map, records)
             .with_value_only(&value_names)
+            .with_kept(store_calls)
             .with_resources(resources);
         derives
             .iter()
@@ -1144,6 +1154,7 @@ fn prepare_use<'a>(
     }
     let mut child = Subst::new(&child_subst, records)
         .with_value_only(&value_names)
+        .with_kept(store_calls)
         .with_resources(&lifted_resources);
     if lift_tasks {
         let Some(wrappers) =

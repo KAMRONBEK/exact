@@ -2,7 +2,7 @@
 //! function declared over a global does. An action `sortBy(key)` therefore shadows
 //! standard `sortBy(xs, f, "desc")`; calling it with three arguments must report the
 //! action's arity refusal. The root's action shadows nothing in another component, although
-//! that component's calls expand into the root.
+//! that component's calls expand into the root, and an owner's action nothing in its store.
 
 use crate::Shapes;
 use contract_syntax::{members::declared, Expr, File};
@@ -47,6 +47,9 @@ pub(crate) fn declare(file: &File, shapes: &mut Shapes) {
             shapes.shadows.entry(key).or_insert((kind, span));
         }
     }
+    let calls = file.store_function_calls();
+    let standard = calls.filter(|(name, _)| Stdlib::from_name(name).is_some());
+    shapes.unbound_calls.extend(standard.map(|(_, span)| span));
     let Some((root, others)) = file.components.split_first() else {
         return;
     };

@@ -1,0 +1,48 @@
+routes nav:
+  order "/" ?id: string = "a" OrderScreen
+
+source getOrder(id: string) -> string:
+  url "https://requests.example/orders?q={id}"
+
+store OrderDesk(id: string):
+  state draft = ""
+  resource order = getOrder(id) as shape string
+  action edit(value: string):
+    draft = value
+
+component App:
+  view:
+    main:
+      outlet
+
+component OrderScreen:
+  props:
+    id: string
+    visitId: string
+  store desk = OrderDesk(id)
+  provide:
+    desk
+  action open:
+    nav = push(nav, path("order", id="b"))
+  view:
+    column:
+      button "Open" press=open testId=`open-${id}`
+      Editor(name=id)
+
+component Editor:
+  props:
+    name: string
+  inject:
+    desk: OrderDesk
+  action take:
+    match desk.order:
+      case Ok(title):
+        desk.edit(`taken ${title}`)
+      case _:
+        desk.edit("waiting")
+  view:
+    column:
+      input value=desk.draft input=desk.edit aria-label="Title" testId=`input-${name}`
+      button "Take" press=take testId=`take-${name}`
+      text desk.draft testId=`draft-${name}`
+      text (match desk.order { case Ok(o) => "ok " + o, case Pending => "wait", case Failed(e) => e.code }) testId=`order-${name}`

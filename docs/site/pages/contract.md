@@ -10,7 +10,7 @@ This guide teaches the current syntax, Contract Slate v1, one topic at a time. E
 - [Expressions and functions](#expressions-and-functions): operators, `match`, `fn` and list methods.
 - [State, derives and actions](#state-derives-and-actions): what an action reads and writes, and the limits on one evaluation.
 - [Views and repeated content](#views-and-repeated-content): elements, conditions, loops, styles and events.
-- [Components, providers and slots](#components-providers-and-slots): props, `provide` and `inject`, and `slot`.
+- [Components, providers and slots](#components-providers-and-slots): props, `provide` and `inject`, `store`, and `slot`.
 - [Routes and overlays](#routes-and-overlays): screens, Back, redirects, sheets, alerts and menus.
 - [Resources and mutations](#resources-and-mutations): HTTP sources, replies, build-time data and collections.
 - [Time and localization](#time-and-localization): timers, the date and translated text.
@@ -1008,6 +1008,103 @@ With a condition in each field, as in `Row(title=(urgent ? row.title : ""), subt
 Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding when no ancestor provides `dense`. This also works in a standalone preview. A supplied value always wins, including `false` or, for an optional type, `none`.
 
 Defaults can read only file-level names, just like prop defaults. The compiler checks the default even if every use has a provider. Without a default, every use needs a provider. Injected actions take no default.
+
+### Keep one feature in a store
+
+A `store` declares the state, derived values, resources, mutations and actions of one feature in one place. A component that owns one writes `store basket = Basket("Ada")`. Provide and inject it whole, by its name, and read its members with a dot. The type of each comes from the store.
+
+Only the store's own actions change it. Write an action for each change, such as `write` here, and call it from a component. A field takes `value=basket.note` and `input=basket.write`, because `bind=basket.note` is refused, as is an assignment or a `send` outside the store.
+
+A store in the root lasts as long as the app. Every screen uses the same one:
+
+```contract
+store Basket(owner: string):
+  state dishes: string[20] = []
+  state note = ""
+  derive title = `${owner}: ${dishes.length}`
+  action add(dish: string):
+    dishes = dishes.append(dish)
+  action write(value: string):
+    note = value
+
+routes nav:
+  menu "/" Menu
+  order "/order" Order
+
+component App:
+  store basket = Basket("Ada")
+  provide:
+    basket
+  view:
+    main:
+      text basket.title
+      outlet
+
+component Menu:
+  inject:
+    basket: Basket
+  view:
+    column:
+      button "Add soup" press=basket.add("Soup")
+      link "Order" href=path("order")
+
+component Order:
+  inject:
+    basket: Basket
+  view:
+    input value=basket.note input=basket.write aria-label="Note for the kitchen"
+```
+
+A store on a route's screen lasts as long as the visit. Each visit has its own, and Back shows it as it was. Its arguments can read the route's parameters:
+
+```contract
+source getNote(id: string) -> string:
+  url "https://notes.example/{id}"
+source putNote(id: string, text: string) -> string:
+  method "POST"
+  url "https://notes.example/{id}"
+  body json
+
+store NoteDesk(id: string):
+  state draft = ""
+  resource note = getNote(id) as shape string
+  mutation saved as shape string refreshes note
+  action edit(value: string):
+    draft = value
+  action save:
+    send saved = putNote(id, draft)
+
+routes nav:
+  home "/" Home
+  note "/notes/:id" NoteScreen
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  view:
+    link "First note" href=path("note", "1")
+
+component NoteScreen(id: string):
+  store desk = NoteDesk(id)
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: NoteDesk
+  view:
+    column:
+      text (pending(desk.note) ? "Loading" : desk.note)
+      input value=desk.draft input=desk.edit aria-label="Note"
+      button "Save" press=desk.save disabled=pending(desk.saved)
+```
+
+Only the root and the screen of a route can own a store. A store can stand in a file of its own, which `use NoteDesk from "./note.contract"` names. Its `source` declarations stay in the app's root file. The [reference](contract-grammar.md#store) lists what a store cannot hold. In a [test](testing.md), `expect state basket.note == "no salt"` reads a member of a store in the root.
 
 ### Slots
 

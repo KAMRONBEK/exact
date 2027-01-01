@@ -141,7 +141,8 @@ fn missing_targets(file: &File) -> Vec<CompileError> {
         ids(&component.view, &mut found, &mut dynamic);
     }
     if !dynamic {
-        for component in &file.components {
+        let stores = file.unowned_stores().map(|(_, store)| store);
+        for component in file.components.iter().chain(stores) {
             for action in &component.actions {
                 targets(&action.body, &found, &mut errors);
             }

@@ -283,6 +283,10 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
         };
         errors.extend(check_view(&c.view, &scope, &view));
     }
+    for (at, store) in file.unowned_stores() {
+        errors.extend(check_mutation_continuations(store, &types.stores[at]));
+        errors.extend(sends::check(store));
+    }
     let nodes = &expanded.root.view;
     let repeated = Node::repeated_lists(nodes, expanded.repeats);
     let mut controls = repeated

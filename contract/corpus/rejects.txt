@@ -5442,3 +5442,99 @@ component Clock:
     every(1000, beat)
   view:
     text `${beats}`
+---
+== syntax-store-access
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    input bind=desk.draft aria-label="Title"
+---
+== syntax-store-member
+store Counter():
+  state count = 0
+  action tick:
+    count = count + 1
+  task clock when count < 10:
+    every(1s, tick)
+
+component App:
+  store counter = Counter()
+  view:
+    text `${counter.count}`
+---
+== syntax-store-place
+store Desk(id: string):
+  state draft = id
+
+component App:
+  view:
+    Editor()
+
+component Editor:
+  store desk = Desk("7")
+  view:
+    text desk.draft
+---
+== syntax-store-unknown
+component App:
+  store desk = Desk("7")
+  view:
+    text "Desk"
+---
+== syntax-store-name
+store Desk(id: string):
+  state draft = id
+
+component App:
+  state desk = "Oak"
+  store desk = Desk("7")
+  view:
+    text "Desk"
+---
+== syntax-store-arguments
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk()
+  view:
+    text desk.draft
+---
+== syntax-store-inject
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    text desk.draft
+---
+== type-store-argument
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk(7)
+  view:
+    text desk.draft

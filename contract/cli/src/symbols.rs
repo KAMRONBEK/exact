@@ -7,6 +7,7 @@ use crate::{
 };
 use contract_syntax::inline::status_input;
 use contract_syntax::scope::{dial_word, Kind};
+use contract_syntax::stores::is_status;
 use contract_syntax::*;
 use contract_types::{Ref, Scope, Ty, Types};
 use std::{
@@ -18,6 +19,7 @@ use std::{
 mod elements;
 mod hints;
 mod partial;
+mod stores;
 mod types;
 use elements::Element;
 pub(crate) use hints::authored_action_hints;
@@ -60,6 +62,8 @@ struct Graph {
     /// Definitions that share their namespace and name with another, which
     /// only a refused program has: no reference to one is resolved.
     ambiguous: BTreeSet<usize>,
+    /// Where a store reads a parameter. Its owner has the argument there.
+    parameters: BTreeSet<Span>,
     /// What the syntax refused: a reference spelled as one in its scope may
     /// mean it, so it gets no edge.
     hidden: Vec<partial::Shadow>,
@@ -142,6 +146,9 @@ impl Graph {
     }
     fn refer(&mut self, span: Span, to: usize) {
         let target = &self.definitions[to];
+        if self.parameters.contains(&span) {
+            return;
+        }
         if span != target.span && !self.hidden.iter().any(|h| h.hides(span, target)) {
             self.references.push(Reference { span, to });
         }
@@ -407,7 +414,7 @@ pub(crate) fn symbols_in(
                 (
                     Types {
                         shapes,
-                        components: Vec::new(),
+                        ..Types::default()
                     },
                     None,
                 ),
@@ -436,11 +443,13 @@ pub(crate) fn symbols_in(
     };
     r.declarations();
     for (span, owner) in &sources.member_owners {
-        r.refer("component", owner, *span, None, None);
+        for kind in ["component", "store"] {
+            r.refer(kind, owner, *span, None, None);
+        }
     }
     for import in &sources.imports {
         let kinds: &[&str] = match import.kind {
-            Kind::Component => &["component"],
+            Kind::Component => &["component", "store"],
             Kind::Call => &["shape", "fn", "data"],
             Kind::Style => &["style"],
             Kind::Decoration => &["decoration"],
@@ -463,6 +472,7 @@ pub(crate) fn symbols_in(
         at += 1;
         at > calls || !called.contains(&(reference.span, reference.to))
     });
+    r.references_once();
     let json = r.graph.json(&sources, name, &errors);
     match errors.is_empty() {
         true => Ok(json),
@@ -582,14 +592,23 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        for (ci, c) in self.file.components.iter().enumerate() {
-            if self.members != Some(ci) {
+        for store in self.file.stores() {
+            self.graph
+                .define("store", &store.name, names.name(store.span), None, None);
+        }
+        self.store_parameters();
+        let unowned = self.file.unowned_stores().map(|(_, store)| store);
+        for (ci, c) in self.file.components.iter().chain(unowned).enumerate() {
+            if self.members != Some(ci) && ci < self.file.components.len() {
                 self.graph
                     .define("component", &c.name, names.name(c.span), None, None);
             }
             let cn = Some(c.name.as_str());
             for (kind, params) in [("prop", &c.props), ("inject", &c.injects)] {
-                for p in params.iter().filter(|p| p.is_authored()) {
+                for p in params
+                    .iter()
+                    .filter(|p| p.is_authored() && !is_status(&p.name))
+                {
                     self.graph.define(kind, &p.name, p.span, cn, None);
                 }
             }
@@ -641,10 +660,10 @@ impl<'a> Resolver<'a> {
                     self.graph
                         .define("action", &action.name, names.name(action.span), cn, None);
                 // What a refused line wrote is not among its effects.
-                if !self.whole {
+                let Some(called) = called.components.get(ci).filter(|_| self.whole) else {
                     continue;
-                }
-                let effects = called.components[ci].actions[ai].effects();
+                };
+                let effects = called.actions[ai].effects();
                 let writes = slots
                     .iter()
                     .filter(|slot| !dial_word(slot) && effects.iter().any(|e| e.target == **slot))
@@ -908,27 +927,45 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        for (ci, c) in self.file.components.iter().enumerate() {
+        // The parameters of a store that an owner has stay in its declaration.
+        for p in self.file.stores().iter().flat_map(|store| &store.props) {
+            if let Some(ty) = &p.ty {
+                self.ty(ty);
+            }
+        }
+        let (file, types) = (self.file, self.types);
+        let components = (file.components.iter().enumerate()).map(|(ci, c)| {
+            (
+                c,
+                types.components.get(ci),
+                expanded_root.filter(|_| ci == 0),
+            )
+        });
+        let unowned =
+            (file.unowned_stores()).map(|(at, store)| (store, types.stores.get(at), None));
+        for (c, ct, expanded) in components.chain(unowned) {
             self.component = Some(c);
-            let scope = match self.typed {
-                true => self.types.component_scope(
-                    if ci == 0 {
-                        expanded_root.expect("component present")
-                    } else {
-                        c
-                    },
-                    &self.types.components[ci],
-                ),
-                false => Scope::default(),
-            };
+            let ct = ct.filter(|_| self.typed);
+            let scope = ct.map_or_else(Scope::default, |ct| {
+                types.component_scope(expanded.unwrap_or(c), ct)
+            });
             self.scope = scope.for_probe();
             if self.typed && self.graph.editor {
-                self.member_types(c, ci == 0);
+                self.member_types(c, expanded.is_some());
             }
-            for p in c.props.iter().chain(&c.injects) {
+            let props = c.props.iter().filter(|_| !c.stores.declared);
+            for p in props.chain(&c.injects) {
                 if let Some(ty) = &p.ty {
                     self.ty(ty);
                 }
+            }
+            let owned = c.stores.lifted.iter().map(|used| (&used.store, used.named));
+            let injected = c.stores.injected.iter().map(|i| (&i.store, i.named));
+            for (store, at) in owned.chain(injected) {
+                self.refer("store", store, at, None, None);
+            }
+            for arg in c.stores.lifted.iter().flat_map(|used| &used.args) {
+                self.expr(arg);
             }
             for b in c.states.iter().chain(&c.derives) {
                 self.expr(&b.expr);
@@ -1028,10 +1065,7 @@ impl<'a> Resolver<'a> {
                     if let Some(ty) = &p.ty {
                         self.ty(ty);
                     }
-                    let ty = match self.typed {
-                        true => self.types.components[ci].actions[ai][pi].clone(),
-                        false => Ty::Unknown,
-                    };
+                    let ty = ct.map_or(Ty::Unknown, |ct| ct.actions[ai][pi].clone());
                     self.local("parameter", &p.name, p.span, ty);
                 }
                 // Geometry reads type-check only in an action (LLP 1051.000 D2).
@@ -1062,7 +1096,8 @@ impl<'a> Resolver<'a> {
             }
             // A provided name is a declaration; its value reads the
             // component's scope (a bare name reads the name it spells).
-            for (kind, b) in crate::vnext::providers(c).filter(|(_, b)| !dial_word(&b.name)) {
+            let authored = |name: &str| !dial_word(name) && !is_status(name);
+            for (kind, b) in crate::vnext::providers(c).filter(|(_, b)| authored(&b.name)) {
                 self.graph
                     .define(kind, &b.name, b.span, Some(c.name.as_str()), None);
                 self.expr(&b.expr);

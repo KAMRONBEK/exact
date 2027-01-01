@@ -1129,6 +1129,36 @@ component Item
 - A plain `slot` keeps only the caller's providers. A slot cannot replace a provider or a
   different component's slot binding. Nested uses of the same group read the nearest group.
 
+## store: one feature's state, reads, sends and actions, for several components
+names: stores, view-model, controller
+
+A `store` is written beside the components. The root or a route's screen owns one with
+`store desk = Desk(…)`: the root's lasts as long as the app, a screen's as long as the visit.
+`provide:` and `inject:` name it whole. Only its own actions change it, so `bind=desk.title` is
+refused.
+
+```contract
+store Desk(id: string):
+  state title = id
+  derive ready = title != ""
+  action edit(value: string):
+    title = value
+
+component App:
+  store desk = Desk("Lamp")
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    input value=desk.title input=desk.edit aria-label="Title"
+    button "Clear" press=desk.edit("") disabled=(!desk.ready)
+```
+
 ## derive: a value computed from state
 names: computed, memo, useMemo, selector, getter
 

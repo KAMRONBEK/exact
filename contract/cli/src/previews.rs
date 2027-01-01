@@ -685,7 +685,9 @@ fn build_preview_file(
             }
         }
     }
-    synth.components.retain(|c| needed.contains(&c.name));
+    synth
+        .components
+        .retain(|c| needed.contains(&c.name) || c.stores.declared);
     let routes = synth.routes.take();
     synth.tests.clear();
     synth.properties.clear();
@@ -720,6 +722,7 @@ fn build_preview_file(
         params: Default::default(),
         anatomy: Default::default(),
         members: Default::default(),
+        stores: Default::default(),
         span: p.span,
     };
     synth.components.insert(0, root);
@@ -846,7 +849,7 @@ fn stub_params_for_action(
             .iter()
             .enumerate()
             .filter_map(|(i, ty)| {
-                ty_to_type_expr(ty, span).map(|te| Param {
+                contract_types::stores::written(ty, span).map(|te| Param {
                     name: format!("_p{i}"),
                     ty: Some(te),
                     span,
@@ -855,31 +858,6 @@ fn stub_params_for_action(
             .collect();
     }
     Vec::new()
-}
-
-pub(crate) fn ty_to_type_expr(ty: &Ty, span: Span) -> Option<TypeExpr> {
-    match ty {
-        Ty::Number => Some(TypeExpr::Named("number".into(), span)),
-        Ty::String => Some(TypeExpr::Named("string".into(), span)),
-        Ty::Bool => Some(TypeExpr::Named("bool".into(), span)),
-        Ty::Record(name) | Ty::TaggedEnum(name) => Some(TypeExpr::Named(name.clone(), span)),
-        Ty::List(inner) => Some(TypeExpr::List(
-            Box::new(ty_to_type_expr(inner, span)?),
-            span,
-        )),
-        Ty::BoundedList(inner, bound) => Some(TypeExpr::BoundedList(
-            Box::new(ty_to_type_expr(inner, span)?),
-            std::num::NonZeroU32::new(*bound)?,
-            span,
-        )),
-        Ty::Option(inner) => Some(TypeExpr::Option(
-            Box::new(ty_to_type_expr(inner, span)?),
-            span,
-        )),
-        Ty::Enum(vals) => Some(TypeExpr::Enum(vals.clone(), span)),
-        Ty::Id(name, carrier) => Some(TypeExpr::Id(name.clone(), *carrier, span)),
-        _ => None,
-    }
 }
 
 fn compile_preview_plan(
@@ -891,6 +869,7 @@ fn compile_preview_plan(
     let mut normalized = synth.clone();
     contract_syntax::normalize_merged(&mut normalized)
         .map_err(|e| vec![srcs.resolve(CompileError::from(e))])?;
+    contract_types::stores::type_injects(&mut normalized);
     crate::lowered::or_keyed(&normalized, |file| {
         let checked =
             contract_types::check_all(file, false, style, strings.clone()).map_err(|errs| {

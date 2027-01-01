@@ -937,7 +937,16 @@ pub(super) fn lift(
                         ), *at);
                         continue;
                     }
-                    Some(status::Request::Read(target, _)) => target.clone(),
+                    Some(status::Request::Read(target, _)) => {
+                        // Only a store's member has a dot in its name.
+                        if let Some((alias, _)) = target.split_once('.') {
+                            let written = format!("refreshes {r}");
+                            let e = crate::stores::outside(&written, alias, true, *at);
+                            ctx.refuse(e.id, e.message, e.span);
+                            continue;
+                        }
+                        target.clone()
+                    }
                     value => {
                         let at = match value {
                             Some(status::Request::Value(_, at)) => *at,

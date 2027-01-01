@@ -319,7 +319,11 @@ pub(super) fn check_file(file: &contract_syntax::File, shapes: &Shapes) -> Resul
             }
         }
     }
-    for c in &file.components {
+    let root = file.authored_root().span;
+    let components = file.components.iter().map(|c| (c, c.span == root));
+    // The root can own a store, so what only the root may hold can stand in one.
+    let unowned = file.unowned_stores().map(|(_, store)| (store, true));
+    for (c, in_root) in components.chain(unowned) {
         for m in &c.mutations {
             let Some(keep) = &m.keep else {
                 if let Some(close) = &m.closes {
@@ -331,7 +335,7 @@ pub(super) fn check_file(file: &contract_syntax::File, shapes: &Shapes) -> Resul
                 }
                 continue;
             };
-            if c.span != file.authored_root().span {
+            if !in_root {
                 return Err(bad("type-keep-root", "Move this kept mutation to the root component and pass its action to the child.", keep.span));
             }
             if let Some(close) = &m.closes {

@@ -21,20 +21,15 @@ pub(super) fn root_defaults(
     ctx: &mut Ctx<'_>,
 ) -> BTreeMap<String, Expr> {
     let mut defaults = BTreeMap::new();
-    if !app_root || root.injects.is_empty() {
+    let source = &ctx.file.components[0];
+    // A store of which the root reads no member has no inject, and is missing all the same.
+    if !app_root || (root.injects.is_empty() && source.stores.injected.is_empty()) {
         return defaults;
     }
     let typed = matches!(ctx.mode, super::Expansion::Typed);
-    super::use_node::bind_injects(
-        &ctx.file.components[0],
-        root.span,
-        ctx,
-        typed,
-        None,
-        |name, value| {
-            defaults.insert(name, value);
-        },
-    );
+    super::use_node::bind_injects(source, root.span, ctx, typed, None, |name, value| {
+        defaults.insert(name, value);
+    });
     let replace = |e: &mut Expr| *e = super::subst_values(e, &defaults);
     for b in root.states.iter_mut().chain(&mut root.derives) {
         replace(&mut b.expr);

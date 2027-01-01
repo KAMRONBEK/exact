@@ -18,6 +18,8 @@ pub(crate) fn declare(file: &mut File) {
     if file.fns.iter().any(|f| f.name == VISIT_VISIBLE) {
         return;
     }
+    // A store is checked alone, where it cannot know whether the root owns it. The root's copy of
+    // its members keeps the call.
     for c in file.components.iter_mut().skip(1) {
         let tasks = c.tasks.iter_mut().filter_map(|t| t.gate.as_mut());
         let resources = c.resources.iter_mut().filter(|r| !reads_device(r));

@@ -453,6 +453,13 @@ impl Parser<'_> {
             if crate::idioms::is_method(&field) {
                 return self.method_call(e, field, span);
             }
+            if let Expr::Ident(alias, _) = &e {
+                if self.reads_store(alias) {
+                    let name = format!("{alias}.{field}");
+                    self.store_called = true;
+                    return self.namespace_call(name, span);
+                }
+            }
             return Err(SyntaxError {
                 id: "syntax-method-call",
                 message: format!(
@@ -1020,6 +1027,8 @@ impl Parser<'_> {
         sub.view_depth = self.view_depth;
         sub.in_block = self.in_block;
         sub.namespaces.clone_from(&self.namespaces);
+        sub.store_aliases.clone_from(&self.store_aliases);
+        sub.other_stores = self.other_stores;
         Ok(sub)
     }
 
@@ -1031,6 +1040,7 @@ impl Parser<'_> {
         self.edits.append(&mut sub.edits);
         self.methods.append(&mut sub.methods);
         self.namespaces = std::mem::take(&mut sub.namespaces);
+        self.store_called |= sub.store_called;
         if !matches!(sub.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
             self.expression_ranges.truncate(mark);
             return sub.err("syntax-template-expr", "unexpected token in `${…}`");

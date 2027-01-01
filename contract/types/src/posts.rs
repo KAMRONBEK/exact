@@ -18,7 +18,8 @@ pub(super) fn check_targets(file: &File, ambiguous: &BTreeSet<Span>, sink: &mut 
     for c in &file.components {
         view(&c.view, &mut targets);
     }
-    for c in &file.components {
+    let unowned = file.unowned_stores().map(|(_, store)| store);
+    for c in file.components.iter().chain(unowned) {
         for a in &c.actions {
             stmts(&a.body, &targets, ambiguous, sink);
         }

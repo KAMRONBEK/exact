@@ -1112,7 +1112,10 @@ impl Parser<'_> {
         let steps = self.block_or_brace(|p| {
             if p.at_ident("do") {
                 let dspan = p.next().span;
-                let (action, _) = p.ident()?;
+                let (mut action, _) = p.ident()?;
+                if p.eat_punct(".") {
+                    action = format!("{action}.{}", p.ident()?.0);
+                }
                 let args = if p.eat_punct("(") {
                     let mut list = Vec::new();
                     while !p.at_punct(")") && !matches!(p.peek_kind(), TokenKind::Eof) {

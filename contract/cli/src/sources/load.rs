@@ -52,7 +52,7 @@ pub(crate) fn load_partial_with_sources(
             .unwrap_or(parent)
     });
     let mut loader = Loader::new(cx, app_root, path, path.to_path_buf(), src, &root_key);
-    let authored = loader.load_source(&root_key, src, 0);
+    let authored = loader.load_root(&root_key, src);
     let loaded = loader.finish(path, authored);
     loader.observe_paths();
     *refused = std::mem::take(&mut loader.refused);

@@ -23,14 +23,20 @@ pub(super) fn ascribe_args(file: &File, c: &Component, args: &mut Vec<crate::Att
             continue;
         };
         let defaulted = file.prop_default(&c.name, &arg.name).is_some();
-        if !is_action(ty)
-            && !matches!(arg.value, Expr::Typed(..))
-            && (defaulted || untyped_leaf(&arg.value) || ty.contains_enum())
-        {
-            let span = arg.value.span();
-            let v = std::mem::replace(&mut arg.value, Expr::None(span));
-            arg.value = ascribe_input(v, ty, defaulted);
-        }
+        let span = arg.value.span();
+        let v = std::mem::replace(&mut arg.value, Expr::None(span));
+        arg.value = ascribe_argument(v, ty, defaulted);
+    }
+}
+
+/// `value` with the type of the input it is passed to, where it cannot say its own.
+pub(crate) fn ascribe_argument(value: Expr, ty: &TypeExpr, defaulted: bool) -> Expr {
+    let says = is_action(ty)
+        || matches!(value, Expr::Typed(..))
+        || !(defaulted || untyped_leaf(&value) || ty.contains_enum());
+    match says {
+        true => value,
+        false => ascribe_input(value, ty, defaulted),
     }
 }
 

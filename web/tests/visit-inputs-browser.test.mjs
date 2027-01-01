@@ -164,7 +164,7 @@ component Home:
     'status-seconded': variant('status-seconded', seconded),
     'status-script': script, 'status-message': variant('status-message', message),
   });
-  for (const app of ['search', 'status', 'refresh', 'outlet', 'results', 'child']) folders[app] = join(fixtures, app);
+  for (const app of ['search', 'status', 'refresh', 'outlet', 'results', 'child', 'desk', 'shop']) folders[app] = join(fixtures, app);
   browser = await suiteBrowser();
 }, 120000);
 
@@ -624,6 +624,80 @@ each('status-only', '/', 'a page that shows only the status of its request asks'
   await app.answer(0, 'Plans');
   await app.text('status', 'ready');
 });
+// LLP 1035.005.004 D3: a store lasts as long as the component that owns it.
+for (const late of [false, true]) {
+  const when = late ? 'after' : 'before';
+  each('desk', '/', `a store keeps its draft and answer when another visit is answered ${when} it is left`, async app => {
+    await app.asks('a');
+    await app.answer(0, 'A');
+    await app.text('order-a', 'ok A');
+    await app.fill('input-a', 'mine');
+    await app.click('open-a');
+    await app.asks('a', 'b');
+    await app.text('draft-b', '');
+    await app.text('order-b', 'wait');
+    await app.click('take-b');
+    await app.text('draft-b', 'waiting');
+    if (!late) {
+      await app.answer(1, 'B');
+      await app.text('order-b', 'ok B');
+      await app.click('take-b');
+      await app.text('draft-b', 'taken B');
+    }
+    await app.page.goBack();
+    await app.text('draft-a', 'mine');
+    if (late) await app.answer(1, 'B');
+    await app.text('draft-a', 'mine');
+    await app.text('order-a', 'ok A');
+  });
+}
+
+each('shop', '/', 'two screens save through the store of the root, and each save refreshes once', async app => {
+  const asked = ['cart'];
+  await app.asks(...asked);
+  await app.answer(0, 'empty');
+  await app.text('total', 'empty');
+  await app.fill('note', 'no salt');
+  for (const [button, total] of [['add', 'soup'], ['more', 'soup, rice']]) {
+    await app.click(button);
+    asked.push('save');
+    await app.asks(...asked);
+    await app.answer(asked.length - 1, 'ok');
+    asked.push('cart');
+    await app.asks(...asked);
+    await app.answer(asked.length - 1, total);
+    await app.text('total', total);
+  }
+  await app.text('kept-note', 'no salt');
+});
+
+each('shop', '/', 'an edit does not touch what reads another member of the store', async app => {
+  await app.asks('cart');
+  await app.answer(0, 'empty');
+  await app.text('total', 'empty');
+  await app.page.evaluate(() => {
+    window.changed = new Set();
+    for (const id of ['name', 'total']) {
+      new MutationObserver(() => window.changed.add(id)).observe(
+        document.querySelector(`[data-testid="${id}"]`),
+        {attributes: true, characterData: true, childList: true, subtree: true},
+      );
+    }
+  });
+  const changed = () => app.page.evaluate(() => [...window.changed]);
+  await app.fill('note', 'no salt');
+  await settle(app.page);
+  expect(await changed()).toEqual([]);
+  // The same observers see a member that does change.
+  await app.click('add');
+  await app.asks('cart', 'save');
+  await app.answer(1, 'ok');
+  await app.asks('cart', 'save', 'cart');
+  await app.answer(2, 'soup');
+  await app.text('total', 'soup');
+  expect(await changed()).toEqual(['total']);
+});
+
 test('a prerendered page starts as loading', () => {
   site('status-only', 'release');
   const html = readFileSync(join(root, 'dist/status-only/release/index.html'), 'utf8');

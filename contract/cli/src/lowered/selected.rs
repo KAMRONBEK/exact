@@ -280,7 +280,7 @@ pub(crate) fn infer_selected_types(
 pub(super) fn declare_inferred_types(selected: &mut File, checked: &contract_types::Checked<'_>) {
     let written = |ty: &contract_types::Ty, span| {
         let ty = Some(ty).filter(|ty| ty.is_complete())?;
-        previews::ty_to_type_expr(ty, span)
+        contract_types::stores::written(ty, span)
     };
     // The types of the root follow its expansion, which has the router before its states.
     let root = std::iter::once(&checked.expanded.root);

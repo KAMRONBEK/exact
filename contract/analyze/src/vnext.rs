@@ -200,7 +200,8 @@ pub(crate) fn check_capabilities(
         }
     };
 
-    for comp in file.components.iter().chain(std::iter::once(expanded_root)) {
+    let stores = file.stores();
+    for comp in (file.components.iter().chain(stores)).chain(std::iter::once(expanded_root)) {
         for task in &comp.tasks {
             if matches!(
                 task.kind,

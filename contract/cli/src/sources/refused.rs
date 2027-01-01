@@ -65,7 +65,10 @@ impl Refused {
 fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
     let passed = matches!(
         e.id.as_str(),
-        "syntax-call-target" | "analyze-unknown-action" | "type-unknown-command"
+        "syntax-call-target"
+            | "analyze-unknown-action"
+            | "type-unknown-command"
+            | "syntax-store-access"
     );
     if let Some((first, last)) = h.lines.filter(|_| !passed) {
         if e.span.source_id != source || !(first..=last).contains(&e.span.line) {
@@ -92,12 +95,18 @@ fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
                 && message.starts_with(&format!("unknown name `{name}`"))
         }
         "type-unknown" => {
-            declared(&["shape", "type"]) && message.starts_with(&format!("unknown type `{name}`"))
+            declared(&["shape", "type", "store"])
+                && message.starts_with(&format!("unknown type `{name}`"))
                 || declared(&["routes"])
                     && ["Router", "Entry"]
                         .iter()
                         .any(|ty| message.starts_with(&format!("unknown type `{ty}`")))
         }
+        "syntax-store-unknown" => {
+            declared(&["store"]) && message.starts_with(&format!("`{name}` is not a store "))
+        }
+        // A member of a store is read from other components.
+        "syntax-store-access" => member && message.contains(&format!(" has no member `{name}`.")),
         "lower-unknown-tag" => {
             declared(&["routes"]) && message.starts_with("unknown tag `outlet`")
         }

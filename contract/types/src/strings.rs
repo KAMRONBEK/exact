@@ -10,7 +10,8 @@ use std::collections::BTreeMap;
 pub struct Strings {
     /// The locale every `t` is checked against and every table falls back to.
     pub base: String,
-    /// Locale → key → text, the base's table included.
+    /// Locale → key → text, the base's table included. None while the tables are not read,
+    /// when every `t` is a string.
     pub tables: BTreeMap<String, BTreeMap<String, String>>,
 }
 
@@ -115,6 +116,9 @@ pub(crate) fn check_call(
             span,
         );
     };
+    if strings.tables.is_empty() {
+        return Ok(Ty::String);
+    }
     let base = &strings.base;
     let Some(text) = strings.base_table().get(key) else {
         let guess = (!scope.probing).then(|| {

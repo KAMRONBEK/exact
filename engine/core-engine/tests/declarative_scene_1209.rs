@@ -10,6 +10,7 @@ use exact_plan::Plan;
 use exact_scene::Presentation;
 
 mod second_source;
+mod stores;
 mod visit_inputs;
 
 struct Measured;

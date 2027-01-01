@@ -248,6 +248,10 @@ impl File {
     /// Describe an unknown component and the merged declarations in source order.
     /// Only refusal paths call this; valid uses allocate no diagnostic list.
     pub fn unknown_component_message(&self, name: &str) -> String {
+        if self.stores().iter().any(|c| c.name == name) {
+            let name = self.store_name(name);
+            return format!("`{name}` is a store, which shows nothing. Write `store alias = {name}(…)` in the root or in a route's screen, and read its members in a component");
+        }
         let names = self
             .components
             .iter()
@@ -589,6 +593,8 @@ pub struct Component {
     pub anatomy: crate::anatomy::Anatomy,
     /// Its `members` lines (LLP 1091.002).
     pub members: crate::members::Members,
+    /// Its `store` lines, or that it is a `store` itself (LLP 1035.005.004).
+    pub stores: crate::stores::Stores,
     /// Where.
     pub span: Span,
 }

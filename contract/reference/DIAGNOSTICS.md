@@ -559,7 +559,7 @@ whatever
 ```
 
 ```text
-4:1 [syntax-expected-declaration] expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, or `members`, found `whatever`
+4:1 [syntax-expected-declaration] expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, `store`, or `members`, found `whatever`
 ```
 
 ### `syntax-expected-expression`
@@ -1788,6 +1788,142 @@ component App:
 
 ```text
 statements nest more than … levels deep
+```
+
+### `syntax-store-access`
+
+```contract
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    input bind=desk.draft aria-label="Title"
+```
+
+```text
+17:21 [syntax-store-access] `bind=desk.draft` changes a member of the store `desk`, which only the store's own actions can do. Write an action such as `setValue(value: string)` in the store, and pass `value=desk.draft` and `input=desk.setValue` here
+```
+
+### `syntax-store-arguments`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk()
+  view:
+    text desk.draft
+```
+
+```text
+5:3 [syntax-store-arguments] `Desk` needs a value for `id`
+```
+
+### `syntax-store-inject`
+
+```contract
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    text desk.draft
+```
+
+```text
+9:5 [syntax-store-inject] `Editor` injects `desk: Desk`, and no component above this use provides one. Write `store desk = Desk(…)` and `provide: desk` in the root or in the screen that should own it
+```
+
+### `syntax-store-member`
+
+```contract
+store Counter():
+  state count = 0
+  action tick:
+    count = count + 1
+  task clock when count < 10:
+    every(1s, tick)
+
+component App:
+  store counter = Counter()
+  view:
+    text `${counter.count}`
+```
+
+```text
+5:3 [syntax-store-member] a store cannot have a `task`. Write `task clock` in the component that owns `Counter`, and let it start an action of that component that calls the store's
+```
+
+### `syntax-store-name`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  state desk = "Oak"
+  store desk = Desk("7")
+  view:
+    text "Desk"
+```
+
+```text
+6:3 [syntax-store-name] `App` already has a `desk`. Give the store another name
+```
+
+### `syntax-store-place`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  view:
+    Editor()
+
+component Editor:
+  store desk = Desk("7")
+  view:
+    text desk.draft
+```
+
+```text
+9:3 [syntax-store-place] `Editor` is neither the root component nor the screen of a route, so it cannot own a store. Write `store desk = Desk(…)` in the one that should keep it, add `provide: desk` there, and take it here with `inject:`
+```
+
+### `syntax-store-unknown`
+
+```contract
+component App:
+  store desk = Desk("7")
+  view:
+    text "Desk"
+```
+
+```text
+2:3 [syntax-store-unknown] `Desk` is not a store that this file declares or imports. A `store` line names a declaration that begins `store Name:`
 ```
 
 ### `syntax-stray-keyword`
@@ -4816,6 +4952,22 @@ component A:
 
 ```text
 6:7 [type-stop-propagation] `stopPropagation()` takes no arguments: it stops the event that ran this action (a key, focus, the pointer's down or up, a wheel) at this handler, so no ancestor's handler hears it
+```
+
+### `type-store-argument`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk(7)
+  view:
+    text desk.draft
+```
+
+```text
+5:21 [type-store-argument] `id` of the store `Desk` is `string`, and this passes `number`
 ```
 
 ### `type-strings-argument`
