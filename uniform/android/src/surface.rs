@@ -477,12 +477,6 @@ impl Gpu {
         self.window.is_some()
     }
 
-    /// Whether the window system shows the last whole frame that it was given.
-    pub fn is_shown(&self) -> bool {
-        let given = self.window.as_ref().filter(|(_, given)| *given > 0);
-        self.ring.is_some() && given.is_some_and(|(shown, given)| shown.is_past(given - 1))
-    }
-
     /// Whether the thread has two frames that it has not done, so that one more would only wait.
     pub fn is_behind(&mut self) -> bool {
         self.done() + 2 < self.given

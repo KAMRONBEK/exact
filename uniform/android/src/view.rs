@@ -522,9 +522,8 @@ impl View {
         self.controls.take_wanted()
     }
 
-    /// Lets go of what only the next scroll could use, once nothing was drawn for a while. Says whether
-    /// a whole frame is on the screen, so that the host's window shows nothing.
-    pub fn rest(&mut self) -> bool {
+    /// Lets go of what only the next scroll could use, once nothing was drawn for a while.
+    pub fn rest(&mut self) {
         match self.wholes {
             0 => self.gpu.end_ring(),
             _ => {
@@ -543,7 +542,6 @@ impl View {
         let surfaces = self.surfaces.values_mut();
         let ended = self.ended.iter_mut().map(|(_, surface)| surface);
         surfaces.chain(ended).for_each(|it| self.gpu.rest(it));
-        self.wholes > 0 && self.gpu.is_shown()
     }
 
     /// Lets go of a picture that all was made of that is wanted, and gives its source, so that the host
