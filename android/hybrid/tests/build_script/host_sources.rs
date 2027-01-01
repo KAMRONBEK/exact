@@ -107,6 +107,11 @@ echo "$f"
         ),
         ("ImageFadeStub.kt", "has_image_fade", "paint/ImageFade.kt"),
         (
+            "PictureCacheStub.kt",
+            "picture_cache",
+            "kept/PictureCache.kt",
+        ),
+        (
             "SourcePicturesStub.kt",
             "has_source_pictures",
             "images/SourcePictures.kt",

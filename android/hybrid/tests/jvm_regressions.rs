@@ -1054,6 +1054,7 @@ object PlainStubParityTest {
             "LayoutPanStubKt.class",
             "images/LoadSizesStubKt.class",
             "images/SourcePicturesStubKt.class",
+            "PictureCacheStubKt.class",
         ] {
             assert!(compile_only.lines().any(|name| name == file), "{file}");
             fs::remove_file(classes.join("exact/android").join(file)).unwrap();
@@ -1109,6 +1110,7 @@ object PlainStubParityTest {
                 "ImageResultsStubKt",
                 "LoadSizesStubKt",
                 "SourcePicturesStubKt",
+                "PictureCacheStubKt",
                 "ImageDataStubKt",
                 "ImageDataKt",
                 "data:image/png;base64,",

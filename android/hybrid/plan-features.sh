@@ -144,6 +144,7 @@ read_plan_features() {
         has_slider:--has-slider \
         has_snap_changes:--has-snap-changes \
         sound_session:--has-sounds= \
+        picture_cache:--has-android-picture-cache= \
         has_source_pictures:--has-source-pictures \
         has_status_bar:--has-status-bar-style \
         has_swipe_rows:--has-swipe-rows \
@@ -200,6 +201,9 @@ read_plan_features() {
 }
 
 read_plan_features
+export EXACT_ANDROID_PICTURE_CACHE="$picture_cache"
+picture_recipe=
+if [ "$picture_cache" != 0 ]; then picture_recipe=":pictures=$picture_cache"; fi
 has_field_toolbar=$has_markdown_field
 if [ "$has_set_range_text" = 1 ]; then has_field_toolbar=1; fi
 # A kept request is sent again and settled by the clock.

@@ -991,6 +991,23 @@ pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bo
     .map_err(String::from)
 }
 
+/// The root state and sources selected for the Android picture store. Contract
+/// identifiers contain neither commas nor spaces, so this is one build argument.
+pub fn android_picture_cache(
+    plan: &Plan,
+    path: &std::path::Path,
+) -> Result<Option<String>, String> {
+    let manifest = crate::native::app_manifest(path)?;
+    let Some(cache) = manifest.pointer("/host/android/pictureCache") else {
+        return Ok(None);
+    };
+    let account = cache["account"].as_str().unwrap_or_default();
+    let sources: Vec<String> = serde_json::from_value(cache["sources"].clone())
+        .map_err(|_| "List picture sources in host.android.pictureCache.sources.")?;
+    exact_core_plan::picture_cache::check(plan, account, &sources)?;
+    Ok(Some(format!("{account},{}", sources.join(","))))
+}
+
 /// The `audio_session` of an app whose sounds an Android host must play.
 pub fn app_sound_session(plan: &Plan, path: &std::path::Path) -> Result<Option<String>, String> {
     if !exact_core_plan::sounds_required(plan) {

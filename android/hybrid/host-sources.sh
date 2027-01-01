@@ -127,6 +127,7 @@ EOF
         PointerInputStub.kt) [ "$has_pointer_events" = 0 ] || f="$host_dir/press/PointerInput.kt" ;;
         SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;
         IconBackStub.kt) [ ! -f "$nv_stage/src/LauncherIcons.kt" ] || f="$host_dir/icons/IconBack.kt" ;;
+        PictureCacheStub.kt) [ "${picture_cache:-0}" = 0 ] || f="$host_dir/kept/PictureCache.kt" ;;
         SourcePicturesStub.kt) [ "$has_source_pictures" = 0 ] || f="$host_dir/images/SourcePictures.kt" ;;
         LoadSizesStub.kt) [ "$has_load_sizes" = 0 ] || f="$host_dir/geometry/LoadSizes.kt" ;;
         PinchesStub.kt) [ "$has_pinch" = 0 ] || f="$host_dir/gestures/Pinches.kt" ;;

@@ -803,10 +803,14 @@ session_jni!(Java_exact_android_Native_takeHttpRequests(
     env, session: &mut Session
 ) -> JByteArray, fallback(ptr::null_mut()) {
     let reqs = session.take_http_requests();
-    if reqs.is_empty() {
-        return ptr::null_mut();
-    }
-    match crate::encode_http_requests(&reqs) {
+    let frame = match option_env!("EXACT_ANDROID_PICTURE_CACHE") {
+        #[cfg(exact_picture_cache)]
+        Some(config) if config != "0" => session.picture_frame(config, &reqs),
+        _ if reqs.is_empty() => return ptr::null_mut(),
+        _ => crate::encode_http_requests(&reqs),
+    };
+    match frame {
+        Ok(frame) if frame.is_empty() => ptr::null_mut(),
         Ok(frame) => new_byte_array(env, &frame),
         Err(refusal) => {
             throw_refusal(env, &refusal);

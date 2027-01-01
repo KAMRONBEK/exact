@@ -131,7 +131,7 @@ android_recipe() {
     sound=""
     [ "$has_sounds" = 0 ] || sound="${1%/*}/libexact_sound.so"
     # The version script's contents matter. Its absolute producer path does not.
-    python3 -I - "$stage" "$1" "$sound" "$links" "$profile" "$rustflags" "$cargo_feature_flags" "$api_level" <<'PYEOF'
+    python3 -I - "$stage" "$1" "$sound" "$links" "$profile" "$rustflags" "$cargo_feature_flags${picture_recipe:-}" "$api_level" <<'PYEOF'
 from hashlib import sha256
 from pathlib import Path
 import sys
@@ -538,7 +538,7 @@ if [ "$has_markdown" = 1 ]; then
     has_paragraphs=1
     rustflags="--cfg exact_markdown_labels $rustflags"
 fi
-# The image store shows what such a source answers.
+if [ "$picture_cache" != 0 ]; then rustflags="--cfg exact_picture_cache $rustflags"; fi
 if [ "$has_source_pictures" = 1 ]; then
     has_images=1
 fi

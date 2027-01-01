@@ -781,6 +781,16 @@ pub(super) fn check_report(
                     refuse(message, Some(key), None, Default::default());
                 }
             }
+            if let Err(message) =
+                exact_core_link::android_picture_cache(&plan, &app_dir.join("app.json"))
+            {
+                refuse(
+                    message,
+                    Some("host.android.pictureCache".into()),
+                    None,
+                    Default::default(),
+                );
+            }
             let queries = admit::android_queries(&ctx, request, pack, is_origin);
             let streams = (map.admitted_manifest())
                 .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));

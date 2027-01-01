@@ -60,6 +60,7 @@ pub(crate) struct Features {
     scroll_zoom: bool,
     image_fade: bool,
     source_pictures: bool,
+    picture_cache: Option<String>,
     rounded_clips: bool,
     gradients: bool,
     atoms: bool,
@@ -287,6 +288,7 @@ impl Features {
             scroll_zoom: exact_core_plan::max_zoom(plan),
             image_fade: exact_core_plan::image_fade(plan),
             source_pictures: plan.has_pictures(),
+            picture_cache: None,
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
@@ -343,6 +345,7 @@ impl Features {
     /// Adds what the plan and `app.json` select together.
     pub(crate) fn for_app(plan: &Plan, app: &Path) -> Result<Self> {
         let mut features = Self::for_plan(plan);
+        features.picture_cache = link::android_picture_cache(plan, &app.join("app.json"))?;
         features.sound_session = link::app_sound_session(plan, &app.join("app.json"))?;
         let sounds = features.sound_session.is_some();
         features.streams = stream_rows(app, plan)?;
@@ -479,6 +482,7 @@ impl Features {
             (self.status_bar, "window", "StatusBar"),
             (self.image_blur, "paint", "ImageBlur"),
             (self.image_fade, "paint", "ImageFade"),
+            (self.picture_cache.is_some(), "kept", "PictureCache"),
             (self.source_pictures, "images", "SourcePictures"),
             (self.hit_slop, "geometry", "HitSlop"),
             (self.keyframes, "keyframes", "Keyframes"),
@@ -846,6 +850,10 @@ pub(crate) fn compile_rust(
         (features.pull_refresh, "--cfg=exact_pull_refresh"),
         (features.scroll_zoom, "--cfg=exact_scroll_zoom"),
         (features.image_fade, "--cfg=exact_image_fade"),
+        (
+            features.picture_cache.is_some(),
+            "--cfg=exact_picture_cache",
+        ),
         (features.source_pictures, "--cfg=exact_source_pictures"),
         (features.hint_size, "--cfg=exact_hint_size"),
         (features.slider, "--cfg=exact_android_slider"),
@@ -886,6 +894,10 @@ pub(crate) fn compile_rust(
             .args(LIBRARY_ARGS)
             .env(LINKER, &clang)
             .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
+            .env(
+                "EXACT_ANDROID_PICTURE_CACHE",
+                features.picture_cache.as_deref().unwrap_or("0"),
+            )
             .env("EXACT_CORE_LINKS", links),
         "compile Android Rust host",
     )?;

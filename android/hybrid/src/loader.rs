@@ -155,3 +155,98 @@ impl Session {
         matches!(verdict, Verdict::Queued | Verdict::Accepted)
     }
 }
+
+#[cfg(exact_picture_cache)]
+impl Session {
+    /// A store needs the account even when the last row has left. Prefix the HTTP
+    /// frame with the account and one source and refresh bit per request.
+    pub(crate) fn picture_frame(
+        &mut self,
+        config: &str,
+        requests: &[PendingHttp],
+    ) -> Result<Vec<u8>, String> {
+        fn text(bytes: &mut Vec<u8>, value: &str) -> Result<(), String> {
+            let len = u32::try_from(value.len()).map_err(|_| "pictureCache name too long")?;
+            bytes.extend(len.to_le_bytes());
+            bytes.extend(value.as_bytes());
+            Ok(())
+        }
+        let (slot, sources) = config
+            .split_once(',')
+            .ok_or("missing pictureCache sources")?;
+        let account = self
+            .engine
+            .slot_by_name(slot)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if self.transport.picture_account.as_deref() != Some(account) {
+            self.transport.picture_account = Some(account.into());
+        } else if requests.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut bytes = Vec::new();
+        text(&mut bytes, account)?;
+        let frame = crate::encode_http_requests(requests)?;
+        bytes.extend(&frame[..4]);
+        for request in requests {
+            let cap = self
+                .transport
+                .exchanges
+                .get(&request.id)
+                .and_then(|x| self.loader.asker(x));
+            let mut selected = ("", false);
+            if let Some(picture) = cap.and_then(|c| c.picture.as_ref()) {
+                picture.with_source(|name, refresh, _| {
+                    if let Some(source) = sources.split(',').find(|s| *s == name) {
+                        selected = (source, refresh);
+                    }
+                });
+            }
+            text(&mut bytes, selected.0)?;
+            bytes.push(u8::from(selected.1));
+        }
+        bytes.extend(frame);
+        Ok(bytes)
+    }
+}
+
+#[cfg(all(test, exact_picture_cache))]
+#[test]
+fn picture_frame_distinguishes_a_refresh_and_reports_an_idle_account() {
+    let plan = contract::compile(
+        r#"source thumb(token: string) -> Image
+  url "https://photos.example/thumb"
+  header "Authorization" "Bearer {token}"
+
+component App
+  state account = "a"
+  resource picture = thumb(account)
+  action again()
+    refresh picture
+  view
+    button "Again" press=again
+"#,
+    )
+    .unwrap()
+    .encode();
+    let mut session = Session::boot(
+        &plan,
+        1,
+        exact_engine_api::DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let frame = |session: &mut Session| {
+        let requests = session.take_http_requests();
+        session.picture_frame("account,thumb", &requests).unwrap()
+    };
+    assert!(frame(&mut session).starts_with(b"\x01\0\0\0a\x01\0\0\0\x05\0\0\0thumb\0"));
+    assert!(frame(&mut session).is_empty());
+    session.take_and_acknowledge_delta().unwrap();
+    let scene = session.snapshot();
+    let node = session.roots()[0];
+    let generation = scene.item(node).unwrap().node.generation;
+    assert!(session.press(scene.header.revision, node, generation, 1));
+    assert!(frame(&mut session).starts_with(b"\x01\0\0\0a\x01\0\0\0\x05\0\0\0thumb\x01"));
+}

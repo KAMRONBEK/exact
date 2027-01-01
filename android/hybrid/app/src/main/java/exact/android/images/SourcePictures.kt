@@ -3,7 +3,7 @@ package exact.android.images
 import android.graphics.ImageDecoder
 import android.util.Size
 import exact.android.ExactActivity
-import exact.android.FileInputActivity
+import exact.android.PictureCacheActivity
 import exact.android.HTTP_FAIL_CATEGORY_PROTOCOL
 import exact.android.HTTP_FAIL_DECODE
 import exact.android.HttpReply
@@ -98,7 +98,7 @@ internal class SourcePictures {
 }
 
 /** Holds the pictures of the window's session. */
-open class SourcePictureActivity : FileInputActivity() {
+open class SourcePictureActivity : PictureCacheActivity() {
     internal val sourcePictures = SourcePictures()
 
     override fun onDestroy() {

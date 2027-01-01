@@ -27,6 +27,8 @@ pub(crate) struct QueueTransport {
     next_id: u64,
     pub(crate) exchanges: BTreeMap<u64, Exchange>,
     pub(crate) started: Vec<PendingHttp>,
+    #[cfg(exact_picture_cache)]
+    pub(crate) picture_account: Option<Box<str>>,
     pub(crate) aborted: Vec<u64>,
     /// The requests whose picture no resource holds any more.
     #[cfg(any(exact_source_pictures, not(target_os = "android")))]
@@ -42,6 +44,8 @@ impl QueueTransport {
             next_id: 1,
             exchanges: BTreeMap::new(),
             started: Vec::new(),
+            #[cfg(exact_picture_cache)]
+            picture_account: None,
             aborted: Vec::new(),
             #[cfg(any(exact_source_pictures, not(target_os = "android")))]
             released: Released::default(),

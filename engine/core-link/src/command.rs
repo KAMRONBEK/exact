@@ -334,6 +334,13 @@ pub fn run(args: Vec<String>) -> ExitCode {
                     let path = std::path::Path::new(flag.split_once('=').unwrap().1);
                     link::app_clipboard_writer(&plan, path).unwrap_or_else(|e| fail(e))
                 }
+                flag if flag.starts_with("--has-android-picture-cache=") => {
+                    let path = std::path::Path::new(flag.split_once('=').unwrap().1);
+                    let cache =
+                        link::android_picture_cache(&plan, path).unwrap_or_else(|e| fail(e));
+                    answers.push(cache.unwrap_or("0".into()));
+                    continue;
+                }
                 flag if flag.starts_with("--has-sounds=") => {
                     let path = std::path::Path::new(flag.split_once('=').unwrap().1);
                     let session = link::app_sound_session(&plan, path);
