@@ -43,10 +43,31 @@ function routeNext(op,live,raw,d,arrival,capture){
   }
 /*}else{*//*}shell-travel*//*cover{*/  let cover;
   if(op==='replaceCovered'){
-    [cover,raw]=raw;op='replace';
-    if(!live.stack.slice(0,-1).some(e=>e[0]===cover)){d??=routeURL(raw);return live;}
+    const [visit,url]=raw;
+    /* Commit checks only the top. Check the covered address even for a stale visit. */
+    try{d=routeURL(url);}catch(error){
+      if(!error.reason)throw error;
+      console.error(error);
+      return live;
+    }
+    cover=live.stack.slice(0,-1).findIndex(e=>e[0]===visit);
+    if(cover<0)return live;
+    op='replace';
   }
-  /* The screen on top stays, so nothing leaves it. */
+/*}else{*//*}cover*//*replace{*/  const old=op==='replace'&&live.stack.at(/*cover{*/cover??/*}else{*//*}cover*/-1);
+  if(old&&/*cover{*/!(cover??live.stack.length-1)/*}else{*/live.stack.length===1/*}cover*/){
+    /*root-match{*/const url=d?null:new URL('http://x/'+raw.replace(/^\//,''));
+    if(url)raw=url.pathname+url.search+url.hash;
+    const name=(d||routeURL(url.pathname,false,true)).row.name;
+    /*}else{*/const name=(d??=routeURL(raw)).row.name;
+    /*}root-match*/if(old[1]!==name/*peers{*/
+      &&![old[1],name].every(n=>n===live.tab||routeRows.some(row=>row.name===n&&row.peer&&routeRows[row.parent].name===live.tab))/*}else{*//*}peers*/){
+      console.error('replace cannot change the root route. Use push.');
+      return live;
+    }
+  }
+  /*root-match{*/if(old)d??=routeURL(raw);
+  /*}else{*//*}root-match*//*}else{*//*}replace*//*cover{*/  /* The screen on top stays, so nothing leaves it. */
   if(cover===undefined){
 /*}else{*//*}cover*/  /*guard-reset{*/if(op!=='preview'){/*}else{*//*}guard-reset*/
   /*sheets{*/if(published)sheetShown.add(published.stack.at(-1)[0]);
@@ -101,14 +122,11 @@ function routeNext(op,live,raw,d,arrival,capture){
       /*tabs{*/previous/*}else{*/stack/*}tabs*/[i]?.[2]===url?/*tabs{*/previous/*}else{*/stack/*}tabs*/[i]:mint(row,url/*visit-params{*/,params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,fragment||''));
     /*opened{*/if(op==='open')routeOpened.add(out.stack);/*}else{*//*}opened*//*split-push{*/if(op==='open'&&out.stack.length>1&&out.stack.length===/*tabs{*/previous/*}else{*/stack/*}tabs*/.length&&/*tabs{*/previous/*}else{*/stack/*}tabs*/.at(-1)?.[0]!==out.stack.at(-1)?.[0])routeSplitPush=true;/*}else{*//*}split-push*/
   }
-  /*replace{*/else if(op==='replace'){
-    const last=/*cover{*/cover!==undefined?stack.slice(0,-1).findIndex(e=>e[0]===cover):/*}else{*//*}cover*/stack.length-1,old=stack[last];
-    /*peers{*/const belongs=row=>row.name===out.tab||row.peer&&routeRows[row.parent].name===out.tab;
-    /*}else{*//*}peers*/if(last===0&&old[1]!==d.row.name/*peers{*/&&!(belongs(d.row)&&belongs(routeRows.find(row=>row.name===old[1])))/*}else{*//*}peers*/)throw Error('replace cannot change the root route');
+  /*replace{*/else if(old){
     const next=mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,old[3]/*}else{*//*}tabs*/,d.fragment||'',old[0]);
     if(old[1]!==next[1]/*path-params{*/||next[4].some((v,i)=>v!==old[4][i])/*}else{*//*}path-params*//*id-queries{*/||d.row.idQ?.some(([k,def])=>(routeQ(old[2],k)??def)!==(routeQ(d.url,k)??def))/*}else{*//*}id-queries*/)next[0]=out.next++;
 /*cover{*/    if(cover!==undefined&&next[2]===old[2]&&next[5]===old[5])return live;
-/*}else{*//*}cover*/    out.stack=stack.slice();out.stack[last]=next;
+/*}else{*//*}cover*/    out.stack=stack.with(/*cover{*/cover??/*}else{*//*}cover*/-1,next);
 /*cover{*/    if(cover!==undefined){
       const was=out.was||[],ids=new Set((out.tabs?out.tabs.flatMap(t=>t[1]):out.stack).map(e=>e[0]));
       out.was=was.filter(w=>!routeWas(w,old)&&!routeWas(w,next)&&(w[2][0]===old[0]||ids.has(w[2][0])))

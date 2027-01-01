@@ -829,7 +829,49 @@ Only a visit under the top of the selected stack changes. Otherwise the router s
 - The draft is on top. Use `replace` for that case, as in `nav = top(nav).id == draftVisit ? replace(nav, url) : replaceCovered(nav, draftVisit, url)`.
 - The draft is in the stack of another tab.
 
-If no route matches the path and the app has no `notfound` route, `replaceCovered` and `replace` leave the router as it was. The other writes in the action still take effect. The first screen of a stack keeps its route or changes to a [peer](#change-a-filter-or-section) of its tab.
+The first screen of a stack can change only to a [peer](#change-a-filter-or-section) of its tab. If `replace` or `replaceCovered` tries to change it to another route, the router stays as it was. The same happens when no route matches and the app has no `notfound` route. The action keeps its other writes, including those after the call.
+
+`replaceCovered` also checks the whole address before changing the stack. A bad parameter value, an undeclared query parameter or a malformed address leaves the visit alone. On the web, the console reports what went wrong and how to fix it.
+
+For example, press **New draft**, **Save and view contact**, then **Finish save**. The reply names `/documents/x`, but `id` must be an unsigned integer. Both writes in `finish` take effect, so Contact shows “Saved, replies 1”. **Back** still opens the draft. Change `x` to `7` and repeat to open the document instead.
+
+```contract
+routes nav:
+  inbox "/":
+    draft "/draft"
+    contact "/contact"
+    document "/documents/:id: uint"
+
+component App:
+  state draftVisit = -1
+  state saved = false
+  state replies = 0
+  action edit:
+    nav = push(nav, "/draft")
+  action save:
+    draftVisit = top(nav).id
+    nav = push(nav, "/contact")
+  action finish(url: string):
+    saved = true
+    nav = replaceCovered(nav, draftVisit, url)
+    replies = replies + 1
+  action goBack:
+    nav = back(nav)
+  view:
+    main:
+      h1 top(nav).name
+      if top(nav).name == "inbox":
+        button "New draft" press=edit
+      if top(nav).name == "draft":
+        button "Save and view contact" press=save
+      if top(nav).name == "contact":
+        button "Finish save" press=finish("/documents/x")
+        button "Back" press=goBack
+      if saved:
+        text `Saved, replies ${replies}`
+```
+
+A failed `path()` stops the action before the router gets an address. The whole action also rolls back if a route reaches the top with invalid parameters, for example after `push(nav, url)` with `url` equal to `"/documents/x"`.
 
 On the web, the browser can change only the current history entry. The draft's entry keeps its old address until you return to it. For example, if the save returns `7`, Back from Contact opens `/documents/7` and corrects the address. This also works after a reload or a jump back from another site. If a second save replaces Document 7 with Document 8 while Contact is still open, Back opens `/documents/8`. Forward returns to the same visit to Contact. If the browser discards the history entry’s state and blocks tab storage, only the original address remains.
 

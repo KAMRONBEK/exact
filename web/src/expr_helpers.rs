@@ -72,8 +72,12 @@ helpers! {
     Equal => "const equal=(a,b)=>a===b||(Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>equal(v,b[i])));",
     RouteCall => concat!(
         "function $routeCall(move,op,router,arg,decode){",
-        "try{return move(op,router,arg,decode?.(Array.isArray(arg)?arg[1]:arg))}",
-        "catch(error){if(error.reason!=='UnknownRoute')throw error;console.error(error);return router}}",
+        "try{return move(op,router,arg,decode?.(arg))}",
+        // The router matches a path before commit checks its syntax. Without a fallback,
+        // a path that starts with two slashes misses the table.
+        "catch(error){if(error.reason==='Syntax'&&arg.startsWith('//'))",
+        "error={reason:'UnknownRoute',detail:arg.split(/[?#]/,1)[0],fix:'open a URL the app declares'};",
+        "if(error.reason!=='UnknownRoute')throw error;console.error(error);return router}}",
     ),
     DeriveWork => "const $wd=(i,d=$work.derives)=>d[i]=(d[i]||0)+1;",
     CountScalars => "const $scalars=s=>{let n=0;for(const c of s)n++;return n};",

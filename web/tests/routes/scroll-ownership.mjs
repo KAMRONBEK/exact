@@ -107,11 +107,11 @@ function installProbe() {
     }});
   }
   function countRootRefusals() {
-    const errors = [], native = window.Error;
-    window.Error = new Proxy(native, {apply(target, receiver, args) {
-      if (args[0] === 'replace cannot change the root route') errors.push(args[0]);
-      return Reflect.apply(target, receiver, args);
-    }});
+    const errors = [], report = console.error;
+    console.error = (error, ...rest) => {
+      if (typeof error === 'string' && error.startsWith('replace cannot')) errors.push(error);
+      report(error, ...rest);
+    };
     return errors;
   }
   window.scrollProbe = {node, click, read, set, settle, finished, hold, release,
@@ -599,7 +599,7 @@ function unchangedBeforeReset(abort) {
     }, {abort, seed});
     const path = abort ? '/detail' : '/other';
     assert.equal(trace.cancelled, abort);
-    assert.deepEqual(trace.refusals, abort ? [] : ['replace cannot change the root route'],
+    assert.deepEqual(trace.refusals, abort ? [] : ['replace cannot change the root route. Use push.'],
       'the replacement reports its root refusal');
     at(trace.before.view, path, 600);
     assert.equal(trace.before.pane, 320);
@@ -1179,7 +1179,7 @@ export function scrollOwnershipTests({test, afterAll}) {
     }
   }
 
-  const seedNoRefusal = html => once(html, "throw Error('replace cannot change the root route');", 'return out;');
+  const seedNoRefusal = html => once(html, "console.error('replace cannot change the root route. Use push.');", "");
   const insertAfter = (anchor, code) => html => once(html, anchor, anchor + code);
   const seedQuietFrame = insertAfter('changed=moved||prev[2]!==url;', 'if(published&&!changed)routeScrollRestore(false);');
   const seedRetainedRead = insertAfter('for(const node of routeScrollers()){', 'void node.parentElement;');
@@ -1333,7 +1333,7 @@ export function scrollOwnershipTests({test, afterAll}) {
     const refusal = 'the replacement reports its root refusal';
     test(label('seed-missing-root-refusal', engine, mode), () => seededFailure(
       () => observe(departures, '/', unchangedBeforeReset(false), engine, mode, false, seedNoRefusal),
-      refusal, [], ['replace cannot change the root route']), 30_000);
+      refusal, [], ['replace cannot change the root route. Use push.']), 30_000);
     for (const gesture of [null, 'wheel', 'touchmove']) {
       const name = gesture ?? 'same-address-link';
       const taskCheck = 'the unchanged link performs no task reset';

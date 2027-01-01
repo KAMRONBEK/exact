@@ -1237,7 +1237,9 @@ fn router_move(plan: &Plan, f: Stdlib, args: &[Entry]) -> String {
         _ => args[1].js.clone(),
     };
     let address = args.last().and_then(|arg| arg.value.as_ref()?.as_str());
-    if plan.routes.iter().any(|row| row.notfound)
+    // The session checks the entire covered address before it looks up the visit.
+    if f == Stdlib::ReplaceCovered
+        || plan.routes.iter().any(|row| row.notfound)
         || address.is_some_and(|url| plan.route_pattern(url).is_some())
     {
         format!(r#"{step}("{op}", {router}, {raw})"#)
@@ -1245,7 +1247,9 @@ fn router_move(plan: &Plan, f: Stdlib, args: &[Entry]) -> String {
         Helper::RouteCall.require(plan);
         // Check the path before the move captures a departure. The transactional
         // split accepts only forwarding links and checks them in its navigation module.
-        let decode = crate::control_emission::pick(!plan.facts.tx_split, ",routeURL");
+        let check_root = f == Stdlib::Replace && crate::routes::checks_root(plan);
+        let decode =
+            crate::control_emission::pick(!plan.facts.tx_split && !check_root, ",routeURL");
         format!(r#"$routeCall({step},"{op}",{router},{raw}{decode})"#)
     }
 }

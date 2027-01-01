@@ -558,6 +558,10 @@ pub(crate) fn prelude(plan: &Plan, covered_in_head: bool, split: bool) -> String
 #[path = "../tests/support/route_walk.rs"]
 mod route_walk;
 
+pub(crate) fn checks_root(plan: &Plan) -> bool {
+    !plan.facts.tx_split && declared(plan).replace && crate::active::reached(plan).unchecked_replace
+}
+
 pub(crate) fn url_prelude(plan: &Plan) -> String {
     emit_url_prelude(plan, || {
         // The selected route can change which window commands are reachable.
@@ -1217,6 +1221,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
+    let source = select_template(&source, "root-match", checks_root(plan));
     let source = select_template(&source, "peers", has_peers(plan));
     let source = select_template(&source, "tabs", expanded);
     let source = select_template(&source, "replace", ops.replace);
