@@ -95,7 +95,7 @@ impl<'a> Walk<'_, 'a> {
                     return Err(None)
                 }
                 // The expansion refuses what nests deeper.
-                _ if sites >= 256 => {}
+                _ if sites >= super::MAX_SITE_DEPTH => {}
                 _ => self.nodes(
                     node.child_lists().into_iter().flatten(),
                     at,

@@ -235,6 +235,54 @@ pub(super) fn wraps_twice(then: &[Node], otherwise: &[Node], c: &Component) -> b
     wraps(then, c) && wraps(otherwise, c)
 }
 
+/// The deepest outlet in a choice of elements whose attributes open no
+/// scope for the fill. Even a hidden outlet can exceed the depth limit.
+pub(super) fn layout_depth(nodes: &[Node]) -> Option<usize> {
+    match nodes {
+        [Node::When {
+            then, otherwise, ..
+        }] => Some(1 + layout_depth(then)?.max(layout_depth(otherwise)?)),
+        [Node::Element {
+            tag,
+            positional,
+            attrs,
+            children,
+            ..
+        }] => (positional.is_empty()
+            && matches!(children.as_slice(), [Node::Children { .. }])
+            && matches!(tag.as_str(), "view" | "row" | "column" | "link" | "button")
+            && attrs.iter().all(|a| match a.name.as_str() {
+                "class" => matches!(a.value, Expr::Ident(..)),
+                "href" => tag == "link",
+                "press" => tag == "button",
+                "padding" => matches!(a.value, Expr::Number(..)),
+                _ => false,
+            }))
+        .then_some(1),
+        _ => None,
+    }
+}
+
+/// A call, a forwarded slot or a tab panel can introduce instances or
+/// regions of its own. Check the depth of every other element at each outlet.
+pub(super) fn elements(nodes: &[Node], depth: usize) -> bool {
+    for node in nodes {
+        let Node::Element {
+            attrs, children, ..
+        } = node
+        else {
+            return false;
+        };
+        let panel = attrs.iter().any(|a| {
+            a.name == "role" && !matches!(&a.value, Expr::Str(role, _) if role != "tabpanel")
+        });
+        if panel || depth >= MAX_SITE_DEPTH || !elements(children, depth + 1) {
+            return false;
+        }
+    }
+    true
+}
+
 /// The chosen element goes through normal checks. The other one must have
 /// no work left for handler inference, row binding or URL admission.
 fn can_omit(node: &Node, c: &Component, subst: &mut Subst<'_, Expr>, file: &File) -> bool {
@@ -301,15 +349,22 @@ impl Ctx<'_> {
     }
 }
 
+pub(super) enum Choice {
+    Both,
+    /// The region owns the fill, but the other arm needs no checks.
+    Only(bool),
+    /// Check the other elements with the chosen outlet's child list.
+    Check(bool),
+}
+
 /// Select before charging a site so even the first expansion does the work of
-/// a single wrapper. The second result selects an arm in a region that must
-/// still own its fill. The type pass checks the declaration and every call.
+/// a single wrapper. The type pass checks the declaration and every call.
 #[inline(never)]
 pub(super) fn wrapper<'n>(
     node: &'n Node,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
-) -> (&'n Node, Option<bool>) {
+) -> (&'n Node, Choice) {
     let Node::When {
         cond,
         then,
@@ -318,28 +373,37 @@ pub(super) fn wrapper<'n>(
         ..
     } = node
     else {
-        return (node, None);
+        unreachable!()
     };
-    if matches!(ctx.mode, Expansion::Written)
-        || ctx
-            .fill
-            .as_ref()
-            .is_none_or(|f| f.unknown || f.nodes.is_empty())
-    {
-        return (node, None);
+    let fill = ctx.fill.as_ref().expect("wrapper has a fill");
+    if matches!(ctx.mode, Expansion::Written) || fill.unknown || fill.nodes.is_empty() {
+        return (node, Choice::Both);
     }
     let name = &ctx.instances[ctx.instance as usize].component;
     let index = ctx.component_index[name.as_str()];
     let component = &ctx.file.components[index];
-    let simple = ctx.wrapper_parent == vnext::WrapperParent::Ordinary
-        && wraps_twice(then, otherwise, component);
-    if !simple && ctx.progress_at == usize::MAX {
-        return (node, None);
+    let ordinary = ctx.wrapper_parent == vnext::WrapperParent::Ordinary;
+    let simple = ordinary && wraps_twice(then, otherwise, component);
+    let depth = if ordinary
+        && ctx.mode.places() == Places::Checked
+        && !ctx.mode.prunes()
+        && !ctx.checking_wrapper
+        && !fill.local_ids
+    {
+        layout_depth(std::slice::from_ref(node))
+    } else {
+        None
+    };
+    if !simple && depth.is_none() && ctx.progress_at == usize::MAX {
+        return (node, Choice::Both);
     }
     let selected = settled(&subst_expr(cond, subst)).filter(|_| settled(cond).is_none());
     let pick = selected.filter(|&taken| {
         let excluded = if taken { otherwise } else { then };
         simple && can_omit(&excluded[0], component, subst, ctx.file)
+    });
+    let check = selected.filter(|_| {
+        pick.is_none() && depth.is_some_and(|d| elements(&fill.nodes, ctx.site_depth + d))
     });
     if ctx.progress_at != usize::MAX {
         ctx.count_branch(
@@ -347,14 +411,53 @@ pub(super) fn wrapper<'n>(
             *span,
             [then, otherwise],
             selected.is_some(),
-            pick.is_some(),
+            ctx.checking_wrapper || pick.is_some() || check.is_some(),
         );
     }
     match pick {
-        Some(_) if ctx.owns_fill() => (node, pick),
-        Some(true) => (&then[0], None),
-        Some(false) => (&otherwise[0], None),
-        None => (node, None),
+        Some(taken) if ctx.owns_fill() => (node, Choice::Only(taken)),
+        Some(true) => (&then[0], Choice::Both),
+        Some(false) => (&otherwise[0], Choice::Both),
+        None => (node, check.map_or(Choice::Both, Choice::Check)),
+    }
+}
+
+impl Ctx<'_> {
+    /// Count an outlet that another arm fills. The limits on copies and sites hold for the places
+    /// on the page, however many of them share nodes. [`elements`] admitted only elements.
+    #[inline(never)]
+    pub(super) fn count_outlet(&mut self) {
+        let fill = self.fill.clone().expect("a layout has a fill");
+        if self.too_many_sites() || self.overdrawn(fill.instance, &fill.nodes) {
+            return;
+        }
+        for node in Node::walk(&fill.nodes) {
+            if self.too_many_sites() || self.sites == ahead::LOOK_AHEAD && self.look_ahead() {
+                return;
+            }
+            self.sites += 1;
+            self.repeated += 1;
+            if self.sites >= self.count_at && self.count(node.span()) {
+                return;
+            }
+        }
+    }
+}
+
+/// Keep the element at its own source location for checks that read the
+/// surrounding box. The child list itself has the scope of the call.
+fn check_with(nodes: &mut [Node], children: &Nodes) {
+    for node in nodes {
+        match node {
+            Node::When {
+                then, otherwise, ..
+            } => {
+                check_with(then, children);
+                check_with(otherwise, children);
+            }
+            Node::Element { children: at, .. } => at.clone_from(children),
+            _ => unreachable!(),
+        }
     }
 }
 
@@ -372,14 +475,28 @@ struct Opened<'a> {
 /// arms, so the work before and after the arms is in functions of its own.
 #[inline(never)]
 pub(super) fn inline_when(
-    cond: &Expr,
-    then: &[Node],
-    otherwise: &[Node],
-    span: crate::Span,
+    node: &Node,
+    choice: Choice,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
 ) {
+    let Node::When {
+        cond,
+        then,
+        otherwise,
+        span,
+        ..
+    } = node
+    else {
+        unreachable!()
+    };
+    let span = *span;
+    let (then, otherwise): (&[Node], &[Node]) = match choice {
+        Choice::Only(true) => (then, &[]),
+        Choice::Only(false) => (&[], otherwise),
+        _ => (then, otherwise),
+    };
     let provides = ctx.provides.len();
     let mut opened = match open_when(cond, then, otherwise, subst, ctx) {
         Ok(opened) => opened,
@@ -389,11 +506,31 @@ pub(super) fn inline_when(
         }
     };
     let in_element = enter_shown(&opened, ctx);
-    let then = inline_children(opened.then, 0, subst, ctx);
+    let checking = ctx.checking_wrapper;
+    ctx.checking_wrapper = checking || matches!(choice, Choice::Check(false));
+    let mut then = inline_children(opened.then, 0, subst, ctx);
     ctx.leave_arm(in_element);
     let in_element = enter_hidden(&mut opened, provides, span, ctx);
-    let otherwise = inline_children(opened.otherwise, 1, subst, ctx);
+    ctx.checking_wrapper = checking || matches!(choice, Choice::Check(true));
+    let mut otherwise = inline_children(opened.otherwise, 1, subst, ctx);
+    ctx.checking_wrapper = checking;
     ctx.leave_arm(in_element);
+    if let Choice::Check(taken) = choice {
+        let (drawn, other) = if taken {
+            (&then, &mut otherwise)
+        } else {
+            (&otherwise, &mut then)
+        };
+        // All leaves of a layout draw the same list. An expansion stopped
+        // at a budget or depth limit can have no leaf.
+        if let Some(children) = Node::walk(drawn).find_map(|node| match node {
+            Node::Element { children, .. } => Some(children),
+            _ => None,
+        }) {
+            check_with(other, children);
+            ctx.settled_layouts = true;
+        }
+    }
     push_when(opened, then, otherwise, span, out);
 }
 

@@ -130,7 +130,7 @@ pub(super) fn inline_non_compiled_body_uses(
         let body = c.clone();
         let root = std::mem::replace(&mut called.components[0], body);
         let body = super::Root::Body(routes.as_ref().map(|r| r.slot.as_str()));
-        let (sub_ex, mut sub_err) =
+        let (mut sub_ex, mut sub_err) =
             super::owned::expand_prepared(called, flags, Some(compiled), sites, body);
         called.components[0] = root;
         if called.excess().is_some() {
@@ -143,6 +143,7 @@ pub(super) fn inline_non_compiled_body_uses(
             && sub_ex.root.resources.len() == c.resources.len()
             && sub_ex.root.mutations.len() == c.mutations.len()
         {
+            sub_ex.own_layouts();
             c.view = sub_ex.root.view;
             repeats |= sub_ex.repeats;
             instances.insert(c.name.clone(), sub_ex.instances);

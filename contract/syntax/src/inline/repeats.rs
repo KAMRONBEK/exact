@@ -351,6 +351,21 @@ impl Expanded {
         self.repeats || self.thunks_left_out
     }
 
+    /// Give each outlet of a settled layout its own nodes after the checks, as a full expansion
+    /// does. Lowering can then read this one. A page that [`Self::repeats`] is expanded again.
+    pub fn own_layouts(&mut self) {
+        fn own(nodes: &mut [Node]) {
+            for node in nodes {
+                for list in node.child_lists_mut() {
+                    own(list);
+                }
+            }
+        }
+        if std::mem::take(&mut self.settled_layouts) && !self.repeats {
+            own(&mut self.root.view);
+        }
+    }
+
     /// At how many places instance `at` stands.
     pub fn times(&self, at: usize) -> usize {
         self.times.get(at).copied().unwrap_or(1)

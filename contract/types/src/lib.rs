@@ -1304,6 +1304,7 @@ fn check_with_sites(
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);
     phase.end(|| expanded.counts());
+    expanded.own_layouts();
     let shared = expanded.shared_calls();
     let errors = sink.errors.iter();
     let at = errors.flat_map(|e| shared.standing(e.span, &e.message));

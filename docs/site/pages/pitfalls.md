@@ -692,7 +692,38 @@ component Frame(wide: bool):
       children
 ```
 
-When the two controls do different jobs, let each call say which one it needs. Here the first call draws a button and the second draws a link. This app has no `routes`, so the compiler expands each label once from the first pass. In an app with `routes`, the `href=none` call keeps both arms at first so the compiler can check the link’s destination.
+When each call chooses a layout, you can keep a separate class for each look. Here the first pass expands the Help link once, under `Small`. The compiler still checks the other classes at the lines where you wrote them. On the progress line, `sites` counts the link in every arm and `held` counts it once.
+
+```contract
+style Small:
+  padding=4
+style Wide:
+  padding=12
+style Standard:
+  padding=8
+
+component App:
+  view:
+    column:
+      Tabs(variant="scrollable", compact=true):
+        link href="/help":
+          text "Help"
+
+component Tabs(variant: string, compact: bool):
+  slot
+  view:
+    if variant == "scrollable" && compact:
+      view class=Small:
+        children
+    elif variant == "scrollable":
+      view class=Wide:
+        children
+    else:
+      view class=Standard:
+        children
+```
+
+When the two controls do different jobs, let each call say which one it needs. Here the first call draws a button and the second draws a link. Even in an app with `routes`, the first pass can expand each label once and still check the link’s destination.
 
 ```contract
 component App:
@@ -718,9 +749,9 @@ component Control(href: string?, onPress: action()):
         children
 ```
 
-A value from state can require both arms. The compiler also expands both when it needs to check a handler's event type, a link destination, the enclosing element's rules or a second component beside `children`.
+The compiler can share a label made of elements across these checks. A value from state can still require both arms. So can a component inside the label, a local ID, a second component beside `children` or a parent that restricts its children.
 
-When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
+When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. A branch with zero `kept` drops out of the list. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
 
 For other constant branches, the compiler checks both arms first. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 
