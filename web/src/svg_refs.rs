@@ -20,6 +20,8 @@ pub(crate) struct Definitions {
     leaders: BTreeMap<usize, usize>,
     /// The leaders that a reference means and that can show beside an earlier element with the id.
     copies: BTreeSet<usize>,
+    /// The ids that an element outside a drawing has too.
+    shared: BTreeSet<String>,
     /// Each id that a `clip-path` names, and whether it means a `clipPath` in every place.
     clips: BTreeMap<String, bool>,
 }
@@ -71,8 +73,12 @@ fn find(plan: &Plan) -> Definitions {
     }
     let mut found = Definitions::default();
     for (name, mut sites) in sites {
+        let all = sites.len();
         sites.retain(|&site| drawn(plan, site));
         if !sites.is_empty() {
+            if sites.len() < all {
+                found.shared.insert(name.clone());
+            }
             let places = sites.iter().map(|&site| Place::new(plan, site));
             found.named.insert(name, places.collect());
         }
@@ -88,8 +94,12 @@ fn find(plan: &Plan) -> Definitions {
                 let clips = match &near {
                     Ok(sites) => sites.iter().all(is_clip),
                     // The browser can choose any of them.
-                    Err(_) => (found.named.get(&name))
-                        .is_some_and(|places| places.iter().all(|place| is_clip(&place.site))),
+                    Err(_) => {
+                        !found.shared.contains(&name)
+                            && (found.named.get(&name)).is_some_and(|places| {
+                                places.iter().all(|place| is_clip(&place.site))
+                            })
+                    }
                 };
                 *found.clips.entry(name).or_insert(true) &= clips;
             }
@@ -256,6 +266,19 @@ pub(crate) fn referred(plan: &Plan, site: usize) -> bool {
     definitions(plan).leaders.contains_key(&site)
 }
 
+/// Whether a drawing refers to one of several definitions with the id of `site`, so that the
+/// authored id alone does not tell them apart.
+pub(crate) fn one_of_several(plan: &Plan, site: usize) -> bool {
+    referred(plan, site)
+        && props::literal(plan, site, PropId::Id)
+            .is_some_and(|name| definitions(plan).named[&name].len() > 1)
+}
+
+/// Whether a copy outside rows publishes an id of its own.
+pub(crate) fn copies(plan: &Plan) -> bool {
+    !definitions(plan).copies.is_empty()
+}
+
 /// Whether a drawing refers to a definition that each row has.
 pub(crate) fn rows(plan: &Plan) -> bool {
     let definitions = definitions(plan);
@@ -409,9 +432,14 @@ pub(crate) fn published_href(
 }
 
 /// The live `href` of an element of a drawing, when one of its choices means a copy.
-pub(crate) fn live_href(plan: &Plan, from: usize, code: exact_plan::Code) -> Option<String> {
+pub(crate) fn live_href(
+    plan: &Plan,
+    from: usize,
+    code: exact_plan::Code,
+    scope: &Scope,
+) -> Option<String> {
     let mut follows = false;
-    let mut scope = Scope::at_arm(plan, plan.node(NodesId(from as u32)).arm);
+    let mut scope = scope.clone();
     scope.string_choices = true;
     let js = crate::expr::finite(plan, code, &scope, &mut |value| {
         let href = value.as_str().ok_or("href needs text")?;

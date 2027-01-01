@@ -107,7 +107,7 @@ impl MountedViews {
         targets: &[usize],
         name: &str,
     ) -> Option<String> {
-        if targets.iter().any(|&target| linked_part(plan, target)) {
+        if targets.iter().any(|&target| plain_part(plan, target)) {
             return None;
         }
         let (_, path) = runner.view_site_path(from)?;
@@ -186,6 +186,11 @@ pub(crate) fn linked_part(plan: &Plan, site: usize) -> bool {
         loops.all(|id| visits(plan, id).is_some() || router_tabs(plan, id))
             && plan.strings.iter().any(names)
     })
+}
+
+/// Whether the opening document gives a linked part its authored id.
+pub(crate) fn plain_part(plan: &Plan, site: usize) -> bool {
+    linked_part(plan, site) && !crate::svg_refs::one_of_several(plan, site)
 }
 
 // Each call replaces 28 bytes. The shared encoder and stack cost about five calls.

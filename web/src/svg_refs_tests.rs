@@ -1,4 +1,5 @@
 use crate::component_factories::component_dom;
+use crate::projection::props::idref;
 
 const BADGE: &str = r##"
 component Badge(ink: string):
@@ -365,5 +366,154 @@ fn a_page_with_public_row_ids_keeps_the_id_that_a_style_names() {
         let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
         assert!(html.contains("scopedIds"), "{html}");
         assert_eq!(html.contains(guard), guarded);
+    }
+}
+
+/// The ids of the published definitions named `mark`, and the references of the drawings to them.
+fn marks(html: &str) -> [Vec<&str>; 2] {
+    ["id=\"mark", "href=\"#mark"].map(|start| {
+        let found = html.split(start).skip(1);
+        found.map(|text| text.split_once('"').unwrap().0).collect()
+    })
+}
+
+#[test]
+fn a_routed_page_publishes_an_id_for_each_copy_of_a_linked_drawing() {
+    let source = |second: &str| {
+        format!(
+            r##"routes nav:
+  home "/" Home render=build
+
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+
+component Home:
+  view:
+    column:
+      Mark(ink="red")
+{second}
+component Mark(ink: string):
+  view:
+    svg width=40 height=40:
+      path id="mark" d="M0 0h10v40h-10z" fill=ink
+      use href="#mark" x=20
+"##
+        )
+    };
+    let manifest = r#"{"app":{"id":"dev.exact.drawings","name":"Drawings"}}"#;
+    for (second, copies) in [("      Mark(ink=\"blue\")\n", 2), ("", 1)] {
+        let (dir, result) = crate::tests::build_app(manifest, &source(second), false);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        let [ids, references] = marks(&html);
+        assert_eq!(ids.len(), copies, "{html}");
+        assert_eq!(ids, references, "{html}");
+        let own: std::collections::BTreeSet<_> = ids.iter().collect();
+        assert_eq!(own.len(), copies, "{html}");
+        // A link to a part of a page needs the authored id.
+        assert_eq!(copies == 1, ids[0].is_empty(), "{html}");
+    }
+}
+
+#[test]
+fn a_clip_that_comes_and_goes_needs_an_id_that_only_clip_paths_have() {
+    let view = |id: &str| {
+        format!(
+            r#"  state on = true
+  action turn:
+    on = !on
+  view:
+    column:
+      button "Turn" press=turn
+      text "Edge" id="{id}"
+      svg width=40 height=40:
+        if on:
+          clipPath id="edge":
+            rect width=20 height=40
+        rect width=40 height=40 clip-path="url(#edge)"
+"#
+        )
+    };
+    let (findings, html) = publish(&view("edge"), false);
+    assert!(
+        html.is_empty() && findings[0].contains(r#"clip-path names "edge""#),
+        "{findings:?}"
+    );
+    assert!(page(&view("other"), false).contains("clip-path:url(#edge)"));
+}
+
+#[test]
+fn the_app_reads_the_authored_id_of_a_copy() {
+    let view = |drawings: &str| {
+        let source = format!(
+            "component App:\n  state names = [\"a\"]\n  action turn:\n    names = [\"b\"]\n  view:\n    column:\n      button \"Turn\" press=turn\n{drawings}{BADGE}"
+        );
+        let plan = contract::compile(&source).unwrap();
+        idref::field::authored(&crate::plan::Plan::new(&plan))
+    };
+    let one = "      Badge(ink=\"red\")\n";
+    assert_eq!(view(one), None);
+    let rows = "      for name in names key=name:\n        Badge(ink=\"red\")\n";
+    for (drawings, id) in [
+        (one.repeat(2), "mark@11:"),
+        (rows.to_owned(), "mark@11::5B:22a:22:5D"),
+        (format!("{one}{rows}"), "mark@11:%5B%22a%22%5D"),
+    ] {
+        let calls = view(&drawings).unwrap();
+        component_dom::run(
+            "",
+            &format!("const id='{id}'{calls};if(id!=='mark')throw Error(id);"),
+        );
+    }
+}
+
+#[test]
+fn a_changing_reference_reads_the_state_of_its_own_component() {
+    let source = r##"component App:
+  state n = 0
+  view:
+    column:
+      for name in ["x", "y"] key=name:
+        Pick():
+          text `one ${n}`
+
+component Pick:
+  slot
+  state own = true
+  action flip:
+    own = !own
+  view:
+    column:
+      button "Flip" press=flip
+      svg width=40 height=40:
+        path id="a" d="M0 0h10v40h-10z"
+        path id="b" d="M0 0h20v40h-20z"
+        use href=(own ? "#b" : "#a")
+      children
+"##;
+    let manifest = r#"{"app":{"id":"dev.exact.drawings","name":"Drawings"}}"#;
+    for development in [false, true] {
+        let (dir, result) = crate::tests::build_app(manifest, source, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        component_dom::run(
+            &component_dom::extract_scripts(&html),
+            r##"
+const all = node => [node, ...node.children.flatMap(all)];
+function check(wanted) {
+  const drawings = all(root).filter(node => node.tagName.toLowerCase() === 'svg');
+  const names = drawings.map(drawing => {
+    const [a, b, use] = all(drawing).slice(1).map(node => node.getAttribute('id') ?? node.getAttribute('href'));
+    return use === '#' + a ? 'a' : use === '#' + b ? 'b' : use;
+  });
+  if (names.join() !== wanted) throw Error(names.join() + ', not ' + wanted);
+}
+check('b,b');
+buttons(root)[0].onclick(ev());
+check('a,b');
+"##,
+        );
     }
 }

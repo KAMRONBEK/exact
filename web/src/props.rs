@@ -1041,7 +1041,7 @@ pub(crate) fn expression_scoped(
         return Ok(String::new());
     }
     let copy = (id == PropId::Href && ns == super::nodes::SVG)
-        .then(|| crate::svg_refs::live_href(plan, site, code))
+        .then(|| crate::svg_refs::live_href(plan, site, code, scope))
         .flatten();
     let mut value = if let Some(href) = copy {
         href
@@ -1277,7 +1277,7 @@ pub(crate) fn attribute_at(
         return Err(RASTER_TINT.into());
     }
     let target_id = |target: usize, name: &str| -> Result<String, String> {
-        if idref::repeated_id(plan, target).is_none() || idref::linked_part(plan, target) {
+        if idref::repeated_id(plan, target).is_none() || idref::plain_part(plan, target) {
             return Ok(name.into());
         }
         let found = ids.views.around(runner, &path, target);
@@ -1350,7 +1350,7 @@ pub(crate) fn attribute_at(
         } else {
             let name = value.as_str().ok_or("id needs text")?;
             // A browser looks for the plain name. The opening document shows one visit.
-            if idref::repeated_id(plan, site).is_some() && !idref::linked_part(plan, site) {
+            if idref::repeated_id(plan, site).is_some() && !idref::plain_part(plan, site) {
                 format!("{name}@{:?}", node.id)
             } else {
                 crate::svg_refs::own_id(plan, site).unwrap_or_else(|| name.to_owned())
