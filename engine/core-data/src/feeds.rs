@@ -53,6 +53,72 @@ pub enum Hearing {
     Stale,
 }
 
+/// A selected HTTPS origin, as the browser compares it. Ignore the path and default port.
+#[cfg(exact_servers)]
+fn origin(url: &str) -> (alloc::borrow::Cow<'_, str>, Option<u16>) {
+    use alloc::borrow::Cow;
+    use core::net::Ipv6Addr;
+    let origin = exact_plan::address_origin(url);
+    let (host, port) = origin
+        .rsplit_once(':')
+        .and_then(|(host, port)| Some((host, port.parse::<u16>().ok()?)))
+        .unwrap_or((origin, 443));
+    let ipv6 = host
+        .strip_prefix("https://[")
+        .and_then(|s| s.strip_suffix(']'));
+    let name = match ipv6.and_then(|s| s.parse::<Ipv6Addr>().ok()) {
+        Some(ip) => Cow::Owned(format!("https://[{ip}]")),
+        None if host.bytes().any(|b| b.is_ascii_uppercase()) => {
+            Cow::Owned(host.to_ascii_lowercase())
+        }
+        None => Cow::Borrowed(host),
+    };
+    (name, (port != 443).then_some(port))
+}
+
+#[cfg(exact_servers)]
+fn selected<'a>(plan: &Plan, row: &FetchesRow, args: Option<&'a [Value]>) -> Option<&'a str> {
+    let server = plan.fetch_server(row)?;
+    plan.server_value(row, server, args?)
+}
+
+/// The last answer tells us which server accepted or refused a hold. An invalid edit
+/// replaces the arguments of the ask without reaching a server.
+#[cfg(exact_servers)]
+pub(super) fn changed_server(plan: &Plan, resource: &Resource, question: &Question) -> bool {
+    let Question::Ask {
+        work: Work::Http(work),
+        ..
+    } = question
+    else {
+        return false;
+    };
+    let Some((row, _)) = &resource.fetch else {
+        return false;
+    };
+    plan.str(row.origin) == Plan::ANY_HTTPS_ORIGIN
+        && plan.is_live(row.source)
+        && selected(plan, row, resource.held.answered.as_deref())
+            .is_none_or(|old| origin(old) != origin(&work.request.url))
+}
+
+pub(super) fn same_server(plan: &Plan, resources: &[Resource], a: usize, b: usize) -> bool {
+    let fetch = |i: usize| resources[i].fetch.as_ref().map(|(row, _)| row);
+    #[cfg(exact_servers)]
+    {
+        let server =
+            |i| fetch(i).and_then(|row| selected(plan, row, resources[i].held.asked.as_deref()));
+        let (left, right) = (server(a), server(b));
+        if left.is_some() || right.is_some() {
+            let fixed = |i| fetch(i).map(|row| plan.str(row.origin));
+            return left.or_else(|| fixed(a)).map(origin) == right.or_else(|| fixed(b)).map(origin);
+        }
+    }
+    #[cfg(not(exact_servers))]
+    let _ = plan;
+    fetch(a).map(|row| row.origin) == fetch(b).map(|row| row.origin)
+}
+
 /// The outstanding ask is the resource's `held.active`. With `due` also set, a newer ask
 /// replaces it, and its answer is dropped.
 #[derive(Default)]
@@ -109,11 +175,16 @@ impl Feeds {
     }
 
     /// Settlement asked, answered or closed the resource. That replaces what the feed held.
-    pub fn settled(&mut self, resource: usize, question: &Question, now: f64) {
-        let Some(row) = self.row(resource) else {
+    pub fn settled(&mut self, change: &PreparedQuestion, now: f64) {
+        let Some(row) = self.row(change.index) else {
             return;
         };
+        let question = &change.question;
         row.open = question.pending();
+        #[cfg(exact_servers)]
+        if change.changed_server {
+            (row.holds, row.lost, row.shared) = (None, false, false);
+        }
         if !matches!(question, Question::Reuse { .. }) {
             // A compiled answer is as old as the build.
             row.due = matches!(question, Question::Baked { .. }).then_some(now);

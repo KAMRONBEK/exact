@@ -171,11 +171,19 @@ impl Failure {
         Self(Cause::Report(Value::record(fields)), self.1)
     }
 
-    pub fn message(&self) -> Option<&str> {
-        match &self.0 {
-            Cause::Report(Value::Record(fields)) => fields.get(1).and_then(Value::as_str),
+    fn field(&self, index: usize) -> Option<&str> {
+        match self.report()? {
+            Value::Record(fields) => fields.get(index).and_then(Value::as_str),
             _ => None,
         }
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        self.field(0)
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        self.field(1)
     }
 }
 
@@ -778,6 +786,8 @@ pub enum TicketState {
 }
 
 struct PreparedQuestion {
+    #[cfg(all(exact_live_reads, exact_servers))]
+    changed_server: bool,
     index: usize,
     question: Question,
     cap: Option<Capability>,
@@ -958,6 +968,8 @@ impl<
                 _ => Http::Idle,
             };
             prepared.changes.push(PreparedQuestion {
+                #[cfg(all(exact_live_reads, exact_servers))]
+                changed_server: feeds::changed_server(plan, &self.resources[index], &question),
                 index,
                 question,
                 cap,
@@ -1024,7 +1036,7 @@ impl<
         }
         for q in prepared.changes {
             #[cfg(exact_live_reads)]
-            self.feeds.settled(q.index, &q.question, now);
+            self.feeds.settled(&q, now);
             let row = &mut self.resources[q.index];
             if let Question::Reuse { args } = q.question {
                 row.held.reuse(args, row.context);

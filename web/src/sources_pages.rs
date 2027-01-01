@@ -86,7 +86,7 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
         let fetch = &plan.fetches[source];
         (
             format!("requestFor({source},args)"),
-            plan.str(fetch.origin),
+            plan.fetch_place(fetch),
             super::selected(plan, fetch.pointer, "v"),
         )
     };

@@ -15,7 +15,7 @@ let browser,root,shared,signedIn=login('alice'),checked=Promise.resolve();
 beforeAll(async()=>{
   root=mkdtempSync(join(tmpdir(),'exact-live-reads-'));
   shared=publish(fixture,'shared');
-  browser=await suiteBrowser();
+  browser=await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
 },60000);
 afterAll(async()=>{
   await browser?.close();
@@ -670,6 +670,65 @@ test('a page out of sight holds nothing',()=>open(async app=>{
   expect((await app.next(2)).tag).toBe('"1"');
 }),30000);
 
+// Two reads of one source, first on different servers and then on the same one.
+const chosen=`source watch(server: string) -> string:
+  url "{server}/watch"
+  live
+component App:
+  state next = ""
+  resource first = watch("https://rooms.example/a") else empty()
+  resource second = watch(next) when next != "" else empty()
+  action open:
+    next = "https://rooms.example:8443"
+  action move:
+    next = "https://Rooms.example:443/b"
+  view:
+    column:
+      text \`\${first} \${second}\` testId="title"
+      button "Open" press=open
+      button "Move" press=move
+`;
+test('each server that an argument names has waits and holds of its own',async()=>{
+  const dir=join(root,'chosen');
+  mkdirSync(dir);
+  writeFileSync(join(dir,'app.contract'),chosen);
+  writeFileSync(join(dir,'app.json'),'{"app":{"id":"dev.exact.chosen","name":"Chosen"}}');
+  const server=publish(dir,'chosen-site');
+  try{
+    await open(async app=>{
+      // The first server shows its tag and refuses a held ask, so it gets plain ones.
+      await app.reply(0,'"one"',200,{ETag:'"1"'});
+      await app.wait(1000);
+      expect(app.asked[1].tag).toBe('"1"');
+      await app.cut(1);
+      await app.wait(1000);
+      await app.reply(2,'"one"',200,{ETag:'"1"'});
+      await app.wait(1000);
+      expect(app.asked[3].tag).toBeUndefined();
+      await app.cut(3);
+      await app.wait(1000);
+      await app.cut(4);
+      await app.wait(2000);
+      await app.cut(5);
+      // Its next ask is four seconds away. An answer from the second server brings it no nearer.
+      await app.click('Open');
+      await app.next(6);
+      expect(app.asked[6].path).toBe('/watch');
+      await app.reply(6,'"two"',200,{ETag:'"2"'});
+      await app.wait(1000);
+      expect([app.asked[7].path,app.asked[7].tag]).toEqual(['/watch','"2"']);
+      // The first answer on the original server ends its wait at once.
+      await app.click('Move');
+      expect((await app.next(8)).path).toBe('/b/watch');
+      await app.reply(8,'"back"');
+      await app.page.clock.runFor(0);
+      expect((await app.next(9)).path).toBe('/a/watch');
+    },server);
+  }finally{
+    server.stop(true);
+  }
+},60000);
+
 // `peek` and `room` are on one server.
 test('a server holds one read of a page, or each over HTTP/2',()=>open(async app=>{
   await holding(app);
@@ -776,6 +835,82 @@ for(const [name,source] of Object.entries({scalar,routed,account,unguarded,paged
         await app.show({title:'',subject:'bob'});
         await app.answer(4,'three');
         await app.show({title:'three'});
+        await app.wait(1000);
+      },server);
+    }finally{
+      server.stop(true);
+    }
+  },30000);
+}
+
+test('a login change refuses a write before its server argument is checked',async()=>{
+  const dir=join(root,'login');
+  mkdirSync(dir);
+  writeFileSync(join(dir,'app.json'),JSON.stringify({app:{id:'dev.exact.login',name:'Login'},auth}));
+  writeFileSync(join(dir,'app.contract'),`type Account = { state: string, subject: string, error: string }
+source save(server: string) -> string:
+  url "{server}/api/save"
+  method "POST"
+component App:
+  resource user = exactAccount() as shape Account
+  mutation saved as shape string
+  state count = 0
+  action submit:
+    count = count + 1
+    send saved = save("nowhere")
+  view:
+    column:
+      text user.subject testId="subject"
+      text \`\${count}\` testId="count"
+      text (failed(saved) ? "error" : "") testId="failed"
+      button "Save" press=submit
+`);
+  const server=publish(dir,'login-site'),held=Promise.withResolvers();
+  checked=held.promise;
+  try{
+    await open(async app=>{
+      await app.click('Save');
+      await app.show({count:'0',failed:''});
+      held.resolve();
+      await app.page.getByText(signedIn.subject,{exact:true}).waitFor();
+      await app.click('Save');
+      await app.show({count:'1',failed:'error'});
+      expect(app.asked).toHaveLength(0);
+    },server);
+  }finally{
+    held.resolve();
+    server.stop(true);
+  }
+},30000);
+
+const keyed=beside('  resource one = item(u) for u in ["a", "b"] as shape Feed\n',
+  '      text `${one.length}`\n');
+const route='routes nav:\n  home "/" render=build\n  other "/other" render=build\n'+
+  beside('','').replace('peek(id) as','peek(id) when top(nav).name == "home" as');
+for(const [name,source] of Object.entries({scalar:beside('',''),paged,keyed,routed:route})){
+  test('a live server turns invalid and recovers on a '+name+' page',async()=>{
+    const dir=join(root,'edit-'+name);
+    mkdirSync(dir);
+    writeFileSync(join(dir,'app.json'),'{"app":{"id":"dev.exact.edit","name":"Edit"}}');
+    writeFileSync(join(dir,'app.contract'),source
+      .replace('https://rooms.example/peek/{id}','{id}/peek')
+      .replace('state id = "one"','state id = "https://rooms.example/one"\n  action edit(value: string):\n    id = value')
+      .replace('      text feed.title',`      textarea value=id input=edit testId="server" aria-label="Server"
+      text (match failure(feed) { case some(f) => f.code, case none => feed.title })`));
+    const server=publish(dir,'edit-'+name+'-site');
+    try{
+      await open(async app=>{
+        await app.answer(0,'one');
+        await app.show({title:'one'});
+        const field=app.page.getByTestId('server');
+        await field.fill('https://');
+        await app.show({title:'error'});
+        await app.quiet(30000);
+        expect(app.asked).toHaveLength(1);
+        await field.fill('https://rooms.example/two');
+        expect((await app.next(1)).path).toBe('/two/peek');
+        await app.answer(1,'two');
+        await app.show({title:'two'});
         await app.wait(1000);
       },server);
     }finally{

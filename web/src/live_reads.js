@@ -5,6 +5,8 @@ const feeds=new Map();
 // By server, whether it has answered a held ask. False once only a plain ask got an answer.
 const feedHolds=new Map();
 /*writes{*/let feedWrites=[];/*}else{*//*}writes*/
+/*servers{*/// The origin that a request goes to. An argument can name the server of a source.
+const feedServer=request=>request?.url&&new URL(request.url,location).origin;/*}else{*//*}servers*/
 function feedWait(f,ms){
   clearTimeout(f.timer);
   f.timer=/*deadline*/(()=>{if(feedStart(f))release();},ms);
@@ -18,10 +20,11 @@ function feedStart(f){
   clearTimeout(f.timer);
   f.timer=0;
   let request=/*request*/;
+  /*servers{*/f.server=feedServer(request);/*}else{*//*}servers*/
   // A browser's own limit is far above the wait. A source's `timeout` may not be.
   // After a write the answer is likely new, and a held ask to another origin can cost one
   // more round trip, for its preflight.
-  f.held=!f.plain&&f.tag&&!f.lost&&feedHolds.get(row.origin)!==false/*limit{*/&&!(request.timeout<10000)/*}else{*//*}limit*/&&feedRoom(f,new URL(request.url,location).origin+'/');
+  f.held=!f.plain&&f.tag&&!f.lost&&feedHolds.get(/*servers{*/f.server/*}else{*/row.origin/*}servers*/)!==false/*limit{*/&&!(request.timeout<10000)/*}else{*//*}limit*/&&feedRoom(f,new URL(request.url,location).origin+'/');
   if(f.held)request={...request,headers:[...request.headers,['If-None-Match',f.tag],['Prefer','wait=7']]};
   f.asked=performance.now();
   f.entry={resource:f.index,request,forced:true};
@@ -32,7 +35,7 @@ function feedStart(f){
 // windows together, so there a page has one ask held. HTTP/2 and 3 share a connection. The
 // protocol of another origin shows only if its server sends `Timing-Allow-Origin`.
 function feedRoom(f,origin){
-  return [...feeds.values()].every(o=>o===f||!o.entry||!o.held||resources[o.index].origin!==resources[f.index].origin)
+  return [...feeds.values()].every(o=>o===f||!o.entry||!o.held||/*servers{*/o.server!==f.server/*}else{*/resources[o.index].origin!==resources[f.index].origin/*}servers*/)
     ||performance.getEntriesByType('resource').some(e=>e.name.startsWith(origin)&&/^h[23]/.test(e.nextHopProtocol));
 }
 // The quiet asks that belong in the request book after a turn.
@@ -54,7 +57,7 @@ function feedAsks(){
     if(row.active){
       if(f?.open===row.active)return/*writes{*/ f.stale||=settled/*}else{*//*}writes*/;
       clearTimeout(f?.timer);
-      feeds.set(index,{index,open:row.active,failures:0});
+      feeds.set(index,{index,open:row.active,/*servers{*/server:feedServer(row.active.request),/*}else{*//*}servers*/failures:0});
     }else if(!f){
       // The page was built with this answer.
       const built={index,failures:0};
@@ -92,11 +95,11 @@ function feedRefused(entry){
 function feedAnswer(entry,reply){
   const f=/*writes{*/entry.mutation===undefined&&/*}else{*//*}writes*/feeds.get(entry.resource),
     row=resources[entry.resource],quiet=f?.entry===entry,{kind,status}=reply,ok=!kind&&status>=200&&status<300,
-    passing=kind?kind!=='Refused':ok||status>=500||status===408||status===429;
+    /*servers{*/server=f?f.server:row&&feedServer(entry.request),/*}else{*//*}servers*/passing=kind?kind!=='Refused':ok||status>=500||status===408||status===429;
   // Reads that wait two seconds or more for this server ask now. An ask that follows an
   // answer comes every second and says nothing new about them.
   if(ok&&(!quiet||f.failures))for(const other of feeds.values()){
-    if(!other.timer||other.failures<2||resources[other.index].origin!==row?.origin)continue;
+    if(!other.timer||other.failures<2||/*servers{*/other.server!==server/*}else{*/resources[other.index].origin!==row?.origin/*}servers*/)continue;
     other.failures=0;
     feedWait(other,0);
   }
@@ -111,8 +114,8 @@ function feedAnswer(entry,reply){
   // A server can show its tag and refuse the headers of a held ask, in the preflight or by a
   // status. The plain ask that follows tells that from a lost connection.
   if(ok||same){
-    if(held)feedHolds.set(row.origin,true);
-    else if(f.lost&&!feedHolds.has(row.origin))feedHolds.set(row.origin,false);
+    if(held)feedHolds.set(/*servers{*/server/*}else{*/row.origin/*}servers*/,true);
+    else if(f.lost&&!feedHolds.has(/*servers{*/server/*}else{*/row.origin/*}servers*/))feedHolds.set(/*servers{*/server/*}else{*/row.origin/*}servers*/,false);
   }
   f.lost=held&&!ok&&!same;
   // An answer older than a settled write is dropped. A failure that may pass still counts.

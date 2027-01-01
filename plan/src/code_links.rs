@@ -30,6 +30,8 @@ pub const FUNCTION_SUFFIX: &str = "+functions";
 /// The engine's build input for a plan with a `live` source. Without it a product holds
 /// none of the code that asks again.
 pub const LIVE_READS: &str = ".with_live_reads()";
+/// Forms the requests of sources whose server is an argument.
+pub const WITH_SERVERS: &str = "exact_core_fetch::with_servers";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
 

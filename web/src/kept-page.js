@@ -30,7 +30,15 @@ function keptMutationPrepare() {
     if (step.type !== 'Send' || step.record) continue;
     const {index, source, args, owner} = step, row = keptMutationRows[index];
     const now = Date.now(), id = operationId(now);
-    const request = keptMutationSources[source](args, id);
+    /*servers{*/let request;
+    try {
+      request = keptMutationSources[source](args, id);
+    } catch (error) {
+      if (error?.cause !== 'error' && error?.cause !== 'refused') throw error;
+      step.record = {id, mutation: row.name, owner};
+      step.failure = {code: error.cause, message: sourceNames[source] + ': ' + error.message, reason: ''};
+      continue;
+    }/*}else{*/const request = keptMutationSources[source](args, id);/*}servers*/
     request.mutation = row.name;
     const closing = row.closes === null ? null : keptMutationSources[row.closes]([], id);
     if (closing) closing.mutation = row.name;

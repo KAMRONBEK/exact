@@ -266,6 +266,7 @@ impl<S: for<'a> From<&'a str>> LaunchSet<S> {
                 Some(f) if plan.str(f.method) == "GET" && !plan.str(f.body).is_empty() => {
                     "sends a body"
                 }
+                Some(f) if plan.fetch_server(f).is_some() => "its server is an argument",
                 Some(f)
                     if plan.str(f.method) != "GET"
                         && !(plan.str(f.method) == "POST"

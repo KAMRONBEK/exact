@@ -6,19 +6,19 @@ use crate::regions::Edit;
 /// The names and origins of the sources a mutation can write to.
 pub(super) fn mutation_tables(plan: &Plan, js: &mut String) {
     let mut push_list =
-        |pre: &str, f: fn(&Plan<'_>, &exact_plan::FetchesRow) -> exact_plan::StrId| {
+        |pre: &str, f: for<'a> fn(&'a Plan<'_>, &exact_plan::FetchesRow) -> &'a str| {
             js.push_str(pre);
             for (i, row) in plan.fetches.iter().enumerate() {
                 if i > 0 {
                     js.push(',');
                 }
-                js.push_str(&quote(plan.str(f(plan, row))));
+                js.push_str(&quote(f(plan, row)));
             }
         };
     push_list("const sourceNames=[", |p, r| {
-        p.sources[r.source.0 as usize].name
+        p.str(p.sources[r.source.0 as usize].name)
     });
-    push_list("],origins=[", |_, r| r.origin);
+    push_list("],origins=[", |p, r| p.fetch_place(r));
     js.push_str("];");
 }
 

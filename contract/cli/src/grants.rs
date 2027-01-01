@@ -106,7 +106,10 @@ impl FetchGrants {
                 .iter()
                 .any(|(required, _, _)| required.iter().any(|g| g == "net.fetch" || g == *line))
                 && !plan.fetches.iter().any(|row| {
-                    exact_data_seam::grants::admitting(line, None, plan.str(row.origin)).is_some()
+                    let origin = plan.str(row.origin);
+                    let any = origin == exact_plan::Plan::ANY_HTTPS_ORIGIN;
+                    any && exact_data_seam::grants::covers(line, &format!("net.fetch {origin}"))
+                        || exact_data_seam::grants::admitting(line, None, origin).is_some()
                 })
         })?;
         // On the web the app's crate answers the sources that app.ts does not export, with

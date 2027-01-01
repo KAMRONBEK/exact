@@ -81,7 +81,9 @@ pub const DYNAMIC: Links = Links {
     clips: Some(exact_core_plan::chosen_clips::<true>()),
     data: Some(&development::DATA),
     fetches: Some(exact_core_fetch::listing(
-        exact_core_fetch::with_pages(exact_core_fetch::REFUSAL_FIELDS),
+        exact_core_fetch::with_servers(exact_core_fetch::with_pages(
+            exact_core_fetch::REFUSAL_FIELDS,
+        )),
         |p, row, ty, body, held| {
             exact_core_fetch::listed(p, row, ty, body, held, |p, resource| {
                 delivered(p).any(|fed| fed.1 == resource)

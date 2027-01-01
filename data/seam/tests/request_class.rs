@@ -194,3 +194,79 @@ fn a_declared_body_leaves_out_a_parameter_only_a_header_names() {
     let auth = ("Authorization".to_string(), "Bearer t0k".to_string());
     assert!(request.headers.contains(&auth));
 }
+
+#[test]
+fn an_argument_can_name_the_server_and_its_grant_is_that_server() {
+    use exact_data_seam::fetches::declared_request;
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::{Plan, TypeKind, Value};
+
+    let mut b = PlanBuilder::new(0, 0);
+    let string = b.primitive(TypeKind::String);
+    let load = b.source("load", &[string, string], string);
+    let url = "{server}/items/{id}";
+    let any = Plan::ANY_HTTPS_ORIGIN;
+    b.fetch(load, "GET", url, any, &["server", "id"], &[], "", "", "");
+    let plan = b.finish().expect("valid plan");
+    let args = [Value::str("https://one.example"), Value::Unit];
+    for args in [&args[..1], &args[..]] {
+        let error = declared_request(&plan, "load", args, |_| None).unwrap_err();
+        assert!(
+            matches!(error, exact_data_seam::source::DataError::BadArguments(_)),
+            "{error:?}"
+        );
+    }
+    let sent = |server: &str| {
+        let args = [Value::str(server), Value::str("a b")];
+        declared_request(&plan, "load", &args, |_| None)
+    };
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../../plan/tests/server_addresses.json")).unwrap();
+    for (address, server) in table["good"].as_object().unwrap() {
+        exact_grants::origin_of(address).unwrap();
+        let request = sent(address).unwrap();
+        let server = server.as_str().unwrap();
+        assert_eq!(request.url, format!("{server}/items/a%20b"));
+        let origin = server.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+        assert_eq!(request.grants, Some(format!("net.fetch {origin}")));
+        // The app's own line admits the request, and the request goes no further than its server.
+        let app = exact_data_seam::grants::with_declared("", &plan);
+        let admitted = |spec: &str, request: &_| {
+            exact_data_seam::grants::admitting_request(spec, request).map(str::to_owned)
+        };
+        assert_eq!(
+            admitted(&app, &request).as_deref(),
+            Some("net.fetch https:")
+        );
+        assert_eq!(admitted("net.fetch https://other.example", &request), None);
+        let mut elsewhere = request.clone();
+        elsewhere.url = "https://other.example/items".into();
+        assert_eq!(admitted(&app, &elsewhere), None);
+    }
+    for address in table["bad"].as_array().unwrap() {
+        assert!(sent(address.as_str().unwrap()).is_err(), "{address}");
+    }
+}
+
+#[test]
+fn a_scope_cannot_choose_one_host_of_a_wildcard() {
+    let wildcard = "net.fetch https://*.example.com";
+    let host = "net.fetch https://api.example.com";
+    let url = "https://api.example.com/items";
+    let admits = exact_data_seam::grants::admitting;
+    assert_eq!(admits(wildcard, Some(host), url), None);
+    assert_eq!(admits(wildcard, Some(wildcard), url), Some(wildcard));
+    assert_eq!(admits("net.fetch https:", Some(wildcard), url), None);
+}
+
+#[test]
+fn a_concrete_scope_keeps_the_apps_scheme_spelling() {
+    let admits = exact_data_seam::grants::admitting;
+    let url = "https://one.example/items";
+    let app = "net.fetch HTTPS:";
+    assert_eq!(admits(app, None, url), Some(app));
+    assert_eq!(
+        admits(app, Some("net.fetch https://one.example"), url),
+        Some(app)
+    );
+}

@@ -831,6 +831,27 @@ fn a_send_waits_until_the_records_are_read() {
     assert!(!pending(&window) && window.engine.released_http().is_empty());
 }
 #[test]
+fn an_invalid_server_fails_only_the_kept_write() {
+    let source = APP.replace("https://shop.example", "{item}").replace(
+        "  action buy:",
+        "  state note = \"\"\n  action buy:\n    note = \"ordered\"",
+    );
+    let memory = Memory::new(17);
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    let mut window = Window::new(app(&source, &memory), 1, clock);
+    window.action("buy");
+    window.until(|engine| !result(engine).is_empty());
+    assert_eq!(result(&window.engine), "error");
+    let session = window.engine.session.as_ref().unwrap();
+    assert_eq!(
+        session.slot_by_name("note"),
+        Some(&exact_plan::Value::str("ordered"))
+    );
+    assert!(memory.records().is_empty());
+    assert!(window.engine.released_http().is_empty());
+}
+
+#[test]
 fn kept_an_oversized_request_tells_storage_without_a_record() {
     let source = APP
         .replace("action buy:", "action buy(item: string):")

@@ -625,6 +625,25 @@ fn request_writers_follow_the_body_encoding() {
 }
 
 #[test]
+fn a_server_that_an_argument_names_selects_the_address_rule() {
+    let [fixed, chosen] = ["https://one.example", "{server}"].map(|server| {
+        contract::compile(&format!(
+            "source load(server: string) -> string:\n  url \"{server}/item\"\n  header \"X-From\" \"{{server}}\"\n  live\ncomponent App:\n  resource item = load(\"https://one.example\") else empty()\n  view:\n    text item\n"
+        ))
+        .unwrap()
+    });
+    let rule = "exact_core_fetch::with_servers(exact_core_fetch::FETCHES)";
+    assert!(exact_core_link::emit(&chosen).unwrap().contains(rule));
+    let mut links = exact_core_link::emit(&fixed).unwrap();
+    assert!(!links.contains("with_servers"));
+    // A later plan can have such a source.
+    exact_core_link::enable_plan_updates(&mut links);
+    assert_eq!(links.matches(rule).count(), 1, "{links}");
+    let development = exact_core_link::emit_module_development(&fixed, false, false).unwrap();
+    assert!(development.contains(rule));
+}
+
+#[test]
 fn fixed_products_only_link_the_timing_readers_they_use() {
     use exact_plan::code_links::{LIVE_TIME, TRANSITIONS};
     let error = contract::compile("component App\n  view\n    progress end=1000\n").unwrap_err();

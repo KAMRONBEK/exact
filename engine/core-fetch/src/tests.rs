@@ -11,7 +11,9 @@ component App:
     text answer
 "#;
     let plan = contract::compile(source).unwrap();
-    let error = request(&plan, &plan.fetches[0], &[], None).err().unwrap();
+    let error = (FETCHES.request)(&plan, &plan.fetches[0], &[], None)
+        .err()
+        .unwrap();
     assert_eq!(
         error.message(),
         Some(format!("load: {}", Plan::MISSING_SERVING_ORIGIN).as_str())
@@ -35,7 +37,7 @@ component App:
     let args = [Value::str("a"), Value::str("t0k")];
     let sent = |lines: &str| {
         let plan = contract::compile(&source(lines)).unwrap();
-        let sent = request(&plan, &plan.fetches[0], &args, None).unwrap();
+        let sent = (FETCHES.request)(&plan, &plan.fetches[0], &args, None).unwrap();
         let auth = sent.headers.iter().any(|(_, value)| value == "Bearer t0k");
         (String::from_utf8(sent.body).unwrap(), auth)
     };
@@ -65,7 +67,7 @@ component App:
 "#,
     )
     .unwrap();
-    let result = request(&plan, &plan.fetches[0], &[], None);
+    let result = (FETCHES.request)(&plan, &plan.fetches[0], &[], None);
     if exact_core_data::REQUEST_BODIES {
         assert_eq!(result.unwrap().body, b"{}");
     } else {
@@ -127,5 +129,51 @@ fn a_marked_list_leaves_out_the_items_that_do_not_match() {
             "{}",
             case["name"]
         );
+    }
+}
+
+#[test]
+fn an_argument_can_name_the_server() {
+    let plan = contract::compile(
+        r#"type Item = { id: string }
+api account:
+  url "{server}/v1"
+  source add(server: string, id: string) -> Item:
+    post "/items/{id}"
+    body json
+component App:
+  mutation added as shape Item
+  action save:
+    send added = account.add("https://one.example", "a")
+  view:
+    button "Save" press=save
+"#,
+    )
+    .unwrap();
+    let row = &plan.fetches[0];
+    assert_eq!(plan.str(row.origin), "https:");
+    let request = with_servers(FETCHES).request;
+    let args = [Value::str("https://one.example"), Value::Unit];
+    for args in [&args[..1], &args[..]] {
+        let error = request(&plan, row, args, None).err().unwrap();
+        assert!(error
+            .message()
+            .unwrap()
+            .contains("an argument its URL names is not text"));
+    }
+    let sent = |server: &str| request(&plan, row, &[Value::str(server), Value::str("a b")], None);
+    let table: Json =
+        serde_json::from_str(include_str!("../../../plan/tests/server_addresses.json")).unwrap();
+    for (address, server) in table["good"].as_object().unwrap() {
+        let sent = sent(address).ok().unwrap();
+        let server = server.as_str().unwrap();
+        assert_eq!(sent.url, format!("{server}/v1/items/a%20b"));
+        assert_eq!(sent.body, br#"{"id":"a b"}"#);
+    }
+    for address in table["bad"].as_array().unwrap() {
+        let error = sent(address.as_str().unwrap()).err();
+        let error = error.unwrap_or_else(|| panic!("{address} is sent"));
+        let why = error.message().unwrap_or_default().to_owned();
+        assert!(why.ends_with(&exact_plan::not_a_server("server")), "{why}");
     }
 }

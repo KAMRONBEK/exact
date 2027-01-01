@@ -75,6 +75,8 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String) -> Result<String, String> {
     let writes = !plan.mutations.is_empty();
     let script = crate::routes::select_template(include_str!("live_reads.js"), "writes", writes);
     let script = crate::routes::select_template(&script, "limit", plan.has_timeouts());
+    let servers = plan.fetches.iter().any(|f| plan.fetch_server(f).is_some());
+    let script = crate::routes::select_template(&script, "servers", servers);
     let script = script
         .replace("/*request*/", request)
         .replace("/*invalid*/", pick(inputs, "row.invalid||"))

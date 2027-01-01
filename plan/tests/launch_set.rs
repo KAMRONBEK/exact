@@ -321,6 +321,24 @@ fn a_get_with_a_body_derives_no_row() {
     holds(&set, &["list", "detail"], &[("bodied", "sends a body")]).unwrap();
 }
 
+/// An early request percent-encodes each argument, which would spoil the address of a server.
+#[test]
+fn a_server_that_an_argument_names_derives_no_row() {
+    let plan = notes(|b, _| {
+        let string = b.primitive(TypeKind::String);
+        let source = b.source("chosen", &[string], string);
+        let (url, any) = ("{server}/b", Plan::ANY_HTTPS_ORIGIN);
+        b.fetch(source, "GET", url, any, &["server"], &[], "", "", "");
+        let mut a = Asm::new();
+        let server = b.str("https://x.example");
+        a.str(server);
+        let server = b.code(a);
+        b.resource("chosen", "chosen", &[server], string, None);
+    });
+    let refused = [("chosen", "its server is an argument")];
+    holds(&Set::derive(&plan), &["list", "detail"], &refused).unwrap();
+}
+
 /// A plan of `n` independent root `GET`s.
 fn flat(n: usize) -> Plan {
     let mut b = PlanBuilder::new(0, 1);

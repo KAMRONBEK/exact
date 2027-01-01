@@ -1303,6 +1303,21 @@ fn seeded_only_a_get_or_a_post_loads_a_page() {
 }
 
 #[test]
+fn a_read_and_a_write_can_take_their_server_from_an_argument() {
+    let (app, _) = hello();
+    for lines in ["", "  method \"POST\"\n  body json\n"] {
+        let calls = match lines {
+            "" => "  resource found = search(\"https://one.example\") else empty()\n  view:\n    text found",
+            _ => "  mutation found as shape string\n  action go:\n    send found = search(\"https://one.example\")\n  view:\n    button press=go:\n      text \"Go\"",
+        };
+        let found = plan(&format!(
+            "source search(server: string) -> string:\n  url \"{{server}}/search\"\n{lines}component App:\n{calls}\n"
+        ));
+        assert_eq!(admit(&found, &app).unwrap(), Runner::Standard, "{lines}");
+    }
+}
+
+#[test]
 fn only_an_app_with_a_stream_needs_the_streams_program() {
     let feed = |header: &str| {
         plan(&format!(

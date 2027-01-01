@@ -3,6 +3,7 @@ const _: &str = include_str!("../../ratchets/requests_arguments.toml");
 const _: &str = include_str!("../../ratchets/requests_state.toml");
 const _: &str = include_str!("../../ratchets/requests_status.toml");
 const _: &str = include_str!("../../ratchets/source_turn.toml");
+use super::requests::REQUEST_HELPERS;
 use super::*;
 use crate::recorded;
 use std::io::Write;

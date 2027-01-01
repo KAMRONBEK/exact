@@ -8,7 +8,7 @@ pub struct Videos {
     grants: GrantSet,
 }
 
-const SOURCE: &str = "Use an MP4 under assets/ or an HTTPS address for an MP4 or .m3u8 playlist. Grant its server with `net.fetch` in app.json or read it with a `source`.";
+const SOURCE: &str = "Use an MP4 under assets/ or an HTTPS address for an MP4 or .m3u8 playlist. Grant its server with `net.fetch` in app.json or read it with a `source` whose `url` writes its server.";
 const START: &str = "Remove `-exact-video-start` or give the video an HTTPS .m3u8 playlist.";
 
 fn grants(plan: &Plan, app: &App) -> GrantSet {

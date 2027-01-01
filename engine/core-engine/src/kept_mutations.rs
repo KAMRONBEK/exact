@@ -1,6 +1,6 @@
 //! The app's machine and each window's ordinary transport and reply turns.
 use super::*;
-use exact_core_plan::kept_mutations::Intent;
+use exact_core_plan::{kept_mutations::Intent, WorkFailure};
 use exact_kept::{Call as KeptCall, Effect, End, Input, Machine, Outcome, Record, State};
 use exact_kept_store::{
     driver::{Answer, Change, Driver},
@@ -512,10 +512,12 @@ impl Request {
         link: exact_core_data::FetchLink,
         source: &str,
         args: &[exact_plan::Value],
-    ) -> Option<Self> {
-        let row = plan.fetch_named(source)?;
-        let request = (link.request)(plan, row, args, Some("")).ok()?;
-        Some(Self {
+    ) -> Result<Self, WorkFailure> {
+        let row = plan
+            .fetch_named(source)
+            .ok_or_else(WorkFailure::unspecified)?;
+        let request = (link.request)(plan, row, args, Some(""))?;
+        Ok(Self {
             version: 1,
             owner: String::new(),
             mutation: String::new(),
@@ -525,7 +527,7 @@ impl Request {
             method: request.method,
             url: request.url,
             headers: request.headers,
-            body: String::from_utf8(request.body).ok()?,
+            body: String::from_utf8(request.body).map_err(|_| WorkFailure::unspecified())?,
             timeout: plan.request_timeout(row.source).unwrap_or(60_000),
         })
     }
@@ -989,33 +991,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         continue;
                     }
                     let id = runtime.id(since);
-                    if !runtime.launched {
-                        #[cfg(exact_engine_development)]
-                        runtime.observe_send(&id, name, &owner);
-                        runtime.rejected.insert(id.clone(), name.into());
-                        runtime.tells.insert(id.clone(), (name.into(), owner));
-                        runtime
-                            .events
-                            .entry(window)
-                            .or_default()
-                            .push(Effect::Tell {
-                                id,
-                                outcome: Outcome::Failed(exact_kept::Failure {
-                                    code: "storage".into(),
-                                    message: "kept storage could not be read".into(),
-                                    reason: String::new(),
-                                }),
-                            });
-                        runtime.revision += 1;
-                        continue;
-                    }
                     let link = self.admitted.links().fetches.unwrap();
-                    let request = Request::build(&self.plan, link, self.plan.str(source), &args);
-                    // An unbuildable request follows the machine's storage refusal path.
-                    let request = request.map_or_else(
-                        || " ".repeat(exact_kept::LIMIT + 1),
-                        |r| r.saved(&id, name, &owner),
-                    );
+                    let request = if runtime.launched {
+                        Request::build(&self.plan, link, self.plan.str(source), &args)
+                    } else {
+                        Err(WorkFailure::new(
+                            "storage",
+                            "kept storage could not be read",
+                            "",
+                        ))
+                    };
+                    let request = match request {
+                        Ok(request) => request.saved(&id, name, &owner),
+                        Err(cause) => {
+                            runtime.reject(window, id, key, cause);
+                            continue;
+                        }
+                    };
                     let mut record = Record::new(
                         id.clone(),
                         name.into(),
@@ -1031,6 +1023,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             self.plan.str(self.plan.sources[source.0 as usize].name),
                             &[],
                         )
+                        .ok()
                         .map(|r| r.saved(&id, name, &record.owner));
                         record.close_until = since.saturating_add(row.within_ms as i64);
                     }

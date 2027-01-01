@@ -109,6 +109,32 @@ pub fn read_url(url: &str) -> bool {
     }
 }
 
+/// Whether a desktop window can send `request` to the address that its plan declares. The engine
+/// checks a server that an argument names when it forms the request.
+pub fn request_url(plan: &Plan, request: &FetchesRow) -> bool {
+    let url = plan.str(request.url);
+    match plan.fetch_server(request) {
+        Some(server) => read_url(&format!("https://server{}", &url[server.len() + 2..])),
+        None => read_url(url),
+    }
+}
+
+/// The origin that `request` may leave for, or `https:` if an argument names its server.
+pub fn request_origin<'a>(plan: &'a Plan, request: &FetchesRow) -> Option<&'a str> {
+    match plan.fetch_server(request) {
+        Some(_) => Some(Plan::ANY_HTTPS_ORIGIN),
+        None => super::http_origin(plan.str(request.url)),
+    }
+}
+
+/// Whether the address `url` of a request goes to what [`request_origin`] gave for its source.
+pub fn leaves_for(origin: &str, url: &str) -> bool {
+    match origin {
+        Plan::ANY_HTTPS_ORIGIN => url.starts_with("https://") && read_url(url),
+        _ => super::http_origin(url) == Some(origin),
+    }
+}
+
 /// Whether `url` is what [`read_url`] accepts, with the scheme of a WebSocket.
 pub fn socket_url(url: &str) -> bool {
     let rest = url.strip_prefix("ws");
@@ -320,6 +346,39 @@ component App:
         assert!(network(&app, &plan).is_err());
         plan.bind_page_target("linux").unwrap();
         assert_eq!(network(&app, &plan), Ok(()));
+    }
+
+    #[test]
+    fn an_argument_can_name_the_server_of_a_request() {
+        let app: App =
+            serde_json::from_str(r#"{"id":"dev.example.open","name":"Open","dev":true}"#).unwrap();
+        for lines in ["", "  method \"POST\"\n  body json\n"] {
+            let mut plan = contract::compile(&format!(
+                r#"source items(server: string) -> string:
+  url "{{server}}/items"
+{lines}component App:
+  resource list = items("https://one.example") else empty()
+  view:
+    text list
+"#
+            ))
+            .unwrap();
+            plan.app_id.clone_from(&app.id);
+            assert_eq!(network(&app, &plan), Ok(()), "{lines}");
+            let any = request_origin(&plan, plan.fetches.first().unwrap()).unwrap();
+            for (url, leaves) in [
+                ("https://two.example:8443/items", true),
+                ("http://two.example/items", false),
+                ("http://127.0.0.1/items", false),
+                ("https://me@two.example/items", false),
+            ] {
+                assert_eq!(leaves_for(any, url), leaves, "{url}");
+            }
+        }
+        assert!(!leaves_for(
+            "https://one.example",
+            "https://two.example/items"
+        ));
     }
 
     #[test]

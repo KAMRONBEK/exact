@@ -391,3 +391,38 @@ fn the_lint_beside_another_error_knows_the_label_of_a_group() {
     assert!(lint(group).is_empty(), "{:?}", lint(group));
     assert_eq!(lint("button \"Go\" label=\"A\""), ["lower-unknown-attr"]);
 }
+
+#[test]
+fn a_server_that_an_argument_names_is_text_before_a_path() {
+    let source = |param: &str, lines: &str| {
+        format!("source load(server: {param}) -> string:\n{lines}component App:\n  view:\n    text \"Hi\"\n")
+    };
+    for (param, lines, why) in [
+        (
+            "number",
+            "  url \"{server}/a\"\n",
+            "Declare it as a `string`",
+        ),
+        ("string", "  url \"{server}a\"\n", "`{server}/items`"),
+        ("string", "  url \"{host}/a\"\n", "names no parameter"),
+        (
+            "string",
+            "  method \"POST\"\n  url \"{operation}/a\"\n",
+            "`{operation}` names no parameter",
+        ),
+        (
+            "string",
+            "  url \"https://{server}/a\"\n",
+            "the URL's origin is written out",
+        ),
+        (
+            "string",
+            "  url \"{server}/a\"\n  header \"Authorization\" \"Bearer {secret:api.token}\"\n",
+            "take `{secret:api.token}` out",
+        ),
+    ] {
+        let (id, message) = compile_err(&source(param, lines));
+        assert_eq!(id, "source-line", "{lines}: {message}");
+        assert!(message.contains(why), "{lines}: {message}");
+    }
+}

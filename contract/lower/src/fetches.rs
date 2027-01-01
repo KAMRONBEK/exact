@@ -256,7 +256,26 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     if url.contains('#') {
                         bad("the URL has no fragment (`#…`): a fragment never reaches the server".into());
                     }
-                    let destination = if socket && !serving {
+                    let server = url
+                        .strip_prefix('{')
+                        .and_then(|rest| rest.split_once('}'))
+                        .filter(|_| !socket && !serving && decl.profile == SourceProfile::Shape);
+                    let destination = if let Some((server, path)) = server {
+                        match param(server) {
+                            Some(i) if params[i] != Ty::String => Err(format!(
+                                "`{server}` is a `{}`. Declare it as a `string` that holds the address of a server",
+                                params[i]
+                            )),
+                            // `template` names any other part that is no parameter.
+                            None if server == "operation" => {
+                                Err("`{operation}` names no parameter that holds the address of a server".into())
+                            }
+                            _ if !path.starts_with('/') => Err(format!(
+                                "Write the path right after `{{{server}}}`, as in `{{{server}}}/items`"
+                            )),
+                            _ => Ok(exact_plan::Plan::ANY_HTTPS_ORIGIN.to_owned()),
+                        }
+                    } else if socket && !serving {
                         // Both transports use the same authority syntax and default ports.
                         let http = url.to_ascii_lowercase().replacen("ws", "http", 1);
                         origin(&http).map(|o| o.replacen("http", "ws", 1))
@@ -437,6 +456,17 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         .flatten()
         .find_map(|e| e.strip_prefix("secret:"))
         .map(str::to_string);
+    // Whoever names the server would choose who receives the secret.
+    if let Some((secret, at)) = header_secrets(decl)
+        .next()
+        .filter(|_| fetch.origin == exact_plan::Plan::ANY_HTTPS_ORIGIN)
+    {
+        errors.push(fail(
+            "source-line",
+            format!("Write the server in the URL of `source {name}`, or take `{{secret:{secret}}}` out of its header. An argument that names the server could send the secret to any server."),
+            at,
+        ));
+    }
     if decl.profile == SourceProfile::RemoteX3rs {
         let is_https = fetch.origin.starts_with("https://");
         let is_loopback = fetch.origin.starts_with("http://127.0.0.1")

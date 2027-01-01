@@ -284,6 +284,37 @@ fn a_source_that_the_host_does_not_name_stays_with_the_browser() {
 }
 
 #[test]
+fn a_chain_of_fixed_sources_stays_on_the_server() {
+    let mut source = String::from("source item(id: string) -> string:\n  url \"https://shop.example/{id}\"\ncomponent App:\n  state v0 = \"start\"\n");
+    for i in 1..=40 {
+        source.push_str(&format!(
+            "  resource v{i} = item(v{}) else empty()\n",
+            i - 1
+        ));
+    }
+    source.push_str("  view:\n    text v40\n");
+    let raw = contract::compile(&source).unwrap();
+    let plan = Plan::new(&raw);
+    assert!(!needs_browser(&plan, &plan.resources[39], &BTreeSet::new()));
+}
+
+/// A visitor must not choose the address that the server asks.
+#[test]
+fn a_source_whose_server_is_an_argument_stays_with_the_browser() {
+    let source = edit(&[
+        ("component App:", "type Stock = {\n  left: number,\n}\nsource stock(server: string) -> Stock:\n  url \"{server}/stock\"\nsource price(left: number) -> Stock:\n  url \"https://shop.example/price/{left}\"\ncomponent App:"),
+        ("  action again", "  resource shelf = stock(`https://${route.params.id}.example`) when open as shape Stock else empty()\n  resource asked = price(shelf.left) when open as shape Stock else empty()\n  resource later = price(asked.left) when open as shape Stock else empty()\n  action again"),
+        ("        SaveButton()", "        text `${shelf.left} ${asked.left} ${later.left}`\n        SaveButton()"),
+    ]);
+    let page = ask(&server(&source), LIMITS, |_| Ok(json!({"title": "Lamp"})));
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    assert_eq!(
+        page.left_out,
+        ["shelf", "asked", "later"].map(str::to_owned).into()
+    );
+}
+
+#[test]
 fn a_list_whose_next_page_depends_on_a_read_of_the_browser_stays_there() {
     let source = edit(&[
         ("component App:", "type Page = {\n  next: string?,\n}\nsource reviews(cursor: string) -> Page:\n  url \"https://shop.example/api/{cursor}\"\ncomponent App:"),

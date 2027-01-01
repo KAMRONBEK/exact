@@ -575,6 +575,14 @@ type Reply"#,
     assert!(render_compiled(&server(&browser), DETAIL, LIMITS, never).is_none());
 }
 
+/// The published page makes the request, as it does where the page has event handlers.
+#[test]
+fn a_page_whose_source_takes_its_server_serves_the_published_shell() {
+    let source = edit("https://requests.example/api/item/{id}", "{id}/api/item");
+    let plain = render_compiled(&server(&source), DETAIL, LIMITS, |get| answers(get.url));
+    assert!(plain.is_none(), "{plain:?}");
+}
+
 #[test]
 fn guard_inputs_include_prerequisites_in_the_plan() {
     let http = "secret() as shape Reply else empty()";

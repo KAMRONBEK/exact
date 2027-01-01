@@ -331,6 +331,10 @@ class Keeper {
   }
   submit(input) {
     if (input.owner !== this.owner) return;
+    /*servers{*/if (input.failure) {
+      this.page.deliver(this, input.record, {type:'Failed', failure:input.failure}, false);
+      return;
+    }/*}else{*//*}servers*/
     if (this.readFailed && input.type === 'Send') {
       this.page.deliver(this,input.record,{type:'Failed',failure:{code:'storage',message:'This device could not save the request.',reason:''}},false);
       return;

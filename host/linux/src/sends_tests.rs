@@ -78,6 +78,52 @@ fn save(host: &mut Host<(), Sends>) {
     host.press(host.find("save").unwrap()).unwrap();
 }
 
+/// The servers have no certificate. The first byte of a TLS handshake shows that a request came.
+#[test]
+fn a_read_and_a_write_go_to_the_server_that_an_argument_names() {
+    let [read, write] = [(); 2].map(|()| TcpListener::bind(("127.0.0.1", 0)).unwrap());
+    let plan = contract::compile(&format!(
+        r#"source load(server: string) -> number:
+  url "{{server}}/items"
+source change(server: string, id: number) -> number:
+  url "{{server}}/items/{{id}}"
+  method "POST"
+component App:
+  resource item = load("https://{}") else empty()
+  mutation saved as shape number
+  action save:
+    send saved = change("https://{}", 1)
+  view:
+    column:
+      button "Save" press=save testId="save"
+      text `${{item}}`
+"#,
+        read.local_addr().unwrap(),
+        write.local_addr().unwrap()
+    ))
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let sends = open_sends(root.path(), &plan, |_| {}).unwrap();
+    let mut host: Host<(), Sends> = Host::boot(plan, "/", (), sends, (400, 480)).unwrap();
+    let greeted = |server: &TcpListener| {
+        let mut events = [PollFd::new(server, PollFlags::IN)];
+        let limit = rustix::time::Timespec {
+            tv_sec: LIMIT.as_secs() as i64,
+            tv_nsec: 0,
+        };
+        assert_eq!(poll(&mut events, Some(&limit)).unwrap(), 1, "no request");
+        let (mut stream, _) = server.accept().unwrap();
+        stream.set_read_timeout(Some(LIMIT)).unwrap();
+        let mut first = [0];
+        std::io::Read::read_exact(&mut stream, &mut first).unwrap();
+        assert_eq!(first, [0x16]);
+    };
+    host.settle().unwrap();
+    greeted(&read);
+    save(&mut host);
+    greeted(&write);
+}
+
 #[test]
 fn seeded_submission_rechecks_the_lease_after_a_held_send() {
     let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();

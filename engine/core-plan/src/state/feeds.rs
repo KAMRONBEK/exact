@@ -20,7 +20,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let (core, asks) = (&mut self.core, work.is_some());
         let data = self.state.as_mut().and_then(|s| s.data.as_deref_mut());
         let data = data.ok_or(ActionError::MissingRouter)?;
-        data.ask_feed(index, work, self.now_ms, &mut |old| {
+        data.ask_feed(&self.plan, index, work, self.now_ms, &mut |old| {
             core.turn(|turn| {
                 if let Some(old) = old {
                     turn.cancel_work(old)?;
@@ -75,8 +75,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Schedule the ask that follows a reply to `target`, `shared` when it came over HTTP/2 or 3.
     pub fn heard(&mut self, target: Target, heard: Heard<'_>, shared: bool) {
         let now = self.now_ms;
-        if let (Target::Resource(index), Some(data)) = (target, self.data_mut()) {
-            data.feed_heard(index, heard, shared, now);
+        let data = self.state.as_mut().and_then(|s| s.data.as_deref_mut());
+        if let (Target::Resource(index), Some(data)) = (target, data) {
+            data.feed_heard(&self.plan, index, heard, shared, now);
         }
     }
 

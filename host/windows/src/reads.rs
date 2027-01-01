@@ -202,7 +202,7 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), String> {
         if plan.str(read.method) != "GET"
             || !plan.str(read.body).is_empty()
             || !exact_linux_api::request_headers(plan, &read)
-            || !exact_linux_api::read_url(plan.str(read.url))
+            || !exact_linux_api::request_url(plan, &read)
         {
             return Err(format!(
                 "`{}` {}: Windows needs GET over HTTPS or numeric loopback HTTP without a body. {}",

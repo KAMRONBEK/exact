@@ -38,7 +38,7 @@ pub fn decode_reply_of(
         Outcome::Response(Response { status, body, .. }) => {
             return Err(DataError::Failed(
                 FailureCode::Error,
-                format!("{source}: HTTP {status} from {}", plan.str(row.origin)),
+                format!("{source}: HTTP {status} from {}", plan.fetch_place(row)),
                 declared::http_refusal(plan, row, &body),
             ))
         }
@@ -81,8 +81,16 @@ pub fn request_of(
         ));
     }
     let names: Vec<&str> = plan.fetch_parts(row.params).map(|(n, _)| n).collect();
+    let server = plan.fetch_server(row);
+    let mut address = server
+        .map(|name| plan.server_argument(row, name, args))
+        .transpose()
+        .map_err(|why| failed(FailureCode::Error, format!("{source}: {why}")))?;
     let url = template::expand(plan.str(row.url), |part| match part {
-        Part::Param(name) => template::argument(&names, args, name).map(|t| template::encode(&t)),
+        Part::Param(name) => match address.take() {
+            Some(base) => Some(base.to_owned()),
+            None => Some(template::encode(&template::argument(&names, args, name)?)),
+        },
         Part::Secret(_) => None,
     })
     .ok_or_else(|| {
@@ -92,7 +100,11 @@ pub fn request_of(
     request.method = plan.str(row.method).to_string();
     // Its own origin is its scope: a redirect elsewhere is refused as
     // for any request (D3).
-    request.grants = Some(format!("net.fetch {}", plan.str(row.origin)));
+    let origin = match server {
+        Some(_) => exact_plan::address_origin(&url),
+        None => plan.str(row.origin),
+    };
+    request.grants = Some(format!("net.fetch {origin}"));
     for (name, value) in plan.fetch_parts(row.headers) {
         let mut absent = None;
         let filled = template::expand(value, |part| match part {
@@ -137,7 +149,8 @@ pub fn request_of(
         let signature = &plan.sources[row.source.0 as usize];
         let mut shapes = PlanShapes::new(plan);
         let mut variables = serde_json::Map::new();
-        let carried = |(_, name): &(usize, &&str)| plan.fetch_body_carries(row, name);
+        let carried =
+            |(_, name): &(usize, &&str)| server != Some(name) && plan.fetch_body_carries(row, name);
         for (i, name) in names.iter().enumerate().filter(carried) {
             let ty = plan.source_params[(signature.params.start as usize) + i].ty;
             let shape = shapes.shape(ty).map_err(DataError::Unavailable)?;

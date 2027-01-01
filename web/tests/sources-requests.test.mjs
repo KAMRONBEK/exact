@@ -1,11 +1,12 @@
 // Native fetch and native event dispatch run the engine's recorded journey.
 import {test,expect} from 'bun:test';
-import {readFileSync,mkdtempSync,rmSync,existsSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,existsSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {createServer} from 'node:http';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {documentFor} from './routes-publication.mjs';
+import {publishedPage} from './support/browser.mjs';
 const root=resolve(import.meta.dir,'../..');
 async function until(read,want){for(let i=0;i<100;i++){if(await read()===want)return;await Bun.sleep(10)}expect(await read()).toBe(want)}
 import {seeds,seed} from './sources-seeds.mjs';
@@ -483,3 +484,164 @@ test('a bad read leaves the page interactive and a corrected argument starts one
     rmSync(dir, {recursive: true, force: true});
   }
 }, 120000);
+
+test('a request goes to the server that its argument names, or nowhere', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-servers-'));
+  let browser;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"com.example.servers","name":"Servers"}}');
+    writeFileSync(resolve(dir, 'app.contract'), `type Item = { id: string }
+api account:
+  url "{server}/v1"
+  source read(server: string, id: string) -> Item:
+    get "/items/{id}"
+  source add(server: string, id: string) -> Item:
+    post "/items"
+    body json
+
+component App:
+  state server = ""
+  state asked = ""
+  resource item = account.read(asked, "a b") when asked != "" as shape Item else empty(id="none")
+  mutation added as shape Item
+  action edit(value: string):
+    server = value
+  action read:
+    asked = server + ""
+  action save:
+    send added = account.add(server, "new")
+  view:
+    column:
+      textarea value=server input=edit testId="server" aria-label="Server"
+      button "Read" press=read testId="read"
+      button "Save" press=save testId="save"
+      text (match failure(item) { case some(f) => f.message, case none => item.id }) testId="item"
+      text (match failure(added) { case some(f) => f.message, case none => match added { case some(i) => i.id, case none => "" } }) testId="added"
+`);
+    browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
+    const page = await publishedPage(dir, resolve(dir, 'site'), browser), sent = [];
+    await page.route(url => url.host !== 'app.test', route => {
+      const request = route.request(), headers = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'};
+      if (request.method() === 'OPTIONS') return route.fulfill({headers});
+      sent.push([request.method(), request.url(), request.postData()]);
+      return route.fulfill({headers, json: {id: request.url()}});
+    });
+    const text = id => page.getByTestId(id).textContent();
+    const {good, bad} = JSON.parse(readFileSync(resolve(root, 'plan/tests/server_addresses.json')));
+    const why = ': `server` is not the address of a server, such as https://example.com';
+    for (const [address, server] of [...Object.entries(good), ...bad.map(address => [address])]) {
+      sent.length = 0;
+      await page.getByTestId('server').fill(address);
+      await page.getByTestId('save').click();
+      if (address) await page.getByTestId('read').click();
+      if (server) {
+        const at = new URL(server).href.replace(/\/$/, '') + '/v1/items';
+        await until(() => text('item'), at + '/a%20b');
+        await until(() => text('added'), at);
+        expect(sent.toSorted()).toEqual([['GET', at + '/a%20b', null], ['POST', at, '{"id":"new"}']]);
+      } else {
+        if (address) await until(async () => (await text('item')).endsWith(why), true);
+        await until(async () => (await text('added')).endsWith(why), true);
+        expect(sent, address).toEqual([]);
+      }
+    }
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);
+
+// The long list selects the page's short form for writes without resources.
+test('a write without resources or a failure handler reports a wrong server and keeps the turn', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-write-server-'));
+  let browser;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"com.example.write","name":"Write"}}');
+    writeFileSync(resolve(dir, 'app.contract'), `source add(server: string) -> string:
+  method "POST"
+  url "{server}/items"
+component App:
+  state server = ""
+  state saves = 0
+  mutation added as shape string
+  action edit(value: string):
+    server = value
+  action save:
+    saves = saves + 1
+    send added = add(server)
+  view:
+    column:
+      textarea value=server input=edit testId="server" aria-label="Server"
+      button "Save" press=save testId="save"
+      text \`\${saves}\` testId="saves"
+      text (match added { case some(v) => v, case none => "" }) testId="added"
+      text (failed(added) ? "failed" : "") testId="failed"
+      for n in range(48) key=n:
+        text \`\${n}\`
+`);
+    browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
+    const page = await publishedPage(dir, resolve(dir, 'site'), browser), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('https://one.example/**', route => route.fulfill({headers: {'access-control-allow-origin': '*'}, json: 'kept'}));
+    const text = id => page.getByTestId(id).textContent();
+    for (const [n, [address, added, failed]] of [['nowhere', '', 'failed'], ['https://one.example', 'kept', ''], ['https://192.168.1.999', 'kept', 'failed']].entries()) {
+      await page.getByTestId('server').fill(address);
+      await page.getByTestId('save').click();
+      await until(() => text('failed'), failed);
+      await until(() => text('added'), added);
+      expect(await text('saves')).toBe(String(n + 1));
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);
+
+test('an invalid server fails only the kept write', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-kept-server-'));
+  let browser;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"com.example.orders","name":"Orders"}}');
+    writeFileSync(resolve(dir, 'app.contract'), `source buy(server: string) -> string:
+  method "POST"
+  url "{server}/orders/{operation}"
+component App:
+  state note = ""
+  state code = ""
+  mutation bought as shape string
+    keep 5m
+    on failed(e):
+      code = e.code
+  action buyNow:
+    note = "ordered"
+    send bought = buy("nowhere")
+  view:
+    column:
+      button "Buy" press=buyNow testId="buy"
+      text note testId="note"
+      text code testId="code"
+      text pending(bought) ? "pending" : "idle" testId="status"
+`);
+    browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
+    const page = await publishedPage(dir, resolve(dir, 'site'), browser, {init: () => {
+      window.saves = 0;
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function(...args) {
+        if (this.name === 'records') window.saves++;
+        return put.apply(this, args);
+      };
+    }});
+    const requests = [];
+    page.on('request', request => requests.push(request.url()));
+    await page.getByTestId('buy').click();
+    expect(await page.getByTestId('note').textContent()).toBe('ordered');
+    await until(() => page.getByTestId('code').textContent(), 'error');
+    await until(() => page.getByTestId('status').textContent(), 'idle');
+    expect(await page.evaluate(() => window.saves)).toBe(0);
+    expect(requests).toEqual([]);
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 30000);

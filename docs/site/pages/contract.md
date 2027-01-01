@@ -1455,6 +1455,51 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 `exact check` and every build look first in the process environment, then in the [variant](../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) being built, then in `.env.local` and `.env` beside `app.json`. Supply the whole HTTP(S) base, including any path prefix, in the setting. Keep arguments in the endpoint path. The value ships with the app and stays fixed until you rebuild. Keep secrets out of it and leave `launch` off.
 
+#### Let a person choose the server
+
+If the address is known only while the app runs, as in a client that signs in to any server of a network, start the URL with a string parameter. Each source of an `api` with such a URL takes that parameter.
+
+```contract
+type Item = { id: string }
+type Page = { items: Item[] }
+
+api account:
+  url "{server}/v1"
+  source items(server: string) -> Page:
+    get "/items"
+  source add(server: string, id: string) -> Item:
+    post "/items"
+    body json
+
+component App:
+  state server = "https://one.example"
+  resource list = account.items(server) as shape Page else empty(items=[])
+  mutation added as shape Item refreshes list
+  action choose(value: string):
+    server = value
+  action save:
+    send added = account.add(server, "new")
+  view:
+    column:
+      input value=server change=choose aria-label="Server"
+      button "Add" press=save
+      for item in list.items key=item.id:
+        text item.id
+      match failure(list):
+        some(f):
+          text f.message role="alert"
+        none:
+          text `Reading from ${server}`
+```
+
+- The argument is an `https` address with an optional port and path, such as `https://two.example:8443/base`. Use an ASCII host without empty labels or `xn--` labels, or an IP address. Enclose an IPv6 address in brackets. Use a port from 1 to 65535. In the path, follow each `%` with two hexadecimal digits. Exact removes one trailing `/`. A user name, a query or a path segment of `.` or `..` (even with `%2e` for a dot) makes the source fail with `error` before it sends anything.
+- `body json` leaves the parameter out, as it does one that only a `header` names.
+- The app's grant is `net.fetch https:`, which allows every `https` server. If you declare `app App uses [...]`, include `http("https:")`. Leave `connect-src` out of `host.web.csp`, which takes only the addresses of servers you know.
+- On a page with `render=request`, the browser makes the request, and each request whose argument depends on its answer. A visitor could otherwise choose an address that only your server can reach.
+- On Linux, a picture or video whose address comes from data needs a source with a fixed server. On Windows, a source with a server argument gives no permission to play videos. To allow videos from any HTTPS server, grant `net.fetch https:` in `app.json`.
+- In a Linux app with an [account partition](sign-in.md), write the server in the URL of each source. `exact check linux` refuses any other.
+- Send a token only to the server that issued it. Keep the two together in state, pass both as arguments, and clear the token when the server changes. The compiler refuses a `{secret:…}` header here, because the argument could send that secret to any server.
+
 #### Keep a list when one item is wrong
 
 An answer that does not match its type fails as a whole, so one unexpected item leaves the page without its list. Write `skip invalid` after a list type to leave out the items that do not match and keep the others. It goes after the type of a record field, before any default, or after the answer type of a source.

@@ -180,6 +180,10 @@ impl Account {
         }
         let bearer = format!("Bearer {{secret:{}}}", auth.access_secret);
         for request in &plan.fetches {
+            if plan.fetch_server(&request).is_some() && !super::remote::web_only(plan, &request) {
+                let name = plan.str(plan.sources[request.source.0 as usize].name);
+                return Err(format!("In a Linux app with sign-in, an argument cannot name the server of `{name}`. Write the server in its `url`, with one source for each server."));
+            }
             if super::read_url(plan.str(request.url))
                 && super::streams::opened(streams, plan, &request)
             {

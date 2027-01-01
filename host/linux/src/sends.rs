@@ -2,7 +2,9 @@
 use crate::{reads, record::Record, Http, HttpAnswer};
 use exact_core_engine::{Capability, HttpOwner};
 use exact_engine_api::{Reply, Ticket, Work};
-use exact_linux_api::{http_origin, loopback_client, read_url, LOOPBACK_CLIENT_HEADER};
+use exact_linux_api::{
+    http_origin, leaves_for, loopback_client, read_url, request_origin, LOOPBACK_CLIENT_HEADER,
+};
 use exact_plan::Plan;
 use serde_json::{json, Value};
 use std::{
@@ -177,7 +179,7 @@ impl Service {
                 continue;
             }
             let name = plan.str(plan.sources[fetch.source.0 as usize].name);
-            let origin = http_origin(plan.str(fetch.url)).ok_or("missing submission origin")?;
+            let origin = request_origin(plan, &fetch).ok_or("missing submission origin")?;
             sources.insert(
                 name.to_owned(),
                 (plan.str(fetch.method).to_owned(), origin.to_owned()),
@@ -526,7 +528,7 @@ impl Http for Sends {
                 .sources
                 .get(name)
                 .is_some_and(|(method, origin)| {
-                    method == &work.method && http_origin(&work.url) == Some(origin)
+                    method == &work.method && leaves_for(origin, &work.url)
                 })
             {
                 request.answer.give(reads::refused("unbound HTTP source"));

@@ -31,7 +31,7 @@ mod platform_sources;
 mod requests;
 pub(crate) use initial_state::{constant, delayed_roots, initial, root_initializers};
 use requests::request_helpers;
-pub(crate) use requests::{carried, graphql, limit, request, REQUEST_HELPERS};
+pub(crate) use requests::{carried, graphql, limit, request, request_helpers_js};
 #[path = "sources_state.rs"]
 mod initial_state;
 #[cfg(test)]
@@ -415,7 +415,7 @@ const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/
 
 pub(crate) fn helpers(plan: &Plan) -> String {
     let pointer = pick(has_pointers(plan) || plan.has_kept_mutations(), POINTER);
-    let requests = pick(request_helpers(plan), REQUEST_HELPERS);
+    let requests = crate::resource::optional(request_helpers(plan), || request_helpers_js(plan));
     let record = pick(has_record(plan), RECORD);
     let skip = pick(plan.has_skipped_lists(), skipped::HELPER);
     format!("{HELPERS}{record}{skip}{pointer}{requests}")
@@ -727,8 +727,10 @@ pub(crate) fn tracks_inputs(plan: &Plan) -> bool {
             || plan.resources.iter().any(|row| {
                 computed_number(plan, row)
                     || plan.fetch_named(plan.str(row.source)).is_some_and(|fetch| {
-                        plan.fetch_parts(fetch.headers)
-                            .any(|(_, value)| value.contains('{'))
+                        plan.fetch_server(fetch).is_some()
+                            || plan
+                                .fetch_parts(fetch.headers)
+                                .any(|(_, value)| value.contains('{'))
                     })
             })
     })
@@ -1398,7 +1400,7 @@ pub(crate) fn scalar_row(
             Marks::of(plan, plan.str(row.source)),
         )?,
         quote(exact_plan::authored_source(plan.str(row.source))),
-        quote(plan.str(plan.fetches[source].origin))
+        quote(plan.fetch_place(&plan.fetches[source]))
     ))
 }
 
@@ -1447,7 +1449,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             args,
             format!("{context}request:args=>requestFor({source},args)"),
             selected(plan, plan.fetches[source].pointer, "v"),
-            format!(",origin:{}", quote(plan.str(plan.fetches[source].origin))),
+            format!(",origin:{}", quote(plan.fetch_place(&plan.fetches[source]))),
         )
     };
     let gate = crate::mutation::keyed_gate(&gates(plan, row)?, !row.each.is_empty());

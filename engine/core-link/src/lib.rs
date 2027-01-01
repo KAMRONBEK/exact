@@ -8,7 +8,7 @@ use exact_core_plan::{
     AdmissionSite, Declaration, Direction, GridLink, Links, Session, StyleColumn, StyleUnit,
     StyleValue, COMPONENTS, HIDDEN_TEXT, ROUTES, THEME,
 };
-use exact_plan::{Plan, Value};
+use exact_plan::{code_links::WITH_SERVERS, Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
 mod android_url;
@@ -820,13 +820,18 @@ fn link_product<const EMIT: bool>(
         true => "exact_core_fetch::FAILURE_RECORDS",
         false => "exact_core_fetch::FETCHES",
     };
+    let chosen = || p.fetches.iter().any(|row| p.fetch_server(&row).is_some());
+    let link = match reach == Reach::Development || chosen() {
+        true => format!("{WITH_SERVERS}({link})"),
+        false => link.into(),
+    };
     let link = if p.resource_pages.iter().any(|page| {
         p.fetch_named(p.str(p.resources[page.resource.0 as usize].source))
             .is_some()
     }) {
         format!("exact_core_fetch::with_pages({link})")
     } else {
-        link.into()
+        link
     };
     let fetches = match (p.fetches.is_empty(), delivers) {
         (true, _) => "None".to_owned(),

@@ -467,7 +467,7 @@ impl Images {
                     if images.origins.is_empty()
                         && !((queries || saves || pastes) && domain.is_none())
                     {
-                        let reason = "Linux needs a declared data origin for dynamic image URLs";
+                        let reason = "Linux needs a declared data origin for dynamic image URLs. Read them from a `source` whose `url` writes its server";
                         return Err(reason.into());
                     }
                 }

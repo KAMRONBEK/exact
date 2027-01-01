@@ -103,6 +103,11 @@ fn an_account_app_names_the_request_that_its_window_refuses() {
             "`ask` needs GET",
         ),
         (
+            ask("GET", "{name}/items", ""),
+            ASKS,
+            "Write the server in its `url`, with one source for each server",
+        ),
+        (
             ask("GET", HOME, "  header \"Accept\" \"text/csv\"\n"),
             ASKS,
             "`ask` cannot send this `Accept`",

@@ -62,12 +62,14 @@ pub(crate) fn fast_scopes(plan: &Plan) -> bool {
 }
 
 /// True when a release single-session plan has zero resources and only `newest`-mode mutations,
-/// enabling generator-fact pruning of dead resource/queue/parallel machinery.
+/// enabling generator-fact pruning of dead resource/queue/parallel machinery. A send whose argument
+/// names the server can fail before its request exists, which that machinery reports.
 pub(crate) fn newest_only_no_resources(plan: &Plan, development: bool) -> bool {
     no_resources(plan, development)
         && !plan.mutations.is_empty()
         && plan.mutation_failures.is_empty()
         && plan.conditional_mutations().is_empty()
+        && plan.fetches.iter().all(|f| plan.fetch_server(f).is_none())
         && plan
             .mutations
             .iter()

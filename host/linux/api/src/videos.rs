@@ -40,7 +40,7 @@ pub const REPAIR: &str =
 
 const WINDOW: &str = "This Linux window plays no video. An app plays none with a drawing of its own Rust or a game. Leave the video out of the Linux entry.";
 const SOURCE: &str = "Linux plays a video from the app's own files or from an https address. Give it a literal `src`, or a choice of literals, such as \"assets/clip.mp4\" or \"https://example.com/clip.m3u8\". A file of the app is an .mp4, .m4v, .mov or .webm.";
-const DATA: &str = "Linux plays an address from data only if it is on a server that the app reads with a `fetch` or a `source`, and this app reads none. Read the list that has the address with a `resource`, or give the video a literal `src`.";
+const DATA: &str = "Linux plays an address from data only if it is on a server that the `url` of a `fetch` or a `source` writes, and this app writes none. Read the list that has the address with a `resource`, or give the video a literal `src`.";
 const START: &str = "Remove `-exact-video-start` from the video. On Linux it chooses the start of an https .m3u8 stream, which this `src` does not name.";
 /// What the admission calls a video that asks for the system's controls.
 pub const CONTROLS: &str = "value.prop.controls";

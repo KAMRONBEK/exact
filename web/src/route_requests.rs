@@ -298,7 +298,7 @@ pub(crate) fn document(
         )
     });
     let helpers = if needs_request_helpers {
-        format!("{}{}", helpers, sources::REQUEST_HELPERS)
+        format!("{}{}", helpers, sources::request_helpers_js(plan))
     } else {
         helpers
     };

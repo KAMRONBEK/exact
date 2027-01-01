@@ -96,7 +96,7 @@ pub fn declared_url(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
     let socket = source.is_some_and(|source| opens(streams, plan, plan.str(source.name)));
     match socket {
         true => super::socket_url(url),
-        false => super::read_url(url),
+        false => super::request_url(plan, request),
     }
 }
 

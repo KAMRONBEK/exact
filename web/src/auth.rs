@@ -240,7 +240,11 @@ pub(crate) fn runtime(
         script = script.replacen(from, &to, 1);
     }
     script = crate::mutation::kept_template(plan, &script);
-    if handlers || sources::queued(plan) || plan.has_kept_mutations() {
+    if handlers
+        || sources::queued(plan)
+        || plan.has_kept_mutations()
+        || crate::mutation::preparation_failures(plan)
+    {
         // A request can fail during preparation, before it reaches accountSend.
         template.after(
             crate::control_emission::choose(

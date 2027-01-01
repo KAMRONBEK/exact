@@ -75,9 +75,9 @@ pub use images::{
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
-    request_headers, socket_url, transport, web_link, Transport, HEADERS_REPAIR,
-    LOOPBACK_CLIENT_HEADER,
+    asks_by_post, invalid_socket_url, leaves_for, loopback_client, names_client, read_url,
+    reads_with_headers, request_headers, request_origin, request_url, socket_url, transport,
+    web_link, Transport, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
 use serde::{Deserialize, Serialize};

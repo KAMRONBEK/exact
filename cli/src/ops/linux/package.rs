@@ -39,7 +39,7 @@ pub(super) fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camer
     let world = app.world;
     let secure_source = plan.fetches.iter().any(|request| {
         let origin = plan.str(request.origin);
-        origin.starts_with("https://") || origin.starts_with("wss://")
+        origin.starts_with("https:") || origin.starts_with("wss://")
     });
     if app.provider(plan).app_http()
         || !app.data_actor.is_empty()

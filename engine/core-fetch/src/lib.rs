@@ -15,7 +15,7 @@ pub use select::Counts;
 use serde_json::Value as Json;
 
 pub const FETCHES: FetchLink = FetchLink {
-    request,
+    request: request::<false>,
     page: None,
     reply,
     failure: None,
@@ -46,7 +46,7 @@ fn failure(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> exact_cor
     }
 }
 
-fn request(
+fn request<const SERVERS: bool>(
     plan: &Plan,
     row: &FetchesRow,
     args: &[Value],
@@ -60,6 +60,15 @@ fn request(
             "",
         ));
     }
+    let server = if SERVERS {
+        plan.fetch_server(row)
+    } else {
+        None
+    };
+    let address = server
+        .map(|name| plan.server_argument(row, name, args))
+        .transpose()
+        .map_err(|why| Failure::new("error", &format!("{source}: {why}"), ""))?;
     let push_arg = |name: &str, url_encode: bool, out: &mut String| -> Option<()> {
         if name == "operation" && plan.fetch_uses_operation(row) {
             out.push_str(exact_plan::OPERATION_MARKER);
@@ -83,14 +92,22 @@ fn request(
         }
         Some(())
     };
-    let url =
-        expand(plan.str(row.url), |name, out| push_arg(name, true, out)).ok_or_else(|| {
-            Failure::new(
-                "error",
-                &format!("{source}: an argument its URL names is not text"),
-                "",
-            )
-        })?;
+    let url = expand(plan.str(row.url), |name, out| {
+        if SERVERS && out.is_empty() {
+            if let Some(address) = address {
+                out.push_str(address);
+                return Some(());
+            }
+        }
+        push_arg(name, true, out)
+    })
+    .ok_or_else(|| {
+        Failure::new(
+            "error",
+            &format!("{source}: an argument its URL names is not text"),
+            "",
+        )
+    })?;
     let mut headers = Vec::with_capacity(plan.fetch_parts(row.headers).size_hint().0 + 2);
     for (name, expression) in plan.fetch_parts(row.headers) {
         let value = expand(expression, |part, out| match part.strip_prefix("secret:") {
@@ -134,7 +151,9 @@ fn request(
         for ((name, _), (arg, ty)) in plan
             .fetch_parts(row.params)
             .zip(args.iter().zip(signature.params.iter()))
-            .filter(|((name, _), _)| plan.fetch_body_carries(row, name))
+            .filter(|((name, _), _)| {
+                (!SERVERS || server != Some(name)) && plan.fetch_body_carries(row, name)
+            })
         {
             let shape = shapes
                 .shape(plan.source_param(ty).ty)
@@ -241,6 +260,14 @@ fn encode_json(json: &Json, out: &mut Vec<u8>, num: &mut String) {
             encode_entries(fields.iter().map(|(k, v)| (k.as_str(), v)), out, num)
         }
         scalar => serde_json::to_writer(out, scalar).expect("write JSON to memory"),
+    }
+}
+
+/// Form the requests of sources whose server is an argument.
+pub const fn with_servers(link: FetchLink) -> FetchLink {
+    FetchLink {
+        request: request::<true>,
+        ..link
     }
 }
 
