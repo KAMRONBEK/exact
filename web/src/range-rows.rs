@@ -1,5 +1,5 @@
 //! Identity ranges have one frame per number and no duplicate keys.
-//! A fixed text range shares its cache entry. When each read of a selector
+//! Passive rows share a cache entry. When each read of a selector
 //! compares it with the item, only the old and new keys can change.
 use super::{slots, Census, Checked, Plan, Scope};
 use crate::control_emission::pick;
@@ -199,6 +199,7 @@ fn selector(plan: &Plan, slot: u32) -> Option<usize> {
 enum Rows {
     Selection(usize),
     Text(Vec<Code>),
+    Views(Vec<Code>),
     Buttons(bool),
     Filtered,
     Compared(Vec<usize>),
@@ -269,6 +270,10 @@ pub(crate) fn viewport_text(plan: &Plan, id: usize) -> bool {
         && !crate::expr::indexed(plan)
         && plan.sole_children(r.parent, None) == Some((&[], &[id]))
         && matches!(eligible(plan, id), Some((_, Rows::Text(_))))
+}
+
+pub(super) fn passive_views(plan: &Plan, id: usize) -> bool {
+    plan.regions.len() == 1 && matches!(eligible(plan, id), Some((_, Rows::Views(_))))
 }
 
 fn simple_inputs(plan: &Plan, arm: ArmsId) -> Option<Vec<Code>> {
@@ -664,7 +669,7 @@ fn classify_rows(
         // Nested rows already required a numeric first instruction.
         return Some((arm, display(plan, arm)?));
     }
-    let inputs = simple_inputs(plan, arm)?;
+    let mut inputs = simple_inputs(plan, arm)?;
     if count.op == Opcode::Number {
         if node.handlers.len == 1 && r.arm.is_none() {
             sole_text(plan, NodesId(index as u32), &node)?;
@@ -693,10 +698,32 @@ fn classify_rows(
         && !crate::projection::nodes::controlled(plan))
     .then_some(())?;
     let mut selected = None;
-    for code in inputs {
-        dependencies(plan, code, &mut selected)?;
+    if inputs
+        .iter()
+        .all(|&code| dependencies(plan, code, &mut selected).is_some())
+    {
+        return Some((arm, Rows::Selection(selector(plan, selected?)?)));
     }
-    Some((arm, Rows::Selection(selector(plan, selected?)?)))
+    // An identity range of empty views can keep one group, just like a
+    // fixed range of labels. Its length can change without a style change.
+    (node.node_type == NodeType::View as u8
+        && node.handlers.len == 0
+        && plan.regions.len() == 1
+        && plan.resources.is_empty()
+        && plan.fetches.is_empty()
+        && plan.mutations.is_empty()
+        && !crate::routes::joined(plan)
+        && plan.component_uses.is_empty()
+        && root_data(plan)
+        && !crate::expr::indexed(plan)
+        && matches!(
+            plan.sole_children(Some(NodesId(index as u32)), Some(arm)),
+            Some(([], []))
+        )
+        && crate::plan::bindings(plan, &node).all(|b| b.kind == BindingKind::Style))
+    .then_some(())?;
+    inputs.push(r.subject);
+    Some((arm, Rows::Views(inputs)))
 }
 
 // The previous descriptor belongs to this same fixed index. Its metadata
@@ -844,7 +871,7 @@ pub(super) fn emit(
             let entry = crate::viewport_list::region(plan, id, scope, rows, census, inputs)?;
             return Ok(Some(Output::Entry(entry)));
         }
-        Rows::Text(codes) => {
+        Rows::Text(codes) | Rows::Views(codes) => {
             let Some(count) = count else {
                 return Ok(None);
             };
@@ -853,7 +880,7 @@ pub(super) fn emit(
             let reads = crate::expr::RangeReads::default();
             inner.range_reads = Some(reads.clone());
             let body = numeric(census, &inner)?;
-            plan.facts.fixed_text_range.set(true);
+            plan.facts.mapped_range.set(true);
             helpers.set(helpers.get().with_mapped_range());
             let setup = crate::expr::range_locals(&reads);
             let mapped = if setup.is_empty() && !inner.fixed_fields {
@@ -976,7 +1003,7 @@ pub(crate) fn ordered_dom(
     ])?;
     let end = hooks.walk_end(&source)?;
     source.insert_str(end, "if(cursor&&!old)remainingRows(parent,cursor);");
-    if plan.facts.fixed_text_range.get() {
+    if plan.facts.mapped_range.get() {
         let attrs = ATTRIBUTE_KEYS.1;
         source.patch(
             attrs,

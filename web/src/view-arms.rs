@@ -771,11 +771,11 @@ fn enter(
         _ => (subject, item.clone()),
     };
     if scope.flat
-        && (joined || range_rows::viewport_text(plan, id))
         && scope.qualified_keys
         && !split
         && !reader
         && !(joined && index.is_some())
+        && (joined || range_rows::viewport_text(plan, id) || range_rows::passive_views(plan, id))
     {
         match range_rows::emit(plan, census, scope, id, &subject)? {
             Some(range_rows::Output::Children(value)) => return Ok(Entered::Whole(value)),

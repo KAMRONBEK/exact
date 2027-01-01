@@ -190,7 +190,7 @@ impl Server {
             list_maximum, scalar_decoder, array_decoder, flat_view, open_row_edits, index_reads,
             parent_keys, kept_site, outer_item_reads, route_inputs, view_each, multiple_lists,
             inline_arms, each_prefix, indexed_lists, viewport_lists, compared_rows,
-            display_rows, filtered_rows, range_selection, fixed_text_range, fixed_buttons,
+            display_rows, filtered_rows, range_selection, mapped_range, fixed_buttons,
             range_prior, filtered_text, covered_regions, route_blur, leaving, cache_journal,
             binding_only, member_collection, local_rows, member_version, visit_resource_inputs,
             binding_instances, own_instances, leaf_slots, leaf_row_slots, binding_graph,

@@ -1292,7 +1292,7 @@ pub(crate) fn cache_runtime(
     facts.binding_only.set(binding_only);
     // The only region returned a kept group. No other cache owns it.
     let single =
-        root_only && shaped && plan.regions.len() == 1 && facts.fixed_text_range.get() && !viewport;
+        root_only && shaped && plan.regions.len() == 1 && facts.mapped_range.get() && !viewport;
     let cache = select(
         RUNTIME,
         &[
