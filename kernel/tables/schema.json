@@ -2709,11 +2709,12 @@
       "default": "auto"
     },
     "ViewThatFits": {
-      "_comment": "The axis along which a box picks the first child that fits.",
+      "_comment": "Choose by width, height or a shared width test under sibling controls.",
       "values": [
         "none",
         "horizontal",
-        "vertical"
+        "vertical",
+        "horizontal-group"
       ],
       "default": "none"
     },

@@ -77,7 +77,7 @@ pub(crate) fn check_view_that_fits(tag: &str, a: &Attr, attrs: &[Attr]) -> Resul
     {
         return err(
             "lower-attr-value",
-            format!("`{name}` takes the literal \"horizontal\", \"vertical\" or \"none\""),
+            format!("`{name}` takes the literal \"horizontal\", \"vertical\", \"horizontal-group\" or \"none\""),
             a.span,
         );
     }

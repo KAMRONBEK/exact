@@ -42,6 +42,7 @@ pub(crate) fn axis(plan: &Plan, node: &NodesRow) -> Option<&'static str> {
     match crate::plan::literal_string(plan, row.expr)? {
         "horizontal" => Some(""),
         "vertical" => Some("vertical"),
+        "horizontal-group" => Some("horizontal-group"),
         _ => None,
     }
 }

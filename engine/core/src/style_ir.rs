@@ -576,6 +576,7 @@ impl ComputedStyle {
                     && self.content_sized_field() == other.content_sized_field()
                     && self.view_that_fits() == other.view_that_fits()
                     && self.fits_height() == other.fits_height()
+                    && self.fits_group() == other.fits_group()
                     && self.grid_columns() == other.grid_columns()
                     && self.grid_rows() == other.grid_rows()
                     && self.justify_items() == other.justify_items()

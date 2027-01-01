@@ -435,7 +435,9 @@ pub fn value_in(
         #[cfg(exact_text_fit)]
         (P::TEXT_FIT, Literal::Str(s)) => text_fit(s),
         #[cfg(exact_view_that_fits)]
-        (P::VIEW_THAT_FITS, Literal::Str(s)) => keyword(s, &["none", "horizontal", "vertical"]),
+        (P::VIEW_THAT_FITS, Literal::Str(s)) => {
+            keyword(s, &["none", "horizontal", "vertical", "horizontal-group"])
+        }
         #[cfg(exact_face_options)]
         (P::FONT_VARIANT_CAPS, Literal::Str(s)) => {
             keyword(s, &["normal", "small-caps", "all-small-caps"])

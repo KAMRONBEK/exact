@@ -95,8 +95,13 @@ impl ComputedStyle {
         cfg!(exact_view_that_fits)
             && matches!(
                 self.extension(StylePropId::VIEW_THAT_FITS),
-                Some(StyleValue::Keyword(1 | 2))
+                Some(StyleValue::Keyword(1..=3))
             )
+    }
+
+    pub fn fits_group(&self) -> bool {
+        cfg!(exact_view_that_fits)
+            && self.extension(StylePropId::VIEW_THAT_FITS) == Some(StyleValue::Keyword(3))
     }
 
     pub fn fits_height(&self) -> bool {

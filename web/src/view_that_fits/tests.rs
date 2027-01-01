@@ -17,7 +17,11 @@ fn page(attributes: &str) -> String {
 
 #[test]
 fn only_a_box_that_chooses_brings_the_script() {
-    for (axis, marker) in [("horizontal", ""), ("vertical", "vertical")] {
+    for (axis, marker) in [
+        ("horizontal", ""),
+        ("vertical", "vertical"),
+        ("horizontal-group", "horizontal-group"),
+    ] {
         let html = page(&format!(r#" -exact-view-that-fits="{axis}""#));
         let attribute = format!(r#" data-exact-view-that-fits="{marker}""#);
         assert!(html.contains(&attribute), "{axis} missing {attribute}");

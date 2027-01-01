@@ -836,3 +836,83 @@ fn vertical_maximum_contains_margins_and_leaves_percentage_height_to_content() {
         assert_eq!(app.scene.item(node).unwrap().node.height, height, "{id}");
     }
 }
+
+#[test]
+fn sibling_buttons_share_the_first_fitting_presentation() {
+    let mut app = App::open(
+        r#"component App:
+  state wide = 232
+  state label = "abcdefghij"
+  action narrow:
+    wide = 230
+  action restore:
+    wide = 232
+  action shorten:
+    label = "abc"
+  view:
+    column:
+      row width=wide gap=8:
+        button appearance="none" press=narrow flex=1 min-width=0 padding=4 aria-label="First" aria-keyshortcuts="F3" testId="first":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8 testId="one":
+              text "+" width=16
+              text label font-size=16 white-space="nowrap"
+            row gap=2 testId="a":
+              text "+" width=16
+              text "A"
+        button appearance="none" press=restore flex=1 min-width=0 padding=4 aria-label="Second" aria-keyshortcuts="F2" testId="second":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8 testId="two":
+              text "+" width=16
+              text "Next" width=42
+            row gap=2 testId="b":
+              text "+" width=16
+              text "B"
+      row:
+        button press=shorten testId="shorten" width=120:
+          view -exact-view-that-fits="horizontal-group":
+            text "Other" testId="other"
+            text "O"
+"#,
+    );
+    let ids = ["one", "two", "a", "b", "other"];
+    let second = app.node("second");
+    assert_eq!(app.width("second"), 112.);
+    assert_eq!(app.shown(&ids), ["one", "two", "other"]);
+    app.press("first");
+    assert_eq!(app.width("second"), 111.);
+    assert_eq!(app.shown(&ids), ["a", "b", "other"]);
+    assert_eq!(app.node("second"), second);
+    app.press("second");
+    assert_eq!(app.shown(&ids), ["one", "two", "other"]);
+    app.press("first");
+    app.press("shorten");
+    assert_eq!(app.shown(&ids), ["one", "two", "other"]);
+}
+
+#[test]
+fn a_group_tests_every_member_at_the_same_index() {
+    let mut app = App::open(
+        r#"component App:
+  view:
+    row:
+      view width=100:
+        view -exact-view-that-fits="horizontal-group":
+          view width=101 height=10 testId="one"
+          view width=90 height=10 testId="two"
+          view width=80 height=10 testId="three"
+      view width=100:
+        view -exact-view-that-fits="horizontal-group":
+          view width=90 height=10 testId="first"
+          view width=101 height=10 testId="middle"
+          view width=80 height=10 testId="last"
+      view width=100:
+        view -exact-view-that-fits="horizontal-group":
+          view width=90 height=10 testId="only"
+"#,
+    );
+    assert_eq!(
+        app.shown(&["one", "two", "three", "first", "middle", "last", "only"]),
+        ["three", "last", "only"]
+    );
+}

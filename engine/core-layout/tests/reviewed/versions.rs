@@ -747,3 +747,28 @@ fn a_limit_of_a_version_does_not_follow_the_box() {
         }
     }
 }
+
+#[test]
+fn a_peer_keeps_its_fallback_while_a_long_label_is_measured_again() {
+    let group = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(3));
+    let work = |peer_width| {
+        let (mut s, ids) = blocks(&[
+            (0, LayoutKind::Container, &[width(100)]),
+            (1, LayoutKind::Container, &[group]),
+            (2, LayoutKind::Container, &[width(101), height(10)]),
+            (2, LayoutKind::Container, &[height(5)]),
+            (0, LayoutKind::Container, &[width(100)]),
+            (5, LayoutKind::Container, &[group]),
+            (6, LayoutKind::Container, &[width(peer_width), height(10)]),
+            (6, LayoutKind::Container, &[height(5)]),
+        ]);
+        let heights = |s: &CoreSession| [3, 4, 7, 8].map(|i| rect(s, ids[i]).height / 64);
+        assert_eq!(heights(&s), [0, 5, 0, 5]);
+        s.turn(|t| t.set_layout_style(ids[3], site(&[width(102), height(10)])))
+            .unwrap();
+        assert_eq!(heights(&s), [0, 5, 0, 5]);
+        s.layout_counters().solver_work
+    };
+    // Neither edit needs to lay out the other control's hidden version.
+    assert_eq!(work(90), work(110));
+}

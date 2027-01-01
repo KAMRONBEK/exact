@@ -64,11 +64,11 @@ const watch = () => {
   };
   requestAnimationFrame(frame);
 };
-async function open(name, source, flags, run) {
+async function open(name, source, flags, run, manifest = {}) {
   const app = join(work, name);
   mkdirSync(app);
   writeFileSync(join(app, 'app.contract'), source);
-  writeFileSync(join(app, 'app.json'), '{"app":{"name":"Fits","id":"org.example.fits"}}');
+  writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { name: 'Fits', id: 'org.example.fits' }, ...manifest }));
   const page = await publishedPage(app, join(app, 'out'), browser, { flags, init: watch });
   try {
     await run(page);
@@ -536,4 +536,129 @@ test('vertical maximum height keeps margins inside and lets percentages follow c
   const smaller = await sizes();
   await press(page, 'resize');
   expect([initial, smaller, await sizes()]).toEqual([[100, 80, 0, 50], [20, 0, 20, 50], [100, 80, 0, 50]]);
+}), 60000);
+
+test('sibling buttons keep focus and shortcuts when only the first label runs out of room', () => open('actions', `component App:
+  state presses = 0
+  action add:
+    presses = presses + 1
+  view:
+    column:
+      row gap=8 testId="pair" width=232:
+        button appearance="none" flex=1 min-width=0 padding=4 press=add aria-label="First" aria-keyshortcuts="F3":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8 testId="one":
+              text "+" width=16
+              text "First" width=80
+            row gap=2 testId="a":
+              text "+" width=16
+              text "A"
+        button appearance="none" flex=1 min-width=0 padding=4 press=add aria-label="Second" aria-keyshortcuts="F2" testId="second":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8 testId="two":
+              text "+" width=16
+              text "Next" width=42
+            row gap=2 testId="b":
+              text "+" width=16
+              text "B"
+      text \`\${presses}\` testId="count"
+`, [], async page => {
+  await page.getByTestId('second').evaluate(button => {
+    button.focus();
+    button.onblur = () => window.errors.push('lost focus');
+  });
+  let count = 0;
+  for (const w of [232, 230, 232]) {
+    await page.getByTestId('pair').evaluate((pair, w) => pair.style.width = w + 'px', w);
+    await frames(page);
+    expect(await width(page, 'second')).toBe((w - 8) / 2);
+    expect(await shown(page, 'one', 'two', 'a', 'b')).toEqual(w === 232 ? ['one', 'two'] : ['a', 'b']);
+    expect(await page.getByRole('button').count()).toBe(2);
+    expect(await page.getByTestId('second').evaluate(b => b === document.activeElement)).toBe(true);
+    for (const key of ['F2', 'F3']) {
+      expect(await page.locator(`button[aria-keyshortcuts="${key}"]`).count()).toBe(1);
+      await page.keyboard.press(key);
+      await frames(page);
+      expect(await page.getByTestId('count').textContent()).toBe(String(++count));
+    }
+  }
+  // Editing one full label must update its peer, even when neither box resizes.
+  for (const size of [81, 80]) {
+    await page.getByTestId('one').evaluate((row, n) => row.lastElementChild.style.width = n + 'px', size);
+    await frames(page);
+    expect(await shown(page, 'one', 'two', 'a', 'b')).toEqual(size === 80 ? ['one', 'two'] : ['a', 'b']);
+  }
+}, { web_shortcuts: {} }));
+
+test('a group follows participating controls without measuring unrelated choices', () => open('group', `component App:
+  state extra = false
+  action toggle:
+    extra = !extra
+  view:
+    column:
+      row:
+        view width=100 testId="left":
+          view -exact-view-that-fits="horizontal-group" testId="choice":
+            view width=101 height=10 testId="one"
+            view width=90 height=10 testId="two"
+            view width=80 height=10 testId="three"
+        view width=100:
+          view -exact-view-that-fits="horizontal-group":
+            view width=90 height=10 testId="first"
+            view width=80 height=10 testId="last"
+        if extra:
+          view width=100:
+            view -exact-view-that-fits="horizontal-group":
+              view width=90 height=10 testId="start"
+              view width=101 height=10 testId="middle"
+              view width=80 height=10 testId="end"
+        view width=100:
+          view -exact-view-that-fits="horizontal-group"
+        view width=100:
+          view -exact-view-that-fits="horizontal" testId="other":
+            view width=90 height=10 testId="alone"
+            view width=80 height=10
+      button "Toggle" press=toggle testId="to-toggle"
+`, [], async page => {
+  const ids = ['one', 'two', 'three', 'first', 'last', 'start', 'middle', 'end', 'alone'];
+  await frames(page);
+  expect(await shown(page, ...ids)).toEqual(['two', 'last', 'alone']);
+  await page.getByTestId('other').evaluate(other => {
+    window.measures = 0;
+    new MutationObserver(rows => window.measures += rows.length)
+      .observe(other, { attributeFilter: ['data-exact-fit-measure'] });
+  });
+  await press(page, 'toggle');
+  expect(await shown(page, ...ids)).toEqual(['three', 'last', 'end', 'alone']);
+  await press(page, 'toggle');
+  expect(await shown(page, ...ids)).toEqual(['two', 'last', 'alone']);
+  for (const display of ['none', 'block']) {
+    await page.getByTestId('left').evaluate((node, value) => node.style.display = value, display);
+    await frames(page);
+    expect(await shown(page, ...ids)).toEqual(display === 'none' ? ['first', 'alone'] : ['two', 'last', 'alone']);
+  }
+  // A recycled view can stop sharing its choice without changing size.
+  for (const axis of ['', 'horizontal-group']) {
+    await page.getByTestId('choice').evaluate((node, axis) => node.setAttribute('data-exact-view-that-fits', axis), axis);
+    await frames(page);
+    expect(await shown(page, ...ids)).toEqual(['two', axis ? 'last' : 'first', 'alone']);
+  }
+  await page.getByTestId('one').evaluate(node => node.style.width = '100px');
+  await frames(page);
+  expect(await shown(page, ...ids)).toEqual(['one', 'first', 'alone']);
+  expect(await page.evaluate(() => window.measures)).toBe(0);
+}), 60000);
+
+test('views without a grandparent choose alone', () => open('standalone', `component App:
+  view:
+    column:
+      view -exact-view-that-fits="horizontal-group" width=100:
+        view width=101 height=10 testId="one"
+        view width=80 height=10 testId="a"
+      view -exact-view-that-fits="horizontal-group" width=100:
+        view width=90 height=10 testId="two"
+        view width=80 height=10 testId="b"
+`, [], async page => {
+  await frames(page);
+  expect(await shown(page, 'one', 'two', 'a', 'b')).toEqual(['two', 'a']);
 }), 60000);

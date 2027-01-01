@@ -23,6 +23,12 @@ function room(box,vertical){
 }
 // A vertical choice also depends on width, since it determines where text wraps.
 const vertical=box=>box.getAttribute(name)==='vertical';
+function group(box){
+  if(box.getAttribute(name)!=='horizontal-group')return null;
+  const control=box.parentElement,parent=control?.parentElement;
+  // The page or module root is outside the authored tree.
+  return !parent||control===root||parent===root||control.matches(apart)?null:parent;
+}
 function around(box){
   if(!box.getClientRects().length)return '';
   const {fontFamily,fontSize,fontWeight,fontStyle,fontStretch,letterSpacing,wordSpacing}=getComputedStyle(box);
@@ -34,7 +40,7 @@ function add(box){
   // Another module on the page has a script and boxes of its own.
   const id=Math.random();
   const rule=sheet.cssRules[sheet.insertRule(`[${settled}="${id}"]{}`,sheet.cssRules.length)];
-  known.set(box,{id,rule,around:''});
+  known.set(box,{id,rule,around:'',group:null});
 }
 function drop(box){
   sheet.deleteRule([...sheet.cssRules].indexOf(known.get(box).rule));
@@ -79,14 +85,27 @@ function fit(boxes){
   }
 }
 function show(level){
-  for(const item of level)choose(item,0);
+  const groups=new Map();
+  for(const item of level){
+    choose(item,0);
+    const parent=known.get(item.box).group;
+    if(!parent)continue;
+    if(!groups.has(parent))groups.set(parent,[]);
+    groups.get(parent).push(item);
+  }
   for(const {box} of level)box.removeAttribute(measuring);
   // A choice can add or remove a scrollbar. A box then only goes on to a later version, so that
   // it cannot alternate between two. One that has not come to rest after eight layouts shows its
   // last version, as in the shared engine.
   for(let more=true,left=8;more;left--){
-    const next=level.map(({box,widths,heights,vertical,versions,at})=>{
-      const limit=room(box,vertical)+.02,first=(heights??widths).findIndex(natural=>natural<=limit);
+    for(const item of level)item.limit=room(item.box,item.vertical)+.02;
+    for(const members of groups.values()){
+      let at=members.reduce((held,item)=>Math.max(held,item.at),0);
+      while(members.some(({versions,widths,limit})=>at<versions.length-1&&widths[at]>limit))at++;
+      for(const item of members)item.shared=at;
+    }
+    const next=level.map(({widths,heights,versions,at,limit,shared})=>{
+      const first=shared??(heights??widths).findIndex(natural=>natural<=limit);
       return Math.max(at,Math.min(first<0?1e9:first,versions.length-1));
     });
     more=false;
@@ -101,12 +120,17 @@ function show(level){
 function refit(boxes,observing=now=>now()){
   // A resized child can change which version fits a vertical ancestor. Every box that
   // ancestor might reveal has to choose in the same frame.
-  const changed=new Set(boxes);
-  for(const box of boxes)for(let p=box.parentElement;p;p=p.parentElement)
-    if(known.has(p)&&vertical(p))changed.add(p);
+  const changed=new Set(boxes),groups=new Set();
+  for(const box of boxes)for(let p=box;p;p=p.parentElement){
+    const state=known.get(p);
+    if(!state)continue;
+    if(vertical(p))changed.add(p);
+    if(state.group)groups.add(state.group);
+  }
   boxes=[...known.keys()].filter(box=>{
     if(!box.isConnected||!box.hasAttribute(name))return false;
-    for(let p=box;p;p=p.parentElement)if(changed.has(p))return true;
+    for(let p=box;p;p=p.parentElement)
+      if(changed.has(p)||groups.size&&groups.has(known.get(p)?.group))return true;
     return false;
   });
   if(!boxes.length)return;
@@ -126,18 +150,30 @@ function observe(){
   else drop(box);
   if(known.size)sizes.observe(document.documentElement);
 }
-function find(){
-  const added=[...root.querySelectorAll(`[${name}]`)].filter(box=>!known.has(box));
-  for(const box of added)add(box);
-  refit(added);
+function find(boxes=new Set()){
+  for(const box of root.querySelectorAll(`[${name}]`))if(!known.has(box)){
+    add(box);
+    boxes.add(box);
+  }
+  // A removed or recycled control leaves its old peers with a different choice.
+  const left=new Set();
+  for(const [box,state] of known){
+    const parent=box.isConnected?group(box):null;
+    if(state.group===parent)continue;
+    if(state.group)left.add(state.group);
+    state.group=parent;
+    boxes.add(box);
+  }
+  if(left.size)for(const [box,state] of known)if(left.has(state.group))boxes.add(box);
+  refit([...boxes]);
 }
 function change(rows){
   const boxes=new Set();
   for(const {type,target} of rows)for(const box of known.keys()){
     if(box.contains(target)||type==='attributes'&&target.contains(box)&&moved(box))boxes.add(box);
   }
-  refit([...boxes]);
-  if(rows.some(row=>row.type==='childList'||row.attributeName===name))find();
+  if(rows.some(row=>row.type==='childList'||row.attributeName===name))find(boxes);
+  else refit([...boxes]);
 }
 const all=()=>refit([...known.keys()]);
 // WebKit can resolve ready without sending loadingdone.
