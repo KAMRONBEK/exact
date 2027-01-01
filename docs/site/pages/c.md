@@ -2,7 +2,7 @@
 
 An app's `app.c` holds C11 functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles the file to machine code on a Mac, an iPhone, an Apple Watch, widgets, Android, Linux and Windows, and to freestanding WebAssembly on the web. An app with `app.c` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want C11's speed, small binaries or existing C libraries. An app can combine `app.c` with `app.ts` or other compiled languages (`app.rs`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`), with each source and direct function owned by one file.
+Use it when you want C11's speed, small binaries or existing C libraries. An app can combine `app.c` with `app.ts` and other [compiled languages](compiled-app-code.md) such as [`app.rs`](rust.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), [`app.swift`](swift.md), [`app.kt`](kotlin.md), and [`app.aln`](alien.md), with each source and direct function owned by one file.
 
 `app.c` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 

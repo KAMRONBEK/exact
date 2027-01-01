@@ -16,6 +16,7 @@ Data from elsewhere has its own guides:
 
 - A server's answers: [Data on the web](../../@main/web/DATA.md) declares a `source` and reads it with a `resource`.
 - A calculation in TypeScript: [Write app logic in TypeScript](typescript.md).
+- Native or WebAssembly app logic without a JS engine: [Compiled app code](compiled-app-code.md) (`app.rs`, `app.c`, `app.swift`, `app.kt`, and more).
 - Records that belong to a signed-in account: [Sign-in and secrets](sign-in.md).
 
 ## Save a small value

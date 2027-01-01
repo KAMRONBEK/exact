@@ -8,7 +8,7 @@ Start with `exact dev` on the web. You can keep the same app directory for other
 | [iOS](ios.md) | A Mac with Apple silicon and Xcode | `exact dev ios` | Most complete |
 | Apple TV | A Mac with Apple silicon, Xcode and the Metal toolchain | `exact build tvos --sdk simulator` | One game with a Contract HUD |
 | [macOS](macos.md) | A Mac with Apple silicon and Xcode | `exact dev macos` | Most complete |
-| [Android](android.md) | macOS, Linux or Windows with the Android SDK (plain development APKs on Windows) | `exact dev android` on macOS or Linux with a CLI built from an Exact checkout. Otherwise rebuild and reinstall | Ready to try |
+| [Android](android.md) | macOS, Linux or Windows with the Android SDK (plain development APKs on Windows) | `exact dev android` on macOS or Linux with a CLI built from an Exact checkout or an installed toolchain with `android-builder`. Otherwise rebuild and reinstall | Ready to try |
 | [Windows](windows.md) | Windows x64 or Arm | `exact dev windows` | Alpha. Refuses more than the others |
 | [Terminal](terminal.md) | A Mac or Linux computer | `exact tui dev` | Ready to try |
 | [Linux](linux.md) | Linux x86-64 with GTK 4 | `exact dev linux` | Alpha. Refuses more than the others |

@@ -1,6 +1,6 @@
 # Develop and build for Android
 
-By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. `exact build android` writes an APK, and from a source checkout on macOS or Linux, `exact dev android` runs the app on a phone or emulator with live reload. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]` and [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install).
+By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. `exact build android` writes an APK, and on macOS or Linux (from a source checkout or an installed toolchain with `android-builder`), `exact dev android` runs the app on a phone or emulator with live reload. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]` and [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install).
 
 ## Install the tools
 
@@ -23,7 +23,7 @@ On macOS and Linux, an app with an `app.ts` also needs the [TypeScript tools](..
 
 ## Run the app
 
-`exact dev android` needs macOS or Linux and a CLI built from an Exact checkout. On Windows, or with an installed toolchain, [build and install the APK](#build-and-install-the-app) instead.
+`exact dev android` needs macOS or Linux and either a CLI built from an Exact checkout or an installed toolchain with `android-builder`. On Windows, or with a toolchain without `android-builder`, [build and install the APK](#build-and-install-the-app) instead.
 
 Start an emulator or connect a phone with USB debugging enabled. With the default ABI, an emulator needs a 64-bit Arm system image. Then run the command in the app directory.
 
@@ -37,8 +37,8 @@ The first build from a source checkout compiles the Android host, which can take
 
 When you save an edit, Exact builds and installs the APK again and restarts the app.
 
-- An app with [compiled app code](../rust.md) (`app.rs`, `app.c` or `app.kt`) reopens at the page it showed. Other apps reopen at their starting screen.
-- An edit to compiled app code alone is faster: Exact compiles only that code and sends it to the installed app. If the edit changes which functions the file exports, or the signature of one that `app.ts` calls, Exact builds the whole APK.
+- An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.kt`, or `app.aln` on `arm64-v8a`) reopens at the page it showed. Other apps reopen at their starting screen.
+- An edit to compiled app code alone is faster: Exact compiles only that code (`libexact_app_code.so`, or a child-first DEX via a warm JVM worker for `app.kt`-only apps) and sends it to the installed app. If the edit changes which functions the file exports, or the signature of one that `app.ts` calls, Exact builds the whole APK. Omit `--host-pack` for apps with compiled app code.
 - If the check or build fails after an edit, the terminal shows the error and the installed app stays as it was. Save a fix to try again. A failure when the command starts ends it.
 
 Press `r` to build and install the whole APK again, `w` to also serve the web build and open it in your browser, or `q` to quit. To build the APK without a device, pass `--once`. It uses the first ABI in `host.android.abis`, or `arm64-v8a` if the app sets none, and prints the path of the APK.
@@ -86,7 +86,7 @@ To package an APK on Windows from a prepared Android host stage, pass `--host-pa
 Windows Android builds refuse the following (build on macOS or Linux instead):
 
 - `--release` (except offline Play exports below), `--profile app-drop`, `--abis` and any `host.android.abis` other than `["arm64-v8a"]`. Signed updates (`delivery.json`) are left out with a warning.
-- `app.ts`, compiled app code (such as `app.rs`, `app.c` or `app.kt`), `collection` declarations, embedded games (`worlds`), GPU canvases (`surfaces`), `rust.module.package` live queries and apps that read or offer home-screen widgets (declared home-screen widgets are omitted).
+- `app.ts`, [compiled app code](../compiled-app-code.md) (such as `app.rs`, `app.c`, `app.kt`, or `app.aln`), `collection` declarations, embedded games (`worlds`), GPU canvases (`surfaces`), `rust.module.package` live queries and apps that read or offer home-screen widgets (declared home-screen widgets are omitted).
 - In a source build without `--host-pack`, features outside the plain Contract subset above, such as `routes`, `timers`, `keyframes`, `persist`, custom fonts, vectors, video, audio, native views, sign-in (`auth`), packages and composition events (`compositionstart`, `compositionend` and `isComposing`).
 - With `--host-pack`, `event_streams`, app sources, native views and `local/*` modules. Adding `--link-resources` also refuses custom fonts, vectors, video, audio, declared sounds, sign-in and package extensions.
 

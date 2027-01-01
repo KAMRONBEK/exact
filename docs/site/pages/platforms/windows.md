@@ -51,8 +51,18 @@ cargo install --locked --path host/windows/app --bin exact-windows-video --featu
 
 `exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). `exact-windows-video` also [plays video](#play-part-of-a-video). All four run `app.ts`, as `exact-windows-script` does. These five need LLVM’s `clang-cl` and the [TypeScript tools](../start.md#typescript-tools). Before building them, set `CC_aarch64_pc_windows_msvc=clang-cl` on Arm or `CC_x86_64_pc_windows_msvc=clang-cl` on x64. Skip them if your apps have no `app.ts`, no `iframe`, no declared stream, no WebSocket and no video: `exact setup` then names them as missing, and other apps still build.
 
+An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, or `app.blood`) uses one of four compiled-code runners and places `exact_app_code.dll` beside it, unless the app also needs a compiled host program below. Install them from the clone in the same PowerShell window (the two `script` runners also need the `clang-cl` setting above):
+
+```powershell
+cargo install --locked --path host/windows/app --bin exact-windows-app-code --features app-code
+cargo install --locked --path host/windows/app --bin exact-windows-app-code-http --features app-code-http
+cargo install --locked --path host/windows/app --bin exact-windows-script-app-code --features script-app-code
+cargo install --locked --path host/windows/app --bin exact-windows-script-app-code-http --features script-app-code-http
+```
+
 Building most apps copies one of these programs and compiles nothing in C++ or Rust. These apps compile a program of their own on your computer:
 
+- An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, or `app.blood`) that also uses host services (timers, life, secrets, files, or background work), an `iframe`, declared streams, `pictureCache`, declared sounds, a custom sidebar, `share`, pull to refresh, native modules, a GPU canvas, Rust query crates, `"renderer": "uniform"`, or a single-file `.exe` release below.
 - An app that [answers resources and mutations in Rust](../rust-data.md#live-queries). Use the same checkout for the CLI and both Exact dependencies.
 - An app that uses a native module, such as one that [calls Win32](#call-win32) or pastes a picture with [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
@@ -81,7 +91,7 @@ The build writes a folder, `target/exact-windows/build/<app.name>/`, with the ap
 
 Add `--release` to also write a zip of the folder. The build checks the program and its native libraries for Visual C++ runtime DLLs that the app would need on another computer. If it names an installed `exact-windows-*` program, [reinstall that program](#install-the-tools) with the static runtime flag. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
-For an app with a Rust surface, live Rust queries, a native module, declared sounds, pull to refresh or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
+For an app with compiled app code, a Rust surface, live Rust queries, a native module, declared sounds, pull to refresh or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
 
 ```powershell
 exact build windows --release --out Meter.exe

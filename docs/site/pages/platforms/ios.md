@@ -282,6 +282,8 @@ Install the CLI from an Exact checkout, and `exact dev ios` runs an app that nee
 - change a Swift file, `app.json` or an asset
 - change the Exact checkout, Xcode, Rust or the CLI
 
+An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, or `app.aln`) builds as a standalone app (omit `--host-pack`). In `exact dev ios`, edits limited to compiled app code with unchanged exported sources and direct signatures recompile only `AppCode.dylib` and relaunch at the current screen. `app.swift` requires iOS 16.0 or later, which is the default for a standalone build. If you set `host.ios.minimumOS`, use `"16.0"` or later.
+
 For a GPU canvas declared in `surfaces`, iOS shows the view behind transparent pixels, as on macOS. Pass `[0.0; 4]` as the clear color to `gpu.pass` to show the page wherever you leave the canvas empty. Use premultiplied colors for translucent pixels. A clear color with alpha `1.0` covers the page.
 
 For an app with a Swift provider and `surfaces` or `worlds`, Exact checks the Rust drawing on each save. A change to the compiled drawing triggers a new link. The Simulator runs only development builds, so measure drawing speed on a device with `exact build ios --sdk device --release`.

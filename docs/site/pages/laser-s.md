@@ -2,7 +2,7 @@
 
 An app's `app.lsr` holds Laser S functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.lsr` to machine code on macOS, iOS, watchOS, widgets, Android, and Linux, and to WebAssembly on the web. An app with `app.lsr` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Laser S's checked arithmetic and slice bounds, single-owner lists (`T[+]`), and law-based verification (`laser.py ask`, `check`, `stops`) for your app logic. An app can combine `app.lsr` with `app.ts` and other compiled languages; each source or direct function lives in one file.
+Use it when you want Laser S's checked arithmetic and slice bounds, single-owner lists (`T[+]`), and law-based verification (`laser.py ask`, `check`, `stops`) for your app logic. An app can combine `app.lsr` with `app.ts` and other [compiled languages](compiled-app-code.md); each source or direct function lives in one file.
 
 `app.lsr` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 

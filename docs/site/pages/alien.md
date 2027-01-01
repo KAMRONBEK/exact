@@ -1,8 +1,8 @@
 # Write app logic in Alien
 
-An app's `app.aln` holds ordinary [Alien](https://github.com/alienlang/alien) 0.1.1 functions (with its collector) that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.aln` to machine code on macOS, iOS, Android (`arm64-v8a` and `x86_64`), and Linux, and directly to plain WebAssembly on the web. An app with `app.aln` and no `app.ts` contains no JavaScript engine.
+An app's `app.aln` holds ordinary [Alien](https://github.com/alienlang/alien) 0.1.1 functions (with its collector) that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.aln` to machine code on macOS, iOS, Android (`arm64-v8a`), and Linux, and directly to plain WebAssembly on the web. An app with `app.aln` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want immutable-by-default data, algebraic data types, static capability checking (`!ffi`, `!dyn`), single-threaded cooperative `Task` continuations (`task-do`, `task-join-all`, `task-race`, `task-spawn`), and fast native or plain WebAssembly binaries. An app can combine `app.aln` with `app.ts` and small-runtime compiled languages (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`); each source or direct function lives in one file. Because ordinary Alien carries its own collector, an app can have at most one large-runtime language (`app.aln` cannot be combined with `app.kt` in the same app).
+Use it when you want immutable-by-default data, algebraic data types, static capability checking (`!ffi`, `!dyn`), single-threaded cooperative `Task` continuations (`task-do`, `task-join-all`, `task-race`, `task-spawn`), and fast native or plain WebAssembly binaries. An app can combine `app.aln` with `app.ts` and small-runtime [compiled languages](compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`); each source or direct function lives in one file. Because ordinary Alien carries its own collector, an app can have at most one large-runtime language (`app.aln` cannot be combined with `app.kt` in the same app).
 
 `app.aln` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -323,7 +323,7 @@ Returning `(Err code)` or trapping in a direct function throws a JavaScript erro
 | Host | `app.aln` |
 | --- | --- |
 | macOS, iOS, Linux, web (`wasm32-unknown-unknown`) | Yes |
-| Android (`arm64-v8a`, `x86_64`) | Yes (`armeabi-v7a` refused: Alien 0.1.1 has no 32-bit ARM Android target) |
+| Android (`arm64-v8a`) | Yes (`armeabi-v7a` refused: Alien 0.1.1 has no 32-bit ARM Android target) |
 | `exact test`, `exact test web` | Yes |
 | watchOS | Dated gap (2026-12-31): Alien 0.1.1 has no watchOS target |
 | Windows | Dated gap (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary |

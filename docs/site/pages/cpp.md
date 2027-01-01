@@ -2,7 +2,7 @@
 
 An app's `app.cpp` holds C++20 coroutines and direct functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.cpp` to machine code on macOS, iOS, watchOS, widgets, Android, Linux, and Windows, and to WebAssembly on the web. An app with `app.cpp` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want C++20 coroutines (`co_await`), RAII resource lifetimes, or existing C++ libraries. An app can combine `app.cpp` with `app.ts` and other compiled languages; each source or direct function lives in one file.
+Use it when you want C++20 coroutines (`co_await`), RAII resource lifetimes, or existing C++ libraries. An app can combine `app.cpp` with `app.ts` and other [compiled languages](compiled-app-code.md); each source or direct function lives in one file.
 
 `app.cpp` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 

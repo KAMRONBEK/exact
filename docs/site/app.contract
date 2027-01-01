@@ -68,6 +68,7 @@ routes nav:
   docsLearnContractForHumansResourcesAndMutations "/docs/learn/contract-for-humans/resources-and-mutations" render=build
   docsLearnContractForHumansTimeAndLocalization "/docs/learn/contract-for-humans/time-and-localization" render=build
   typescript "/docs/learn/typescript" render=build
+  compiledAppCode "/docs/learn/compiled-app-code" render=build
   rust "/docs/learn/rust" render=build
   c "/docs/learn/c" render=build
   cpp "/docs/learn/cpp" render=build
@@ -246,6 +247,7 @@ routes nav:
   gameEffects "/docs/reference/game-effects" render=build
   gameCrates "/docs/reference/game-crates" render=build
   gamePitfalls "/docs/reference/game-pitfalls" render=build
+  components "/dev-components" render=build
   agents "/docs/agents" render=build
   contractCard "/docs/agents/contract-card" render=build
   exact2StartHere "/docs/exact2/start" render=build

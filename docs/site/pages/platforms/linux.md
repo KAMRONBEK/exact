@@ -46,6 +46,12 @@ The `linux` profile keeps the presenters small, and compiles for speed what a pa
 
 An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself, and another one if it has a collection.
 
+An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, or `app.aln`) uses an installed presenter unless it uses host services (timers, life, secrets, files, or background work), native modules or packages that run Rust on Linux (such as `local/<slug>`, `@exact/clipboard`, or `@exact/notifications`), `host.linux.drawing`, signed updates, `dataActor`, collections, accounts, documents, live activities, Rust query crates, optional window parts, or `"renderer": "uniform"` (in which case `exact build linux` compiles its window directly). Install the compiled-code presenters from the clone:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features desktop-app-code,desktop-app-code-http,desktop-script-app-code,desktop-script-app-code-http --bin exact-linux-app-code --bin exact-linux-app-code-http --bin exact-linux-script-app-code --bin exact-linux-script-app-code-http
+```
+
 An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) uses no presenter. Each build compiles the app's window with the parts that the app needs, so skip the installs of presenters on this page. Install the development files that they name, such as those of GStreamer for a video.
 
 Such an app can also use styles that `exact check linux` refuses in other apps, on boxes, texts, pictures and buttons: `dashed` and `dotted` borders, `box-shadow`, [`text-shadow` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), [`blur()`](../styles.md#blur-a-picture) and, on boxes, [gradients](../styles.md#layer-gradients-behind-a-container). GTK draws text fields and other form controls, which refuse them.
@@ -347,7 +353,7 @@ A panel, a menu or a [context menu](../interactions.md#a-menu-on-selectable-text
 Without a background of its own, the panel has the light or dark one of the desktop. Give it a `role` such as `"dialog"` and an `aria-label` for screen readers.
 
 - Give the panel an `id`, and write `popover` and `role` as literals.
-- An app with live activities, server regions or a game has no panels. Neither has one with [signed updates](#signed-updates), unless it also has [compiled app code](../rust.md) such as `app.rs`.
+- An app with live activities, server regions or a game has no panels. Neither has one with [signed updates](#signed-updates), unless it also has [compiled app code](../compiled-app-code.md) such as `app.rs`.
 - An app with [live Rust queries](../rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
 
 ### Open a panel from an action

@@ -2,7 +2,7 @@
 
 An app's `app.swift` holds Swift `async` methods and synchronous direct functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.swift` to machine code on macOS 14.0+, iOS 16.0+, watchOS 26.0+, and Apple widgets (iPhone, Apple Watch, and Mac), and runs it natively in `exact test` on a Mac. An app with `app.swift` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Swift's concurrency, Swift packages, or Apple system frameworks such as `CryptoKit`, `Accelerate`, `CoreML`, `HealthKit`, or `UIKit`. An app can combine `app.swift` with `app.ts` and other compiled languages such as [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), and [`app.kt`](kotlin.md); each source or direct function lives in one file.
+Use it when you want Swift's concurrency, Swift packages, or Apple system frameworks such as `CryptoKit`, `Accelerate`, `CoreML`, `HealthKit`, or `UIKit`. Combine `app.swift` with `app.ts` and other [compiled languages](compiled-app-code.md) that support your Apple target. Each source or direct function belongs to one file.
 
 `app.swift` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -133,7 +133,7 @@ A test answers the requests of `app.swift` as it does those of `app.ts`. See [An
 
 - The `let exactApp = exactExport(...)` line starts in column 1, once in the file, and names the class and each source as Contract spells it.
 - Methods can be synchronous or `async`, throwing or non-throwing.
-- `ExactTypes` holds a Swift type for every record, string enum, and tagged enum in your Contract. Exact generates this module on every build from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, and Kotlin.
+- `ExactTypes` holds a Swift type for every record, string enum, and tagged enum in your Contract. Exact generates this module on every build from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, Kotlin, and Alien.
 - `exact check` compiles `app.swift` too (pass `exact check ios` to type-check against the iOS SDK). If a signature differs from Contract, the compiler error points at your method.
 
 ## Match the types
@@ -162,7 +162,7 @@ Your `App` class lives as long as the app runs, or until the person signs out of
 
 Do not store app state in `static` properties or file-level globals, because they outlive a sign-out. Conform your class to `ClosableApp` if you need a `close()` hook to stop background threads when Exact closes the opening.
 
-To keep data between launches, send it to your server, or use a [collection](data.md) in an app without compiled app code.
+To keep data between launches, send it to your server, or use a [collection](data.md) where your host supports it.
 
 ## Send a request
 

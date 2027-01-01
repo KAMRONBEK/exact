@@ -2,7 +2,7 @@
 
 An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code for a Mac, an iPhone, an Apple Watch, widgets, Android, Linux and Windows, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other compiled languages such as [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), [`app.swift`](swift.md), [`app.kt`](kotlin.md), and [`app.aln`](alien.md); each source or direct function lives in one file.
+Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other [compiled languages](compiled-app-code.md) such as [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), [`app.swift`](swift.md), [`app.kt`](kotlin.md), and [`app.aln`](alien.md); each source or direct function lives in one file.
 
 `app.rs` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -836,6 +836,6 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 
 ### Platform and packaging limits
 
-- Prebuilt host packs (`--host-pack`) on Apple hosts and Windows cannot link compiled app code; omit `--host-pack` to build from source.
+- Prebuilt host packs (`--host-pack`) on Apple hosts and Android cannot link compiled app code; omit `--host-pack` to build from source (or use an installed toolchain with `android-builder` without `--host-pack` on Android).
 - Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android and Windows, and 2D `export_draw!` canvases on macOS).
-- `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs from an installed Exact toolchain without a source checkout.
+- `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs on macOS or Linux from a source checkout or an installed Exact toolchain that includes `android-builder`.

@@ -1,6 +1,6 @@
 # Answer data requests in Rust
 
-A `resource` can get its data from a function you write in Rust, and with live queries a `mutation` can call one too. Use Rust when you already have the logic in a crate, or when a calculation is too slow in TypeScript. For ordinary app logic, use [`app.rs`](rust.md) or [`app.ts`](typescript.md).
+A `resource` can get its data from a function you write in Rust, and with live queries a `mutation` can call one too. Use this crate interface when you already have an `exact-data-seam` crate or need build-time fixed answers. For ordinary app logic in Rust or another compiled language, use [compiled app code](compiled-app-code.md) (such as [`app.rs`](rust.md)) or [`app.ts`](typescript.md).
 
 There are two forms, and an app uses one of them:
 

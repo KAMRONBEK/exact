@@ -250,6 +250,12 @@ export const sections: NavSection[] = [
         description: 'Export TypeScript functions to Contract, return failures with codes and see what ibex allows.',
       },
       {
+        route: 'compiledAppCode',
+        path: '/docs/learn/compiled-app-code',
+        source: 'site/pages/compiled-app-code.md',
+        description: 'Compare compiled app languages beside app.contract, check host support, call direct functions from app.ts and see how exact dev reloads.',
+      },
+      {
         route: 'rust',
         path: '/docs/learn/rust',
         source: 'site/pages/rust.md',
@@ -848,7 +854,7 @@ export const sections: NavSection[] = [
 export const searchSuggestions: { title: string; routes: string[] }[] = [
   { title: 'Get started', routes: ['startHere', 'startHereSite', 'editors', 'migration', 'porting'] },
   { title: 'Modules & recipes', routes: ['packages', 'modules', 'recipes'] },
-  { title: 'Learn', routes: ['contractForHumans', 'testing', 'platforms', 'data', 'interactions', 'forma', 'motion'] },
+  { title: 'Learn', routes: ['contractForHumans', 'typescript', 'compiledAppCode', 'testing', 'platforms', 'data', 'interactions', 'forma', 'motion'] },
   { title: 'Reference', routes: ['commands', 'appManifest', 'contractGrammar', 'pitfalls', 'contractFunctions', 'elements', 'controls', 'webBuild', 'gamePitfalls', 'diagnostics', 'compilerDiagnostics', 'security'] },
   { title: 'For AI agents', routes: ['agents', 'contractCard'] },
 ];
