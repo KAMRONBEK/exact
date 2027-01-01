@@ -21,12 +21,12 @@ afterAll(async () => {
   if (root) rmSync(root, {recursive: true, force: true});
 });
 
-/** Publishes a copy of the fixture, with `web` as the module's script, and opens it. */
-async function opened(name, web) {
+/** Publishes a copy of the fixture, with `files` in it, and opens it. */
+async function opened(name, files = {}) {
   const app = join(root, name), site = app + '-site';
   // Cargo's folder in the app is not part of the fixture.
   cpSync(fixture, app, {recursive: true, filter: path => !path.endsWith('/target')});
-  if (web) writeFileSync(join(app, 'modules/feed/web/index.ts'), web);
+  for (const [path, text] of Object.entries(files)) writeFileSync(join(app, path), text);
   const built = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site]);
   expect(built.exitCode, built.stdout.toString() + built.stderr).toBe(0);
   // A server and no route: WebKit reads a worker's `blob:` address too late while a route stands.
@@ -41,7 +41,7 @@ async function opened(name, web) {
   await page.goto(server.url.href);
   const shows = (id, text) => page.getByTestId(id).and(page.getByText(text, {exact: true})).waitFor();
   const press = name => page.getByRole('button', {name}).click();
-  return {page, errors, shows, press, script: scriptIn(site, 'exact-pkg/local/feed/*.mjs').slice(site.length)};
+  return {app, page, errors, shows, press, script: scriptIn(site, 'exact-pkg/local/feed/*.mjs').slice(site.length)};
 }
 
 /** Follows a stream and a call of Contract through an error, a cancel and a restart. */
@@ -161,7 +161,7 @@ test('Contract reads a stream of a module in Rust while its calls answer', async
 }, 120_000);
 
 test('a script can send the stream while Rust answers the calls', async () => {
-  await follows(await opened('script', `import {implementation as rust} from "exact:rust";
+  await follows(await opened('script', {'modules/feed/web/index.ts': `import {implementation as rust} from "exact:rust";
 
 export function implementation() {
   const module = rust();
@@ -185,5 +185,111 @@ export function implementation() {
     },
   };
 }
-`), 'the script has no such row');
+`}), 'the script has no such row');
+}, 60_000);
+
+test('app.ts reads a stream of a module in Rust', async () => {
+  const {app, page, errors, shows, press} = await opened('typescript', {
+    'app.ts': `import { add, finish, readers, rows } from "local/feed";
+
+/** Holds each row during another call, and leaves the loop after 40 rows. */
+export async function slow(): Promise<string> {
+  await add({ count: 20 });
+  const ids: number[] = [];
+  for await (const { id } of rows({ first: 0 })) {
+    if (id === 0) await add({ count: 20 });
+    await readers();
+    ids.push(id);
+    if (ids.length === 40) break;
+  }
+  return ids.join(" ") + ", readers " + (await readers());
+}
+
+/** Reads one row, lets the provider end the stream and says how the loop ended. */
+export async function ended(first: number, how: string): Promise<string> {
+  const ids: number[] = [];
+  try {
+    for await (const { id } of rows({ first })) {
+      ids.push(id);
+      await finish({ how });
+    }
+  } catch (error) {
+    ids.push(-1);
+    return ids.join(" ") + ", " + (error as Error).message;
+  }
+  return ids.join(" ") + ", end";
+}
+
+/** Shows each row while the stream is open. */
+export async function* latest(first: number) {
+  try {
+    for await (const { id } of rows({ first })) yield id;
+  } finally {
+    console.log("latest closed");
+  }
+}
+
+export async function more(): Promise<number> {
+  return add({ count: 3 });
+}
+
+export async function open(): Promise<number> {
+  return readers();
+}
+`,
+    'app.contract': `component App:
+  state step = 0
+  mutation total as shape number
+  mutation reading as shape number
+  resource kept = slow() as shape string else empty()
+  resource broken = ended(39, "infinite") when step == 1 as shape string else empty()
+  resource refused = ended(-1, "end") when step == 2 as shape string else empty()
+  resource row = latest(40) when step == 3 as shape number else empty()
+  resource normal = ended(39, "end") when step == 5 as shape string else empty()
+  action next:
+    step = step + 1
+  action push:
+    send total = more()
+  action count:
+    send reading = open()
+  view:
+    column:
+      text \`\${kept}\` testId="kept"
+      text \`\${normal}\${broken}\${refused}\` testId="ended"
+      text (failed(row) ? "failed" : current(row) ? \`row \${row}\` : "no row") testId="row"
+      text \`total \${total ?? 0}\` testId="total"
+      text \`readers \${reading ?? -1}\` testId="readers"
+      button "Next" press=next
+      button "Push" press=push
+      button "Count" press=count
+`,
+  });
+  // Phones take the same source.
+  for (const host of ['ios', 'android']) {
+    const checked = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), 'check', host, app]);
+    expect(checked.exitCode, checked.stdout.toString() + checked.stderr).toBe(0);
+  }
+  const closed = [];
+  page.on('console', line => { if (line.text() === 'latest closed') closed.push(1); });
+  // `lossless(2)` drops none of the 20 rows that each call sends.
+  await shows('kept', Array.from({length: 40}, (_, id) => id).join(' ') + ', readers 0');
+  await press('Next');
+  await shows('ended', '39 -1, invalid number in the result');
+  await press('Next');
+  await shows('ended', '-1, no such row');
+  await press('Next');
+  await press('Count');
+  await shows('readers', 'readers 1');
+  await press('Push');
+  await shows('row', 'row 42');
+  // Leaving the resource at a pending read ends the provider's stream.
+  await press('Next');
+  await shows('row', 'no row');
+  await press('Count');
+  await shows('readers', 'readers 0');
+  // Rows that wait when the provider ends the stream still arrive.
+  await press('Next');
+  await shows('ended', '39 40 41 42, end');
+  expect([closed.length, errors]).toEqual([1, []]);
+  await page.close();
 }, 60_000);

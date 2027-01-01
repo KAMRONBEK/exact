@@ -321,6 +321,8 @@ impl Motion {
         let refused = |why| format!("motion: {why:?}");
         #[cfg(feature = "motion-ends")]
         let previous = self.exits.as_ref().map_or(0, |exits| exits.count());
+        #[cfg(feature = "motion-ends")]
+        let mut addresses = HashMap::new();
         let skip = crate::skip_transitions(&host.companion, self.revision);
         let mut hidden = BTreeSet::new();
         let mut effects = HashMap::with_capacity(self.effects.len());
@@ -386,6 +388,8 @@ impl Motion {
                 continue;
             }
             let calculation = paint.calculation();
+            #[cfg(feature = "motion-ends")]
+            let new = before.is_none();
             let same = before.is_some_and(|(_, held)| calculation.stays(*held));
             nodes.insert(id, (generation, calculation));
             let transitions = match transitions {
@@ -478,6 +482,17 @@ impl Motion {
             } else {
                 self.lists.remove(&key);
             }
+            #[cfg(feature = "motion-ends")]
+            if let Some(exits) = self.exits.as_ref().filter(|_| has_exit) {
+                let same = self.revision == host.companion.revision;
+                let read = || host.engine.exit_address(id, generation);
+                if let Some(address) = exits.address(key, same, read) {
+                    if new {
+                        self.turn(&host.snapshot, key, &address, previous);
+                    }
+                    addresses.insert(key, address);
+                }
+            }
             let list = self.lists.get_mut(&key).map(|track| {
                 if at_once {
                     track.snap();
@@ -539,6 +554,7 @@ impl Motion {
             let leaving =
                 self.leave(&host.snapshot, shown, host.engine.plan(), density, previous)?;
             if let Some(exits) = &mut self.exits {
+                exits.addresses = addresses;
                 exits.save(&host.view(), navigation, &effects, host.stale() || changed);
             }
             leaving

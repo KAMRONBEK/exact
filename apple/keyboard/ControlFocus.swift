@@ -43,16 +43,23 @@ extension SessionView: ControlEnvironment {
     return scene.controlStop(id)
   }
 
-  func focusView(_ stop: FocusStop, _ scene: Snapshot) -> UIControl? {
+  // A toolbar chooses its entry while the page may still be waiting for a key window.
+  func focusCandidate(_ stop: FocusStop, _ scene: Snapshot) -> UIControl? {
     let id = stop.id
     guard scene.controlStop(id) == stop, !scene.inert(id),
-      scene.acceptsTarget(id, generation: stop.generation), scene.inCommandPresentation(self, id),
-      let view = views[id] as? UIControl, let window = view.window, window.isKeyWindow,
+      scene.acceptsTarget(id, generation: stop.generation), let view = views[id] as? UIControl,
       view.isEnabled, view.canBecomeFocused,
       !scene.focusPath(id).contains(where: scene.displayNone),
       sequence(first: view as UIView, next: \.superview).allSatisfy({
         !$0.isHidden && $0.alpha > 0.01 && $0.isUserInteractionEnabled
       })
+    else { return nil }
+    return view
+  }
+
+  func focusView(_ stop: FocusStop, _ scene: Snapshot) -> UIControl? {
+    guard let view = focusCandidate(stop, scene), view.window?.isKeyWindow == true,
+      scene.inCommandPresentation(self, stop.id)
     else { return nil }
     return view
   }

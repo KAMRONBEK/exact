@@ -20,7 +20,7 @@
 //! again each second (`view-late.js`).
 use super::data_library::{read, splice, through};
 use super::derive_tables::join;
-use crate::control_emission::pick;
+use crate::control_emission::{choose, pick};
 use crate::{census::Census, plan::Plan};
 use exact_plan::{Opcode as O, RegionKind, Stdlib, StrId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -524,6 +524,12 @@ pub(super) fn split(
         if i + 1 == a.statements.len() {
             let failed = include_str!("view-failed.js");
             let failed = crate::routes::select_template(failed, "login", login);
+            let kinds = choose(
+                crate::view_texts::heavy(plan),
+                "/javascript|json/i",
+                "/javascript/i",
+            );
+            let failed = failed.replace("/javascript/i", kinds);
             out.extend(failed.lines().map(str::trim));
             let guards = !plan.route_guards.is_empty();
             if login {

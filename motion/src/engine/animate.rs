@@ -13,6 +13,7 @@
 //! compositor runs the animation, and the web, whose browser does) reads the
 //! plays and never samples them per frame.
 
+use super::turn::{topmost, Turn};
 use super::{Engine, EngineError};
 use crate::animation::{properties_in_mask, Animation, Animations, MAX_ANIMATIONS};
 use crate::property::{Property, Value};
@@ -39,7 +40,11 @@ pub struct AnimationPlay {
     /// D8), not a start of its own.
     pub(crate) clock_wait: bool,
     /// Show the end while motion is off, keeping even a negative paused time for its return.
-    at_end: bool,
+    pub(super) at_end: bool,
+    pub(super) turn: Turn,
+    /// Its local time when an exit began. It plays on, and a property that the exit animates
+    /// starts from its value then.
+    pub(super) left: Option<f64>,
 }
 
 impl AnimationPlay {
@@ -88,7 +93,7 @@ impl Engine {
         node: u64,
         animations: &Animations,
     ) -> Result<(), EngineError> {
-        self.install_animations::<false>(node, animations, 0., false)
+        self.take_row::<false>(node, animations, 0., false)
     }
 
     /// Join a session clock. Only a play held in the same take keeps its pose.
@@ -99,10 +104,10 @@ impl Engine {
         elapsed: f64,
         restart: bool,
     ) -> Result<(), EngineError> {
-        self.install_animations::<true>(node, animations, elapsed, restart)
+        self.take_row::<true>(node, animations, elapsed, restart)
     }
 
-    fn install_animations<const TIMED: bool>(
+    fn take_row<const TIMED: bool>(
         &mut self,
         node: u64,
         animations: &Animations,
@@ -112,6 +117,19 @@ impl Engine {
         animations
             .validate()
             .map_err(|_| EngineError::InvalidAnimation)?;
+        self.keep_turned(node, animations, |engine, row| {
+            engine.install_animations::<TIMED>(node, row, elapsed, restart);
+        });
+        Ok(())
+    }
+
+    pub(super) fn install_animations<const TIMED: bool>(
+        &mut self,
+        node: u64,
+        animations: &Animations,
+        elapsed: f64,
+        restart: bool,
+    ) {
         let now = self.sample_time();
         let pend = self.start_on_frame.then_some(now);
         // A timeline-bound play keeps its held time: the timeline, not the
@@ -122,7 +140,7 @@ impl Engine {
                 self.dirty_mask(node, plays_mask(&old, false));
                 self.animating.remove(&node);
             }
-            return Ok(());
+            return;
         }
         let on_clock = self.animation_clock(node).is_some();
         let start = if TIMED { now - elapsed } else { now };
@@ -220,6 +238,8 @@ impl Engine {
                             start,
                             hold,
                             dark: prior.dark,
+                            turn: prior.turn,
+                            left: None,
                             clock_wait: prior.clock_wait && pending.is_some(),
                             pending,
                         }
@@ -235,6 +255,8 @@ impl Engine {
                             start,
                             hold: a.paused.then_some(if TIMED { elapsed } else { 0. }),
                             dark: self.dark_of(node),
+                            turn: Turn::No,
+                            left: None,
                             pending: pend.filter(|_| !TIMED && !a.paused && !bound && !on_clock),
                             clock_wait: false,
                         }
@@ -259,10 +281,9 @@ impl Engine {
                 &resumed_ids[..resumed_len],
             );
         }
-        Ok(())
     }
 
-    fn dirty_mask(&mut self, node: u64, mask: u32) {
+    pub(super) fn dirty_mask(&mut self, node: u64, mask: u32) {
         for property in properties_in_mask(mask) {
             self.dirty.insert((node, property));
         }
@@ -393,17 +414,17 @@ impl Engine {
         property: Property,
         underlying: Value,
     ) -> Option<Value> {
-        let now = self.sample_time();
-        self.animations.get(&node)?.iter().rev().find_map(|play| {
-            play.animation
-                .sample_in(play.local(now), property, underlying, play.dark)
+        let (plays, now) = (self.animations.get(&node)?, self.sample_time());
+        topmost(plays, Some(property), now, &underlying, |play, at, own| {
+            play.animation.sample_in(at, property, *own, play.dark)
         })
     }
 
     /// Play a node's `-exact-exit-animation` as it leaves (LLP 1063), from the
     /// current clock, after the animations it already plays: as a browser
     /// appends the exit to the element's `animation` list, those keep
-    /// running and the exit composites over them. An exit naming keyframes
+    /// running and the exit composites over them. It starts from what those
+    /// that end show now; an endless one gives it no start. An exit naming keyframes
     /// the node already plays starts again, as a second entry of that name
     /// does. Returns the clock time the last exit animation ends.
     pub fn play_exit(&mut self, node: u64, exit: &Animations) -> Result<f64, EngineError> {
@@ -425,6 +446,10 @@ impl Engine {
             .fold(0u32, |m, a| m | a.keyframes.property_mask());
         self.dirty_mask(node, mask);
         let plays = self.animations.entry(node).or_default();
+        for play in plays.iter_mut() {
+            let ends = play.animation.end_time().is_finite();
+            play.left = ends.then(|| play.local(now));
+        }
         plays.extend(exit.0.iter().map(|animation| AnimationPlay {
             animation: animation.clone(),
             at_end: false,
@@ -433,6 +458,8 @@ impl Engine {
             dark,
             pending,
             clock_wait: false,
+            turn: Turn::Exit,
+            left: None,
         }));
         self.animating.insert(node);
         Ok(now + exit.end_time())

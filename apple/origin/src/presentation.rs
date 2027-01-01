@@ -609,6 +609,16 @@ entry!(exact_origin_view_open(s, url: *const u8, len: usize) -> bool {
     s.call(|engine| super::clock::open_location(engine, &location(url, len)?)).is_some()
 });
 
+// A refused publication can leave the engine opening with no more answers due.
+#[cfg(target_os = "macos")]
+entry!(exact_origin_view_waiting_for_records(s) -> bool {
+    #[cfg(all(feature = "windows", not(feature = "startup-probe")))]
+    let waiting = s.started.waiting_for_read();
+    #[cfg(any(not(feature = "windows"), feature = "startup-probe"))]
+    let waiting = s.started.outstanding != 0;
+    waiting && s.started.engine.0.collection_opening()
+});
+
 #[cfg(target_os = "macos")]
 entry!(exact_origin_view_refresh_wall_clock(s) -> bool {
     s.call(|engine| {

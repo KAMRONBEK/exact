@@ -1,5 +1,5 @@
 use super::*;
-use crate::{asm::Asm, builder::PlanBuilder, table_id, Plan, TypeKind, Value};
+use crate::{asm::Asm, builder::PlanBuilder, code_pool, table_id, Plan, TypeKind, Value};
 use alloc::{format, vec};
 
 const DERIVES: usize = 24;
@@ -7,6 +7,10 @@ const ACTIONS: usize = 12;
 
 /// Derives of one shape and actions of another, which send to a mutation of their own.
 fn shared() -> Plan {
+    shared_with(100)
+}
+
+fn shared_with(count: usize) -> Plan {
     let mut b = PlanBuilder::new(1, 2);
     let number = b.primitive(TypeKind::Number);
     let string = b.primitive(TypeKind::String);
@@ -14,7 +18,7 @@ fn shared() -> Plan {
     let kind = b.slot("kind", string, init);
     let arms = |b: &mut PlanBuilder, asm: &mut Asm, name: &str, by: usize| {
         asm.number(0.);
-        for arm in 0..100 {
+        for arm in 0..count {
             let (own, other) = (b.str(name), b.str(&format!("arm-{arm}")));
             let (skip, end) = (asm.label(), asm.label());
             asm.str(own).str(other).simple(Opcode::Eq);
@@ -234,6 +238,14 @@ fn a_malformed_section_is_refused() {
     refuse("a shape of nothing", &[(rows + 4, 0)]);
     refuse("more values", &[(rows + 8, first.values as u32 + 1)]);
     refuse("more values than bytes", &[(rows + 8, u32::MAX)]);
+    let second = &shapes.shapes[1].stored;
+    refuse(
+        "shapes out of order",
+        &[
+            (rows, second.offset),
+            (rows + SHAPE_WORDS * 4, first.stored.offset),
+        ],
+    );
     refuse("more holes", &[(rows + 12, u32::MAX)]);
     refuse("a use of no shape", &[(uses + 4, 2)]);
     refuse("a use past the pool", &[(uses, u32::MAX - 8)]);
@@ -265,7 +277,95 @@ fn a_malformed_section_is_refused() {
     assert!(Plan::decode(&longer).is_err(), "a word after the values");
 }
 
+/// Packing an owned pool is most of the work of its decode. A damaged plan is refused before it.
+#[test]
+fn a_damaged_plan_is_refused_before_its_code_is_packed() {
+    use super::super::tests::PACKED;
+    let plan = shared_with(1000);
+    assert!(plan.code.stored().len() >= super::super::PAGED_CODE_THRESHOLD);
+    let decode = |bytes: &[u8]| {
+        let before = PACKED.get();
+        let read = Plan::decode_admitted::<{ table_id::ALL_MASK }>(bytes);
+        (read.is_ok(), PACKED.get() - before)
+    };
+    for plan in [&plan, &in_full(&plan)] {
+        let wire = plan.encode();
+        assert_eq!(decode(&wire), (true, 1));
+        assert_eq!(decode(&wire[..wire.len() - 1]), (false, 0), "a cut table");
+        let mut bad = plan.clone();
+        bad.derives[3].body.offset = u32::MAX - 8;
+        assert_eq!(decode(&bad.encode()), (false, 0), "a body past the pool");
+    }
+    let wire = plan.encode();
+    let at = section(&plan, &wire).start;
+    let shapes = shapes(&plan);
+    let holes = shapes.shapes[0].holes.start;
+    for (name, place) in [
+        ("a hole of no instruction", holes),
+        ("a value of no text", shapes.uses[4].values),
+    ] {
+        let mut bad = wire.clone();
+        bad[at + place..at + place + 4].fill(u8::MAX);
+        assert_eq!(decode(&bad), (false, 0), "{name}");
+    }
+}
+
+/// A body and the ones that repeat it have one shape, and the stored bytes hold it once.
+#[test]
+fn a_shape_stands_for_the_bodies_that_repeat_it() {
+    let plan = shared();
+    let first = plan.derives[0].body;
+    for derive in &plan.derives {
+        assert_eq!(plan.code_shape(derive.body), Some(first));
+        assert_eq!(plan.code.stored_at(derive.body), plan.code.stored_at(first));
+    }
+    let used = plan.derives[7].body;
+    let (offset, len) = (used.offset, used.len - 1);
+    let init = plan.slots[0].init;
+    for other in [init, Code { offset, len }] {
+        assert_eq!(plan.code_shape(other), None);
+        assert_eq!(plan.code_changes(other), None);
+    }
+    assert_eq!(plan.code.stored_at(Code { offset, len }), None);
+    let at = plan.code.stored_at(init).unwrap();
+    assert_eq!(plan.code.stored().range(at).unwrap(), plan.code_at(init));
+    assert_eq!(plan.code_changes(first), None);
+    assert_eq!(plan.code_changes(used).unwrap().0, first);
+    assert_eq!(in_full(&plan).code_shape(used), None);
+}
+
 /// A use of an empty shape would have the address and length of the shape itself.
+/// The step of a list callback depends on what the callback does, so the evaluator reads each such
+/// body in full. Its types are still checked by what it changes.
+#[test]
+fn a_body_with_a_list_callback_is_not_judged_by_what_it_changes() {
+    let (mut pool, mut bodies) = (Vec::new(), Vec::new());
+    for i in 0..40 {
+        let mut asm = Asm::new();
+        for _ in 0..200 {
+            asm.number(f64::from(i)).simple(Opcode::Pop);
+        }
+        let end = asm.label();
+        asm.number(1.).list(1).each_item(Opcode::Map, end);
+        asm.load_local(0).place(end);
+        let body = asm.finish();
+        bodies.push(Code {
+            offset: pool.len() as u32,
+            len: body.len() as u32,
+        });
+        pool.extend(body);
+    }
+    let shapes = share(&pool, bodies.clone()).unwrap();
+    let mut plan = PlanBuilder::new(0, 0).finish().unwrap();
+    plan.code = CodePool(code_pool::Storage::Shaped(code_pool::SharedShapes::new(
+        shapes,
+    )));
+    assert_eq!(plan.code_shape(bodies[7]), Some(bodies[0]));
+    assert_eq!(plan.code_changes(bodies[7]), None);
+    let (shape, _) = plan.code.reader().changed(bodies[7]).unwrap();
+    assert_eq!(shape, bodies[0]);
+}
+
 #[test]
 fn an_empty_shape_is_refused() {
     let mut plan = in_full(&shared());
@@ -359,7 +459,7 @@ fn a_small_section_cannot_make_a_huge_pool() {
     let mut words = vec![1, uses as u32, 0, len as u32, 0, 0];
     words.extend((0..uses).flat_map(|i| [((i + 1) * len) as u32, 0]));
     let wire: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-    let refused = Shapes::new(body.into(), wire.into()).unwrap_err();
+    let refused = Shapes::new(&mut CodeReader::Flat(&body), wire.into()).unwrap_err();
     assert!(matches!(refused, PlanError::BadCount(_)), "{refused:?}");
 }
 

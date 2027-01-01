@@ -105,6 +105,8 @@ pub(in crate::desktop) fn channels(
         frames,
         input,
         events,
+        #[cfg(feature = "sounds")]
+        speaker: Default::default(),
     };
     (channels, pages)
 }
@@ -208,11 +210,34 @@ fn start(
     entry.check(envelope.plan()).unwrap();
     #[cfg(feature = "commands")]
     let commands = app.provider(envelope.plan()) != api::Provider::Origin;
-    let (channels, pages) = channels(
+    let channels = channels(
         entry,
         #[cfg(feature = "commands")]
         commands,
     );
+    open_window(
+        root,
+        app,
+        envelope,
+        channels,
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+        calls,
+    )
+}
+
+pub(in crate::desktop) fn open_window(
+    root: &std::path::Path,
+    app: api::App,
+    envelope: exact_plan::collection::CollectionPlan,
+    (channels, pages): (worker::Channels, Pages),
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))] calls: Option<
+        script::Connect,
+    >,
+) -> (
+    Sender<Action>,
+    Pages,
+    std::thread::JoinHandle<Result<(), String>>,
+) {
     let input = channels.input.clone();
     let store = root.join("data");
     let drawings = vector::decode(&app).unwrap();

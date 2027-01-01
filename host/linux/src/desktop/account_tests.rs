@@ -21,6 +21,9 @@ mod login_setting;
 #[cfg(feature = "picture-cache")]
 #[path = "account_tests/pictures.rs"]
 mod pictures;
+#[cfg(feature = "sounds")]
+#[path = "account_tests/sound.rs"]
+mod sound;
 #[cfg(feature = "videos")]
 #[path = "account_tests/video.rs"]
 mod video;

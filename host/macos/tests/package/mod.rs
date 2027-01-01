@@ -907,3 +907,71 @@ fn live_rust_queries_keep_one_source_per_window() {
     }
     server.join().unwrap();
 }
+
+#[test]
+#[ignore = "holds the first read in an AppKit window and reopens its store in another process"]
+fn first_collection_write_survives_restart() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.exact.firstwriteprobe","name":"Notebook"},
+            "host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+routes nav:
+  home "/"
+  add "/add"
+component Notebook:
+  state pressed = false
+  task launch when top(nav).name == "add":
+    after(1, save)
+  action save:
+    pressed = true
+    write added = notes.add(Note(title="First note"))
+  view:
+    column:
+      button "Save" press=save aria-keyshortcuts="Meta+S" testId=(pressed ? "pressed" : "save")
+      if !pending(notes):
+        text "Ready" testId="ready"
+      if failed(added):
+        text "Failed" testId="failed"
+      elif pressed && !pending(added):
+        text "Saved" testId="saved"
+      list virtualized=true height=320 estimated-item-height=40:
+        for note in notes:
+          row height=40:
+            text note.title testId=`row-${note.id}`
+"#,
+    )
+    .unwrap();
+    let name = "FirstWrite";
+    let home = build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-first-write"),
+        name,
+        include_str!("FirstWrite.swift"),
+        WindowMode::Offscreen,
+    );
+    for action in ["press", "key", "link"] {
+        let store = home.path().join(action);
+        let run = |mode: &str| {
+            run_window(
+                &home,
+                name,
+                ["--exact-origin-dir", store.to_str().unwrap(), mode],
+            );
+        };
+        run(action);
+        if action == "press" {
+            let lease = fs::File::open(&store).unwrap();
+            lease.try_lock().unwrap();
+            run("busy");
+        }
+        run("restart");
+    }
+}

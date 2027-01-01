@@ -126,6 +126,7 @@ impl SwiftHooks {
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
+        self.combobox = reloadable || selection::combobox(plan);
         self.glass_unions = reloadable || exact_core_plan::glass_unions(plan);
         self.window_rotors = reloadable || exact_core_plan::window_rotors(plan);
         self.select_system_actions(plan, reloadable);
@@ -523,6 +524,10 @@ impl SwiftHooks {
         sources.swift(
             simulator && development && app == "keyboard-focus",
             "tool/tests/accessibility/KeyboardFocus",
+        );
+        sources.swift(
+            simulator && matches!(app, "combobox-palette" | "combobox-probe"),
+            "tool/tests/accessibility/ComboWitness",
         );
         let accessibility_fixture = matches!(
             app,

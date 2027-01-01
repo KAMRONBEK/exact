@@ -22,6 +22,8 @@ mod filling_text_areas;
 mod grid_templates;
 #[path = "reviewed/images.rs"]
 mod images;
+#[path = "reviewed/versions.rs"]
+mod versions;
 #[path = "reviewed/vertical_text.rs"]
 mod vertical_text;
 

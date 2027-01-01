@@ -126,6 +126,8 @@ const fn tables<const DRAWN: bool>() -> NativeTables {
     let window = window.with_frame_moves();
     #[cfg(feature = "videos")]
     let window = window.with_gtk_video();
+    #[cfg(feature = "sounds")]
+    let window = window.with_sounds();
     window
 }
 

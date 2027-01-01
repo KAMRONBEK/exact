@@ -111,6 +111,8 @@ pub(super) fn run(
         frames,
         input: input.clone(),
         events,
+        #[cfg(feature = "sounds")]
+        speaker: Default::default(),
     };
     let (go, ready) = mpsc::sync_channel(1);
     let defer = options.first.as_ref().is_some_and(|s| !s.table.live);

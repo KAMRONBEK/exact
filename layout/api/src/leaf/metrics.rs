@@ -129,7 +129,7 @@ impl LeafMetrics {
     }
 
     /// Whether an image of this natural size has a ratio, of its own or of its style, and no size.
-    pub(crate) fn has_only_a_ratio(&self, style: &BoxStyle) -> bool {
+    pub fn has_only_a_ratio(&self, style: &BoxStyle) -> bool {
         !self.has_natural_size && (self.ratio.is_some() || style.uses_ratio())
     }
 

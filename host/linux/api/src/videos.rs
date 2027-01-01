@@ -229,7 +229,8 @@ pub(super) fn takes(plan: &Plan, row: &NodesRow, binding: &BindingsRow) -> bool 
     node(plan, row) && read.iter().any(|&prop| binding.is_prop(prop))
 }
 
-fn window(app: &App) -> bool {
+/// Whether the window of `app` links players.
+pub(super) fn window(app: &App) -> bool {
     use super::Payload;
     let own = match &app.payload {
         None | Some(Payload::Device(_)) => true,

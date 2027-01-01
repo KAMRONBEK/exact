@@ -125,6 +125,12 @@ impl Certified {
         self.engine.owner().post_released();
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn waiting_for_read(&mut self) -> bool {
+        let id = self.engine.id;
+        !self.engine.owner().engine.read_landed(id)
+    }
+
     pub(super) fn epoch(&self) -> u64 {
         self.engine.1.app.auth_epoch()
     }

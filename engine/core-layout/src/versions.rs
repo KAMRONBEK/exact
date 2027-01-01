@@ -21,8 +21,8 @@ struct Version {
     stand: Stand,
     /// The natural width with the margins, in which a percentage is zero.
     width: LayoutUnit,
-    /// The epoch of its contents when `width` was read, or `None` where it has to be read again.
-    read: Option<Epoch>,
+    /// Whether nothing in it has changed since `width` was read.
+    read: bool,
 }
 
 #[derive(Clone, Default)]
@@ -31,6 +31,9 @@ pub(super) struct Versions {
     boxes: BTreeMap<SlotId, Option<LayoutUnit>>,
     of: BTreeMap<SlotId, Version>,
 }
+
+/// Where the contents of each box that chooses are, their right end, and the widths of its versions.
+pub(super) type Places = BTreeMap<SlotId, ([i32; 3], Vec<LayoutUnit>)>;
 
 impl Versions {
     pub(super) fn affects(&self, id: SlotId) -> bool {
@@ -85,12 +88,22 @@ impl CoreLayoutDriver {
         if matches!(state.of.get(&id), Some(v) if v.stand == Stand::Measured) {
             let size = out.size[0];
             let content = [SizeKeyword::MinContent, SizeKeyword::MaxContent];
-            let given = !size.is_auto()
-                && !size.reads_basis(self.job.tree().calc_table())
-                && (!matches!(size, LengthValue::Keyword(_))
-                    || content.map(LengthValue::Keyword).contains(&size));
-            if !given {
-                out.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+            let from_content = |size| matches!(size, LengthValue::Auto | LengthValue::Keyword(_));
+            // An image with a ratio and no size of its own fills the width that it is given, so it
+            // adds none. With a height it has a width.
+            let leaf = self
+                .key_of(id)
+                .and_then(|key| self.job.tree().measured_leaf(key));
+            let fills = from_content(out.size[1])
+                && leaf
+                    .and_then(|leaf| leaf.measure([None; 2]).ok())
+                    .is_some_and(|natural| natural.has_only_a_ratio(out));
+            if from_content(size) || size.reads_basis(self.job.tree().calc_table()) {
+                if fills {
+                    out.size[0] = LengthValue::Px(0.);
+                } else if !content.map(LengthValue::Keyword).contains(&size) {
+                    out.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+                }
             }
             // A percentage would be of the box, whose own width comes from this one. It counts as in
             // an intrinsic contribution (CSS Sizing 3 §5.2.1).
@@ -120,7 +133,7 @@ impl CoreLayoutDriver {
         let boxes = state.boxes.keys();
         let mut boxes: Vec<_> = boxes
             .filter_map(|&id| {
-                let depth = core::iter::successors(Some(id), |&id| self.parent_of(id)).count();
+                let depth = self.up(id).count();
                 Some((depth, id, self.key_of(id)?))
             })
             .collect();
@@ -133,16 +146,16 @@ impl CoreLayoutDriver {
         let Some(state) = self.versions() else {
             return 0;
         };
-        let around = |&id: &SlotId| {
-            core::iter::successors(Some(id), |&id| self.parent_of(id))
-                .filter(|id| state.boxes.contains_key(id))
-                .count()
-        };
+        let chooses = |id: &SlotId| state.boxes.contains_key(id);
+        let around = |&id: &SlotId| self.up(id).filter(chooses).count();
         state.boxes.keys().map(around).max().unwrap_or_default()
     }
 
+    /// The box around `id`. A box in the viewport has none: the widths of those around it do not
+    /// hold it.
     fn parent_of(&self, id: SlotId) -> Option<SlotId> {
-        self.nodes.find(&slot_key(id))?.parent
+        let meta = self.nodes.find(&slot_key(id))?;
+        meta.parent.filter(|_| !meta.kind.is_top_layer())
     }
 
     /// The children of a box that it chooses among: those that neither the author nor the host has
@@ -186,11 +199,54 @@ impl CoreLayoutDriver {
         Ok(())
     }
 
+    /// A version with an edited box in it, at any depth, has to be measured again.
+    fn forget_edited(&mut self) {
+        let Some(state) = self.versions().filter(|state| !state.of.is_empty()) else {
+            return;
+        };
+        let tree = self.job.tree();
+        let mut changed = BTreeSet::new();
+        for key in self.job.txn_edited() {
+            let around = core::iter::successors(Some(key), |&key| tree.parent(key));
+            let ids = around.filter_map(|key| self.key_to_slot.find(&key).copied());
+            for id in ids.filter(|id| state.of.contains_key(id)) {
+                // Those around it are known then too.
+                if !changed.insert(id) {
+                    break;
+                }
+            }
+        }
+        changed.into_iter().for_each(|id| self.forget_width(id));
+    }
+
+    /// Lets `id`, if that is a version, and the versions around it be measured again. A new style of
+    /// a hidden one needs this: it has no box before and after, so layout has nothing to do for it.
+    pub(super) fn forget_width(&mut self, id: SlotId) {
+        if self.versions().is_none_or(|state| state.of.is_empty()) {
+            return;
+        }
+        let around: Vec<_> = self.around(id).filter(|(_, v)| v.read).collect();
+        for (id, version) in around {
+            let read = false;
+            self.versions_mut()
+                .of
+                .insert(id, Version { read, ..version });
+        }
+    }
+
+    /// Lets every version be measured again, for new letters.
+    pub(super) fn forget_widths(&mut self) {
+        let held = self.versions().into_iter();
+        let ids: Vec<_> = held.flat_map(|s| s.of.keys().copied()).collect();
+        ids.into_iter().for_each(|id| self.forget_width(id));
+    }
+
     /// Before a layout: let each version whose width is not known stand at its natural width.
     /// `edited` when there can be edits since the last one.
     pub(super) fn measure_versions(&mut self, edited: bool) -> Result<(), CoreFault> {
         if edited {
             self.release_versions()?;
+            self.forget_edited();
         }
         for (_, key) in self.choosing() {
             let tree = self.job.tree();
@@ -198,17 +254,14 @@ impl CoreLayoutDriver {
             let laid_out = around.all(|key| tree.style(key).display != Display::None);
             let versions = self.versions_of(key);
             let last = versions.len().saturating_sub(1);
-            for (i, (id, key)) in versions.into_iter().enumerate() {
+            for (i, (id, _)) in versions.into_iter().enumerate() {
                 let held = self.versions().and_then(|state| state.of.get(&id)).copied();
                 let mut version = held.unwrap_or(Version {
                     stand: if i == 0 { Stand::Shown } else { Stand::Hidden },
                     width: LayoutUnit::ZERO,
-                    read: None,
+                    read: false,
                 });
-                if edited && version.read != Some(self.job.tree().epoch(key)) {
-                    version.read = None;
-                }
-                if version.read.is_none() && laid_out && (i == 0 || i < last) {
+                if !version.read && laid_out && (i == 0 || i < last) {
                     version.stand = Stand::Measured;
                 }
                 if held.is_none_or(|v| (v.stand, v.read) != (version.stand, version.read)) {
@@ -231,12 +284,17 @@ impl CoreLayoutDriver {
     ) -> Result<bool, CoreFault> {
         let mut changed = false;
         // Versions that stand at their natural widths are below one another, and their heights can
-        // take room from a box. A choice made here does not bind the next one.
+        // take room from a box. A choice made here does not bind the next one. One in a hidden
+        // version can wait at its natural width and takes no room.
         let measuring = self.versions().is_some_and(|state| {
-            let mut stands = state.of.values().map(|version| version.stand);
-            stands.any(|stand| stand == Stand::Measured)
+            state.of.iter().any(|(&id, version)| {
+                version.stand == Stand::Measured
+                    && matches!(self.nodes.find(&slot_key(id)), Some(meta) if meta.participates)
+            })
         });
         let mut outdated = BTreeSet::new();
+        // Whether a box has to choose after the version around it has left its natural width.
+        let mut waiting = false;
         for (owner, key) in self.choosing().into_iter().rev() {
             if !matches!(self.nodes.find(&slot_key(owner)), Some(meta) if meta.participates) {
                 continue;
@@ -257,9 +315,9 @@ impl CoreLayoutDriver {
                     continue;
                 }
                 // Once for each measurement, so a width that follows the box's own ends here.
-                if version.stand == Stand::Measured && version.read.is_none() {
+                if version.stand == Stand::Measured && !version.read {
                     version.width = self.natural_width(id, key)?;
-                    version.read = Some(self.job.tree().epoch(key));
+                    version.read = true;
                     self.versions_mut().of.insert(id, version);
                 }
             }
@@ -275,7 +333,9 @@ impl CoreLayoutDriver {
                 waits = true;
             }
             // The versions of a box around this one can be at their natural width.
-            waits |= self.in_measured(owner);
+            let inside = self.in_measured(owner);
+            waiting |= inside;
+            waits |= inside;
             if waits && !settle {
                 continue;
             }
@@ -293,6 +353,8 @@ impl CoreLayoutDriver {
             for (i, &(id, _)) in versions.iter().enumerate() {
                 let state = self.versions().and_then(|s| s.of.get(&id)).copied();
                 let Some(mut version) = state else { continue };
+                // Its style can be the same in both stands, and then `stand` finds no change.
+                changed |= waiting && version.stand == Stand::Measured;
                 version.stand = if i == at { Stand::Shown } else { Stand::Hidden };
                 changed |= self.stand(id, version)?;
             }
@@ -300,35 +362,109 @@ impl CoreLayoutDriver {
         Ok(changed)
     }
 
-    /// At the end of a flush: the layout has changed styles in the versions since it read them.
-    pub(super) fn settle_versions(&mut self) {
-        let Some(state) = self.versions() else {
-            return;
-        };
-        let tree = self.job.tree();
-        let read = |(&id, v): (&SlotId, &Version)| {
-            let now = tree.epoch(self.key_of(id)?);
-            (v.read.is_some() && v.read != Some(now)).then_some((id, now))
-        };
-        let read: Vec<_> = state.of.iter().filter_map(read).collect();
-        for (id, now) in read {
-            self.versions_mut().of.get_mut(&id).unwrap().read = Some(now);
+    /// `id` and the boxes around it, from the inside. One in the viewport is the last: the widths of
+    /// those around it do not hold it.
+    fn up(&self, id: SlotId) -> impl Iterator<Item = SlotId> + '_ {
+        core::iter::successors(Some(id), |&id| self.parent_of(id))
+    }
+
+    /// Leaves out of `changed` the insets of the boxes that choose and of those inside, where one
+    /// around them has changed too: it moves them, and with an inset from the old place a version
+    /// can seem too wide. In the `first` round, takes back what they measured in an earlier turn.
+    /// Whether there were any.
+    pub(super) fn hold_insets<T, U>(
+        &mut self,
+        changed: &mut Vec<(SlotId, T, U)>,
+        first: bool,
+    ) -> Result<bool, CoreFault> {
+        if self.versions().is_none_or(|state| state.boxes.is_empty()) {
+            return Ok(false);
         }
+        let all: BTreeSet<_> = changed.iter().map(|c| c.0).collect();
+        let moves = |this: &Self, id| {
+            let chooses = |id| this.versions().is_some_and(|s| s.boxes.contains_key(&id));
+            this.up(id).any(chooses) && this.up(id).skip(1).any(|id| all.contains(&id))
+        };
+        changed.retain(|c| !moves(self, c.0));
+        let waits = changed.len() < all.len();
+        Ok((first && self.take_back(moves)?) || waits)
+    }
+
+    /// Lets the insets of the boxes that `are` such be measured again, as on a new page. Whether
+    /// any had been measured.
+    fn take_back(&mut self, are: impl Fn(&Self, SlotId) -> bool) -> Result<bool, CoreFault> {
+        let readers = self.observations.iter().flat_map(|state| &state.readers);
+        let measured = readers.filter(|(_, r)| **r != r.unmeasured());
+        let ids: Vec<_> = measured.map(|r| *r.0).filter(|&id| are(self, id)).collect();
+        for &id in &ids {
+            let state = Rc::make_mut(self.observations.as_mut().unwrap());
+            let reader = state.readers.get_mut(&id).unwrap();
+            *reader = reader.unmeasured();
+            self.restyle_slot(id)?;
+            self.forget_width(id);
+        }
+        Ok(!ids.is_empty())
+    }
+
+    /// A hidden version has no place to measure insets at. Where the contents of a box that chooses
+    /// have moved since the last of the `places`, takes back the insets in its hidden versions and
+    /// lets those be measured again. Whether there were any.
+    ///
+    /// The width of a box can follow its first version, so that measuring moves the box. When all
+    /// are as in an earlier round of this flush, measuring would only go round once more.
+    pub(super) fn measure_hidden_again(
+        &mut self,
+        places: &mut Vec<Places>,
+    ) -> Result<bool, CoreFault> {
+        let state = self.observations.as_deref();
+        let Some(state) = state.filter(|state| !state.readers.is_empty()) else {
+            return Ok(false);
+        };
+        let find = |id| self.nodes.find(&slot_key(id));
+        let mut now = Places::new();
+        for &owner in state.versions.boxes.keys() {
+            let meta = find(owner).filter(|meta| meta.participates);
+            let key = meta.and_then(|meta| meta.key);
+            let fragment = key.and_then(|key| Some((key, self.job.accepted_fragment(key)?)));
+            let Some((key, fragment)) = fragment else {
+                continue;
+            };
+            let mut place = self.job.arena().with(fragment, |f| {
+                let end = f.size.width - f.padding.right;
+                [f.padding.left, f.padding.top, end].map(|v| v.raw())
+            });
+            for (id, meta) in self.up(owner).filter_map(|id| Some((id, find(id)?))) {
+                let at = self.placed_box_offset(id, meta);
+                place = [place[0] + at.x.raw(), place[1] + at.y.raw(), place[2]];
+            }
+            let versions = self.versions_of(key).into_iter();
+            let widths = versions.filter_map(|(id, _)| self.width_of(id)).collect();
+            now.insert(owner, (place, widths));
+        }
+        let round = places.contains(&now);
+        let last = |id| Some(places.last()?.get(id)?.0);
+        let moved = now.iter().filter(|(id, now)| last(id) != Some(now.0));
+        let moved: BTreeSet<_> = moved.map(|(&id, _)| id).collect();
+        places.push(now);
+        if round {
+            return Ok(false);
+        }
+        self.take_back(|this, id| {
+            this.around(id).any(|(_, v)| v.stand == Stand::Hidden)
+                && this.up(id).any(|id| moved.contains(&id))
+        })
     }
 
     /// The versions around `owner`, from the inside.
     fn around(&self, owner: SlotId) -> impl Iterator<Item = (SlotId, Version)> + '_ {
-        core::iter::successors(Some(owner), |&id| self.parent_of(id))
+        self.up(owner)
             .filter_map(|id| Some((id, *self.versions()?.of.get(&id)?)))
     }
 
     /// The versions around a box whose own width has changed have to be measured again.
     fn measure_around(&mut self, owner: SlotId, outdated: &mut BTreeSet<SlotId>) {
-        let around: Vec<_> = self.around(owner).map(|(id, _)| id).collect();
-        for id in around {
-            self.versions_mut().of.get_mut(&id).unwrap().read = None;
-            outdated.insert(id);
-        }
+        outdated.extend(self.around(owner).map(|(id, _)| id));
+        self.forget_width(owner);
     }
 
     fn width_of(&self, id: SlotId) -> Option<LayoutUnit> {

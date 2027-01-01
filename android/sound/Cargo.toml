@@ -9,6 +9,9 @@ description = "Short sounds of the Android hybrid host, packaged as libexact_sou
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[dependencies]
+exact-sounds = { path = "../../engine/sounds" }
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22.4"
 

@@ -200,9 +200,19 @@ impl<
     /// would discard it.
     pub(super) fn obey(&mut self) {
         self.drain_input();
+        #[cfg(feature = "sounds")]
+        self.take_sounds();
         for (name, arguments) in self.engine.drain_terminal_commands() {
             self.command(&name, &arguments);
         }
+    }
+
+    /// Take the sounds of the last turn at its time.
+    #[cfg(feature = "sounds")]
+    pub(super) fn take_sounds(&mut self) {
+        let now = self.engine.now_ms();
+        let ops = self.engine.take_sounds(self.sounds.voices(now));
+        self.sounds.add(self.engine.plan(), now, ops);
     }
 
     #[cfg(debug_assertions)]

@@ -64,7 +64,7 @@ entry!(Java_exact_android_SoundOutput_failed(_env, sounds: &mut Sounds) -> jbool
 });
 
 entry!(Java_exact_android_SoundOutput_dropped(_env, sounds: &mut Sounds) -> jint {
-    Ok(sounds.remote.take_dropped() as jint)
+    Ok(sounds.remote.take_dropped().late as jint)
 });
 
 entry!(Java_exact_android_SoundOutput_stop(_env, sounds: &mut Sounds) -> () {

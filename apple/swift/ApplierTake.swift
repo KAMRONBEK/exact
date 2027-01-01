@@ -24,6 +24,7 @@ private func refreshListActions(_: some UIView, _: Revision?) {}
 private func settleListAction(_: some UIView, _: Bool) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
 private func refreshAccessDetails(_: some UIView, _: Revision) {}
+private func refreshComboboxes(_: some UIView, _: Revision) {}
 private func refreshSpokenText(_: some UIView, _: Revision?) {}
 private func settlingRotor(_: some UIView) -> Bool { false }
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
@@ -306,6 +307,7 @@ extension SessionView {
     refreshPageTurn(self)
     refreshAccessDetails(self, revision)
     refreshSpokenText(self, revision)
+    refreshComboboxes(self, revision)
     guard hatchSessionAlive(self, session) else { return }
     renewNearbyImagesHook(self)
     takeLaterRowsHook(self, revision)

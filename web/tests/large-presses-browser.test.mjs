@@ -592,6 +592,7 @@ async function visit(engine, html, early, late, read, {refused = [], before, cho
       if (stalls) await rest.promise;
       return new Response(readFileSync(join(work, site, pathname)), {headers: {'content-type': 'text/javascript'}});
     }
+    if (site && /^\/assets\/reader\.\w+\.wasm$/.test(pathname)) return new Response(readFileSync(join(work, site, pathname)), {headers: {'content-type': 'application/wasm'}});
     if (pathname !== '/') return new Response('Elsewhere', {status: 404});
     return new Response(new ReadableStream({async start(body) {
       body.enqueue(bytes.subarray(0, sent));

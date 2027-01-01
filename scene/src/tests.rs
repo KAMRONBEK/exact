@@ -999,6 +999,7 @@ fn uikit_presents_search_and_widget_roles_as_these_containers_and_traits() {
     for (role, access) in [
         ("dialog", group),
         ("grid", group),
+        ("toolbar", group),
         ("row", "element: false, traits: [], container: .none, named: false"),
         ("treegrid", "element: false, traits: [], container: .semanticGroup, named: false"),
         ("tree", "element: false, traits: [], container: .list, named: false"),

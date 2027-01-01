@@ -19,7 +19,7 @@ exact-native-cache = { path = "../js/native-cache" }
 exact-trust = { path = "../trust" }
 ring = "0.17"
 exact-android-tool = { path = "../android/tool" }
-exact-linux-api = { path = "../host/linux/api", features = ["picture-cache","local-photos","transfers","account","script","data-actor","script-app-code","providers","query-motion","activity-compiler","signed-updates","signed-live","page-activities","tray","context-menus","collections","reader","surfaces","videos","event-streams","socket-streams","pasted"] }
+exact-linux-api = { path = "../host/linux/api", features = ["picture-cache","local-photos","transfers","account","script","data-actor","script-app-code","providers","query-motion","activity-compiler","signed-updates","signed-live","page-activities","tray","context-menus","collections","reader","surfaces","videos","sounds","event-streams","socket-streams","pasted"] }
 same-file = "1"
 tempfile = "3"
 url = "2"

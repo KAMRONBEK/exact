@@ -241,7 +241,7 @@ fn a_hit_whose_time_passes_while_the_device_opens_starts_at_once_or_is_dropped()
         app.heard = opens + LATENCY;
         app.right.clear();
         app.play_until(app.heard + 4.);
-        assert_eq!(app.remote.take_dropped(), dropped, "opened at {opens}");
+        assert_eq!(app.remote.take_dropped().late, dropped, "opened at {opens}");
         let loud = app.right.first().is_some_and(|&x| x > 0.18);
         assert_eq!(loud, heard, "opened at {opens}");
         // A hit for now is never late.

@@ -2,7 +2,11 @@ use super::*;
 use crate::template::Template;
 use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
 use exact_core_eval::run;
-use exact_plan::{builder::PlanBuilder, ArmsId, BindingKind, BindingsRow};
+use exact_plan::{
+    asm::Asm, builder::PlanBuilder, bytecode::instructions, ArmsId, BindingKind, BindingsRow,
+    Stdlib,
+};
+use std::cell::Cell;
 
 fn conditional() -> (PlanBuilder, [ArmsId; 2]) {
     let mut b = PlanBuilder::new(1, 1);
@@ -543,4 +547,77 @@ fn checking_an_arm_across_a_word_boundary_does_not_mark_it_scoped() {
         forest.check_arm(&p, arm as u32).unwrap();
     }
     assert!(!(0..p.arms.len()).any(|i| forest.scoped(i)));
+}
+
+/// Of 40 long bodies that differ in a number, the seventh also calls another function.
+#[test]
+fn a_body_that_repeats_a_mounted_one_is_checked_by_what_it_changes() {
+    const USES: usize = 40;
+    thread_local! {
+        static LOWERED: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    }
+    fn counted(wire: &[u8]) -> Result<Vec<Step>, String> {
+        let (calls, bytes) = LOWERED.get();
+        LOWERED.set((calls + 1, bytes + wire.len()));
+        exact_core_eval::lower(wire)
+    }
+    let (mut b, arms) = conditional();
+    let text = b.str(" A ");
+    for i in 0..USES {
+        let mut asm = Asm::new();
+        for _ in 0..200 {
+            asm.number(i as f64).simple(Opcode::Pop);
+        }
+        let call = [Stdlib::ToLowerCase, Stdlib::Trim][usize::from(i == 7)];
+        asm.str(text).call(call);
+        let field = BindingsRow {
+            kind: BindingKind::Prop,
+            id: 0,
+            expr: b.code(asm),
+            written: true,
+        };
+        b.node(0, None, Some(arms[0]), i as u32, &[field], &[], None);
+    }
+    let mut p = b.finish().unwrap();
+    p.share_code_shapes();
+    let bodies: Vec<_> = p.bindings.iter().map(|b| b.expr).collect();
+    assert_eq!(p.code_shape(bodies[7]), Some(bodies[0]));
+
+    let check = |lower| {
+        let layout = |_: &Plan, _: &exact_plan::NodesRow| Some(LayoutKind::Container);
+        let template = Template::declared(&p, Vec::new(), None, layout, |_, _| Ok(None)).unwrap();
+        let forest = template.lower_forest(&p, lower).unwrap();
+        LOWERED.take();
+        forest.validate_bodies(&p, Group::Arm(arms[0].0))
+    };
+    check(counted).unwrap();
+    let changed = bodies.iter().filter_map(|&code| p.code_changes(code));
+    let changed: usize = changed.map(|(_, changed)| changed.len()).sum();
+    // The first body is lowered once for itself and once as the shape of the others.
+    let whole = 2 * bodies[0].len as usize;
+    assert_eq!(LOWERED.take(), (USES + 1, whole + changed));
+
+    // A step that only the seventh body needs is refused.
+    let refused = check(|wire| {
+        let trims = |i: exact_plan::bytecode::Instruction| {
+            i.op == Opcode::Call && i.args[0] == Stdlib::Trim as u64
+        };
+        if instructions(wire).flatten().any(trims) {
+            return Err("stdlib.Trim".into());
+        }
+        exact_core_eval::lower(wire)
+    });
+    assert_eq!(refused, Err("stdlib.Trim".into()));
+
+    // A fixed product knows only whole bodies, so it is asked for one part and no more.
+    check(|wire| {
+        let known = wire.len() < 16 || instructions(wire).flatten().any(|i| i.op == Opcode::Pop);
+        counted(wire).and_then(|steps| {
+            known
+                .then_some(steps)
+                .ok_or("unlinked Contract body".into())
+        })
+    })
+    .unwrap();
+    assert_eq!(LOWERED.take().0, USES + 2);
 }

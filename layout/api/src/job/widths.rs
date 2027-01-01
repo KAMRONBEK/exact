@@ -170,4 +170,26 @@ impl LayoutJob {
         self.state.recycle_work(work);
         sizes
     }
+
+    /// The widths of a text that breaks its own lines, which its cache keeps.
+    pub(crate) fn widths_of_lines(
+        &mut self,
+        node: NodeKey,
+        solver: Solver,
+        mut input: IntrinsicInput,
+    ) -> Option<MinMaxSizes> {
+        input.epoch = self.tree.epoch(node);
+        let mut work = self.state.work();
+        work.record_observations = true;
+        let kind = QuestionKind::Intrinsic(input);
+        let q = Question { solver, node, kind };
+        let mut budget = Budget::new(u32::MAX);
+        let answer = (self.asking()).text_widths(&mut work, q, &mut budget);
+        self.state.txn.spent_alone += budget.spent;
+        self.state.recycle_work(work);
+        match answer {
+            Some(FrameAnswer::Intrinsic(sizes)) => Some(sizes),
+            _ => None,
+        }
+    }
 }

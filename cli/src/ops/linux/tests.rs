@@ -2,6 +2,7 @@ mod actor;
 mod notebook;
 mod ranges;
 mod reminders;
+mod sounds;
 mod videos;
 
 use super::Path;

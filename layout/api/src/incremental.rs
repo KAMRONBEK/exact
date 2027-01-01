@@ -215,6 +215,9 @@ impl<T> Chunked<T> {
             false => self.top.last_mut(),
         }
     }
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.full.iter().flatten().chain(&self.top)
+    }
     pub(crate) fn len(&self) -> usize {
         self.full.len() * CHUNK + self.top.len()
     }
@@ -387,6 +390,24 @@ impl TxnState {
     }
     fn inserted(&self, key: NodeKey) -> bool {
         key.index as usize >= self.initial_slots || self.recycled.contains(&key)
+    }
+    /// Whether the turn has edited nothing but one text that breaks its own lines, and that once.
+    #[cfg(debug_assertions)]
+    fn edits_one_text(&self) -> bool {
+        use TxnUndo::{Fields, Insert, Leaf, Remove, Reparent, TextField};
+        let undo = self.undo.full.iter().flatten().chain(&self.undo.top);
+        let mut edits = undo.filter(|undo| {
+            matches!(
+                undo,
+                Fields { .. }
+                    | Insert { .. }
+                    | Leaf { .. }
+                    | Remove(_)
+                    | Reparent(_)
+                    | TextField { .. }
+            )
+        });
+        matches!(edits.next(), Some(TextField { .. })) && edits.next().is_none()
     }
     /// The cache of `key` gets an answer that the turn may not record. A rollback has to empty the
     /// cache: an edit that leaves a text's size changes no epoch above the text, so the answer
@@ -1137,6 +1158,12 @@ impl LayoutJob {
         } else {
             txn.mark_dirty(key);
         }
+    }
+
+    /// The boxes that the turn has edited since the last layout and that are still in the tree.
+    pub fn txn_edited(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        let edited = self.state.txn.dirty.iter().copied();
+        edited.filter(|&key| self.tree.contains(key))
     }
 
     pub fn txn_reparent(&mut self, key: NodeKey, parent: NodeKey, index: usize) {

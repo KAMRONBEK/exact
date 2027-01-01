@@ -268,6 +268,8 @@ fn seeded_failed_live_presentation_resends_recovered_background() {
                 input,
                 events,
                 frames,
+                #[cfg(feature = "sounds")]
+                speaker: Default::default(),
             },
             Some(&mut control),
         )

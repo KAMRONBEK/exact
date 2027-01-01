@@ -1543,6 +1543,7 @@ dependencies = [
  "exact-service-secrets",
  "exact-service-sockets",
  "exact-service-timers",
+ "exact-sounds",
  "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
@@ -1625,6 +1626,7 @@ dependencies = [
  "exact-core-plan",
  "exact-engine-api",
  "exact-scene",
+ "exact-sounds",
  "jni",
  "serde_json",
  "tempfile",
@@ -3514,6 +3516,7 @@ dependencies = [
  "exact-service-secrets",
  "exact-service-sockets",
  "exact-service-timers",
+ "exact-sounds",
  "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
@@ -4617,6 +4620,14 @@ dependencies = [
 [[package]]
 name = "exact-sort"
 version = "0.1.0"
+
+[[package]]
+name = "exact-sounds"
+version = "0.1.0"
+dependencies = [
+ "exact-core-engine",
+ "exact-plan",
+]
 
 [[package]]
 name = "exact-static-web"

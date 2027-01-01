@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Decided
-**Governs:** `contract/lower/src/sounds.rs`, `engine/core-engine/src/sounds.rs`, `web/src/sounds.js`, `apple/sound/`, `apple/src/sounds.rs`, `apple/tool/src/build/sounds.rs`, `android/sound/`, `android/hybrid/src/sounds.rs`, `android/hybrid/sounds.sh`, `android/hybrid/app/src/main/java/exact/android/sounds/`
+**Governs:** `contract/lower/src/sounds.rs`, `engine/core-engine/src/sounds.rs`, `engine/sounds/`, `web/src/sounds.js`, `apple/sound/`, `apple/src/sounds.rs`, `apple/tool/src/build/sounds.rs`, `android/sound/`, `android/hybrid/src/sounds.rs`, `android/hybrid/sounds.sh`, `android/hybrid/app/src/main/java/exact/android/sounds/`, `host/linux/api/src/sounds.rs`, `host/linux/src/sounds.rs`, `host/linux/src/desktop/sound.rs`
 
 ## D1. Short clips
 
@@ -165,7 +165,7 @@ installed toolchain has it beside the host library of such an app, and
 the recipe digest that selects the host covers both. The library mixes
 the voices in the data callback of one low-latency
 [AAudio](https://developer.android.com/ndk/guides/audio/aaudio/aaudio)
-stream. The callback allocates nothing and takes no lock: operations
+stream. The mixer is `engine/sounds`, which Linux shares. The callback allocates nothing and takes no lock: operations
 reach it through a ring of fixed size, and its voices have fixed slots.
 Pan follows the equal-power law of Web Audio, so a hit is as loud as on
 the web.
@@ -245,6 +245,35 @@ session supplies the time. The native reducer returns ordered play,
 change, end and diagnostic operations. Each play has a session-local
 identity so a scheduled end can address exactly that voice.
 
+## D12. Linux output
+
+A GTK window plays declared sounds if its presenter has the `sounds`
+feature. The presenter's protocol then ends with `+sounds`, and the build
+asks for it only for an app with a sound. Another app loads GStreamer only
+through presenters that were installed with the feature. The build copies
+the files beside the program. An update carries no files, so an app with
+signed updates refuses sounds, as does a window with a game or a drawing of
+its own Rust.
+
+The worker of the window takes the operations in the turn that made them
+and sends them to a thread of the session. The thread reads the files with
+the first hit and mixes periods of 10 ms with the mixer of Android.
+[`appsrc`](https://gstreamer.freedesktop.org/documentation/app/appsrc.html)
+hands each period to the loudspeaker with its time. The pipeline runs on
+`CLOCK_MONOTONIC`, as the session's clock does. A period is heard at its
+time plus the
+[latency](https://gstreamer.freedesktop.org/documentation/additional/design/latency.html)
+that the pipeline reports, so the mixer places `at` on the frame that is
+heard then. The loudspeaker holds 40 ms. When it reports a changed latency,
+the thread plays on with the known one until it can read the new one.
+
+The output opens with the first hit and closes 5 s after the last voice.
+Hits wait until it runs. The rule for a late one is that of Android. If the
+output fails or takes longer than 5 s to start, every voice ends, also one
+asked for before the session knew of it, and only a new hit opens it again.
+When an account window signs in, signs out or locks, the player ends with
+the screen, because the next screen counts its voices anew.
+
 ## D14. Continuous control
 
 `setSounds(group=, gain=, playbackRate=, pan=, ramp=)` changes one or
@@ -278,6 +307,14 @@ each writes the category. Both orders
 must leave the long-form route in place. The voice note app plays its
 first take while recording the second and checks the recording category
 and speaker option.
+
+`cargo test -p exact-linux --lib --features origin,sounds -- sound::`
+presses a button in a window whose loudspeaker is a sink that plays by the
+clock. Two sounds start 100 ms apart to the sample and overlap, and the
+first plays within one period of its time. A press after an output that did
+not open is heard in full. Later presses change, replace and stop a loop while
+the output is open. With `account` and `signed-updates`, it also checks that a
+loop ends with its account and that an update with a sound is refused.
 
 `cargo test -p exact-android-sound` runs the same three starts, rate
 change and stop from the app's actions to the samples of the Android

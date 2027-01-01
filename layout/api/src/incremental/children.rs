@@ -12,6 +12,8 @@ use crate::pages::Pages;
 use crate::*;
 use alloc::collections::BTreeSet;
 
+mod lines;
+
 pub(crate) struct Bookmark {
     pub fragment: FragmentId,
     pub serial: u64,
@@ -791,6 +793,7 @@ impl LayoutJob {
         };
         if self.hides_widths(node, above, slices).await
             || self.keeps_widths(node)
+            || self.keeps_widths_of_lines(node, above)
             || self.stay_as_wide(node, above)
         {
             return true;

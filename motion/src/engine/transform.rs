@@ -8,6 +8,7 @@
 //! `transition` and `animation` rows and the clock from that engine, so both
 //! start and end together.
 
+use super::turn::topmost;
 use super::Engine;
 use crate::property::Property;
 use crate::transition::{Curve, Running, Transition, TransitionProperty};
@@ -123,11 +124,11 @@ impl TransformTrack {
         if self.running.is_some() {
             return own;
         }
-        let plays = engine.animation_plays(node).iter().rev();
-        plays
-            .filter_map(|play| play.animation.transform(play.local(now), &own))
-            .next()
-            .unwrap_or(own)
+        let plays = engine.animation_plays(node);
+        let shown = topmost(plays, None, now, &own, |play, at, own| {
+            play.animation.transform(at, own)
+        });
+        shown.unwrap_or(own)
     }
 
     /// When the list can change next, as [`Engine::next_change`] says for the

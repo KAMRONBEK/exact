@@ -296,14 +296,7 @@ fn every_host_supplies_the_keys_of_toolbars_and_grids() {
     for (role, body) in [("toolbar", toolbar), ("grid", grid)] {
         for host in HOSTS.into_iter().chain(["linux", "windows"]) {
             let out = run_app(&format!("exact check {host}"), &app(names, &body));
-            // UIKit presents a toolbar only in a native bar.
-            let refused = (host, role) == ("ios", "toolbar");
-            assert_eq!(
-                out.exit_code,
-                i32::from(refused),
-                "{host} {role}: {:?}",
-                out.findings
-            );
+            assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
             let warned = finding(&out, "[lower-role-keys]");
             assert!(warned.is_none(), "{host} {role}: {warned:?}");
         }

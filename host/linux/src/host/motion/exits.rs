@@ -23,6 +23,9 @@ pub struct Leaving {
     pub parent: u32,
     pub effect: Effect,
     pub key: u64,
+    address: Option<Arc<[u8]>>,
+    /// How many animations the exit has.
+    count: usize,
     end: f64,
     origin: [f64; 2],
     size: [f32; 2],
@@ -30,6 +33,8 @@ pub struct Leaving {
 }
 
 struct Ready {
+    /// Another mount has taken its place, so its exit does not play.
+    returned: bool,
     origin: [f64; 2],
     size: [f32; 2],
     fill: u32,
@@ -39,6 +44,8 @@ struct Ready {
 pub(super) struct Exits {
     picture: Option<Arc<Picture>>,
     ready: Vec<(u64, Ready)>,
+    /// Where each box of the last revision stands in the page's code (LLP 1063 D4).
+    pub addresses: HashMap<u64, Arc<[u8]>>,
     pub leaving: Vec<Leaving>,
 }
 
@@ -58,7 +65,62 @@ impl Exits {
     }
 
     pub(super) fn remember(&mut self, key: u64, origin: [f64; 2], size: [f32; 2], fill: u32) {
-        self.ready.push((key, Ready { origin, size, fill }));
+        let returned = false;
+        let ready = Ready {
+            returned,
+            origin,
+            size,
+            fill,
+        };
+        self.ready.push((key, ready));
+    }
+
+    /// Take the box that the mount with this address and parent brings back, and how many
+    /// animations its exit plays: `None` when the last frame showed it at its place. `previous`
+    /// counts the boxes of that frame.
+    fn turn(
+        &mut self,
+        scene: &Snapshot,
+        address: &[u8],
+        parent: u32,
+        previous: usize,
+        now: f64,
+    ) -> Option<(u64, Option<usize>)> {
+        let generation = |s: &Snapshot, id| s.item(id).map(|i| i.node.generation);
+        let same = |old: &Snapshot, id| generation(scene, id) == generation(old, id);
+        let found = self.leaving.iter().position(|l| {
+            l.end > now
+                && l.parent == parent
+                && l.address.as_deref() == Some(address)
+                && same(&l.picture.scene, parent)
+        });
+        if let Some(at) = found {
+            let l = self.leaving.remove(at);
+            return Some((l.key, Some(l.count)));
+        }
+        // It went and came back between two frames.
+        let old = &self.picture.as_ref()?.scene;
+        let addresses = &self.addresses;
+        let (key, ready) = self.ready[..previous].iter_mut().find(|(key, _)| {
+            let id = *key as u32;
+            addresses.get(key).is_some_and(|a| **a == *address)
+                && old.parent(id) == Some(parent)
+                && same(old, parent)
+                && !same(old, id)
+        })?;
+        ready.returned = true;
+        Some((*key, None))
+    }
+
+    /// Where the box stands. Only a new revision can change that.
+    pub(super) fn address(
+        &self,
+        key: u64,
+        same: bool,
+        read: impl FnOnce() -> Option<Vec<u8>>,
+    ) -> Option<Arc<[u8]>> {
+        let known = self.addresses.get(&key).filter(|_| same).cloned();
+        known.or_else(|| read().map(Into::into))
     }
 
     pub(super) fn save(
@@ -165,6 +227,25 @@ impl Motion {
         self.exits.as_ref().map_or(&[], |e| &e.leaving)
     }
 
+    /// Start a new mount from what its last one shows in its exit, and end that exit.
+    pub(super) fn turn(&mut self, scene: &Snapshot, key: u64, address: &[u8], previous: usize) {
+        let parent = scene.parent(key as u32);
+        let (exits, now) = (self.exits.as_mut(), self.engine.now());
+        let turned = parent.and_then(|parent| exits?.turn(scene, address, parent, previous, now));
+        let Some((gone, count)) = turned else { return };
+        if let Some(count) = count {
+            let list = self.lists.get(&gone).map(|l| l.sample(&self.engine, gone));
+            self.engine.turn_exit(gone, count, key, list.as_ref());
+        } else {
+            self.engine.stay(gone, key);
+        }
+        self.engine.remove(gone);
+        self.lists.remove(&gone);
+        if let Some(ends) = &mut self.ends {
+            ends.cut(gone);
+        }
+    }
+
     pub(super) fn leave(
         &mut self,
         scene: &Snapshot,
@@ -203,7 +284,7 @@ impl Motion {
                 let Some(parent) = old.scene.parent(id) else {
                     continue;
                 };
-                if engine.is_still() || stays(old, id) || !keeps(old, parent) {
+                if ready.returned || engine.is_still() || stays(old, id) || !keeps(old, parent) {
                     continue;
                 }
                 let animation = name(&old.companion, id)
@@ -227,6 +308,8 @@ impl Motion {
                     );
                 }
                 exits.leaving.push(Leaving {
+                    address: exits.addresses.get(&key).cloned(),
+                    count: animation.0.len(),
                     picture: old.clone(),
                     id,
                     parent,
@@ -292,4 +375,48 @@ component App:
     let effect = motion.leaving()[0].effect;
     assert!(effect.pose.is_none(), "{effect:?}");
     assert_eq!((effect.dx, effect.opacity), (50, Some(0.5)));
+}
+
+/// The exit has a first keyframe of its own and starts partway.
+#[test]
+fn an_element_that_returns_between_two_frames_goes_on_as_if_it_had_stayed() {
+    for (entrance, start) in [("", 1.), (r#"animation="appear 1s linear both""#, 0.5)] {
+        let source = format!(
+            r#"keyframes appear:
+  from opacity=0
+keyframes leave:
+  from opacity=0.8
+  to opacity=0
+component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle
+      if shown:
+        box testId="box" width=20 height=20 {entrance} -exact-exit-animation="leave 1s linear -200ms both"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut motion = Motion::of(&plan, |_| Ok(())).unwrap().unwrap();
+        let links = exact_linux_api::desktop_links();
+        let mut host: Host = Host::boot_product(plan, "/", (), (), (200, 100), links).unwrap();
+        host.frame().unwrap();
+        motion.follow(&host, (1., 1.)).unwrap();
+        motion.advance(500.).unwrap();
+        motion.follow(&host, (1., 1.)).unwrap();
+        for _ in 0..2 {
+            host.press(host.find("toggle").unwrap()).unwrap();
+            host.frame().unwrap();
+        }
+        for more in [0., 0.25, 0.5] {
+            motion.advance(500. + more * 1000.).unwrap();
+            motion.follow(&host, (1., 1.)).unwrap();
+            assert!(motion.leaving().is_empty(), "{:?}", host.find("box"));
+            let shown = motion.effect(host.find("box").unwrap()).opacity;
+            let expected = f64::min(start + more, 1.) as f32;
+            assert!((shown.unwrap_or(1.) - expected).abs() < 0.01, "{shown:?}");
+        }
+    }
 }

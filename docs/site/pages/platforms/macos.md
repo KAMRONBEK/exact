@@ -373,7 +373,7 @@ component App:
 - The default set in **Customize Toolbar** shows the toolbar that dragging it leaves on the current page, with its Back button, header actions and search. Those stay in place. A person can move or remove only the buttons of this row.
 - Windows that show this row share the arrangement. Each window supplies its own titles, disabled buttons and actions.
 
-The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
+Only macOS accepts `toolbarPlacement="window"`. The example uses `role="group"` on other hosts because iOS refuses a toolbar with an empty placement. For [one Tab stop and arrow keys](../controls.md#toolbars-and-grids) on iPad, use `role="toolbar"` and omit `toolbarPlacement`.
 
 To give a viewer more room in full screen, set `host.macos.window.autoHideToolbar` to `true` in `app.json`. Enter full screen with the green button or `requestFullscreen()`. Move the pointer to the menu bar to reveal the same commands in the order you chose. Leaving full screen restores the toolbar’s previous visibility. A toolbar you hid stays hidden.
 

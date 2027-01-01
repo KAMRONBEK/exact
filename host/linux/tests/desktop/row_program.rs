@@ -675,6 +675,8 @@ fn assert_replay(make: fn() -> Host) {
             16.,
             Instant::now(),
             Channels {
+                #[cfg(feature = "sounds")]
+                speaker: Default::default(),
                 whole: false,
                 opening: None,
                 open_web: Box::new(|_| panic!("unexpected web link")),

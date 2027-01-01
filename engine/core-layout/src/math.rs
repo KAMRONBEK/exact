@@ -1119,6 +1119,8 @@ impl CoreLayoutDriver {
         };
         let slots: Vec<SlotId> = math.nodes.iter().copied().collect();
         for slot in slots {
+            #[cfg(exact_view_that_fits)]
+            self.forget_width(slot);
             self.restyle_slot(slot)?;
         }
         Ok(())

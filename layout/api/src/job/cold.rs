@@ -1,5 +1,6 @@
 //! Session-scoped cold inline dispatch across registered solvers.
 mod observations;
+mod widths;
 
 use super::declined::Declined;
 use super::registry::probe_builtin;
@@ -280,6 +281,9 @@ pub struct ColdContext<'a> {
     pub(crate) state: &'a mut JobState,
     work: &'a mut Work,
     general: Option<&'a General<'a>>,
+    /// The same, where an edit asks a box for its widths alone, but only for the widths of a text
+    /// that breaks its own lines. Without them the fast path has none for the boxes around either.
+    text_widths: Option<&'a General<'a>>,
     #[cfg(debug_assertions)]
     anew: &'a Anew<'a>,
     /// In a resize that can hand boxes over, the generation of the styles: a box that the fast
@@ -379,60 +383,9 @@ impl<'a> ColdContext<'a> {
             None if self.has_builtin(solver)
                 && ctx.tree.hints(ctx.node).intrinsic_depends_on_block == 0 =>
             {
-                self.general_widths(ctx.node, solver, input, budget)
+                self.general_widths(ctx, solver, input, budget)
             }
             None => None,
-        }
-    }
-
-    /// Whether an earlier question found that the fast path has no max-content width for `node`.
-    /// Where the general solver can answer for a box in it, it is asked again. A resize that finds
-    /// the refusal of an earlier turn notes the container as if it had asked itself.
-    pub fn width_refused(&mut self, tree: &dyn LayoutTree, node: NodeKey) -> bool {
-        let memos = &self.intrinsic_memos;
-        let holds = |run| run == memos.run || run == !memos.run && self.edits();
-        let found = memos.pages.get(&node);
-        let refused =
-            !self.answers_generally() && found.is_some_and(|f| holds(f.0) && f.1.is_none());
-        if refused {
-            if let Some(container) = tree.parent(node) {
-                self.note_misfit(container);
-            }
-        }
-        refused
-    }
-
-    /// Keeps that the fast path has none, unless a budget that ends may have been the reason.
-    /// The container of `node` needs it. `asked` is whether `node` was asked for both its widths,
-    /// of which a container can need one.
-    pub fn refuse_width(
-        &mut self,
-        tree: &dyn LayoutTree,
-        node: NodeKey,
-        asked: bool,
-        budget: &Budget,
-    ) {
-        if budget.remaining >= UNBOUNDED {
-            // The pass that settles a root cannot ask the general solver, and its resizes can.
-            let settles = self.state.deferred.settling.is_some();
-            let of_edit = self.edits() && (asked || settles);
-            let memos = &mut *self.intrinsic_memos;
-            // The complement of a run holds for its edit, not for the resizes that keep its widths.
-            let run = if of_edit { !memos.run } else { memos.run };
-            memos.pages.insert(node, (run, None));
-            if let Some(container) = tree.parent(node) {
-                self.note_misfit(container);
-            }
-        }
-    }
-
-    /// Takes the width that is `enough` for the question that a solver begins to answer.
-    pub fn take_enough(&mut self, input: &IntrinsicInput) -> LayoutUnit {
-        let enough = core::mem::replace(&mut self.enough, LayoutUnit::MIN);
-        if input.max_content_only {
-            LayoutUnit::MAX
-        } else {
-            enough
         }
     }
 
@@ -456,7 +409,8 @@ impl<'a> ColdContext<'a> {
     /// lines, which a run on the fast paths does not.
     #[inline(always)]
     pub fn declines_text(&self, child: &NodeInfo<'_>) -> bool {
-        child.has_text && !(self.asks_generally() && self.state.shaper.is_some())
+        child.has_text
+            && !((self.asks_generally() || self.asks_texts()) && self.state.shaper.is_some())
     }
 
     /// `solved`, or the general solver's layout of a child that this run's solvers decline,
@@ -476,37 +430,13 @@ impl<'a> ColdContext<'a> {
         self.note_known(node, space);
         let solver = info.style.display.child_solver();
         let kind = QuestionKind::Layout(*space);
-        match self.answer_generally(
-            node,
-            solver,
-            kind,
-            self.depth().saturating_sub(used),
-            budget,
-        )? {
+        let q = Question { solver, node, kind };
+        match self.answer_generally(self.general?, q, self.depth().saturating_sub(used), budget)? {
             FrameAnswer::Layout(id) => {
                 self.answers_taken += 1;
                 Some((id, self.last_serial()))
             }
             FrameAnswer::Intrinsic(_) => None,
-        }
-    }
-
-    /// The general solver's widths for a box whose own solver declines them. They depend on no
-    /// width around the box but the basis of `input`, so one that is not yet given does not
-    /// matter.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn general_widths(
-        &mut self,
-        node: NodeKey,
-        solver: Solver,
-        input: IntrinsicInput,
-        budget: &mut Budget,
-    ) -> Option<MinMaxSizes> {
-        let kind = QuestionKind::Intrinsic(input);
-        match self.answer_generally(node, solver, kind, self.depth(), budget)? {
-            FrameAnswer::Intrinsic(sizes) => Some(sizes),
-            FrameAnswer::Layout(_) => None,
         }
     }
 
@@ -630,22 +560,19 @@ impl<'a> ColdContext<'a> {
         self.work.cold_depth
     }
 
-    /// The general solver's answer for `node`, a child of a box solved `depth` levels above
+    /// The answer of the solver `general` to `q`, on a child of a box solved `depth` levels above
     /// the deepest a cold run goes, or `None` where the asking box must decline.
     #[inline(never)]
     fn answer_generally(
         &mut self,
-        node: NodeKey,
-        solver: Solver,
-        kind: QuestionKind,
+        general: &General<'_>,
+        q: Question,
         depth: u8,
         budget: &mut Budget,
     ) -> Option<FrameAnswer> {
-        let general = self.general?;
         core::mem::swap(self.leaf_memos, &mut self.state.leaf_memos);
         core::mem::swap(self.intrinsic_memos, &mut self.work.intrinsic_memos);
         let levels = core::mem::replace(&mut self.work.cold_depth, depth.saturating_sub(2));
-        let q = Question { solver, node, kind };
         let answer = general(self.state, self.work, q, budget);
         if self.recording {
             self.may_change.set(None);
@@ -1248,11 +1175,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         let measured = (q.solver == Solver::Grid || given) && !work.stack.is_empty();
         let resizes = record_tx_cold && self.state.deferred.resizes;
         // A page that breaks its own lines has such a box for each text, and handing those over costs
-        // less than the frames around them.
+        // less than the frames around them, also where a height is given.
         let edits_lines = record_tx_cold && self.registry.beside_fast_paths;
         // So it does in the pass that settles a root, where any box can be the declined one.
         let settling = record_tx_cold && self.state.deferred.settling.is_some();
-        let hands_over = whole || unbounded && (resizes || edits_lines || settling) && !measured;
+        let hands_over = whole || unbounded && (edits_lines || (resizes || settling) && !measured);
         let settles = self.state.deferred.settling == Some(q.node);
         let prev_for_node = if record_tx_cold {
             self.state
@@ -1309,20 +1236,23 @@ impl<T: LayoutTree> Asking<'_, T> {
         } else {
             work.cold_obs.clear();
         }
-        let general = |state: &mut JobState, work: &mut Work, q, budget: &mut Budget| {
+        let general = |state: &mut JobState, work: &mut Work, q: Question, budget: &mut Budget| {
             let (tree, registry) = (self.tree, self.registry);
             let mut asking = Asking {
                 tree,
                 registry,
                 state,
             };
-            if work.record_observations {
-                asking.answer_recorded(work, q, budget)
-            } else {
+            if !work.record_observations {
                 asking.state.deferred.note_declined(q.node);
                 asking.answer_whole(work, q, budget)
+            } else if own_widths {
+                asking.text_widths(work, q, budget)
+            } else {
+                asking.answer_recorded(work, q, budget)
             }
         };
+        let asks_texts = own_widths && unbounded && self.registry.beside_fast_paths;
         #[cfg(debug_assertions)]
         let anew = {
             let (tree, registry) = (self.tree, self.registry);
@@ -1368,6 +1298,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             state: self.state,
             work,
             general: hands_over.then_some(&general),
+            text_widths: asks_texts.then_some(&general),
             #[cfg(debug_assertions)]
             anew: &anew,
             known,

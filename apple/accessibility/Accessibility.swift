@@ -192,6 +192,7 @@ import UIKit
       }
       setSceneTraits(self, view, traits)
       syncExpanded(view, state)
+      restoreCombobox(self, view, id)
       // Under a language read from the right, UIKit mirrors a control and a symbol that have no
       // direction.
       let mirrors = view is UIImageView || view is UIControl && !(view is UITextField)
@@ -891,6 +892,7 @@ import UIKit
     func clearAccessibilityState() {
       stopAccessFocus(self)
       stopPageTurn(self)
+      stopComboboxes(self)
       accessObjects.removeAll()
       presentedStates.removeAll()
       liveRegionCadence.removeAll()
@@ -903,6 +905,8 @@ import UIKit
   }
   private func stopAccessFocus(_: some UIView) {}
   private func stopPageTurn(_: some UIView) {}
+  private func stopComboboxes(_: some UIView) {}
+  private func restoreCombobox(_: some UIView, _: UIView, _: UInt32) {}
   func disposeAccess(_ view: SessionView) { view.clearAccessibilityState() }
   #if STATUS_ANNOUNCEMENTS
     @MainActor func announceBanner(_ view: SessionView, _ id: UInt32) { view.announceOpened(id) }

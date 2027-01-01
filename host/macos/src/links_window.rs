@@ -93,6 +93,12 @@ struct MacPickerFocus {
     swift_sources!(swift; selected.window_commands => [include_str!("../swift/WindowCommands.swift")]
         else "struct MacWindowFade { @inline(__always) mutating func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false } }\n@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
     let windows = selected.multi_window && !selected.origin;
+    let local_origin = selected.origin && selected.account.is_none();
+    swift_sources!(header; local_origin => ["bool exact_origin_view_waiting_for_records(void *);\n"]);
+    hooks! { swift, local_origin;
+        @MainActor "waitingForRecords(_ host: SessionView, _ session: UnsafeMutableRawPointer) -> Bool" =>
+            "host.firstFrameTime == nil && exact_origin_view_waiting_for_records(session)", "false";
+    }
     let restoration = selected.archive_plan.restoration_state;
     if restoration {
         swift_sources!(swift; selected.archive_plan.development => ["let macRestoreWindows = Bundle.main.object(forInfoDictionaryKey: \"ExactRestoreWindows\") as? Bool == true\n"]
@@ -281,7 +287,7 @@ struct MacPickerFocus {
             "withDecodedPlanBytes(planData) { exact_app_create($0.baseAddress, $0.count) }", "nil";
         "destroyMacExactApp(_ app: UnsafeMutableRawPointer)" => "exact_app_destroy(app)";
     }
-    let local = selected.multi_window && selected.origin && selected.account.is_none();
+    let local = selected.multi_window && local_origin;
     if !local {
         hooks! { swift, windows;
             "findAppWindowByTarget(_ app: UnsafeMutableRawPointer?, _ targetId: String) -> UInt64" => [r#"{
@@ -888,8 +894,8 @@ struct MacPointerInput {
     // A Control-click opens a context menu before a control takes it as a press.
     let menus = (selected.context_menus || selected.external_links) && selected.native_hints;
     swift_sources!(swift; keys || selected.pointer || selected.hover || menus || page => [
+        optional(selected.opening_keys, "    if let host = sessionView, host.openingKeys.hold(event, host) { return }\n"),
         "    if let host = sessionView, host.session != nil {\n",
-        optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),
         optional(selected.archive_plan.editor_find, "      if event.type == .keyDown, macEditorFind(host, event) { return }\n"),
         optional(selected.shortcuts, "      if dispatchAppChord(host, event) { return }\n"),
         r#"      if host.shortcutInput.hold(event, host) { return }

@@ -1280,7 +1280,7 @@ pub(crate) fn wire(
         }
         let mut turn = select_template(include_str!("focus-turn.js"), "module", data_module);
         if selection.locale {
-            crate::texts::publish(plan, &mut turn)?;
+            crate::texts::publish(plan, data_module, &mut turn)?;
         }
         let turn = select_template(&turn, "loop", selection.sound_loops);
         let kept = activated && scrolls_placed(plan);

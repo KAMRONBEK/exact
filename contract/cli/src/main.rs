@@ -55,7 +55,7 @@ fn usage() -> String {
     format!("usage:
   {build}
   {preflight}
-  contract check <file.contract> [--json] [--fix] [--stdin] [--stdin-as <path>]
+  contract check <file.contract> [--json] [--fix] [--progress] [--stdin] [--stdin-as <path>]
   contract migrate <file.contract>
   contract symbols <file.contract> [--stdin] [--editor] [--name <exact-name>]
   contract sources <file.contract>
@@ -857,10 +857,10 @@ fn lean(args: &[String]) -> ExitCode {
     }
 }
 
-/// `contract check <file.contract> [--json] [--fix] [--stdin] [--stdin-as <path>]` (`LLP 1223.003` D2).
+/// `contract check <file.contract> [--json] [--fix] [--progress] [--stdin] [--stdin-as <path>]` (`LLP 1223.003` D2).
 fn check_cmd(args: &[String]) -> ExitCode {
     const USAGE: &str =
-        "usage: contract check <file.contract> [--json] [--fix] [--stdin] [--stdin-as <path>]";
+        "usage: contract check <file.contract> [--json] [--fix] [--progress] [--stdin] [--stdin-as <path>]";
     let mut input: Option<String> = None;
     let mut json_mode = false;
     let mut fix_mode = false;
@@ -875,6 +875,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
             }
             "--json" => json_mode = true,
             "--fix" => fix_mode = true,
+            "--progress" => contract_syntax::progress::ask(),
             "--stdin" => stdin_mode = true,
             "--stdin-as" => match it.next() {
                 Some(p) => stdin_as = Some(p.clone()),

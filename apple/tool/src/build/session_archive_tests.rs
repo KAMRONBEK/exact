@@ -310,6 +310,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             pointer_titles: false,
             access_options: false,
             list_rotors: false,
+            combobox: false,
             glass_unions: false,
             window_rotors: false,
             route_motion: false,
@@ -1272,4 +1273,59 @@ fn only_a_hover_pointer_reader_links_the_sample() {
             "{suffix}"
         );
     }
+}
+
+#[test]
+fn combobox_reader_is_only_for_a_text_field_with_suggestions() {
+    for (field, needs) in [
+        ("input", false),
+        ("input role=\"combobox\"", true),
+        ("input role=(open ? \"combobox\" : \"textbox\")", true),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  state open = false\n  view:\n    column:\n      {field} aria-label=\"Fruit\"\n      select aria-label=\"Sort\":\n        option \"A\" value=\"a\"\n")).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, flags) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(
+            flags.iter().any(|s| s.contains("exact_mac_combobox")),
+            needs
+        );
+        let mut product = crate::build::core_product::Selected::default();
+        product
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(
+            product
+                .config
+                .product_rustflags()
+                .contains(&"exact_mac_combobox"),
+            needs
+        );
+        assert_eq!(
+            crate::selection::element_access(&plan, false).contains(&"accessibility/Combobox"),
+            needs
+        );
+    }
+}
+
+#[test]
+fn embedded_combobox_links_the_option_reader() {
+    let plan = contract::compile(
+        "component App:\n  view:\n    input role=\"combobox\" aria-label=\"Command\"\n",
+    )
+    .unwrap();
+    assert!(crate::selection::native_hints(&plan));
+    let app = crate::build::native_session::Host::default()
+        .heading()
+        .field()
+        .accessibility()
+        .native_hints()
+        .command_drain()
+        .emit(&plan)
+        .unwrap();
+    assert!(app.required_cfgs.contains(&"exact_mac_combobox"));
+    assert!(app.header.contains("exact_snapshot_combo_reference"));
+    assert!(app
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("accessibility/Combobox.swift")));
 }

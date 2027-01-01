@@ -23,6 +23,8 @@ pub(in crate::desktop) struct Channels {
     pub input: Sender<Action>,
     pub events: Receiver<Action>,
     pub frames: UnboundedSender<Result<Frame, String>>,
+    #[cfg(feature = "sounds")]
+    pub speaker: sound::Speaker,
 }
 
 impl Channels {

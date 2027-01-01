@@ -19,7 +19,11 @@ use alloc::collections::BTreeMap;
 pub(super) struct Body<'a> {
     tables: [&'a [u8]; ROW_WIDTHS.len()],
     header_slots: [u32; HEADER_SLOT_BITS.len()],
+    /// The bytes that the plan stores.
     pub(super) code: &'a [u8],
+    /// The end of the last body, if it is known here. A pool that shares shapes is longer than
+    /// its bytes, and [`Declaration::check_arguments`] finds each body in it.
+    code_end: u64,
     regions_at: usize,
 }
 
@@ -111,7 +115,7 @@ impl<'a> Body<'a> {
             reader.bytes(8)?;
         }
         let pool_mask = reader.u8()?;
-        if (pool_mask & !0x07) != 0 {
+        if (pool_mask & !crate::code_pool::POOL_BITS) != 0 {
             return Err(PlanError::BadReference {
                 table: "header",
                 row: 0,
@@ -133,6 +137,12 @@ impl<'a> Body<'a> {
         if (pool_mask & 4) != 0 {
             let data_len = reader.count()?;
             reader.bytes(data_len)?;
+        }
+        let mut code_end = code.len() as u64;
+        if (pool_mask & crate::code_pool::SHAPES_BIT) != 0 {
+            let len = reader.count()?;
+            reader.bytes(len)?;
+            code_end = u64::MAX;
         }
 
         let table_count = reader.u8()? as usize;
@@ -192,6 +202,7 @@ impl<'a> Body<'a> {
             tables,
             header_slots,
             code,
+            code_end,
             regions_at,
         })
     }
@@ -297,8 +308,7 @@ impl<'a> Body<'a> {
                 return Err(bad(Refusal::Statement));
             }
             if site.argument.len == 0
-                || u64::from(site.argument.offset) + u64::from(site.argument.len)
-                    > self.code.len() as u64
+                || u64::from(site.argument.offset) + u64::from(site.argument.len) > self.code_end
             {
                 return Err(bad(Refusal::Argument));
             }

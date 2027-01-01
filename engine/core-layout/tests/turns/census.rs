@@ -73,6 +73,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         &[
             "arena",
             "tree",
+            "txn_edited",
             "refused",
             "widths_asked_alone",
             "with_lines",
@@ -188,6 +189,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "may_change",
             "assert_stands",
             "asks_generally",
+            "asks_texts",
             "declines_text",
             "depth",
             "resizes",

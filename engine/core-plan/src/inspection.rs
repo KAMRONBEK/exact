@@ -360,7 +360,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             } else {
                 emit(reason);
             }
-            if controls_need_style && scan.literal(&code_at(b.expr)).is_err() {
+            if controls_need_style && scan.literal_at(p, b.expr, &code_at).is_err() {
                 site(AdmissionSite::Binding(id), "style-binding.computed");
                 refused_layout += 1;
                 c.refused_layout = true;
@@ -368,7 +368,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         } else if words && !apple && key == "style.press_haptic" {
             c.check_press_target = code::selected_press_cue::<SELECT>(p, &b, links.property_mask);
         } else if let Some(rule) = rule {
-            match scan.literal(&code_at(b.expr)) {
+            match scan.literal_at(p, b.expr, &code_at) {
                 Ok(value) => {
                     literals::inspect::<SELECT>(p, links, b, key, rule, value, &mut c, &mut emit)
                 }

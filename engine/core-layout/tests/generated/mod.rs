@@ -968,6 +968,12 @@ fn declarations(
         *coverage.properties.entry(property).or_default() += 1;
         style.push((property, value));
     }
+    // The compiler lets only a block choose among its children (LLP 1186.009, D4).
+    let display = |d| StyleValue::Display(d);
+    let display_of = style.iter().rfind(|(p, _)| *p == StylePropId::DISPLAY);
+    if display_of.is_some_and(|(_, v)| ![Display::Block, Display::None].map(display).contains(v)) {
+        style.retain(|(p, _)| *p != StylePropId::VIEW_THAT_FITS);
+    }
     style
 }
 

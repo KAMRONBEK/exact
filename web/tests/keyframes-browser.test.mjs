@@ -976,8 +976,12 @@ keyframes move:
 keyframes dim:
   from opacity=0.5
   to opacity=0
+keyframes arrive:
+  from opacity=0 transform="translateX(24px)" background-color="#000000"
+  to opacity=1 transform="translateX(0px)" background-color="#ffffff"
 component App:
   state tip = true
+  state many = true
   state ink = true
   state ease = true
   state loop = true
@@ -987,6 +991,8 @@ component App:
   state long = 200
   action toggleTip:
     tip = !tip
+  action toggleMany:
+    many = !many
   action toggleInk:
     ink = !ink
   action toggleEase:
@@ -1004,6 +1010,7 @@ component App:
   view:
     column width=300:
       button "Tip" testId="toggle-tip" press=toggleTip
+      button "Many" testId="toggle-many" press=toggleMany
       button "Ink" testId="toggle-ink" press=toggleInk
       button "Ease" testId="toggle-ease" press=toggleEase
       button "Loop" testId="toggle-loop" press=toggleLoop
@@ -1013,6 +1020,13 @@ component App:
       button "Long" testId="toggle-long" press=toggleLong
       if tip:
         text "tip" -exact-exit-animation="leave 2s linear both"
+      if many:
+        text "pair" animation="appear 300ms linear both, appear 600ms linear both" -exact-exit-animation="leave 2s linear both"
+        text "chain" animation="appear 300ms linear both, appear 300ms linear 400ms" -exact-exit-animation="leave 2s linear both"
+        text "waiting" animation="appear 300ms linear 100ms, appear 300ms linear 400ms" -exact-exit-animation="leave 2s linear both"
+        text "looped" animation="appear 300ms linear both, appear 400ms linear 2" -exact-exit-animation="leave 2s linear both"
+        text "paused" animation="appear 300ms linear 100ms paused" -exact-exit-animation="leave 2s linear both"
+        text "hint" background-color="#ffffff" animation="arrive 300ms linear 100ms" -exact-exit-animation="leave 2s linear both"
       if ink:
         text "ink" background-color="#ffffff" -exact-exit-animation="darken 2s linear both"
         text "plain" -exact-exit-animation="dye 2s linear both"
@@ -1140,6 +1154,37 @@ for (const engine of engines) {
             expect(await page.evaluate(name => document.getAnimations()
               .filter(a => a.animationName && a.effect.target.textContent.trim() === name)
               .map(a => a.effect.getKeyframes().map(frame => frame.opacity)), name), name).toEqual([['0', '1']]);
+          }
+          // Of several entrances of one property, the last that shows at the turn goes on from there.
+          for (const [name, ...steps] of [
+            ['pair', [0, 0.5], [300, 0.75], [600, 1]],
+            // The second waits without a fill, so the first shows until then.
+            ['chain', [0, 0.5], [150, 0.75], [399, 1], [550, 0.5]],
+            // Both wait, so the first to start does.
+            ['waiting', [0, 0.5], [99, 0.5], [250, 0.75], [550, 0.5]],
+            // The last one repeats, and the way back plays over it.
+            ['looped', [0, 0.5], [200, 0.5], [1000, 1]],
+            // One that is paused never gets there.
+            ['paused', [0, 0.5], [500, 0.75], [1e6, 1]],
+          ]) {
+            await look(name, 1e6);
+            expect(await press('many', name, 1000), name).toEqual([[0.5, 0, true]]);
+            await press('many', name, 0);
+            for (const [ms, opacity] of steps) expect(await look(name, ms), `${name} at ${ms}`).toEqual([[opacity, 0, false]]);
+          }
+          // An entrance without a fill holds only what the copy showed during its delay.
+          await look('hint', 1e6);
+          await press('many', 'hint', 1000);
+          await press('many', 'hint', 0);
+          for (const [ms, opacity, shade] of [[0, 0.5, 255], [99, 0.5, 255], [100, 0.5, 0], [250, 0.75, 128], [400, 1, 255]]) {
+            expect(await look('hint', ms), `hint at ${ms}`).toEqual([[opacity, 0, false]]);
+            const [red, x] = await page.evaluate(() => {
+              const el = [...document.querySelectorAll('*')].find(el => el.textContent.trim() === 'hint' && !el.children.length);
+              const {backgroundColor, transform} = getComputedStyle(el);
+              return [Number(backgroundColor.match(/\d+/)[0]), new DOMMatrix(transform).e];
+            });
+            expect(Math.abs(red - shade), `${red} for ${shade} at ${ms}`).toBeLessThan(2);
+            expect(x).toBe(0);
           }
           expect(await look('card', 1e6)).toEqual([[1, 0, false]]);
           expect(await press('card', 'card', 1000)).toEqual([[0.5, 20, true]]);

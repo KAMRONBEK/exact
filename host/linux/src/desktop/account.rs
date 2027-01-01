@@ -564,6 +564,11 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         std::mem::take(&mut self.view.seeks)
     }
 
+    #[cfg(feature = "sounds")]
+    fn sounds(&mut self) -> &mut crate::sounds::Sounds {
+        &mut self.view.sounds
+    }
+
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
     }

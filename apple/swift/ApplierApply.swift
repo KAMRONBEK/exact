@@ -373,7 +373,7 @@ extension SessionView {
     captureListPlacementsHook(self, revision)
     let rowMoves = captureRowMoves(self, revision, whole: whole)
     let displayChanges = nativeDisplayChanges(self, snapshot, revision, movedRoots)
-    let oldGrid = retiringGridMembers(self, revision)
+    let oldGroups = groupChanges(self, revision)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
         try snapshot.applyMeasuring(revision, &scopeTraversals)
@@ -834,7 +834,6 @@ extension SessionView {
       }
     #endif
     applyInputGates(gates, snapshot, effectiveInert, inputInert, projectHidden)
-    bindGrids(self, touched, ancestors, oldGrid)
     #if NAV_CHROME
       let paneBarChanged = joining(joins) {
         syncArrangements(self, revision, moved: navChanged) {
@@ -909,6 +908,7 @@ extension SessionView {
     #endif
     refreshFitDetents(self, frameSet, touched)
     applyNativeAppearances(touched, gates)
+    bindGrids(self, touched, ancestors, gates, oldGroups)
     applyRadioGroups(
       self, snapshot, whole, removed,
       whole ? gates : touched.union(gates).union(frameSet).union(orderSet).union(tailSet))
@@ -1109,8 +1109,8 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func withPlatformPaint<T>(_ nodes: T, _: some SceneRevision) -> T {
   nodes
 }
-@inline(__always) private func retiringGridMembers<T>(_: T, _: Revision) -> Set<UInt32>? { nil }
-@inline(__always) private func bindGrids<T, U>(_: T, _: U, _: U, _: Set<UInt32>?) {}
+@inline(__always) private func groupChanges<T>(_: T, _: Revision) -> Never? { nil }
+@inline(__always) private func bindGrids<T, U>(_: T, _: U, _: U, _: U, _: Never?) {}
 
 @MainActor private func retireKeyboardLook<T>(_: T, _: Snapshot) {}
 @MainActor private func refreshKeyboardLook<T>(_: T, _: Set<UInt32>) {}

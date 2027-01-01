@@ -1,6 +1,6 @@
-check = "cargo check --locked -p exact-linux --bins --features account,camera,commands,script,videos"
+check = "cargo check --locked -p exact-linux --bins --features account,camera,commands,script,sounds,videos"
 
-builds = "Check that the Linux account runners, the camera and the video player compile."
+builds = "Check that the Linux account runners, the camera and the players compile."
 exclusive = ["build-directory"]
 
 gate = false
@@ -13,4 +13,4 @@ requires = [
     "pkg-config --atleast-version=1.14 gstreamer-app-1.0",
 ]
 
-reason = "Compile the account runners, the camera and the video player, which also need libsecret and GStreamer."
+reason = "Compile the account runners, the camera and the video and sound players, which also need libsecret and GStreamer."

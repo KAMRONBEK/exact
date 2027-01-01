@@ -76,7 +76,7 @@
 
   override func refuse(_ message: String) {
     opening = false
-    for view in live { view.presentRefusal(message) }
+    for view in live { showRefusal(message, in: view) }
   }
 
   override func resume() {

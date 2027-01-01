@@ -1106,12 +1106,12 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
       return nil
     }
   #elseif os(watchOS)
-    private static var watchBgDefaultsKey: String {
+    private static func watchBgDefaultsKey() -> String {
       "exact.watch.bg.tasks.\(Bundle.main.bundleIdentifier ?? "dev.exact.watch")"
     }
 
     static func loadWatchPlanner() -> WatchBackgroundPlanner {
-      guard let data = UserDefaults.standard.data(forKey: watchBgDefaultsKey),
+      guard let data = UserDefaults.standard.data(forKey: watchBgDefaultsKey()),
         let tasks = try? JSONDecoder().decode([String: WatchBgTaskEntry].self, from: data)
       else {
         return WatchBackgroundPlanner()
@@ -1121,7 +1121,7 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
 
     private static func saveWatchPlanner(_ planner: WatchBackgroundPlanner) {
       if let data = try? JSONEncoder().encode(planner.tasks) {
-        UserDefaults.standard.set(data, forKey: watchBgDefaultsKey)
+        UserDefaults.standard.set(data, forKey: watchBgDefaultsKey())
       }
     }
 

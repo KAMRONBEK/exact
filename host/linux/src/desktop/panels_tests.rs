@@ -452,7 +452,8 @@ fn a_context_menu_leaves_only_its_own_panel_open() {
         (aim, vec![panel, menu]),
         (words, vec![menu]),
     ] {
-        host.ask_context(hit, [40, 50, 0, 0]).unwrap();
+        host.ask_context(hit, &crate::host::shortcut::Ask::at([40, 50, 0, 0]))
+            .unwrap();
         host.frame().unwrap();
         let open: Vec<_> = host.menus.stack.iter().map(|b| b.root.node).collect();
         assert_eq!(open, shown);

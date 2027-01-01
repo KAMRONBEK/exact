@@ -503,6 +503,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_pointer_titles"),
         (true, "exact_access_options"),
         (true, "exact_list_rotors"),
+        (true, "exact_mac_combobox"),
         (true, "exact_glass_unions"),
         (true, "exact_window_rotors"),
         (true, "exact_accessibility_actions"),
@@ -1188,7 +1189,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_characters, "exact_mac_characters"),
-        (mac && plan.mac_combobox, "exact_mac_combobox"),
+        // UIKit and AppKit share the sparse ComboReference table.
+        (plan.mac_combobox, "exact_mac_combobox"),
         (mac && plan.mac_access_sets, "exact_access_sets"),
         (
             mac && plan.mac_sidebar_sections,

@@ -228,6 +228,8 @@ pub use origin::run_product as run_origin;
 #[cfg(all(feature = "origin", feature = "script"))]
 pub use origin::run_script_product as run_origin_script;
 
+#[cfg(feature = "sounds")]
+mod sound;
 mod start;
 #[cfg(feature = "surfaces")]
 mod surface;
@@ -525,6 +527,8 @@ async fn session(
         input: input.clone(),
         events,
         frames: send.clone(),
+        #[cfg(feature = "sounds")]
+        speaker: Default::default(),
     };
     let worker = thread::spawn(move || {
         if let Err(e) = launch(font, channels) {

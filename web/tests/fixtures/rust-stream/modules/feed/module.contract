@@ -5,4 +5,4 @@ module:
   stream total: number latest-value
   async add(count: number) -> number
   async finish(how: string) -> unit
-  read readers() -> number
+  async readers() -> number

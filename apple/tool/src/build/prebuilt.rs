@@ -234,6 +234,7 @@ impl Recipe {
             (shared || app.pointer_titles, "exact_pointer_titles"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
+            (shared || app.combobox, "exact_mac_combobox"),
             (shared || app.glass_unions, "exact_glass_unions"),
             (shared || app.window_rotors, "exact_window_rotors"),
             (

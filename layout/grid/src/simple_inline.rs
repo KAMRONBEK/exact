@@ -18,11 +18,11 @@ use placer::{search_cells, Cell, Placer};
 use room::{leaves_room, room_for_only_column};
 use support::{
     accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, exceeds_share,
-    fits_unwrapped, follows_content, grow_flexible_track, init_simple_cols,
-    insert_or_reuse_childless, is_simple_space, knows_image_widths, least_height, least_row_height,
-    least_width, limits_read, max_content_sum, positioned_item_offset, record_grid_child_obs,
-    signed_h_margin, simple_item_geometry, solve_childless_item, widths_read, ItemNat,
-    PlacedGridItem, PrebuiltGuard, Took,
+    fits_unwrapped, grow_flexible_track, init_simple_cols, insert_or_reuse_childless,
+    is_simple_space, knows_image_widths, least_height, least_row_height, least_width, limits_read,
+    max_content_sum, positioned_item_offset, record_grid_child_obs, signed_h_margin,
+    simple_item_geometry, solve_childless_item, widths_read, ItemNat, PlacedGridItem,
+    PrebuiltGuard, Took,
 };
 use support::{by_order, has_equal_columns, is_square_tile, tiles_fill_rows, tiles_width};
 
@@ -169,11 +169,16 @@ fn only_flexible_row(style: &BoxStyle, row: usize) -> bool {
 /// Whether an item in flow has none of the features that need the general solver.
 #[inline]
 pub(crate) fn plain_item(info: &NodeInfo<'_>) -> bool {
+    !info.has_text && plain_box(info)
+}
+
+/// The same, whether or not it holds text whose lines the engine breaks.
+#[inline]
+fn plain_box(info: &NodeInfo<'_>) -> bool {
     let style = info.style;
     in_flow(style)
         && style.writing == Writing::default()
         && style.block.is_none()
-        && !info.has_text
         && info.deps.nan_lengths == 0
 }
 
@@ -332,7 +337,6 @@ fn try_answer_cold_grid_intrinsic(
     // question that leaves out the grid's own width or its limits has another answer.
     let reads_width = ctx.tree.deps(ctx.node).reads_basis(0, false);
     let keeps = any_auto_col
-        && cols.iter().any(follows_content)
         && *input
             == IntrinsicInput {
                 epoch: input.epoch,
@@ -399,7 +403,8 @@ fn try_answer_cold_grid_intrinsic(
             continue;
         }
         // A table is at least as wide as its cells, whatever its own width.
-        if !plain_item(&cinfo)
+        if !plain_box(&cinfo)
+            || cold.declines_text(&cinfo)
             || cs.display == Display::Table
             || cs.grid_container.projected_subgrid
             || cs.uses_intrinsic_keyword(0)
@@ -517,8 +522,9 @@ pub(crate) fn try_answer_cold_grid(
         || s.grid_container.auto_flow.axis != GridFlowAxis::Row
         || s.grid.columns.len() > MAX_SIMPLE_COLS
         // The general solver's records of the items let later edits stop at more of them. For few
-        // items that is worth less than the work: it also lays out the boxes around the grid.
-        || !has_columns(s) && info.children.len() > 4 && cold.edits()
+        // items that is worth less than the work: it also lays out the boxes around the grid. A
+        // question that is asked for widths alone keeps no records.
+        || !has_columns(s) && info.children.len() > 4 && cold.edits() && !cold.asks_texts()
     {
         cold.note_misfit(node);
         return None;

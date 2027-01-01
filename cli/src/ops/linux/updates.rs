@@ -31,6 +31,9 @@ pub(super) fn setting(root: &Path, plan: &exact_plan::Plan) -> Result<Option<Set
             "To use @exact/notifications on Linux, omit host.linux.updates from app.json.".into(),
         );
     }
+    if setting.is_some() && api::sounds::used(plan) {
+        return Err(api::sounds::UPDATES.into());
+    }
     setting
         .map(|value| Setting::deserialize(value).map_err(|e| format!("host.linux.updates: {e}")))
         .transpose()

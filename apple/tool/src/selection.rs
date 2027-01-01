@@ -246,6 +246,7 @@ mod tests;
 
 pub fn native_hints(plan: &Plan) -> bool {
     shared_native_hints(plan)
+        || combobox(plan)
         || exact_apple_stamp::classify::unlinked_template(plan).is_some()
         || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)
@@ -1085,8 +1086,8 @@ pub fn image_roots(symbols: &str) -> crate::Result<Vec<&'static str>> {
 mod access;
 use access::names_role;
 pub(crate) use access::{
-    access_disabled, accessibility_focus, disclosures, element_access, may_have_role,
-    radio_segments, scroll_status, status_announcements,
+    access_disabled, accessibility_focus, combobox, disclosures, element_access, may_have_role,
+    page_toolbars, radio_segments, scroll_status, status_announcements,
 };
 pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
 mod keys;

@@ -68,6 +68,8 @@ impl Live {
         let (sent, frames) = unbounded();
         let (named, names) = mpsc::channel();
         let channels = Channels {
+            #[cfg(feature = "sounds")]
+            speaker: Default::default(),
             whole: false,
             opening: None,
             open_web: Box::new(|_| panic!("unexpected web link")),

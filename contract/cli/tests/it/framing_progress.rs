@@ -1,8 +1,12 @@
 //! `EXACT_FRAMING_CENSUS=progress` reports a compile while it runs (LLP 1243.002 D4).
 
+use crate::diagnostics::App;
 use crate::folder::Folder;
 use serde_json::Value;
-use std::process::{Command, Output};
+use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
 
 /// `depth` nested calls that each draw their `children` at four places.
 fn page(depth: usize) -> String {
@@ -36,13 +40,46 @@ component Wrap(a: bool):
     )
 }
 
-fn check(source: &str, census: Option<&str>) -> Output {
-    let app = Folder::app(&[("app.contract", source)]);
+/// `routes` addresses that all open one screen, beside a home tab and an address without a screen.
+fn site(routes: usize) -> String {
+    let rows: String = (0..routes)
+        .map(|i| format!("  r{i} \"/r{i}/:slug\" Screen\n"))
+        .collect();
+    format!(
+        "routes nav:
+  home \"/\" Home
+  bare \"/bare\"
+{rows}
+source load(slug: string) -> string:
+  url \"https://example.invalid/{{slug}}\"
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    text \"Home\"
+component Screen(slug: string):
+  resource item = load(slug) as shape string else empty()
+  view:
+    column:
+      text item
+"
+    )
+}
+
+fn contract(folder: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_contract"));
     command
-        .current_dir(app.parent().unwrap())
-        .args(["check", "app.contract", "--json"])
+        .current_dir(folder)
+        .args(args)
         .env_remove("EXACT_FRAMING_CENSUS");
+    command
+}
+
+fn check(source: &str, census: Option<&str>) -> Output {
+    let app = Folder::app(&[("app.contract", source)]);
+    let mut command = contract(app.parent().unwrap(), &["check", "app.contract", "--json"]);
     if let Some(value) = census {
         command.env("EXACT_FRAMING_CENSUS", value);
     }
@@ -62,6 +99,12 @@ fn split(output: &Output) -> (Vec<Value>, Vec<String>) {
     (records, others)
 }
 
+/// The record of the calls that multiply, which follows the loading of the files.
+fn at_calls(records: &[Value]) -> &Value {
+    assert_eq!(records[1]["ended"], "load", "{records:?}");
+    &records[2]
+}
+
 #[test]
 fn progress_names_each_phase_and_changes_no_other_output() {
     let source = page(5);
@@ -79,7 +122,8 @@ fn progress_names_each_phase_and_changes_no_other_output() {
     assert_eq!(census.stdout, plain.stdout);
     assert_eq!(others, final_census);
     assert!(records.iter().all(|r| r["provisional"] == true));
-    let first = &records[0];
+    // The calls that multiply are known before the first expansion.
+    let first = at_calls(&records);
     assert_eq!(first["site_product"], 1024);
     let calls = first["calls"].as_array().unwrap();
     assert_eq!(calls.len(), 5);
@@ -94,8 +138,10 @@ fn progress_names_each_phase_and_changes_no_other_output() {
         }
     }
     let phases: Vec<&str> = records.iter().filter_map(|r| r["phase"].as_str()).collect();
-    assert_eq!(phases[..2], ["check", "admit"], "{phases:?}");
-    assert_eq!(phases.last(), Some(&"lower"), "{phases:?}");
+    let before = ["load", "check", "analyze", "evaluate", "admit"];
+    assert_eq!(phases[..5], before, "{phases:?}");
+    let after = ["lower", "warnings", "finish"];
+    assert_eq!(phases[phases.len() - 3..], after, "{phases:?}");
     // Each selective expansion follows the record of its pass.
     let selected = records.iter().position(|r| r["phase"] == "select").unwrap();
     assert_eq!(records[selected]["pass"], 1);
@@ -115,7 +161,7 @@ fn progress_names_what_multiplies_in_a_page_that_is_refused() {
         !others.iter().any(|l| l.contains("EXACT_FRAMING_CENSUS")),
         "{others:?}"
     );
-    assert_eq!(records[0]["site_product"], 65_536);
+    assert_eq!(at_calls(&records)["site_product"], 65_536);
     let sites: Vec<u64> = records
         .iter()
         .take_while(|r| r["expanded"].is_null())
@@ -123,13 +169,113 @@ fn progress_names_what_multiplies_in_a_page_that_is_refused() {
         .collect();
     assert!(sites.len() > 1, "{records:?}");
     assert!(sites.windows(2).all(|w| w[1] >= 2 * w[0]), "{sites:?}");
-    let last = records.last().unwrap();
+    let last = records.iter().rfind(|r| !r["expanded"].is_null()).unwrap();
     assert_eq!(last["expanded"], "App");
     assert_eq!(last["components"][0]["name"], "Wrap");
     let leaf = source.lines().position(|l| l.contains("text(")).unwrap() + 1;
     assert_eq!(last["fills"][0]["line"], leaf);
     assert_eq!(last["fills"][0]["copies"], 4_096);
     assert!(last["fills"].as_array().unwrap().len() <= 5);
+}
+
+/// The one record that has `key` with the value `name`.
+fn only<'a>(records: &'a [Value], key: &str, name: &str) -> &'a Value {
+    let mut found = records.iter().filter(|r| r[key] == name);
+    let first = found.next().unwrap_or_else(|| panic!("no {key} {name}"));
+    assert!(found.next().is_none(), "two of {key} {name}: {records:?}");
+    first
+}
+
+/// The names of the phases that ended. Every phase that begins ends, and inner phases end first.
+fn ended_phases<'a>(records: &[&'a Value]) -> BTreeSet<&'a str> {
+    let mut open = Vec::new();
+    let mut names = BTreeSet::new();
+    for record in records {
+        if cfg!(unix) {
+            assert!(record["rss_mib"].as_u64() > Some(0), "{record}");
+        }
+        if let Some(phase) = record["phase"].as_str() {
+            open.push(phase);
+        } else if let Some(ended) = record["ended"].as_str() {
+            assert_eq!(open.pop(), Some(ended), "{records:?}");
+            assert!(record["ms"].is_u64(), "{record}");
+            names.insert(ended);
+        }
+    }
+    assert!(open.is_empty(), "{open:?}");
+    names
+}
+
+#[test]
+fn progress_gives_each_phase_its_time_memory_and_counts() {
+    let app = Folder::app(&[("app.contract", &site(8))]);
+    let build = ["build", "app.contract", "--target", "web", "--dev"];
+    let output = ["--json", "-o", "app.plan"];
+    let plan = app.parent().unwrap().join("app.plan");
+    for args in [
+        vec!["check", "app.contract", "--json"],
+        [&build[..], &output[..]].concat(),
+    ] {
+        let plain = contract(app.parent().unwrap(), &args).output().unwrap();
+        assert!(plain.status.success(), "{plain:?}");
+        assert!(plain.stderr.is_empty(), "{plain:?}");
+        let built = std::fs::read(&plan).ok();
+
+        let progress = contract(app.parent().unwrap(), &args)
+            .arg("--progress")
+            .output()
+            .unwrap();
+        assert_eq!(progress.status, plain.status, "{progress:?}");
+        assert_eq!(progress.stdout, plain.stdout);
+        assert_eq!(std::fs::read(&plan).ok(), built);
+        let (records, others) = split(&progress);
+
+        let all: Vec<&Value> = records.iter().collect();
+        ended_phases(&all);
+
+        let check = only(&records, "phase", "check");
+        assert_eq!(check["routes"], 10);
+        assert_eq!(check["screens"], 9);
+        assert_eq!(check["arms"], 2);
+        let checked = only(&records, "ended", "check");
+        assert_eq!(checked["resources"], 1);
+        let lowered = only(&records, "ended", "lower");
+        assert_eq!(lowered["resources"], 1);
+        let census = others[0].strip_prefix("EXACT_FRAMING_CENSUS ").unwrap();
+        let census: Value = serde_json::from_str(census).unwrap();
+        assert_eq!(lowered["nodes"], census["plan_nodes"]);
+        only(&records, "ended", "load");
+        assert_eq!(
+            records.iter().any(|r| r["ended"] == "encode"),
+            built.is_some()
+        );
+    }
+}
+
+#[test]
+fn a_stopped_compile_keeps_the_records_before_it() {
+    // The largest page that is accepted: most of its compile comes after the first count.
+    let app = Folder::app(&[("app.contract", &page(6))]);
+    let mut child = contract(
+        app.parent().unwrap(),
+        &["check", "app.contract", "--progress"],
+    )
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    let mut kept = Vec::new();
+    while !kept.iter().any(|l: &String| l.contains("\"expanding\"")) {
+        kept.push(lines.next().expect("a count of the expansion").unwrap());
+    }
+    child.kill().unwrap();
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), if cfg!(unix) { None } else { Some(1) });
+    let kept = kept.join("\n");
+    assert!(kept.contains("\"ended\":\"load\""), "{kept}");
+    assert!(kept.contains("\"phase\":\"check\""), "{kept}");
+    assert!(!kept.contains("\"ended\":\"check\""), "{kept}");
 }
 
 /// The refusal needs neither the copies past the look ahead nor the checks after it. One of
@@ -163,4 +309,125 @@ fn a_page_far_past_the_copy_limit_is_refused_after_one_expansion() {
     assert!(expansions
         .iter()
         .all(|r| r["sites"].as_u64() <= Some(8_192)));
+}
+
+/// An app that passes through every phase of the compiler. Its arm for another platform makes a
+/// build for one platform compile a second program.
+const EVERY_PHASE: &str = r#"type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      Wrap(a=true):
+        Wrap(a=true):
+          text "a"
+      row a11y-merge=true:
+        text "one"
+        text "two"
+      Shelf(w=10)
+      Shelf(w=20)
+      if page.platform == "android":
+        text "Android"
+      else:
+        text "Other"
+
+component Wrap(a: bool):
+  slot
+  view:
+    column:
+      if a:
+        children
+      else:
+        children
+
+component Shelf(w: number):
+  state open = false
+  view:
+    column:
+      Badge(w=w)
+      Badge(w=3)
+
+component Badge(w: number):
+  view:
+    column width=w:
+      text "a"
+      text "b"
+"#;
+
+#[cfg(unix)]
+#[test]
+fn progress_covers_every_phase_and_names_the_second_program() {
+    let app = App::new();
+    app.write("app.contract", EVERY_PHASE);
+    app.write("app.ts", "export {}");
+    let tools = super::build_refusals::install_driver(&app);
+    let output = contract(&app.0, &["build", "app.contract", "--target", "android"])
+        .args(["--json", "-o", "app.plan", "--progress"])
+        .env("EXACT_TS_TOOLS_DIR", tools)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let (records, _) = split(&output);
+    let (selected, whole): (Vec<_>, Vec<_>) = records.iter().partition(|r| !r["program"].is_null());
+    assert!(selected.iter().all(|r| r["program"] == "selected"));
+
+    let compile = [
+        "check", "analyze", "evaluate", "rewrite", "admit", "inputs", "select", "lower",
+        "warnings", "prune", "finish",
+    ];
+    assert_eq!(ended_phases(&selected), BTreeSet::from(compile));
+    let mut all = BTreeSet::from(compile);
+    all.extend(["load", "typescript", "encode"]);
+    assert_eq!(ended_phases(&whole), all);
+
+    for program in [&whole, &selected] {
+        let calls = program.iter().filter(|r| r["site_product"].is_u64());
+        assert_eq!(calls.count(), 1, "{program:?}");
+    }
+    let plan = std::fs::metadata(app.0.join("app.plan")).unwrap();
+    let encoded = only(&records, "ended", "encode");
+    assert_eq!(encoded["plan_bytes"], plan.len());
+}
+
+#[test]
+fn progress_covers_the_output_of_an_entry() {
+    let app = Folder::app(&[
+        (
+            "app.contract",
+            "type Props = { value: string }
+component App:
+  view:
+    text \"App\"
+component Card(value: string):
+  view:
+    text value
+",
+        ),
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.test","name":"Test"},
+                "widgets":[{"kind":"widget","component":"Card","props":"Props","refresh":"read",
+                    "families":["systemSmall"],"preview":{"value":"hello"}}]}"#,
+        ),
+    ]);
+    let args = ["build", "app.contract", "--entry", "widget"];
+    let output = contract(app.parent().unwrap(), &args)
+        .args(["--json", "-o", "card.plan", "--progress"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let (records, _) = split(&output);
+    let plan = app.parent().unwrap().join("card.plan");
+    let encoded = only(&records, "ended", "encode");
+    assert_eq!(
+        encoded["plan_bytes"],
+        std::fs::metadata(plan).unwrap().len()
+    );
+
+    let twice = contract(app.parent().unwrap(), &args)
+        .args(["-o", "card.plan", "--progress", "--progress"])
+        .output()
+        .unwrap();
+    assert_eq!(twice.status.code(), Some(2), "{twice:?}");
 }

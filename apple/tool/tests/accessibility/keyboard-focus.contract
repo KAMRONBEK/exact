@@ -73,7 +73,7 @@ component Home(visitId: string):
         for tool in tools key=tool:
           column:
             button tool disabled=(locked && tool == "Code") press=drop(tool)
-      row gap=20:
+      row role="toolbar" aria-label="Options" keydown=hear gap=20:
         if start == 0:
           input id="check" type="checkbox" bind=checked aria-label="Check"
         if start < 2:
@@ -81,11 +81,27 @@ component Home(visitId: string):
         if start < 3:
           link "Help" href="https://example.com"
         button "Next" press=next
-      row:
+      row role=(missing ? "group" : "toolbar") aria-label="Actions":
         if !missing:
           button "Lose" press=lose
         button "Skip" id="next" disabled=missing press=next
         button "Remain" press=next
+      row gap=10:
+        row role="toolbar" aria-label="History" direction="rtl":
+          column inert=(start >= 1):
+            button "Inert" press=next
+          column opacity=(start >= 2 ? 0 : 1):
+            button "Transparent" press=next
+          button "Blocked" pointer-events=(start >= 3 ? "none" : "auto") press=next
+          button "Hidden" display="none" press=next
+          button "First" press=next
+          button "Unavailable" disabled=true press=next
+          button "Second" press=next
+          button "Third" press=next
+        column role="toolbar" aria-label="Align" aria-orientation="vertical":
+          button "Top" press=next
+          button "Middle" press=next
+          button "Bottom" press=next
       column role="grid" aria-label="Files" direction="rtl":
         row role="row":
           row role="gridcell":
@@ -162,6 +178,8 @@ component Home(visitId: string):
 component Deck(visitId: string):
   state hidden = false
   state next = false
+  state mark = false
+  state mute = false
   action hide:
     hidden = true
   action add:
@@ -169,19 +187,35 @@ component Deck(visitId: string):
   view:
     column role="group" aria-label="Deck" padding=40 gap=16:
       button "Start" press=add
-      if !hidden:
-        button "Card" appearance="none" width=128 height=48 press=hide background-color="#ff0000":
-          :focus-visible:
-            background-color="#00ff00"
-            outline="4px solid #ff00ff"
-            opacity=0.75
-            scale=0.9
+      row role="toolbar" aria-label="Cards":
+        if !hidden:
+          button "Card" appearance="none" width=128 height=48 press=hide background-color="#ff0000":
+            :focus-visible:
+              background-color="#00ff00"
+              outline="4px solid #ff00ff"
+              opacity=0.75
+              scale=0.9
+        button "More" popovertarget="more"
+      column id="more" role="menu" popover="auto":
+        button "Add" role="menuitem" press=add
       if next:
         button "Plain" appearance="none" width=128 height=48 press=add background-color="#ff0000"
       button "Finish" appearance="none" width=128 height=48 press=add:
         :focus-visible:
           background-color="#00ff00"
           outline="4px solid #ff00ff"
+      column inert=(!next):
+        row role="toolbar" aria-label="Settings":
+          button "Apply" appearance="none" class=Tool press=add
+          input type="checkbox" bind=mark aria-label="Mark"
+          input type="checkbox" switch bind=mute aria-label="Mute"
+      column opacity=(next ? 1 : 0):
+        row role="toolbar" aria-label="Opacity":
+          button "Visible" press=add
+      column pointer-events=(next ? "auto" : "none"):
+        row role="toolbar" aria-label="Interaction":
+          button "Enabled" press=add
+      text `Mark ${mark} Mute ${mute}`
       list height=80:
         for title in ["One", "Two"] key=title:
           text title

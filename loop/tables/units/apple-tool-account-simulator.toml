@@ -30,6 +30,7 @@ paths = [
   "contract/cli/tests/fixtures/preflight/recorder.contract",
   "contract/cli/tests/fixtures/standard_modules",
   "contract/corpus/segments.contract",
+  "contract/reference/docs/recipes/combobox.md",
   "contract/reference/docs/recipes/tabs.md",
   "contract/tests/fixtures/account",
   "contract/tests/fixtures/section-reorder.contract",

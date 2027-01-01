@@ -721,8 +721,9 @@ whatever the state. An ordered comparison such as `count < 9`, an option
 test or a resource read can keep the view in the shared script.
 With a document per route, a condition that
 also tests the state can leave the view in the shared script. An app with
-fewer than eight routes splits only if it sends data or a request reads the
-route. A guard is asked before its page's view loads, so the browser requests
+fewer than eight routes splits only if it sends data, a request reads the
+route, or it is a client shell with two or more languages and at least 4 KB
+of base texts. A guard is asked before its page's view loads, so the browser requests
 no view that a guard refuses. The file of that view stays public. The first
 page of a tab loads when the tab first shows. A list that shows every tab at
 once needs all of them at the start.
@@ -742,6 +743,12 @@ A derive stays in the first script when something else reads it, such as an
 action, another route's view or a derive that stays. One that computes a
 number, such as `count * 2`, also stays, because every update checks that its
 result is finite. State always stays.
+
+With two or more languages and at least 4 KB of base texts, the
+[texts of a view](../docs/site/pages/contract.md#translated-text) load with it,
+in the language of the page. Texts that several views read can load at the
+start. An app that keeps one script, and a page that a server renders, keep the
+whole base table in it.
 
 A client shell with cookie or browser sign-in can split too. If a guard
 refuses the open page after the login changes, that page closes at once. The

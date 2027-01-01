@@ -95,6 +95,8 @@ mod reads;
 mod shaped;
 #[cfg(any(feature = "pointing", all(target_os = "linux", feature = "desktop")))]
 mod snap;
+#[cfg(feature = "sounds")]
+mod sounds;
 #[cfg(any(
     feature = "app-surfaces",
     all(target_os = "linux", feature = "surfaces")

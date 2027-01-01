@@ -33,11 +33,16 @@ feature inputs. Self-contained compiler and design-tool tests remain runnable.
 ## Finding what multiplies in a compile
 
 `EXACT_FRAMING_CENSUS=1` prints on standard error which components share a compiled body, once the
-plan exists. When a compile runs out of time or memory before that, use `progress`:
+plan exists. When a compile runs out of time or memory before that, use `--progress` with
+`contract check` or `contract build`:
 
 ```sh
-EXACT_FRAMING_CENSUS=progress contract check app.contract --json 2> progress.txt
+contract check app.contract --json --progress 2> progress.txt
 ```
+
+`EXACT_FRAMING_CENSUS=progress` does the same for a compile that another program starts.
+[A build is slow or runs out of memory](../docs/site/pages/pitfalls.md#a-build-is-slow-or-runs-out-of-memory)
+explains the phases and their counts.
 
 Before expansion, a `site_product` record identifies the nested slot calls with the largest
 product of outlet counts in each view. Look at `calls` for the wrappers and `sites` for the
@@ -45,8 +50,8 @@ places where each draws the fill. Ten wrappers with two outlets each give 1,024 
 before sharing or pruning. When only styling differs and the fill can keep its state across
 the change, draw it once and put the condition on the surrounding element.
 
-Each `EXACT_FRAMING_PROGRESS` line is written as the work happens. The last `phase` names what was
-running. The last line with `components` and `fills` names the components with the most instances and
+Each `EXACT_FRAMING_PROGRESS` line is written as the work happens. A `phase` record comes when a
+phase begins and an `ended` record when it ends, with its milliseconds. The last line with `components` and `fills` names the components with the most instances and
 the lines whose content was copied most often. All of these counts are provisional. The census
 follows if the compile finishes.
 

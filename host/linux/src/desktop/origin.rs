@@ -405,6 +405,8 @@ pub(super) struct Display {
     /// Where the turns up to the scene's revision moved videos with `fastSeek`.
     #[cfg(feature = "videos")]
     pub(super) seeks: Vec<(u32, f64)>,
+    #[cfg(feature = "sounds")]
+    pub(super) sounds: Box<crate::sounds::Sounds>,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -465,6 +467,10 @@ impl<D: Store> Backend for Device<D> {
     #[cfg(feature = "videos")]
     fn take_seeks(&mut self) -> Vec<(u32, f64)> {
         std::mem::take(&mut self.view.seeks)
+    }
+    #[cfg(feature = "sounds")]
+    fn sounds(&mut self) -> &mut crate::sounds::Sounds {
+        &mut self.view.sounds
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
@@ -865,6 +871,12 @@ impl Display {
     }
 
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
+        #[cfg(feature = "sounds")]
+        {
+            let now = engine.engine().now_ms();
+            let ops = engine.take_sounds(self.sounds.voices(now));
+            self.sounds.add(engine.engine().plan(), now, ops);
+        }
         let commands = engine.take_host_commands(None);
         self.obey(engine.engine(), commands);
         self.closes |= engine.take_window_close();

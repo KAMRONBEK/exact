@@ -1113,12 +1113,12 @@ Write the keys yourself on native hosts and for virtualized trees. A field that 
 
 ## Toolbars and grids
 
-On the web, macOS, Linux, Windows and Android, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. On iPad with a keyboard, a `role="grid"` has these keys too. To visit each enabled action in order with Tab and in reverse order with Shift+Tab, use `role="group"` as the formatting row below does on iOS. On Android this also works when the buttons are native views.
+On iPad with a keyboard, macOS, Android, Linux, Windows and the web, a `role="toolbar"` and a `role="grid"` are each one Tab stop. The arrows move focus inside the group. Use the same row on iPhone. For a native bar at the bottom of an iOS page, add [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom).
+
+To visit each enabled action in order with Tab and in reverse order with Shift+Tab, use `role="group"`. On Android this also works when the buttons are native views.
 
 ```contract
-type Page = { platform: string }
 component App:
-  resource page = exactPage() as shape Page
   state bold = false
   state day = 2
   action embolden:
@@ -1127,7 +1127,7 @@ component App:
     day = n
   view:
     column gap=8 padding=16:
-      row role=(page.platform == "ios" ? "group" : "toolbar") aria-label="Format" gap=4:
+      row role="toolbar" aria-label="Format" gap=4:
         button "Bold" aria-pressed=bold press=embolden
         button "Plain" disabled=(!bold) press=embolden
         link "Help" href="https://example.com/help"
@@ -1150,7 +1150,7 @@ A `keydown`, `keycapture` or `keyup` action on the group supplies its own naviga
 
 On iPad, the Days grid above starts each row on the right. From day 2, Left moves to day 3 and Right returns to day 2. Home reaches day 1. Set `direction="rtl"` on the grid or on a column around it. If your language picker [changes the layout direction](styles.md#spacing-that-follows-text-direction), the next arrow follows the new order.
 
-On macOS, set `direction="rtl"` on the toolbar or on a column around it to put the first button on the right. In this row, Left moves from Bold to Italic and Right returns to Bold. Home reaches the first remaining button.
+On iPad and macOS, set `direction="rtl"` on the toolbar or on a column around it to put the first button on the right. In this row, Left moves from Bold to Italic and Right returns to Bold. Home reaches the first remaining button.
 
 ```contract
 component App:
@@ -1167,7 +1167,7 @@ On macOS, the one stop of a group follows the [Keyboard Navigation setting](acce
 
 On iPad with a keyboard, removing or disabling the focused button, link, checkbox or switch gives focus to the next available control in the row. If none follows, focus goes back. In a `role="group"` row you can wrap each button in a layout column. In a grid, if the row disappears, Exact tries the same column below and then above. Focus stays inside an open sheet or dialog. To choose another control, call `focus("id")` in the same action. If that control is disabled, Exact still tries the nearest available one. Keyboard recovery leaves VoiceOver focus alone.
 
-In this example, removing Underline gives Code the focus. Removing Code then gives Italic the focus.
+In this example, Tab enters at Bold. Press Right twice to reach Underline. If another control follows the toolbar, Tab moves to that control and Shift-Tab returns to Underline. Press Space or Return on iPad to remove Underline. Code gets the focus. Remove Code and Italic gets the focus.
 
 ```contract
 component App:
@@ -1175,12 +1175,10 @@ component App:
   action drop(name: string):
     tools = tools.filter(tool => tool != name)
   view:
-    row role="group" aria-label="Formatting":
+    row role="toolbar" aria-label="Formatting":
       for tool in tools key=tool:
         button tool press=drop(tool)
 ```
-
-On Android, Linux and Windows, use `role="toolbar"` in place of `role="group"` in the example above.
 
 On the web, a modal dialog can remove the focused toolbar button that opened it. When the dialog closes, the next available button gets focus. If you removed the last button, focus moves back one. In this example, press Enter on Italic and then on Remove. Underline gets focus. Choose Keep instead to return to Italic. To send focus elsewhere, call `focus(id)` after `close("confirm")` in the action.
 
@@ -1208,8 +1206,6 @@ On Android, Tab enters at the last button you focused. If Material has scrolled 
 On Android, group keys and focus recovery apply to pressable controls such as buttons, links, checkboxes and switches. In a button’s `keydown` action, call `preventDefault()` to cancel an arrow move or to stop Enter or Space from pressing the button. This works with or without `tabindex`. When a key moves focus, Exact scrolls the destination into view. Text fields, sliders and links inside a paragraph do not take part.
 
 On Android, Linux and Windows, removing, disabling or setting `aria-hidden=true` on the focused control moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works even when a `keydown` action supplies the keys. Calling `focus(id)` in the action overrides this choice when that element is present and enabled.
-
-iOS accepts `role="toolbar"` only with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For a toolbar that also ships on iOS, write `role=(page.platform == "ios" ? "group" : "toolbar")`, with `resource page = exactPage() as shape Page`.
 
 ## Press a widget on the web
 
@@ -1399,17 +1395,16 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 | Roles | Refused on |
 | --- | --- |
 | `banner`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
-| `article`, `combobox`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
-| `toolbar`, except with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom) | iOS |
+| `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
-| `combobox`, except on a `select` or a single-line `input` with `type="text"` or no `type` | macOS |
+| `combobox`, except on a `select` or a single-line `input` with `type="text"` or no `type` | iOS and macOS |
 | `img` and `image`, except on a button, a link, an `image` or a box that does not scroll | macOS |
 
 For a search field with suggestions, follow the [combobox recipe](../../@main/contract/reference/docs/recipes/combobox.md). Give the field `role="combobox" aria-controls="options"` and the list `id="options" role="listbox"`. Set `aria-expanded` while the list is open and `aria-activedescendant` to the active option’s id. Clear the id when the list closes.
 
-On macOS the field keeps keyboard focus. If `aria-controls` names several elements, AppKit links the field to the first visible listbox in that order. For a command palette, put the same field and list in a `dialog` and handle Escape in the field only while the list is open. A native `select` already has its role and needs no extra attributes.
+On iOS and macOS the field keeps keyboard focus. If `aria-controls` names several elements, Exact uses the first visible listbox in that order. On iOS the field reports the number of results and announces the [active option](accessibility.md#name-the-active-option-while-a-field-keeps-the-focus). For a command palette, put the same field and list in a `dialog` and handle Escape in the field only while the list is open. A native `select` already has its role and needs no extra attributes.
 
-We checked the field, list and active option through AppKit’s accessibility interface. We haven’t checked what VoiceOver says.
+We checked the field, list and active option through the accessibility interfaces of UIKit and AppKit. We haven’t checked what VoiceOver says.
 
 To present several texts as one picture, put `role="img"` and an `aria-label` on the box around them:
 

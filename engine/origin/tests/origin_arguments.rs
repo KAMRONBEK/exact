@@ -8,6 +8,7 @@ use exact_collection_door::CollectionOp;
 use exact_core_plan::{Links, StyleColumn};
 use exact_engine_api::Verdict;
 use exact_engine_origin::{Collecting, CollectionLinks, Origin};
+use exact_plan::collection::{Admission, CollectionPlan};
 use support::*;
 
 const ROWS: &str = r#"type Note = {
@@ -197,4 +198,65 @@ fn an_engine_without_a_link_its_write_argument_needs_is_refused_at_construction(
     world.serve();
     let rows = [("0", "120"), ("120", "wide")].map(|(k, t)| (k.to_owned(), t.to_owned()));
     assert_eq!(world.window(), rows);
+}
+
+/// Long write arguments that differ only in their operands share one body in a native plan. Each
+/// writes the row that the plan with every body in full writes.
+#[test]
+fn a_write_reads_its_argument_from_a_shared_body() {
+    const WRITES: usize = 30;
+    let title = |i: usize| {
+        let arms = (0..60).map(|arm| format!("(draft.length == {arm} ? {i} * {arm} + 7 : {i})"));
+        arms.collect::<Vec<_>>().join(" + ")
+    };
+    let mut source = notes(false);
+    let (mut actions, mut buttons) = (String::new(), String::new());
+    for i in 0..WRITES {
+        let title = title(i);
+        actions += &format!(
+            "  action long{i}:\n    write notes.put(Note(id=\"k{:02}\", title=`${{{title}}}`))\n",
+            i % 20
+        );
+        buttons += &format!("      button \"{i}\" press=long{i} testId=\"long{i}\"\n");
+    }
+    source = once(
+        &source,
+        "  action add:\n",
+        &format!("{actions}  action add:\n"),
+    );
+    source = once(
+        &source,
+        "      list virtualized",
+        &format!("{buttons}      list virtualized"),
+    );
+    let whole = envelope(&source);
+    let opened = CollectionPlan::decode(&whole, Admission::Open).unwrap();
+    let (opened, shared) = opened.share_code_shapes(whole.clone()).unwrap();
+    assert!(opened.plan().shares_code_shapes());
+    assert!(shared.len() * 3 < whole.len(), "{}", shared.len());
+    let mut worlds = [&whole, &shared].map(|bytes| {
+        let mut world = World::from_envelope(bytes, counting(1), 0);
+        world.open();
+        world.serve();
+        world
+    });
+    for i in 0..WRITES {
+        let seen = worlds.each_mut().map(|world| {
+            if i == WRITES / 2 {
+                world.type_draft("seven..");
+            }
+            assert_eq!(world.press(&format!("long{i}")), Verdict::Accepted);
+            world.serve();
+            (world.window(), world.shown_titles())
+        });
+        assert_eq!(seen[0], seen[1], "long{i}");
+        let rows = &seen[1].0;
+        assert_eq!(rows.len(), (i + 1).min(20));
+        let length = if i < WRITES / 2 { 0 } else { 7 };
+        let sum: usize = (0..60)
+            .map(|arm| if arm == length { i * arm + 7 } else { i })
+            .sum();
+        let written = (format!("k{:02}", i % 20), sum.to_string());
+        assert!(rows.contains(&written), "{written:?} in {rows:?}");
+    }
 }

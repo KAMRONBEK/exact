@@ -84,3 +84,16 @@ fn a_shorter_text_in_a_cell_narrows_the_boxes_around_a_new_grid() {
     turn(&mut fresh, root, 150, |_| ());
     assert_eq!(widths(&job, boxes), widths(&fresh, same));
 }
+
+#[test]
+fn a_shorter_text_in_a_cell_narrows_the_boxes_around_the_table() {
+    let new = |words| page(fitted(), shown_as(Display::Flex), block(), words);
+    let (mut job, root, boxes) = new("abcd ab");
+    turn(&mut job, root, 150, |_| ());
+    turn(&mut job, root, 150, |job| {
+        job.txn_set_text(boxes[3], "ab ab".into())
+    });
+    let (mut fresh, root, same) = new("ab ab");
+    turn(&mut fresh, root, 150, |_| ());
+    assert_eq!(widths(&job, boxes), widths(&fresh, same));
+}

@@ -59,6 +59,7 @@ impl SwiftHooks {
             (self.route_motion, "route_motion", "routeMotionWire"),
             (self.keyboard_context, "keyboard_context", "keyboardContext"),
             (self.suggestions, "suggestion", "suggestion"),
+            (self.combobox, "combo_reference", "comboReference"),
         ] {
             if selected {
                 emit_string(prefix, symbol, function, header, registry);

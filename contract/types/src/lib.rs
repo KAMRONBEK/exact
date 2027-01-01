@@ -1117,7 +1117,21 @@ fn check_with_sites(
     } else {
         std::collections::BTreeSet::new()
     };
-    contract_syntax::progress::phase("check", &[("unexpanded", unexpanded.len())]);
+    let phase = contract_syntax::progress::phase("check", || {
+        let rows = called.routes.as_ref().map_or(&[][..], |r| &r.rows);
+        [
+            ("unexpanded", unexpanded.len()),
+            ("routes", rows.len()),
+            (
+                "screens",
+                rows.iter().filter(|r| r.component.is_some()).count(),
+            ),
+            (
+                "arms",
+                contract_syntax::inline::routes::screen_arms(&called),
+            ),
+        ]
+    });
     let (mut expanded, refused) = if !unexpanded.is_empty() {
         contract_syntax::inline::expand_checked_selective(&called, capture_callers, &unexpanded)
     } else if capture_callers {
@@ -1157,6 +1171,7 @@ fn check_with_sites(
     // What lowering lowers: each caller's names renamed apart from what its
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);
+    phase.end(|| expanded.counts());
     let holes = sink.holes;
     if sink.errors.is_empty() {
         selection::drop_unread_fields(&mut types.shapes);

@@ -29,6 +29,7 @@ pub(crate) fn load_admitted(
 ) -> Result<Loaded, Vec<PreflightDiagnostic>> {
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
+    let _phase = contract_syntax::progress::phase("load", || []);
     let EntrySource { key, text } = source;
     if let Some(target) = target {
         cx.page_target = Some(target.to_owned());

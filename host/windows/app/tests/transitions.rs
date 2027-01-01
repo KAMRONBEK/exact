@@ -2,6 +2,8 @@
 #![cfg(feature = "standard")]
 #[path = "transitions/clock.rs"]
 mod clock;
+#[path = "transitions/returning.rs"]
+mod returning;
 mod support;
 use exact_motion::{
     engine::TransformTrack, transform::TransformList, Change, Engine, Property, Transitions, Value,
@@ -1120,11 +1122,13 @@ fn a_removed_button_leaves_only_its_picture() {
             window.click("turn");
             window.wait(250.);
             window.click("turn");
-            assert_eq!(pixel(&window.display, 120, 60), RED);
+            // It goes on from its place in the exit, and takes a press there.
+            assert_eq!(pixel(&window.display, 120, 60), 0xffffff);
             assert_ne!(pixel(&window.display, 150, 60), 0xffffff);
-            window.press(120, 60);
+            window.press(150, 60);
             assert_eq!(window.text("log"), "hit ");
-            window.wait(750.);
+            window.wait(250.);
+            assert_eq!(pixel(&window.display, 120, 60), RED);
             assert_eq!(pixel(&window.display, 150, 60), 0xffffff);
         } else {
             assert_eq!(pixel(&window.display, 120, 60), 0xffffff);

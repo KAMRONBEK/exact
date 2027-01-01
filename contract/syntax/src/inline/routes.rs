@@ -1014,6 +1014,19 @@ fn build_route_arms(
     (arms, index)
 }
 
+/// How many arms the outlet has for the screens of `file`.
+pub fn screen_arms(file: &File) -> usize {
+    let Some(routes) = &file.routes else {
+        return 0;
+    };
+    let rows = routes.rows.iter();
+    let parents: Vec<_> = rows
+        .map(|row| providing_parent(file, routes, row))
+        .collect();
+    let drawn = drawn_rows(file, routes, &parents);
+    drawn.iter().filter(|rows| !rows.is_empty()).count()
+}
+
 /// The routes that the arm of each row draws, in table order. Rows that open the same screen in the
 /// same way share the first one's arm, so the screen is expanded once for all of them. The others
 /// have no routes here. A row whose screen reads its own child routes keeps an arm to itself.

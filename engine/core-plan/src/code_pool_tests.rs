@@ -204,3 +204,47 @@ fn the_presentation_interface_replaces_the_paged_pool() {
     assert_eq!(fixed, expected);
     assert!(!paged.is_code_materialized());
 }
+
+/// Bodies of one shape are walked once at admission, however many bindings use them, and the
+/// report is the one for the same bodies in full.
+#[test]
+fn admission_walks_the_bodies_of_a_shape_once() {
+    let app = |uses: usize| {
+        let mut source = String::from("component App:\n  state n = 0\n  state kind = \"a\"\n");
+        for i in 0..uses {
+            let arms = (0..60).map(|arm| format!("(kind.length == {arm} ? n * {i} : {arm})"));
+            let sum = arms.collect::<Vec<_>>().join(" + ");
+            source += &format!("  action a{i}:\n    n = {sum}\n    kind = \"k{i}\"\n");
+        }
+        source += "  view:\n    column:\n";
+        for i in 0..uses {
+            let arms = (0..60).map(|arm| format!("(kind.length == {arm} ? n * {i} : {arm})"));
+            let sum = arms.collect::<Vec<_>>().join(" + ");
+            source += &format!("      box width=(({sum}) % 90) height=10\n");
+            source += &format!("      button \"{i}\" press=a{i}\n");
+        }
+        contract::compile(&source).unwrap()
+    };
+    let walked = |plan: &Plan| {
+        let mut scan = code::Scan::default();
+        let report = inspect(plan, support::lookup, &mut scan, DYNAMIC).unwrap();
+        (report, scan.instructions)
+    };
+    let mut steps = Vec::new();
+    for uses in [40, 80] {
+        let full = app(uses);
+        let mut shared = full.clone();
+        shared.share_code_shapes();
+        assert!(shared.shares_code_shapes() && !full.shares_code_shapes());
+        let ((expected, before), (report, after)) = (walked(&full), walked(&shared));
+        assert_eq!(report.used, expected.used);
+        assert_eq!(report.missing, expected.missing);
+        steps.push((before, after));
+    }
+    let [(_, few), (before, many)] = steps[..] else {
+        unreachable!()
+    };
+    assert!(many * 5 < before, "{steps:?}");
+    // Each use still reads the operands of its 60 calls and its writes.
+    assert!(many - few < 40 * 2 * 80, "{steps:?}");
+}

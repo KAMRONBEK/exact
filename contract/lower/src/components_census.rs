@@ -149,11 +149,11 @@ impl FramingCensus {
                 })
                 .collect();
             let report = serde_json::json!({
-                "provisional": true, "component": c.name, "site_product": product, "calls": calls,
+                "component": c.name, "site_product": product, "calls": calls,
                 "hint": "Draw children once and put styling conditions on the surrounding element when branch lifetimes allow it."
-            });
-            use std::io::Write as _;
-            let _ = writeln!(std::io::stderr(), "EXACT_FRAMING_PROGRESS {report}");
+            })
+            .to_string();
+            contract_syntax::progress::write(&report[1..report.len() - 1]);
         }
     }
 

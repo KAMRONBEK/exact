@@ -180,6 +180,69 @@ fn walk(app: &mut App, ids: &[&str], steps: &[(&str, &[&str])]) {
 }
 
 #[test]
+fn a_change_deep_in_a_version_chooses_again() {
+    // The first version is a mark of 20 and a label, 8 for each letter, in a box of 100.
+    // Its own padding changes too, also while it is hidden.
+    let mut app = App::open(
+        r#"component App:
+  state label = "abcde"
+  state mark = 20
+  state second = false
+  state edge = 0
+  action pad:
+    edge = 50
+  action unpad:
+    edge = 0
+  action lengthen:
+    label = "abcdefghijkl"
+  action shorten:
+    label = "abcde"
+  action widen:
+    mark = 70
+  action narrow:
+    mark = 20
+  action add:
+    second = true
+  action remove:
+    second = false
+  view:
+    view:
+      button "l" press=lengthen testId="lengthen"
+      button "s" press=shorten testId="shorten"
+      button "w" press=widen testId="widen"
+      button "n" press=narrow testId="narrow"
+      button "a" press=add testId="add"
+      button "r" press=remove testId="remove"
+      button "p" press=pad testId="pad"
+      button "u" press=unpad testId="unpad"
+      view width=100:
+        view -exact-view-that-fits="horizontal":
+          row testId="full" padding-left=edge:
+            view width=mark height=10 flex-shrink=0
+            view:
+              text label white-space="nowrap"
+              if second:
+                view width=90 height=10
+          view height=10 testId="short"
+"#,
+    );
+    let ids = ["full", "short"];
+    assert_eq!(app.shown(&ids), ["full"]);
+    let (full, short): (&[_], &[_]) = (&["full"], &["short"]);
+    let steps = [
+        ("lengthen", short),
+        ("shorten", full),
+        ("widen", short),
+        ("narrow", full),
+        ("add", short),
+        ("remove", full),
+        ("pad", short),
+        ("unpad", full),
+    ];
+    walk(&mut app, &ids, &steps);
+}
+
+#[test]
 fn a_box_in_a_version_counts_with_its_own_first_version() {
     // The outer first version is 40 and the inner box, 100, wide.
     let mut app = App::open(
@@ -551,4 +614,23 @@ fn boxes_in_one_another_all_choose() {
     let mut app = App::open(&source);
     assert_eq!(app.width("inside"), 60.);
     assert_eq!(app.width("last"), 0.);
+}
+
+#[test]
+fn a_box_with_a_width_of_its_own_chooses_inside_a_version_at_once() {
+    let mut app = App::open(
+        r#"component App:
+  view:
+    view width=200:
+      view -exact-view-that-fits="horizontal":
+        view -exact-view-that-fits="horizontal" width=100:
+          view width=160 height=10 testId="wide"
+          view width=80 height=10 testId="fits"
+          view height=10 testId="last"
+      view height=10 testId="below"
+"#,
+    );
+    assert_eq!(app.shown(&["wide", "fits", "last"]), ["fits"]);
+    let below = app.node("below");
+    assert_eq!(app.scene.item(below).unwrap().node.y, 10.);
 }

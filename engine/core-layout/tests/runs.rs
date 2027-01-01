@@ -326,7 +326,8 @@ fn a_page_with_lines_keeps_the_boxes_of_a_new_page() {
 }
 
 /// A growing block is measured, then laid out. The fast paths do both, and leave the row in it,
-/// which holds texts, to the general solver. An edit of the text in the row still ends there.
+/// which holds texts, to the general solver. An edit of the text in the row still ends there. The
+/// new text is as wide as the old one, so no box around it is asked for its widths.
 #[test]
 fn an_edit_after_a_resize_costs_what_one_before_it_does() {
     const GROW: Style = &[(StylePropId::FLEX_GROW, StyleValue::Factor(0x3f80_0000))];
@@ -360,6 +361,7 @@ fn an_edit_after_a_resize_costs_what_one_before_it_does() {
         work
     };
     let before = edit(&mut s, 420, "ab");
+    assert!(before < 19, "{before}");
     for width in [400, 380, 360] {
         edit(&mut s, width, "ab");
         assert_eq!(edit(&mut s, width, "cd"), before, "{width}");

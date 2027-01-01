@@ -853,6 +853,8 @@ pub(in crate::desktop) fn worker_frames(
         input.send(action).unwrap();
     }
     run(Channels {
+        #[cfg(feature = "sounds")]
+        speaker: Default::default(),
         whole: false,
         opening: None,
         open_web: Box::new(|_| panic!("unexpected web link")),

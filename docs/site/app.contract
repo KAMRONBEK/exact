@@ -225,6 +225,7 @@ routes nav:
   docsReferencePitfallsAccessHatches "/docs/reference/pitfalls/access-hatches" render=build
   docsReferencePitfallsWebsites "/docs/reference/pitfalls/websites" render=build
   docsReferencePitfallsDrivingAndTesting "/docs/reference/pitfalls/driving-and-testing" render=build
+  docsReferencePitfallsBuilding "/docs/reference/pitfalls/building" render=build
   contractFunctions "/docs/reference/contract-functions" render=build
   controls "/docs/reference/controls" render=build
   elements "/docs/reference/elements" render=build

@@ -449,7 +449,7 @@ component App:
       box width=80 height=40 border-color="gray" border-width=ring(score, 70, 120)
 ```
 
-The first border starts at 2 and the second at 1. After two presses they are 4 and 2. The same holds for long actions, derives and component arguments. An app with a `collection` keeps every copy.
+The first border starts at 2 and the second at 1. After two presses they are 4 and 2. The same holds for long actions, derives, component arguments and the rows that an action writes to a `collection`.
 
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
@@ -2511,6 +2511,35 @@ Call `setLocale("de")` in an action to choose German. A native app keeps the cho
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`, which has the texts and the formats of that language. It keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+
+In a release build, an app with two or more languages can load the texts of each page with that page. This needs [views that load separately](../../@main/web/REFERENCE.md#loading-client-routes) and messages that together have at least 4 KB of keys and base texts. Messages that the app does not use do not count. For example, once it has enough other messages, this app loads `greeting` only when a person opens the second page:
+
+```json app.json
+{
+  "app": { "id": "com.example.greeting", "name": "Greeting" },
+  "web_routes": { "client_shell": true }
+}
+```
+
+```contract
+routes nav:
+  home "/" render=client
+  hello "/hello" render=client
+
+component App:
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      if top(nav).name == "home":
+        link "Say hello" href="/hello"
+      if top(nav).name == "hello":
+        h1 t("greeting", name="Exact")
+```
+
+With German first in the browser, the app asks for the German texts alone, and the second page appears once they are there. The files are in `exact-texts/<locale>/`. Each has the base text for a key that its language lacks. If a person changes the language, the open page keeps its texts until those of the new language arrive. A pre-rendered page shows its base text without script.
+
+A page that stays open while you publish shows a corrected text when it next loads that view. If the view now uses other keys, the browser opens the page again from the new version, and unsaved state is lost. Deploy the whole `exact-texts/` folder with the pages.
 
 `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and `relativeTime` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS, macOS, Android and a GNOME desktop, times also follow the person’s 12- or 24-hour setting.
 

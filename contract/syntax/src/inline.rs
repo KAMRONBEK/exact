@@ -201,6 +201,17 @@ pub struct Expanded {
     pub certain: bool,
 }
 
+impl Expanded {
+    /// The size of the root for a record of [`crate::progress`].
+    pub fn counts(&self) -> [(&'static str, usize); 3] {
+        [
+            ("nodes", Node::walk(&self.root.view).count()),
+            ("instances", self.instances.len()),
+            ("resources", self.root.resources.len()),
+        ]
+    }
+}
+
 /// A component-owned resource's row in the expanded root.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OwnedRow {

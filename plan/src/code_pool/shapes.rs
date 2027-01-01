@@ -26,8 +26,16 @@ struct Shape {
     values: usize,
     /// Its holes, as a range of bytes of the wire form.
     holes: Range<usize>,
-    /// Whether an instruction with a hole is checked together with the one before it.
+    fits: Fits,
+}
+
+/// How the instructions of a shape depend on the ones around them.
+#[derive(Debug, Default, Clone, Copy)]
+struct Fits {
+    /// An instruction with a hole is checked together with the one before it.
     ordered: bool,
+    /// The step that runs a list callback depends on what the callback does.
+    lists: bool,
 }
 
 /// A body that repeats `shape` with other operands.
@@ -158,9 +166,13 @@ fn refuse(row: usize, field: &'static str) -> PlanError {
 }
 
 impl Shapes {
-    /// Read the wire form. Every shape is walked once: its holes have to be operands of its
-    /// instructions.
-    pub(super) fn new(stored: CodePool, wire: Cow<'static, [u8]>) -> Result<Self, PlanError> {
+    /// Read the wire form for a pool whose stored bytes `code` reads. Every shape is walked once:
+    /// its holes have to be operands of its instructions. [`Self::store`] gives the bytes a place.
+    pub(super) fn new(
+        code: &mut CodeReader<'_>,
+        wire: Cow<'static, [u8]>,
+    ) -> Result<Self, PlanError> {
+        let stored_len = code.len();
         let bytes = &wire[..];
         let mut r = Reader::new(bytes);
         let (shape_count, use_count) = (r.u32()? as usize, r.u32()? as usize);
@@ -182,7 +194,7 @@ impl Shapes {
                 },
                 values: word(row, 2) as usize,
                 holes: start..start + holes.len(),
-                ordered: false,
+                fits: Fits::default(),
             });
         }
         let (mut uses, mut before) = (Vec::<Use>::with_capacity(use_count), 0);
@@ -191,7 +203,7 @@ impl Shapes {
             let row = shapes.get(shape as usize).ok_or(refuse(i, "shape"))?;
             // Uses are in the order of their addresses.
             let earlier = uses.last().map_or(0, Use::end);
-            if at < earlier || (at - before) as usize > stored.len() {
+            if at < earlier || (at - before) as usize > stored_len {
                 return Err(refuse(i, "use"));
             }
             let (values, _) = rows(row.values, 1)?;
@@ -203,7 +215,7 @@ impl Shapes {
                 shape,
                 values,
             });
-            let total = stored.len() as u64 + u64::from(before) + u64::from(len);
+            let total = stored_len as u64 + u64::from(before) + u64::from(len);
             if total > crate::bytes::MAX_COUNT as u64 {
                 return Err(PlanError::BadCount(total as u32));
             }
@@ -212,9 +224,14 @@ impl Shapes {
         if !r.is_empty() {
             return Err(refuse(use_count, "values"));
         }
+        let mut earlier = 0;
         for (i, shape) in shapes.iter_mut().enumerate() {
+            // Shapes are in the order of their addresses, as uses are.
+            if shape.stored.offset < earlier {
+                return Err(refuse(i, "code"));
+            }
             // A use of an empty shape could have the same range as the shape.
-            let body = (stored.range(shape.stored))
+            let body = (code.get(shape.stored))
                 .filter(|body| !body.is_empty())
                 .ok_or(refuse(i, "code"))?;
             let next = uses.partition_point(|u| u.stored() <= shape.stored.offset);
@@ -222,14 +239,15 @@ impl Shapes {
             if uses.get(next).is_some_and(|u| u.stored() < end) {
                 return Err(refuse(i, "code"));
             }
-            shape.ordered = holes_fit(&body, &bytes[shape.holes.clone()], shape.values)
+            earlier = end;
+            shape.fits = holes_fit(&body, &bytes[shape.holes.clone()], shape.values)
                 .ok_or(refuse(i, "holes"))?;
             let before = uses[..next].last().map_or(0, |u| u.before + u.len);
             shape.at = shape.stored.offset + before;
         }
-        let len = stored.len() + before as usize;
+        let len = stored_len + before as usize;
         Ok(Self {
-            stored,
+            stored: CodePool::default(),
             wire,
             shapes,
             uses,
@@ -241,6 +259,10 @@ impl Shapes {
 
     pub(super) fn len(&self) -> usize {
         self.len
+    }
+
+    pub(super) fn store(&mut self, stored: CodePool) {
+        self.stored = stored;
     }
 
     pub(super) fn stored(&self) -> &CodePool {
@@ -348,18 +370,55 @@ impl Shapes {
         Some(body)
     }
 
+    fn used(&self, code: Code) -> Option<&Use> {
+        let used = &self.uses[self.uses_to(code.offset as usize).checked_sub(1)?];
+        (used.at == code.offset && used.len == code.len).then_some(used)
+    }
+
+    /// The shape of the body at `code`, which is `code` itself for a shape. None for any other
+    /// body.
+    pub(super) fn shape(&self, code: Code) -> Option<Code> {
+        let shape = match self.used(code) {
+            Some(used) => &self.shapes[used.shape as usize],
+            None => {
+                let found = self.shapes.binary_search_by_key(&code.offset, |s| s.at);
+                let shape = &self.shapes[found.ok()?];
+                (shape.stored.len == code.len).then_some(shape)?
+            }
+        };
+        Some(Code {
+            offset: shape.at,
+            len: shape.stored.len,
+        })
+    }
+
+    /// Where the stored pool has the instructions of `code`: those of its shape for a use.
+    pub(super) fn stored_at(&self, code: Code) -> Option<Code> {
+        if let Some(used) = self.used(code) {
+            return Some(self.shapes[used.shape as usize].stored);
+        }
+        let mut at = None;
+        self.get_with(code, &LastLock::default(), |c| {
+            at = Some(c);
+            None
+        });
+        at
+    }
+
     /// The shape of the body at `code`, and the instructions that `code` changes, one after
     /// another with a `Return`. With a valid shape these decide whether the body is valid. None
-    /// for any other body, and for one whose instructions have to be read in order.
+    /// for any other body, and for one whose instructions have to be read in order. With `lists`,
+    /// a callback of a list is such an instruction.
     #[cfg(not(exact_text_root))]
     pub(super) fn changed<'a>(
         &'a self,
         code: Code,
+        lists: bool,
         read: impl FnOnce(Code) -> Option<CodeSlice<'a>>,
     ) -> Option<(Code, Vec<u8>)> {
-        let used = &self.uses[self.uses_to(code.offset as usize).checked_sub(1)?];
+        let used = self.used(code)?;
         let shape = &self.shapes[used.shape as usize];
-        if shape.ordered || used.at != code.offset || used.len != code.len {
+        if shape.fits.ordered || lists && shape.fits.lists {
             return None;
         }
         let body = self.fill(used, read)?;
@@ -380,8 +439,9 @@ impl Shapes {
         Some((shape, changed))
     }
 
-    pub(super) fn reader(&self) -> CodeReader<'_> {
-        CodeReader::Shaped(self, Box::new((self.stored.reader(), LastLock::default())))
+    /// Read the bodies while `stored` reads the stored pool.
+    pub(super) fn reader<'a>(&'a self, stored: CodeReader<'a>) -> CodeReader<'a> {
+        CodeReader::Shaped(self, Box::new((stored, LastLock::default())))
     }
 
     /// Append every body in full.
@@ -410,27 +470,27 @@ impl Shapes {
     }
 }
 
-/// Whether each hole is an operand of the body and takes one of `values`. If so, whether the
-/// check of an instruction with a hole depends on the one before it.
-fn holes_fit(body: &[u8], holes: &[u8], values: usize) -> Option<bool> {
+/// Whether each hole is an operand of the body and takes one of `values`.
+fn holes_fit(body: &[u8], holes: &[u8], values: usize) -> Option<Fits> {
     let mut holes = holes
         .chunks_exact(HOLE_WORDS * 4)
         .map(Hole::read)
         .peekable();
-    let mut follows = false;
+    let mut fits = Fits::default();
     for ins in crate::bytecode::instructions(body) {
         let ins = ins.ok()?;
         if jumps(ins.op) {
+            fits.lists |= matches!(ins.op, Opcode::Map | Opcode::Filter);
             continue;
         }
         for (at, width) in places(ins.op) {
             let here = |h: &Hole| (h.pc, h.at, h.width) == (ins.pc, at, width) && h.value < values;
             if holes.next_if(here).is_some() {
-                follows |= ordered(ins.op);
+                fits.ordered |= ordered(ins.op);
             }
         }
     }
-    holes.next().is_none().then_some(follows)
+    holes.next().is_none().then_some(fits)
 }
 
 /// The least bytes of a body worth sharing. A read of a use copies its shape, and a large plan
@@ -593,5 +653,8 @@ pub(super) fn share(pool: &[u8], mut ranges: Vec<Code>) -> Option<Shapes> {
     for (.., values) in &uses {
         wire.extend(values.iter().flat_map(|word| word.to_le_bytes()));
     }
-    Some(Shapes::new(stored.into(), wire.into()).expect("the shapes that were just written"))
+    let mut shapes = Shapes::new(&mut CodeReader::Flat(&stored), wire.into())
+        .expect("the shapes that were just written");
+    shapes.store(stored.into());
+    Some(shapes)
 }

@@ -944,13 +944,16 @@ component App:
 }
 
 #[test]
-fn seeded_an_app_links_the_player_beside_its_modules_only_for_a_video() {
+fn seeded_an_app_links_the_player_beside_its_modules_only_for_a_video_or_a_sound() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let write = |file: &str, text: &str| fs::write(root.join(file), text).unwrap();
     fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
     fs::create_dir(root.join("assets")).unwrap();
     write("assets/clip.mp4", "clip");
+    // One silent frame.
+    let kick = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xBB\0\0\0\x77\x01\0\x02\0\x10\0data\x02\0\0\0\0\0";
+    fs::write(root.join("assets/kick.wav"), kick).unwrap();
     write("modules/meter/linux/lib.rs", "// boundary double");
     let module = "module:\n  async read(name: string) -> string\n";
     write("modules/meter/module.contract", module);
@@ -989,13 +992,19 @@ fn seeded_an_app_links_the_player_beside_its_modules_only_for_a_video() {
             true => "      list virtualized=true height=200 estimated-item-height=48:\n        for note in notes:\n          text note.id height=48\n",
             false => "",
         };
-        for (view, prefix, feature) in [
-            (r#"text "No film""#, "", ""),
-            (video, "videos-", r#"", "videos"#),
+        let still = r#"text "No film""#;
+        let sound = [
+            "sound \"assets/kick.wav\"\n",
+            "    playSound(\"assets/kick.wav\")\n",
+        ];
+        for (view, [file, play], prefix, feature) in [
+            (still, [""; 2], "", ""),
+            (video, [""; 2], "videos-", r#"", "videos"#),
+            (still, sound, "sounds-", r#"", "sounds"#),
         ] {
             write(
                 "app.contract",
-                &format!("{head}component Reader:\n{action}  view:\n    column:\n      button \"Go\" press=go\n      {view}\n{list}"),
+                &format!("{head}{file}component Reader:\n{action}{play}  view:\n    column:\n      button \"Go\" press=go\n      {view}\n{list}"),
             );
             let (app, plan, _) = super::compile(root, false, None).unwrap();
             super::tests::open(&app, &plan, root).unwrap();
@@ -1005,7 +1014,11 @@ fn seeded_an_app_links_the_player_beside_its_modules_only_for_a_video() {
                 (format!("{features}{feature}"), format!("{prefix}{lock}"))
             );
             let packages = super::debian_dependencies(&app, &plan, false);
-            assert_eq!(packages.contains("gstreamer"), view == video, "{packages}");
+            assert_eq!(
+                packages.contains("gstreamer"),
+                !feature.is_empty(),
+                "{packages}"
+            );
         }
     }
 }
@@ -1144,6 +1157,7 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     }
     let turns = exact_core_plan::plan_reads_orientation(plan);
     let videos = api::videos::used(plan);
+    let sounds = api::sounds::used(plan);
     // The sanitizer is in the package that the writer of `copyText` links, so one lockfile fits both.
     for (name, feature, package) in [
         ("camera", sources.camera, sources.camera),
@@ -1154,6 +1168,7 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
         ),
         // It links a client of the X server.
         ("orientation", turns, turns),
+        ("sounds", sounds, sounds),
         ("videos", videos, videos),
     ] {
         if feature {

@@ -1052,7 +1052,10 @@ pub(super) fn project<const MOTION: bool>(
                 let plan = host.engine.plan();
                 motion::Motion::read(*m, plan, scene, companion, node, skip, zero)
             }) {
-                Some(Ok(motion)) => Some(motion.place(scene, companion, node)),
+                Some(Ok(motion)) => {
+                    let address = || host.engine.exit_address(node, item.node.generation);
+                    Some(motion.place(scene, companion, node, address))
+                }
                 Some(Err(why)) => {
                     unread.get_or_insert(why);
                     None

@@ -1,7 +1,7 @@
 check = '''
 set -e
-features="account,activity-trial,commands,orientation,origin,reads,region-provider,signed-live,signed-network,videos"
-cargo test --locked -p exact-linux --lib --features "$features" -- video:: videos:: retry_only_opens
+features="account,activity-trial,commands,orientation,origin,reads,region-provider,signed-live,signed-network,sounds,videos"
+cargo test --locked -p exact-linux --lib --features "$features" -- sound:: video:: videos:: retry_only_opens
 cargo test --locked -p exact-linux --test desktop --features "$features" -- presenters::
 xvfb-run -a cargo test --locked -p exact-linux --lib --features "$features" -- --ignored --test-threads=1 video::cut_tests::window video::feed_tests pair_tests::
 '''
@@ -11,7 +11,7 @@ exclusive = ["build-directory"]
 gate = false
 platform = "linux"
 package = "exact-linux"
-paths = ["host/linux/src/desktop/native/ink", "host/linux/src/desktop/video", "host/linux/api/src/videos.rs", "host/linux/tests/desktop/live_videos.rs", "host/linux/tests/desktop/presenters.rs", "host/linux/trials/gtk/departure", "apps/sdui-demo/app.contract", "apple/tool/tests/video/1080.ts.gz", "apple/tool/tests/video/360.ts.gz", "web/tests/fixtures/video-part/assets/numbers.mp4"]
+paths = ["engine/sounds", "host/linux/src/desktop/account_tests/sound.rs", "host/linux/api/src/sounds.rs", "host/linux/src/desktop/sound.rs", "host/linux/src/desktop/sound_tests.rs", "host/linux/src/sounds.rs", "host/linux/src/desktop/native/ink", "host/linux/src/desktop/video", "host/linux/api/src/videos.rs", "host/linux/tests/desktop/live_videos.rs", "host/linux/tests/desktop/presenters.rs", "host/linux/trials/gtk/departure", "apps/sdui-demo/app.contract", "apple/tool/tests/video/1080.ts.gz", "apple/tool/tests/video/360.ts.gz", "web/tests/fixtures/video-part/assets/numbers.mp4"]
 requires = [
     "command -v xvfb-run",
     "command -v xauth",
@@ -27,4 +27,4 @@ requires = [
     "gst-inspect-1.0 scaletempo",
 ]
 
-reason = "Plays a clip whose frames carry their numbers and reads them at both ends of a part, at a repeat, a jump, a pause and a move. Also plays HLS streams from a server on this computer and reads which rendition the player asks for first. A window on a display of its own plays the addresses of a feed. Another window plays a list of cuts, replaces it and hears of one that it cannot play. Windows with signed updates, live activities and server regions each play a clip to its end. Those with signed updates and live activities also paint `decorations`, which move with typed text. The presenters of those apps tell the build that they link the player and paint ranges. A video of a replaced release cannot reach the next one. An account window with the player starts before its account opens. The other Linux units run no test with the player."
+reason = "Plays a clip whose frames carry their numbers and reads them at both ends of a part, at a repeat, a jump, a pause and a move. Also plays HLS streams from a server on this computer and reads which rendition the player asks for first. A window on a display of its own plays the addresses of a feed. Another window plays a list of cuts, replaces it and hears of one that it cannot play. Windows with signed updates, live activities and server regions each play a clip to its end. Those with signed updates and live activities also paint `decorations`, which move with typed text. The presenters of those apps tell the build that they link the player and paint ranges. A video of a replaced release cannot reach the next one. An account window with the player starts before its account opens. The other Linux units run no test with the player. A press plays declared sounds on a stand-in for the loudspeaker, at their times."

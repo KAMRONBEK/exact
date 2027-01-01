@@ -91,6 +91,7 @@ members = [
     "engine/carrier",
     "engine/js-carrier",
     "engine/cost",
+    "engine/sounds",
     "engine/style",
     "engine/style/api",
     "engine/slice",

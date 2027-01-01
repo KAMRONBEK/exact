@@ -1468,3 +1468,31 @@ fn origin_input_and_modal_blur_link_together() -> Result<()> {
     })?;
     Ok(())
 }
+
+#[test]
+fn combobox_requires_the_native_catalogue_even_without_other_controls() -> Result<()> {
+    let out = tempfile::tempdir()?;
+    let source = out.path().join("app.contract");
+    let app = include_str!("../../tests/origin/outbox.contract")
+        .replace("input value=draft", r#"input role="combobox" value=draft"#);
+    fs::write(&source, app)?;
+    let compiled = contract::compile_path_collection_mapped(&source).unwrap();
+    let archive = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
+    let mut hooks = swift_hooks::SwiftHooks::default();
+    hooks.configure_window_hosts(compiled.plan.plan(), false, false, false, false, false);
+    assert!(hooks.combobox);
+    let command = |catalogue| {
+        origin_product::command(
+            out.path(),
+            (catalogue::target(true), false),
+            (catalogue, "shown"),
+            (false, archive, &hooks),
+        )
+    };
+    let (_, args) = command("rust-native")?;
+    for flag in ["exact_native", "exact_mac_combobox"] {
+        assert!(args.iter().any(|arg| arg.contains(flag)));
+    }
+    assert!(command("rust").is_err());
+    Ok(())
+}

@@ -1,0 +1,152 @@
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+use std::fs;
+
+const RENDERS: [&str; 2] = ["client", "build"];
+const VIEWS: usize = 7;
+const LINES: usize = 24;
+
+type Table = BTreeMap<String, String>;
+
+/// Each view reads `LINES` messages of its own and `shared`.
+fn source(render: &str) -> String {
+    let mut source = "routes nav:\n  v0 \"/\" render=client\n".to_owned();
+    for view in 1..VIEWS {
+        writeln!(source, "  v{view} \"/v{view}\" render=client").unwrap();
+    }
+    source.push_str(
+        "component App:\n  state count = 1\n  action more:\n    count = count + 1\n  action visit(url: string):\n    nav = push(nav, url)\n  view:\n    \
+         main navigationKey=top(nav).id.toString() navigate=visit:\n      button \"More\" press=more\n",
+    );
+    for view in 0..VIEWS {
+        writeln!(
+            source,
+            "      if top(nav).name == \"v{view}\":\n        column:"
+        )
+        .unwrap();
+        writeln!(source, "          text t(\"shared\")").unwrap();
+        for line in 0..LINES {
+            writeln!(source, "          text t(\"v{view}.{line}\")").unwrap();
+        }
+    }
+    source.replace("render=client", &format!("render={render}"))
+}
+
+fn english(text: &str) -> Table {
+    let views = (0..VIEWS).flat_map(|v| (0..LINES).map(move |i| (v, i)));
+    let table = views.map(|(v, i)| (format!("v{v}.{i}"), format!("EN v{v} {i}{text}")));
+    table.chain([("shared".into(), "SHARED".into())]).collect()
+}
+
+fn publish(source: &str, english: &Table) -> Table {
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let config = r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"web_routes":{"client_shell":SHELL}}"#;
+    let shell = source.contains("render=client").to_string();
+    fs::write(
+        request.app.join("app.json"),
+        config.replace("SHELL", &shell),
+    )
+    .unwrap();
+    let strings = request.app.join("strings");
+    fs::create_dir(&strings).unwrap();
+    let write = |tag: &str, table: &Table| {
+        let table = serde_json::to_vec(table).unwrap();
+        fs::write(strings.join(tag), table).unwrap();
+    };
+    write("en.json", english);
+    // German lacks `v2.1`.
+    let mut german = english.clone();
+    german.remove("v2.1");
+    for text in german.values_mut() {
+        *text = text.replace("EN", "DE");
+    }
+    write("de.json", &german);
+    let site = crate::prepare(&request).unwrap();
+    let files = site.files.iter();
+    files
+        .map(|(name, bytes)| (name.clone(), String::from_utf8_lossy(bytes).into_owned()))
+        .collect()
+}
+
+fn names(files: &Table) -> BTreeSet<&str> {
+    let names = files.keys().filter_map(|n| n.strip_prefix("exact-texts/"));
+    names.collect()
+}
+
+#[test]
+fn each_view_has_a_complete_file_in_each_language() {
+    for render in RENDERS {
+        let files = publish(&source(render), &english(" and some more words"));
+        let names = names(&files);
+        let of = |tag: &str| -> BTreeSet<_> {
+            names.iter().filter_map(|n| n.strip_prefix(tag)).collect()
+        };
+        assert_eq!(of("en/"), of("de/"), "{render}");
+        assert!(!names.contains("de.json"), "{render}");
+        let german = |key: &str| -> Vec<Value> {
+            let files = of("de/")
+                .into_iter()
+                .map(|id| &files[&format!("exact-texts/de/{id}")]);
+            let tables = files.map(|text| serde_json::from_str::<Value>(text).unwrap());
+            tables.filter(|table| table.get(key).is_some()).collect()
+        };
+        for table in german("v2.1") {
+            assert_eq!(table["v2.0"], "DE v2 0 and some more words", "{render}");
+            assert_eq!(table["v2.1"], "EN v2 1 and some more words", "{render}");
+            assert!(table.get("v1.0").is_none(), "{render}: {table}");
+        }
+        assert!(!german("v2.1").is_empty(), "{render}");
+        for (name, text) in &files {
+            let own = name.starts_with("exact-texts/") || name == "v2/index.html";
+            assert!(own || !text.contains("EN v2 "), "{render}: {name}");
+        }
+    }
+}
+
+#[test]
+fn a_file_keeps_its_name_until_its_keys_or_placeholders_change() {
+    for render in RENDERS {
+        let (source, table) = (source(render), english(" and some more words"));
+        let first = publish(&source, &table);
+        let reworded = publish(&source, &english(" in other words, as many"));
+        assert_eq!(names(&first), names(&reworded), "{render}");
+        assert_ne!(first, reworded, "{render}");
+
+        let read = "t(\"v2.0\")";
+        let mut renamed = table.clone();
+        renamed.insert("title".into(), renamed["v2.0"].clone());
+        let title = publish(&source.replace(read, "t(\"title\")"), &renamed);
+        assert_ne!(names(&first), names(&title), "{render}");
+
+        let mut counted = table.clone();
+        counted.insert("v2.0".into(), "EN v2 0 {count}".into());
+        let count = source.replace(read, "t(\"v2.0\", count=count.toString())");
+        assert_ne!(names(&first), names(&publish(&count, &counted)), "{render}");
+    }
+}
+
+#[test]
+fn a_small_table_stays_in_the_script() {
+    for render in RENDERS {
+        let mut table = english("");
+        table.values_mut().for_each(|text| *text = "EN".into());
+        let files = publish(&source(render), &table);
+        assert_eq!(names(&files), BTreeSet::from(["de.json"]), "{render}");
+    }
+}
+
+#[test]
+fn a_page_outside_the_split_finds_the_whole_file() {
+    // A small table leaves a page with the script of such a page.
+    let mut table = english("");
+    table.values_mut().for_each(|text| *text = "EN".into());
+    let whole = publish(&source("build"), &table)["index.html"].clone();
+    for (page, kept) in [(whole.as_str(), true), ("<p>EN</p>", false)] {
+        let files = [("index.html", page), ("exact-texts/de.json", "{}")];
+        let mut files = files.map(|(name, text)| (name.into(), text.into())).into();
+        super::drop_whole(&mut files, ["en", "de"].into_iter());
+        assert_eq!(files.contains_key("exact-texts/de.json"), kept);
+    }
+}

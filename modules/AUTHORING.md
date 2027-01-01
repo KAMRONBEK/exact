@@ -4254,6 +4254,38 @@ module's memory until the call returns. Leave room within the 256 MiB limit
 to encode them. If the module runs out of memory or a close hook panics,
 the call fails with `provider panicked` and open streams end with `provider retired`.
 
+A Contract resource can read the stream, and so can
+[`app.ts`](#read-a-stream-in-appts), with the source that reads it on other hosts.
+With the module above as `local/counter`:
+
+```ts
+import { add, total } from "local/counter";
+
+export async function* totals() {
+  for await (const value of total()) yield value;
+}
+
+export async function addOne(): Promise<number> {
+  return add({ count: 1 });
+}
+```
+
+```contract
+component App:
+  mutation added as shape number
+  resource sum = totals() as shape number else empty()
+  action more:
+    send added = addOne()
+  view:
+    column:
+      text `Total ${sum}` testId="total"
+      button "Add" press=more
+```
+
+Leaving the loop closes the stream and runs its `on_close` hooks. If the
+function that opens the stream returns an `Err`, the loop throws an error with
+that text.
+
 If the values come from the browser, such as from a WebSocket, send them from the
 script and let Rust answer the other calls. For a module that also declares
 `read parse(text: string) -> string`:
@@ -4651,7 +4683,8 @@ export async function* packets({room}, {signal}) {
 }
 ```
 
-Both providers work with the same `app.ts`.
+Both providers work with the same `app.ts`. A provider in Rust can serve the web
+too if it needs no thread, as in [Add a stream](#add-a-stream).
 
 ```ts
 import { packets } from "local/link";

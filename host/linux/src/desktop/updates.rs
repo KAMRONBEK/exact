@@ -62,6 +62,9 @@ struct Content {
 
 fn decode(bytes: &[u8], presenter: api::Provider, id: &str) -> Result<Content, String> {
     let (app, plan) = package::decode(bytes, presenter, id)?;
+    if api::sounds::used(&plan) {
+        return Err(api::sounds::UPDATES.into());
+    }
     let catalogue = vector::decode(&app)?;
     vector::symbols(&app.images)?;
     let facts = api::delivery::installed(&app)
@@ -159,7 +162,7 @@ impl Installation {
         Ok(boot.into_host_config(root, directory.to_owned(), SCHEMA, assets))
     }
 
-    fn validate(&self, bytes: &[u8]) -> Result<(), String> {
+    pub(super) fn validate(&self, bytes: &[u8]) -> Result<(), String> {
         #[cfg(all(feature = "vulkan-canvas", feature = "signed-network"))]
         if self.presenter == api::Provider::DrawingActivities {
             return self.drawing(bytes).map(drop);

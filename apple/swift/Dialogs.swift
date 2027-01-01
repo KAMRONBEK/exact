@@ -260,7 +260,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
 
     private func reportStack() {
       retiredPresentation = false
-      if let host { listDialogChanged(host) }
+      if let host {
+        listDialogChanged(host)
+        refreshComboboxes(host)
+      }
       guard let session = host?.session else { return }
       #if DEVELOPMENT
         let witness = argument("--dialog-stack-witness")
@@ -283,7 +286,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     @inline(__always) private func noteRetiredPresentation() {}
     @inline(__always) func publishRetiredStack() {}
     private func reportStack() {
-      if let host { listDialogChanged(host) }
+      if let host {
+        listDialogChanged(host)
+        refreshComboboxes(host)
+      }
     }
   #endif
   /// The dialog is open, and is not one that an earlier close is taking away.
@@ -1422,3 +1428,4 @@ extension SessionView {
 @MainActor @inline(__always) private func retiresAnchor(_: some Any) -> Bool { false }
 
 private func listDialogChanged(_: some UIView) {}
+private func refreshComboboxes(_: some UIView) {}

@@ -1,14 +1,20 @@
 //! The rows, features, commands and opcodes of a plan, each counted under its name.
 use super::*;
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::vm::KeyTable;
-use exact_plan::{Code, CodeSlice, StrId};
+use exact_plan::{bytecode::Instruction, Code, CodeSlice, StrId};
 use AdmissionHost::{AndroidCanvas, AppKit, Gtk};
 
 pub(super) struct Counts {
     pub(super) bodies: KeyTable<usize>,
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     pub(super) modals: BTreeSet<StrId>,
+}
+
+/// Whether the census reads more of an instruction than its operation.
+fn counts_operands(op: Opcode) -> bool {
+    use Opcode::{Call, Command, Send, StoreSlot};
+    matches!(op, Call | Command | StoreSlot | Send)
 }
 
 /// Count references to each body and collect possible literal modal targets.
@@ -135,71 +141,103 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
     });
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     let mut modals = BTreeSet::new();
+    // What the operands of an instruction count for. See `counts_operands`.
+    let mut count_operands = |body: &[u8], i: Instruction, count: usize| {
+        #[cfg(any(exact_core_no_std, exact_core_product))]
+        let _ = body;
+        if i.op == Opcode::Call {
+            calls[i.args[0] as usize] += count;
+        }
+        if i.op == Opcode::Command {
+            let name = p.str(StrId(i.args[0] as u32));
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            if name == "showModal" {
+                // An operand can look like a push. Only the panel walk may
+                // confirm the target, and only real string IDs can match.
+                if let [.., op, a, b, c, d] = body[..i.pc] {
+                    let id = u32::from_le_bytes([a, b, c, d]);
+                    if op == Opcode::Str as u8 && (id as usize) < p.strings.len() {
+                        modals.insert(StrId(id));
+                    }
+                }
+            }
+            let copy = i.args[1] == 1
+                && admits_clipboard(ClipboardSite::Command(name))
+                && (apple || name != COPY_IMAGE || p.module_named(name).is_some());
+            match (name, i.args[1]) {
+                // An unreachable write needs no host command.
+                _ if copy && (!writer || controls()) => {}
+                _ if copy => record("command.copyText", count),
+                ("setSelectionRange", 5) if matches!(host.presenter(), Gtk | AndroidCanvas) => {
+                    record("command.setSelectionRange.affinity", count)
+                }
+                _ if controls() && name != support::ROOT_FONT_COMMAND => {}
+                (name, arity) if host.is_text_export(p, name, arity) => {
+                    if host.counts_text_export(p, &mut export) {
+                        record("command.saveFile.text", count)
+                    }
+                }
+                ("scrollBy", 2) => record("command.scrollBy.page", count),
+                ("requestFullscreen", 0) => record("command.requestFullscreen.window", count),
+                ("openURL", 2) if one_way_url => record("command.openURL.reply", count),
+                ("setSelectionRange", 4) if commands && uikit => {
+                    record("command.setSelectionRange.direction", count)
+                }
+                _ if name.starts_with(exact_plan::REVEAL_THEN) => {
+                    record("command.scrollIntoView.then", count)
+                }
+                _ if name.starts_with(exact_plan::SELECTION_THEN) => {
+                    record("command.setSelectionRange.then", count)
+                }
+                _ if name.starts_with(exact_plan::MOTION_THEN) => {
+                    record("command.motion.then", count)
+                }
+                _ => record(&format!("command.{name}"), count),
+            }
+        }
+        if DATA && i.op == Opcode::StoreSlot && mutation_slots.contains(&SlotsId(i.args[0] as u32))
+        {
+            record("mutations.assigned", count);
+        }
+        if i.op == Opcode::Send {
+            let sources = sources.as_ref();
+            resources::send::<DATA, SELECT>(p, links, sources, &i, count, site, record);
+        }
+    };
+    let mut shapes = BTreeMap::<u32, Vec<(Code, usize)>>::new();
     for (offset, len, count) in code_counts.iter_pairs() {
-        let body = code_at(Code { offset, len });
+        let code = Code { offset, len };
+        if let Some(shape) = p.code_shape(code) {
+            shapes.entry(shape.offset).or_default().push((code, count));
+            continue;
+        }
+        let body = code_at(code);
         scan.walk(&body, |i| {
             opcodes[i.op as usize] += count;
-            if i.op == Opcode::Call {
-                calls[i.args[0] as usize] += count;
-            }
-            if i.op == Opcode::Command {
-                let name = p.str(StrId(i.args[0] as u32));
-                #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-                if name == "showModal" {
-                    // An operand can look like a push. Only the panel walk may
-                    // confirm the target, and only real string IDs can match.
-                    if let [.., op, a, b, c, d] = body[..i.pc] {
-                        let id = u32::from_le_bytes([a, b, c, d]);
-                        if op == Opcode::Str as u8 && (id as usize) < p.strings.len() {
-                            modals.insert(StrId(id));
-                        }
-                    }
-                }
-                let copy = i.args[1] == 1
-                    && admits_clipboard(ClipboardSite::Command(name))
-                    && (apple || name != COPY_IMAGE || p.module_named(name).is_some());
-                match (name, i.args[1]) {
-                    // An unreachable write needs no host command.
-                    _ if copy && (!writer || controls()) => {}
-                    _ if copy => record("command.copyText", count),
-                    ("setSelectionRange", 5) if matches!(host.presenter(), Gtk | AndroidCanvas) => {
-                        record("command.setSelectionRange.affinity", count)
-                    }
-                    _ if controls() && name != support::ROOT_FONT_COMMAND => {}
-                    (name, arity) if host.is_text_export(p, name, arity) => {
-                        if host.counts_text_export(p, &mut export) {
-                            record("command.saveFile.text", count)
-                        }
-                    }
-                    ("scrollBy", 2) => record("command.scrollBy.page", count),
-                    ("requestFullscreen", 0) => record("command.requestFullscreen.window", count),
-                    ("openURL", 2) if one_way_url => record("command.openURL.reply", count),
-                    ("setSelectionRange", 4) if commands && uikit => {
-                        record("command.setSelectionRange.direction", count)
-                    }
-                    _ if name.starts_with(exact_plan::REVEAL_THEN) => {
-                        record("command.scrollIntoView.then", count)
-                    }
-                    _ if name.starts_with(exact_plan::SELECTION_THEN) => {
-                        record("command.setSelectionRange.then", count)
-                    }
-                    _ if name.starts_with(exact_plan::MOTION_THEN) => {
-                        record("command.motion.then", count)
-                    }
-                    _ => record(&format!("command.{name}"), count),
-                }
-            }
-            if DATA
-                && i.op == Opcode::StoreSlot
-                && mutation_slots.contains(&SlotsId(i.args[0] as u32))
-            {
-                record("mutations.assigned", count);
-            }
-            if i.op == Opcode::Send {
-                let sources = sources.as_ref();
-                resources::send::<DATA, SELECT>(p, links, sources, &i, count, site, record);
+            if counts_operands(i.op) {
+                count_operands(&body, i, count);
             }
         });
+    }
+    if p.shares_code_shapes() {
+        // Bodies of one shape have the same operations. Walk one of them, and read from each
+        // only the instructions whose operands count.
+        for bodies in shapes.values() {
+            let total: usize = bodies.iter().map(|(_, count)| count).sum();
+            let mut places = Vec::new();
+            scan.walk(&code_at(bodies[0].0), |i| {
+                opcodes[i.op as usize] += total;
+                if counts_operands(i.op) {
+                    places.push(i.pc);
+                }
+            });
+            for &(code, count) in bodies {
+                let body = code_at(code);
+                for &pc in &places {
+                    count_operands(&body, scan.at(&body, pc), count);
+                }
+            }
+        }
     }
     for (op, n) in Opcode::ALL
         .into_iter()

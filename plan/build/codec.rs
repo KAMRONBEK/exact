@@ -607,8 +607,9 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     pub(crate) fn decode_tables<const ADMITTED: u128, const PAGED: bool>(bytes: &[u8], lent: Option<crate::input::Lending>, snapshot: Option<&str>, terminal: bool, defer_catalogs: bool) -> Result<Plan, PlanError> {
         let (mut plan, deferred_code) = Self::read_tables::<ADMITTED, false>(bytes, lent, snapshot, terminal, PAGED)?;
         if let Some(raw) = deferred_code.filter(|_| PAGED) {
-            plan.validate_admitted_in::<ADMITTED>(&mut crate::code_pool::CodeReader::Flat(raw), defer_catalogs)?;
-            plan.code = crate::code_pool::CodePool::compact(raw);
+            // Refuse a damaged plan before the work of packing its code.
+            plan.validate_admitted_in::<ADMITTED>(&mut plan.code.reader_of(raw), defer_catalogs)?;
+            plan.code.pack(raw);
         } else {
             plan.validate_admitted_in::<ADMITTED>(&mut plan.code.reader(), defer_catalogs)?;
         }
@@ -756,11 +757,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         #[cfg(exact_code_shapes)]
         let code = if pool_mask & crate::code_pool::SHAPES_BIT != 0 {
             let shapes = pool(crate::code_pool::SHAPES_BIT)?;
-            let code = match deferred_code.take() {
-                Some(raw) => crate::code_pool::CodePool::compact(raw),
-                None => code,
-            };
-            if SCHEMA_ONLY { code } else { code.with_shapes(shapes)? }
+            if SCHEMA_ONLY { code } else { code.with_shapes(deferred_code, shapes)? }
         } else {
             code
         };

@@ -14,7 +14,7 @@ use crate::{
         holding, MODULE_POLICY, PANES, READER, ROUTE_TESTS, RUN_TIME_DIAL, SURFACE, TOOLS, WEIGHT,
         WINDOW_MODE,
     },
-    routes, tab_keys,
+    routes, tab_keys, view_texts,
 };
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::{EventKind, Opcode};
@@ -364,6 +364,11 @@ fn split_tx(
         .reduce(LiveRows::common)
         .unwrap_or_default();
     let mut common_bound: Option<BTreeSet<String>> = None;
+    // The loader declares these names, which a view reads from the session.
+    let declared = format!(
+        "let regionViews,regionLoads,regionNavSeq,regionLoad,regionContext,regionEnsureCss,regionValidators,regionRegisterValidators,regionRegisterMutations,regionUrlMap,regionNavPath,loadNav{};",
+        pick(view_texts::heavy(plan), ",$texts")
+    );
     let mut any_written: BTreeSet<String> = BTreeSet::new();
     let mut seen_route_shapes: BTreeSet<(&str, bool, bool, bool)> = BTreeSet::new();
     for doc in tx_docs {
@@ -378,13 +383,11 @@ fn split_tx(
         let html = std::str::from_utf8(files.get(&doc.file).ok_or("Missing tx document")?)
             .map_err(|e| e.to_string())?;
         let script = extract_tx_script(html)?;
-        let probe = script
-            .replacen(
-                TX_BOOT_MARK,
-                "let regionViews,regionLoads,regionNavSeq,regionLoad,regionContext,regionEnsureCss,regionValidators,regionRegisterValidators,regionRegisterMutations,regionUrlMap,regionNavPath,loadNav;",
-                1,
-            )
-            .replacen(crate::tx_opt::TX_COLD_NAV_MARK, "{}", 1);
+        let probe = script.replacen(TX_BOOT_MARK, &declared, 1).replacen(
+            crate::tx_opt::TX_COLD_NAV_MARK,
+            "{}",
+            1,
+        );
         let wrapped = format!("function _s(){{{probe}}}");
         let (bound, written) = chunk_api::session_names(&wrapped)?;
         any_written.extend(written);
@@ -608,6 +611,13 @@ fn split_tx(
     }
     let mut store_mod = |src| regions::chunk(files, src);
     let nav_path = closed_modules.remove(NAV_MODULE_KEY).map(&mut store_mod);
+    let mut texts = view_texts::heavy(plan).then(|| view_texts::Texts::new(plan));
+    if let Some(texts) = &mut texts {
+        for (name, source) in &closed_modules {
+            let keys = texts.keys(source)?;
+            texts.add(name, &keys);
+        }
+    }
     let url_map_json = optional(defer_nav, || crate::tx_opt::literal_url_map_json(plan));
     let template_paths: BTreeMap<_, _> = closed_modules
         .into_iter()
@@ -632,11 +642,27 @@ const loadNav=()=>navMod?Promise.resolve(navMod):(navLoad??=loadRegion(regionNav
     let mut_decl = pick(any_hoisted_mutations, "function regionRegisterMutations(srcs,muts){for(const[s,req]of srcs)if(!sources[s])sources[s]=req;for(const[m,dec,th]of muts)if(!mutations[m].decode){mutations[m].decode=dec;mutations[m].then=th;}}");
     type RouteMeta = (String, BTreeMap<String, String>, Option<regions::Map>);
     let mut route_meta: std::collections::HashMap<(&str, bool), RouteMeta> = Default::default();
-    let cold_start = format!("const tasks=[];if(!coldReady&&name!==coldRoute){{if(!regionLoads.has(coldRoute)){{const cp=regionPaths[coldRoute];if(cp)regionLoads.set(coldRoute,loadRegion(cp).then(m=>{{const f=m.default(regionContext());regionViews.set(coldRoute,f);coldReady=true;{expire}return f;}}).finally(()=>regionLoads.delete(coldRoute)));}}if(regionLoads.has(coldRoute))tasks.push(regionLoads.get(coldRoute));}}if(!regionViews.has(name)){{");
+    // The texts of a view arrive with its template.
+    let apart = texts.is_some();
+    let load_view = |path, name| match apart {
+        true => format!("Promise.all([loadRegion({path}),$T.load({name})]).then(([m])=>"),
+        false => format!("loadRegion({path}).then(m=>"),
+    };
+    let cold_start = format!("const tasks=[];if(!coldReady&&name!==coldRoute){{if(!regionLoads.has(coldRoute)){{const cp=regionPaths[coldRoute];if(cp)regionLoads.set(coldRoute,{0}{{const f=m.default(regionContext());regionViews.set(coldRoute,f);coldReady=true;{expire}return f;}}).finally(()=>regionLoads.delete(coldRoute)));}}if(regionLoads.has(coldRoute))tasks.push(regionLoads.get(coldRoute));}}if(!regionViews.has(name)){{", load_view("cp", "coldRoute"));
     let mut entries = BTreeMap::new();
     for doc in tx_docs {
         let html = std::str::from_utf8(files.get(&doc.file).ok_or("Missing tx document")?)
             .map_err(|e| e.to_string())?;
+        let mut page_texts = String::new();
+        if let Some(texts) = &mut texts {
+            let script = extract_tx_script(html)?;
+            let script = script.replacen(crate::tx_opt::TX_COLD_NAV_MARK, "{}", 1);
+            let own = texts.keys(&script)?;
+            texts.add(view_texts::START, &own);
+            let names = template_paths.keys().map(String::as_str);
+            let object = texts.object(names, Some(&own), census)?;
+            page_texts = format!("const $T={object},$texts=$T.tables;$T.now=$textsNow;");
+        }
         let boot = census
             .boots
             .get_mut(&doc.file)
@@ -665,7 +691,8 @@ const loadNav=()=>navMod?Promise.resolve(navMod):(navLoad??=loadRegion(regionNav
         let css_json = serde_json::to_string(&extract_inlined_classes(html)).unwrap();
         let route_lit = resource::quote(&doc.route_name);
         let tabs_flag = pick(doc.has_inline_tabs, "r._exactTabs=1;");
-        let load = "if(!regionLoads.has(name)){const p=regionPaths[name];if(!p)return Promise.reject(Error('Unknown region: '+name));regionLoads.set(name,loadRegion(p).then(m=>{const f=m.default(regionContext());regionViews.set(name,f);return f;}).finally(()=>regionLoads.delete(name)));}";
+        let load = "if(!regionLoads.has(name)){const p=regionPaths[name];if(!p)return Promise.reject(Error('Unknown region: '+name));regionLoads.set(name,/*view*/{const f=m.default(regionContext());regionViews.set(name,f);return f;}).finally(()=>regionLoads.delete(name)));}"
+            .replace("/*view*/", &load_view("p", "name"));
         let cold = optional(doc_has_keep, || format!("const coldRoute={route_lit};"));
         let ready = pick(doc_has_keep, "coldReady=false,");
         let (start, end) = if doc_has_keep {
@@ -687,6 +714,7 @@ function regionEnsureCss(rows){{let a='';for(const[k,v]of rows)if(!regionCss.has
             "const regionViews=new Map([[{route_lit},coldView]]),regionLoads=new Map();\
 {load_fn}"
         );
+        boot_shim.insert_str(0, &page_texts);
         boot_shim.push_str(&suffix);
         *boot.split.as_mut().ok_or("Missing region boot offset")? += suffix.len();
         let init_expr = defer_nav
@@ -763,6 +791,9 @@ function regionEnsureCss(rows){{let a='';for(const[k,v]of rows)if(!regionCss.has
         }
     }
 
+    if let Some(mut texts) = texts {
+        texts.publish(files);
+    }
     outcome.verified_template_modules = true;
     let mut manifest = regions::manifest(plan, &template_paths, entries);
     manifest["single_session"] = true.into();

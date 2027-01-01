@@ -306,6 +306,16 @@ Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry
 that requires a Core or worker session.
 
+A local collection can accept an edit once its first read has answered
+(LLP 1172.026.006 §4). Until then each window leaves its first revision
+with the engine. The writer wakes the window to show the rows and enable
+input. A window with shortcuts, key listeners or a focus request holds
+opening keys until that frame. Losing focus clears the queue. A refused
+start shows the reason in the window. `first_collection_write_survives_restart`
+holds the first read and reopens the store in a second process.
+`local_notes_windows` checks a second window before its read arrives and
+the refusal shown when a restored window cannot open the store.
+
 The content layout rectangle bounds pointer hits while a toolbar is visible,
 including while AppKit installs it. An empty toolbar in a transparent title bar
 only makes room for the window buttons, so full-size content owns the controls it

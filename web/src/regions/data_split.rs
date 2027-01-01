@@ -18,7 +18,7 @@ use crate::control::{ColdControls, Inert};
 use crate::control_emission::{choose, optional, pick};
 use crate::projection::props::artwork::{pressed, Pressed};
 use crate::route_loading::{holding, PANES};
-use crate::{census::Census, plan::Plan, resource};
+use crate::{census::Census, plan::Plan, resource, view_texts};
 use exact_kernel_style::PropId;
 use exact_plan::RoutesRow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,6 +68,8 @@ fn runtime(
     contexts: &BTreeMap<String, &str>,
     late: &[String; 3],
     inert: Inert,
+    // The texts of each view by file, for a page whose boot loads texts.
+    texts: Option<&str>,
 ) -> String {
     let guarded = guards.is_some();
     // With guards the session names the views (`GUARDED_START`).
@@ -201,10 +203,10 @@ fn runtime(
     };
     format!(
         concat!(
-            "{library}const regionLoaded=globalThis.__exactLoaded=new Map(),regionLoads=Object.create(null);",
-            "{begin}function regionModule(name){{return regionLoads[name]??=import(regionPaths[name])",
-            ".then(m=>{{regionLoaded.set(name,m);return m}},e=>{{delete regionLoads[name];throw Object.assign(e,{{path:regionPaths[name]}})}})}}",
-            "{export}",
+            "{library}const regionLoaded=globalThis.__exactLoaded=new Map(),regionLoads=Object.create(null);{held_texts}",
+            "{begin}function regionModule(name){{return regionLoads[name]??={import}",
+            ".then({module}=>{{regionLoaded.set(name,m);return m}},e=>{{delete regionLoads[name];throw Object.assign(e,{{path:{path}regionPaths[name]}})}})}}",
+            "{export}{take_texts}",
             "{history}",
             "{saved}{context}",
             "{restore}return regionOpening??=Promise.all(routes.map(regionModule)).then({views}=>{{",
@@ -217,6 +219,18 @@ fn runtime(
             "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!{blocked}{waits}){arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
+        // A view is there once its texts are. The failure names the file that did not arrive.
+        held_texts = pick(texts.is_some(), "let regionTexts;"),
+        import = choose(
+            texts.is_some(),
+            "Promise.all([import(regionPaths[name]),regionTexts.load(name)])",
+            "import(regionPaths[name])",
+        ),
+        module = choose(texts.is_some(), "([m])", "m"),
+        path = pick(texts.is_some(), "e.path??"),
+        take_texts = texts.map_or_else(String::new, |ids| {
+            format!("regionTexts=regionScript.parentElement.exactTexts;Object.assign(regionTexts.ids,{ids});")
+        }),
         finish = finish,
         late = late,
         waits = waits,
@@ -338,6 +352,7 @@ fn boot(
     cold: ColdControls,
     markup: &[u8],
     guarded: bool,
+    texts: Option<&str>,
 ) -> String {
     let imports: String = routes
         .iter()
@@ -347,10 +362,19 @@ fn boot(
     let names = serde_json::to_string(&names).unwrap();
     let runtime = resource::quote(runtime);
     let start = pick(guarded, "document.body.exactStart=");
+    let (setup, load) = match texts {
+        Some(texts) => (hold_texts(texts), format!(",texts.open({names})")),
+        None => Default::default(),
+    };
     let open = format!(
-        "{start}Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))"
+        "{start}Promise.all([import({runtime}){imports}{load}]).then(([m])=>m.default(s,{names},d))"
     );
-    capture("", &open, mouse, drawings, cold, markup)
+    capture(&setup, &open, mouse, drawings, cold, markup)
+}
+
+/// The boot asks for the texts beside the modules. The session finds the object on the root.
+fn hold_texts(texts: &str) -> String {
+    format!("const texts=document.currentScript.parentNode.exactTexts={texts};")
 }
 
 /// Tries a boot's failed fetch again through its `go`: after half a second, then after twice as
@@ -464,6 +488,7 @@ fn shell_boot(
     hides: bool,
     below: &Below,
     start: Option<&str>,
+    texts: Option<&str>,
 ) -> String {
     let continuation = super::continuation_declaration(runtime);
     let manifest = crate::sanitize::escape_inline_script(manifest);
@@ -506,11 +531,18 @@ fn shell_boot(
         "const opening=()=>{{const d=codec.routeURL(location.pathname+location.search,true),names=[{first}d.row.name];{asks}{parents}{roots}return names}};"
     ));
     let start = pick(hides, "document.body.exactStart=");
-    let open = concat!(
-        "Promise.resolve().then(()=>{let names;try{names=opening()}",
-        "catch(e){r.removeEventListener('click',d,1);r.textContent=JSON.stringify(e);return}",
-        "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n]))])",
-        ".then(([m])=>m.default(s,names,d,regionPaths))})"
+    let load = pick(texts.is_some(), ",texts.open(names)");
+    if let Some(texts) = texts {
+        setup.push_str(&hold_texts(texts));
+    }
+    let open = format!(
+        concat!(
+            "Promise.resolve().then(()=>{{let names;try{{names=opening()}}",
+            "catch(e){{r.removeEventListener('click',d,1);r.textContent=JSON.stringify(e);return}}",
+            "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n])){load}])",
+            ".then(([m])=>m.default(s,names,d,regionPaths))}})"
+        ),
+        load = load,
     );
     capture(
         &setup,
@@ -805,6 +837,7 @@ pub(crate) fn split(
     let reads = moved && texts.any(|text| text.contains(crate::routes::requests::EARLY_READ));
     let mut early = crate::media::parts(media, false, sources).to_vec();
     early.extend([("split-reads", reads), ("split-start", true)]);
+    early.extend(view_texts::parts(true));
     let standalone = &plan.facts.app_module;
     let providers = &plan.facts.modules;
     let app = if providers.bundled_app_ts {
@@ -821,6 +854,12 @@ pub(crate) fn split(
     if let Some(library) = library.as_mut().filter(|_| guarded && !apart) {
         *library = ask_first(library)?.into();
     }
+    let mut texts = (view_texts::form(plan, census.data_regions) == view_texts::Form::Boot)
+        .then(|| view_texts::Texts::new(plan));
+    let mut keys = BTreeMap::new();
+    if let (Some(texts), Some(library)) = (&texts, &library) {
+        keys.insert(view_texts::START, texts.keys(library)?);
+    }
     let mut region_files = Files::new();
     let mut templates = BTreeMap::new();
     for (route, module) in &mut modules {
@@ -831,22 +870,33 @@ pub(crate) fn split(
         if guarded && route.starts_with(START) {
             module = ask_first(&module)?;
         }
+        if let Some(texts) = &texts {
+            // The start of a document is there before any view.
+            let name = pick(!route.starts_with(START), *route);
+            let read: &mut BTreeSet<_> = keys.entry(name).or_default();
+            read.extend(texts.keys(&module)?);
+        }
         templates.insert(*route, chunk(&mut region_files, module));
     }
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (name, view) in &views {
         let name = name.as_str();
         if let Some(group) = name.strip_prefix(GROUP) {
-            templates.insert(
-                name,
-                chunk(
-                    &mut region_files,
-                    select_parts(view, true, &early, app)?.into_owned(),
-                ),
-            );
+            let module = select_parts(view, true, &early, app)?.into_owned();
+            if let Some(texts) = &texts {
+                keys.insert(name, texts.keys(&module)?);
+            }
+            templates.insert(name, chunk(&mut region_files, module));
             for member in group.split('+') {
                 groups.entry(member).or_default().push(name);
             }
+        }
+    }
+    if let Some(texts) = &mut texts {
+        let start = keys.remove(view_texts::START).unwrap_or_default();
+        texts.add(view_texts::START, &start);
+        for (name, keys) in &keys {
+            texts.add(name, &(keys - &start));
         }
     }
     let manifest = serde_json::to_string(&templates).unwrap();
@@ -866,6 +916,11 @@ pub(crate) fn split(
     let mut contexts = below.contexts();
     contexts.retain(|_, name| views.contains_key(*name));
     let press = crate::press_keys::held(plan, false).unwrap_or_default();
+    // The one document of a shell names the files of every view, any other document its own.
+    let ids = (texts.as_ref()).map(|texts| match shell {
+        true => "{}".to_owned(),
+        false => serde_json::to_string(&texts.ids).unwrap(),
+    });
     let mut source = runtime(
         library.as_deref(),
         &press,
@@ -883,6 +938,7 @@ pub(crate) fn split(
         &contexts,
         &late.unwrap_or_default(),
         Inert::for_plan(plan),
+        ids.as_deref(),
     );
     if !shell {
         source.insert_str(0, &format!("const regionPaths={manifest};"));
@@ -909,7 +965,8 @@ pub(crate) fn split(
             .unwrap_or_default();
         let Some(template) = templates.get(route) else {
             // Give the inline activation the same root as the module.
-            let parts = crate::media::parts(cold.media, true, cold.early.sources);
+            let mut parts = crate::media::parts(cold.media, true, cold.early.sources).to_vec();
+            parts.extend(view_texts::parts(false));
             let body = activation_body(html, range.clone(), &file)?;
             let inline = format!(
                 "{}const r=document.currentScript.parentElement;document.currentScript.remove();{press}{}{}",
@@ -963,12 +1020,38 @@ pub(crate) fn split(
         let boot = if let Some(codec) = &census.shell_codec {
             let codec = if cold.launch { LAUNCH_CODEC } else { codec };
             let start = starts.get(file.as_str()).copied().filter(|_| apart);
+            let names = texts.iter().flat_map(|t| t.ids.keys().map(String::as_str));
+            let object = (texts.as_ref()).map(|t| t.object(names, None, census));
+            let object = object.transpose()?;
             shell_boot(
-                plan, &runtime, &manifest, codec, mouse, drawings, cold, markup, guarded, &below,
+                plan,
+                &runtime,
+                &manifest,
+                codec,
+                mouse,
+                drawings,
+                cold,
+                markup,
+                guarded,
+                &below,
                 start,
+                object.as_deref(),
             )
         } else {
-            boot(&runtime, &routes, mouse, drawings, cold, markup, guarded)
+            let names = routes.iter().map(|(name, _)| *name);
+            let names = names.chain([view_texts::START]);
+            let object = (texts.as_ref()).map(|t| t.object(names, None, census));
+            let object = object.transpose()?;
+            boot(
+                &runtime,
+                &routes,
+                mouse,
+                drawings,
+                cold,
+                markup,
+                guarded,
+                object.as_deref(),
+            )
         };
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
@@ -991,6 +1074,9 @@ pub(crate) fn split(
     }
     census.regions = Some(manifest);
     files.append(&mut region_files);
+    if let Some(mut texts) = texts {
+        texts.publish(files);
+    }
     Ok(outcome)
 }
 

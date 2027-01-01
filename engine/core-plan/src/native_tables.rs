@@ -703,6 +703,7 @@ native_readers! {
         "intersections" => [intersections],
         "frame-moves" => [frame_moves],
         "gtk-video" => [gtk_video],
+        "window-sounds" => [window_sounds],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -738,6 +739,8 @@ impl NativeTables {
             "command.fastSeek" if self.gtk_video => true,
             #[cfg(feature = "gtk-video")]
             _ if self.gtk_video && PLAYER_EVENTS.iter().any(|row| row.1 == key) => true,
+            #[cfg(feature = "window-sounds")]
+            _ if self.window_sounds && crate::support::sound(key) => true,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
@@ -942,6 +945,13 @@ impl NativeTables {
     #[cfg(feature = "gtk-video")]
     pub const fn with_gtk_video(mut self) -> Self {
         self.gtk_video = true;
+        self
+    }
+
+    /// A presenter that plays the declared sounds.
+    #[cfg(feature = "window-sounds")]
+    pub const fn with_sounds(mut self) -> Self {
+        self.window_sounds = true;
         self
     }
 

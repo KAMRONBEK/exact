@@ -482,6 +482,7 @@ impl Host {
         hooks.field_length = selection::field_length(plan);
         hooks.vertical_input = exact_core_link::plan_uses_vertical_input(plan);
         hooks.list_rotors = exact_core_plan::list_rotors(plan);
+        hooks.combobox = selection::combobox(plan);
         hooks.glass_unions = exact_core_plan::glass_unions(plan);
         hooks.window_rotors = exact_core_plan::window_rotors(plan);
         hooks.keyboard_context = selection::keyboard_context(plan);
@@ -592,6 +593,7 @@ impl Host {
                 (hooks.text_line_ink, "exact_text_line_ink"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
+                (hooks.combobox, "exact_mac_combobox"),
                 (hooks.glass_unions, "exact_glass_unions"),
                 (hooks.window_rotors, "exact_window_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
@@ -693,6 +695,7 @@ impl Host {
         hooks.gesture_companions(plan, false, files);
         files.element_actions();
         files.swift(hooks.list_rotors, "accessibility/ListRotors");
+        files.swift(hooks.combobox, "accessibility/Combobox");
         files.swift(hooks.glass_unions, "glass/GlassUnions");
         files.swift(hooks.window_rotors, "accessibility/RotorWindow");
         files.swift(hooks.window_rotors, "accessibility/WindowRotors");

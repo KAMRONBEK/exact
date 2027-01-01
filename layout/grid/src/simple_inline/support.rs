@@ -144,7 +144,7 @@ pub(crate) fn prepare_grid_frame_for_pool(f: &mut GridFrame) -> bool {
 
 /// Whether the content of a column decides its width while a grid is asked for its own: a flexible
 /// column of a factor of 1 or more, or one that is as wide as its min-content.
-pub(super) fn follows_content(track: &crate::tracks::Track) -> bool {
+fn follows_content(track: &crate::tracks::Track) -> bool {
     use crate::tracks::{Breadth, ONE_FR};
     !matches!(track.min, Breadth::MaxContent)
         && (track.max == Breadth::MinContent || track.weight() >= ONE_FR)
@@ -1228,7 +1228,7 @@ pub(super) fn item_widths(
         || !ratio_neutral
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
-        || info.has_text
+        || cold.declines_text(&info)
         || info.deps.nan_lengths != 0
     {
         return None;
@@ -1240,7 +1240,7 @@ pub(super) fn item_widths(
             min_content: if limit_lets_shrink(s) { min } else { width },
             max_content: width,
         }
-    } else if !info.children.is_empty() {
+    } else if !info.children.is_empty() || info.has_text {
         // A height around the grid can break a column's lines and widen it.
         if holds_wrapping_column(tree, ctx.arena, node) {
             return None;

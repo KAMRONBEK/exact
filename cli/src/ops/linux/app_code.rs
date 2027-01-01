@@ -58,6 +58,9 @@ pub(super) fn app_code_host(
         if api::videos::used(plan) {
             f.push("videos");
         }
+        if api::sounds::used(plan) {
+            f.push("sounds");
+        }
         if api::clock(bound, plan) {
             f.push("wall-clock");
         }

@@ -372,6 +372,8 @@ impl CoreLayoutDriver {
         // A box inside a version needs layouts of its own to be measured and to choose.
         #[cfg(exact_view_that_fits)]
         let mut choices = MEASURED_PASSES * self.choosing_depth();
+        #[cfg(exact_view_that_fits)]
+        let mut places = Vec::new();
         let (mut pass, mut passes, mut first) = (1, 1, true);
         loop {
             let res = self
@@ -492,6 +494,13 @@ impl CoreLayoutDriver {
                 && self.fit_slots(&mut root_specs, &mut dirty_emit, &mut dirty_seen);
             #[cfg(not(exact_native_slots))]
             let resized = false;
+            // In the last round before the limit, a version that is taken back could not grow to its
+            // full width again, and would seem to fit.
+            #[cfg(exact_view_that_fits)]
+            let resized = resized
+                | (!dirty_emit.is_empty()
+                    && pass + 1 < MEASURED_PASSES
+                    && self.measure_hidden_again(&mut places)?);
             if !self
                 .refresh_observations(slices, &mut dirty_emit, &mut released, &mut before, pass)
                 .await?
@@ -503,7 +512,20 @@ impl CoreLayoutDriver {
                 self.start_again()?;
                 released.clear();
                 before.clear();
+                #[cfg(exact_view_that_fits)]
+                places.clear();
                 pass = 0;
+            }
+            // The widths of versions can follow the insets. While an inset can still get smaller, no
+            // choice binds.
+            #[cfg(exact_view_that_fits)]
+            if pass < MEASURED_PASSES {
+                chosen.clear();
+                choices = MEASURED_PASSES * self.choosing_depth();
+            }
+            #[cfg(exact_view_that_fits)]
+            if choices > 0 {
+                self.measure_versions(true)?;
             }
             pass += 1;
             passes += 1;
@@ -513,8 +535,6 @@ impl CoreLayoutDriver {
                 self.note_unsettled()?;
             }
         }
-        #[cfg(exact_view_that_fits)]
-        self.settle_versions();
         let mut i = 0;
         while let Some(&slot) = dirty_emit.get(i) {
             if i % 32 == 0 {

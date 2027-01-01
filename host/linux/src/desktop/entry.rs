@@ -216,6 +216,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let turns = cfg!(feature = "orientation").then_some(api::ORIENTATION);
     let surface = cfg!(feature = "surfaces").then_some(api::surfaces::PART);
     let video = cfg!(feature = "videos").then_some(api::videos::PART);
+    let sounds = cfg!(feature = "sounds").then_some(api::sounds::PART);
     let streams = cfg!(feature = "event-streams").then_some(api::STREAMS);
     let sockets = cfg!(feature = "socket-streams").then_some(api::SOCKETS);
     let clock = cfg!(feature = "wall-clock").then_some(api::CLOCK);
@@ -242,6 +243,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
         .chain(links)
         .chain(turns)
         .chain(video)
+        .chain(sounds)
         .chain(streams)
         .chain(sockets)
         .chain(clock)

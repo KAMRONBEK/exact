@@ -6,6 +6,8 @@ use exact_plan::{bytecode::Instruction, BindingsRow, Code, Opcode, Plan, Stdlib,
 pub(crate) struct Scan {
     #[cfg(test)]
     pub instructions: usize,
+    /// The last operation of each shape that [`Self::literal_at`] has read, by its address.
+    computed: alloc::collections::BTreeMap<u32, Opcode>,
 }
 
 pub(crate) fn any_instruction(plan: &Plan, mut pred: impl FnMut(Instruction) -> bool) -> bool {
@@ -288,6 +290,39 @@ impl Scan {
             }
             f(i);
         }
+    }
+
+    /// The instruction at `pc`, which starts one.
+    pub fn at(&mut self, bytes: &[u8], pc: usize) -> Instruction {
+        #[cfg(test)]
+        {
+            self.instructions += 1;
+        }
+        let step = Self::instructions(&bytes[pc..]).next();
+        Instruction {
+            pc,
+            ..step.expect("a validated place")
+        }
+    }
+
+    /// [`Self::literal`] of the body at `code`. The operations of a computed one are the same in
+    /// each body of its shape, so they are read once for all of these.
+    pub fn literal_at<'a>(
+        &mut self,
+        p: &Plan,
+        code: Code,
+        code_at: &impl Fn(Code) -> exact_plan::CodeSlice<'a>,
+    ) -> Result<Value, ExpressionError> {
+        if let Some(shape) = p.code_shape(code) {
+            if let Some(&op) = self.computed.get(&shape.offset) {
+                return Err(ExpressionError::Opcode(op));
+            }
+            if let Err(ExpressionError::Opcode(op)) = self.literal(&code_at(shape)) {
+                self.computed.insert(shape.offset, op);
+                return Err(ExpressionError::Opcode(op));
+            }
+        }
+        self.literal(&code_at(code))
     }
 
     pub fn literal(&mut self, bytes: &[u8]) -> Result<Value, ExpressionError> {

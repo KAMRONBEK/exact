@@ -807,9 +807,11 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         let apple = selected.collection;
         assert!(!selected.code.paged);
         assert!(!selected.code.rereads && !selected.bundle_version);
+        assert!(!selected.code.code_shapes);
         let updated = selected.with_updates(true);
         assert!(updated.code.paged);
         assert!(updated.code.rereads && updated.code.shared_answers);
+        assert!(updated.code.code_shapes);
         assert!(updated.bundle_version);
         let mut large = compiled.plan.plan().clone();
         large

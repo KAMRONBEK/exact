@@ -372,7 +372,10 @@ pub(crate) fn script(
     let initial = js.len();
     for (i, id) in reached.iter().enumerate() {
         census.record(format!("slot {id}"), "script");
-        let init = crate::resource::sources::initial(plan, *id, census);
+        let mut init = crate::resource::sources::initial(plan, *id, census);
+        if crate::texts::writes(plan).any(|slot| slot == *id) {
+            init = crate::texts::first(plan, census, init);
+        }
         if !persisted_slots.is_empty() && adoption_inputs.defaults.contains(id) {
             write!(published, "s{i}={init};").unwrap();
         }
@@ -733,6 +736,7 @@ pub(crate) fn script(
                 guards,
                 crate::request_answers::enabled(plan, census),
             ],
+            &crate::texts::redrawn(plan, census.data_regions),
         )
     });
     if plan.facts.live_rows.borrow().kept && !cold_patch {

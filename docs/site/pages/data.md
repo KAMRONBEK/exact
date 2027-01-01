@@ -265,8 +265,9 @@ component Books:
     column gap=8:
       if failed(books):
         text "Books are unavailable." role="status"
-      input value=draft input=typeTitle aria-label="Title"
-      button "Add book" press=add
+      if !pending(books) && !failed(books):
+        input value=draft input=typeTitle aria-label="Title"
+        button "Add book" press=add
       if failed(added):
         text `The book couldn't be added: ${addWhy}` role="status"
       list virtualized=true height=384 estimated-item-height=48:
@@ -357,7 +358,9 @@ Linux and local iOS collections refuse the HTTP source. A guard that reads only 
 
 The list shows the first records in the collection's order: as many as fill the window's height at the estimated row height, and 128 more, up to 256.
 
-`pending(books)` is true while the store opens, and `failed(books)` is true when it cannot open. A write is refused until the store has answered its first read: a named one reports `collection-opening` through `failure`, and one without a name adds nothing. Linux and Android show the app after that answer. For the other hosts, show the controls that write under `if !pending(books)`.
+A local collection on macOS, Linux or Android shows its first frame after the store answers its first read. You can add a book as soon as the button appears. On a Mac, a shortcut pressed while the store opens waits for that frame if the window keeps focus. If another app instance holds the store or the record type has changed, the window shows why it cannot open.
+
+On hosts that show the app sooner, `pending(books)` is true while the store opens. The example hides the input and button until the store is ready and shows a message if `failed(books)` is true. A write before the first read finishes adds nothing. Name the write to see the `collection-opening` error through `failure(added)`.
 
 ### Check which hosts run it
 

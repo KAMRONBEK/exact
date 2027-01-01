@@ -106,11 +106,13 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
     // `sensitive_fields`).
     let authored_routes = plan.routes.iter().filter(|r| !r.notfound).count();
     // A client shell has one document, so its reads share nothing. It splits to leave the other
-    // views out of the first load.
+    // views out of the first load, and the texts of fewer routes repay that too.
     let shell = plan.facts.route_options.client_shell;
     let local_state_share = (shell || plan.resources.is_empty())
         && !has_request_render
-        && (authored_routes >= 8 || crate::static_pages::has_static_pages(plan));
+        && (authored_routes >= 8
+            || crate::static_pages::has_static_pages(plan)
+            || shell && crate::view_texts::heavy(plan));
     let worthwhile = !plan.mutations.is_empty()
         || guards_need_data_split(plan)
         || route_addressed(plan, has_request_render)

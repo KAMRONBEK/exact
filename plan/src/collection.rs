@@ -481,6 +481,25 @@ impl CollectionPlan {
         ))
     }
 
+    /// Store the shapes of the plan's bodies once ([`Plan::share_code_shapes`]), in this plan and
+    /// in `envelope`, its encoded form.
+    #[inline]
+    pub fn share_code_shapes(mut self, envelope: Vec<u8>) -> Result<(Self, Vec<u8>), Error> {
+        // Only the declaration names the arguments of its writes.
+        let sites = &self.declaration.sites;
+        let arguments: Vec<_> = sites.iter().map(|site| site.argument).collect();
+        self.plan.share_code_shapes_beside(&arguments);
+        if !self.plan.shares_code_shapes() {
+            return Ok((self, envelope));
+        }
+        let (plan, declaration) = (self.plan, self.declaration);
+        match (&self.account, &self.paging) {
+            (Some(partition), _) => Self::from_plan_account(plan, declaration, partition),
+            (None, Some(paging)) => Self::from_plan_paged(plan, declaration, paging),
+            (None, None) => Self::from_plan(plan, declaration),
+        }
+    }
+
     /// Encode one collection around a running GUI plan.
     #[inline]
     pub fn encode(plan: &Plan, declarations: &[Declaration]) -> Result<Vec<u8>, Error> {
@@ -705,7 +724,11 @@ impl CollectionPlan {
     #[inline]
     fn argument_visits(&self) -> (u32, u32) {
         self.declaration
-            .check_arguments(&self.plan, &self.plan.code.contiguous(), set_check())
+            .check_arguments(
+                &self.plan,
+                &self.plan.code.stored().contiguous(),
+                set_check(),
+            )
             .expect("an admitted plan admits its arguments again")
     }
 }
@@ -1014,6 +1037,8 @@ impl Declaration {
     // visited and the instructions it read (the pool walk, the framing check
     // of each argument and each distinct set argument's check: three walks),
     // which the counted checks read; a caller that admits drops the counts.
+    // `wire_code` is what the plan stores. A body that repeats another is found there by its
+    // shape, whose instructions have the same places.
     fn check_arguments(
         &self,
         plan: &Plan,
@@ -1030,14 +1055,16 @@ impl Declaration {
         let mut unique = Vec::with_capacity(self.sites.len());
         for site in &self.sites {
             visits += 1;
-            unique.push((site.argument, 0u8));
+            let stored = plan.code.stored_at(site.argument).ok_or_else(argument)?;
+            unique.push((stored, site.argument.offset, 0u8));
         }
-        unique.small_sort_by_key(|(code, _)| code.offset);
+        let place = |&(stored, offset, _): &(Code, u32, u8)| (stored.offset, offset);
+        unique.small_sort_by_key(place);
         // Keep conflicting lengths at the same offset. Only one can start a unit.
         unique.dedup();
         // The envelope still owns the validated bytes while we check unit boundaries.
         let mut pool = Reader::new(wire_code);
-        let mut code_reader = crate::code_pool::CodeReader::Flat(wire_code);
+        let mut code_reader = plan.code.reader_of(wire_code);
         let mut next = 0usize;
         while next < unique.len() {
             let pos = pool.position() as u32;
@@ -1047,24 +1074,33 @@ impl Declaration {
             }
             let before = instructions;
             let (len, scalar) = read_unit(&mut pool, &mut instructions).ok_or_else(argument)?;
-            if pos == want.offset {
+            let unit = instructions - before;
+            // Several arguments are at one place if they share a shape.
+            while let Some((stored, offset, bits)) =
+                unique.get_mut(next).filter(|entry| entry.0.offset == pos)
+            {
                 // An empty action can be just Return. An argument leaves a value.
-                if want.len == 1 || len != want.len as usize {
+                if stored.len == 1 || len != stored.len as usize {
                     return Err(argument());
                 }
-                plan.check_code_in(&mut code_reader, want)
+                let body = Code {
+                    offset: *offset,
+                    len: stored.len,
+                };
+                plan.check_code_in(&mut code_reader, body)
                     .map_err(|_| argument())?;
                 // The framing check walks the unit's instructions a second time.
-                instructions += instructions - before;
+                instructions += unit;
                 if scalar {
-                    unique[next].1 |= BIT_SCALAR;
+                    *bits |= BIT_SCALAR;
                 }
                 next += 1;
             }
         }
-        let lookup = |entries: &[(Code, u8)], offset: u32| -> usize {
+        let lookup = |entries: &[(Code, u32, u8)], argument: Code| -> usize {
+            let stored = plan.code.stored_at(argument).map_or(0, |c| c.offset);
             entries
-                .binary_search_by_key(&offset, |(c, _)| c.offset)
+                .binary_search_by_key(&(stored, argument.offset), place)
                 .expect("every site argument was collected")
         };
         // A set's argument is read as its draft before any other shape, once
@@ -1072,9 +1108,9 @@ impl Declaration {
         for site in &self.sites {
             visits += 1;
             if site.operation == Operation::Set {
-                let idx = lookup(&unique, site.argument.offset);
-                if (unique[idx].1 & BIT_DRAFT_CHECKED) == 0 {
-                    unique[idx].1 |= BIT_DRAFT_CHECKED;
+                let idx = lookup(&unique, site.argument);
+                if (unique[idx].2 & BIT_DRAFT_CHECKED) == 0 {
+                    unique[idx].2 |= BIT_DRAFT_CHECKED;
                     sets(self, plan, site, &mut instructions)?;
                 }
             }
@@ -1083,7 +1119,7 @@ impl Declaration {
         for site in &self.sites {
             visits += 1;
             if site.operation != Operation::Remove
-                && (unique[lookup(&unique, site.argument.offset)].1 & BIT_SCALAR) != 0
+                && (unique[lookup(&unique, site.argument)].2 & BIT_SCALAR) != 0
             {
                 return Err(argument());
             }

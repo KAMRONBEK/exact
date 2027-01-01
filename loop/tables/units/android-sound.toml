@@ -9,6 +9,7 @@ package = "exact-android-sound"
 
 paths = [
     "android/sound",
+    "engine/sounds",
     "android/hybrid/src",
     "game/android/surface-ffi/src/stream.rs",
     "contract/lower/tests/fixtures/sounds.json",

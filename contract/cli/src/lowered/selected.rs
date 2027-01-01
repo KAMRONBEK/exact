@@ -40,7 +40,9 @@ fn overlap<'c, T>(
     let (ready, settled) = mpsc::sync_channel::<Box<File>>(1);
     std::thread::scope(|scope| {
         // As much stack as a main thread has: a thread gets 2 MiB otherwise.
-        let builder = std::thread::Builder::new().stack_size(8 * 1024 * 1024);
+        let builder = std::thread::Builder::new()
+            .name(contract_syntax::progress::SELECTED.into())
+            .stack_size(8 * 1024 * 1024);
         let worker = builder.spawn_scoped(scope, move || {
             let file = settled.recv().ok()?;
             let (mut warnings, mut paths) = (Vec::new(), Vec::new());

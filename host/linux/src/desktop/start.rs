@@ -626,11 +626,12 @@ pub(super) fn show_providers(
         }
         #[cfg(feature = "reads")]
         Transport::Reads => {
+            let name = app.name.clone();
             let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |_| {
                 let reads = reads(&app)?;
                 Ok((app.images, calls, reads))
             });
-            window(app.name, options, start)
+            window(name, options, start)
         }
         #[cfg(feature = "sends")]
         Transport::Sends => with_sends(app, plan, calls, catalogue, options),

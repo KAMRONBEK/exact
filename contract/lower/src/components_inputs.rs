@@ -958,7 +958,7 @@ pub(crate) fn expanded_input_refusals<'a>(
     {
         work.walks += 1;
     }
-    contract_syntax::progress::phase("inputs", &[("candidates", candidates.len())]);
+    let _phase = contract_syntax::progress::phase("inputs", || [("candidates", candidates.len())]);
     // Lowering declares these with the design, after admission: bind this file's own
     // profiles, axes and tokens, never what an earlier compile on this thread left.
     let _profiles = crate::color_profile::lint_scope(file);

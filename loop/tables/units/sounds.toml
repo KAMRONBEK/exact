@@ -1,0 +1,5 @@
+check = "cargo test -p exact-sounds"
+gate = false
+package = "exact-sounds"
+paths = ["engine/sounds"]
+reason = "Changes and ends of voices do not open an output. The tests of Android and Linux play sounds through the mixer."

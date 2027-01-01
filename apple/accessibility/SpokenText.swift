@@ -35,11 +35,7 @@ enum SpokenState {
       } else {
         name = element.accessibilityLabel
       }
-      guard let name,
-        let label = scene.spoken(
-          name, of: id, spell: .accessibilitySpeechSpellOut,
-          punctuation: .accessibilitySpeechPunctuation, language: .accessibilitySpeechLanguage)
-      else { continue }
+      guard let name, let label = spokenLabel(scene, id, name) else { continue }
       next[id] = (element, label)
       if element.accessibilityAttributedLabel != label {
         element.accessibilityAttributedLabel = label
@@ -67,6 +63,13 @@ enum SpokenState {
       stop.pointee = true
     }
   }
+}
+
+@MainActor func spokenLabel(_ scene: Snapshot, _ id: UInt32, _ name: String) -> NSAttributedString?
+{
+  scene.spoken(
+    name, of: id, spell: .accessibilitySpeechSpellOut,
+    punctuation: .accessibilitySpeechPunctuation, language: .accessibilitySpeechLanguage)
 }
 
 /// Runs after each scene that UIKit shows, and without a revision when VoiceOver has asked for the

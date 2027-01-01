@@ -62,6 +62,11 @@ impl Collecting {
         /// The `fastSeek` calls of the collection's actions, for a window that plays its videos.
         #[cfg(feature = "gtk-video")]
         pub fn take_video_seeks(&mut self) -> Vec<(String, f64)>;
+        /// The sounds of the collection's actions, for a window that plays them.
+        pub fn take_sounds(
+            &mut self,
+            voices: &mut exact_core_engine::sounds::Voices,
+        ) -> Vec<exact_core_engine::sounds::Op>;
         /// The next window that the app asked for, on a host that opens one.
         pub fn pop_window_intent(&mut self) -> Option<WindowIntent>;
         pub fn take_clipboard_writes(&mut self, emit: impl FnMut(&str));

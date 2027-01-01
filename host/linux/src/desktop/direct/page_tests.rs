@@ -52,6 +52,8 @@ impl Window {
             frames,
             input: input.clone(),
             events,
+            #[cfg(feature = "sounds")]
+            speaker: Default::default(),
         };
         // A page with other pictures shows none of them here.
         let symbols = api::Images::symbols(&plan).unwrap_or_default();

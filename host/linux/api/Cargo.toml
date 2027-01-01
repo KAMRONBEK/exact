@@ -23,6 +23,7 @@ event-streams = []
 socket-streams = ["event-streams"]
 surfaces = []
 videos = ["exact-core-plan/gtk-video"]
+sounds = ["exact-core-plan/window-sounds"]
 # Keep the original pictures below `assets/`, for the calls that hand them to other apps.
 photos = []
 # Admit an app that pastes pictures, and show them.

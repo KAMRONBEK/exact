@@ -345,6 +345,8 @@ pub struct Host<
     /// Where actions moved a video with `fastSeek`, with its `id`.
     #[cfg(feature = "videos")]
     seeks: Vec<(String, f64)>,
+    #[cfg(feature = "sounds")]
+    pub(crate) sounds: Box<crate::sounds::Sounds>,
     /// The web addresses that presses asked the GTK window to open.
     #[cfg(all(feature = "desktop", feature = "web-links"))]
     pub(crate) links: Vec<String>,
@@ -800,6 +802,8 @@ impl<
                     self.calls.write_text(text);
                 });
             }
+            #[cfg(feature = "sounds")]
+            self.take_sounds();
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.

@@ -1,0 +1,15 @@
+[package]
+name = "exact-sounds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Mixes the short sounds of an app for a host that writes samples itself (LLP 1096)"
+
+[features]
+# Encode the operations of the engine as the records of the mixer.
+engine = ["dep:exact-core-engine", "dep:exact-plan"]
+
+[dependencies]
+exact-core-engine = { path = "../core-engine", optional = true }
+exact-plan = { path = "../../plan", optional = true }

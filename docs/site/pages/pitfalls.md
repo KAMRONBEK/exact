@@ -11,6 +11,7 @@ Each entry starts with what you see, then gives the cause and the fix. Most of t
 - [Access hatches](#access-hatches): UIKit code behind an element
 - [Websites](#websites): what the static web build refuses
 - [Driving and testing](#driving-and-testing): what a test can't see
+- [Building](#building): builds that take too long or too much memory
 
 For a Rust game, see [Game pitfalls](game-pitfalls.md). To bring an app from another platform, see [Port a mobile app](porting.md).
 
@@ -509,3 +510,48 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 ### A resource stays pending in a test
 
 `exact test` sends no HTTP requests. Put `answer fetch` before the request it should match. For a resource that loads at launch, put the rule above the first test. If you use `before data` to check the loading screen, follow that check with `clock data` to deliver the reply. A rule added after the request affects only future requests. See [Answer requests](testing.md#answer-requests).
+
+## Building
+
+### A build is slow or runs out of memory
+
+Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches copies them twice, and ten of those around each other copy the innermost view 1,024 times. Add `--progress` to see how far a build gets:
+
+```sh
+contract build app.contract --target web --json --progress 2> progress.txt
+```
+
+`contract check` takes the flag too. The compiler writes each line to stderr as it works, so if you stop the build, the file still has the lines up to that point:
+
+```text
+EXACT_FRAMING_PROGRESS {"provisional":true,"phase":"check","unexpanded":0,"routes":257,"screens":257,"arms":2,"rss_mib":59}
+EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"check","ms":94,"nodes":100,"instances":10,"resources":7,"rss_mib":72}
+```
+
+- `phase` is written when a phase begins and `ended` when it ends. A `phase` without its `ended` was still running.
+- `ms` is how long the phase took, and `rss_mib` is the memory of the whole process at that line, in MiB. Windows leaves out `rss_mib`. macOS starts `ps` to read it for each line, so a phase that writes several lines takes a little longer there.
+- `routes` counts the rows of `routes`, and `screens` counts those that open a component. `arms` is how many copies of screens the `outlet` holds. Routes that open one screen in the same way share an arm.
+- `nodes`, `instances` and `resources` are the size of the view after a phase, with every copy counted.
+
+The phases come in this order. `inputs` and `select` run inside `admit`. A phase can be missing or come more than once.
+
+| Phase | Work |
+| --- | --- |
+| `load` | Reads the files. |
+| `check` | Copies every component into its calls and checks the types. |
+| `analyze` | Checks the rules that need the whole app. |
+| `evaluate` | Runs asserts and lists the pages of `pages=`. |
+| `rewrite` | Copies the view for `chrome` or `a11y-merge`. |
+| `admit` | Decides which components share one body. |
+| `inputs` | Checks the values that each call passes. |
+| `select` | Copies the view again, with the shared bodies left out. |
+| `lower` | Writes the plan. |
+| `warnings` | Looks for warnings in the full view. |
+| `prune` | Leaves out branches that a constant rules out, and compiles again. |
+| `finish` | Checks the plan against `app.json` and the host. |
+| `typescript` | Checks and bundles `app.ts`. |
+| `encode` | Writes the files. |
+
+If `check` ends with far more `nodes` than your source has, look at the last line that has `components` and `fills`. It names the components with the most copies and the lines that were copied most. A line with `site_product`, before `check`, names the nested calls that multiply. When two branches differ only in style, draw `children` once and put the condition on the attribute, as in `column padding=(wide ? 24 : 12):`.
+
+A build for one platform compiles the app twice at the same time if the app has conditions on `exactPage().platform`, so it needs up to twice the memory. While both run, the lines of the second have `"program":"selected"`.

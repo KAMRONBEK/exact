@@ -1133,14 +1133,12 @@ function makeRichEnv(extra = {}) {
   const hLoc = { pathname: '/host', search: '', hash: '', origin: 'https://app.exact.test', replace(u) { this.hash = u.slice(u.indexOf('#')); } };
   const hShared = {
     location: hLoc,
-    window: {
-      addEventListener(t, fn, opt) {
-        if (t === 'hashchange') {
-          const rec = { fn, aborted: false };
-          hashListeners.push(rec);
-          opt?.signal?.addEventListener('abort', () => { rec.aborted = true; });
-        }
-      },
+    addEventListener(t, fn, opt) {
+      if (t === 'hashchange') {
+        const rec = { fn, aborted: false };
+        hashListeners.push(rec);
+        opt?.signal?.addEventListener('abort', () => { rec.aborted = true; });
+      }
     },
     r: { getRootNode() { return {}; } },
     routeTop: () => [1, 'note', '/notes/42', '', [], 'sec'],

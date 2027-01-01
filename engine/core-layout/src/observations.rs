@@ -57,7 +57,7 @@ struct Seen {
 
 impl Depths {
     /// What a box that reads the same has before anything is measured.
-    fn unmeasured(&self) -> Self {
+    pub(super) fn unmeasured(&self) -> Self {
         Self {
             regions: self.regions.is_some().then(Default::default),
             margins: match self.margins {
@@ -455,7 +455,8 @@ impl CoreLayoutDriver {
                 self.resize_viewport(viewport, size);
             }
             self.releafed.push(id);
-        } else if changed_space {
+        } else if changed_space || cfg!(exact_view_that_fits) {
+            // Also for a hidden version, whose insets move no box.
             self.releafed.push(id);
         }
     }
@@ -984,6 +985,10 @@ impl CoreLayoutDriver {
             state.readable_lists.extend(readable);
             self.refresh_queries(slices).await?;
         }
+        #[cfg(exact_view_that_fits)]
+        {
+            dirty |= pass < MEASURED_PASSES && self.hold_insets(&mut changed, pass == 1)?;
+        }
         for (id, expansion, depth) in changed {
             slices.charge().await;
             let state = Rc::make_mut(self.observations.as_mut().unwrap());
@@ -1037,6 +1042,9 @@ impl CoreLayoutDriver {
         let slots = state.readers.keys().chain(state.expansions.keys());
         for slot in slots.copied().collect::<Vec<_>>() {
             self.restyle_slot(slot)?;
+            // A hidden version has no style that changes.
+            #[cfg(exact_view_that_fits)]
+            self.forget_width(slot);
         }
         Ok(())
     }

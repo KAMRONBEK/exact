@@ -17,8 +17,10 @@ use crate::host::motion_ends::{tracks, Ends, Track};
 #[cfg(feature = "uniform")]
 mod drawn;
 mod start;
+mod turn;
 pub(super) use start::{zero, Clock};
 use start::{Follow, Timeline};
+use turn::Place;
 
 /// The values a box is styled with, and how it comes to them.
 #[derive(Clone, PartialEq)]
@@ -40,9 +42,8 @@ pub(super) struct Motion {
     animations: Animations,
     exit: Animations,
     timeline: Timeline,
-    /// The element around one with an exit, also one without a widget. The exit does not
-    /// outlive it.
-    around: Option<Box<Element>>,
+    /// Only for an element with an exit.
+    place: Option<Box<Place>>,
 }
 
 /// A node of the scene and its generation.
@@ -85,7 +86,7 @@ impl Motion {
             animations: Animations::NONE,
             exit: Animations::NONE,
             timeline: Timeline::Frame,
-            around: None,
+            place: None,
         }
     }
 
@@ -98,21 +99,28 @@ impl Motion {
         [self.scale.x, self.scale.y]
     }
 
-    /// Note what is around the element, if it has an exit.
+    /// Note where the element stands, if it has an exit.
     pub fn place(
         mut self: Box<Self>,
         scene: &exact_scene::Snapshot,
         companion: &exact_core_engine::TerminalCompanion,
         node: u32,
+        address: impl FnOnce() -> Option<Vec<u8>>,
     ) -> Box<Self> {
         if !self.exit.0.is_empty() {
-            self.around = around(scene, companion, node).map(Box::new);
+            let around = around(scene, companion, node);
+            self.place = around.map(|around| {
+                Box::new(Place {
+                    around,
+                    address: address(),
+                })
+            });
         }
         self
     }
 
     pub fn around(&self) -> Option<Element> {
-        self.around.as_deref().copied()
+        self.place.as_ref().map(|place| place.around)
     }
 
     pub fn transitions(&self) -> &Transitions {
@@ -158,8 +166,9 @@ impl Motion {
             TransformList::parse(&text)
                 .ok_or_else(|| format!("Linux cannot read the transform {text:?}"))
         });
-        let mut played = animations.0.iter().chain(&exit.0);
-        let moved = played.any(|a| a.keyframes.transforms().next().is_some());
+        let mut played = animations.0.iter();
+        // The element can come back from another exit, which moved it.
+        let moved = !exit.0.is_empty() || played.any(|a| a.keyframes.transforms().next().is_some());
         Ok(Box::new(Self {
             list: listed.transpose()?.or(moved.then(TransformList::default)),
             origin: style.origin,
@@ -172,7 +181,7 @@ impl Motion {
             transitions,
             skip,
             animations,
-            around: None,
+            place: None,
             exit,
             timeline: match (follows, style.start) {
                 (Some(drag), _) => Timeline::Drag(drag),
@@ -312,7 +321,9 @@ pub(super) struct Moved {
     drawn: bool,
     kept: bool,
     exit: Animations,
-    around: Option<Box<Element>>,
+    place: Option<Box<Place>>,
+    /// This frame is the first that has it.
+    new: bool,
     leaving: Option<Box<Leaving>>,
 }
 
@@ -1111,10 +1122,11 @@ impl Player {
             drawn,
         } = look;
         let key = key(target);
-        let mut state = self.state.borrow_mut();
-        let state = &mut *state;
+        let mut borrowed = self.state.borrow_mut();
+        let state = &mut *borrowed;
         let played = state.tracks(key);
         let before = state.boxes.remove(&key);
+        let new = before.is_none();
         let restart = before
             .as_ref()
             .is_none_or(|m| m.timeline != motion.timeline);
@@ -1146,7 +1158,8 @@ impl Player {
                 animations: motion.animations.clone(),
                 exit: motion.exit.clone(),
                 timeline: motion.timeline,
-                around: motion.around.clone(),
+                place: motion.place.clone(),
+                new,
                 leaving: None,
                 paint,
                 styled,
@@ -1240,8 +1253,15 @@ impl Player {
             state.drag(source, rest);
         }
         state.animate(key, restart);
+        let gone = if new {
+            state.come_back(key)
+        } else {
+            Vec::new()
+        };
         state.changed(key, played);
         state.show(key);
+        drop(borrowed);
+        discard(gone);
     }
 }
 
@@ -1303,9 +1323,9 @@ impl Play for Rc<Player> {
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
         let inside = |m: &Moved| {
-            m.around
+            m.place
                 .as_ref()
-                .is_some_and(|around| gone.contains(around))
+                .is_some_and(|place| gone.contains(&place.around))
         };
         if let Some(ends) = &mut state.ends {
             let lost = state.boxes.iter().filter(|(_, m)| inside(m));
@@ -1328,6 +1348,7 @@ impl Play for Rc<Player> {
         let mut state = self.state.borrow_mut();
         let target = key(target);
         let played = state.tracks(target);
+        let back = state.back(target);
         let State { engine, boxes, .. } = &mut *state;
         let Some(moved) = boxes.get_mut(&target) else {
             return;
@@ -1335,7 +1356,9 @@ impl Play for Rc<Player> {
         let Some(parent) = root.parent().and_downcast::<Fixed>() else {
             return;
         };
-        let _ = engine.play_exit(target, &moved.exit);
+        if back.is_none() {
+            let _ = engine.play_exit(target, &moved.exit);
+        }
         // GTK measures a container up to the far corner of each child, so it counts for nothing
         // out there. `restack` puts the siblings that stay before it, so it is drawn over them.
         let place = parent.child_transform(&root).unwrap_or_default();
@@ -1345,6 +1368,9 @@ impl Play for Rc<Player> {
         root.update_state(&[gtk4::accessible::State::Hidden(true)]);
         moved.leaving = Some(Box::new(Leaving { parts, root, place }));
         state.changed(target, played);
+        let gone = back.map_or_else(Vec::new, |key| state.stay(target, key));
+        drop(state);
+        discard(gone);
     }
 
     fn follow(&self, motions: Vec<(u32, u32)>) {

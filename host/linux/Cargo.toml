@@ -65,6 +65,7 @@ exact-secrets = { path = "../../secrets", optional = true }
 exact-motion = { path = "../../motion" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-link = { path = "../../engine/core-link" }
+exact-sounds = { path = "../../engine/sounds", features = ["engine"], optional = true }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-data-seam = { path = "../../data/seam", optional = true }
 exact-engine-carrier = { path = "../../engine/carrier", optional = true }
@@ -350,6 +351,8 @@ reader = ["desktop", "web-links", "exact-linux-api/reader", "exact-core-engine/d
 surfaces = ["desktop", "exact-linux-api/surfaces"]
 # The videos of the app's own files and of web addresses, which GStreamer decodes (LLP 1042).
 videos = ["desktop", "exact-core-engine/gtk-video", "exact-engine-origin?/gtk-video", "exact-linux-api/videos", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
+# The declared sounds of the app, which GStreamer plays (LLP 1096 D12).
+sounds = ["desktop", "exact-linux-api/sounds", "dep:exact-sounds", "dep:gstreamer", "dep:gstreamer-app"]
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
 world-trial = ["desktop", "motion-answer"]

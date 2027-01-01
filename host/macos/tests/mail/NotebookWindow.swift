@@ -56,9 +56,18 @@ extension ExactMacAppDelegate {
         let held = plan.appendingPathExtension("held")
         try! FileManager.default.moveItem(at: plan, to: held)
         restore(3)
+        windows[3]!.setContentSize(NSSize(width: 900, height: 32))
         launch()
         try! FileManager.default.moveItem(at: held, to: plan)
-        precondition(windows[3]!.sessionView!.session == nil)
+        let refused = windows[3]!.sessionView!
+        precondition(refused.session == nil)
+        let reason = refused.subviews.compactMap { $0 as? NSTextField }.first {
+          $0.stringValue.contains("origin.plan")
+        }
+        guard let reason else { fatalError("Missing plan refusal has no label") }
+        guard !reason.isHidden, reason.frame.intersects(refused.bounds) else {
+          fatalError("Refusal at \(reason.frame) is outside \(refused.bounds)")
+        }
         restore(2)
         checkRows(windows[2]!)
         return
@@ -111,7 +120,11 @@ extension ExactMacAppDelegate {
     let main = window!
     checkName(main, "main")
     press(main, "new")
-    let first = wait("link") { registry.findWindow(sessionId: 2, targetId: nil) }
+    // The view joins synchronously. The writer's answer still needs the main queue.
+    let first = registry.findWindow(sessionId: 2, targetId: nil)!
+    let joined = first.sessionView!
+    precondition(joined.session != nil)
+    guard joined.snapshot == nil else { fatalError("Presented before the first read") }
     press(first, "another")
     let second = wait("action") { registry.findWindow(sessionId: 3, targetId: nil) }
     main.close()

@@ -53,11 +53,12 @@ impl First {
     /// The history entry of a page can record a router with another address or another stack than
     /// the markup shows, and a server can have rendered the markup. Nor does the markup know a reply
     /// that the browser kept, a parameter, a query, a fragment, or a path that was not found. A split
-    /// document compares its router instead.
+    /// document compares its router instead. `language` is the condition of `texts::redrawn`.
     pub fn new(
         plan: &Plan,
         boot: &mut crate::tx_lazy::Boot,
         [routed, kept, guards, answers]: [bool; 4],
+        language: &str,
     ) -> Self {
         let reopens = routed && !plan.facts.tx_split;
         boot.reads_address = reopens && crate::url_inputs::opens(plan);
@@ -69,7 +70,7 @@ impl First {
         let lost = crate::resource::quote(lost.unwrap_or_default());
         let reopen = reopens.then(|| {
             let arrived = pick(answers, "arrived||");
-            format!("{arrived}historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
+            format!("{language}{arrived}historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
         });
         let shown = (routed && plan.facts.tx_split && crate::active::reached(plan).shows_stack())
             .then(|| shown_router(plan, boot.nav.is_some()));

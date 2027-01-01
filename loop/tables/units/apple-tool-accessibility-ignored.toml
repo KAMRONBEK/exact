@@ -10,7 +10,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "scene", "apps/apple-list/disclosure.contract", "apps/product-tabs"]
+paths = ["apple", "scene", "apps/apple-list/disclosure.contract", "apps/product-tabs", "contract/reference/docs/recipes/combobox.md"]
 
 requires = ["xcrun --find simctl"]
 

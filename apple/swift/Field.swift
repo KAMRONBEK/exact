@@ -298,6 +298,7 @@ extension SessionView: UITextFieldDelegate {
   func installField(_ field: UITextField, inPrompt: Bool = false) {
     field.delegate = self
     watchSuggestions(self, field)
+    watchCombobox(self, field)
     if !inPrompt {
       field.addTarget(self, action: #selector(finishPlainField(_:)), for: .editingDidEndOnExit)
     }
@@ -728,6 +729,7 @@ extension SessionView: UITextFieldDelegate {
 }
 
 @inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
+@inline(__always) private func watchCombobox(_: some UIView, _: UITextField) {}
 @inline(__always) private func settleFocusLoss<T>(_: T) {}
 
 @inline(__always) private func recycleSearch(_: some UIView, _: TextInputView) {}

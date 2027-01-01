@@ -136,6 +136,8 @@ impl PartialEq for CodePool {
 
 impl CodePool {
     pub(crate) fn compact(bytes: &[u8]) -> Self {
+        #[cfg(all(test, not(exact_flat_code)))]
+        tests::PACKED.set(tests::PACKED.get() + 1);
         #[cfg(not(exact_flat_code))]
         if let Some(pages) = PagedCode::try_compress(bytes) {
             return Self(Storage::Paged(pages.into_shared()));
@@ -208,10 +210,51 @@ impl CodePool {
         }
     }
 
-    /// Put the uses that `wire` describes among the bytes of this pool.
+    /// Put the uses that `wire` describes among the bytes of this pool. If the pool is still
+    /// empty because its bytes wait to be packed, they are `raw`.
     #[cfg(exact_code_shapes)]
-    pub(crate) fn with_shapes(self, wire: Cow<'static, [u8]>) -> Result<Self, crate::PlanError> {
-        Shapes::new(self, wire).map(|shapes| Self(Storage::Shaped(SharedShapes::new(shapes))))
+    pub(crate) fn with_shapes(
+        self,
+        raw: Option<&[u8]>,
+        wire: Cow<'static, [u8]>,
+    ) -> Result<Self, crate::PlanError> {
+        let mut code = raw.map_or_else(|| self.reader(), CodeReader::Flat);
+        let mut shapes = Shapes::new(&mut code, wire)?;
+        drop(code);
+        shapes.store(self);
+        Ok(Self(Storage::Shaped(SharedShapes::new(shapes))))
+    }
+
+    /// Read the bodies of a pool whose stored bytes are `raw`.
+    pub(crate) fn reader_of<'a>(&'a self, raw: &'a [u8]) -> CodeReader<'a> {
+        match &self.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.reader(CodeReader::Flat(raw)),
+            _ => CodeReader::Flat(raw),
+        }
+    }
+
+    /// Keep `raw` as the stored bytes of this pool, compressed if that is worth it.
+    pub(crate) fn pack(&mut self, raw: &[u8]) {
+        let stored = Self::compact(raw);
+        match &mut self.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => SharedShapes::get_mut(shapes)
+                .expect("a pool that nothing else holds yet")
+                .store(stored),
+            _ => *self = stored,
+        }
+    }
+
+    /// Where the stored bytes have the instructions of the body at `c`. A use has those of its
+    /// shape, apart from the operands. None for a part of a use.
+    #[inline]
+    pub(crate) fn stored_at(&self, c: Code) -> Option<Code> {
+        match &self.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.stored_at(c),
+            _ => Some(c),
+        }
     }
 
     /// Detach for editing. The returned vector becomes the only source of bytecode.
@@ -257,7 +300,7 @@ impl CodePool {
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.reader(),
             #[cfg(exact_code_shapes)]
-            Storage::Shaped(shapes) => shapes.reader(),
+            Storage::Shaped(shapes) => shapes.reader(shapes.stored().reader()),
         }
     }
 }
@@ -307,7 +350,7 @@ impl<'a> CodeReader<'a> {
     #[cfg(exact_code_shapes)]
     pub(crate) fn changed(&mut self, c: Code) -> Option<(Code, Vec<u8>)> {
         match self {
-            Self::Shaped(shapes, own) => shapes.changed(c, |c| own.0.get(c)),
+            Self::Shaped(shapes, own) => shapes.changed(c, false, |c| own.0.get(c)),
             _ => None,
         }
     }
@@ -324,16 +367,23 @@ impl Plan {
     /// A pool below 64 KiB stays as it is, so that its host needs no reader of parts.
     /// An edit of the bytecode stores each body in full again.
     pub fn share_code_shapes(&mut self) {
+        self.share_code_shapes_beside(&[]);
+    }
+
+    /// [`Self::share_code_shapes`] where `others` are bodies that no table of the plan names.
+    pub(crate) fn share_code_shapes_beside(&mut self, others: &[Code]) {
         #[cfg(exact_code_shapes)]
-        self.share_shapes();
+        self.share_shapes(others);
+        #[cfg(not(exact_code_shapes))]
+        let _ = others;
     }
 
     #[cfg(exact_code_shapes)]
-    fn share_shapes(&mut self) {
+    fn share_shapes(&mut self, others: &[Code]) {
         if self.shares_code_shapes() || self.code.len() < PAGED_CODE_THRESHOLD {
             return;
         }
-        let mut ranges = Vec::new();
+        let mut ranges = others.to_vec();
         self.each_code(&mut |c| ranges.push(c));
         if let Some(shapes) = shapes::share(&self.code.contiguous(), ranges) {
             self.code = CodePool(Storage::Shaped(SharedShapes::new(shapes)));
@@ -341,8 +391,39 @@ impl Plan {
     }
 
     /// Whether bodies of this plan share a shape.
+    #[inline]
     pub fn shares_code_shapes(&self) -> bool {
         self.code.shapes().is_some()
+    }
+
+    /// The body whose instructions `c` repeats with other operands, or `c` if others repeat it.
+    /// What the opcodes of a body decide has to be found once for all of these. None for a body
+    /// that shares nothing.
+    #[inline]
+    pub fn code_shape(&self, c: Code) -> Option<Code> {
+        match &self.code.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.shape(c),
+            _ => {
+                let _ = c;
+                None
+            }
+        }
+    }
+
+    /// For a body that repeats another, that body and the instructions that this one changes, one
+    /// after another with a `Return`. If the evaluator has a step for each instruction of both,
+    /// it has one for each of this body. None if a step depends on more than its instruction.
+    #[inline]
+    pub fn code_changes(&self, c: Code) -> Option<(Code, Vec<u8>)> {
+        match &self.code.0 {
+            #[cfg(all(exact_code_shapes, not(exact_text_root)))]
+            Storage::Shaped(shapes) => shapes.changed(c, true, |c| shapes.stored().range(c)),
+            _ => {
+                let _ = c;
+                None
+            }
+        }
     }
 
     /// The bytes of bytecode that the plan stores.
@@ -931,6 +1012,8 @@ mod tests {
     thread_local! {
         /// Pages decompressed on this thread.
         pub(super) static DECOMPRESSED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+        /// Pools packed on this thread.
+        pub(super) static PACKED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     }
 
     fn prng(seed: u64, len: usize) -> Vec<u8> {

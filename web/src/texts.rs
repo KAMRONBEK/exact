@@ -3,13 +3,14 @@
 use crate::control_emission::{choose, pick};
 use crate::regions::Edit;
 use crate::resource::{comma, quote};
+use crate::view_texts::{form, Form};
 use crate::{census::Census, events::Template, plan::Plan};
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::{Code, LocalesRow, Opcode};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-const DIR: &str = "exact-texts";
+pub(crate) const DIR: &str = "exact-texts";
 
 // A language change updates formats and translations together.
 // A single format locale never needs a language change.
@@ -186,12 +187,11 @@ fn shown(plan: &Plan, census: &Census, picker: bool) -> String {
     js
 }
 
-fn table<'a>(plan: &'a Plan, row: &LocalesRow) -> BTreeMap<&'a str, Value> {
+/// The messages of one language by key.
+pub(crate) fn table<'a>(plan: &'a Plan, row: &LocalesRow) -> BTreeMap<&'a str, &'a str> {
     let texts = &plan.texts[row.texts.start as usize..][..row.texts.len as usize];
-    texts
-        .iter()
-        .map(|t| (plan.str(t.key), plan.str(t.text).into()))
-        .collect()
+    let rows = texts.iter();
+    rows.map(|t| (plan.str(t.key), plan.str(t.text))).collect()
 }
 
 pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
@@ -201,7 +201,8 @@ pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
     let formats = (!crate::formats::used(plan).is_empty()).then(|| crate::formats::key(plan));
     for row in plan.locales.iter().skip(1) {
         let name = format!("{DIR}/{}.json", plan.str(row.name));
-        let mut table = table(plan, row);
+        let rows = table(plan, row).into_iter();
+        let mut table: BTreeMap<_, Value> = rows.map(|(key, text)| (key, text.into())).collect();
         if let Some(key) = &formats {
             table.insert(key, crate::formats::record(plan, row).into());
         }
@@ -209,19 +210,35 @@ pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
     }
 }
 
-fn messages(plan: &Plan, js: &mut String) {
+/// How the script of a page starts to ask for the one file of a language.
+pub(crate) fn ask_whole() -> String {
+    format!("fetch('/{DIR}/'")
+}
+
+fn messages(plan: &Plan, form: Form, js: &mut String) {
     let base = &plan.locales[0];
     let escapes = plan
         .texts
         .iter()
         .any(|row| plan.str(row.text).contains('\\'));
     // JSON.parse preserves every catalog key, including "__proto__".
-    js.push_str(&format!(
-        "const $baseTexts=JSON.parse({}),$texts={{[{}]:$baseTexts}};",
-        quote(&serde_json::to_string(&table(plan, base)).unwrap()),
-        quote(plan.str(base.name)),
-    ));
-    js.push_str("function $t(l,k,a){const t=$texts[l],s=Object.hasOwn(t,k)?t[k]:$baseTexts[k];");
+    let rows = quote(&serde_json::to_string(&table(plan, base)).unwrap());
+    let name = quote(plan.str(base.name));
+    // The files of the views lack no key.
+    js.push_str(&match form {
+        Form::Page => "function $t(l,k,a){const s=$texts[l][k];".into(),
+        Form::Whole => format!("const $baseTexts=JSON.parse({rows}),$texts={{[{name}]:$baseTexts}};function $t(l,k,a){{const t=$texts[l],s=Object.hasOwn(t,k)?t[k]:$baseTexts[k];"),
+        Form::Boot => format!(
+            concat!(
+                "/*split-texts{{*/const $T=r.exactTexts;/*}}split-texts*/",
+                "const $baseTexts=/*whole-texts{{*/JSON.parse({rows})||/*}}whole-texts*/{{}},",
+                "$texts=/*split-texts{{*/$T?$T.tables:/*}}split-texts*/{{[{name}]:$baseTexts}};",
+                "function $t(l,k,a){{const t=$texts[l],s=Object.hasOwn(t,k)?t[k]:$baseTexts[k];",
+            ),
+            rows = rows,
+            name = name,
+        ),
+    });
     if plan.texts.iter().any(|row| {
         exact_plan::strings::placeholders(plan.str(row.text))
             .next()
@@ -285,7 +302,7 @@ pub(crate) fn prepare(plan: &Plan, runtime: &mut String) -> Result<(), String> {
 
 // A routed turn can wait for a view module and run again. Publish the
 // document language only on the turn that accepts the corresponding view.
-pub(crate) fn publish(plan: &Plan, turn: &mut String) -> Result<(), String> {
+pub(crate) fn publish(plan: &Plan, boots: bool, turn: &mut String) -> Result<(), String> {
     let clock = reads_locale(plan);
     if !clock && !loads(plan) {
         return Ok(());
@@ -303,7 +320,14 @@ pub(crate) fn publish(plan: &Plan, turn: &mut String) -> Result<(), String> {
     if !clock {
         // Retry a refused table after the next successful action. Keep that
         // action independent so a bad translation cannot block other input.
-        let ready = choose(files(plan), "$texts[$wanted]", "$wanted");
+        let loaded = "!$T.late($wanted).length";
+        let ready = match form(plan, boots) {
+            Form::Whole => choose(files(plan), "$texts[$wanted]", "$wanted").into(),
+            Form::Boot => {
+                format!("(/*split-texts{{*/$T?{loaded}:/*}}split-texts*/$texts[$wanted])")
+            }
+            Form::Page => loaded.to_owned(),
+        };
         accept.push_str(&format!(
             "if({shown}!==$wanted&&{ready}&&!commands.some(([f])=>f===$textsKeep))$textsSelect();"
         ));
@@ -344,18 +368,14 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         return Ok(js);
     }
     let mut js = String::new();
+    let form = form(plan, census.data_regions);
     if picker {
-        let id = census
-            .app_id
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .ok_or("setLocale needs app.id in app.json")?;
-        let key = quote(&format!("exact:locale:{id}"));
+        let key = quote(&choice_key(census)?);
         js.push_str(&format!("const $textsKey={key};"));
         js.push_str(include_str!("locale.js"));
     }
     if slot.is_some() && !plan.texts.is_empty() {
-        messages(plan, &mut js);
+        messages(plan, form, &mut js);
     } else if slot.is_some() && files(plan) {
         let base = quote(plan.str(plan.locales[0].name));
         js.push_str(&format!("const $texts={{[{base}]:{{}}}};"));
@@ -363,7 +383,8 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     let clock = reads_locale(plan);
     if clock {
         let base = quote(plan.str(plan.locales[0].name));
-        js.push_str(&format!("let $textsReady={base};"));
+        let first = first(plan, census, base);
+        js.push_str(&format!("let $textsReady={first};"));
     }
     if plan.locales.len() == 1 && !picker {
         return Ok(js);
@@ -406,15 +427,32 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         // An entry is a promise until its file arrives. A continuation takes over a pending
         // one (`continued`). Of several calls that wait for a promise, the first replaces it
         // and goes on. A failure leaves the entry undefined, so the tag can be tried again.
-        js.push_str(&format!("let $wanted;async function $textsSelect(){{if(hidden||!r.isConnected)return;{lookup}const l=$wanted=resolved;"));
+        let now = format!("[s{}{}]", slot.unwrap(), pick(clock, ",$textsReady"));
+        js.push_str(&match form {
+            Form::Whole => String::new(),
+            Form::Boot => split_part(form, &format!("$T.now=()=>{now};$textsShown($T.l);")),
+            // The loader declares `$T` further down the script.
+            Form::Page => format!("function $textsNow(){{return {now};}}"),
+        });
+        js.push_str("let $wanted;async function $textsSelect(){if(hidden||!r.isConnected)return;");
+        let fill = FILL.replace("/*choice*/", pick(picker, "$textsChoice"));
+        js.push_str(pick(form != Form::Whole, "let l;"));
+        js.push_str(&split_part(form, &fill));
+        let declare = pick(form == Form::Whole, "const ");
+        let mut whole = format!("{lookup}{declare}l=$wanted=resolved;");
         if files(plan) {
-            js.push_str(&format!(concat!(
+            whole.push_str(&format!(concat!(
                 "if(!$texts[l]||$texts[l] instanceof Promise){{",
-                "const p=$texts[l]??=fetch('/{dir}/'+l+'.json').then(res=>{{if(!res.ok)throw Error(res.status);return res.json();}})",
+                "const p=$texts[l]??={ask}+l+'.json').then(res=>{{if(!res.ok)throw Error(res.status);return res.json();}})",
                 ".catch(error=>console.error('Exact texts did not load',l,error));",
                 "const table=await p;if($texts[l]!==p||!($texts[l]=table))return;}}"
-            ), dir = DIR));
+            ), ask = ask_whole()));
         }
+        js.push_str(&match form {
+            Form::Whole => whole,
+            Form::Boot => format!("/*whole-texts{{*/{{{whole}}}/*}}whole-texts*/"),
+            Form::Page => String::new(),
+        });
         js.push_str(&format!(
             "if($wanted===l&&!hidden&&r.isConnected&&{stale}){{{apply}}}"
         ));
@@ -486,6 +524,51 @@ r.addEventListener('exact-retire',()=>removeEventListener('exact-texts',refreshT
     ));
     js.push_if(plan.facts.development, "}");
     Ok(js)
+}
+
+/// Marks code that belongs only to a page with the texts of its views in files of their own.
+fn split_part(form: Form, js: &str) -> String {
+    match form {
+        Form::Whole => String::new(),
+        Form::Boot => format!("/*split-texts{{*/{js}/*}}split-texts*/"),
+        Form::Page => js.to_owned(),
+    }
+}
+
+/// Loads the texts of every view that the page has. Of several calls, only the last goes on. A
+/// missing file belongs to a later publication, so the page opens again in the language chosen,
+/// unless it has just tried that language as it opened.
+const FILL: &str = concat!(
+    "l=$wanted=$T.of(/*choice*/);const q=++$T.run;",
+    "try{await $T.fill(l);}catch(error){console.error('Exact texts did not load',l,error);",
+    "if(error.gone&&q===$T.run&&$T.failed!==l)location.reload();return;}",
+    "if(q!==$T.run)return;"
+);
+
+/// Where the browser keeps the language that a person chose.
+pub(crate) fn choice_key(census: &Census) -> Result<String, String> {
+    let id = census.app_id.as_deref().filter(|id| !id.is_empty());
+    let id = id.ok_or("setLocale needs app.id in app.json")?;
+    Ok(format!("exact:locale:{id}"))
+}
+
+/// The language of the first turn. A boot that loads the texts has already found the reader's.
+pub(crate) fn first(plan: &Plan, census: &Census, base: String) -> String {
+    match form(plan, census.data_regions) {
+        Form::Boot => format!("/*split-texts{{*/$T?$T.l:/*}}split-texts*/{base}"),
+        _ => base,
+    }
+}
+
+/// The condition, before an alternative, that the page opens in another language than its markup.
+pub(crate) fn redrawn(plan: &Plan, boots: bool) -> String {
+    match form(plan, boots) {
+        Form::Boot => {
+            let base = quote(plan.str(plan.locales[0].name));
+            split_part(Form::Boot, &format!("$T.l!=={base}||"))
+        }
+        _ => String::new(),
+    }
 }
 
 const FIRST_SELECT: &str = "queueMicrotask($textsSelect);";

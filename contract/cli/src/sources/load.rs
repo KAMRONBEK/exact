@@ -42,6 +42,7 @@ pub(crate) fn load_partial_with_sources(
 ) -> (Result<File, Vec<CompileError>>, Sources) {
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
+    let _phase = contract_syntax::progress::phase("load", || []);
     let root_key = path.canonicalize().unwrap_or_else(|_| {
         let parent = crate::entry_parent(path)
             .ok()

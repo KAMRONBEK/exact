@@ -6,6 +6,7 @@ use exact_engine_api::{
     Acknowledgement, Answered, Engine, Event, Measurement, Metrics, Question, Reply,
     StyledPlatform, Verdict, Viewport,
 };
+use exact_plan::collection::{Admission, CollectionPlan};
 use exact_plan::{Code, Plan};
 use std::collections::BTreeSet;
 
@@ -93,9 +94,48 @@ component App:
     source
 }
 
-fn for_target(target: &str, source: &str) -> Plan {
+const NOTES: usize = 6;
+
+/// The same app with notes kept on the device, which writes with a long title add.
+fn with_notes() -> String {
+    let notes: String = (0..NOTES)
+        .map(|i| {
+            let title = arms(i, "4");
+            format!("  action note{i}:\n    write notes.add(Note(title=`${{{title}}}`))\n")
+        })
+        .collect();
+    let presses: String = (0..NOTES)
+        .map(|i| format!("      button \"Note {i}\" press=note{i} testId=\"note{i}\"\n"))
+        .collect();
+    let head = "type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+";
+    let list = "      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.title
+";
+    let app = app().replacen(
+        "  view:\n    column:\n",
+        &format!("{notes}  view:\n    column:\n"),
+        1,
+    );
+    app.replacen("component App", &format!("{head}component App"), 1)
+        .replacen(
+            "component Meter",
+            &format!("{presses}{list}component Meter"),
+            1,
+        )
+}
+
+fn compiled(target: &str, source: &str) -> contract::PortCompiled {
     let path = super::control_roles::app("", "", source);
-    match contract::compile_path_ported_for_target(&path, target).unwrap() {
+    contract::compile_path_ported_for_target(&path, target).unwrap()
+}
+
+fn for_target(target: &str, source: &str) -> Plan {
+    match compiled(target, source) {
         contract::PortCompiled::Ordinary(plan, _) => plan,
         contract::PortCompiled::Collection(_) => panic!("no collection was declared"),
     }
@@ -136,6 +176,70 @@ fn a_native_plan_stores_a_repeated_body_once() {
         assert_eq!(whole - wire, before - after - 4, "{target}");
     }
     assert!(!for_target("web", &source).shares_code_shapes());
+}
+
+#[test]
+fn an_app_with_a_collection_stores_a_repeated_body_once() {
+    let source = with_notes();
+    for target in ["ios", "android", "macos", "linux", "windows"] {
+        let contract::PortCompiled::Collection(app) = compiled(target, &source) else {
+            panic!("a collection was declared");
+        };
+        let (plan, declaration) = (app.plan.plan(), app.plan.declaration());
+        assert!(plan.shares_code_shapes(), "{target}");
+        let whole = CollectionPlan::encode(&in_full(plan), &[declaration.clone()]).unwrap();
+        let (before, after) = (whole.len(), app.envelope.len());
+        assert!(after * 5 < before, "{target}: {before} to {after} bytes");
+        let read = |bytes: &[u8]| CollectionPlan::decode(bytes, Admission::Open).unwrap();
+        let opened = read(&app.envelope);
+        assert!(opened.plan().shares_code_shapes());
+        assert_eq!(opened, read(&whole));
+        assert_eq!(opened, app.plan);
+    }
+}
+
+/// A write names its argument by the address it has in a pool that holds each body in full.
+/// One that names a part of a body, or no body, is refused in both forms alike.
+#[test]
+fn a_write_finds_its_argument_among_shared_bodies() {
+    let contract::PortCompiled::Collection(app) = compiled("ios", &with_notes()) else {
+        panic!("a collection was declared");
+    };
+    let (plan, full) = (app.plan.plan(), in_full(app.plan.plan()));
+    let sites = &app.plan.declaration().sites;
+    assert_eq!(sites.len(), NOTES);
+    let shapes: BTreeSet<_> = (sites.iter())
+        .map(|site| plan.code_shape(site.argument).unwrap().offset)
+        .collect();
+    assert_eq!(shapes.len(), 1, "the titles have one shape");
+    let end = plan.code_len() as u32;
+    let mut refused = 0;
+    for (i, site) in sites.iter().enumerate() {
+        let Code { offset, len } = site.argument;
+        for (offset, len) in [
+            (offset, len),
+            (offset, len - 1),
+            (offset + 1, len - 1),
+            (offset, len + 1),
+            (end - 1, 1),
+            (end, len),
+            (u32::MAX, len),
+            (plan.derives.first().map_or(0, |d| d.body.offset), 1),
+            (sites[(i + 1) % NOTES].argument.offset, len),
+        ] {
+            let mut declaration = app.plan.declaration().clone();
+            declaration.sites[i].argument = Code { offset, len };
+            let encode = |plan| CollectionPlan::encode(plan, &[declaration.clone()]).map(drop);
+            let expected = encode(&full);
+            refused += usize::from(expected.is_err());
+            assert_eq!(
+                format!("{:?}", encode(plan)),
+                format!("{expected:?}"),
+                "site {i} at {offset} for {len}"
+            );
+        }
+    }
+    assert_eq!(refused, 7 * NOTES);
 }
 
 struct Fixed;

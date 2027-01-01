@@ -4,6 +4,7 @@ use crate::{
     CaptureSites, LowerError, Profile, Sites,
 };
 use contract_analyze::Analysis;
+use contract_syntax::progress;
 use contract_types::Checked;
 use exact_plan::{collection::CollectionPlan, Plan};
 use std::path::Path;
@@ -452,6 +453,7 @@ fn lower_expanded<'a>(
     let needs_chrome = crate::chrome::needs_pass(checked.file);
     let needs_a11y = crate::a11y_merge::needs_pass(&checked.expanded.root.view);
     let transformed_ex: Option<contract_syntax::Expanded> = if needs_chrome || needs_a11y {
+        let _phase = progress::phase("rewrite", || []);
         let mut ex = checked.expanded.clone();
         if needs_chrome {
             crate::chrome::lower_chrome(&mut ex.root.view, checked.file)?;
@@ -471,8 +473,8 @@ fn lower_expanded<'a>(
                      expanded: &contract_syntax::Expanded,
                      census: Option<&mut crate::FramingCensus>,
                      apart: &mut std::collections::BTreeSet<String>| {
-        contract_syntax::progress::phase("admit", &[("components", checked.file.components.len())]);
-        crate::components::prepare_with_expanded_tier(
+        let phase = progress::phase("admit", || [("components", checked.file.components.len())]);
+        let prepared = crate::components::prepare_with_expanded_tier(
             checked.file,
             &checked.types,
             expanded,
@@ -484,7 +486,9 @@ fn lower_expanded<'a>(
             reuse.as_mut().and_then(|r| r.prepared.take()),
             #[cfg(test)]
             &mut crate::components::AdmissionWork::default(),
-        )
+        );
+        phase.end(|| [("definitions", prepared.as_ref().map_or(0, |p| p.defs.len()))]);
+        prepared
     };
     let mut expands = apart.clone();
     let admits = compile_components && origin.is_none();
@@ -606,8 +610,12 @@ fn lower_expanded<'a>(
             )
         })
         .unwrap_or_default();
-    let shared = selective.as_ref().map_or(0, |p| p.defs.len());
-    contract_syntax::progress::phase("lower", &[("definitions", shared)]);
+    let phase = progress::phase("lower", || {
+        [(
+            "definitions",
+            selective.as_ref().map_or(0, |p| p.defs.len()),
+        )]
+    });
     let mut text_styles = warnings::TextStyles::new();
     let result = lower_with_sites(
         checked.file,
@@ -626,6 +634,17 @@ fn lower_expanded<'a>(
         #[cfg(test)]
         None,
     );
+    match &result {
+        Ok((plan, _)) => phase.end(|| {
+            [
+                ("nodes", plan.nodes.len()),
+                ("resources", plan.resources.len()),
+                ("definitions", plan.component_defs.len()),
+                ("component_uses", plan.component_uses.len()),
+            ]
+        }),
+        Err(_) => drop(phase),
+    }
     let expand = |o: &LowerOptions| !cx.apart.is_empty() || cx.in_box.len() > o.in_box.len();
     if let Some(mut options) = again.filter(expand) {
         options.in_box.append(&mut cx.in_box);
@@ -655,6 +674,7 @@ fn lower_expanded<'a>(
             cx.framing_census = census;
         }
     }
+    let phase = progress::phase("warnings", || []);
     let (mut unnamed, described) = warnings::refusals_view(checked.file, full_ex, &cx);
     let described = described.into_iter().filter(|(error, _)| {
         error.id != warnings::described::DIALOG
@@ -693,6 +713,7 @@ fn lower_expanded<'a>(
         ));
         termination::append_warnings(&result, warn_ref, out);
     }
+    drop(phase);
     let (plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
     if let Some(sites) = &mut sites {
         sites.connect_saved_events(&plan);
@@ -743,8 +764,9 @@ fn lower_expanded<'a>(
 fn pruned<'a>(checked: &Checked<'a>, capture: CaptureSites) -> Option<Checked<'a>> {
     let full = &checked.expanded;
     let callers = capture != CaptureSites::Verification;
-    contract_syntax::progress::phase("prune", &[("unexpanded", full.unexpanded.len())]);
+    let phase = progress::phase("prune", || [("unexpanded", full.unexpanded.len())]);
     let (expanded, errors) = contract_syntax::inline::expand_pruned(checked.file, callers, full);
+    phase.end(|| expanded.counts());
     if !errors.is_empty() {
         return None;
     }

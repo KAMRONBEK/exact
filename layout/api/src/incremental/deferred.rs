@@ -891,7 +891,13 @@ impl LayoutJob {
         }
         self.state.placed.get_mut().clear();
         let mut framed = HashMap::new();
-        for node in core::mem::take(&mut self.state.deferred.declined) {
+        let mut declined = core::mem::take(&mut self.state.deferred.declined);
+        // On a page that breaks its own lines, the pass hands boxes over as an edit there does, and
+        // no box around them needs a frame.
+        if self.registry.beside_fast_paths {
+            declined.clear();
+        }
+        for node in declined {
             let mut around = Some(node);
             while let Some(at) = around.filter(|at| self.tree.contains(*at)) {
                 if framed.contains_key(&at) {

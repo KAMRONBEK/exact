@@ -616,6 +616,7 @@ pub(super) fn compile_loaded_once(
         }
         finish(plan, false)
     };
+    let _phase = progress::phase("finish", || []);
     let mut sites = sites;
     if let Some((plan, _)) = sites.as_mut().and_then(|s| s.unpruned.as_deref_mut()) {
         finish_without_account(plan)?;
@@ -657,6 +658,18 @@ pub(super) fn compile_loaded_once(
     ))
 }
 
+/// A plan that a compile changed and its collection envelope no longer holds.
+pub(super) fn envelope_error(path: &Path, e: exact_plan::collection::Error) -> CompileError {
+    CompileError {
+        pass: "lower",
+        id: "lower-collection-envelope".into(),
+        message: format!("{e:?}"),
+        span: Span::default(),
+        file: Some(path.into()),
+        related: Box::new([]),
+    }
+}
+
 /// The collection envelope of `plan`, which the checks after lowering changed.
 fn enveloped(
     path: &Path,
@@ -664,14 +677,7 @@ fn enveloped(
     collection: &CollectionPlan,
     original: Vec<u8>,
 ) -> Result<LoweredPlan, Vec<CompileError>> {
-    let refused = |e: exact_plan::collection::Error| CompileError {
-        pass: "lower",
-        id: "lower-collection-envelope".into(),
-        message: format!("{e:?}"),
-        span: Span::default(),
-        file: Some(path.into()),
-        related: Box::new([]),
-    };
+    let refused = |e| envelope_error(path, e);
     let declaration = collection.declaration();
     if original.get(4..12) == Some(&SERVED_PAGED_DIGEST.to_le_bytes()) {
         let (_, paging) =

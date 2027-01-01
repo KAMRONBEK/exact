@@ -67,6 +67,10 @@ mod keyboard_context {
 mod glass_unions {
     include!(concat!(env!("OUT_DIR"), "/glass_unions.rs"));
 }
+#[cfg(exact_mac_combobox)]
+mod combobox {
+    include!(concat!(env!("OUT_DIR"), "/combobox.rs"));
+}
 #[cfg(all(exact_native, exact_list_rotors))]
 mod list_rotors {
     include!(concat!(env!("OUT_DIR"), "/list_rotors.rs"));

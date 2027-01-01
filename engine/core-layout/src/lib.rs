@@ -917,6 +917,8 @@ impl LayoutDriver for CoreLayoutDriver {
                         && meta.style.text_transform() != style.text_transform()
                 });
         self.save_meta(id);
+        #[cfg(exact_view_that_fits)]
+        self.forget_width(id);
         // Once for the column that the old style made, and once for the new one's.
         system_spacing! { self.mark_spacing(id); }
         let restyled = self.restyle_reader(id, kind, style);
@@ -1311,6 +1313,8 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn set_env_revision(&mut self, rev: u64) {
         self.set_inline_env_revision(rev);
+        #[cfg(exact_view_that_fits)]
+        self.forget_widths();
         self.restyle_lines();
     }
 

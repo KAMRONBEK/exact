@@ -222,11 +222,15 @@ function turnExit(entry,again){
       return;
     }
   }
-  const {shown,tracks}=entry;
-  for(const a of node.getAnimations()){
-    if(!a.animationName||a.timeline!==document.timeline)continue;
-    const {iterations,direction,fill}=a.effect.getTiming();
-    if(iterations!==1||direction!=='normal')continue;
+  const {shown,tracks}=entry,owned=new Set();
+  // The last entrance that shows now owns a property, as in CSS. When all of them
+  // wait without a fill, the first to start does.
+  const entrances=node.getAnimations().filter(a=>a.animationName).reverse().map(a=>{
+    const {progress,delay,iterations,direction}=a.effect.getComputedTiming();
+    const once=iterations===1&&direction==='normal'&&a.timeline===document.timeline&&a.playState!=='paused';
+    return {a,once,wait:progress===null?delay:0};
+  }).sort((a,b)=>a.wait-b.wait);
+  for(const {a,once,wait} of entrances){
     const frames=a.effect.getKeyframes();
     /*tints{*/
     // Some browsers omit custom properties from getKeyframes. Restore
@@ -241,17 +245,20 @@ function turnExit(entry,again){
       }
     }
     /*}else{*//*}tints*/
-    let taken;
+    const held={};
     for(const [name,value] of shown){
       const first=frames.find(frame=>name in frame);
-      if(first?.computedOffset!==0)continue;
+      if(!first||owned.has(name))continue;
+      owned.add(name);
+      if(!once||first.computedOffset!==0)continue;
       first[name]=value;
+      held[name]=[value,value];
       shown.delete(name);
-      taken=true;
     }
-    if(!taken)continue;
+    if(!Object.keys(held).length)continue;
     a.effect.setKeyframes(frames);
-    a.effect.updateTiming({fill:/forwards|both/.test(fill)?'both':'backwards'});
+    // A backwards fill would also hold what the entrance alone animates.
+    if(wait>0)node.animate(held,wait);
   }
   const css=getComputedStyle(node);
   const longest=tracks.reduce((a,b)=>a.time>=b.time?a:b);

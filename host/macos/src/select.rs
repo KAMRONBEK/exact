@@ -1405,7 +1405,8 @@ pub(crate) fn select_with_modules(
     s.status_items = s.menus && plan_uses_menu_placement(plan, "status");
     s.status_panels = s.status_items && s.dialogs && menu_popovers(plan, menus::Placement::Status);
     s.search_menu = s.menus && s.header_search && plan_uses_menu_placement(plan, "search");
-    s.opening_keys = s.worker_engine && (keyboard || can_focus);
+    s.opening_keys =
+        (s.worker_engine || matches!(session, Session::Origin)) && (keyboard || can_focus);
     s.navigation_scroll =
         s.nav_chrome && s.scroll && (s.viewport || has_prop(PropId::NavigationScroll));
     s.menu_shortcuts = s.shortcuts

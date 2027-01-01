@@ -26,6 +26,8 @@ motion-results = []
 color-wells = []
 frame-moves = []
 gtk-video = []
+# The declared sounds in a window that plays them.
+window-sounds = []
 before-unload = []
 # The painted ranges of a field, for a host outside `exact_field_decorations`.
 field-decorations = []

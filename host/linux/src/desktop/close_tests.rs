@@ -41,11 +41,19 @@ pub(super) fn plan_worker(
     plan: exact_plan::Plan,
     check: impl FnOnce(&Sender<Action>, &mut origin::tests::Pages),
 ) {
-    let (channels, mut pages) = channels(
+    let channels = channels(
         LaunchUrl::default(),
         #[cfg(feature = "commands")]
         false,
     );
+    window_worker(plan, channels, check);
+}
+
+pub(super) fn window_worker(
+    plan: exact_plan::Plan,
+    (channels, mut pages): (worker::Channels, origin::tests::Pages),
+    check: impl FnOnce(&Sender<Action>, &mut origin::tests::Pages),
+) {
     let input = channels.input.clone();
     let work = worker::work::<false, _, ()>(plan, false, Default::default(), |_| {
         Ok((Default::default(), (), ()))

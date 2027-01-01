@@ -214,7 +214,7 @@ pub struct SolverRegistry {
     configured: Option<Box<ConfiguredFactory>>,
     configured_active: Option<Box<dyn Fn() -> bool>>,
     /// Whether a job takes the fast paths beside `configured`.
-    beside_fast_paths: bool,
+    pub(crate) beside_fast_paths: bool,
     leaf: Option<&'static LeafFactory>,
 }
 impl LayoutRefusal {

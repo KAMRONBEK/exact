@@ -528,10 +528,14 @@ impl Drive {
 /// The layout under `root`, without the space each box was asked in. Steps of one unit leave
 /// every box to the general solvers, and those and the fast path may ask for a box in spaces
 /// that differ and mean the same: at its content height, or at that same height given to it.
+/// Whether a height is proved as definite or as measured follows from that space and moves no box.
 fn layout_under(arena: &FragmentArena, root: FragmentId) -> CanonicalTree {
     let mut tree = canonicalize_fragment_tree(arena, root);
     for fragment in &mut tree.fragments {
         fragment.key.0 = SpaceId::default();
+        if fragment.proof == HeightProof::Definite {
+            fragment.proof = HeightProof::Measured;
+        }
     }
     tree.spaces.clear();
     tree
@@ -575,11 +579,22 @@ fn drive(tree: Tree, slice: u32, widths: [i32; 2], cancel_at: Option<u64>, captu
                     assert!(left.is_none(), "the cancellation must interrupt a layout");
                     if capture {
                         let layout = layout_under(job.arena(), accepted.root);
-                        // Its receipt, without the numbers of the roots: which freed
-                        // ones a layout takes again depends on where another was cancelled.
+                        // Its receipt, with its layouts numbered as they come: which freed
+                        // numbers a layout takes again depends on the steps before it.
                         let mut receipt = accepted.receipt;
                         receipt.new_root = FragmentId(0);
                         receipt.base_root = receipt.base_root.map(|_| FragmentId(0));
+                        let mut numbers = BTreeMap::new();
+                        for op in &mut receipt.ops {
+                            if let ReceiptOp::Insert { shown, .. }
+                            | ReceiptOp::Update { shown, .. } = op
+                            {
+                                let next = numbers.len();
+                                shown.layout = *numbers
+                                    .entry(shown.layout)
+                                    .or_insert(FragmentId(next as u32));
+                            }
+                        }
                         drive.accepted.push((layout, receipt.to_bytes()));
                     }
                     break;

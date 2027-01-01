@@ -35,6 +35,7 @@ pub use picture_cache::PictureCache;
 mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
+pub mod sounds;
 mod streams;
 pub mod surfaces;
 pub use metadata::{check_dataset, check_dataset_for};
@@ -654,6 +655,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         return Err("a Linux local binding cannot open a network image".into());
     }
     surfaces::admit(app, p)?;
+    sounds::admit(app, p)?;
     let window = |links| window::opened(p, links, opens, app.uniform);
     let links = match &app.payload {
         #[cfg(feature = "signed-live")]
@@ -685,11 +687,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     if !p.tools.is_empty()
         || (app.world.is_none() && app.surfaces.is_none() && !drawing && !p.surfaces.is_empty())
-        || !p.sounds.is_empty()
     {
         return Err(
-            "Linux alpha supports static controls without tools, embedded surfaces or sounds"
-                .into(),
+            "Linux alpha supports static controls without tools or embedded surfaces".into(),
         );
     }
     if MOTION {

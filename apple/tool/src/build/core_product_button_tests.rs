@@ -333,6 +333,86 @@ fn only_products_with_keyboard_controls_link_focus_recovery() {
 }
 
 #[test]
+fn only_page_toolbars_link_toolbar_keys() {
+    for (attributes, toolbar, groups, access) in [
+        (r#"role="toolbar""#, true, true, true),
+        (r#"role=(open ? "toolbar" : "group")"#, true, true, true),
+        (
+            r#"role="toolbar" toolbarPlacement="bottom""#,
+            true,
+            true,
+            true,
+        ),
+        (r#"role="group""#, false, false, true),
+        (r#"role="grid""#, false, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state open = false\n  view:\n    row {attributes}:\n      button \"Bold\"\n"
+        )).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_event_fields(&plan, false);
+        for effects in [false, true] {
+            hooks.visual_effects = effects;
+            let mut files = Vec::new();
+            let mut links = String::new();
+            hooks.link_control_focus(&mut files, &mut String::new(), &mut links);
+            let linked = |name: &str| files.iter().any(|path| path.ends_with(name));
+            assert_eq!(linked("GridKeys.swift"), groups, "{attributes}");
+            assert_eq!(linked("ToolbarKeys.swift"), toolbar, "{attributes}");
+            assert_eq!(
+                linked("ToolbarGates.swift"),
+                toolbar && effects,
+                "{attributes}"
+            );
+            assert_eq!(
+                links.contains("func changedToolbarEntries"),
+                groups && !(toolbar && effects),
+                "{attributes}"
+            );
+        }
+        assert_eq!(selection::accessibility(&plan), access, "{attributes}");
+    }
+}
+
+#[test]
+fn only_the_last_row_of_a_route_can_be_a_native_bottom_toolbar() {
+    for (appearance, after, inline) in [
+        ("", "", false),
+        ("", r#"button "After" press=toggle"#, true),
+        (r#"appearance="none""#, "", true),
+        (r#"appearance=(on ? "none" : "auto")"#, "", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Home(visitId: string):
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    column:
+      row role="toolbar" toolbarPlacement="bottom" {appearance}:
+        button "Bold" press=toggle
+      {after}
+"#
+        ))
+        .unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_event_fields(&plan, false);
+        assert_eq!(hooks.toolbar_keys, inline, "{appearance} {after}");
+        assert_eq!(
+            selection::accessibility(&plan),
+            inline,
+            "{appearance} {after}"
+        );
+    }
+}
+
+#[test]
 fn resident_hosts_link_date_metrics() {
     let sample = contract::compile(
         r#"component App:

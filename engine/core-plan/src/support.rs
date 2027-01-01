@@ -147,7 +147,8 @@ pub(crate) const WRITING_SUGGESTIONS: bool =
 
 const SOUND_ROWS: bool = HOST_TOOL || cfg!(exact_sounds);
 
-/// The sound table and its commands need a player, which the Apple hosts and Android link (LLP 1096).
+/// The sound table and its commands need a player, which the Apple hosts, Android and a GTK window
+/// link (LLP 1096).
 pub(crate) fn sound(key: &str) -> bool {
     SOUND_ROWS
         && (key == "table.sounds"

@@ -29,7 +29,7 @@ use generated::{sequence, Coverage, Draw, Seed};
 
 const SEQUENCES: u64 = 96;
 /// Sequences of a day that found a fault or a gap in the law.
-const FOUND: [(u64, Draw); 11] = [
+const FOUND: [(u64, Draw); 14] = [
     (0x5467_672e_922a_2097, Draw::Boxes),
     (0xadbd_2f69_ad2d_1c60, Draw::Boxes),
     (0xee79_83b4_0024_f6c1, Draw::Boxes),
@@ -41,6 +41,9 @@ const FOUND: [(u64, Draw); 11] = [
     (0xc3ac_ed17_ef20_98b9, Draw::Pages),
     (0x40f8_bdc0_eb8a_fb38, Draw::Boxes),
     (0x10b9_235c_4ba2_cae9, Draw::Boxes),
+    (0x860c_86e4_e125_fb18, Draw::Boxes),
+    (0x412c_7d09_0ac0_09f1, Draw::Boxes),
+    (0xf34b_38c0_6e16_21af, Draw::Pages),
 ];
 const TURNS: usize = 48;
 
