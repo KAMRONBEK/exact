@@ -1134,3 +1134,110 @@ component App:
     let refused = verify(app, &opts, exact_session::built_carrier(), None);
     assert!(refused.is_err(), "{:?}", refused.map(|r| r.to_string()));
 }
+
+/// Every rule is on the receipt, also one with a form that only `contract verify` checks and one
+/// that shares its name with another rule.
+#[test]
+fn every_authored_property_has_a_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = r#"component App:
+  state n = 1
+  derive half = floor(n / 2)
+  action dec:
+    n = n - 1
+  view:
+    column:
+      text `${n} ${half}`
+      button "Less" press=dec testId="less"
+"#;
+    let check = |source: &str, rules: &str| {
+        std::fs::write(app.join("app.contract"), source).unwrap();
+        std::fs::write(app.join("app.test.contract"), rules).unwrap();
+        receipt(app, &Options { depth: 2, ..Options::default() })
+    };
+    let verdicts = |r: &Receipt| {
+        let said = r.properties().iter().map(|p| serde_json::to_value(p).unwrap());
+        Vec::from_iter(said.map(|p| format!("{}: {}", p["fact"], p["verdict"]).replace('"', "")))
+    };
+
+    // None of these rules changes the exit status.
+    let r = check(
+        source,
+        r#"always "bound":
+  expect state n >= 1
+always "derived":
+  expect state half >= 0
+never refuses "dec"
+after "dec" "focus":
+  only writes n
+  command focus "less"
+  expect state n == old - 1
+after "dec" "decrement":
+  expect state n == old - 1
+  command focus "less"
+always "twice":
+  expect n <= 1
+"#,
+    );
+    let want = [
+        "bound: not-proven",
+        "derived: not-proven",
+        "dec: not-proven",
+        "focus: not-proven",
+        "decrement: not-proven",
+        "twice: held",
+    ];
+    assert_eq!(verdicts(&r), want, "{r}");
+    assert!(r.exit_ok(), "{r}");
+    assert!(r.to_string().contains("does not check `expect state`"), "{r}");
+    for claim in &r.properties()[3..5] {
+        let Outcome::NotProven { reason } = claim.outcome() else { panic!("{r}") };
+        assert!(reason.contains("`command`") && reason.contains("`expect state`"), "{r}");
+    }
+
+    // A line that is checked decides the rule when it breaks.
+    let r = check(
+        source,
+        r#"always "twice":
+  expect n <= 1
+always "twice":
+  expect n >= 1
+after "dec" "focus":
+  expect n >= 1
+  command focus "less"
+always "no lines":
+"#,
+    );
+    let want = ["twice: held", "twice: false", "focus: false", "no lines: unknown"];
+    assert_eq!(verdicts(&r), want, "{r}");
+
+    let r = check(
+        source,
+        r#"after "dec" "frame":
+  writes none
+  command focus "less"
+"#,
+    );
+    assert_eq!(verdicts(&r), ["frame: unknown"], "{r}");
+    assert!(!r.exit_ok(), "{r}");
+
+    // No command checks these forms inside a component.
+    let inline = r#"  never refuses "dec"
+  always "bound":
+    expect state n >= 1
+  after "dec" "focus":
+    command focus "less"
+  view:
+"#;
+    let r = check(&source.replace("  view:\n", inline), "");
+    assert_eq!(verdicts(&r), ["dec: unknown", "bound: unknown", "focus: unknown"], "{r}");
+    assert!(!r.exit_ok(), "{r}");
+    for (claim, form) in r.properties().iter().zip(["never refuses", "expect state", "command"]) {
+        let Outcome::Unknown { obligation } = claim.outcome() else { panic!("{r}") };
+        assert_eq!(
+            obligation,
+            &format!("move `{form}` to `app.test.contract` and run `contract verify`")
+        );
+    }
+}

@@ -61,11 +61,10 @@ clock. Reloads, late answers and host inputs are outside that world. A property
 about a mutation result is therefore about the seeded answer, and a successful
 search establishes only what those scripts observed.
 
-`exact test` checks no properties. `exact verify` checks properties in this file
-only when they have at least one line and every line is `only writes`, `writes none`
-or `expect <expression>`. Of the examples above, it checks only the property about
-`rotate`. It skips the whole `done` property because it contains a `command` line.
-Use `contract verify` to check them all.
+`exact test` checks no properties. `exact verify` checks only the lines `only writes`,
+`writes none` and `expect <expression>`. Of the examples above, it checks the property
+about `rotate` and the `writes none` line of `done`. It reports `done` and the other
+examples as `not proven`. Use `contract verify` to check them all.
 
 The `exact verify` receipt also covers bounded hostless walks over screens,
 controls, URLs and reply orders. Set `--depth`, `--states` and `--merge` to
