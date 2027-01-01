@@ -320,6 +320,7 @@ for (const [session, id, text, options = {}] of [
   ['numbered-paged', 'left', 'Ask in the shop'],
   ['numbered-pages', 'count', 'No reviews'],
   ['public-numbered', 'cost', 'No price', details],
+  ['public-numbered-members', 'cost', 'true 0 1', details],
   ['public-numbered-paged', 'cost', 'No price', details],
   ['public-numbered-pages', 'cost', 'No price', details],
 ]) test('the browser does not ask for a read that failed for its argument: ' + session, () => visit(async (page, reads) => {
@@ -333,15 +334,33 @@ for (const [session, id, text, options = {}] of [
   assert.deepEqual(asked, []);
 }, {...options, session}), 30000);
 
-test('a press that asks with a number that is not finite is refused, and nothing is sent', () => visit(async (page, reads) => {
-  await page.locator('[data-testid="again"]').click();
+test('the answer to none is stale for a non-finite number', () => visit(async (page, reads) => {
+  await reads('cost', '1 true false');
+  await page.getByTestId('again').click();
+  await reads('title', 'Browser 7');
+  assert.equal(await page.getByTestId('cost').textContent(), '1 false true');
+  await page.getByTestId('again').click();
+  await reads('cost', '9 true false');
+}, {...details, session: 'public-optional'}), 30000);
+
+test('a press commits when its read fails for a number that is not finite', () => visit(async (page, reads) => {
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/product/7')),
+    page.getByTestId('again').click(),
+  ]);
   await page.locator('[data-testid="save"]').click();
   await reads('save', 'Saved');
-  await reads('left', '3 left');
-  assert.deepEqual(asked, []);
+  await reads('left', 'Ask in the shop');
+  assert.deepEqual(asked, ['/api/product/7']);
 }, {session: 'numbered-later'}), 30000);
 
-test('a page of another address calls app.ts', () => visit((_, reads) => reads('title', 'Browser 8'), {...details, address: '/details/8'}), 30000);
+for (const session of ['public', 'public-numbered', 'public-numbered-members', 'public-numbered-pages'])
+  test('a page at another address calls app.ts only with valid arguments: ' + session, () => visit(async (page, reads) => {
+    await reads('title', 'Browser 8');
+    if (session !== 'public') await reads('cost', session.endsWith('members') ? 'true 0 9' : 'No price');
+    await page.getByTestId('save').click();
+    await reads('save', 'Saved');
+  }, {session, address: '/details/8'}), 30000);
 
 const stale = html => html.replace(/ data-exact-plan="\w+"/, ' data-exact-plan="0"');
 for (const [what, seed, address, session] of [

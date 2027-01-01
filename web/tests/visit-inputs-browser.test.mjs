@@ -127,6 +127,10 @@ component Detail:
   return term;
 }
 `);
+  const numbered = variant('numbered', text => text
+    .replace(/source lookup[^]*?\n\n/, '')
+    .replace('lookup(term) when', 'lookup("same") with (term == "bad" ? 0 / 0 : 1) when'));
+  writeFileSync(join(numbered, 'app.ts'), 'export async function lookup(term: string, id: number) { return term; }');
   const message = text => text.replace('?.code ?? ""', '?.message ?? ""');
   // The page shows the status of its request and never the answer.
   const statusOnly = join(root, 'status-only');
@@ -148,10 +152,14 @@ component Home:
     text (pending(hits) ? "loading" : failed(hits) ? "failed" : "ready") testId="status"
 `);
   Object.assign(folders, {
-    private: app, guarded, shared, live, explicit, 'status-shared': statusShared, 'status-only': statusOnly,
+    numbered, private: app, guarded, shared, live, explicit, 'status-shared': statusShared, 'status-only': statusOnly,
     'status-context': variant('status-context', token), 'status-pages': variant('status-pages', pages),
     'status-pages-context': variant('status-pages-context', text => pages(token(text))),
     'status-peers': variant('status-peers', peers), 'status-chained': variant('status-chained', chained),
+    'status-number': variant('status-number', text => text
+      .replace('lookup(term: string)', 'lookup(term: string, id: number?)')
+      .replace('q={term}"', 'q={term}"\n  method "POST"\n  body json')
+      .replace('lookup(term) when', 'lookup("same", term == "bad" ? some(0 / 0) : none) when')),
     'status-linked': variant('status-linked', linked),
     'status-seconded': variant('status-seconded', seconded),
     'status-script': script, 'status-message': variant('status-message', message),
@@ -498,6 +506,20 @@ for (const app of ['status-context', 'status-pages-context']) {
     await app.text('current-1', 'stale');
   });
 }
+each('status-number', '/search?q=first', 'a visit distinguishes none from a non-finite number', async app => {
+  await app.answerNext('same', 'First');
+  await app.text('current-1', 'current');
+  await app.fill('input-1', 'bad');
+  await app.text('status-1', 'failed error');
+  await app.text('current-1', 'stale');
+  await app.asks('same');
+});
+each('numbered', '/search?q=first', 'a visit keeps its answer current for a non-finite context', async app => {
+  await app.text('current-1', 'current');
+  await app.fill('input-1', 'bad');
+  await app.text('status-1', 'failed error');
+  await app.text('current-1', 'current');
+});
 each('status-script', '/search?q=first', 'a repeated call leaves the answer current', async app => {
   await app.text('hits-1', 'first');
   await app.text('current-1', 'current');

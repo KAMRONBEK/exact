@@ -454,6 +454,7 @@ pub(crate) struct Facts {
     multiple_handlers: OnceCell<bool>,
     pub(crate) transactional: OnceCell<bool>,
     pub(crate) keyed_resources: OnceCell<bool>,
+    pub(crate) input_gates: OnceCell<bool>,
     pub(crate) bound_split: OnceCell<bool>,
     pub(crate) split_navigation: bool,
     pub(crate) joined: OnceCell<bool>,

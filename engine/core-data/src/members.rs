@@ -231,7 +231,7 @@ impl ListChange {
     }
     pub(super) fn cause<'a>(&'a self, live: &'a Live) -> Option<&'a Failure> {
         if let Some(edit) = self.get::<Edit>() {
-            edit.live.failed.first_key_value().map(|(_, cause)| cause)
+            edit.live.cause()
         } else {
             self.get::<Land>().expect("member reply").cause(live)
         }
@@ -364,6 +364,9 @@ impl Live {
                     .collect(),
             )
         })
+    }
+    pub(super) fn cause(&self) -> Option<&Failure> {
+        self.failed.first_key_value().map(|(_, cause)| cause)
     }
     pub(super) fn failed(&self) -> bool {
         !self.failed.is_empty()

@@ -73,7 +73,6 @@ impl SourceLinks {
         Self {
             viewport: Some(viewport),
             host_facts: Some(host_facts),
-            lower: exact_core_data::DOCUMENT,
             ..*self
         }
     }

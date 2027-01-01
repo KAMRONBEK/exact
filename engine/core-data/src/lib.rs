@@ -100,8 +100,6 @@ pub mod viewport;
 pub use book::{Book, MutationEffects, ResourceRows};
 pub use exact_core_eval::{same, Demand};
 pub use http::*;
-#[cfg(not(exact_core_product))]
-pub use link::DOCUMENT;
 pub use link::{
     data_link, selected_link, DataLink, Lower, Members, Run, DYNAMIC, HTTP_SENDS, READS, SOURCES,
 };
@@ -274,10 +272,6 @@ struct Resource {
     pub binding: usize,
     sample: core::cell::Cell<SampleKind>,
     fetch: Option<(FetchesRow, FetchLink)>,
-    /// A document releases a read whose argument is not finite, so that its host fails that read
-    /// alone. Any other host refuses the turn.
-    #[cfg(not(exact_core_product))]
-    any_number: bool,
 }
 struct Baked {
     args: Items,
@@ -390,7 +384,7 @@ impl Resource {
             && held
                 .asked
                 .as_deref()
-                .is_some_and(|asked| self.unchanged(asked, slice))
+                .is_some_and(|asked| Self::unchanged(asked, slice))
         {
             return Ok(None);
         }
@@ -435,21 +429,15 @@ impl Resource {
         for (i, (arg, slot)) in self.args.iter().zip(dst.iter_mut()).enumerate() {
             *slot = run(arg, plan, scope).map_err(|t| t.asking(QuestionSite::Argument(i)))?;
         }
-        #[cfg(not(exact_core_product))]
-        if self.any_number {
-            return Ok(dst);
-        }
-        arguments(dst, None)?;
         Ok(dst)
     }
-    fn unchanged(&self, asked: &[Value], now: &[Value]) -> bool {
-        // NaN is not equal to itself, so its read would never settle.
-        #[cfg(not(exact_core_product))]
-        if self.any_number && asked.len() == now.len() {
-            return (asked.iter().zip(now))
-                .all(|(a, b)| a == b || exact_core_eval::equivalent(a, b));
-        }
-        asked == now
+    fn unchanged(asked: &[Value], now: &[Value]) -> bool {
+        // A failed read of NaN must settle, even inside a record or a list.
+        asked.len() == now.len()
+            && asked
+                .iter()
+                .zip(now)
+                .all(|(a, b)| a == b || exact_core_eval::equivalent(a, b))
     }
     fn arguments(&self, plan: &Plan, run: Run, scope: &mut dyn Scope) -> Result<Items, Trap> {
         let (mut stack, mut heap) = ([const { Value::Unit }; 4], Vec::new());
@@ -465,6 +453,14 @@ impl Resource {
         refresh: bool,
         seal: Option<&str>,
     ) -> Question {
+        if !args.iter().all(finite) {
+            let source = exact_plan::authored_source(&self.source);
+            let message = format!("{source}: source argument is not finite");
+            return Question::Rejected {
+                args,
+                cause: Failure::new("error", &message, ""),
+            };
+        }
         let work = if let Some((row, fetch)) = &self.fetch {
             let request = match (fetch.request)(plan, row, &args, seal) {
                 Ok(request) => request,
@@ -488,8 +484,6 @@ impl Resource {
                         _ => false,
                     });
             let picture = plan.answers_picture(row);
-            #[cfg(not(exact_core_product))]
-            let finite = args.iter().all(finite);
             Work::Http(HttpWork {
                 target: self.name.clone(),
                 request,
@@ -502,8 +496,6 @@ impl Resource {
                     .then(|| alloc::sync::Arc::new(http::PictureLease::new(&self.source, refresh))),
                 #[cfg(exact_timeouts)]
                 timeout: plan.request_timeout(row.source),
-                #[cfg(not(exact_core_product))]
-                finite,
             })
         } else {
             Work::Call(Call {
@@ -511,12 +503,6 @@ impl Resource {
                 refresh,
                 target: self.name.clone(),
                 source: self.source.clone(),
-                #[cfg(not(exact_core_product))]
-                args: match self.any_number && !args.iter().all(finite) {
-                    true => encode_list(&args.iter().map(as_json).collect::<Vec<_>>()),
-                    false => encode_list(&args),
-                },
-                #[cfg(exact_core_product)]
                 args: encode_list(&args),
             })
         };
@@ -561,20 +547,6 @@ fn arguments(args: &[Value], pc: Option<usize>) -> Result<(), Trap> {
     match args.iter().position(|arg| !finite(arg)) {
         Some(argument) => Err(Trap::NonFiniteSourceArgument { pc, argument }),
         None => Ok(()),
-    }
-}
-
-/// The value with a unit for each number that is not finite. The byte form has no such number, and
-/// JSON has `null` for it.
-#[cfg(not(exact_core_product))]
-fn as_json(value: &Value) -> Value {
-    let all = |items: &Items| items.iter().map(as_json).collect::<Vec<_>>();
-    match value {
-        Value::Number(n) if !n.is_finite() => Value::Unit,
-        Value::Option(Some(value)) => Value::some(as_json(value)),
-        Value::List(items) => Value::list(all(items)),
-        Value::Record(items) => Value::record(all(items)),
-        value => value.clone(),
     }
 }
 

@@ -1,5 +1,5 @@
-// A non-finite argument refuses before the source is asked, including
-// inside containers and in a send. Finite signed zeros still cross.
+// A non-finite argument fails only the read, even inside a record. A send
+// with that argument still refuses the turn. Finite signed zeros cross.
 type Query = {
   values: option<number>[],
 }
@@ -10,6 +10,9 @@ component App:
   state badNested = false
   resource scalar = loadNumber(badScalar ? -(0 / 0) : 0) as shape number
   resource nested = loadNested(Query(values=[some(badNested ? (0 / 0) : 0), none])) as shape number
+  resource members = loadNumber(n == 2 && badScalar ? 0 / 0 : 0) for n in [1, 2] as shape number
+  derive scalarFresh = current(scalar)
+  derive allFresh = current(members)
   resource positive = loadZero(0) as shape string
   resource negative = loadZero(-0) as shape string
   mutation result as shape number
@@ -31,12 +34,16 @@ component App:
       button "send" press=sendArgument testId="send"
       button "flip" press=flip testId="flip"
 
-test "non-finite arguments refuse and signed zeros cross":
+test "non-finite reads fail alone and signed zeros cross":
   expect state flipped == false
+  expect state scalarFresh == true
+  expect state allFresh == true
   tap "scalar"
-  expect state badScalar == false
+  expect state scalarFresh == false
+  expect state allFresh == false
+  expect state badScalar == true
   tap "nested"
-  expect state badNested == false
+  expect state badNested == true
   tap "send"
   expect state flipped == false
   expect state result == none

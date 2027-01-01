@@ -861,3 +861,90 @@ fn requests_mutation_numeric_forms_match_runner() {
         );
     }
 }
+
+const BAD_NUMBER: &str = r#"source lookup(id: number) -> string:
+  url "https://requests.example/{id}"
+component App:
+  state divisor = 0
+  resource item = lookup(0 / divisor)"#;
+const BAD_HEADER: &str = r#"source lookup(id: string) -> string:
+  url "https://requests.example/item"
+  header "X-Tag" "{id}"
+component App:
+  state divisor = 0
+  resource item = lookup(divisor == 0 ? "a\nb" : "ok")"#;
+const READ_VIEW: &str = r#"
+  state count = 0
+  derive detail = match failure(item) { case some(f) => f.code + " " + f.message, case none => "" }
+  action increment:
+    count = count + 1
+  action correct:
+    divisor = 1
+  view:
+    column:
+      text `${count} ${pending(item)} ${failed(item)} ${detail}` testId="reading"
+      button "Count" press=increment testId="count"
+      button "Correct" press=correct testId="correct"
+"#;
+
+#[test]
+fn bad_reads_fail_alone() {
+    let paged = BAD_NUMBER.replace("lookup(0 / divisor)",
+        "lookup(cursor ?? 0 / divisor)\n    pages cursor: number\n    next p => some(1)\n    limit 3");
+    let beside_pages = format!(
+        "{BAD_NUMBER}
+  resource catalog = lookup(cursor ?? 1)
+    pages cursor: number
+    next p => some(1)
+    limit 3
+    when divisor < 0"
+    );
+    let live = BAD_NUMBER.replace("component App:", "  live\ncomponent App:");
+    let member = format!("{BAD_NUMBER} for n in [1] as shape string");
+    let number = "lookup: source argument is not finite";
+    let record = std::env::var_os("EXACT_BAD_READS");
+    let mut cases = Vec::new();
+    for (case, read, reason) in [
+        ("plain", BAD_NUMBER, number),
+        ("pages", &paged, number),
+        ("beside pages", &beside_pages, number),
+        ("member", &member, number),
+        ("live", &live, number),
+        (
+            "header",
+            BAD_HEADER,
+            "lookup: the header `X-Tag` would have a line break",
+        ),
+    ] {
+        let source = format!("{read}{READ_VIEW}");
+        let mut engine = pages::boot(&source);
+        for count in 0..=1 {
+            pages::present(&mut engine);
+            assert!(engine.take_work().is_empty(), "{case}");
+            assert_eq!(
+                engine.failed_resources(),
+                [("item".into(), reason.into())],
+                "{case}"
+            );
+            assert_eq!(
+                texts(&mut engine)["reading"],
+                format!("{count} false true error {reason}"),
+                "{case}"
+            );
+            pages::press(&mut engine, if count == 0 { "count" } else { "correct" });
+        }
+        let work = engine.take_work();
+        assert_eq!(work.len(), 1, "{case}");
+        assert!(engine.failed_resources().is_empty(), "{case}");
+        assert_eq!(texts(&mut engine)["reading"], "1 true false ", "{case}");
+        if record.is_some() {
+            let (result, out, _dir) = publication(&source);
+            assert_eq!(result.exit_code, 0, "{case}: {:?}", result.findings);
+            let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+            cases.push(json!({"name":case,"html":html,"reason":reason,"url":work[0].url}));
+        }
+    }
+    if let Some(path) = record {
+        std::fs::write(path, json!(cases).to_string()).unwrap();
+    }
+}

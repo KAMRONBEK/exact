@@ -6,21 +6,6 @@ use crate::events::Template;
 const RUNTIME: &str = include_str!("sources-pages.js");
 pub(super) const SCALAR: &str = include_str!("sources-scalar.js");
 
-/// Lets the gates take an argument that is not finite once `pageAny` is set, which the reader of the
-/// answers does for a document with such a read. That document holds the failure, and refusing the
-/// turn would stop the page that takes it over (LLP 1153.004 §5). NaN is not equal to itself, so
-/// `equal` would ask in every turn.
-pub(super) fn any_number(runtime: &mut String) -> Checked<()> {
-    runtime.patch_all(&[
-        ("if(!pageFinite(value))", "if(!pageAny&&!pageFinite(value))"),
-        ("equal(args,row.identity)", "pageSame(args,row.identity)"),
-    ])?;
-    // Only a runtime with a `with` read compares the context apart.
-    *runtime = runtime.replace("equal(previous.slice(", "pageSame(previous.slice(");
-    runtime.push_str("var pageAny;function pageSame(a,b){return a===b||Object.is(a,b)||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>pageSame(v,b[i]));}");
-    Ok(())
-}
-
 pub(crate) fn page_helpers(app: bool) -> String {
     use exact_plan::bytecode::{MAX_LIST_STEPS, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
     let runtime =
@@ -69,6 +54,7 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
     let checks = projection_checks(plan, page.resource);
     let query = request_expr(plan, page.query_key_expr)?;
     let next = request_expr(plan, page.next_expr)?;
+    let inputs = arguments(plan, row)?;
     let (request, origin, selected) = if crate::modules::resource(plan, row) {
         if plan.module_named(name).is_some_and(|m| m.live) {
             return Err(format!(
@@ -76,12 +62,13 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
             ));
         }
         (
-            crate::modules::local::request(plan, row, false)?,
+            crate::modules::local::request(plan, row, true)?,
             "module",
             "v".into(),
         )
     } else if crate::app_data::esm::resource(plan, row) {
-        let args = crate::app_data::esm::arguments(plan, row)?;
+        let indexed = esm::request_arguments(plan, row, true)?;
+        let args = esm::source_arguments(plan, name, &indexed)?;
         let generation = pick(crate::admission::auth::declared(plan), "gen:accountGen,");
         (
             format!("({{{generation}pageArgs:[{args}]}})"),
@@ -91,9 +78,8 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
     } else {
         let source = fetch_index(plan, name).ok_or("paginated resource needs a declared source")?;
         let fetch = &plan.fetches[source];
-        let args = arguments(plan, row)?;
         (
-            format!("pageRequest({source},[{args}])"),
+            format!("requestFor({source},args)"),
             plan.str(fetch.origin),
             super::selected(plan, fetch.pointer, "v"),
         )
@@ -109,7 +95,7 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
     )?;
     let decode = format!("pageDecoder((v,charge,text)=>{decode})");
     Ok(format!(
-        "pages({{{checks}pageLimit:{},source:{},origin:{},gate:()=>{gate},query:()=>{query},request:p0=>{request},next:(p0,p1)=>{next},decode:{decode}}})",
+        "pages({{{checks}pageLimit:{},source:{},origin:{},gate:()=>{gate},query:()=>{query},request:p0=>pageRequest([{inputs}],args=>{request}),next:(p0,p1)=>{next},decode:{decode}}})",
         page.max_pages, quote(name), quote(origin)
     ))
 }

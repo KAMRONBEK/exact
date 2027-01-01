@@ -24,7 +24,6 @@ pub(super) struct Asked {
     pub capability: Capability,
     pub target: String,
     pub key: String,
-    pub finite: bool,
     source: String,
     args: Vec<Json>,
 }
@@ -37,13 +36,13 @@ impl Asked {
             return Err("Expected a list of arguments".into());
         };
         let mut shapes = PlanShapes::new(plan);
-        let (mut key, mut finite) = (String::from("["), true);
+        let mut key = String::from("[");
         for (i, (value, param)) in values.iter().zip(declared.params.iter()).enumerate() {
             if i > 0 {
                 key.push(',');
             }
             let ty = plan.source_params[param.0 as usize].ty;
-            finite &= stringify(value, &shapes.shape(ty)?, &mut key)?;
+            stringify(value, &shapes.shape(ty)?, &mut key)?;
         }
         key.push(']');
         Ok(Self {
@@ -52,7 +51,6 @@ impl Asked {
             target: call.target,
             source: call.source,
             key,
-            finite,
         })
     }
 
@@ -104,28 +102,19 @@ fn row<'a>(plan: &'a exact_plan::Plan, source: &str) -> Result<&'a SourcesRow, S
 }
 
 /// Writes what `JSON.stringify` gives for an argument in the browser, which names its answer by
-/// that text: the fields are in declared order, and a number is spelled as JavaScript does. Returns
-/// whether every number is finite.
-fn stringify(value: &Value, shape: &Shape, out: &mut String) -> Result<bool, String> {
-    let mut finite = true;
+/// that text: the fields are in declared order, and a number is spelled as JavaScript does.
+fn stringify(value: &Value, shape: &Shape, out: &mut String) -> Result<(), String> {
     match (shape.without_default(), value) {
         // `JSON.stringify(-0)` is `0`.
         (Shape::Number, Value::Number(n)) => out.push_str(&js_number(n + 0.0)),
-        // The engine has a unit for a number that is not finite.
-        (Shape::Number, Value::Unit) => {
-            finite = false;
-            out.push_str("null");
-        }
-        (Shape::Option(inner), Value::Option(Some(value))) => {
-            finite = stringify(value, inner, out)?
-        }
+        (Shape::Option(inner), Value::Option(Some(value))) => stringify(value, inner, out)?,
         (Shape::List(inner), Value::List(items)) => {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
-                finite &= stringify(item, inner, out)?;
+                stringify(item, inner, out)?;
             }
             out.push(']');
         }
@@ -137,13 +126,13 @@ fn stringify(value: &Value, shape: &Shape, out: &mut String) -> Result<bool, Str
                 }
                 out.push_str(&Json::from(name.as_str()).to_string());
                 out.push(':');
-                finite &= stringify(value, shape, out)?;
+                stringify(value, shape, out)?;
             }
             out.push('}');
         }
         (shape, value) => out.push_str(&to_json(value, shape)?.to_string()),
     }
-    Ok(finite)
+    Ok(())
 }
 
 /// Checks that each name is a function of `app.ts` that a host can answer with one value.

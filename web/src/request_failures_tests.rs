@@ -134,7 +134,7 @@ fn a_page_shows_why_a_request_cannot_be_made() {
         page.html.contains(&format!(">error:{message}<")),
         "{page:?}"
     );
-    assert!(page.failures.is_empty());
+    assert_eq!(page.failures, [format!("shelf: {message}")]);
 }
 
 #[test]
@@ -147,16 +147,15 @@ fn a_page_that_handles_no_failure_leaves_its_reason_in_the_log() {
     assert_eq!(page.failures, ["shelf: no route to 192.0.2.7"]);
 }
 
-/// The server sends no such read. The document gives the failure under the address that the
-/// browser would ask, so that the browser asks nothing.
+/// The page and the log give the reason. Only the valid read has an answer to adopt.
 #[test]
 fn an_argument_that_is_not_finite_fails_its_read_alone() {
-    for (argument, address) in [
-        ("(0 / 0)", "NaN"),
-        ("(1 / 0)", "Infinity"),
-        ("(-1 / 0)", "-Infinity"),
+    for argument in [
+        "(0 / 0)",
+        "(1 / 0)",
+        "(-1 / 0)",
         // The argument stops being finite when the other answer arrives.
-        ("(item.price == 40 ? 0 / 0 : 1)", "NaN"),
+        "(item.price == 40 ? 0 / 0 : 1)",
     ] {
         let page = render(
             &prepared(&numbered(&told(&[]), argument), None, &[]),
@@ -167,14 +166,15 @@ fn an_argument_that_is_not_finite_fails_its_read_alone() {
         );
         assert_eq!((page.status, &page.refusal), (200, &None), "{argument}");
         assert!(page.html.contains(">Lamp</h1>"), "{page:?}");
-        assert!(page.html.contains(">error:<"), "{page:?}");
-        let url = format!("https://shop.example/api/stock/{address}");
-        let sent = json!({"kind": "Decode", "code": "error", "reason": ""});
-        assert_eq!(data(&page)["1"][url], sent);
-        assert_eq!(
-            page.failures,
-            ["shelf: a source argument is not a finite number"]
+        let message = "stock: source argument is not finite";
+        assert!(
+            page.html.contains(&format!(">error:{message}<")),
+            "{page:?}"
         );
+        if let Some(answers) = data(&page)["1"].as_object() {
+            assert!(answers.keys().all(|url| url.ends_with("/1")));
+        }
+        assert_eq!(page.failures, [format!("shelf: {message}")]);
     }
 }
 
@@ -213,7 +213,10 @@ fn a_page_without_a_script_follows_the_same_rules() {
     ];
     for (source, shown) in [
         (source.clone(), "offline:."),
-        (edit(&source, &number), "error:."),
+        (
+            edit(&source, &number),
+            "error:item: source argument is not finite.",
+        ),
     ] {
         let page = render_compiled(
             &prepared(&source, None, &[]),
@@ -247,20 +250,30 @@ fn a_host_is_not_asked_with_an_argument_that_is_not_finite() {
     })
     .unwrap();
     assert_eq!((page.status, &page.refusal), (200, &None));
-    assert!(page.html.contains(">error:<"), "{page:?}");
-    let sent = json!({"kind": "Called", "code": "error", "reason": ""});
-    assert_eq!(data(&page)["1"]["[[null]]"], sent);
+    assert!(
+        page.html
+            .contains(">error:price: source argument is not finite<"),
+        "{page:?}"
+    );
+    assert!(data(&page).get("1").is_none());
+    assert_eq!(
+        page.failures,
+        ["cost: price: source argument is not finite"]
+    );
 }
 
-/// `JSON.stringify` gives `null` for both arguments, so the browser would take one answer for both.
 #[test]
-fn a_list_that_asks_app_ts_with_none_and_with_no_number_is_refused_by_name() {
+fn a_list_keeps_the_answer_to_none_when_a_sibling_has_no_number() {
     let costs = "  resource costs = price(n == 1 ? none : n == 2 ? some(0 / 0) : some(1)) for n in (open ? LIST : []) as shape number\n  action again";
     let shown = r#"text `${costs.map(c => `${c}`).join(",")} ${failed(costs)}`"#;
     let state = r#"text failed(item) ? "No answer" : "Answered""#;
     let app = "export async function lookup(id: string) { return {title: id}; }\nexport async function price(of: number | null) { return of ?? 5; }\n";
     let get = |get: Get<'_>| -> io::Result<Upstream<io::Empty>> { panic!("{}", get.url) };
-    for (list, refused) in [("[1, 2]", true), ("[2, 1]", true), ("[2, 3]", false)] {
+    for (list, expected) in [
+        ("[1, 2]", "5,0 true"),
+        ("[2, 1]", "0,5 true"),
+        ("[2, 3]", "0,5 true"),
+    ] {
         let source = edit(
             PUBLIC,
             &[
@@ -278,9 +291,12 @@ fn a_list_that_asks_app_ts_with_none_and_with_no_number_is_refused_by_name() {
             _ => Ok(json!(5)),
         })
         .unwrap();
-        let why = page.refusal.as_deref().unwrap_or_default();
-        assert_eq!(page.status, if refused { 500 } else { 200 }, "{page:?}");
-        assert_eq!(why.contains("costs"), refused, "{why}");
+        assert_eq!((page.status, &page.refusal), (200, &None), "{page:?}");
+        assert!(page.html.contains(&format!(">{expected}<")), "{page:?}");
+        assert_eq!(
+            page.failures,
+            ["costs: price: source argument is not finite"]
+        );
     }
 }
 

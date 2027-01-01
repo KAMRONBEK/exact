@@ -37,6 +37,18 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     told(plan).next().is_some()
 }
 
+pub(crate) fn reads_current(plan: &Plan) -> bool {
+    told(plan).any(|(_, _, status)| status == VisitStatus::Current)
+}
+
+/// A rejected call has no JSON signature from which to remove the context.
+pub(crate) fn keeps_arguments(plan: &Plan) -> bool {
+    told(plan).any(|(_, id, status)| {
+        let row = &plan.resources[id];
+        status == VisitStatus::Current && row.context != 0 && esm::resource(plan, row)
+    })
+}
+
 /// The function of a family that lists the visits for each status that a screen reads.
 pub(crate) fn member(plan: &Plan, row: &exact_plan::ResourcesRow) -> String {
     let own = |id: usize| plan.resources[id].name == row.name;
@@ -74,8 +86,10 @@ pub(crate) fn member(plan: &Plan, row: &exact_plan::ResourcesRow) -> String {
 /// What the member `r` asked last, without the values after `with`, which only repeat a request.
 fn asked(plan: &Plan, row: &exact_plan::ResourcesRow) -> String {
     let own = row.args.len as usize - row.context as usize;
-    if sources::tracks_inputs(plan) && !esm::resource(plan, row) {
-        format!("JSON.stringify(r.identity.slice(0,{own}))")
+    if sources::tracks_inputs(plan)
+        && (!esm::resource(plan, row) || row.context != 0 && sources::checks_calls(plan))
+    {
+        format!("pageKey(r.identity.slice(0,{own}))")
     } else if row.context != 0 {
         format!("JSON.stringify(JSON.parse(r.signature).slice(0,{own}))")
     } else {

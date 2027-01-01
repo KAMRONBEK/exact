@@ -1000,7 +1000,7 @@ fn retired_bitset_spans_multiple_words_and_scalar_args_zero_to_six() {
             None,
             None
         ),
-        Err(Trap::NonFiniteSourceArgument { argument: 0, .. })
+        Ok(Some(Question::Rejected { cause, .. })) if cause.message().unwrap().contains("source argument is not finite")
     ));
 }
 

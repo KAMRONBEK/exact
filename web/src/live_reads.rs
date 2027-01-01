@@ -1,5 +1,5 @@
 //! Reads over `live` sources ask again on their own (LLP 1016.004).
-use crate::{events::Template, plan::Plan, resource::sources};
+use crate::{control_emission::pick, events::Template, plan::Plan, resource::sources};
 
 /// Whether a resource over this source asks again on its own.
 pub(crate) fn live(plan: &exact_plan::Plan, source: &str) -> bool {
@@ -60,7 +60,12 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String) -> Result<String, String> {
             )),
         )?;
     }
-    let request = if sources::tracks_inputs(plan) {
+    let inputs = sources::tracks_inputs(plan);
+    let request = if inputs {
+        runtime.after(
+            "const request=pageRequest(args,row.request);",
+            "row.invalid=!!request.refusal;",
+        )?;
         "row.request(row.identity)"
     } else if sources::keyed(plan) {
         "row.request(JSON.parse(row.signature))"
@@ -72,6 +77,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String) -> Result<String, String> {
     let script = crate::routes::select_template(&script, "limit", plan.has_timeouts());
     let script = script
         .replace("/*request*/", request)
+        .replace("/*invalid*/", pick(inputs, "row.invalid||"))
         .replace(
             "/*deadline*/",
             crate::admission::clock::deadline(plan.facts.development),

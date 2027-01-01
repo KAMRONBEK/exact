@@ -24,6 +24,13 @@ theorem ask_legit (o : Oracle) (src : String) (args : List Value) (r : String) :
             · exact ⟨trivial, by simp⟩
             · exact ⟨trivial, by simp⟩
 
+theorem read_legit (o : Oracle) (r : ResourceDecl) (args : List Value) (fallback : Unit → Value) :
+    GoodW Strict (fun _ => True) (o.read r args fallback) := by
+  unfold Oracle.read
+  split
+  · exact ask_legit o r.source args r.name
+  · trivial
+
 /-- What settlement's evaluations need: the derives and resources are
 typed in a scope `G`, and an environment of the slots and any well-typed
 settled values satisfies `EnvOK` for `G`. -/
@@ -45,9 +52,9 @@ theorem SettledOK.addDerive {p : Program} {st : Settled} {d : DeriveDecl} {v : V
     obtain ⟨rfl, rfl⟩ := hx
     exact ⟨d, hd, rfl, hv⟩
 
-theorem SettledOK.addResource {p : Program} {st : Settled} {r : ResourceDecl} {v : Value} {a}
+theorem SettledOK.addResource {p : Program} {st : Settled} {r : ResourceDecl} {v : Value} {a i}
     (h : SettledOK p st) (hr : r ∈ p.resources) (hv : conforms p v r.ty = true) :
-    SettledOK p { st with resources := st.resources ++ [(r.name, v)], args := a } := by
+    SettledOK p { st with resources := st.resources ++ [(r.name, v)], args := a, idle := i } := by
   refine ⟨h.1, fun x w hx => ?_⟩
   rcases List.mem_append.mp hx with hx | hx
   · exact h.2 x w hx
@@ -58,7 +65,7 @@ theorem SettledOK.addResource {p : Program} {st : Settled} {r : ResourceDecl} {v
 theorem SettledOK.addIdle {p : Program} {st : Settled} {r : ResourceDecl} {v : Value} {a}
     (h : SettledOK p st) (hr : r ∈ p.resources) (hv : conforms p v r.ty = true) :
     SettledOK p { st with resources := st.resources ++ [(r.name, v)], idle := a } :=
-  h.addResource (a := st.args) hr hv
+  h.addResource (a := st.args) (i := a) hr hv
 
 /-- A resource's `when` holds, does not, or fails only legitimately. -/
 theorem gateOpen_good {p : Program} {G : Scope} {env : Env} {r : ResourceDecl}
@@ -105,7 +112,7 @@ theorem settleEachGo_good {p : Program} {o : Oracle} {env : Env} {r : ResourceDe
       unfold eachAnswer
       split
       · trivial
-      · exact GoodR.of_goodW ((ask_legit o r.source args r.name).mono (fun _ h => h.1) fun _ h => h)
+      · exact GoodR.of_goodW ((read_legit o r args _).mono (fun _ h => h.1) fun _ h => h)
 
 theorem settleEach_good {p : Program} {o : Oracle} {env : Env} {r : ResourceDecl}
     {e : ResourceEach} {prev : List Value} {forced : Bool} {G : Scope}
@@ -205,7 +212,7 @@ theorem settle_pass_good {p : Program} {o : Oracle} {slots now prev force} {G : 
           obtain ⟨r', hr', hn, hc⟩ := hprev.2 _ _ (lookup_mem hv)
           have := distinct_eq hN hr' hr hn; subst this
           exact hs.addResource hr' hc
-        · refine GoodW.bind ((ask_legit o r.source args r.name).mono
+        · refine GoodW.bind ((read_legit o r args _).mono
             (fun e he => ⟨fun _ => he.1, he.2⟩) (fun _ h => h)) fun v _ => ?_
           split
           · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, GoodW, Legit]

@@ -120,18 +120,28 @@ fn development_logs_only_the_failure_that_settles_a_read() {
 }
 
 #[test]
-fn a_nonfinite_input_refuses_the_turn_before_comparing_requests() {
+fn a_nonfinite_context_cancels_the_request_and_commits_the_press() {
     let source = CHAT
         .replace("with seq, 0", "with (1 / (1 - seq)), 0")
         .replace("text(view,", "text(seq.toString(),");
+    let ids = ["value", "pending", "failed"];
+    let steps = json!([{"press":"advance"}, {"reply":0,"late":true}, {"press":"advance"}]);
+    let result = journey(&source, &steps, &ids);
+    assert_eq!(
+        result["frames"][1],
+        json!({"value":"1","pending":"false","failed":"true"})
+    );
+    assert_eq!(result["frames"][2], result["frames"][1]);
+    assert_eq!(
+        result["frames"][3],
+        json!({"value":"2","pending":"true","failed":"false"})
+    );
+    assert_eq!(result["requests"].as_array().unwrap().len(), 2);
+    assert_eq!(result["cancellations"], 1);
     for dev in [false, true] {
         let html = mounted_html(&source, MOUNTED_APP, dev);
-        let steps = json!([{"press":"advance"}, {"reply":0,"body":"ok"}]);
-        let input = json!({"html":html,"steps":steps,"ids":["value","pending"]});
-        let page = hostless(&input).unwrap();
-        assert_eq!(page["frames"][1]["value"], "0");
-        assert_eq!(page["frames"][2]["pending"], "false");
-        assert_eq!(page["requests"].as_array().unwrap().len(), 1);
+        let input = json!({"html":html,"steps":steps,"ids":ids});
+        assert_eq!(hostless(&input).unwrap(), result);
     }
 }
 
@@ -157,4 +167,37 @@ fn a_gate_change_before_release_does_not_owe_a_second_read() {
         let page = json!({"html":html,"steps":steps,"ids":ids});
         assert_eq!(hostless(&page).unwrap(), result);
     }
+}
+
+#[test]
+fn a_nonfinite_number_is_not_current_for_none() {
+    let source = r#"source load(id: number?) -> string:
+  url "https://chat.example/state"
+  method "POST"
+  body json
+component App:
+  state bad = false
+  resource answer = load(bad ? some(0 / 0) : none)
+  action change:
+    bad = !bad
+  view:
+    column:
+      text answer testId="value"
+      text `${current(answer)}` testId="current"
+      text `${failed(answer)}` testId="failed"
+      button "Change" press=change testId="change"
+"#;
+    let ids = ["value", "current", "failed"];
+    let steps = json!([{"reply":0,"body":"old"},{"press":"change"}]);
+    let result = journey(source, &steps, &ids);
+    assert_eq!(result["frames"][1]["current"], "true");
+    assert_eq!(
+        result["frames"][2],
+        json!({"value":"old","current":"false","failed":"true"})
+    );
+    let html = mounted_html(source, MOUNTED_APP, false);
+    assert_eq!(
+        hostless(&json!({"html":html,"steps":steps,"ids":ids})).unwrap(),
+        result
+    );
 }

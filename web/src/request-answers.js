@@ -6,7 +6,7 @@ arrived?.remove();
 function readAnswers(/*asked*/){
 const sent=arrived?.dataset;
 if(/*plan*/||sent.exactUrl!==routeTop()[2])return;
-/*answered*//*any*/
+/*answered*/
 const answers=JSON.parse(arrived.textContent);
 for(let left=+sent.exactWaves;;left--){
 /*gates*/

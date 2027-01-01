@@ -662,7 +662,7 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     let initial = sources::resource(plan, row)?;
     let gates = sources::gates(plan, row)?;
     let gate = crate::mutation::resource_gate(&gates, &initial);
-    let paged = !plan.resource_pages.is_empty();
+    let paged = sources::tracks_inputs(plan);
     let (inputs, parameter) = if !paged {
         (String::new(), "()")
     } else {

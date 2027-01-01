@@ -60,8 +60,6 @@ impl Capability {
 pub struct DocumentReads {
     /// Why the last reply gave no value, with the message that the page does not show.
     pub failure: Option<exact_core_plan::WorkFailure>,
-    /// The requests with an argument that is not finite.
-    non_finite: BTreeSet<Ticket>,
 }
 
 /// A committed clipboard text.
@@ -163,13 +161,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         verdict
     }
 
-    /// Whether a released request has only finite arguments. A document must fail any other.
-    #[cfg(feature = "ssr")]
-    pub fn asks_finite(&self, cap: &Capability) -> bool {
-        let document = self.document.as_ref();
-        document.is_none_or(|document| !document.non_finite.contains(&cap.info.ticket))
-    }
-
     #[cfg(feature = "ssr")]
     pub fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict {
         if !DATA {
@@ -249,10 +240,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         for mut issued in work {
             let mut cap = self.capability(issued.capability);
             cap.picture = issued.work.picture();
-            #[cfg(feature = "ssr")]
-            if let Some(document) = self.document.as_mut().filter(|_| !issued.work.finite) {
-                document.non_finite.insert(cap.info.ticket);
-            }
             if !issued.work.forced && issued.work.request.method == "GET" {
                 self.attach_validators(&cap, &mut issued.work.request.headers);
             }

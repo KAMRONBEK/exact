@@ -366,13 +366,6 @@ book! {
         Some(self.resources.get(family)?.family()?.live.work())
     }
 
-    #[cfg(not(exact_core_product))]
-    fn release_any_number(&mut self) {
-        for resource in &mut self.resources {
-            resource.any_number = true;
-        }
-    }
-
     fn resources(&self) -> ResourceRows<'_> {
         ResourceRows {
             rows: &self.resources,
@@ -869,7 +862,11 @@ book! {
 
     #[cfg(not(exact_core_no_std))]
     fn failure_message(&self, index: usize) -> Option<&str> {
-        self.resources.get(index)?.held.failure.as_deref()
+        let row = self.resources.get(index)?;
+        if let Some(family) = row.family() {
+            return family.live.cause()?.message();
+        }
+        row.held.failure.as_deref()
     }
 
     fn cause<'a>(&'a self, resource: usize, question: &'a Question) -> Option<&'a Failure> {

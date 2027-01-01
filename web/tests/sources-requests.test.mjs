@@ -446,3 +446,40 @@ test.each(['release', 'development'])('a resource reply requires a live %s mount
     rmSync(dir, { recursive: true, force: true });
   }
 }, 180000);
+
+test('a bad read leaves the page interactive and a corrected argument starts one request', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-bad-reads-'));
+  const record = resolve(dir, 'cases.json');
+  let browser;
+  try {
+    const build = Bun.spawnSync(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+      'sources_requests::bad_reads_fail_alone'], {
+      cwd: root, env: {...process.env, EXACT_BAD_READS: record}, stdout: 'inherit', stderr: 'inherit',
+    });
+    expect(build.exitCode).toBe(0);
+    browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
+    for (const {name, html, reason, url} of JSON.parse(readFileSync(record))) {
+      const page = await browser.newPage(), sent = [], errors = [];
+      page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+      page.on('pageerror', error => errors.push(error.message));
+      await page.route('https://requests.example/**', route => {
+        if (route.request().isNavigationRequest()) return route.fulfill({contentType: 'text/html', body: html});
+        sent.push(route.request().url());
+        return route.fulfill({json: 'ok'});
+      });
+      await page.goto('https://requests.example/');
+      const state = page.getByTestId('reading');
+      expect(await state.textContent(), name).toBe(`0 false true error ${reason}`);
+      await page.getByTestId('count').click();
+      expect(await state.textContent(), name).toBe(`1 false true error ${reason}`);
+      expect(errors, name).toEqual(['exact: ' + reason]);
+      expect(sent, name).toEqual([]);
+      await Promise.all([page.waitForResponse(url), page.getByTestId('correct').click()]);
+      expect(sent, name).toEqual([url]);
+      await page.close();
+    }
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);

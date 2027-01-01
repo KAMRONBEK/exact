@@ -201,9 +201,6 @@ pub struct HttpWork {
     /// The most milliseconds the whole request may take.
     #[cfg(exact_timeouts)]
     pub timeout: Option<u32>,
-    /// Whether each argument is finite. Only a document releases any other request.
-    #[cfg(not(exact_core_product))]
-    pub finite: bool,
 }
 
 pub struct IssuedHttp {

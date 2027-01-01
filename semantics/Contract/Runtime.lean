@@ -261,6 +261,13 @@ def Oracle.ask (o : Oracle) (src : String) (args : List Value) (resource : Strin
         .error (.unsupported s!"`{src}`: a declared source's, whose HTTP request the runner makes itself (LLP 1162.001)")
       else .error (.refused s!"the oracle has no answer for {src}")
 
+/-- The synchronous oracle observes the value a read leaves on screen. A read with
+a non-finite argument keeps its last value or its placeholder without asking the source.
+The engine tests also check the failure fields, which this oracle does not model. -/
+def Oracle.read (o : Oracle) (r : ResourceDecl) (args : List Value) (fallback : Unit → Value) :
+    Result Value :=
+  if finiteValues args then o.ask r.source args r.name else .ok (fallback ())
+
 /-! ## Settlement -/
 
 structure Settled where
@@ -269,7 +276,7 @@ structure Settled where
   /-- The arguments each resource's value answers. An idle resource has
   none: its value answers nothing. -/
   args : List (String × List Value) := []
-  /-- The resources whose `when` was false (LLP 1161.002 D2). -/
+  /-- Resources with no current answer, either idle or asked with an invalid argument. -/
   idle : List String := []
   deriving Inhabited
 
@@ -368,9 +375,13 @@ def eachKey (env : Env) (e : ResourceEach) (x : Value) : Result Value :=
   | .none => .ok x
 
 /-- An element's answer: the one held for it, or the oracle's. -/
-def eachAnswer (o : Oracle) (r : ResourceDecl) (args : List Value) : Option Value → Result Value
+def eachAnswer (p : Program) (o : Oracle) (r : ResourceDecl) (args : List Value)
+    (prior : Option Value) (forced : Bool) : Result Value :=
+  match if forced then Option.none else prior.bind (heldAt args) with
   | .some v => .ok v
-  | .none => o.ask r.source args r.name
+  | .none => o.read r args fun _ =>
+    let ty := match r.ty with | .list t => t | _ => .unknown
+    (prior.map heldAnswer).getD (zeroOf p.shapes (p.shapes.length + 1) ty)
 
 /-- The elements' requests, in the list's order, as the runner's members
 (`runner/src/runner/each.rs`): each element's key (`rowKey`), then, for a
@@ -388,8 +399,7 @@ def settleEachGo (p : Program) (o : Oracle) (env : Env) (r : ResourceDecl) (e : 
     | .some h => settleEachGo p o env r e prev forced xs (out ++ [heldAnswer h]) held
     | .none =>
       let args ← evalList fuel env false [(e.item, x)] r.args
-      let v ← eachAnswer o r args
-        (if forced then Option.none else (prev.find? (heldKeyed k)).bind (heldAt args))
+      let v ← eachAnswer p o r args (prev.find? (heldKeyed k)) forced
       settleEachGo p o env r e prev forced xs (out ++ [v]) (held ++ [.list [k, .list args, v]])
 
 /-- A resource over a list: its answers in the list's order, and its
@@ -443,7 +453,11 @@ def settle (p : Program) (o : Oracle) (slots : List (String × Value)) (now : F6
           match settleEach p o env r e held (force.contains r.name) with
           | .ok (vs, held) =>
             if !conforms p (.list vs) r.ty then throw (.refused s!"resource `{r.name}` of the wrong shape")
-            st := { st with resources := st.resources ++ [(r.name, .list vs)], args := st.args ++ [(r.name, held)] }
+            -- Row keys and answers are finite. Only a member's arguments can make the list stale.
+            st := { st with
+              resources := st.resources ++ [(r.name, .list vs)]
+              args := st.args ++ [(r.name, held)]
+              idle := if finiteValues held then st.idle else st.idle ++ [r.name] }
             progress := true
           | .error .pending => waiting := true
           | .error err => throw err
@@ -467,10 +481,14 @@ def settle (p : Program) (o : Oracle) (slots : List (String × Value)) (now : F6
           let (v, held) ← match kept with
             | .some k => pure k
             | .none => do
-              let v ← o.ask r.source args r.name
+              let v ← o.read r args fun _ =>
+                (lookup r.name prev.resources).getD (idleValue p prev r)
               if !conforms p v r.ty then throw (.refused s!"resource `{r.name}` of the wrong shape")
               pure (v, args)
-          st := { st with resources := st.resources ++ [(r.name, v)], args := st.args ++ [(r.name, held)] }
+          st := { st with
+            resources := st.resources ++ [(r.name, v)]
+            args := st.args ++ [(r.name, held)]
+            idle := if finiteValues args then st.idle else st.idle ++ [r.name] }
           progress := true
         | .error .pending => waiting := true
         | .error e => throw e

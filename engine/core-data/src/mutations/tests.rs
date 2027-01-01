@@ -69,8 +69,6 @@ fn check_release_and_retirement<const CALLS: bool>() {
             binding: 0,
             sample: SampleKind::None.into(),
             fetch: None,
-            #[cfg(not(exact_core_product))]
-            any_number: false,
         }],
         mutations: vec![Mutation::default()],
         refresh_writers: vec![0],

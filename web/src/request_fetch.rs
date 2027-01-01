@@ -75,11 +75,10 @@ impl<'a> Budget<'a> {
             .waves
             .checked_sub(1)
             .ok_or_else(|| Answer::error(502, "Read wave limit exceeded"))?;
-        let sends: Vec<_> = work.iter().map(|request| request.finite(engine)).collect();
         self.limits.requests = self
             .limits
             .requests
-            .checked_sub(sends.iter().filter(|sends| **sends).count())
+            .checked_sub(work.len())
             .ok_or_else(|| Answer::error(502, "Read request limit exceeded"))?;
         for request in work {
             if let Request::Get(get) = request {
@@ -94,10 +93,7 @@ impl<'a> Budget<'a> {
                 .unwrap_or(self.end),
         );
         let plan = engine.plan();
-        let send = |request: &Request, sends: bool| {
-            if !sends {
-                return Ok(not_finite(request));
-            }
+        let send = |request: &Request| {
             if (self.now)() >= deadline {
                 return self.expired(request);
             }
@@ -132,16 +128,15 @@ impl<'a> Budget<'a> {
             Ok(reply)
         };
         if let [request] = work {
-            return Ok(vec![send(request, sends[0])?]);
+            return Ok(vec![send(request)?]);
         }
         std::thread::scope(|scope| {
             let send = &send;
             let jobs = work
                 .iter()
-                .zip(&sends)
-                .map(|(request, &sends)| {
+                .map(|request| {
                     std::thread::Builder::new()
-                        .spawn_scoped(scope, move || send(request, sends))
+                        .spawn_scoped(scope, move || send(request))
                         .map_err(|e| Answer::refused(e.to_string()))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -201,18 +196,6 @@ impl<'a> Budget<'a> {
             headers: response.headers,
             body,
         })
-    }
-}
-
-/// The browser gives this read the same code from [`sent`](super::interactive::sent).
-fn not_finite(request: &Request) -> Reply {
-    let message = "a source argument is not a finite number".to_owned();
-    match request {
-        Request::Get(_) => Reply::Failed {
-            kind: FailureKind::Decode,
-            message,
-        },
-        Request::Ask(_) => Reply::Called(Err(public::failure("error", message))),
     }
 }
 

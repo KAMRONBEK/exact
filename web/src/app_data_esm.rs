@@ -925,21 +925,12 @@ pub(crate) fn request_arguments(
     row: &ResourcesRow,
     indexed: bool,
 ) -> Result<Vec<String>, String> {
+    if indexed {
+        return Ok((0..row.args.len).map(|i| format!("args[{i}]")).collect());
+    }
     row.args
         .iter()
-        .enumerate()
-        .map(|(i, id)| {
-            let value = if indexed {
-                format!("args[{i}]")
-            } else {
-                crate::expr::request_expr(plan, plan.arg(id).expr)?
-            };
-            Ok(if plan.resource_pages.is_empty() {
-                value
-            } else {
-                format!("pageArgument({value})")
-            })
-        })
+        .map(|id| crate::expr::request_expr(plan, plan.arg(id).expr))
         .collect()
 }
 
@@ -1261,16 +1252,23 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     });
     // The snapshot restores the inputs with lastKey on a refused turn.
     let reusable = |r: &ResourcesRow| r.each.is_empty() && reuse_inputs(plan, r);
+    let check = sources::checks_calls(plan);
+    let key = if check { "pageKey" } else { "JSON.stringify" };
     let (forget, prepare) = if plan.resources.iter().any(reusable) {
-        ("row.previousArgs=null;", concat!(
-            "const raw=row.rawArgs?.();",
-            "if(raw&&row.enabled&&!forced.has(i)&&row.previousArgs?.every((v,j)=>Object.is(v,raw[j])))continue;",
-            "const args=row.args(raw),key=JSON.stringify(args);",
-            "if(raw)row.previousArgs=raw;"
-        ))
+        let prepare = format!(
+            "const raw=row.rawArgs?.();\
+             if(raw&&row.enabled&&!forced.has(i)&&row.previousArgs?.every((v,j)=>Object.is(v,raw[j])))continue;\
+             const args=row.args(raw),key={key}(args);\
+             if(raw)row.previousArgs=raw;"
+        );
+        ("row.previousArgs=null;", prepare)
     } else {
-        ("", "const args=row.args(),key=JSON.stringify(args);")
+        ("", format!("const args=row.args(),key={key}(args);"))
     };
+    let reject = pick(
+        check,
+        "if(key===false){row.pending=false;row.failed=true;row.failure=readFailure(row);continue;}",
+    );
     let host = || super::code::pkg::host_object(plan);
     let wasm_decl = wasm.then(host).unwrap_or_default();
     let wasm_retire = pick(
@@ -1303,7 +1301,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
              {prepare}\
              if(row.enabled&&!forced.has(i)&&row.lastKey===key)continue;\
              esmChanged=true;row.enabled=true;row.lastKey=key;\
-             const seq=row.seq={id},fnName=row.appEsm;\
+             const seq=row.seq={id},fnName=row.appEsm;{reject}\
              if({confirmed}{guarded}{ready}){{\
                try{{\
                  const fn=$appMod[fnName];\

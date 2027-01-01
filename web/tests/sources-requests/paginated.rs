@@ -420,7 +420,7 @@ component App:
 }
 
 #[test]
-fn paginated_requests_refuse_nonfinite_arguments_before_dispatch() {
+fn paginated_requests_fail_only_the_tail_for_a_nonfinite_argument() {
     let source = r#"
 type Page = { token: number? }
 source catalog(n: number) -> Page:
@@ -442,14 +442,14 @@ component App:
 "#;
     let steps = json!([
         {"deliver":0,"body":{"token":0}},
-        {"press":"more","refused":true},
+        {"press":"more"},
         {"press":"update"},
         {"deliver":1,"body":{"token":2}},
         {"press":"more"},
         {"deliver":2,"body":{"token":null}}
     ]);
     let frames = compare_page_dependencies(source, steps, &[], &[0, 3, 5]);
-    assert_eq!(frames[2]["state"], "1 false false");
+    assert_eq!(frames[2]["state"], "1 false true");
     assert_eq!(frames[6]["state"], "2 false false");
 }
 

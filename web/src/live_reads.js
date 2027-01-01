@@ -46,7 +46,7 @@ function feedAsks(){
   feedWrites=writes;
   /*}else{*//*}writes*/resources.forEach((row,index)=>{
     const f=feeds.get(index);
-    if(row.entries||!row.enabled||![/*live*/].includes(row.family??index)){
+    if(row.entries||/*invalid*/!row.enabled||![/*live*/].includes(row.family??index)){
       clearTimeout(f?.timer);
       feeds.delete(index);
       return;

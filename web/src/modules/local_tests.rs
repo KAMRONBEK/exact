@@ -478,11 +478,9 @@ function moduleRequest(pkg,op,[options]){
 }
 if(first.request(first.inputs())!==7||feed.request(null)!==1||feed.request(4)!==4)
   throw Error("wrong cursor");
-for(const run of [()=>first.request([[Infinity]]),()=>feed.request(NaN)]){
-  let refusal;
-  try{run()}catch(e){refusal=e.message}
-  if(refusal!=="source argument is not finite")throw Error("unchecked argument");
-}
+if(!pageScalarGate(first,0,false,true,[[Infinity]])||first.active||!first.failed)
+  throw Error("unchecked scalar argument");
+if(feed.request(NaN).refusal!=="source argument is not finite")throw Error("unchecked page argument");
 "#;
     let script = format!(
         "{}const first={first},feed={feed};{check}",

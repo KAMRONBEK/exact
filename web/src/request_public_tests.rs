@@ -577,12 +577,11 @@ fn an_app_publishes_only_the_parts_of_the_reader_that_its_reads_need() {
     assert_eq!(wrong, []);
 }
 
-/// A fragment opens no document with answers, so its gates are those of any other app.
 #[test]
-fn only_an_app_that_opens_documents_has_gates_for_a_number_that_is_not_finite() {
+fn documents_and_fragments_both_check_source_arguments() {
     let (source, pages) = paged();
     let app = app_of(MANIFEST, &source, &[("app.ts", &pages)]);
-    for (fragment, expected) in [(None, true), (Some("app".to_owned()), false)] {
+    for fragment in [None, Some("app".to_owned())] {
         let out = tempfile::tempdir().unwrap();
         let mut options = crate::tests::options(app.path(), out.path());
         options.fragment = fragment;
@@ -590,9 +589,7 @@ fn only_an_app_that_opens_documents_has_gates_for_a_number_that_is_not_finite() 
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         let text = texts(out.path());
         assert!(text.contains("source argument is not finite"));
-        for part in ["pageAny", "pageSame("] {
-            assert_eq!(text.contains(part), expected, "{part}");
-        }
+        assert!(text.contains("pageSame("));
     }
 }
 
@@ -608,4 +605,15 @@ fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
         let why = page.refusal.unwrap();
         assert_eq!(why, "Serve the published shell for lookup()");
     }
+}
+
+#[test]
+fn a_scalar_route_checks_arguments_in_one_place() {
+    let source = include_str!("../tests/request-adoption/app.contract")
+        .replace("source stock(id: string)", "source stock(id: number)")
+        .replace("stock(route.params.id)", "stock(0 / item.price)");
+    let text = published(MANIFEST, &source, &[]);
+    assert!(text.contains("function pageScalarGate("));
+    assert!(text.contains("function routeGates("));
+    assert!(!text.contains("function gates("));
 }

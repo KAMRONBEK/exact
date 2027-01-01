@@ -116,9 +116,6 @@ pub(super) fn wire(
     runtime = crate::number_rows::wire(plan, runtime, true)?;
     if delivery {
         runtime = sources::wire(plan, runtime, instance_slots, late, development)?;
-        if crate::request_answers::enabled(plan, census) {
-            sources::any_number(plan, &mut runtime)?;
-        }
         runtime = crate::live_reads::wire(plan, runtime)?;
         if has_kept {
             runtime = crate::web_keep::template(plan, runtime)?;

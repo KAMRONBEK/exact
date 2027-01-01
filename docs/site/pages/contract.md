@@ -1513,6 +1513,29 @@ To count late screen updates in a shipped app, declare [`resource frames = exact
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
+If an argument contains `NaN` or infinity, even inside a record or list, Exact fails just that read. A header value containing a line break or a zero byte has the same effect. Exact sends no request and makes no call to the app. The rest of the turn runs. `failed(item)` is true, `pending(item)` is false and `failure(item)` gives code `error`. The failure message names the source and the problem without printing the header value. The browser logs it to the console. A Rust host can read it in `CoreEngine::failed_resources()` or, when rendering a web request, in `answer.failures`.
+
+Here `0 / 0` gives `NaN`. Press **Count** to see the count change while the read stays failed. Press **Correct** to give `lookup` a valid argument and start the first GET. In an app where zero means the input is missing, add `when divisor != 0` to wait for it.
+
+```contract
+source lookup(id: number) -> string:
+  url "https://requests.example/{id}"
+component App:
+  state divisor = 0
+  resource item = lookup(0 / divisor)
+  state count = 0
+  derive detail = match failure(item) { case some(f) => f.code + " " + f.message, case none => "" }
+  action increment:
+    count = count + 1
+  action correct:
+    divisor = 1
+  view:
+    column:
+      text `${count} ${pending(item)} ${failed(item)} ${detail}` testId="reading"
+      button "Count" press=increment testId="count"
+      button "Correct" press=correct testId="correct"
+```
+
 On a screen that a route opens, all of these read the request of that visit. Another open visit of the same screen that waits or has failed does not change them. A resource declared below `items` on the same screen can read them in its `when` and its arguments, also through a `derive`. The requests of a screen run in the order of their declarations, so a resource cannot wait for itself or for one below it (`syntax-child-request-state`).
 
 On such a screen, `refresh items` and `retry items` ask again for the visit whose action runs them, and the other open visits keep their answers. To ask again for every open visit of the screen, write `refresh all items`. `refreshes items` on a mutation of the screen also asks for every open visit, because the write can change what the other pages show. Outside a route's screen, `refresh` asks for the whole resource, with all its rows if it has `for`, and `refresh all` is refused (`syntax-refresh-all`).

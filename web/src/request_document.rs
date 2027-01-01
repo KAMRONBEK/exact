@@ -219,8 +219,6 @@ pub(super) struct Answers {
     replies: BTreeMap<usize, BTreeMap<String, serde_json::Value>>,
     pub left_out: BTreeSet<String>,
     browser_asks: BTreeSet<String>,
-    /// The reads that failed for an argument that is not finite.
-    not_finite: BTreeSet<(usize, String)>,
     failure_reads: BTreeSet<usize>,
 }
 
@@ -308,11 +306,11 @@ impl Answers {
         engine: &CoreEngine,
         request: &Request,
         mut sent: serde_json::Value,
-    ) -> Result<(), Answer> {
+    ) {
         let plan = engine.plan();
         let mut rows = plan.resources.iter();
         let Some(index) = rows.position(|r| plan.str(r.name) == request.target()) else {
-            return Ok(());
+            return;
         };
         let reads = engine.document.as_ref();
         if let Some(failure) = reads.and_then(|reads| reads.failure.as_ref()) {
@@ -328,21 +326,10 @@ impl Answers {
                 }
             }
         }
-        let (finite, address) = (request.finite(engine), request.address().to_owned());
-        let row = (index, address.clone());
-        let replies = self.replies.entry(index).or_default();
-        // The browser names both arguments `null`, and would take one answer for both.
-        if replies.contains_key(&address) && self.not_finite.contains(&row) == finite {
-            return Err(Answer::refused(format!(
-                "{} asks with none and with a number that is not finite, which the browser cannot tell apart",
-                request.target()
-            )));
-        }
-        if !finite {
-            self.not_finite.insert(row);
-        }
-        replies.insert(address, sent);
-        Ok(())
+        self.replies
+            .entry(index)
+            .or_default()
+            .insert(request.address().to_owned(), sent);
     }
 
     fn script(&self, digest: &str, url: &str) -> String {
@@ -350,9 +337,8 @@ impl Answers {
         let data = json!(self.replies).to_string();
         // The opening script cannot tell what it does not start, so it asks for the whole page.
         let rest = pick(!self.left_out.is_empty(), r#" data-exact-rest="1""#);
-        let any = pick(!self.not_finite.is_empty(), r#" data-exact-any="1""#);
         format!(
-            r#"<script type="application/json" {}="{indices}" data-exact-plan="{digest}" data-exact-url="{}" data-exact-waves="{}"{rest}{any}>{}</script>"#,
+            r#"<script type="application/json" {}="{indices}" data-exact-plan="{digest}" data-exact-url="{}" data-exact-waves="{}"{rest}>{}</script>"#,
             request_answers::MARK,
             projection::escape(url),
             self.waves,

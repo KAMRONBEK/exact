@@ -46,24 +46,19 @@ pageAnswer(r,r.active,{failure:['offline','tail','']});
     crate::tests::run_js(&script);
 }
 
-/// A context of NaN has not changed, so the answer on its way is not asked again.
 #[test]
-fn gates_take_a_number_that_is_not_finite_only_after_a_document_with_one() {
-    let mut runtime = crate::routes::select_template(SCALAR, "reread", true);
-    any_number(&mut runtime).unwrap();
+fn a_bad_context_settles_once_and_recovers() {
+    let runtime = crate::routes::select_template(SCALAR, "reread", true);
     let check = r#"
-let own='a',refused=0;
-const row={source:'stock',context:1,identity:null,active:null,gate:()=>true,inputs:()=>[own,0/0],request:()=>({url:'/stock'})};
-try{pageScalarGate(row,0,false);}catch{refused++;}
-if(!refused||row.active)throw Error('a client page took the argument');
-pageAny='1';
+let context=NaN;
+const messages=[],console={error:text=>messages.push(text)};
+const row={source:'stock',context:1,identity:null,active:null,gate:()=>true,inputs:()=>['a',[context]],request:()=>({url:'/stock'})};
 if(!pageScalarGate(row,0,false)||pageScalarGate(row,0,false))throw Error('the same argument asked twice');
-row.active.capability=1;
-own='b';
-pageScalarGate(row,0,false);
-if(row.reread)throw Error('the same context is asked again');
+if(row.active||row.pending||!row.failed||messages.length!==1||!messages[0].includes(row.failure[1]))throw Error('missing failure');
+context=1;
+if(!pageScalarGate(row,0,false)||!row.active||!row.pending||row.failed||row.failure)throw Error('did not recover');
 "#;
-    crate::tests::run_js(&format!("{}{runtime}{check}", crate::derive::equality()));
+    crate::tests::run_js(&format!("{runtime}{check}"));
 }
 
 #[test]
@@ -424,8 +419,7 @@ $appLoad=async()=>({batch:({after})=>{
   return {token:after===null?{ids:[2,1]}:1,items:['item']};
 }});
 const r=resources[0];
-let refusal;
-try{r.request([[1,Infinity]]);}catch(error){refusal=error.message;}
+const {refusal}=r.request([[1,Infinity]]);
 if(refusal!=='source argument is not finite'||seen.length)throw Error('nested module argument');
 async function ask(){
   if(!pageGate(r,0))throw Error('expected a request');
@@ -830,7 +824,7 @@ function turn(apply){
   apply();
   try{
     if(meta.failed||feed.failedMore||feed.count>1&&block)throw Error('refused view');
-    pageArgument([1/(1-meta.value)]);
+    if(!Number.isFinite(1/(1-meta.value)))throw Error('refused derive');
   }catch(error){
     turn.error=error;
     resources.splice(0,2,...saved);

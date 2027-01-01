@@ -21,18 +21,6 @@ pub const HTTP_SENDS: DataLink = lower::<true, false, false, false, 0, 0, 0>;
 /// save 32 bytes a mutation and link the whole book again.
 pub const DYNAMIC: DataLink = lower::<true, true, true, true, 1, 1, 1>;
 
-/// The book of a document that a server renders for a request.
-#[cfg(not(exact_core_product))]
-pub const DOCUMENT: DataLink =
-    |plan, lower, fetch, failures, joins, viewport, terminal, host_facts| {
-        let link = DYNAMIC;
-        let mut book = link(
-            plan, lower, fetch, failures, joins, viewport, terminal, host_facts,
-        )?;
-        book.release_any_number();
-        Ok(book)
-    };
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Members {
     None,
@@ -295,8 +283,6 @@ fn resources<const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>(
                 .transpose()?
             },
             binding: 0,
-            #[cfg(not(exact_core_product))]
-            any_number: false,
             sample: sample.into(),
             fetch: fetch_by_source
                 .get(&row.source.0)

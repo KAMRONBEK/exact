@@ -131,10 +131,6 @@ pub(crate) fn reader(plan: &Plan, js: &str, asked: bool) -> String {
         .replace("/*shell*/", pick(shell, "let answered=false;"))
         .replace("/*answered*/", pick(shell, "answered=true;"))
         .replace(
-            "/*any*/",
-            pick(js.contains("var pageAny;"), "pageAny=sent.exactAny;"),
-        )
-        .replace(
             "/*feeds*/",
             pick(live, choose(asked, "if(!asked)feedAsks();", "feedAsks();")),
         )

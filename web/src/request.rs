@@ -337,6 +337,15 @@ impl Server {
                 &mut answers,
                 &mut failures,
             )?;
+            // A rejected request has no reply to log during settlement.
+            for (name, message) in engine.failed_resources() {
+                if !message.is_empty() {
+                    let detail = format!("{name}: {message}");
+                    if !failures.contains(&detail) {
+                        failures.push(detail);
+                    }
+                }
+            }
             let unanswered = answers.as_ref().map(|a| a.left_out.clone());
             let settled = request
                 .project(&engine, &unanswered.unwrap_or_default())
@@ -608,15 +617,6 @@ impl Request {
         }
     }
 
-    /// Whether each argument is finite. The server fails a read with any other argument and
-    /// sends nothing.
-    fn finite(&self, engine: &CoreEngine) -> bool {
-        match self {
-            Self::Get(work) => engine.asks_finite(&work.capability),
-            Self::Ask(asked) => asked.finite,
-        }
-    }
-
     /// What names the answer among those of its resource: the URL, or the arguments as JSON.
     fn address(&self) -> &str {
         match self {
@@ -689,7 +689,7 @@ fn settle<R: Read>(
                 failures.push(format!("{}: {why}", request.target()));
             }
             if let (Some(answers), Some(sent)) = (answers.as_mut(), sent) {
-                answers.keep(engine, request, sent)?;
+                answers.keep(engine, request, sent);
             }
             let destination = engine.url();
             if destination != canonical {
