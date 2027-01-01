@@ -364,7 +364,7 @@ fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_fai
         state: Mutex<(BTreeSet<(u64, u64)>, Vec<(u64, u64)>)>,
         cond: Condvar,
         next_lease: AtomicU64,
-        released: Arc<Mutex<Vec<u64>>>,
+        released: mpsc::Sender<u64>,
     }
     impl PickedBackend for BlockingSafPicker {
         fn pick(&self, req: &PickRequest) -> Result<Vec<PickedItem>, FileError> {
@@ -409,7 +409,7 @@ fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_fai
             })
         }
         fn release_picked(&self, lease_id: u64) {
-            self.released.lock().unwrap().push(lease_id);
+            self.released.send(lease_id).unwrap();
         }
     }
 
@@ -473,7 +473,8 @@ fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_fai
     let (pr_tx, pr_rx) = mpsc::channel();
     let (pk_tx, pk_rx) = mpsc::channel();
     let (lease_tx, lease_rx) = mpsc::channel();
-    let released = Arc::new(Mutex::new(Vec::new()));
+    // An open still in flight at reset releases its lease on the file worker.
+    let (released, release_rx) = mpsc::channel();
     let secrets_store = Arc::new(BlockingSecrets {
         entered: pr_tx,
         state: Mutex::new((BTreeSet::new(), Vec::new())),
@@ -485,7 +486,7 @@ fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_fai
         state: Mutex::new((BTreeSet::new(), Vec::new())),
         cond: Condvar::new(),
         next_lease: AtomicU64::new(50),
-        released: released.clone(),
+        released,
     });
     let grants = "secret.keep token";
     let granted = Arc::new(
@@ -540,7 +541,10 @@ fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_fai
     assert!(h_rx.recv_timeout(Duration::from_secs(3)).unwrap().is_err());
     assert!(secrets_store.state.lock().unwrap().1.contains(&(op1, 0)));
     assert!(picker.state.lock().unwrap().1.contains(&(op1, 0)));
-    assert!(released.lock().unwrap().contains(&lease1));
+    assert_eq!(
+        release_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        lease1
+    );
 
     // 2. Library failure (panic) cleans up the failed opening, then reopens cleanly and still
     //    receives LifePusher events.
@@ -566,7 +570,10 @@ fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_fai
         .is_err());
     assert!(secrets_store.state.lock().unwrap().1.contains(&(op2, 0)));
     assert!(picker.state.lock().unwrap().1.contains(&(op2, 0)));
-    assert!(released.lock().unwrap().contains(&lease2));
+    assert_eq!(
+        release_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        lease2
+    );
 
     // Next call opens a fresh opening and receives LifePusher events!
     let (re_tx, re_rx) = mpsc::channel();
@@ -608,7 +615,10 @@ fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_fai
     carrier.close();
     assert!(secrets_store.state.lock().unwrap().1.contains(&(op3, 0)));
     assert!(picker.state.lock().unwrap().1.contains(&(op3, 0)));
-    assert!(released.lock().unwrap().contains(&lease3));
+    assert_eq!(
+        release_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        lease3
+    );
     let _ = AndroidLifeBackend.close_opening(op3);
 }
 

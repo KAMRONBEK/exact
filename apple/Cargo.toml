@@ -183,7 +183,6 @@ exact-plan-analysis = { path = "../plan/analysis" }
 exact-apple-tool = { path = "tool" }
 exact-macos = { path = "../host/macos" }
 base64 = "0.23"
-exact-slab = { path = "../app-library/slab", features = ["plan"] }
 exact-plan-analysis = { path = "../plan/analysis" }
 exact-scene = { path = "../scene", features = ["native_headers"] }
 exact-app = { path = "../app-library/sdk" }
@@ -218,10 +217,6 @@ path = "tests/all.rs"
 [[test]]
 name = "boot_bytes"
 path = "tests/boot_bytes.rs"
-
-[[test]]
-name = "core_product"
-path = "tests/core_product.rs"
 
 [[test]]
 name = "failed_write"

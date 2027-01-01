@@ -1908,6 +1908,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-apple-product-tests"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-app",
+ "exact-apple-session",
+ "exact-engine-api",
+ "exact-js-api",
+ "exact-js-ibex-compile",
+ "exact-library-session",
+ "exact-plan",
+ "exact-scene",
+ "exact-slab",
+ "serde_json",
+]
+
+[[package]]
 name = "exact-apple-session"
 version = "0.1.0"
 dependencies = [
@@ -1957,7 +1974,6 @@ dependencies = [
  "exact-service-secrets",
  "exact-service-sockets",
  "exact-service-timers",
- "exact-slab",
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",

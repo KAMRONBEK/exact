@@ -1,0 +1,39 @@
+[package]
+name = "exact-apple-product-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Product flags apply to the whole test build. Keep the session's development
+# tools out of that build by depending on the session as a library.
+[features]
+ibex-carrier = ["exact-apple-session/ibex-carrier"]
+app-modules = ["exact-apple-session/app-modules"]
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+exact-apple-session = { path = ".." }
+exact-engine-api = { path = "../../engine/api" }
+exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-plan = { path = "../../plan" }
+exact-scene = { path = "../../scene" }
+serde_json = "1"
+
+[target.'cfg(exact_app_library)'.dev-dependencies]
+exact-slab = { path = "../../app-library/slab", features = ["plan"] }
+
+[target.'cfg(exact_app_direct)'.dev-dependencies]
+exact-app = { path = "../../app-library/sdk" }
+exact-js-api = { path = "../../js/api" }
+exact-library-session = { path = "../../app-library/session" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(exact_app_direct)',
+    'cfg(exact_app_library)',
+    'cfg(exact_app_streams)',
+    'cfg(exact_core_dynamic)',
+    'cfg(exact_core_product)',
+    'cfg(exact_mac_store)',
+] }

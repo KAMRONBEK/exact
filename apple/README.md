@@ -175,15 +175,16 @@ engine: the session archive by the catalogue's recipe with `--cfg exact_core_pro
 the links generated for the plan, in the product's own directory, and no link registry.
 `core-seed` is that build with the current engine in the core's place, the pair the core's
 bytes and launch are read against. Hello selects the base session archive for this release build.
-Product sessions omit development inspection even when a test dependency enables
-the development feature.
+Cargo applies the product flags to every dependency of a test. Run the release
+session checks in `exact-apple-product-tests` so the Apple and Mac build tools
+that need development inspection stay out of the build.
 
 ```sh
 cargo test -p exact-apple-tool --test product_paths hello_on_the_core -- --ignored
 cargo test -p exact-apple-tool --test simulator core_hello:: -- --ignored
 env RUSTFLAGS='--cfg exact_core_product --cfg exact_android_placement' \
   EXACT_CORE_LINKS="$PWD/target/skelios/device-hello-core-release/core-links.rs" \
-  cargo test -p exact-apple-session --test core_product --target-dir target/core-product
+  cargo test -p exact-apple-product-tests --test core_product --target-dir target/core-product
 ```
 
 The first is one test: it builds each of the two for a device once and reads that build's
@@ -206,7 +207,7 @@ need `AndroidHybrid`. Keep `exact_android_placement` local to those commands.
 ```sh
 RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement
   --cfg exact_key_routes --cfg exact_app_library' \
-  cargo test --locked -p exact-apple-session --features ibex-carrier --test core_product
+  cargo test --locked -p exact-apple-product-tests --features ibex-carrier --test core_product
 ```
 
 The notes test builds its plan from `apps/notes/app.contract`, selects steps

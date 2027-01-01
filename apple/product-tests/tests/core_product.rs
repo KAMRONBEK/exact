@@ -33,7 +33,7 @@ fn viewport(width: f32) -> Viewport {
 /// Hello's plan as the Apple tool compiles it for the product.
 fn plan() -> Vec<u8> {
     let source =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello/app.contract");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     contract::compile_path_mapped(&source).unwrap().0.encode()
 }
 
@@ -149,7 +149,7 @@ fn hello_plain_and_styled_sessions_agree_and_use_the_supplied_measurement() {
 fn dev_device_dynamic_core_boots_admitted_apps_and_queues_https_fetches() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for app in ["hello", "notes", "apple-tabs", "product-tabs"] {
-        let source = manifest_dir.join(format!("../apps/{app}/app.contract"));
+        let source = manifest_dir.join(format!("../../apps/{app}/app.contract"));
         let bytes = contract::compile_path_mapped(&source).unwrap().0.encode();
         let mut session =
             Session::boot_core(&bytes, 1, viewport(390.), Box::new(Measured), false).unwrap();
