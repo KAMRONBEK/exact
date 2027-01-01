@@ -2577,8 +2577,13 @@ the plan already decoded for that window from the collection envelope.
 Route Swift calls to its module instances and ordinary calls to its
 worker. Settle each reply and its row writes through the collection engine
 before delivering the next reply. A cancelled turn discards only its own
-writes. A window without
-TypeScript needs no script carrier.
+writes. A window without TypeScript needs no script carrier.
+
+Link the Swift stream adapter and Rust iterator support only when the
+window runs TypeScript that imports a module stream. Send each pull and
+cancellation through the issuing window’s module inbox (LLP 1172.008.003 D3).
+Closing a window leaves the other windows’ readers live. On reset, each
+window requests its resources again when it hears the reset (LLP 1212.000 D4).
 
 The installed `local/files` provider uses the same app data and cache paths
 as `exact:http`. Read a pick through its session and mutate only the app's

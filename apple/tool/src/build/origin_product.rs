@@ -139,7 +139,7 @@ pub fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             "exact_app_socket",
         ),
         (
-            plan.piece != "account-origin" && !plan.data_actor.is_empty(),
+            plan.piece != "account-origin" && (!plan.data_actor.is_empty() || plan.script_streams),
             "exact_data_actor",
         ),
         (plan.app_upload && plan.ibex_carrier, "exact_app_upload"),
@@ -199,6 +199,9 @@ pub(super) fn target_directory(
     }
     if plan.app_modules {
         directory.as_mut_os_string().push("-app-modules");
+    }
+    if plan.script_streams {
+        directory.as_mut_os_string().push("-streams");
     }
     if plan.app_socket {
         directory.as_mut_os_string().push("-socket");
@@ -261,6 +264,9 @@ pub fn build_target_origin_archive_with_options(
             actor_sources(&plan.data_actor, &mut args);
         } else if plan.ibex_carrier {
             args.extend(strings(&["--features", "script"]));
+        }
+        if plan.script_streams {
+            args.extend(strings(&["--features", "script-streams"]));
         }
         if timer {
             args.extend(strings(&["--features", "timer"]));

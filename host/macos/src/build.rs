@@ -737,7 +737,6 @@ fn build_compiled(
             compiled.account.is_some() || !streams.is_empty(),
         );
     }
-    let packages = &compiled.packages;
     // Only a release that takes signed updates pays for them.
     config.any_expression = manifest.updates_use_any_expression("macos")?
         && options.release
@@ -760,6 +759,10 @@ fn build_compiled(
         selected.archive_plan.ibex_carrier &= ibc.is_some();
         selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
     }
+    compiled
+        .packages
+        .select_mac_streams(&mut selected.archive_plan);
+    let packages = &compiled.packages;
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http = (compiled.account.is_none()
         && exact_apple_tool::build::app_http(ibc.as_deref()))

@@ -119,14 +119,42 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
     }
     app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
         "packages": ["local/lens"]}));
+    let notes = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  view:
+    list virtualized=true height=96 estimated-item-height=48:
+      for note in notes:
+        row height=48:
+          text note.id
+"#;
+    app.write("app.contract", notes);
+    let contract::PortCompiled::Collection(app_with_notes) =
+        contract::compile_path_ported_for_target(&app.0.join("app.contract"), "macos").unwrap()
+    else {
+        panic!("expected a device collection")
+    };
+    assert!(app_with_notes.map.imports_module_stream());
+    let ios = refusal(&app, "ios").expect("ios");
+    assert!(ios.contains("without collections"), "{ios}");
     app.write(
         "app.contract",
-        "type Note = { id: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  view:\n    text \"Hello\"\n",
+        &notes.replace(
+            "  order (id)",
+            "  order (id)\n  partition account keep-sealed",
+        ),
     );
-    for host in ["ios", "macos"] {
+    for (host, remedy) in [
+        ("ios", "use a standalone app without collections"),
+        (
+            "macos",
+            "use a device collection or an app without collections",
+        ),
+    ] {
         let error = refusal(&app, host).expect(host);
         assert!(
-            error.contains("`frames`") && error.contains("without collections"),
+            error.contains("`frames`") && error.contains(remedy),
             "{error}"
         );
     }

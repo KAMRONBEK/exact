@@ -1362,3 +1362,57 @@ fn native_measurement_selects_the_direct_mac_session() {
         assert_eq!(args.join(" ").contains("exact_native_measure"), measure);
     }
 }
+
+#[test]
+fn a_collection_without_bytecode_skips_imported_streams() {
+    use crate::{
+        build::compile_presented_app, calls::compile_mapped, select::Session, MacosAppConfig,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::create_dir_all(app.join("modules/meter/macos")).unwrap();
+    for (name, text) in [
+        ("app.json", r#"{"app":{"id":"org.example.words","name":"Words"},"packages":["local/meter"]}"#),
+        ("modules/meter/module.contract", "module:\n  stream readings: string lossless(2)\n"),
+        ("modules/meter/macos/Meter.swift", "final class MeterModule: ExactModule {}\n"),
+        ("app.ts", "import { readings } from 'local/meter';\nasync function* read() { for await (const value of readings()) yield value; }\n"),
+        ("app.contract", r#"type Word = { id: string }
+collection words: Word key id origin:
+  order (id)
+component App:
+  view:
+    list virtualized=true height=96 estimated-item-height=48:
+      for word in words:
+        row height=48:
+          text word.id
+"#),
+    ] {
+        fs::write(app.join(name), text).unwrap();
+    }
+    let mut compiled = compile_presented_app(app, None, true).unwrap();
+    let mut config = MacosAppConfig::load(app).unwrap();
+    assert!(compiled.map.imports_module_stream());
+    let provider = |session| {
+        compile_mapped(
+            &compiled.plan,
+            app,
+            Some(&compiled.map),
+            &config,
+            session,
+            true,
+            None,
+        )
+    };
+    assert!(provider(Session::Origin).unwrap().ibc.is_none());
+    assert!(provider(Session::Account)
+        .err()
+        .unwrap()
+        .message
+        .contains("Contract resource"));
+    let mut selected = compiled.select(&mut config, true);
+    compiled
+        .packages
+        .select_mac_streams(&mut selected.archive_plan);
+    assert!(selected.origin && !selected.archive_plan.ibex_carrier);
+    assert!(!selected.archive_plan.script_streams);
+}

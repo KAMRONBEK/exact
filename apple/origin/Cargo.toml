@@ -9,6 +9,7 @@ publish = false
 startup-probe = []
 windows = ["dep:exact-origin-home", "dep:exact-core-engine"]
 data-actor = ["script", "exact-apple-session/data-actor"]
+script-streams = ["script", "app-modules", "exact-apple-session/script-streams"]
 script = ["exact-apple-session/ibex-carrier"]
 app-modules = ["exact-apple-session/app-modules", "exact-engine-origin/app-modules"]
 # The build selects this for an origin whose plan declares a projected order.

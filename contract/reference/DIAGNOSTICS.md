@@ -10741,7 +10741,8 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without collections.
+To read the stream `…` from `…` in app.ts on iOS, use a standalone app without collections.
+To read the stream `…` from `…` in app.ts on macOS, use a device collection or an app without collections.
 To read the stream `…` from `…` on Android, use a Contract resource or remove dataActor from app.json.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`

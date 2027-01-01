@@ -667,13 +667,33 @@ component App:
 #[test]
 #[ignore = "builds a Mac collection app with TypeScript and an app-owned Swift module"]
 fn a_local_collection_receives_swift_and_typescript_replies() {
+    rooms(false, false);
+}
+
+#[test]
+#[ignore = "opens an AppKit collection window with two TypeScript stream readers"]
+fn a_local_collection_keeps_reading_after_the_preview_returns() {
+    rooms(true, false);
+}
+
+#[test]
+#[ignore = "opens an AppKit collection window with an actor and an ordinary stream reader"]
+fn a_local_collection_keeps_reading_in_the_actor_after_the_preview_returns() {
+    rooms(true, true);
+}
+
+fn rooms(streams: bool, actor: bool) {
     let dir = build_folder();
     let app = dir.path();
     let module = app.join("modules/recorder");
     fs::create_dir_all(module.join("macos")).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"]}"#,
+        if actor {
+            r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"],"dataActor":{"scope":"session-reset","sources":["heading"]}}"#
+        } else {
+            r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"]}"#
+        },
     )
     .unwrap();
     fs::write(
@@ -733,6 +753,55 @@ final class RecorderModule: ExactModule {
 "#,
     )
     .unwrap();
+    if streams {
+        let page = app.join("app.contract");
+        let source = fs::read_to_string(&page).unwrap();
+        fs::write(
+            &page,
+            source
+                .replace(
+                    "  state error",
+                    "  resource first = preview() as shape string\n  state error",
+                )
+                .replace(
+                    "if current(name):",
+                    r#"if first == "preview" && name == "room-general":"#,
+                ),
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.ts"),
+            r#"import { titles } from "local/recorder"
+export async function preview() {
+  for await (const title of titles()) return title
+  return ""
+}
+export async function* heading(room: string) {
+  for await (const title of titles()) yield title + room
+}
+"#,
+        )
+        .unwrap();
+        fs::write(module.join("module.contract"),
+            "module:\n  async record(title: string) -> string\n  stream titles: string lossless(2)\n").unwrap();
+        let swift = module.join("macos/Recorder.swift");
+        let provider = fs::read_to_string(&swift).unwrap();
+        fs::write(
+            swift,
+            provider.replace(
+                "  private var count",
+                r#"  func titles(context: CallContext) -> AsyncThrowingStream<String, Error> {
+    AsyncThrowingStream { reader in
+      reader.yield("preview")
+      reader.yield("room-")
+    }
+  }
+
+  private var count"#,
+            ),
+        )
+        .unwrap();
+    }
     let product = build_app(
         app,
         &MacosBuildOptions {

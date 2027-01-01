@@ -4699,7 +4699,9 @@ component App:
 
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
-Contract cannot hold. On iOS and macOS, use a standalone app without collections.
+Contract cannot hold. On macOS you can use a device collection alongside the
+stream. On iOS use an app without collections. Apple account collections
+cannot read module streams in `app.ts`.
 On Android use an app without `dataActor`.
 
 Declare the packets in `modules/link/module.contract` and put the Rust provider
@@ -4864,7 +4866,7 @@ The function goes on after the page has the value. When it returns, the resource
 keeps the last one. It fails if it throws, or returns before the first `yield`.
 When the resource closes or its arguments change, its streams close too.
 
-In a standalone macOS app or iOS development app without collections, the
+In a macOS app with or without a device collection or an iOS development app without collections, the
 reader can share TypeScript state with other calls. For the example above,
 add `dataActor` to `app.json` and list the functions that share the state.
 
