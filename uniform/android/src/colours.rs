@@ -28,6 +28,17 @@ pub fn of(scene: &Snapshot, palette: Option<&Words>, node: u32, role: u32) -> Op
     Some([form(false)?, form(true)?])
 }
 
+#[cfg(not(exact_no_scene_colours))]
+const FIELD: u32 = exact_scene::ColourRole::Field as u32;
+// `read` gives no colour in an app without these.
+#[cfg(exact_no_scene_colours)]
+const FIELD: u32 = 0;
+
+/// What the host fills a picker with that names no background, in its light and its dark form.
+pub fn picker(scene: &Snapshot, palette: Option<&Words>) -> [u32; 2] {
+    of(scene, palette, 0, FIELD).unwrap_or([0xf1f5_f9ff, 0x1e29_3bff])
+}
+
 #[cfg(all(target_os = "android", exact_dynamic_colours))]
 fn read(palette: &Words, role: u32, dark: bool, accent: Option<u32>) -> Option<u32> {
     let accent = accent.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);

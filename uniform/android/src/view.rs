@@ -1107,8 +1107,9 @@ impl View {
         let has_controls = display.iter().any(is_control);
         if has_controls {
             let at = (look.scale, look.by);
+            let filled = colours::picker(&self.scene, self.palette.as_ref());
             self.controls
-                .show(display.to_mut(), node, at, &mut self.pictures);
+                .show(display.to_mut(), node, at, filled, &mut self.pictures);
         }
         let (pictures, vectors) = (&self.pictures, &self.vectors);
         if let Some(fill) = look.fill {

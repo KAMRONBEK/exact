@@ -2,8 +2,8 @@
 //! box of a `select` or of an input that a picker fills. The box itself is drawn as any other, and what is
 //! in it is a picture that the host draws when it looks different (LLP 1172.023.007 D16).
 use crate::fields::Fields;
-use exact_painted::Drawing;
-use exact_scene::Kind;
+use exact_painted::{Drawing, RoleDrawing};
+use exact_scene::{Kind, flag};
 use exact_uniform::{Bytes, Image, Pictures, RasterKey};
 
 #[derive(Default)]
@@ -20,17 +20,31 @@ pub fn is_control(drawing: &Drawing) -> bool {
     role.is_some_and(|role| role != Kind::Field.role())
 }
 
+/// Whether it is a button that opens a picker, whose box the platform fills if the page does not.
+fn is_filled(control: RoleDrawing) -> bool {
+    let kinds = [
+        Kind::Select,
+        Kind::Date,
+        Kind::Time,
+        Kind::DateTimeLocal,
+        Kind::File,
+    ];
+    control.flags & flag::FIELDBARE == 0 && kinds.iter().any(|kind| kind.role() == control.role)
+}
+
 impl Controls {
     /// Puts its box and a picture in the place of each control. The host draws all of `moved`, the box
-    /// that a surface of its own is for.
+    /// that a surface of its own is for. `filled` is the light and the dark colour of a picker's box that
+    /// has no background.
     pub fn show(
         &mut self,
         display: &mut Vec<Drawing>,
         moved: u32,
         (scale, by): (f32, [f32; 2]),
+        filled: [u32; 2],
         pictures: &mut Pictures,
     ) {
-        for drawing in std::mem::take(display) {
+        for mut drawing in std::mem::take(display) {
             if !is_control(&drawing) {
                 display.push(drawing);
             } else if drawing.node != moved {
@@ -39,6 +53,15 @@ impl Controls {
                     node: 0,
                     ..self.faces.face(&drawing, (scale, by), pictures)
                 };
+                if drawing.drawn_by_role.is_some_and(is_filled) && drawing.roles.background == 0 {
+                    let paint = drawing.paint.get_or_insert_default();
+                    let own = [&mut paint.background_light, &mut paint.background_dark];
+                    for (own, filled) in own.into_iter().zip(filled) {
+                        if *own & 255 == 0 {
+                            *own = filled;
+                        }
+                    }
+                }
                 display.push(Drawing {
                     drawn_by_role: None,
                     text: None,
@@ -121,12 +144,12 @@ impl Controls {
 mod tests {
     use super::*;
     use crate::looks::{Looks, tests::drawing};
-    use exact_painted::RoleDrawing;
     use exact_scene::Paint;
     use exact_uniform::{Item, Manner, Page, Scheme, Vectors, lower_rest};
 
     const SWITCH: u32 = 7;
     const TEXT_FIELD: u32 = 8;
+    const FILLED: [u32; 2] = [0x1111_11ff, 0x2222_22ff];
 
     fn control(node: u32, kind: Kind) -> Drawing {
         let role = RoleDrawing {
@@ -158,7 +181,7 @@ mod tests {
             control(TEXT_FIELD, Kind::Field),
         ];
         let (scale, by) = (2.625, [-0.3, 11.7]);
-        controls.show(&mut display, top, (scale, by), pictures);
+        controls.show(&mut display, top, (scale, by), FILLED, pictures);
         let manner = Manner {
             scheme: Scheme::Light,
             scale,
@@ -215,6 +238,39 @@ mod tests {
         let (page, _) = lowered(&mut controls, &mut pictures, &looks, 0);
         assert!(matches!(page.items[..], [Item::Quad(_), Item::Image(_)]));
         assert_eq!(page.quads[0].colour, [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_picker_without_a_background_has_that_of_the_platform() {
+        let shown = |kind, change: fn(&mut Drawing)| {
+            let mut drawing = control(1, kind);
+            drawing.paint = None;
+            change(&mut drawing);
+            let mut display = vec![drawing];
+            let (mut controls, mut pictures) = (Controls::default(), Pictures::default());
+            controls.show(&mut display, 0, (1., [0.; 2]), FILLED, &mut pictures);
+            let paint = display[0].paint;
+            paint.map(|paint| [paint.background_light, paint.background_dark])
+        };
+        let as_it_is = |_: &mut Drawing| ();
+        for kind in [
+            Kind::Select,
+            Kind::Date,
+            Kind::Time,
+            Kind::DateTimeLocal,
+            Kind::File,
+        ] {
+            assert_eq!(shown(kind, as_it_is), Some(FILLED), "{kind:?}");
+        }
+        assert_eq!(shown(Kind::Switch, as_it_is), None);
+        // The page has a colour for light mode alone, and the platform's own.
+        let light = |it: &mut Drawing| {
+            it.paint.get_or_insert_default().background_light = 0x0102_0304;
+        };
+        assert_eq!(shown(Kind::Select, light), Some([0x0102_0304, FILLED[1]]));
+        assert_eq!(shown(Kind::Select, |it| it.roles.background = 1), None);
+        let bare = |it: &mut Drawing| it.drawn_by_role.as_mut().unwrap().flags |= flag::FIELDBARE;
+        assert_eq!(shown(Kind::Select, bare), None);
     }
 
     #[test]
