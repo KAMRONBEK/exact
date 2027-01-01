@@ -13,6 +13,65 @@ fn seeded_non_boolean_admission_is_refused() {
 }
 
 #[test]
+fn a_refusal_names_the_place_that_is_wrong() {
+    const APP: &str =
+        "component App:\n  state n = 1\n  state pick: number? = none\n  view:\n    text `${n}`\n";
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    let refusal = |source: &str, expression: &str| {
+        std::fs::write(&path, source).unwrap();
+        compile(Default::default(), app.path(), expression)
+            .err()
+            .unwrap_or_else(|| panic!("`{expression}` compiles"))
+    };
+    for (expression, place) in [
+        (
+            "zz == 2",
+            "--state:1:1 [type-unknown-name] unknown name `zz`",
+        ),
+        ("n == zz", "--state:1:6 [type-unknown-name]"),
+        ("  ((\"\u{e9}\" == zz))", "--state:1:12 [type-unknown-name]"),
+        ("(n == 1\n  && zz)", "--state:2:6 [type-unknown-name]"),
+        // Only the right operand, compiled alone, is refused here.
+        ("(pick == none)", "--state:1:10 [type-cannot-infer]"),
+        ("n ==", "--state:1:5 [syntax-expected-expression]"),
+        ("(n == 1", "--state:1:8 [syntax-expected]"),
+        ("n = 1", "--state:1:3 [syntax-expected-newline]"),
+        (
+            "(n == 1\n  && )",
+            "--state:2:6 [syntax-expected-expression]",
+        ),
+        ("", "give one Contract expression"),
+        (
+            "n == 1\n  view:\n    text \"b\"",
+            "--state:2:3 [syntax-duplicate-declaration]",
+        ),
+        (
+            "n == 1\ncomponent B:\n  view:\n    text \"b\"",
+            "give one Contract expression",
+        ),
+    ] {
+        let refused = refusal(APP, expression);
+        assert!(refused.starts_with(place), "{expression:?}: {refused}");
+    }
+    for (wrong, place) in [
+        (APP.replace("${n}", "${zz}"), "5:13 [type-unknown-name]"),
+        (
+            APP.replace("  view:", "  state n = 2\n  view:"),
+            "4:3 [type-duplicate-name] `n` is declared twice in `App` (first on line 2)",
+        ),
+        (
+            APP.replace("n = 1", "n = ="),
+            "2:13 [syntax-expected-expression]",
+        ),
+    ] {
+        let refused = refusal(&wrong, "n == 1");
+        let place = format!("{}:{place}", path.display());
+        assert!(refused.starts_with(&place), "{refused}");
+    }
+}
+
+#[test]
 fn seeded_stale_state_is_refused() {
     let acceptance = |current: bool| {
         let seen = observation(

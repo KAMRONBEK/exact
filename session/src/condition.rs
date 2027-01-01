@@ -1,8 +1,9 @@
 //! Compiler admission for state waits; the engine evaluates the resulting bytecode.
 use crate::api::Until;
-use contract_syntax::{BinOp, Expr, Lexer, TokenKind};
+use contract::CompileError;
+use contract_syntax::{BinOp, Expr, Lexer, Span, TokenKind};
 use exact_session_host::Revisions;
-use std::path::Path;
+use std::{ops::Range, path::Path};
 
 /// Compile a wait's expression against the app at `app` with `session`, which compiles it as the
 /// engine or page that answers.
@@ -25,12 +26,13 @@ fn compile_checked(
     // Parse the one expression first, so it cannot introduce declarations.
     let probe =
         format!("component Probe\n  derive observation = {expression}\n  view\n    text \"\"\n");
-    let file = contract_syntax::parse(&probe).map_err(|e| e.to_string())?;
+    let file = contract_syntax::parse(&probe).map_err(|_| unparsed(expression))?;
     let root = &file.components[0];
     if root.derives.len() != 1 || !root.states.is_empty() || root.view.len() != 1 {
         return Err("give one Contract expression".into());
     }
-    let mut expressions = vec![expression.to_string()];
+    let whole = 0..expression.len();
+    let mut parts = vec![whole];
     if let Expr::Binary(
         BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge,
         _,
@@ -38,9 +40,15 @@ fn compile_checked(
         _,
     ) = &root.derives[0].expr
     {
-        expressions.extend(operands(expression)?);
+        parts.extend(operands(expression)?);
     }
-    let parsed = contract_syntax::parse(&source).map_err(|e| e.to_string())?;
+    let parsed = contract_syntax::parse(&source).map_err(|e| {
+        let error = CompileError {
+            file: Some(path.as_path().into()),
+            ..e.into()
+        };
+        error.to_string()
+    })?;
     let root = parsed
         .components
         .first()
@@ -56,17 +64,46 @@ fn compile_checked(
     let indent = " ".repeat(body[1].span.col as usize - 1);
     let mut names = vec![];
     let mut declarations = String::new();
-    for (i, expr) in expressions.iter().enumerate() {
+    let mut inserted = vec![];
+    let mut line = source[..offset as usize].matches('\n').count() as u32 + 1;
+    for (i, part) in parts.into_iter().enumerate() {
         let name = format!("sessionWaitObservation{i}");
         if source.contains(&name) {
             return Err(format!("reserved observation name `{name}`; rename it"));
         }
-        declarations += &format!("{indent}derive {name} = {expr}\n");
+        let head = format!("{indent}derive {name} = ");
+        let text = &expression[part.clone()];
+        declarations += &format!("{head}{text}\n");
         names.push(name);
+        let lines = text.matches('\n').count() as u32 + 1;
+        inserted.push(Inserted {
+            bytes: part,
+            head: head.len(),
+            lines: line..line + lines,
+        });
+        line += lines;
     }
+    let authored = source.clone();
     source.insert_str(offset as usize, &declarations);
     session.set_contract_overlay(&path, source);
-    let plan = session.compile_path(&path).map_err(|e| e.to_string())?;
+    let plan = session.compile_path(&path).map_err(|mut error| {
+        let in_app = error.file.as_deref() == Some(path.as_path());
+        let part = inserted
+            .iter()
+            .find(|part| in_app && part.lines.contains(&error.span.line));
+        if let Some(part) = part {
+            error.span = part.in_expression(expression, error.span);
+            error.file = Some(Path::new(ARGUMENT).into());
+            return error.to_string();
+        }
+        // The app's own error: compile the app as written for the lines it gives.
+        session.set_contract_overlay(&path, authored);
+        session
+            .compile_path(&path)
+            .err()
+            .unwrap_or(error)
+            .to_string()
+    })?;
     let derive = plan
         .derives
         .iter()
@@ -90,13 +127,70 @@ fn compile_checked(
     })
 }
 
+/// What an error in the expression names in place of a file.
+const ARGUMENT: &str = "--state";
+
+/// A part of the expression as the value of a derive in a source.
+struct Inserted {
+    /// Its bytes in the expression.
+    bytes: Range<usize>,
+    /// The bytes before the value on the derive's first line.
+    head: usize,
+    lines: Range<u32>,
+}
+
+impl Inserted {
+    /// Where `span` of that source starts in the expression. A position past the value is its end.
+    fn in_expression(&self, expression: &str, span: Span) -> Span {
+        let text = &expression[self.bytes.clone()];
+        let row = span.line.saturating_sub(self.lines.start) as usize;
+        let above: usize = text.split_inclusive('\n').take(row).map(str::len).sum();
+        let head = if row == 0 { self.head } else { 0 };
+        let start = above + (span.col as usize).saturating_sub(1 + head);
+        let start = self.bytes.start + start.min(text.trim_end().len());
+        let at = exact_diag::Range::in_text(ARGUMENT, expression, start, start);
+        Span::point(at.line as u32, at.column as u32)
+    }
+}
+
+/// Why the expression does not parse. Nothing follows it in this source, so one that stops short
+/// is refused at its end.
+fn unparsed(expression: &str) -> String {
+    const HEAD: &str = "  derive observation = ";
+    let source = format!("component Probe\n  view\n    text \"\"\n{HEAD}{expression}\n");
+    match contract_syntax::parse(&source) {
+        Err(error) if !expression.trim().is_empty() => {
+            let at = Inserted {
+                bytes: 0..expression.len(),
+                head: HEAD.len(),
+                lines: 4..5,
+            };
+            let error = CompileError {
+                file: Some(Path::new(ARGUMENT).into()),
+                span: at.in_expression(expression, error.span),
+                ..error.into()
+            };
+            error.to_string()
+        }
+        _ => "give one Contract expression".into(),
+    }
+}
+
+/// `range` of `text` without the whitespace at its ends.
+fn trimmed(text: &str, range: Range<usize>) -> Range<usize> {
+    let part = &text[range.clone()];
+    let start = range.start + part.len() - part.trim_start().len();
+    start..start + part.trim().len()
+}
+
 // The parser identifies the comparison; its lexer's ranges retain whole operands.
-fn operands(mut source: &str) -> Result<[String; 2], String> {
-    source = source.trim();
-    if source.contains('\n') {
+fn operands(expression: &str) -> Result<[Range<usize>; 2], String> {
+    let mut range = trimmed(expression, 0..expression.len());
+    if expression[range.clone()].contains('\n') {
         return Err("give a single-line state expression".into());
     }
     loop {
+        let source = &expression[range.clone()];
         let tokens = Lexer::tokenize(source, 1).map_err(|e| e.message)?;
         let mut depth = 0;
         let mut split = None;
@@ -126,11 +220,14 @@ fn operands(mut source: &str) -> Result<[String; 2], String> {
             }
         }
         if source.starts_with('(') && outer_end == Some(source.len() - 1) {
-            source = source[1..source.len() - 1].trim();
+            range = trimmed(expression, range.start + 1..range.end - 1);
             continue;
         }
         let (_, start, end) = split.ok_or("compiler comparison has no operator range")?;
-        return Ok([source[..start].trim().into(), source[end..].trim().into()]);
+        return Ok([
+            trimmed(expression, range.start..range.start + start),
+            trimmed(expression, range.start + end..range.end),
+        ]);
     }
 }
 
