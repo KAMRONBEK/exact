@@ -208,6 +208,20 @@ pub(super) fn table_role(tag: &str) -> Option<exact_scene::Role> {
 }
 
 /// Whether an element is a dialog, and whether it is a popover.
+#[cfg(all(
+    not(exact_core_no_std),
+    any(
+        exact_point_reads,
+        not(exact_core_product),
+        all(
+            not(exact_native),
+            any(
+                feature = "pointer-events",
+                all(exact_pointer_capture, any(exact_host_appkit, exact_pointer_events))
+            )
+        )
+    )
+))]
 pub(super) fn top_layer(row: &TextNode) -> [bool; 2] {
     let tag = row.properties.string(StringProperty::SemanticTag);
     let popover = owned_text(&row.properties, PropId::Popover);

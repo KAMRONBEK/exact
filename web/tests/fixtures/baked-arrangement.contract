@@ -1,9 +1,9 @@
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 
 routes nav:
-  tab quiet "/"
-  tab arrangement "/arrangement":
-    deeper "/arrangement/2"
+  tab quiet "/" render=build
+  tab arrangement "/arrangement" render=build:
+    deeper "/arrangement/2" render=build
 
 type ArrangementSupport = {
   available: bool,

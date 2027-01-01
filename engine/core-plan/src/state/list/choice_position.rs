@@ -428,7 +428,21 @@ fn reads_the_final_binding_and_only_simple_titles() {
         .find(|b| b.is_prop(PropId::Inert))
         .unwrap();
     earlier.id = PropId::AccessibilityElementsHidden as u16;
-    let s = crate::boot(&p, 1, Constraints::new(120 * 64, 120 * 64)).unwrap();
+    // Like the hosts whose scene carries the style.
+    let links = crate::Links {
+        columns: Some(
+            &const {
+                crate::ColumnLink {
+                    visibility: true,
+                    ..crate::COLUMNS
+                }
+            },
+        ),
+        property_mask: crate::tests::DYNAMIC.property_mask | crate::HIDDEN_TEXT,
+        ..crate::tests::DYNAMIC
+    };
+    let space = Constraints::new(120 * 64, 120 * 64);
+    let s = boot_selected(&p, 1, space, "/", 0.0, links).unwrap();
     let first = s.target("0").unwrap();
     let go = |key, typing| {
         s.choice_position(
