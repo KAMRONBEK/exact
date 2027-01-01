@@ -221,7 +221,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return Err(verdict);
             }
         }
-        if !candidates.is_empty() && !named && self.live_focus().is_none() {
+        // A retained control can become eligible again without a new mount.
+        let focused = self.live_focus();
+        self.inspect.dev.as_mut().unwrap().focused = focused;
+        if !candidates.is_empty() && !named && focused.is_none() {
             if let Some(target) = candidates
                 .into_iter()
                 .find(|t| self.focus_mount(t.0) == Some(*t))

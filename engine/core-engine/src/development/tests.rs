@@ -744,6 +744,36 @@ fn a_design_edit_keeps_what_it_knows_about_a_password() {
     assert!(!record.contains("secret"), "{record}");
 }
 
+#[test]
+fn enabling_a_field_does_not_restore_its_previous_focus() {
+    let app = compile(
+        &tempfile::tempdir().unwrap(),
+        r#"component App:
+  state locked = false
+  state visits = 0
+  action toggle:
+    locked = !locked
+  action enter:
+    visits = visits + 1
+  view:
+    column:
+      input aria-label="Name" testId="name" autofocus=true focus=enter disabled=locked
+      button "Toggle" testId="toggle" press=toggle retainFocus=true
+"#,
+    );
+    let mut engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
+    engine.open("/").unwrap();
+    let field = find(&mut engine, "name");
+    let toggle = find(&mut engine, "toggle");
+    assert_eq!(engine.authored_focus(), Some(field));
+    for (node, focused) in [(toggle, None), (toggle, None), (field, Some(field))] {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(engine.authored_focus(), focused);
+    }
+    assert_eq!(engine.state(&["visits".into()]).unwrap(), ["2"]);
+}
+
 #[cfg(exact_native)]
 #[test]
 fn a_password_replaced_by_autofocus_stays_out_of_the_first_record() {
