@@ -159,6 +159,8 @@ fn fixed_text_product(row: &str, product: &build::Product) -> Result<()> {
     for name in ledger::live_symbols(&map)? {
         let name = String::from_utf8_lossy(name);
         let unused = [
+            "exact_session_press",
+            "exact_snapshot_inert",
             "splice_batches",
             "coalesce_splices_batches",
             "remove_gone",

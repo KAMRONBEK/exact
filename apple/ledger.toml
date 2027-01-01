@@ -25,64 +25,64 @@
 
 [hello]
 # A fixed text root uses the prebuilt literal session (LLP 1047.001.002 D1).
-# Measured 682,696 bytes for the executable and 684,203 bytes for the bundle.
-executable_bytes = 688128
-bundle_bytes = 688128
+# Measured 613,856 bytes for the executable and 615,367 bytes for the bundle.
+executable_bytes = 622592
+bundle_bytes = 618496
 # Includes the unused end of the last 16 KB page, so it can grow while the totals fall.
 "headers-alignment-and-linkedit" = 77824
-"linker-synthesized" = 12288
+"linker-synthesized" = 11264
 "resource:Info.plist" = 2048
 "resource:hello.plan" = 1024
-"rust-unnamed-data" = 94208
+"rust-unnamed-data" = 90112
 "rust:___rust" = 1024
-"rust:alloc" = 73728
+"rust:alloc" = 61440
 "rust:arcstr" = 1024
-"rust:core" = 81920
+"rust:core" = 77824
 "rust:exact_apple_session" = 3072
-"rust:exact_core" = 135168
-"rust:exact_core_engine" = 32768
+"rust:exact_core" = 126976
+"rust:exact_core_engine" = 28672
 "rust:exact_core_eval" = 1024
 "rust:exact_core_layout" = 7168
-"rust:exact_core_plan" = 45056
+"rust:exact_core_plan" = 40960
 "rust:exact_loader" = 3072
 "rust:exact_location" = 2048
 "rust:exact_model" = 1024
-"rust:exact_plan" = 53248
+"rust:exact_plan" = 24576
 "rust:exact_scene" = 20480
-"rust:exact_sort" = 3072
+"rust:exact_sort" = 2048
 "rust:triomphe" = 1024
-"swift" = 73728
-"system-imports" = 5120
+"swift" = 57344
+"system-imports" = 4096
 
 [hello-store]
 # The store recipe links the same literal session (LLP 1047.001.002 D1).
-# Measured 682,696 bytes for the executable and 684,213 bytes for the bundle.
-executable_bytes = 688128
-bundle_bytes = 688128
+# Measured 613,856 bytes for the executable and 615,377 bytes for the bundle.
+executable_bytes = 622592
+bundle_bytes = 618496
 # Has the same room for the last page as Hello's row above.
 "headers-alignment-and-linkedit" = 77824
-"linker-synthesized" = 12288
+"linker-synthesized" = 11264
 "resource:Info.plist" = 2048
 "resource:hello.plan" = 1024
-"rust-unnamed-data" = 98304
+"rust-unnamed-data" = 90112
 "rust:___rust" = 1024
-"rust:alloc" = 73728
+"rust:alloc" = 65536
 "rust:arcstr" = 1024
-"rust:core" = 86016
+"rust:core" = 77824
 "rust:exact_apple_session" = 3072
-"rust:exact_core" = 135168
-"rust:exact_core_engine" = 32768
+"rust:exact_core" = 126976
+"rust:exact_core_engine" = 28672
 "rust:exact_core_layout" = 7168
 "rust:exact_core_plan" = 45056
 "rust:exact_loader" = 3072
 "rust:exact_location" = 2048
 "rust:exact_model" = 1024
-"rust:exact_plan" = 49152
+"rust:exact_plan" = 24576
 "rust:exact_scene" = 20480
-"rust:exact_sort" = 3072
+"rust:exact_sort" = 2048
 "rust:triomphe" = 1024
-"swift" = 73728
-"system-imports" = 5120
+"swift" = 57344
+"system-imports" = 4096
 
 [reference]
 # The reference session carries the window members every scene calls (LLP 1047.001.002 D1);

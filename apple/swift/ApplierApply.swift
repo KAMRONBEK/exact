@@ -1,5 +1,7 @@
 import UIKit
 
+private func fixedTextRoot(_: some UIView) -> Bool { false }
+
 extension SessionView {
   typealias HiddenProjection = (UInt32, ((UInt32) -> Bool)?) -> Void
 
@@ -133,6 +135,18 @@ extension SessionView {
       })
     else {
       throw NSError(domain: "invalid node or child range; republish valid scene records", code: 1)
+    }
+    // A literal label can resize, but has no siblings, controls or authored accessibility.
+    if fixedTextRoot(self) {
+      try snapshot.apply(revision)
+      mountedRoots = Array(revision.children.prefix(Int(header.roots)))
+      var frames = mountedRoots
+      snapshot.updateGrid(revision, traitCollection.displayScale, &frames)
+      for id in mountedRoots {
+        update(id)
+        mount(id)
+      }
+      return []
     }
     var (geometry, replaced, generations, reordered, movedChildren, viewlessReordered) = (
       [UInt32](), [UInt32](), [UInt32](), [UInt32](), [UInt32](), [UInt32]()

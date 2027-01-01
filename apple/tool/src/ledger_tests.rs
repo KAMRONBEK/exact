@@ -30,13 +30,15 @@ fn every_byte_of_the_map_reaches_a_group() {
 
 #[test]
 fn crate_and_object_contributions_share_one_ledger_total() {
-    let map = b"# Object files:\n[1] libcompiler_builtins.a(math.o)\n\
+    let map = b"# Object files:\n[0] linker synthesized\n[1] libcompiler_builtins.a(math.o)\n\
         [2] ExactHello.o\n[3] ExactHello-1.o\n# Symbols:\n\
         0x1000\t0x04\t[1] __RNvC17compiler_builtins3add\n\
+        0x1000\t0x00\t[0] __RNvC12exact_layout12invalid_node\n\
         0x1004\t0x08\t[1] _memcpy\n\
         0x100C\t0x10\t[2] _$s10ExactHello3AppC\n\
         0x101C\t0x04\t[3] _main\n";
     let ledger = of_link_map(map, 40).unwrap();
+    assert!(!ledger.contains_key("rust:exact_layout"));
     assert_eq!(ledger["rust:compiler_builtins"], 12);
     assert_eq!(ledger["swift:ExactHello"], 20);
     assert_eq!(ledger.values().sum::<u64>(), 40);

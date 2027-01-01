@@ -292,6 +292,11 @@ pub fn of_link_map_for_module(
             let line = String::from_utf8_lossy(raw);
             return Err(format!("link map names no object file for {line}").into());
         };
+        // A folded function has one body and zero-byte aliases in the linker's object.
+        // Only the body contributes bytes to its crate.
+        if size == 0 && obj.path == "linker synthesized" {
+            continue;
+        }
         live += size;
         if let Some(krate) = rust_crate_bytes(name_b) {
             if krate == last_rust.0 {

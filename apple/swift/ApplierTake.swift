@@ -1,5 +1,6 @@
 import UIKit
 
+private func fixedTextRoot(_: some UIView) -> Bool { false }
 private func holdTap(_: some UIView, _: UIControl) -> ((Int) -> Void)? { nil }
 private func tapPosition(_: some UIView) -> Int { 0 }
 private func tapPosted(_: some UIView) {}
@@ -475,6 +476,7 @@ extension SessionView {
   @inline(__always) private func addPressRange<T>(_: T, to value: inout String) {}
 
   func controlPress(_ control: UIControl, value: String) {
+    if fixedTextRoot(self) { return }
     guard let snapshot = snapshot,
       views[UInt32(clamping: control.tag)] === control,
       let n = snapshot.node(UInt32(control.tag)), !snapshot.inert(n.node),

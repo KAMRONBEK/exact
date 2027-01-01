@@ -249,7 +249,7 @@ extension SessionView {
       bindSpringLink(self, view, n)
       bindDragLink(self, view, n)
       bindLinkMenu(self, view, n)
-      if !skipAccess { syncAccess(view, id, n, snapshot) }
+      if !fixedTextRoot(self) && !skipAccess { syncAccess(view, id, n, snapshot) }
     }
     style(id)
     if let label = views[id] as? UILabel { applyLabel(label, id) }
