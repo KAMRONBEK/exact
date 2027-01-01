@@ -1128,7 +1128,7 @@ pub(crate) fn contains(
     crate::mode::ancestry(plan, crate::mode::dom_parent(plan, parent, arm)).any(listed)
         || plan
             .arm_path(arm)
-            .any(|(arm, _)| filled(plan, Some(arm)).is_some())
+            .any(|(arm, _)| filled(plan, Some(arm)).next().is_some())
 }
 
 pub(crate) fn widgets(plan: &Plan) -> bool {

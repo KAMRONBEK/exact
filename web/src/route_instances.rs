@@ -62,11 +62,14 @@ impl InstanceSlots<'_> {
             } else if arm.is_some_and(framed) {
                 -1
             } else {
-                // A supplied row inherits the loops around the call.
-                plan.lexical_arms(arm)
+                // A supplied row inherits the loops around the call. A repeated
+                // fill also has an outlet step in its key, before the row.
+                let loops = plan
+                    .lexical_arms(arm)
                     .into_iter()
                     .filter(|&(_, id)| plan.region(id).kind == exact_plan::RegionKind::Each)
-                    .count() as isize
+                    .count();
+                (loops + usize::from(plan.in_keyed_fill(arm))) as isize
             };
             framed_only &= depth < 0 || arm.is_none();
             depths.push(depth);
@@ -249,5 +252,44 @@ pub(crate) fn instances(
         ))
     } else {
         Ok(format!("{{{covered}routeSeen={scope};return {view}}}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_supplied_row_counts_the_non_route_loop_around_the_call() {
+        let list = r#"list height=90 virtualized=true listStyle="none" estimated-item-height=30:"#;
+        let single = format!("{list}\n      children");
+        let arm = format!("{list}\n        children");
+        let choice = format!("if end:\n      {arm}\n    else:\n      {arm}");
+        let call = "        Feed(end=(n == 1)):\n          for item in range(100) key=item:\n            Counter()\n";
+        let calls = call.repeat(4);
+        for (body, depth) in [(single, 2), (choice, 3)] {
+            let source = format!(
+                r#"component App:
+  view:
+    column:
+      for n in range(2) key=n:
+{calls}component Counter:
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button `${{taps}}` press=tap height=30 appearance="none"
+component Feed(end: bool):
+  slot
+  view:
+    {body}
+"#
+            );
+            let raw = contract::compile(&source).unwrap();
+            assert_eq!(raw.component_uses.len(), 4);
+            let plan = Plan::new(&raw);
+            let paths = InstanceSlots::default().paths(&plan, false);
+            assert_eq!(paths.depths, vec![depth; 4]);
+        }
     }
 }

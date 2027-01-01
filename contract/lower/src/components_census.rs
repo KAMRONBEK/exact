@@ -419,12 +419,23 @@ pub(crate) fn record_pruned(
     census: Option<&mut FramingCensus>,
     before: &std::collections::BTreeSet<String>,
     after: &std::collections::BTreeSet<String>,
-    reason: &'static str,
+    scrolled: &crate::components_slots::Scrolled<'_>,
 ) {
     let Some(c) = census else {
         return;
     };
     for name in before.difference(after) {
+        let rejected = |child: &str| {
+            !after.contains(child)
+                && c.components.iter().any(|row| {
+                    row.name == child && row.context_counts.contains_key("scroller_reads_children")
+                })
+        };
+        let reason = if scrolled.forwards_window(name, rejected) {
+            "virtual-list-forwarded-children"
+        } else {
+            "nested-dag-pruned"
+        };
         c.drop_candidate(name, reason);
     }
 }

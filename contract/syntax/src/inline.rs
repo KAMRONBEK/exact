@@ -61,7 +61,9 @@ pub use arms::settled;
 use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
-pub use owned::{draws_window_rows, inlines_shared_calls, or_shared, Refusal, COPIES};
+pub use owned::{
+    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, Refusal, COPIES,
+};
 pub use rename::attribute_values;
 pub(crate) use rename::map_attr_value;
 use rename::map_positional;
@@ -1171,7 +1173,16 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
                 } else {
                     let blocked = ctx.row_blocked;
                     ctx.row_blocked |= rows;
+                    let first = ctx.instances.len() + 1;
                     vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out);
+                    // The call itself stands once. Its retained loop represents
+                    // both checked copies of each instance in the rows.
+                    if rows && ctx.parts_fill(name) && first < ctx.instances.len() {
+                        ctx.times.resize(ctx.instances.len(), 1);
+                        for times in &mut ctx.times[first..] {
+                            *times *= 2;
+                        }
+                    }
                     ctx.row_blocked = blocked;
                 }
             }

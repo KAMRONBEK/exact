@@ -1092,15 +1092,18 @@ fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<
             let parents = &corresponding[parent];
             let same = parents.iter().filter_map(|&at| checked[at].get(component));
             let originals: Vec<usize> = same.flatten().copied().collect();
-            // At each parent, the call stands as often as the children selected for it.
+            // Compare the number of places per parent. A retained loop
+            // can represent both outlets of a window, including all its descendants.
+            let kept: usize = siblings.iter().map(|&child| selected.times(child)).sum();
             let complete = !parents.is_empty()
                 && parents.iter().all(|&at| {
                     let places = checked[at].get(component).into_iter().flatten();
                     let places: usize = places.map(|&child| full.times(child)).sum();
-                    places == siblings.len() * full.times(at)
+                    places * selected.times(parent) == kept * full.times(at)
                 });
             let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
-            let any = pruned || complete && full.repeats;
+            // Projection checks that every possible owner agrees on each type.
+            let any = pruned || complete;
             for (i, &child) in siblings.iter().enumerate() {
                 if paired {
                     corresponding[child].push(originals[i]);

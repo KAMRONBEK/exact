@@ -10,9 +10,8 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(crate) struct Windows {
     pub(super) lists: BTreeMap<usize, Window>,
-    /// For the children of each call that a windowed list shows: that list, and its window over
-    /// the rows of this call.
-    fills: BTreeMap<ArmsId, (NodesId, Window)>,
+    /// A call supplies one loop, but each list that can show it has its own window.
+    fills: BTreeMap<(ArmsId, NodesId), Window>,
 }
 
 impl Window {
@@ -59,12 +58,9 @@ impl Window {
         (!self.measured).then_some(self.pitch)
     }
 
-    /// What a call adds to its rows, for a list whose calls supply rows of different heights.
-    pub fn of_call(self, rows: String) -> String {
-        match self.height().filter(|_| self.by_call) {
-            Some(height) => format!("Object.assign({rows},{{pitch:{height}}})"),
-            None => rows,
-        }
+    /// A fixed pitch belongs to the call if another call supplies different rows.
+    pub fn call_pitch(&self) -> Option<f64> {
+        self.height().filter(|_| self.by_call)
     }
 }
 
@@ -114,7 +110,7 @@ fn admit_fills(
     id: NodesId,
     node: &NodesRow,
     def: exact_plan::ComponentDefsId,
-    fills: &mut BTreeMap<ArmsId, (NodesId, Window)>,
+    fills: &mut BTreeMap<(ArmsId, NodesId), Window>,
 ) -> Option<Window> {
     if plan.children(Some(id), node.arm) != (&[], &[]) {
         return None;
@@ -143,7 +139,7 @@ fn admit_fills(
             measured: own.measured,
             ..window
         };
-        (fill, (id, own))
+        ((fill, id), own)
     }));
     Some(window)
 }
@@ -160,7 +156,7 @@ pub(super) fn holders<'a>(
     lists.chain(
         fills
             .iter()
-            .map(|(&fill, (list, window))| ((None, Some(fill)), window.keyed(plan, *list))),
+            .map(|(&(fill, list), window)| ((None, Some(fill)), window.keyed(plan, list))),
     )
 }
 
@@ -171,31 +167,37 @@ pub(super) fn row_windows<'a>(plan: &'a Plan) -> impl Iterator<Item = Window> + 
 
 /// The loops whose rows a windowed list shows: its own, or one for each call that supplies them.
 pub(crate) fn loops<'a>(plan: &'a Plan, list: NodesId) -> Vec<&'a RegionsRow> {
-    let fills = all_windows(plan).fills.iter();
-    let supplied = fills.filter(|(_, (id, _))| *id == list);
+    let fills = all_windows(plan).fills.keys();
+    let supplied = fills.filter(|(_, id)| *id == list);
     let own = (Some(list), plan.node(list).arm);
     std::iter::once(own)
-        .chain(supplied.map(|(&fill, _)| (None, Some(fill))))
+        .chain(supplied.map(|&(fill, _)| (None, Some(fill))))
         .filter_map(|(parent, arm)| sole_region(plan, parent, arm))
         .collect()
 }
 
-/// The windowed list that shows `arm`, the children of a call, and its window over their rows.
-pub(crate) fn filled(plan: &Plan, arm: Option<ArmsId>) -> Option<(NodesId, Window)> {
-    let (list, window) = *all_windows(plan).fills.get(&arm?)?;
-    Some((list, window.keyed(plan, list)))
+/// Every window that can mount the rows supplied by this call.
+pub(crate) fn filled<'a>(plan: &'a Plan, arm: Option<ArmsId>) -> impl Iterator<Item = Window> + 'a {
+    arm.into_iter().flat_map(move |arm| {
+        all_windows(plan)
+            .fills
+            .range((arm, NodesId(0))..=(arm, NodesId(u32::MAX)))
+            .map(|(&(_, list), window)| window.keyed(plan, list))
+    })
 }
 
 /// The window of the list at `view`, with the height and the rows that its call gives it.
 pub(crate) fn shown(plan: &Plan, runner: &DevStyleSnapshot, view: u32) -> Option<Window> {
-    let window = pitch(plan, runner.view_site(view)?)?;
+    let list = runner.view_site(view)?;
+    let window = pitch(plan, list)?;
     let supplied = || {
         let row = runner.collection(view)?.rows.first()?;
         let arm = plan.node(runner.view_site(row.root)?).arm?;
-        filled(plan, plan.region(plan.arm(arm).region).arm)
+        let fill = plan.region(plan.arm(arm).region).arm?;
+        all_windows(plan).fills.get(&(fill, list)).copied()
     };
-    let own = supplied().filter(|_| window.by_call);
-    let window = own.map_or(window, |(_, own)| own);
+    let own = window.by_call.then(supplied).flatten();
+    let window = own.map_or(window, |own| own.keyed(plan, list));
     Some(window.of(runner.view_node(view)?))
 }
 
@@ -255,6 +257,42 @@ component Feed:
             rows(&shared)[1].starts_with("Fixed 1: \"position:absolute;inset-inline:0;top:30px")
         );
         assert!(shared.contains("{pitch:30}"));
+    }
+
+    #[test]
+    fn both_windows_find_the_loops_of_every_call() {
+        let (app, feeds) = FEEDS.split_once("      Feed()").unwrap();
+        let (calls, _) = feeds.split_once("component Feed:").unwrap();
+        let calls = format!("      Feed(){calls}").replace("Feed()", "Feed(end=(count > 60))");
+        let arm = r#"      list height=120 listStyle="none" virtualized=true estimated-item-height=40:
+        children
+"#;
+        let source = format!("{app}{calls}{calls}component Feed(end: bool):\n  slot\n  view:\n    if end:\n{arm}    else:\n{arm}");
+        let raw = contract::compile(&source).unwrap();
+        let plan = super::Plan::new(&raw);
+        assert_eq!(raw.component_slots.len(), 2);
+        for call in &raw.component_use_frames {
+            assert_eq!(super::filled(&plan, call.slot_arm).count(), 2);
+        }
+        for slot in &raw.component_slots {
+            assert_eq!(super::loops(&plan, slot.parent.unwrap()).len(), 4);
+        }
+    }
+
+    /// The web does not window a list with an offset. The other list still has to keep its rows.
+    #[test]
+    fn a_call_keeps_measured_rows_for_either_list() {
+        let arm = "      list height=120 listStyle=\"none\" virtualized=true estimated-item-height=40:\n        children\n";
+        let (app, _) = FEEDS.split_once("component Feed:").unwrap();
+        let app = app.replace("Feed()", "Feed(end=(count > 60))");
+        let calls = app.split_once("      Feed(").unwrap().1.to_string();
+        for offset in ["", " top=2"] {
+            let first = arm.replace(" height=120", &format!(" height=120{offset}"));
+            let source = format!("{app}      Feed({calls}component Feed(end: bool):\n  slot\n  view:\n    if end:\n{first}    else:\n{arm}");
+            let page = component_page(MANIFEST, &source);
+            assert!(page.contains("function _c0"));
+            assert_eq!(page.matches("kept('w").count(), 2, "{offset}");
+        }
     }
 
     /// A page that reads the viewport keeps its other loops as ranges of the document.

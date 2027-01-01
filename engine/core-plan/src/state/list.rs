@@ -550,7 +550,18 @@ impl List {
         limit: usize,
     ) -> Result<(Vec<Node<Value>>, Self), Trap> {
         let region = &p.regions[site.region as usize];
-        let parent = crate::lists::loop_list(p, region).ok_or(Trap::Malformed { pc: 0 })?;
+        // A supplied loop has no lexical parent. Its occurrence below the
+        // port names the slot of the mounted arm, even when both arms draw it.
+        let outlet = || {
+            let path = site.path.get(site.node.len()..)?;
+            let tag = exact_core_regions::template::occurrences(path).next()?;
+            let index = tag.strip_prefix('s')?.parse::<usize>().ok()?;
+            p.component_slots.get(index)?.parent
+        };
+        let parent = region
+            .parent
+            .or_else(outlet)
+            .ok_or(Trap::Malformed { pc: 0 })?;
         let mut options = Options::read(
             p,
             parent,

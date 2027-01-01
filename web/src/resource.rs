@@ -1070,7 +1070,15 @@ impl<'a> NodeContext<'a> {
                         children
                     };
                     let children = if tag == "select" || boundary {
-                        crate::bindings::options(plan, id, scope, children, census)?
+                        crate::bindings::kept_children(
+                            plan,
+                            &format!("'o{id}'"),
+                            Some(NodesId(id as u32)),
+                            node.arm,
+                            scope,
+                            children,
+                            census,
+                        )?
                     } else {
                         children
                     };
@@ -1285,10 +1293,14 @@ fn finish(
         )?;
         rows.push((u.order, call));
     }
+    let mut direct = lazy_window;
     for (id, sl) in plan.slots_at(parent, arm) {
         let key = crate::component_factories::fill_key(plan, census, scope, id);
-        // A window reads its rows by position from the array that the call supplies.
-        let spread = choose(lazy_window, "", "...");
+        // A window reads its rows by position from the array that the call supplies. When two
+        // lists share a fill, a new array around its kept rows would stop a jump to the end.
+        direct |= plan.keyed_fills().contains(&sl.def)
+            && parent.is_some_and(|list| crate::list_window::pitch(plan, list).is_some());
+        let spread = choose(direct, "", "...");
         rows.push((sl.order, format!("{spread}($s?$s({key}):[])")));
     }
     rows.sort_by_key(|r| r.0);
@@ -1310,7 +1322,7 @@ fn finish(
         return Ok(format!("({},[{rows}])", initializers.join(",")));
     }
     Ok(
-        if lazy_window && (rows.starts_with("windowEach(") || rows.starts_with("($s?")) {
+        if direct && (rows.starts_with("windowEach(") || rows.starts_with("($s?")) {
             rows
         } else {
             format!("[{rows}]")

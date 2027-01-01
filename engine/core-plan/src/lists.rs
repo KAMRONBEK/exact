@@ -986,8 +986,8 @@ fn unique_style_binding(p: &Plan, id: NodesId, key: StyleId) -> Option<BindingsR
     values.next().filter(|_| values.next().is_none())
 }
 
-/// The list around each loop: the element that holds it, or for the loop in the `children` of a
-/// call, the virtualized list that holds them in the body. A body draws such `children` once.
+/// A representative list for each loop, for checks that only need to know
+/// whether it is windowed. Mount reads options from the actual slot instead.
 pub fn loop_lists(p: &Plan) -> impl Fn(&exact_plan::RegionsRow) -> Option<NodesId> + '_ {
     let lists = move || {
         let mut fills = BTreeMap::new();

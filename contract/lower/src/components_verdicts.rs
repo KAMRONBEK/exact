@@ -486,7 +486,7 @@ component Readout(label: string):
 }
 
 #[test]
-fn a_window_in_each_arm_reports_why_the_feed_is_copied() {
+fn only_exclusive_windows_can_share_the_same_rows() {
     let calls = [true, false, true, false]
         .map(|end| format!("      Feed(end={end}):\n        for n in range(60) key=n:\n          text `${{n}}` height=30\n"))
         .concat();
@@ -505,10 +505,111 @@ fn a_window_in_each_arm_reports_why_the_feed_is_copied() {
         children
 "#
     );
+    let stateful = source.replace("text `${n}` height=30", "Counter()")
+        + r#"component Counter:
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button `${taps}` height=30 appearance="none" press=tap
+"#;
+    let padded = source.replace(
+        "scrollFollowEnd=true",
+        "scrollFollowEnd=true padding-left=8",
+    );
+    let both_padded = source.replace("height=90", "height=90 padding-left=8");
+    let ends = stateful
+        .replace("Feed(end: bool)", "Feed(end: bool, more: action)")
+        .replace(
+            "scrollFollowEnd=true",
+            "scrollFollowEnd=true reachstart=more",
+        )
+        .replace("listStyle=\"none\":", "listStyle=\"none\" reachend=more:")
+        .replace("end=true", "more=load, end=late")
+        .replace("end=false", "more=load, end=!late")
+        .replace(
+            "  view:\n    column:",
+            "  state late = false\n  action load:\n    late = !late\n  view:\n    column:",
+        );
+    // Each pair gives the first list `one` and the second `other`.
+    let differ = |one: &str, other: &str| {
+        source.replace("scrollFollowEnd=true", one).replace(
+            "listStyle=\"none\":",
+            &format!("listStyle=\"none\" {other}:"),
+        )
+    };
+    let reordered = differ(
+        "padding=8 border-width=1 padding-bottom=4",
+        "border-width=1 padding=8 padding-bottom=4",
+    );
+    let together = source
+        .replace("if end:", "column:")
+        .replace("    else:\n", "");
+    for web in [true, false] {
+        assert_eq!(feed_copied(&source, web), None);
+        assert_eq!(feed_copied(&stateful, web), None);
+        assert_eq!(feed_copied(&both_padded, web), None);
+        assert_eq!(feed_copied(&ends, web), None);
+        assert_eq!(feed_copied(&reordered, web), None);
+        for page in [
+            padded.clone(),
+            differ("border-width=2", ""),
+            differ("border-top-width=1", "border-top-width=2"),
+            differ("padding-top=8", "padding-bottom=8"),
+            differ("padding=0 padding-left=8", "padding-left=8 padding=0"),
+            differ("scroll-start=\"end\"", ""),
+            source.replacen("item-height=30", "item-height=55", 1),
+        ] {
+            assert_eq!(
+                feed_copied(&page, web).as_deref(),
+                Some("virtual-lists-differ"),
+                "{page}"
+            );
+        }
+        assert_eq!(
+            feed_copied(&together, web).as_deref(),
+            Some("virtual-list-children-in-multiple-places")
+        );
+    }
+}
+
+#[test]
+fn the_census_names_the_wrapper_that_forwards_virtual_rows() {
+    let call =
+        "      Feed():\n        for i in range(100) key=i:\n          text `${i}` height=30\n";
+    let source = format!(
+        r#"component App:
+  view:
+    column:
+{}component Feed:
+  slot
+  view:
+    Inner():
+      children
+component Inner:
+  slot
+  view:
+    list height=90 virtualized=true estimated-item-height=30 listStyle="none":
+      children
+"#,
+        call.repeat(4)
+    );
+    let sibling = source.replace(
+        "    Inner():\n      children",
+        "    column:\n      Other()\n      Inner():\n        children",
+    );
+    let unkept = sibling.clone() + "component Other:\n  view:\n    text \"Other\" role=\"group\"\n";
+    let injected = sibling.replace(
+        "component App:",
+        "component App:\n  provide:\n    label = \"Hi\"",
+    ) + "component Other:\n  inject:\n    label: string\n  view:\n    text label\n";
     for web in [true, false] {
         assert_eq!(
             feed_copied(&source, web).as_deref(),
-            Some("virtual-list-children-in-multiple-places")
+            Some("virtual-list-forwarded-children")
         );
+        for page in [&unkept, &injected] {
+            assert_eq!(feed_copied(page, web).as_deref(), Some("nested-dag-pruned"));
+        }
     }
 }

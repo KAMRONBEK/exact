@@ -83,7 +83,7 @@ pub(crate) fn lazy_parent(
     let window = match parent {
         Some(p) if has_outlet && crate::resource::navigation_shell(plan, p) => None,
         Some(p) => crate::list_window::pitch(plan, p),
-        None => crate::list_window::filled(plan, arm).map(|(_, window)| window),
+        None => return crate::list_window::filled(plan, arm).find(|w| w.lazy),
     };
     window.filter(|w| w.lazy)
 }

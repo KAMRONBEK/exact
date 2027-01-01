@@ -1081,14 +1081,16 @@ component Feed(title: string):
         children
 ```
 
-The list needs `listStyle="none"` and an `estimated-item-height`, and the component draws `children` once. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put only `children` inside the list. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
 
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
 
-When the list always draws the loop in one place, a component with local state can be the row itself or appear just once inside the loop. The compiler expands that component in the loop so the list can measure its rows. The feeds still share their body.
+A component with local state can be the row itself or appear just once inside the loop. The compiler expands the row so the list can measure it. The feeds still share their body unless the row owns a `mutation`, in which case each call gets a copy.
 
-If two arms each draw `children` in a virtualized list, the feeds keep separate copies. Set `EXACT_FRAMING_CENSUS=1` when you build to see the component name and the reason `virtual-list-children-in-multiple-places`.
+One `if` can choose between two virtualized lists that each draw `children`. For example, set `scrollFollowEnd=true` on the list for a chat and leave it off the list for an inbox. Switching arms starts fresh rows with their initial state. To share the body, give both lists the same `estimated-item-height`, borders, padding, gaps, `scroll-start` and `scroll-restoration`. Otherwise each call keeps a copy. An `if` at the root needs four calls to share the component.
+
+If both lists can appear at once, each call keeps a copy. Build with `EXACT_FRAMING_CENSUS=1` to see the reason: `virtual-lists-differ` or `virtual-list-children-in-multiple-places`. A component that passes `children` through another component to the list can report `virtual-list-forwarded-children`.
 
 ### Let a disclosure decide when to show its body
 

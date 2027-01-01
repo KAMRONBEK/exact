@@ -3,6 +3,7 @@
 
 use crate::components_admit_sites::{attrs_of, holding, holding_slot_wrappers};
 use crate::components_frames::is_scroller;
+use crate::tags::AttrTarget;
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, File, Node};
 use exact_kernel_style::StyleId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,6 +114,16 @@ impl<'a> Scrolled<'a> {
     /// of a row stays inline there, as it does in such a list without the call.
     pub(crate) fn in_window(&self, name: &str) -> bool {
         self.row_windows.contains(name)
+    }
+
+    pub(crate) fn forwards_window(&self, name: &str, rejected: impl Fn(&str) -> bool) -> bool {
+        let Some(c) = self.file.components.iter().find(|c| c.name == name) else {
+            return false;
+        };
+        Node::walk(&c.view).any(|n| {
+            matches!(n, Node::Use { name, children, .. }
+                if self.in_window(name) && draws(children) && rejected(name))
+        })
     }
 
     /// Keep nested windows visible to the depth check in collection lowering.
@@ -230,7 +241,16 @@ pub(crate) fn check_window(
 ) -> Result<(), &'static str> {
     let slots = Node::walk(&c.view).filter(|n| matches!(n, Node::Children { .. }));
     if slots.count() > 1 {
-        return Err("virtual-list-children-in-multiple-places");
+        if !contract_syntax::inline::switches_window_rows(c) {
+            return Err("virtual-list-children-in-multiple-places");
+        }
+        if Node::walk(&c.view).any(|node| {
+            matches!(node, Node::Element { attrs: other, children, .. }
+                if matches!(&children[..], [Node::Children { .. }])
+                    && !same_window(attrs, other))
+        }) {
+            return Err("virtual-lists-differ");
+        }
     }
     let shared = matches!(children, [Node::Children { .. }])
         && attrs.iter().any(|a| a.name == "estimated-item-height")
@@ -241,6 +261,45 @@ pub(crate) fn check_window(
             )
         });
     shared.then_some(()).ok_or("placed-scroller")
+}
+
+/// Whether two lists decide alike, for any loop, how high a row is, whether the web measures it
+/// and whether a contextual host mounts every row. One loop has one answer to each.
+fn same_window(left: &[Attr], right: &[Attr]) -> bool {
+    let decides = |attrs: &[Attr]| -> Vec<Attr> {
+        let reads = |a: &&Attr| {
+            let name = property(a);
+            ["border", "padding", "estimated-item-"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+                || matches!(
+                    name,
+                    "gap" | "row-gap" | "column-gap" | "scroll-start" | "scroll-restoration"
+                )
+        };
+        attrs.iter().filter(reads).cloned().collect()
+    };
+    let [left, right] = [left, right].map(decides);
+    let sets = |a: &Attr| match crate::tags::attr(property(a)) {
+        Some(AttrTarget::Styles(rows)) => rows,
+        Some(AttrTarget::Shorthand) => crate::shorthands::rows(property(a)),
+        _ => &[],
+    };
+    let place = |a: &Attr| {
+        right
+            .iter()
+            .position(|b| a.name == b.name && contract_syntax::same::same(&a.value, &b.value))
+    };
+    let places: Option<Vec<_>> = left.iter().map(place).collect();
+    // Of two attributes that set one property, the later one wins.
+    left.len() == right.len()
+        && places.is_some_and(|places| {
+            left.iter().enumerate().all(|(i, a)| {
+                left[..i].iter().zip(&places).all(|(before, at)| {
+                    *at < places[i] || !sets(a).iter().any(|row| sets(before).contains(row))
+                })
+            })
+        })
 }
 
 /// The property that `a` sets, without its condition.

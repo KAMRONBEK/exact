@@ -1144,9 +1144,11 @@ pub(crate) fn row_plan(plan: &Plan, id: usize, scope: &Scope) -> Result<RowInput
     Ok(RowInputs { deps, fast })
 }
 
-pub(crate) fn options(
+pub(crate) fn kept_children(
     plan: &Plan,
-    id: usize,
+    id: &str,
+    parent: Option<NodesId>,
+    arm: Option<ArmsId>,
     scope: &Scope,
     children: String,
     census: &mut crate::census::Census,
@@ -1154,8 +1156,7 @@ pub(crate) fn options(
     if !plan.facts.binding_graph.get() {
         return Ok(children);
     }
-    let node = plan.node(NodesId(id as u32));
-    let (all, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
+    let (all, navigation) = codes(plan, parent, arm);
     let fast = crate::leaf_updates::indices(plan, &all);
     let mut deps = subtree_inputs(plan, all, scope, navigation)?;
     for slot in fast {
@@ -1166,7 +1167,7 @@ pub(crate) fn options(
     } else {
         format!("({children})")
     };
-    Ok(keep(plan, scope, &format!("'o{id}'"), deps, &body, census))
+    Ok(keep(plan, scope, id, deps, &body, census))
 }
 pub(crate) fn rollback(source: &str, cold: bool) -> Result<String, String> {
     let anchor = if cold {

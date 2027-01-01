@@ -429,6 +429,29 @@ fn a_child_with_a_position_is_checked_at_each_place() {
     }
 }
 
+#[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+fn check_focus(
+    engine: &mut exact_core_engine::CoreEngine,
+    scene: &mut Snapshot,
+    node: u32,
+    id: &str,
+) {
+    use exact_scene::{NativeEvent, Target};
+    let page = find(engine, "page").unwrap();
+    let generation = scene.item(page).unwrap().node.generation;
+    let event = Event::Native {
+        target: Target::new(scene.header.revision, page, generation),
+        kind: NativeEvent::Key,
+        request: 0,
+        value: format!("\n@{node}\na\nKeyA\nfalse\nfalse"),
+    };
+    assert_eq!(engine.post(event), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(engine, scene);
+    let focus = find(engine, "focus").unwrap();
+    assert_eq!(scene.row::<Text>(focus).unwrap().1, id);
+}
+
 /// Scroll two calls of one body, press and focus in them, and compare each step with copies.
 fn scrolls_apart(source: &str) {
     let [shared, copied] = both_forms(source);
@@ -457,20 +480,7 @@ fn scrolls_apart(source: &str) {
             present(&mut engine, &mut scene);
             #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
             if offset == 0. {
-                use exact_scene::{NativeEvent, Target};
-                let page = find(&mut engine, "page").unwrap();
-                let generation = scene.item(page).unwrap().node.generation;
-                let event = Event::Native {
-                    target: Target::new(scene.header.revision, page, generation),
-                    kind: NativeEvent::Key,
-                    request: 0,
-                    value: format!("\n@{node}\na\nKeyA\nfalse\nfalse"),
-                };
-                assert_eq!(engine.post(event), Verdict::Queued);
-                assert_eq!(engine.run(), Verdict::Accepted);
-                present(&mut engine, &mut scene);
-                let focus = find(&mut engine, "focus").unwrap();
-                assert_eq!(scene.row::<Text>(focus).unwrap().1, id);
+                check_focus(&mut engine, &mut scene, node, id);
             }
             seen.push(shown(&scene));
         }
@@ -763,5 +773,178 @@ component Feed(label: string):
             });
             assert_eq!(ours, theirs, "{column:?} {style}");
         }
+    }
+}
+
+#[test]
+#[cfg(exact_native)]
+fn a_supplied_loop_uses_the_scroll_policy_of_the_mounted_arm() {
+    let calls = ["a", "b", "c", "d"].map(|id| {
+        let end = if id == "a" { "tail" } else { "!tail" };
+        format!("      Feed(id=\"{id}\", end={end}):\n        for i in range(count) key=i:\n          Counter(id=`${{i}}-{id}`)\n")
+    }).concat();
+    let source = format!(
+        r#"component App:
+  state tail = false
+  state count = 100
+  state focus = ""
+  action hear(key: string, event: KeyboardEvent):
+    focus = event.target
+  action flip:
+    tail = !tail
+  action add:
+    count = count + 1
+  view:
+    column width=300 height=540 testId="page" keydown=hear:
+      text focus testId="focus"
+      button "Flip" testId="flip" press=flip
+      button "Add" testId="add" press=add
+{calls}component Counter(id: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button id=id testId=id height=30 appearance="none" press=tap:
+      text `${{id}} ${{taps}}`
+component Feed(id: string, end: bool):
+  slot
+  view:
+    if end:
+      list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30 scrollFollowEnd=true:
+        children
+    else:
+      list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
+        children
+"#
+    );
+    let [shared, copied] = both_forms(&source);
+    assert_eq!(shared.component_uses.len(), 4);
+    assert_eq!(shared.component_slots.len(), 2);
+    assert_eq!(missing(&shared), missing(&copied));
+    let [ours, theirs] = [&shared, &copied].map(|plan| {
+        let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
+        #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+        engine.install_key_receiver();
+        engine.set_list_placement(true, 0.5);
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        let mut seen = vec![];
+        for (id, top) in [
+            ("a", Some(915.)),
+            ("b", Some(1515.)),
+            ("30-a", None),
+            ("flip", None),
+            ("a", Some(2910.)),
+            ("b", Some(2910.)),
+            ("add", None),
+            ("flip", None),
+            ("a", Some(915.)),
+            ("30-a", None),
+        ] {
+            let node = find(&mut engine, id).unwrap_or_else(|| panic!("missing {id}"));
+            let post = |engine: &mut exact_core_engine::CoreEngine, scene: &mut Snapshot, event| {
+                assert_eq!(engine.post(event), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                if let Some(revision) = engine.take_revision().unwrap() {
+                    scene.apply(&revision).unwrap();
+                    assert_eq!(
+                        engine.acknowledge(receipt(revision.header)),
+                        Verdict::Accepted
+                    );
+                }
+            };
+            if let Some(top) = top {
+                // A position without a drag reports layout and cannot pin the end.
+                for live in [true, false] {
+                    engine.set_scroll_interactive(live);
+                    let h = scene.header;
+                    let target = exact_scene::Target::new(
+                        h.revision,
+                        node,
+                        scene.item(node).unwrap().node.generation,
+                    );
+                    let (record, value) = exact_engine_api::scroll_observation(
+                        h.session,
+                        h.generation,
+                        target,
+                        top,
+                        2910.,
+                        false,
+                    );
+                    post(&mut engine, &mut scene, Event::Observed { record, value });
+                }
+            } else {
+                post(&mut engine, &mut scene, Event::Press { node });
+            }
+            #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+            if id == "30-a" && seen.len() == 2 {
+                check_focus(&mut engine, &mut scene, node, id);
+            }
+            let placements = ["a", "b"].map(|id| {
+                let list = find(&mut engine, id).unwrap();
+                scene
+                    .row::<exact_scene::ScrollPlacement>(list)
+                    .map(|(p, _)| p.kind)
+            });
+            let visible = shown(&scene);
+            if id == "add" {
+                assert_eq!(
+                    placements,
+                    [Some(0), None],
+                    "shared uses: {}",
+                    plan.component_uses.len()
+                );
+            }
+            if id == "30-a" {
+                assert!(visible.iter().any(|line| line.contains("30-a 1")));
+            }
+            seen.push((visible, placements));
+        }
+        seen
+    });
+    assert_eq!(ours, theirs);
+}
+
+#[test]
+fn differing_window_eligibility_preserves_the_mounted_rows() {
+    let calls = ["end", "!end", "end", "!end"].map(|end|
+        format!("      Feed(end={end}):\n        for i in range(100) key=i:\n          text `Row ${{i}}` height=30\n")
+    ).concat();
+    for (option, other) in [
+        ("padding-left=8", ""),
+        ("scroll-start=\"end\"", ""),
+        ("padding-top=7", ""),
+        ("scroll-restoration=\"manual\"", ""),
+        ("padding=0 padding-left=8", "padding-left=8 padding=0"),
+    ] {
+        let source = format!(
+            r#"component App:
+  state end = true
+  view:
+    column width=300 height=540:
+{calls}component Feed(end: bool):
+  slot
+  view:
+    if end:
+      list height=90 listStyle="none" virtualized=true estimated-item-height=30 {option}:
+        children
+    else:
+      list height=90 listStyle="none" virtualized=true estimated-item-height=30 {other}:
+        children
+"#
+        );
+        let [shared, copied] = both_forms(&source);
+        let [ours, theirs] = [&shared, &copied].map(|plan| {
+            let links = exact_core_link::development(plan, StyleColumn::Web, false);
+            let mut engine =
+                exact_core_engine::CoreEngine::selected(plan, 1, host(VIEWPORT), links).unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            present(&mut engine, &mut scene);
+            shown(&scene)
+        });
+        assert_eq!(ours.len(), theirs.len(), "{option}");
+        assert_eq!(ours, theirs, "{option}");
     }
 }
