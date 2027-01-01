@@ -35,6 +35,7 @@ pub(crate) struct Swatch {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StyleType {
     Record(TypesId),
+    Enum(TypesId),
     Text,
     Number,
     // A selection from a proven empty list has no possible payload.
@@ -47,6 +48,7 @@ fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
     }
     match plan.type_(ty).kind {
         TypeKind::Record => Some(StyleType::Record(ty)),
+        TypeKind::String if !plan.type_(ty).fields.is_empty() => Some(StyleType::Enum(ty)),
         TypeKind::String => Some(StyleType::Text),
         TypeKind::Number => Some(StyleType::Number),
         _ => None,
@@ -68,10 +70,23 @@ impl Entry {
     }
 
     pub(super) fn join_type(&self, other: &Self) -> Option<StyleType> {
-        match self.style_type {
-            Some(StyleType::Absent) => other.style_type.or(self.style_type),
-            ty => ty.or(other.style_type),
-        }
+        Self::common_type([self, other])
+    }
+
+    pub(super) fn common_type<'a>(items: impl IntoIterator<Item = &'a Self>) -> Option<StyleType> {
+        use StyleType::{Absent, Enum, Text};
+        // Only one shared enum proves membership for every possible item.
+        let mut types = items
+            .into_iter()
+            .filter(|v| !v.empty && v.option_tag != Some(false))
+            .map(|v| v.style_type);
+        let first = types.next()?;
+        types.fold(first, |a, b| match (a, b) {
+            (Some(Absent), _) => b,
+            (_, Some(Absent)) => a,
+            (Some(Enum(_)), _) | (_, Some(Enum(_))) if a != b => Some(Text),
+            _ => a.or(b),
+        })
     }
 
     // Compare repeated conditions on the path to a possibly empty list.
@@ -87,9 +102,10 @@ impl Entry {
         let mut field = entry(js, false);
         field.projection = Some((self.js, id));
         field.style_type = match self.style_type {
-            Some(StyleType::Record(ty)) => plan
-                .field_type(ty, id as usize)
-                .and_then(|t| payload(plan, t)),
+            Some(StyleType::Record(ty)) => plan.field_type(ty, id as usize).and_then(|t| {
+                field.option = plan.type_(t).kind == TypeKind::Option;
+                payload(plan, t)
+            }),
             Some(StyleType::Absent) => Some(StyleType::Absent),
             _ => None,
         };
@@ -98,10 +114,7 @@ impl Entry {
 
     pub(super) fn style_input(&mut self, plan: &Plan, scope: &Scope, op: &Instruction) {
         use Opcode as O;
-        if scope.numeric_style.is_none()
-            && scope.svg_length.is_none()
-            && !(scope.optional_style && scope.component_def.is_some() && op.op == O::LoadDerive)
-        {
+        if scope.numeric_style.is_none() && scope.svg_length.is_none() && !scope.optional_style {
             return;
         }
         let id = op.args[0] as usize;
@@ -257,7 +270,7 @@ impl Template {
     pub(super) fn slot(arg: Entry) -> Entry {
         let mut value = entry(format!("String({})", arg.js), true);
         value.style_type = Some(StyleType::Text);
-        if arg.style_type != Some(StyleType::Text) {
+        if !matches!(arg.style_type, Some(StyleType::Text | StyleType::Enum(_))) {
             value.template = Some(Box::new(Self {
                 shape: "#".into(),
                 slots: vec![arg.js],
@@ -737,6 +750,48 @@ pub(crate) fn finite_lower(
             Ok(js)
         } else if let Some(value) = &value.value {
             map(value)
+        } else if let Some(StyleType::Enum(ty)) = value.style_type {
+            // The type keeps every member, even those that only an external answer can supply.
+            let mut cases = Vec::new();
+            for id in cx.plan.type_(ty).fields.iter() {
+                let name = cx.plan.str(cx.plan.field(id).name);
+                let css = map(&Value::str(name)).map_err(|why| {
+                    if why.starts_with("Style(") {
+                        format!("Invalid enum member {name:?}")
+                    } else {
+                        format!("Invalid enum member {name:?}. {why}")
+                    }
+                })?;
+                cx.scope.spend(name.len() + css.len())?;
+                if !cx.scope.validate_only {
+                    cases.push((name.to_owned(), css));
+                }
+            }
+            let absent = if value.option {
+                format!("if(v===null)return {};", map(&Value::NONE)?)
+            } else {
+                String::new()
+            };
+            if cx.scope.validate_only {
+                return Ok(String::new());
+            }
+            // A caller choosing literal members can select the CSS directly.
+            // Keep checking the entire enum above, including unused members.
+            if value.lazy_derive.is_some() {
+                let mut body = value.clone();
+                unfold(cx.plan, &mut body, cx.scope, cx.traps)?;
+                if let Some((_, yes, no)) = body.choice.as_deref() {
+                    if yes.value.is_some() && no.value.is_some() {
+                        return visit(&body, dimension, path, cx, map);
+                    }
+                }
+            }
+            *cx.traps = true;
+            let arms = style_cases(&mut cases);
+            Ok(format!(
+                "(v=>{{{absent}{arms}throw Error('expected an enum member')}})({})",
+                value.js
+            ))
         } else if let Some((id, owner)) = value.lazy_derive {
             let owner_scope = cx.scope.owner(cx.plan, owner)?;
             let cache_key = (id, owner_scope.shift());
@@ -803,11 +858,7 @@ pub(crate) fn finite_lower(
                 })?;
                 colours.push((text, css));
             }
-            // JavaScript compares strings by UTF-16 code unit.
-            if colours.len() > PALETTE_GROUP {
-                colours.sort_unstable_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-            }
-            let arms = colour_cases(&colours);
+            let arms = style_cases(&mut colours);
             Ok(format!(
                 "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {row}, got '+v);return '{name}:'+v+';{reset}'}})({})",
                 value.js
@@ -875,8 +926,16 @@ pub(crate) fn finite_lower(
 
 const PALETTE_GROUP: usize = 16;
 
-// Search one short group of literal keys. A miss falls through to the hex check.
-fn colour_cases(colours: &[(String, String)]) -> String {
+fn style_cases(cases: &mut [(String, String)]) -> String {
+    // JavaScript compares strings by UTF-16 code unit.
+    if cases.len() > PALETTE_GROUP {
+        cases.sort_unstable_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+    }
+    case_group(cases)
+}
+
+// A miss falls through to the caller's check.
+fn case_group(colours: &[(String, String)]) -> String {
     use crate::resource::{comma, quote};
     if colours.len() < 4 {
         return colours
@@ -891,8 +950,8 @@ fn colour_cases(colours: &[(String, String)]) -> String {
     }
     let (left, right) = colours.split_at(colours.len() / 2);
     let pivot = quote(&right[0].0);
-    let left = colour_cases(left);
-    let right = colour_cases(right);
+    let left = case_group(left);
+    let right = case_group(right);
     format!("if(typeof v==='string'&&v<{pivot}){{{left}}}else{{{right}}}")
 }
 

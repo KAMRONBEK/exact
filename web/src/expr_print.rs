@@ -859,7 +859,7 @@ pub(super) fn collection(
     }
     let mut list = entry(js, false);
     list.const_literal = is_const && !list.js.starts_with("$list");
-    list.style_type = values.iter().find_map(|v| v.style_type);
+    list.style_type = Entry::common_type(values);
     list.empty = ops[at].op == Opcode::List && n == 0;
     list.picture = values.iter().find_map(|v| {
         let text = v.value.as_ref()?.as_str()?;

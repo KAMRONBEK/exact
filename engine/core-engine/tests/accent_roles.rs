@@ -637,3 +637,30 @@ fn unscoped_appkit_background_with_a_sibling_scope() {
         background(7, SYSTEM)
     );
 }
+
+#[test]
+fn a_repeated_headers_enum_field_selects_both_colours_of_its_token() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.forma"), "forma board\ntheme\n  warning.main = light-dark(#9e5209, #fb9d59)\n  info.main = light-dark(#0288d1, #4fc3f7)\n").unwrap();
+    let app = dir.path().join("app.contract");
+    std::fs::write(&app, r#"enum Ink = "warning.main" | "info.main"
+type Lane = { title: string, ink: Ink }
+component App:
+  view:
+    column:
+      for lane in [Lane(title="Waiting", ink="warning.main"), Lane(title="Active", ink="info.main")] key=lane.title:
+        Header(lane=lane)
+component Header(lane: Lane):
+  view:
+    text lane.title color=lane.ink testId=lane.title
+"#).unwrap();
+    let (mut engine, scene) = open_plan(contract::compile_path(&app).unwrap());
+    assert_eq!(
+        text(&mut engine, &scene, "Waiting"),
+        [0x9e5209ff, 0xfb9d59ff]
+    );
+    assert_eq!(
+        text(&mut engine, &scene, "Active"),
+        [0x0288d1ff, 0x4fc3f7ff]
+    );
+}

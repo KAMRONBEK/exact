@@ -738,13 +738,21 @@ impl Census {
                         };
                         if let Some(name) = name {
                             d.actual = Some(format!("{kind} `{name}` ({site})"));
+                            if let Some(member) = d.message.strip_prefix("Invalid enum member ")
+                                .filter(|_| b.kind == exact_plan::BindingKind::Style)
+                            {
+                                d.message = format!("`{name}` cannot use enum member {member}");
+                                if let Some(fix) = d.fixes.first_mut() {
+                                    fix.title = format!("Map this member to a valid `{name}` value or change its spelling in the enum");
+                                }
+                            }
                         }
                         if b.kind == exact_plan::BindingKind::Style
                             && d.message
                                 .contains("replace the unbounded result with literal arms")
                         {
-                            if crate::bindings::length(&b) {
-                                d.fixes[0].title = "Bind a number or choose between literal lengths with a condition".into();
+                            if let Some(fix) = d.fixes.first_mut().filter(|_| crate::bindings::length(&b)) {
+                                fix.title = "Bind a number or choose between literal lengths with a condition".into();
                             }
                             if plan.any_instruction(vec![b.expr], |i| i.op == exact_plan::Opcode::LoadResource) {
                                 d.fixes.push(exact_diag::Fix::command(

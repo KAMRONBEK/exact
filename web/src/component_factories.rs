@@ -358,8 +358,8 @@ pub(crate) fn prop_tint(
     let Some((Opcode::LoadDerive, prop)) = crate::bindings::stops::direct_read(plan, b.expr) else {
         return Ok(None);
     };
-    if !(start..start + len).contains(&prop)
-        || plan.type_(plan.derive(DerivesId(prop)).ty).kind != TypeKind::String
+    let ty = plan.type_(plan.derive(DerivesId(prop)).ty);
+    if !(start..start + len).contains(&prop) || ty.kind != TypeKind::String || !ty.fields.is_empty()
     {
         return Ok(None);
     }

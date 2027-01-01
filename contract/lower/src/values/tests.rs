@@ -79,7 +79,7 @@ fn expanded_let_checks_only_the_branch_its_body_uses() {
     };
     assert_eq!(
         computed_string_arm(&expr, &scope, &Shapes::default(), &[StyleId::Opacity], &[]),
-        Some(string_span)
+        Some((string_span, None))
     );
     let unused = Expr::Let {
         name: "choice".into(),
@@ -129,7 +129,7 @@ fn mixed_types_inside_computed_arms_and_match_subjects_are_found() {
             &[StyleId::Opacity],
             &[]
         ),
-        Some(mixed_span)
+        Some((mixed_span, None))
     );
     let subject = Expr::Ternary(
         Box::new(Expr::Bool(true, span)),
@@ -155,7 +155,7 @@ fn mixed_types_inside_computed_arms_and_match_subjects_are_found() {
             &[StyleId::Opacity],
             &[]
         ),
-        Some(mixed_span)
+        Some((mixed_span, None))
     );
 }
 
