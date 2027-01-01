@@ -124,7 +124,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `color_scheme_dark` | object | Replacements in a dark scheme: `background_color`, `theme_color` and `icons`. |
 | `userInterfaceStyle` | `automatic`, `light` or `dark` | The appearance from launch. `automatic` (default) follows the device; `light` or `dark` fixes it on iOS, tvOS, macOS and the web. Android, Linux and Windows follow the device. |
 | `renderer` | `platform` or `uniform` | Who draws the app: `platform` (default) is each platform's own drawing, and `uniform` is [Exact's own drawing](#draw-the-app-with-exacts-renderer) on iOS, macOS, Android, Linux and Windows. The web refuses it in every app. |
-| `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and a game category turns Game Mode on. |
+| `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and if that is a game category, a stamped iOS build turns [Game Mode](#ios-bundle-settings) on unless `host.ios.gameMode` is `false`. |
 | `privacy_policy` | https URL | The URL of the privacy policy for the app's store listings. |
 | `variants` | object of `{ idSuffix, name, icons, host, env }` by name | Builds of the app under another identity, such as [a development build beside the released app](#install-a-development-build-beside-the-app). |
 
@@ -1428,9 +1428,9 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 | `env` | list of names or `{ name, launch }` entries | Public settings read as `import.meta.env.NAME` or as the whole base of a Contract `api` group with `url "{env:NAME}"`. A value comes from the process environment, then from the [variant](#install-a-development-build-beside-the-app) being built, then from `.env.local` and `.env` beside `app.json`. API bases require a build value and cannot use `launch: true`. Native TypeScript builds and the trusted web source build check undeclared and unused names across both kinds of reads. On every host, a read in `app.ts`, `share.ts` or `watchos.ts` counts as a use. Values ship with the app. Keep secrets out of them. |
 | `strings` | `{ base }` | The string tables in `strings/<locale>.json` beside `app.contract`, read by `t("key")`. `base` (default `en`) is the locale every `t` is checked against and the others fall back to. |
 | `dataActor` | `{ "scope": "session-reset", "sources": ["addNote", "notes"] }` | The web, Linux, standalone Android APKs built from source, and standalone macOS builds and iOS development builds, including those of an account app. Name 1 to 32 distinct `app.ts` sources. They share one set of module state per window, or per page on the web, until a navigation reset, session close or code replacement. Reset on every account change, except in an [iOS or macOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account), which clears the state itself when the login changes. Changing app state alone keeps the client. Unguarded resets are local to the window. Guarded sign-out resets reach sibling windows. Use a separate background handler. |
-| `typescript` | `{ placement, sources, platforms }` | Where `app.ts` runs: `placement` is `main` (default) or `worker`, globally or per platform. `sources` names directories outside the app that its TypeScript imports, as `{ "core": "../../src/core" }`. |
+| `typescript` | `{ sources, placement, platforms }` | `sources` names directories outside the app that `app.ts` imports, as `{ "core": "../../src/core" }`. `placement` (`main` or `worker`) and `platforms` (`{ placement }` by platform name) choose where [`watchos.ts`](#an-apple-watch-app) runs on Apple Watch; other platforms ignore them. |
 | `rust` | `true`, `false`, a mode or an object | `module.package` names the app's Rust crate for [Rust data sources](../../docs/site/pages/rust-data.md), Linux drawings and macOS `store.rs`. Rebuild and relaunch after editing app Rust code, and [save fixed answers again](../../docs/site/pages/rust-data.md#save-the-answers). The schema still accepts replacement modes, but Exact 3 does not replace a running app's Rust crate. |
-| `server` | `{ database }` | Server configuration for tests and verification. `database: false` declares a server that keeps no database. |
+| `server` | `{ database }` | The schema accepts `database` (boolean) for the app's own server in tests. Exact 3 does not read this key. |
 | `commands` | object | The app's own verbs for the `exact.mjs` app script that Exact 2 created, each a command as an argument list. Exact 3 does not ship `exact.mjs`, so nothing runs them. |
 | `before_build` | argument list | A command that Exact 2's `exact.mjs` ran before each build to prepare files the repository does not hold, such as `["bun", "scripts/fetch.mjs"]`. Exact 3 does not ship `exact.mjs`, so nothing runs it. |
 | `preload` | object | Named requests sent at process start, by hosts that support them: `url`, `method`, `headers`, `body`, `timeoutMs` and `when` (`start` or `foreground`). Strings may use `{secret:NAME}` for a `secret.keep` grant and `{env:NAME}` for a declared setting. |
@@ -1439,10 +1439,10 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 | `auth` | object | System browser sign-in. `{ "scope": ... }` names the scope. For [OAuth clients](#oauth-clients), set `kind` to `"oauth2-pkce"`. On the web, configure `auth.web` for a [cookie session](#web-cookie-sessions) or a [public browser client](../../docs/site/pages/sign-in.md#sign-in-from-a-static-site). |
 | `forma` | path | The app's design: a `.forma` file relative to `app.json`. Default: `app.forma` beside `app.contract`, when there is one. |
 | `frame_health` | `{ mode }` | [Count late UI updates on iOS](#count-late-ui-updates-on-ios) with `core`. Omit the setting or use `off` to leave the observer out. |
-| `regions` | object | Linked region requests and their transport and artifact limits. |
-| `brand` | `{ logo, wordmark }` | The app's logo and wordmark (`image`, `text`, `font` and `weight`). |
+| `regions` | `{ version, profile, transport, artifacts, sites }` | Linux only. Selects one of two built-in samples of server regions, `assistant` or `showcase`, which connect to no server. `exact check linux` refuses an object that differs from the sample's own declaration. |
+| `brand` | `{ logo, wordmark }` | The schema accepts a `logo` path and a `wordmark` (`image`, `text`, `font`, `weight` from 100 to 900 and `letterSpacing` from -10 to 20). Exact 3 does not read this key. |
 | `verify` | `{ accept }` | Findings of `verify`'s check that are the app's design, such as a brand palette's contrast, so the check accepts them. |
-| `dev` | `{ rebuild }` | Rebuild preferences for `rust` and `typescript`, each `"save"` (default) or `"manual"`. |
+| `dev` | `{ rebuild }` | The schema accepts `rebuild.rust` and `rebuild.typescript`, each `save` or `manual`. Exact 3 does not read this key: `exact dev` rebuilds on save. |
 
 ### Count late UI updates on iOS
 
@@ -1497,12 +1497,12 @@ Per-platform host settings, how people install the app and where its updates com
 
 | Key | Value | What it does |
 |---|---|---|
-| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. Use [`host.web.head`](#add-tags-to-every-page) for site-wide `meta`, `link`, `script` and `style` tags. Add exact origins to the policy with `host.web.csp`. Set `host.web.offline` to `true` for a site that [opens without a connection](../../web/REFERENCE.md#open-without-a-connection), or to `{ "except": [...] }` to leave large files out of the first download. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.android` also takes `minSdkVersion`, `buildNumber` and [`appLinks`](#web-links-on-android). `host.ios` also takes `extendedVirtualAddressing` (request a larger virtual address space) and `increasedMemoryLimit` (request a higher memory limit). Set either or both to `true` for the iOS device app and enable the matching capabilities in its profile. Both default to `false` and have no effect on the Simulator or extensions. Other iOS settings include `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage` (iOS builds do not draw it yet), `appClip`, `associatedDomains`, [`keychainGroups`](#share-keychain-items-on-ios), [`appGroups`](#share-files-between-ios-apps), [`mailClient`](#be-the-default-mail-app-on-ios), [`widgetBundle`](#your-own-widgetkit-extension), [`extensions`](#compiled-ios-extensions), `backgroundModes` (`"remote-notification"` with [the push grant](../../modules/PACKAGES.md#register-for-push) or `"audio"` for [playback in the background](../../modules/AUTHORING.md#continue-audio-playback-on-ios); [`background_tasks`](#background-tasks-on-ios) and grants add the other modes), `urlSchemes`, `localNetworking` (the local network usage text; setting it also defaults `appTransportSecurity.allowsLocalNetworking` to `true`) and `appTransportSecurity` (`allowsLocalNetworking` permits plain HTTP to local hosts, `allowsArbitraryLoadsInWebContent` exempts only web views from App Transport Security, and `allowsArbitraryLoads` exempts the whole app and takes precedence over both. `exact:http` has [its own rule](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network) and needs none of them); `host.ios.infoPlist` takes [literal keys that a native SDK asks for](../../docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for), and raw `host.ios.entitlements` and `host.macos.entitlements` are refused (use typed fields and grants). `host.macos` takes [`widgetBundle`](#your-own-widgetkit-extension), [`appGroups`](#share-files-between-ios-apps), `resources`, `infoPlist` and `appTransportSecurity` (as on iOS), `minimumOS`, [`activationPolicy`](../../docs/site/pages/platforms/macos.md#choose-when-the-app-is-in-the-dock) (`regular`, `accessory` or `automatic`), `window`, `urlSchemes`, `store`, `storeSources`, `mcpRelay`, `mcpHttp`, `workspace`, `document`, `prewarmReader`, `workerEngine` and `keyboardNavigation`. Set `keyboardNavigation` to `true` to include buttons and form controls in the Tab order and let Tab leave a text area. Set `mcpRelay` to `true` alongside `store` to bundle `Contents/Helpers/exact-mcp`, which connects a local stdio MCP client to the app while it is open. The setting adds nothing else to the app. For the helper to connect, `store.rs` must open `LocalMcp` and decide whether to accept each client. `store.rs` reaches `LocalMcp` through the library named in `rust.module.package`, which must depend on `exact-agent-mcp` and export `LocalMcp` or a wrapper for it. An app with such a library builds only without a host pack. Set `mcpHttp` to a URL such as `"http://localhost:7391/mcp"` alongside `store` to let `store.rs` [serve local MCP clients over HTTP](../../docs/site/pages/agents.md#serve-an-open-mac-app-over-http) with `LocalMcpHttp`, reached through the same kind of library. Every other host refuses `mcpHttp`. `host.windows` takes `window` ([sizes](../../docs/site/pages/platforms/windows.md#set-the-window) or `"kind": "overlay"` to [cover every display](../../docs/site/pages/platforms/windows.md#cover-every-display), and [`keepRunning`](../../docs/site/pages/platforms/windows.md#keep-running-without-a-window) with either) and `local` ([sample rows](../../docs/site/pages/platforms/windows.md#data)), and `windows`, `linux` and `android` accept `painter`. `web`, `android`, `ios`, `macos`, `linux` and `windows` also accept [`pictureCache`](../../docs/site/pages/contract.md#show-a-picture-that-needs-a-header), which lets an app reuse pictures from the sources it names when a row returns and after a restart, for the same account. |
+| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. Use [`host.web.head`](#add-tags-to-every-page) for site-wide `meta`, `link`, `script` and `style` tags. Add exact origins to the policy with `host.web.csp`. Set `host.web.offline` to `true` for a site that [opens without a connection](../../web/REFERENCE.md#open-without-a-connection), or to `{ "except": [...] }` to leave large files out of the first download. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.android` also takes `minSdkVersion`, `buildNumber` and [`appLinks`](#web-links-on-android). `host.ios` also takes `extendedVirtualAddressing` (request a larger virtual address space) and `increasedMemoryLimit` (request a higher memory limit). Set either or both to `true` for the iOS device app and enable the matching capabilities in its profile. Both default to `false` and have no effect on the Simulator or extensions. Other iOS settings include `buildNumber`, `deviceFamily`, `minimumOS`, `statusBarHidden`, `alternativeNames`, `gameMode`, `resources` (see [iOS bundle settings](#ios-bundle-settings)), `icon` (an Icon Composer project), `launchImage` (iOS builds do not draw it yet), `appClip`, `associatedDomains`, [`keychainGroups`](#share-keychain-items-on-ios), [`appGroups`](#share-files-between-ios-apps), [`mailClient`](#be-the-default-mail-app-on-ios), [`widgetBundle`](#your-own-widgetkit-extension), [`extensions`](#compiled-ios-extensions), `backgroundModes` (`"remote-notification"` with [the push grant](../../modules/PACKAGES.md#register-for-push) or `"audio"` for [playback in the background](../../modules/AUTHORING.md#continue-audio-playback-on-ios); [`background_tasks`](#background-tasks-on-ios) and grants add the other modes), `urlSchemes`, `localNetworking` (the local network usage text; setting it also defaults `appTransportSecurity.allowsLocalNetworking` to `true`) and `appTransportSecurity` (`allowsLocalNetworking` permits plain HTTP to local hosts, `allowsArbitraryLoadsInWebContent` exempts only web views from App Transport Security, and `allowsArbitraryLoads` exempts the whole app and takes precedence over both. `exact:http` has [its own rule](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network) and needs none of them); `host.ios.infoPlist` takes [literal keys that a native SDK asks for](../../docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for), and raw `host.ios.entitlements` and `host.macos.entitlements` are refused (use typed fields and grants). `host.macos` takes [`widgetBundle`](#your-own-widgetkit-extension), [`appGroups`](#share-files-between-ios-apps), [`resources`](#macos-bundle-files), `infoPlist` and `appTransportSecurity` (as on iOS), `minimumOS`, [`activationPolicy`](../../docs/site/pages/platforms/macos.md#choose-when-the-app-is-in-the-dock) (`regular`, `accessory` or `automatic`), [`window`](#macos-window-size) (including [`keepRunning`](#keep-a-mac-app-running)), `urlSchemes`, `store`, `storeSources`, `mcpRelay`, `mcpHttp`, `workspace`, `document`, `prewarmReader`, `workerEngine` and `keyboardNavigation`. Set `keyboardNavigation` to `true` to include buttons and form controls in the Tab order and let Tab leave a text area. Set `mcpRelay` to `true` alongside `store` to bundle `Contents/Helpers/exact-mcp`, which connects a local stdio MCP client to the app while it is open. The setting adds nothing else to the app. For the helper to connect, `store.rs` must open `LocalMcp` and decide whether to accept each client. `store.rs` reaches `LocalMcp` through the library named in `rust.module.package`, which must depend on `exact-agent-mcp` and export `LocalMcp` or a wrapper for it. An app with such a library builds only without a host pack. Set `mcpHttp` to a URL such as `"http://localhost:7391/mcp"` alongside `store` to let `store.rs` [serve local MCP clients over HTTP](../../docs/site/pages/agents.md#serve-an-open-mac-app-over-http) with `LocalMcpHttp`, reached through the same kind of library. Every other host refuses `mcpHttp`. `host.linux` takes [`drawing` and `updates`](#linux-drawing-and-signed-updates). `host.windows` takes `window` ([sizes](../../docs/site/pages/platforms/windows.md#set-the-window) or `"kind": "overlay"` to [cover every display](../../docs/site/pages/platforms/windows.md#cover-every-display), and [`keepRunning`](../../docs/site/pages/platforms/windows.md#keep-running-without-a-window) with either) and `local` ([sample rows](../../docs/site/pages/platforms/windows.md#data)), and `windows`, `linux` and `android` accept `painter`. `web`, `android`, `ios`, `macos`, `linux` and `windows` also accept [`pictureCache`](../../docs/site/pages/contract.md#show-a-picture-that-needs-a-header) (`{ account, sources }`), which lets an app with its own `app.id` reuse pictures when a row returns and after a restart, for the same account. `account` names the root string state that holds the account's ID, and `sources` lists the declared sources whose pictures to keep. |
 | `install` | object | How people install the app, under `web`, `ios` and `macos`: `methods` (each a `kind`, such as `browser`, `testflight`, `app-store`, `download` or `terminal`, and a `url`), an optional `recommended` method and further `urls`. |
 | `deploy` | object | Where the app's updates come from and how they apply: `channel`, `channels`, `signing` (`keys`, `key`), `activate` (`next-launch`, `app-decides` or `immediate`) and per-platform `store`. It is policy, never identity. |
 | `toolchain` | content hash | Written by the toolchain: the web toolchain archive the app is pinned to. |
-| `toolchainRelease` | object | Written by the updater with the pin: the accepted signed toolchain release. |
-| `toolchainVerifiedRelease` | object | Written by `exact update --check`: a newer signed release it verified, removed when the update is applied. |
+| `toolchainRelease` | `{ sequence, head_sha256, signed_at }` | Written by the updater with the pin: the accepted signed toolchain release. `sequence` is its number, `head_sha256` the hash of its signed message and `signed_at` the signing time in Unix seconds, which older receipts omit. |
+| `toolchainVerifiedRelease` | `{ sequence, head_sha256, signed_at }` | Written by `exact update --check`: a newer signed release it verified, removed when the update is applied. |
 | `toolchainTrustMigrated` | boolean | Set by trust enrollment and by an update verified through the app's trust state. |
 
 Do not edit the four `toolchain` keys by hand.
@@ -1632,6 +1632,32 @@ Exact puts each bundle’s own group first, followed by the other groups in the 
 
 In both apps’ Swift providers, set [`kSecAttrAccessGroup`](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps) on the item and on queries for it. Use the full group, such as `ABC1234567.org.example.signin` on a device or `org.example.signin` in the Simulator. A write without a group still uses the bundle’s default. Declaring a new group does not move existing items or transfer Exact’s built-in account session.
 
+### iOS bundle settings
+
+These `host.ios` keys set `Info.plist` entries or copy files into the app bundle. Exact refuses the same `Info.plist` keys in `host.ios.infoPlist`. A stamped build puts the app on a prebuilt host, and a [standalone build](../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app) links the whole app.
+
+```json
+{
+  "host": {
+    "ios": {
+      "statusBarHidden": true,
+      "gameMode": true,
+      "alternativeNames": [
+        { "name": "Field Notes", "pronunciationHint": "feeld nohts" }
+      ],
+      "resources": [
+        { "from": "data/colors.json", "to": "Gallery/colors.json" }
+      ]
+    }
+  }
+}
+```
+
+- **`statusBarHidden`** (boolean, default `false`): `true` hides the status bar for the whole app, in stamped and standalone builds.
+- **`alternativeNames`** (up to three `{ name, pronunciationHint }` objects): other names that Siri recognizes for the app, in stamped and standalone builds. `pronunciationHint` is optional. Each value is one line of text that is not blank.
+- **`gameMode`** (boolean): in a stamped build, `true` turns on Game Mode and refresh rates above 60 Hz on iPhone. The default is `true` if the first of the app's `categories` that Apple has is a game category, and `false` otherwise. A standalone build does not read this key and never sets Game Mode. It allows the higher refresh rates by itself in an app with `worlds`, `surfaces`, a shader canvas or a timer that runs on each frame.
+- **`resources`** (a list of `{ from, to }` objects, or one object of `"<to>": "<from>"` pairs): a stamped build copies each file or directory from `from`, relative to the app directory, to `Resources/<to>` in the bundle. It refuses symbolic links and paths that leave either directory. Unlike in [`host.macos.resources`](#macos-bundle-files), `to` does not start with `Resources/`. A standalone build does not copy these files.
+
 ### macOS bundle files
 
 Each entry in `host.macos.resources` has a `to` path relative to `Contents` and one source. Use `from` for a path relative to the app directory. Use `Resources/<path>` for files or directories. A signed direct release also accepts one self-contained arm64 macOS executable, for example `{"from":"speech","to":"Helpers/speech"}`. To build the helper from a binary target of `rust.module.package`, use `{"bin":"companion","to":"Helpers/mcp"}` instead. This form works in development and signed direct releases from a source checkout. Omit `--host-pack` and `--export-host-pack`. The app or an external client starts the helper.
@@ -1739,6 +1765,62 @@ For a `fullscreen` route that draws its own controls, set `navigationBar="none"`
 
 To match the page before the first scene appears, set `background` in the same object. Supply both colors in `#rrggbb` form, for example `"background": {"light": "#f8fafc", "dark": "#0f172a"}`. The color follows the window's appearance. Omit `background` for the system window color.
 
+### Keep a Mac app running
+
+Set `keepRunning` to `true` in `host.macos.window` to keep the app running when the person closes its main window. The default is `false`.
+
+```json
+{
+  "host": {
+    "macos": {
+      "window": { "keepRunning": true }
+    }
+  }
+}
+```
+
+- Closing the main window, also with `close()`, hides it. A click on the Dock icon or `focus()` shows it again. A main window that was opened for a file closes as usual, and so do other windows.
+- `hideWindow()` works in the main window. Without `keepRunning` it needs a status item.
+- With `activationPolicy` set to `accessory` or `automatic`, `keepRunning` has no effect. Use [an enabled status item](../../docs/site/pages/platforms/macos.md#choose-when-the-app-is-in-the-dock) to keep such an app running.
+- An app whose collection has [`partition account`](../../docs/site/pages/sign-in.md#keep-records-per-account) cannot use it. `exact check macos` refuses `true`.
+
+### Linux drawing and signed updates
+
+`host.linux.updates` opts a build into [signed updates](../../docs/site/pages/platforms/linux.md#signed-updates). `host.linux.drawing` draws the app's canvases with its own Rust, as in [Caltrain](../../docs/site/pages/caltrain.md#build-for-linux). An app can use either or both:
+
+```json
+{
+  "host": {
+    "linux": {
+      "drawing": {
+        "drawers": ["map"],
+        "projector": "stack",
+        "artwork": "glass",
+        "page": ["deck/index.html"]
+      },
+      "updates": { "mode": "live", "slots": {} }
+    }
+  }
+}
+```
+
+`updates` needs a `delivery.json` beside `app.json`, and takes one of two modes:
+
+- `{ "mode": "nextLaunch" }` uses a verified update the next time the app starts.
+- `{ "mode": "live", "slots": { "filter": "filter.v1" } }` can also switch the open window to the update. `slots` maps the name of each root `state` that an update can carry over to a unique, nonblank ID of at most 128 UTF-8 bytes. Use `{}` if the app has no such state, and always with `drawing`.
+
+The [Linux guide](../../docs/site/pages/platforms/linux.md#signed-updates) names the presenter to install and what an app with updates must leave out.
+
+`drawing` gives each canvas of the app one role:
+
+- **`drawers`** (required): the canvases that the app's Rust draws with `export_draw!`, in the order it registers them.
+- **`projector`**: the canvas whose child elements `projector/src/lib.rs` positions.
+- **`artwork`**: the canvas whose background `projector/src/lib.rs` paints. The canvas must have one direct `scroll` child.
+- **`page`**: the files of the HTML page that the app's `iframe` shows. List the `.html` entry and the `.js`, `.mjs`, `.css` and `.json` files beside it, up to 64 files and 4 MiB in all.
+- **`source`**: for an app with compiled code such as `app.rs` and no `rust.module.package`, the Rust type in `data/src/lib.rs` that implements `DrawingSource` and `Default`. The default is `Drawing`.
+
+For `projector` and `artwork`, keep only Rust sources under `projector/src`. Exact supplies the `Cargo.toml` and refuses one of your own, or a `build.rs`. `exact check linux` also refuses `drawing` in an app with a collection, `"renderer": "uniform"`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `orientationType` or `orientationAngle`.
+
 ## Static web build
 
 Switches for `exact --static-web build`. See the [web reference](../../web/REFERENCE.md) for the build itself.
@@ -1760,7 +1842,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Activate visible buttons and links in the current document or modal. A text field keeps the keys that type or edit. List an `aria-keyshortcuts` chord in `in_editors` to take one of them, and in `repeat` for held keys. In both lists, `"Mod+K"` means Command+K on Apple devices and Control+K elsewhere. `when_hidden` names buttons whose shortcuts work while hidden. |
 | `web_source_worker` | worker name | A worker in `modules/web` that a client shell or live Markdown reader with `app-sources` can start. |
 | `web_styled_markdown` | boolean | Draw inserted Markdown fields as styled text with source offsets and local undo. |
-| `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) show on the web: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. macOS, Linux and Windows use only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |
+| `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) position, delay and dismiss on the web; see [Web tooltips](#web-tooltips). macOS, Linux and Windows use only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |
 | `web_viewport_fit` | `auto`, `contain` or `cover` | Set the standalone document’s fit. Required when the root’s fit reads state or a resource. All fixed fits must agree. |
 | `web_worlds` | object | Built game directories inside the app, by Contract canvas surface name. |
 
@@ -1849,3 +1931,37 @@ Beside this app's routes and redirects, `exact check web` and the web build refu
 - **Routes.** A literal route serves its own path. List `/` only if this app does not serve the root. A capture serves every value unless the route lists its pages. With `pages=["com", "org"]`, `/domain-extensions/:tld` leaves `/domain-extensions/statistics` to the other site, as an exact path or as a prefix. Listing `statistics` there, or removing the page list, makes the entry a conflict.
 - **Redirects.** The host resolves `.` and `..` segments and drops a fragment before matching. `redirect "/old/../de" -> lookup` therefore answers `/de` and conflicts with the exact path `/de` and with the prefix `/de`. The host answers a redirect without a capture only at that path as spelled, so `redirect "/d%65" -> lookup` answers `/d%65` and leaves `/de` free. In a redirect with a capture, the host decodes each literal segment, so `/d%65/:id` answers `/de/one`.
 - **Published files.** An entry cannot name a published file, a directory that holds a published `index.html`, or a path the publisher reserves, such as `/assets` and `/routes.json`. An exact entry is compared with file names in any letter case, because the files of both sites may share a case-insensitive filesystem. `/de` therefore conflicts with a route `/DE`, although the host serves that route only at `/DE`.
+
+### Web tooltips
+
+Configure manual tooltips (`role="tooltip"` with `popover="manual"`) and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) under `web_tooltips`:
+
+```json
+{
+  "web_tooltips": {
+    "placement": "below",
+    "hover_delay_ms": 300,
+    "focus_delay_ms": 150,
+    "viewport_inset": 12,
+    "dismiss_on_keydown": true,
+    "dismiss_on_background_move": true,
+    "follow_on_resize": true,
+    "ignore_drags": true,
+    "pointer_center_max_width": 160,
+    "show_shortcuts": true
+  }
+}
+```
+
+- **`placement`** (`above` or `below`, default `above`): the side of the control to try first. A tooltip that does not fit there goes to the other side.
+- **`hover_delay_ms`** (integer 0 to 65535): pointer hover delay in milliseconds. Defaults to `380` on the web, `500` on Linux and Windows, and the system tooltip delay on macOS.
+- **`focus_delay_ms`** (integer 0 to 65535): keyboard focus delay in milliseconds. Defaults to `180` on the web, `500` on Linux and Windows, and the system tooltip delay on macOS.
+- **`viewport_inset`** (integer 0 to 65535, default `0`): minimum distance in CSS pixels from viewport edges.
+- **`dismiss_on_keydown`** (boolean, default `false`): any key cancels a pending tooltip or dismisses a visible one, and still reaches its handler. When `false`, only Escape does, and Enter or Space on the control.
+- **`dismiss_on_background_move`** (boolean, default `false`): cancel a pending or visible keyboard tooltip when the pointer moves over the page background, leaving focus on the control.
+- **`follow_on_resize`** (boolean, default `false`): keep a visible tooltip at its control when the control or the window changes size or the control moves. When `false`, resizing the window dismisses the tooltip.
+- **`ignore_drags`** (boolean, default `false`): prevent hover tooltips from opening while dragging across controls with a mouse button pressed.
+- **`pointer_center_max_width`** (integer 0 to 65535, default `0`): center pointer tooltips on controls up to this width in CSS pixels; wider controls (or `0`) use the pointer's entry position.
+- **`show_shortcuts`** (boolean, default `false`): append the platform's formatted `aria-keyshortcuts` chord (such as `⌘Z` on Apple platforms and `Ctrl+Z` elsewhere) to hints opened with `interestfor` or `aria-controls` (not `aria-describedby` alone).
+
+macOS, Linux and Windows read only the two delays, and only for `interestfor` hints. On Linux the delays come with the installed app, and a live update does not change them. iOS and Android ignore `web_tooltips`.
