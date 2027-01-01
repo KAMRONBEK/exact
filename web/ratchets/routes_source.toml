@@ -102,5 +102,7 @@
 # A tab declares peer paths that can open first, and an address can open in the current tab (+43 lines).
 # Shared buttons pair values with actions, and field events reach handlers around slots (+49 lines).
 # An action replaces a visit under the current page, and Back opens the page in its place (+44 lines).
+# Back reaches a visit whose address a save replaced from a screen above it (+38 lines).
+# A control with autofocus takes focus when its page or its row mounts (+9 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6223
+lines = 6262

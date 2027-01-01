@@ -180,13 +180,13 @@ fn portable_runner_preserves_style_refusals() {
     .unwrap();
     let error = boot(plan).err().expect("portable admission must refuse");
     for key in [
-        "value.style.transform_origin",
         "style.rotate_axis",
         "value.style.visibility",
         "value.style.user_select",
     ] {
         assert!(error.contains(key), "{key} missing from {error}");
     }
+    assert!(!error.contains("transform_origin"), "{error}");
 }
 
 #[test]
