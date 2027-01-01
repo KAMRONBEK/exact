@@ -243,3 +243,29 @@ export { __exactLocalPump, callDirect, callPkg, spinForever };"#;
         "control pure JS infinite loop must still trip Ibex 2s runaway timeout on Android release core; saw: {texts:?}"
     );
 }
+
+#[test]
+fn android_admits_popover_toggle_without_swipe_actions() {
+    assert!(!exact_core_plan::SWIPE_TOGGLES);
+    let plan = contract::compile(
+        r#"component App:
+  state shown = false
+  action changed(e: ToggleEvent):
+    shown = e.newState == "open"
+  view:
+    column:
+      button "Open" popovertarget="panel"
+      column id="panel" popover="auto" toggle=changed:
+        text "Panel"
+"#,
+    )
+    .unwrap();
+    let report = exact_core_link::DYNAMIC
+        .admit_on(
+            exact_core_plan::AdmissionHost::AndroidCanvas,
+            &plan,
+            |_, _| {},
+        )
+        .unwrap();
+    assert!(report.missing.is_empty(), "{:?}", report.missing);
+}

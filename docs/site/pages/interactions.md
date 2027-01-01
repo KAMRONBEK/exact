@@ -1209,6 +1209,33 @@ component App:
 
 Opening an open panel again or changing its size sends no event. On iOS a popover can appear as a sheet. Swiping it away still sends `open` to `closed`. Removing the panel from the page does not call its action. On iOS, a panel with `toggle` has no `role`, or one of `dialog`, `group`, `alert` and `status`. A native pull-down menu (`role="menu"`) sends none. On both iOS and Android, a native alert (`role="alertdialog"`) uses `close`.
 
+On iOS, Android and Windows, a `dialog` with `popover` sends `toggle` in both presentations. Open the modal with `showModal` or a button with `commandfor="info-popover" command="show-modal"`. On the web, browsers that support `toggle` on dialogs also report modal changes. On macOS, only the popover sends `toggle`.
+
+Try both buttons on a phone. Use Done for the modal and Hide for the popover. Each cycle adds `open closed` to the log. Only the modal runs `close`.
+
+```contract
+component App:
+  state changes = "Ready"
+  state closes = 0
+  action ask:
+    showModal("info-popover")
+  action done:
+    close("info-popover")
+  action closed:
+    closes = closes + 1
+  action changed(e: ToggleEvent):
+    changes = changes + " " + e.newState
+  view:
+    column padding=32 gap=12:
+      button "Modal" press=ask
+      button "Popover" popovertarget="info-popover"
+      text changes
+      text `Closes ${closes}`
+      dialog id="info-popover" popover="auto" aria-label="Workspace" toggle=changed close=closed:
+        button "Done" press=done
+        button "Hide" popovertarget="info-popover" popovertargetaction="hide"
+```
+
 For content that can be taller than the panel, set a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout. To cut the content off instead, add `overflow="hidden"`.
 
 On Android, use `popovertarget` and `popovertargetaction` on a button. Android refuses `showPopover`, `hidePopover` and `togglePopover`.

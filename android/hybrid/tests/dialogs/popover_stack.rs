@@ -103,13 +103,18 @@ fn a_command_closes_only_what_it_can_have_opened() {
         ("popover", "hide", false, "toggle;toggle;"),
         ("popover", "toggle", false, "toggle;toggle;"),
         ("popover", "back", false, "toggle;toggle;"),
-        ("modal", "close", false, "close;"),
-        ("modal", "request-close", false, "cancel;close;"),
-        ("modal", "close()", false, "close;"),
-        ("modal", "hide-popover", true, ""),
-        ("modal", "hide", true, ""),
-        ("modal", "toggle", true, ""),
-        ("modal", "back", false, "cancel;close;"),
+        ("modal", "close", false, "toggle;close;toggle;"),
+        (
+            "modal",
+            "request-close",
+            false,
+            "toggle;cancel;close;toggle;",
+        ),
+        ("modal", "close()", false, "toggle;close;toggle;"),
+        ("modal", "hide-popover", true, "toggle;"),
+        ("modal", "hide", true, "toggle;"),
+        ("modal", "toggle", true, "toggle;"),
+        ("modal", "back", false, "toggle;cancel;close;toggle;"),
     ] {
         let (mut session, mut scene) = boot_popovers(source);
         let mut revisions = 0;

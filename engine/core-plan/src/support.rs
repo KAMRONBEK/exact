@@ -319,7 +319,7 @@ pub(crate) fn lookup_for(
             if !appkit
                 && !windows_fields
                 && host != crate::AdmissionHost::UIKit
-                && !(canvas && crate::SWIPE_TOGGLES) =>
+                && !(canvas && (crate::SWIPE_TOGGLES || cfg!(exact_popovers))) =>
         {
             None
         }
