@@ -119,7 +119,6 @@ private final class Download: URLProtocol {
 @main struct WorldModelsTests {
   @MainActor static func main() async {
     DispatchQueue.global().asyncAfter(deadline: .now() + 10) { exit(1) }
-    await checkModelCanvas()
     let policy = WorldModels.downloadConfiguration(.default)
     precondition(policy.timeoutIntervalForResource == 30)
     precondition(
@@ -128,6 +127,7 @@ private final class Download: URLProtocol {
 
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [Download.self]
+    await checkModelCanvas(config)
     let models = WorldModels(configuration: config)
     let world = Canvas()
     let canvas = world.handle

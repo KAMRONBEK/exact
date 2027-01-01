@@ -251,6 +251,7 @@ fn swift_files_are_formatted() {
         "worker",
         "watch",
         "tvos",
+        "world/swift",
     ];
     for path in (folders.iter().chain(OPTIONAL_HOSTS)).flat_map(|folder| swift_files(folder)) {
         let source = fs::read_to_string(&path).unwrap();

@@ -135,6 +135,37 @@ pub use hosted::apple_world;
 #[cfg(not(target_arch = "wasm32"))]
 pub use hosted::{hosted, hosted_world, hosted_world_with_assets, producers};
 
+// The native canvas receives text. Only the first two spaces separate fields.
+#[cfg(not(target_arch = "wasm32"))]
+const POSTS: Option<exact_game_hosted::Post> = Some(|_, text| {
+    if text == "rest" {
+        return Ok(Inbound {
+            topic: "commands".into(),
+            payload: data::encode(&text.to_owned()),
+        });
+    }
+    let invalid = || {
+        exact_game_hosted::exact_game_host::Refusal(
+            "Send rest or play followed by the duration in seconds and the clip name.".into(),
+        )
+    };
+    let (seconds, name) = text
+        .strip_prefix("play ")
+        .and_then(|s| s.split_once(' '))
+        .ok_or_else(invalid)?;
+    let duration = seconds.parse::<f64>().map_err(|_| invalid())?;
+    if name.is_empty() || !duration.is_finite() || duration <= 0.0 {
+        return Err(invalid());
+    }
+    Ok(Inbound {
+        topic: "play".into(),
+        payload: data::encode(&Play {
+            name: name.into(),
+            duration,
+        }),
+    })
+});
+
 /// Adds the producer that draws the place, and gives the host its places.
 pub fn places<V: exact_game_session::ViewStorage>(
     session: &mut exact_game_session::Session<V>,

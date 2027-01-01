@@ -267,3 +267,61 @@ fn model_calls_keep_their_canvas_and_mutation_until_the_worker_answers() {
     assert!(answer(&mut session, last, true));
     assert!(text(&mut session).contains("failed"));
 }
+
+#[test]
+fn a_loaded_model_lists_clips_and_posts_the_second_one_to_its_canvas() {
+    use crate::window::{exact_session_answer_model, exact_session_take_model};
+    let source = r#"component App:
+  mutation model as shape LoadedModel
+  action load:
+    send model = loadModel("world", "stage", "https://example.org/moving.model")
+  action play(clip: ModelClip):
+    postMessage(`play ${clip.duration} ${clip.name}`, "world")
+  view:
+    column:
+      canvas surface=world() width=80 height=48
+      button "Load" press=load testId="load"
+      for clip in (model?.clips ?? []) key=clip.name:
+        button `${clip.name}, ${clip.duration} s` press=play(clip) testId=clip.name
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut session = Session::boot::<true>(&plan, 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    presented(&mut session);
+    assert_eq!(pressed(&mut session, "load"), Verdict::Accepted);
+    let raw = (&mut session as *mut Session).cast();
+    let (mut place, mut url) = (ptr::null(), ptr::null());
+    unsafe {
+        let request =
+            exact_session_take_model(raw, &mut 0, &mut 0, &mut place, &mut 0, &mut url, &mut 0);
+        assert!(!request.is_null());
+        for (name, seconds) in [("Left", 0.5), ("Look up ↑", 1.25), ("Right", 2.0)] {
+            crate::window::exact_session_add_model_clip(
+                request,
+                name.as_ptr(),
+                name.len(),
+                seconds,
+            );
+        }
+        assert!(exact_session_answer_model(
+            raw,
+            request,
+            true,
+            ptr::null(),
+            0
+        ));
+    }
+    let labels = text(&mut session);
+    assert!(
+        labels.contains("Left, 0.5 s") && labels.contains("Look up ↑, 1.25 s"),
+        "{labels}"
+    );
+    assert_eq!(pressed(&mut session, "Look up ↑"), Verdict::Accepted);
+    let message = session
+        .engine()
+        .unwrap()
+        .engine
+        .pop_surface_message()
+        .unwrap();
+    assert_eq!(message.target, "world");
+    assert_eq!(message.text, "play 1.25 Look up ↑");
+}

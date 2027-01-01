@@ -184,7 +184,19 @@ fn the_registered_preview_answers_once_on_each_picture() {
                 Ok(result) => {
                     assert!(answer.picture.is_some());
                     #[cfg(feature = "models")]
-                    assert_eq!(result, Ok(clips));
+                    {
+                        assert_eq!(result, Ok(clips));
+                        if let Some((name, seconds)) =
+                            result.unwrap().and_then(|list| list.into_iter().nth(1))
+                        {
+                            world
+                                .admit(exact_game_host::Input::Post {
+                                    at: HostTime(time),
+                                    text: &format!("play {seconds} {name}"),
+                                })
+                                .unwrap();
+                        }
+                    }
                     #[cfg(not(feature = "models"))]
                     assert_eq!(result, Ok(expected));
                     break;

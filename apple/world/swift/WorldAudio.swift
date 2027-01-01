@@ -287,7 +287,8 @@ final class WorldAudioController {
         resolveRate: { self.resolveHardwareSampleRate(engine: $0) },
         makeNode: { handle, expectedRate, format, mismatchSignal in
           let handleRef = AudioHandleRef(pointer: handle)
-          return AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
+          return AVAudioSourceNode(format: format) {
+            _, _, frameCount, audioBufferList -> OSStatus in
             let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
             guard abl.count >= 2,
               let leftRaw = abl[0].mData,

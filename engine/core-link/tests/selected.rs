@@ -889,6 +889,42 @@ fn a_game_permission_links_the_send_and_its_host_completion() {
     assert!(links.contains("data: Some(exact_core_plan::CALL_SENDS)"));
 }
 
+#[test]
+fn each_model_call_links_the_send_and_its_host_completion() {
+    for call in [
+        r#"loadModel("world", "stage", "https://example.org/fox.model")"#,
+        r#"unloadModel("world", "stage")"#,
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  mutation model as shape LoadedModel
+  action change:
+    send model = {call}
+  view:
+    column:
+      canvas surface=world() width=80 height=48
+      button "Change" press=change
+"#
+        ))
+        .unwrap();
+        for links in [
+            exact_core_link::emit_android(&plan).unwrap(),
+            exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap(),
+            exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap(),
+        ] {
+            assert_ne!(
+                property_mask(&links) & exact_core_plan::HOST_COMMANDS,
+                0,
+                "{call}"
+            );
+            assert!(
+                links.contains("data: Some(exact_core_plan::CALL_SENDS)"),
+                "{call}"
+            );
+        }
+    }
+}
+
 #[path = "../../../plan/build/product.rs"]
 #[allow(dead_code)]
 mod plan_product;

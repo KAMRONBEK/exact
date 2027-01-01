@@ -179,7 +179,7 @@ fn render_offscreen_metal(
     spec: &GameSpec,
     hosted: exact_game_hosted::HostedWorld,
     frames: u64,
-    mut picture: impl FnMut(&[u8]) -> bool,
+    mut picture: impl FnMut(&[u8], &mut dyn FnMut(&str)) -> bool,
 ) -> (Vec<u8>, String) {
     let mut device = MetalDevice::new(CAPABILITIES).expect("open MetalDevice with BASE_INSTANCE");
     let wake = Arc::new(|| {});
@@ -261,7 +261,16 @@ fn render_offscreen_metal(
             );
             std::thread::sleep(Duration::from_millis(1));
         }
-        if want_readback && picture(last_pixels.as_deref().unwrap()) {
+        if want_readback
+            && picture(last_pixels.as_deref().unwrap(), &mut |text| {
+                world
+                    .admit(exact_game_host::Input::Post {
+                        at: clock.target,
+                        text,
+                    })
+                    .unwrap();
+            })
+        {
             break;
         }
     }
@@ -315,7 +324,7 @@ fn metal_drift_and_greybox_bake_mount_and_present_real_frames() {
 
         // 1. Offscreen Metal GPU pixel readback & deterministic save digest check.
         let hosted = (spec.hosted)("{}", Some(&bundle)).unwrap();
-        let (pixels, metal_digest) = render_offscreen_metal(&spec, hosted, 4, |_| false);
+        let (pixels, metal_digest) = render_offscreen_metal(&spec, hosted, 4, |_, _| false);
         let distinct = verify_non_stub_pixels(spec.name, &pixels)
             .unwrap_or_else(|e| panic!("Metal pixel verification failed: {e}"));
         let expected_digest = raw_hosted_save_digest(&spec, &bundle);
@@ -530,7 +539,7 @@ fn preview_draws_the_uploaded_texture_with_baked_shaders() {
     let mut empty = Vec::new();
     let mut reply: Option<std::sync::mpsc::Receiver<Result<bool, String>>> = None;
     let mut loaded = false;
-    let (shown, _) = render_offscreen_metal(&spec, world, 32, |pixels| {
+    let (shown, _) = render_offscreen_metal(&spec, world, 32, |pixels, _| {
         if let Some(answer) = &reply {
             if let Ok(result) = answer.try_recv() {
                 assert_eq!(result, Ok(true));
@@ -555,4 +564,59 @@ fn preview_draws_the_uploaded_texture_with_baked_shaders() {
         })
         .count();
     assert!(red > 1000, "{red} changed red pixels");
+}
+
+#[path = "../../../game/asset-bake/tests/models/mod.rs"]
+mod files;
+
+#[test]
+fn preview_plays_the_second_clip_at_its_reported_speed() {
+    use exact_game_animated_preview::{hosted, producers};
+    let spec = GameSpec {
+        name: "animated-preview",
+        hosted: |_, bundle| hosted(CAPABILITIES, bundle.is_none(), bundle).map(|(world, _)| world),
+        table: || shader_table(&mut Renderer::for_post(CAPABILITIES, 1, 0), producers),
+    };
+    let bundle = bake_metal_bundle(&spec);
+    let (mut world, uploads) = hosted(CAPABILITIES, false, Some(&bundle)).unwrap();
+    let models = world.models(uploads, Default::default()).unwrap();
+    let file = exact_game_glb::convert(
+        &files::moving_triangle(files::THREE),
+        "moving.glb",
+        60,
+        &Default::default(),
+    )
+    .unwrap()
+    .bundle()
+    .unwrap();
+    let reply = models.change_model("stage", Some(file)).unwrap();
+    let mut start = Vec::new();
+    let mut frames = 0;
+    let (end, _) = render_offscreen_metal(&spec, world, 64, |pixels, post| {
+        if start.is_empty() {
+            if let Ok(answer) = reply.try_recv() {
+                let clips = answer.unwrap().unwrap();
+                let (name, seconds) = &clips[1];
+                assert_eq!((name.as_str(), *seconds), ("Look up ↑", 1.25));
+                start.extend_from_slice(pixels);
+                post(&format!("play {seconds} {name}"));
+            }
+        } else {
+            frames += 1;
+        }
+        frames == 30
+    });
+    assert_eq!(frames, 30);
+    // At 60 Hz the triangle travels 0.4 units in 30 frames across a three-unit view.
+    let left = |pixels: &[u8]| {
+        pixels
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(_, p)| *p != &pixels[..4])
+            .map(|(i, _)| i % WIDTH as usize)
+            .min()
+            .unwrap()
+    };
+    let shift = left(&end) as isize - left(&start) as isize;
+    assert!((32..=38).contains(&shift), "moved {shift} pixels");
 }

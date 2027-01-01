@@ -1343,9 +1343,9 @@ pub fn check_model_calls(
 pub fn emit_model_calls(captured: Option<CapturedInputs>, header: &mut String, swift: &mut String) {
     let prefix = CapturedInputs::session_prefix(captured, false);
     *header += include_str!("../../../world/include/exact_world_models.h");
-    *header += &format!("void *{prefix}take_model(void *, uint32_t *, uint32_t *, const uint8_t **, size_t *, const uint8_t **, size_t *);\nbool {prefix}answer_model(void *, void *, bool, const uint8_t *, size_t);\n");
+    *header += &format!("void *{prefix}take_model(void *, uint32_t *, uint32_t *, const uint8_t **, size_t *, const uint8_t **, size_t *);\nvoid {prefix}add_model_clip(void *, const uint8_t *, size_t, double);\nbool {prefix}answer_model(void *, void *, bool, const uint8_t *, size_t);\n");
     *swift += &format!(
-        "let takeWorldModel = {prefix}take_model\nlet answerWorldModel = {prefix}answer_model\n"
+        "let takeWorldModel = {prefix}take_model\nlet addWorldModelClip = {prefix}add_model_clip\nlet answerWorldModel = {prefix}answer_model\n"
     );
 }
 
@@ -1437,6 +1437,8 @@ fn model_calls_add_only_the_game_view_to_a_page_with_drawers() {
         assert_eq!(swift.contains("drainModelCalls()"), enabled);
         assert!(header.contains("exact_clock_shown_motion_target"));
         assert_eq!(header.contains("exact_clock_shown_take_model"), enabled);
+        assert_eq!(header.contains("exact_clock_shown_add_model_clip"), enabled);
+        assert_eq!(swift.contains("let addWorldModelClip"), enabled);
         assert_eq!(sources.len(), if enabled { 2 } else { 0 });
     }
 }

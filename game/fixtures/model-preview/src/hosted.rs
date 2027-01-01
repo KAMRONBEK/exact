@@ -51,7 +51,7 @@ pub fn hosted_world_with_assets(
     _: Option<&[u8]>,
     caps: Capabilities,
 ) -> Result<HostedWorld, Refusal> {
-    HostedWorld::new(session(caps, false, shaders)?, shaders.map(<[u8]>::to_vec))
+    make_world(session(caps, false, shaders)?, shaders)
 }
 
 pub fn hosted(
@@ -63,10 +63,18 @@ pub fn hosted(
     let uploads = session
         .reserve(reserve)
         .map_err(|why| Refusal(why.to_string()))?;
-    Ok((
-        HostedWorld::new(session, shaders.map(<[u8]>::to_vec))?,
-        uploads,
-    ))
+    Ok((make_world(session, shaders)?, uploads))
+}
+
+fn make_world(
+    session: exact_game_session::Session,
+    shaders: Option<&[u8]>,
+) -> Result<HostedWorld, Refusal> {
+    let world = HostedWorld::new(session, shaders.map(<[u8]>::to_vec))?;
+    Ok(match POSTS {
+        Some(parse) => world.with_posts(parse),
+        None => world,
+    })
 }
 
 #[cfg(not(target_os = "android"))]

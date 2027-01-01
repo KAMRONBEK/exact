@@ -981,11 +981,13 @@ Each canvas has its own places. You can reveal a mounted canvas and load a model
 
 The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the host keeps drawing until the first changed frame leaves the GPU’s three in-flight slots. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
 
-**List the animations on Android.** Declare the mutation as `shape LoadedModel` to get the same flag as `shown` and the names and durations in seconds as `clips`, in file order. Each load replaces the list. A still model and a clear both give an empty list. A refused load leaves the previous picture and list in place. iOS and macOS answer only `shape bool` and `exact check` refuses `LoadedModel` there.
+**List and play animations on iOS, macOS and Android.** Declare the mutation as `shape LoadedModel` to get the same flag as `shown` and the names and durations in seconds as `clips`, in file order. Each load replaces the list. A still model and a clear both give an empty list. A refused load leaves the previous picture and list in place. The animated preview accepts `play` followed by the duration in seconds and the full name, separated by spaces. Tap the second button in the list to play the second clip.
 
 ```contract
 component App:
   mutation model as shape LoadedModel
+  action play(clip: ModelClip):
+    postMessage(`play ${clip.duration} ${clip.name}`, "other")
   action preview(url: string):
     send model = loadModel("other", "stage", url)
   action clear:
@@ -1000,7 +1002,7 @@ component App:
         text "Loading…"
       text match failure(model) { case some(why) => why.message, case none => (model?.shown ?? false) ? "Loaded" : "Empty" }
       for clip in (model?.clips ?? []) key=clip.name:
-        text `${clip.name}, ${clip.duration.toFixed(2)} s`
+        button `${clip.name}, ${clip.duration.toFixed(2)} s` press=play(clip)
 ```
 
 For your own game, set `models = true` in `[package.metadata.exact.world]` in the game’s `Cargo.toml`. For an animated model like Fox, use `Solids::new().animated_models(assets, 1, 256)` as above. Add the solids to the renderer and return the animation state from the reservation. Fox needs room for 24 joints and a 1,024 px colour texture. To make it walk, emit `Animate` beside its `ModelLook` using the Walk clip.

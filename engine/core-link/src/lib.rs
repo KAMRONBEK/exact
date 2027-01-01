@@ -737,7 +737,9 @@ fn link_product<const EMIT: bool>(
     if android && unread_filter {
         return Err(ANDROID_FILTER_REPAIR.into());
     }
-    let motion_permission = has("send.@requestPermission");
+    let game_send = exact_plan::GAME_SENDS
+        .iter()
+        .any(|name| has(&format!("send.{name}")));
     let mut data = "None".to_owned();
     if uses_data {
         let local = p
@@ -753,8 +755,7 @@ fn link_product<const EMIT: bool>(
         } else if !has("opcode.Send") {
             "READS"
         } else {
-            let call_sends =
-                has("send.sources") || has("send.@share") || motion_permission || activity;
+            let call_sends = has("send.sources") || has("send.@share") || game_send || activity;
             match (call_sends, has("send.scheduled")) {
                 (true, true) => "SOURCES",
                 (true, false) => "CALL_SENDS",
@@ -944,7 +945,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || motion_permission
+            || game_send
             || apple && (has("command.openURL.reply") || has("command.canOpenURL"))
             || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))

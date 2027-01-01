@@ -378,7 +378,7 @@ meaning. A function that only `app.ts` exports cannot have that name and a
 literal first argument.
 
 On iOS, macOS and Android, name the game under `worlds` in `app.json`.
-Declare the mutation as `shape bool` and give `loadModel` a direct HTTPS URL
+Give `loadModel` a direct HTTPS URL
 for the converted model. A relative path such as `/uploads/fox.model` fails.
 Set `models = true` under `[package.metadata.exact.world]` in the game's
 `Cargo.toml`. On Android, export `places`. See the
@@ -436,10 +436,8 @@ component App:
 The list comes with the answer that says the model is drawn, in the order of the
 file. It is empty for a model with no animations and after `unloadModel`. A load
 that is refused leaves the old model in place, and its list too.
-[Android](SPATIAL.md#load-an-upload-into-a-running-renderer) returns the
-same list for a converted bundle at a direct HTTPS URL. On iOS and macOS,
-use `shape bool`. Choose between the two mutations by the `platform` field
-of `exactPage()`.
+[iOS, macOS and Android](SPATIAL.md#load-an-upload-into-a-running-renderer)
+return the same list for a converted bundle at a direct HTTPS URL.
 
 The game plays the one that the app names. The [animated
 preview](../fixtures/model-preview/animated/src/lib.rs) is a whole game for this

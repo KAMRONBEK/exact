@@ -6,7 +6,7 @@
 
 /// Only a game in a product with model sends owns a download controller.
 @MainActor final class ModelCanvas: ModelCanvasBase {
-  private var downloads: WorldModels?
+  var downloads: WorldModels?
   private var waiting: [(place: String, url: URL?, answer: WorldModels.Answer)] = []
 
   fileprivate func cancelModels() {
@@ -14,7 +14,7 @@
     downloads = nil
     let pending = waiting
     waiting.removeAll()
-    for request in pending { request.answer(false, "The canvas closed.") }
+    for request in pending { request.answer(false, [], "The canvas closed.") }
   }
 
   // Mount returns a handle before the frame thread installs the game's places.
@@ -31,7 +31,8 @@
     let pending = waiting
     waiting.removeAll()
     for request in pending {
-      downloads.send(handle, place: request.place, url: request.url, answer: request.answer)
+      downloads.sendWithClips(
+        handle, place: request.place, url: request.url, answer: request.answer)
     }
   }
 
@@ -61,27 +62,27 @@
     _ place: String, _ address: String?, _ answer: @escaping WorldModels.Answer
   ) {
     guard let handle, window != nil, !bounds.isEmpty else {
-      return answer(false, "Show the game before changing a model.")
+      return answer(false, [], "Show the game before changing a model.")
     }
     var view = superview
     while let parent = view {
-      if parent.isHidden { return answer(false, "Show the game before changing a model.") }
+      if parent.isHidden { return answer(false, [], "Show the game before changing a model.") }
       view = parent.superview
     }
     let url = address.flatMap { URL(string: $0) }
     guard address == nil || url.map(WorldModels.accepts) == true else {
-      return answer(false, "Use an HTTPS address for the model.")
+      return answer(false, [], "Use an HTTPS address for the model.")
     }
     let controller = downloads ?? WorldModels()
     downloads = controller
     if waiting.isEmpty && ready(handle) {
-      return controller.send(handle, place: place, url: url, answer: answer)
+      return controller.sendWithClips(handle, place: place, url: url, answer: answer)
     }
     if let index = waiting.firstIndex(where: { $0.place == place }) {
-      waiting.remove(at: index).answer(false, "Another request replaced this model.")
+      waiting.remove(at: index).answer(false, [], "Another request replaced this model.")
     }
     guard waiting.count < WorldModels.placeLimit else {
-      return answer(false, "Wait for a model request to finish before starting another place.")
+      return answer(false, [], "Wait for a model request to finish before starting another place.")
     }
     waiting.append((place, url, answer))
   }
@@ -103,9 +104,14 @@ extension SessionView {
     var length = 0
     while let request = takeWorldModel(session, &node, &generation, &place, &count, &url, &length) {
       // Removal or replacement can answer synchronously during a scene apply.
-      let finish: WorldModels.Answer = { [weak self] shown, error in
+      let finish: WorldModels.Answer = { [weak self] shown, clips, error in
         DispatchQueue.main.async { [weak self] in
           let live = self?.session == session ? session : nil
+          for clip in clips {
+            Array(clip.name.utf8).withUnsafeBufferPointer {
+              addWorldModelClip(request, $0.baseAddress, $0.count, clip.duration)
+            }
+          }
           let bytes = Array((error ?? "").utf8)
           let changed = bytes.withUnsafeBufferPointer {
             answerWorldModel(live, request, shown, error == nil ? nil : $0.baseAddress, $0.count)
@@ -116,7 +122,7 @@ extension SessionView {
       guard let place, let world = views[node] as? ModelCanvas, !world.isHidden,
         snapshot?.node(node)?.generation == generation
       else {
-        finish(false, "Show the game before changing a model.")
+        finish(false, [], "Show the game before changing a model.")
         continue
       }
       let name = String(decoding: UnsafeBufferPointer(start: place, count: count), as: UTF8.self)

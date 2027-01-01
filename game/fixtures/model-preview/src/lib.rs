@@ -73,6 +73,8 @@ fn room() -> LateModels {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod hosted;
+#[cfg(not(target_arch = "wasm32"))]
+const POSTS: Option<exact_game_hosted::Post> = None;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use hosted::apple_world;
 #[cfg(not(target_arch = "wasm32"))]
