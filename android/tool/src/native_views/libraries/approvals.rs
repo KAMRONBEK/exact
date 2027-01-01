@@ -400,6 +400,15 @@ impl Approvals {
         if tag.namespace().is_some() || !named {
             return Err(unsupported());
         }
+        // A library's removal marker neither requests the permission nor cancels another request.
+        if archive.is_some()
+            && kind == ("", "uses-permission")
+            && node.attribute((TOOLS, "node")) == Some("remove")
+            && attributes(node) == 2
+            && node.first_element_child().is_none()
+        {
+            return Ok(());
+        }
         if app && node.attribute((TOOLS, "node")) == Some("remove") {
             let selector = node.attribute((TOOLS, "selector"));
             // An intent is identified by its children. Other markers need android:name.

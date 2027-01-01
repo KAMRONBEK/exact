@@ -1177,3 +1177,35 @@ fn seeded_remove_only_the_matching_query_intent() {
     }
     assert!(approved(&app, &[("sdk.one", &app)]).is_err());
 }
+
+#[test]
+fn seeded_a_library_removal_leaves_independent_permission_requests_intact() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let permission = "android.permission.RECEIVE_BOOT_COMPLETED";
+    let library = |slug: &str, attributes: &str| {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+                <uses-permission android:name="{permission}" {attributes}/>
+            </manifest>"#
+        );
+        let aar =
+            crate::hybrid_fixture::zip(&[("AndroidManifest.xml", xml.as_bytes(), 0)], false, None);
+        std::fs::write(root.join(format!("modules/{slug}/android/lib.aar")), aar).unwrap();
+    };
+    let check = || crate::check_manifests(&plan, &root, 29);
+    library("one", r#"tools:node="remove""#);
+    check().unwrap();
+    library("two", "");
+    let error = check().unwrap_err();
+    assert!(
+        error.contains(&format!("approval for {permission}")),
+        "{error}"
+    );
+    library("two", r#"tools:node="remove" tools:unknown="true""#);
+    let error = check().unwrap_err();
+    assert!(
+        error.contains("unsupported Android contribution"),
+        "{error}"
+    );
+}
