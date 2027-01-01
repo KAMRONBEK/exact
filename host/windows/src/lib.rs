@@ -1478,6 +1478,8 @@ impl<C: Sources> Display<C> {
     }
 }
 
+#[cfg(any(feature = "drops", all(feature = "outside", any(windows, test))))]
+mod file_name;
 #[cfg(all(feature = "share", any(windows, test)))]
 mod share;
 #[cfg(all(feature = "outside", any(windows, test)))]

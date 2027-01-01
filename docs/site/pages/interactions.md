@@ -3233,7 +3233,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 
 ### Take files, text and links on Windows
 
-Drag pictures or tables from File Explorer, or text or a link from a browser, onto this column:
+Drag pictures or tables from File Explorer or a mail app, or a picture, text or a link from a browser, onto this column:
 
 ```contract
 component App:
@@ -3264,7 +3264,9 @@ component App:
 - Windows follows up to eight shortcuts to the file they point to. A longer chain, a folder, a symbolic link or a junction shows the no-entry sign.
 - If a file is too large or cannot be read, the element hears `dragleave`, then `error` with `"copy-failed"`, and no `drop`. Without an `error` action, the window names the file and the reason in a message. The same happens if no text or link of the drag can be read.
 - While files are copied, the element keeps its highlight, and the window takes no other drag.
-- Windows does not take a file that has no path yet, such as an attachment dragged from a mail app. Save it first.
+- An attachment dragged from a mail app or a picture dragged from a browser works like a file from File Explorer, also before anyone has saved it. Its bytes are copied while the drop is open, and the window does not respond for up to four seconds of a long copy. A name that Windows does not allow, such as `NUL.png`, shows the no-entry sign.
+- A whole message dragged from some mail apps is not a file but an OLE storage. The element hears `error`. Save the message first.
+- A browser describes a dragged link as a shortcut file too. Windows takes it as a link, so list `text/uri-list` to receive it.
 - `exact check windows` refuses `dropReject` and a type of your own app, because Windows does not drag an item from one element to another.
 
 ## Gestures and pointer events

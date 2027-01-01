@@ -16,7 +16,7 @@ use std::{
 
 pub(crate) mod filter;
 
-const MAX_BYTES: u64 = 512 << 20;
+pub(crate) const MAX_BYTES: u64 = 512 << 20;
 
 /// The most files of one selection or one drop.
 pub(crate) const MAX_BATCH: usize = 64;
@@ -170,6 +170,12 @@ impl Files {
         return self.dropped.strong_count() > 0;
         #[cfg(not(feature = "drops"))]
         false
+    }
+
+    /// The bytes that the app holds of this window's files.
+    #[cfg(feature = "drops")]
+    pub(crate) fn held(&self) -> u64 {
+        self.bytes
     }
 
     /// Hold the copies that the app has, until the window closes.
@@ -337,29 +343,42 @@ fn open(path: PathBuf) -> io::Result<File> {
     super::open_selection(&path)
 }
 
+/// Append at most `room` bytes, or return `None`.
+fn fill(from: impl Read, copy: &mut File, room: u64) -> io::Result<Option<u64>> {
+    let size = io::copy(&mut from.take(room + 1), copy)?;
+    Ok((size <= room).then_some(size))
+}
+
+/// Keep the bytes of a file that has no path, until [`copy`] has read them. The system deletes the
+/// file when its handle closes.
+#[cfg(feature = "drops")]
+pub(crate) fn hold(from: impl Read, room: u64) -> io::Result<(File, u64)> {
+    let mut file = tempfile::tempfile()?;
+    let size = fill(from, &mut file, room)?.ok_or_else(|| too_large(room))?;
+    file.rewind()?;
+    Ok((file, size))
+}
+
+pub(crate) fn too_large(room: u64) -> io::Error {
+    let why = format!(
+        "It is larger than the {} MiB that this window can still hold of its {} MiB.",
+        room >> 20,
+        MAX_BYTES >> 20
+    );
+    io::Error::new(io::ErrorKind::FileTooLarge, why)
+}
+
 /// Append a file of at most `room` bytes.
 fn append(file: File, copy: &mut File, room: u64) -> io::Result<u64> {
-    let large = || {
-        let why = format!(
-            "It is larger than the {} MiB that this window can still hold of its {} MiB.",
-            room >> 20,
-            MAX_BYTES >> 20
-        );
-        io::Error::new(io::ErrorKind::FileTooLarge, why)
-    };
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         let why = "It is a folder or a link, and not a file.";
         return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
     }
     if metadata.len() > room {
-        return Err(large());
+        return Err(too_large(room));
     }
-    let size = io::copy(&mut file.take(room + 1), copy)?;
-    if size > room {
-        return Err(large());
-    }
-    Ok(size)
+    fill(file, copy, room)?.ok_or_else(|| too_large(room))
 }
 
 /// One unnamed file per selection. The page can name each slice only by its opaque path.

@@ -1,4 +1,5 @@
 //! The window as an OLE drop target for its elements (LLP 1263.003).
+mod contents;
 use super::{engine::tick, error, Message, Sender, Targets, WM_APP};
 use crate::{
     clipboard,
@@ -148,7 +149,12 @@ impl Target {
         let data = Data {
             text: text(data, &clipboard::drag_format()),
             link: text(data, &link_format()),
-            files: offer.has_files().then(|| open(offer.clone())),
+            files: if offer.has_files() {
+                Some(open(offer.clone()))
+            } else {
+                let room = self.targets.receives_drop(&offer);
+                room.map(|room| contents::receive(offer.clone(), room, data))
+            },
         };
         self.turn(self.targets.dropped(&offer, at, data));
         DROPEFFECT_COPY
@@ -184,13 +190,13 @@ fn offered(data: &IDataObject) -> Option<(Arc<Offer>, Option<Vec<PathBuf>>)> {
     let (text, link) = (has(&clipboard::drag_format()), has(&link_format()));
     let drop = format(CF_HDROP.0);
     let paths = has(&drop).then(|| paths(data, &drop)).flatten();
-    if paths.is_none() && !text && !link {
-        return None;
-    }
     let files = match paths {
         Some(_) => Names::Reading,
-        None => Names::None,
+        None => contents::described(data, link),
     };
+    if files == Names::None && !text && !link {
+        return None;
+    }
     Some((Offer::new(files, text, link), paths))
 }
 
@@ -229,17 +235,26 @@ fn paths(data: &IDataObject, format: &FORMATETC) -> Option<Vec<PathBuf>> {
     })
 }
 
+/// COM on a worker. Every object of the worker has to go before it.
+struct Apartment;
+
+impl Apartment {
+    fn enter(kind: COINIT) -> Result<Self> {
+        unsafe { CoInitializeEx(None, kind) }.ok()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() }
+    }
+}
+
 /// The path in a shortcut, as it was saved. Windows shows no dialog about a target that has gone.
 fn shortcut(path: &Path) -> Option<PathBuf> {
-    struct Apartment;
-    impl Drop for Apartment {
-        fn drop(&mut self) {
-            unsafe { CoUninitialize() }
-        }
-    }
+    let _apartment = Apartment::enter(COINIT_APARTMENTTHREADED).ok()?;
     unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
-        let _apartment = Apartment;
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         let file: IPersistFile = link.cast().ok()?;
         file.Load(&HSTRING::from(path), STGM_READ).ok()?;

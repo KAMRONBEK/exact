@@ -1,6 +1,9 @@
 //! One window's share panel (LLP 1069.003). Everything here runs without the panel, which
 //! `win32/share.rs` opens.
-use crate::shown_file::{invalid_name, snapshot, LIMIT};
+use crate::{
+    file_name::invalid_name,
+    shown_file::{snapshot, LIMIT},
+};
 use display::host::Share;
 use exact_plan::Value;
 use std::path::Path;

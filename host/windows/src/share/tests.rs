@@ -341,6 +341,12 @@ fn the_copies_of_a_share_stay_for_a_day() {
     std::fs::write(folder.path().join("big"), vec![0; 9 << 20]).unwrap();
     let big = "app:/data/big";
     assert!(copy(&[big]).is_ok() && copy(&[big, big]).is_err());
+    std::fs::write(folder.path().join(".env"), "a").unwrap();
+    assert!(copy(&["app:/data/.env"]).is_ok());
+    for bad in ["app:/data/a.txt.", "app:/data/a.txt "] {
+        let why = copy(&[bad]).unwrap_err();
+        assert!(why.contains("not a file name on Windows"), "{why}");
+    }
     prune(&shared, SystemTime::now() + KEPT / 2);
     assert!(first[0].exists());
     prune(&shared, SystemTime::now() + KEPT * 2);

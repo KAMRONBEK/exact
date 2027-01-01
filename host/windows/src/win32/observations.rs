@@ -6,7 +6,7 @@ use std::{fs, path::PathBuf};
 
 /// Asks for a still window. `wparam` numbers the request.
 pub(super) const HOLD: u32 = super::WM_APP + 0x700;
-pub(super) const KEYBOARD: u32 = HOLD + 1;
+pub(super) const KEYBOARD: u32 = super::WM_APP + 0x701;
 
 pub(super) type Delivery = Result<usize, serde_json::Value>;
 

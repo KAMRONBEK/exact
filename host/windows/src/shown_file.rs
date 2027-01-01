@@ -1,4 +1,5 @@
 //! The extension of the granted file decides what Windows may launch (LLP 1069.012).
+use crate::file_name::invalid_name;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -95,35 +96,15 @@ fn name(path: &str, title: &str) -> Result<String, String> {
         candidate.push('.');
         candidate.push_str(ext);
     }
-    if !invalid_name(&candidate) {
+    // A file that shows only its extension has lost its name.
+    let usable = |name: &str| !name.starts_with('.') && !invalid_name(name);
+    if usable(&candidate) {
         Ok(candidate)
-    } else if !invalid_name(leaf) {
+    } else if usable(leaf) {
         Ok(leaf.to_owned())
     } else {
         Err("choose a valid Windows file name".into())
     }
-}
-
-pub(crate) fn invalid_name(name: &str) -> bool {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_ascii_uppercase();
-    stem.is_empty()
-        || name.encode_utf16().count() > 255
-        || name
-            .chars()
-            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
-        || matches!(
-            stem.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        )
-        || ["COM", "LPT"].iter().any(|p| {
-            stem.strip_prefix(p)
-                .is_some_and(|s| s.chars().count() == 1 && "0123456789¹²³".contains(s))
-        })
 }
 
 pub(crate) fn copy(
@@ -184,6 +165,7 @@ fn the_viewer_gets_only_a_granted_passive_copy() {
         "COM1",
         "plan/other",
         " .pdf",
+        ".pdf",
         &"x".repeat(256),
     ] {
         assert_eq!(name("sent.pdf", bad).unwrap(), "sent.pdf");

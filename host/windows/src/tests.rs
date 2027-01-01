@@ -218,3 +218,44 @@ component App:
     turn(&mut host);
     assert_eq!((host.pictures_held(), web.kept()), (0, 0));
 }
+
+/// The window would answer a shared number with the first meaning. This reads the numbers written as
+/// `WM_APP + n`, in the files of the window itself and not of its child controls.
+#[test]
+fn each_message_of_the_window_has_its_own_number() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut left = vec![source.join("win32.rs"), source.join("backdrop.rs")];
+    let mut folders = vec![source.join("win32")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let list = if path.is_dir() {
+                &mut folders
+            } else {
+                &mut left
+            };
+            list.push(path);
+        }
+    }
+    let mut numbers = std::collections::BTreeMap::new();
+    for path in left
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "rs"))
+    {
+        for line in std::fs::read_to_string(path).unwrap().lines() {
+            let Some((name, number)) = line.split_once("WM_APP + ") else {
+                continue;
+            };
+            let number = number.trim_end_matches(';');
+            let number = match number.strip_prefix("0x") {
+                Some(hex) => u32::from_str_radix(hex, 16),
+                None => number.parse(),
+            };
+            let here = format!("{}: {}", path.display(), name.trim());
+            if let Some(other) = numbers.insert(number.unwrap(), here.clone()) {
+                panic!("{here} has the number of {other}");
+            }
+        }
+    }
+    assert!(numbers.len() > 20, "{numbers:?}");
+}

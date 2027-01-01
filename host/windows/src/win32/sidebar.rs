@@ -10,7 +10,7 @@ use windows_sys::Win32::Graphics::Dwm::{
 };
 
 pub(crate) const DEFAULT_WIDTH: i32 = 220;
-pub(super) const ACTIVE: u32 = WM_APP + 56;
+pub(super) const ACTIVE: u32 = WM_APP + 60;
 
 pub(super) struct Sidebar {
     width: Cell<i32>,

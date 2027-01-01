@@ -109,7 +109,7 @@ use engine::engine;
 const STOPPED: u32 = WM_APP + 1;
 const CAPTION: u32 = WM_APP + 4;
 #[cfg(feature = "app-code")]
-const PLATFORM_MAIN: u32 = WM_APP + 55;
+const PLATFORM_MAIN: u32 = WM_APP + 59;
 #[cfg(feature = "post-attention")]
 const ATTENTION: u32 = WM_APP + 10;
 #[cfg(feature = "copy-text")]

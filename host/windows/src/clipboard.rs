@@ -42,7 +42,10 @@ impl Drop for Clipboard {
     }
 }
 
-unsafe fn locked<T>(block: HGLOBAL, use_data: impl FnOnce(*mut u16) -> Result<T>) -> Result<T> {
+pub(crate) unsafe fn locked<T>(
+    block: HGLOBAL,
+    use_data: impl FnOnce(*mut u16) -> Result<T>,
+) -> Result<T> {
     let data = GlobalLock(block);
     if data.is_null() {
         return Err(Error::from_thread());
