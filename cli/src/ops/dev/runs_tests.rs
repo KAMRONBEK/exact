@@ -186,3 +186,36 @@ fn a_restart_serves_the_last_site_when_the_app_holds_the_messages() {
     end(app, server);
     assert_eq!(home(&start(app, false)).0, 200);
 }
+
+/// The record leaves out a file that the walk of the app's folder would report, and the walk does
+/// not go behind a link.
+#[cfg(unix)]
+#[test]
+fn a_restart_sees_a_linked_folder_and_an_edit_behind_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let temp = temp.path().canonicalize().unwrap();
+    let (app, shared) = (temp.join("app"), temp.join("shared"));
+    let runs = ["one", "two", "three"].map(|name| temp.join(name));
+    for folder in [&app, &shared].into_iter().chain(&runs) {
+        fs::create_dir(folder).unwrap();
+    }
+    let word = shared.join("word.ts");
+    fs::write(app.join("app.contract"), PAGE).unwrap();
+    fs::write(&word, "one").unwrap();
+    let keep = |run: &Path| {
+        fs::create_dir_all(run.join("gen-1")).unwrap();
+        let lookups = [app.join("lib/word.ts")];
+        let later = SystemTime::now() + std::time::Duration::from_secs(60);
+        super::keep(&app, run, &run.join("gen-1"), false, &lookups, later);
+    };
+    let take = |from: &Path, to: &Path| take(&app, &[from.to_owned()], to, false);
+    let [one, two, three] = &runs;
+    keep(one);
+    std::os::unix::fs::symlink("../shared", app.join("lib")).unwrap();
+    assert_eq!(take(one, three), None, "the link is new");
+    keep(two);
+    fs::write(&word, "three").unwrap();
+    assert_eq!(take(two, three), None, "the file behind the link changed");
+    keep(two);
+    assert!(take(two, three).is_some(), "nothing changed");
+}

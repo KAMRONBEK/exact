@@ -329,6 +329,86 @@ export function countLetters(text: string) {
     }
 }
 
+/// The refusal of a page's bundle of `files`, for an app with the id `app_id`.
+fn page_refusal(tools: &Tools, app_id: &str, files: &[(&str, &str)]) -> Option<String> {
+    let app = tempfile::tempdir().unwrap();
+    write(app.path(), files);
+    super::with_source(app.path(), files[0].1, |req| {
+        let none = Default::default();
+        let (types, sources) = (req.contract_dts, req.expected_sources);
+        let built = exact_js_ts_build::bundle_app_sources(
+            tools,
+            app.path(),
+            app_id,
+            &none,
+            &Default::default(),
+            types,
+            sources,
+            &[],
+            &[],
+            false,
+            None,
+            None,
+            None,
+            |_| {},
+        );
+        built.err().map(|error| error.to_string())
+    })
+}
+
+#[test]
+fn a_type_error_comes_before_what_the_bundler_refuses() {
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let source = |count: &str| {
+        format!("export function countLetters(text: string): number {{ import.meta.storage; return {count}; }}")
+    };
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    for tools in [&tools, &bun] {
+        // The storage of a page needs an app id.
+        let refusal = |count| page_refusal(tools, "", &[("app.ts", &source(count))]).unwrap();
+        let (bundler, both) = (refusal("text.length"), refusal("text.size"));
+        assert!(bundler.contains("Set app.id"), "{bundler}");
+        assert!(both.contains("TS2339"), "{both}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn bun_waits_for_the_checker_where_it_rewrites_a_source() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("bundling");
+    let script = |name: &str, text: String| {
+        let path = dir.path().join(name);
+        fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    let marker = marker.display();
+    let bundler = script(
+        "bun",
+        format!(
+            "touch '{marker}'; exec '{}' \"$@\"",
+            bun.bundler().display()
+        ),
+    );
+    // This fails if the bundler starts within half a second of the checker.
+    let wait = format!("for i in 1 2 3 4 5; do [ -e '{marker}' ] && exit 1; sleep 0.1; done");
+    let checker = script("tsc", wait);
+    let tools = tools.with_bundler(&bundler).unwrap();
+    let tools = tools.with_checker(&checker).unwrap();
+    let source = "import fs from 'fs';\nexport function countLetters(text: string): number { return fs ? text.length : 0; }";
+    let package = r#"{"browser":{"fs":false}}"#;
+    let files = [("app.ts", source), ("package.json", package)];
+    assert_eq!(page_refusal(&tools, "org.exact.page", &files), None);
+}
+
 /// What the page's bundle of an app answers to `countLetters("")`, or the refusal.
 fn page_answer(tools: &Tools, files: &[(&str, &str)]) -> Result<String, String> {
     let app = tempfile::tempdir().unwrap();

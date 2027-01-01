@@ -237,20 +237,21 @@ pub fn run(request: &Request) -> Outcome {
         print_keybar(phone.is_some());
     }
 
-    let idle = (!interactive).then(|| watch::idle(&app));
+    let idle = watch::idle(&app);
     let mut stdin = io::stdin();
     let mut byte = [0u8; 1];
 
     loop {
         let mut manual = false;
         let mut saved = false;
-        if let Some(wait) = &idle {
+        if !interactive {
             let left = interval.saturating_sub(last_poll.elapsed());
-            saved = !left.is_zero() && wait(left.min(Duration::from_millis(200)));
+            saved = !left.is_zero() && idle(left.min(Duration::from_millis(200)));
         } else {
             match stdin.read(&mut byte) {
                 Ok(0) => {
                     // Timeout from `stty min 0 time 1`; not EOF.
+                    saved = idle(Duration::ZERO);
                 }
                 Ok(_) if phone.is_some() && !phone::acts(byte[0]) => {}
                 Ok(_) => match byte[0] {

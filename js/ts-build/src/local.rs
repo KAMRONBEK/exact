@@ -356,7 +356,8 @@ pub fn bundle_local_esm(
     direct: Option<&crate::direct::DirectSurface>,
 ) -> Result<String, BuildError> {
     let mut snapshot = crate::snapshot::copy(req)?;
-    let stage = crate::web::check_snapshot_with_direct(tools, req, &mut snapshot, None, direct)?;
+    let stage =
+        crate::web::check_snapshot(tools, req, &mut snapshot, None, direct, &|c| c.output())?;
     let bun = tools.bundles_with_bun();
     // Only bundle the modules the browser compiler has admitted and linked.
     let linked = tempfile::tempdir_in(&stage)?;

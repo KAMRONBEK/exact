@@ -15,26 +15,25 @@ use std::{
 use exact_engine_carrier::contents;
 use exact_module_schema::local::{linked, variant::selected};
 
-/// A save only wakes the next metadata scan. The timer still covers nested
-/// and external inputs, deletions, unavailable watches and dropped events.
+mod unwalked;
+pub(super) use unwalked::unwalked;
+
+/// A save only wakes the next metadata scan. The timer still covers external
+/// inputs, deletions, unavailable watches and dropped events.
 pub fn idle(_app: &Path) -> impl Fn(Duration) -> bool {
     #[cfg(target_os = "linux")]
-    let events = {
-        use rustix::fs::inotify::{add_watch, init, CreateFlags, WatchFlags};
-        init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
-            .and_then(|fd| {
-                // An editor can move or delete the old file before it writes the new
-                // one. A scan between the two would build without the source.
-                let mask = WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO;
-                add_watch(&fd, _app, mask)?;
-                Ok(fd)
-            })
-            .ok()
+    let (root, events) = {
+        use rustix::fs::inotify::{init, CreateFlags};
+        let events = init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).and_then(|fd| {
+            watch_folder(&fd, _app)?;
+            Ok(fd)
+        });
+        (_app.to_owned(), events.ok())
     };
     move |delay: Duration| {
         #[cfg(target_os = "linux")]
         if let Some(fd) = &events {
-            if let Ok(saved) = wait_for_input(fd, delay) {
+            if let Ok(saved) = wait_for_input(fd, &root, delay) {
                 return saved;
             }
         }
@@ -43,10 +42,32 @@ pub fn idle(_app: &Path) -> impl Fn(Duration) -> bool {
     }
 }
 
+/// Watch `folder` and those below it that can hold sources. To watch one again changes nothing.
 #[cfg(target_os = "linux")]
-fn wait_for_input(fd: &rustix::fd::OwnedFd, delay: Duration) -> rustix::io::Result<bool> {
+fn watch_folder(fd: &rustix::fd::OwnedFd, folder: &Path) -> rustix::io::Result<()> {
+    use rustix::fs::inotify::{add_watch, WatchFlags};
+    // An editor can move or delete the old file before it writes the new
+    // one. A scan between the two would build without the source.
+    let mask = WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO | WatchFlags::CREATE;
+    add_watch(fd, folder, mask)?;
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let below = entry.file_type().is_ok_and(|ty| ty.is_dir());
+        if below && entry.file_name().to_str().is_some_and(listed) {
+            // The timer covers a folder over the system's limit of watches.
+            let _ = watch_folder(fd, &entry.path());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_input(
+    fd: &rustix::fd::OwnedFd,
+    root: &Path,
+    delay: Duration,
+) -> rustix::io::Result<bool> {
     use rustix::event::{poll, PollFd, PollFlags};
-    use rustix::fs::inotify::Reader;
+    use rustix::fs::inotify::{ReadFlags, Reader};
     let start = std::time::Instant::now();
     let mut descriptors = [PollFd::new(fd, PollFlags::IN)];
     let mut buffer = [std::mem::MaybeUninit::uninit(); 4096];
@@ -56,19 +77,27 @@ fn wait_for_input(fd: &rustix::fd::OwnedFd, delay: Duration) -> rustix::io::Resu
         if poll(&mut descriptors, Some(&left.try_into().unwrap()))? == 0 {
             return Ok(false);
         }
-        // A log and a save can arrive in the same batch.
+        // A log, a save and a new folder can arrive in the same batch.
+        let (mut wakes, mut folder) = (false, false);
         loop {
             let event = events.next()?;
             let saved = |name: &str| listed(name) && !name.ends_with('~');
-            if event
+            let named = event
                 .file_name()
-                .is_none_or(|s| s.to_str().is_ok_and(saved))
-            {
-                return Ok(true);
-            }
+                .is_none_or(|s| s.to_str().is_ok_and(saved));
+            folder |= named && event.events().contains(ReadFlags::ISDIR);
+            // The creation of a file precedes its contents.
+            wakes |= named && !event.events().contains(ReadFlags::CREATE);
             if events.is_buffer_empty() {
                 break;
             }
+        }
+        if folder {
+            // Files can be in the new folder already.
+            watch_folder(fd, root)?;
+        }
+        if wakes || folder {
+            return Ok(true);
         }
         left = delay.saturating_sub(start.elapsed());
         if left.is_zero() {
@@ -315,7 +344,7 @@ impl InputWatch {
             ));
         }
         self.ts_imports = Some(
-            paths
+            unwalked(&self.root, self.data_dir.as_deref(), paths)
                 .into_iter()
                 .map(|path| {
                     let stamp = probe(&path);
@@ -367,14 +396,15 @@ impl InputWatch {
                 *readers != 0
             });
         }
-        for path in paths {
+        for path in unwalked(&self.root, self.data_dir.as_deref(), paths) {
             if path.is_absolute()
                 && path != self.surface_path
-                && self
-                    .seen
-                    .files
-                    .binary_search_by(|(k, _)| k.cmp(&path))
-                    .is_err()
+                && (path.is_symlink()
+                    || self
+                        .seen
+                        .files
+                        .binary_search_by(|(k, _)| k.cmp(&path))
+                        .is_err())
             {
                 *self.readers.entry(path).or_default() |= target;
             }
@@ -573,7 +603,8 @@ pub(super) fn files(app: &Path) -> BTreeSet<PathBuf> {
 
 fn walk_app(root: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>) {
     walk(root, entries, data_dir);
-    // The walk follows no links, but `modules/<slug>` can be one to a shared module.
+    // The walk reports a link and does not follow it, but `modules/<slug>` can be one to a shared
+    // module.
     for entry in fs::read_dir(root.join("modules"))
         .into_iter()
         .flatten()
@@ -607,7 +638,7 @@ fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>
             if data_dir != Some(path.as_path()) {
                 walk(&path, entries, data_dir);
             }
-        } else if meta.is_file() {
+        } else if meta.is_file() || meta.is_symlink() {
             let s = stamp(&path, meta, false);
             entries.push((path, s));
         }

@@ -96,7 +96,9 @@ pub(super) fn keep(
 ) {
     // A failure costs the next start only its head start.
     let _ = fs::remove_file(run.join(RECORD));
-    let lookups: BTreeSet<_> = lookups.iter().cloned().collect();
+    let root = app.canonicalize().unwrap_or_else(|_| app.to_owned());
+    let lookups = watch::unwalked(&root, None, lookups.iter().cloned());
+    let lookups: BTreeSet<_> = lookups.into_iter().collect();
     let Some(inputs) = inputs(app, release, &lookups, Some(started), std::env::vars_os()) else {
         return;
     };

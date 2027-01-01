@@ -11,6 +11,9 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+/// What `tsc` found in each file of a stage that is kept, by the file's contents.
+pub(super) const CHECK_RECORD: &str = "__exact_check.tsbuildinfo";
+
 const HARNESS: &str = r#"import type { TypeScriptSources } from "./app.contract";
 declare module "./app.contract" { interface __ActorReads {} }
 type Source<K extends keyof TypeScriptSources, F = TypeScriptSources[K]> =
@@ -27,6 +30,7 @@ type Shape<F, E extends (...args: any[]) => any> = F extends (...args: any[]) =>
   ? ResultValue<R> extends infer A ? A extends Exact<A, Awaited<ReturnType<E>>> ? true : Exact<A, Awaited<ReturnType<E>>> : never : never;
 "#;
 
+/// Check the staged sources and identify the checker for the build's record.
 pub(crate) fn types(
     checker: &Path,
     stage: &Path,
@@ -36,6 +40,21 @@ pub(crate) fn types(
     roots: Option<&crate::snapshot::PackageRoots>,
     work: &crate::snapshot::CheckerWork,
 ) -> Result<ToolDigest, BuildError> {
+    run(checker, stage, req, source, output, roots, work)?;
+    let name = if is_bun(checker) { "bun" } else { "tsc" };
+    tool_digest(name, checker, output)
+}
+
+/// Check the staged sources. This calls `output` once, after it has written its files.
+pub(crate) fn run(
+    checker: &Path,
+    stage: &Path,
+    req: &BuildRequest<'_>,
+    source: &str,
+    output: &ToolOutput<'_>,
+    roots: Option<&crate::snapshot::PackageRoots>,
+    work: &crate::snapshot::CheckerWork,
+) -> Result<(), BuildError> {
     let stem = req.entry_file.strip_suffix(".ts").unwrap_or(req.entry_file);
     let mut harness = format!(
         "import * as app from {};\n",
@@ -72,6 +91,10 @@ pub(crate) fn types(
             "__exact_tsconfig.json",
         ])
         .current_dir(stage);
+    // Bun checks as fast without the record.
+    if work.kept && !bun {
+        command.args(["--incremental", "--tsBuildInfoFile", CHECK_RECORD]);
+    }
     // Small checks mostly parse the same standard library. Keep the native
     // compiler from scheduling a machine's worth of workers and repeatedly
     // collecting that live graph before the one-shot process exits.
@@ -132,7 +155,7 @@ pub(crate) fn types(
             ));
         }
     }
-    tool_digest(if bun { "bun" } else { "tsc" }, checker, output)
+    Ok(())
 }
 
 /// The options of every check, for the staged `files`.

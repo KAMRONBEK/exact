@@ -380,9 +380,12 @@ impl From<BuildError> for String {
     }
 }
 
+/// The code of a refusal by the file system.
+const IO_ERROR: &str = "contract-ts-io";
+
 impl From<std::io::Error> for BuildError {
     fn from(e: std::io::Error) -> Self {
-        Self::new("contract-ts-io", e.to_string())
+        Self::new(IO_ERROR, e.to_string())
     }
 }
 

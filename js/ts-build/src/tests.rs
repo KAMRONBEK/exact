@@ -1313,3 +1313,71 @@ fn seeded_workspace_link_respects_mounts_and_member_boundaries() {
     fs::write(&table, "import '../outside'").unwrap();
     refused();
 }
+
+#[test]
+fn a_kept_stage_has_the_files_of_a_new_one() {
+    fn tree(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                tree(root, &path, out);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().to_owned();
+                out.insert(rel, fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |name: &str, text: &str| {
+        fs::create_dir_all(app.join(name).parent().unwrap()).unwrap();
+        fs::write(app.join(name), text).unwrap();
+    };
+    let mut cache = snapshot::StageCache::default();
+    let mut stage = || {
+        let fresh = snapshot::stage(app, "app.ts", None, None, None).unwrap();
+        let kept = snapshot::stage_cached(app, "app.ts", None, None, Some(&mut cache)).unwrap();
+        let [mut expected, mut found] = [BTreeMap::new(), BTreeMap::new()];
+        tree(fresh.path(), fresh.path(), &mut expected);
+        tree(kept.path(), kept.path(), &mut found);
+        assert_eq!(found, expected);
+        // What the tools leave must not reach the next build.
+        fs::create_dir(kept.path().join("__exact_web")).unwrap();
+        fs::write(kept.path().join("__exact_web/index.mjs"), "").unwrap();
+        let path = kept.path().to_owned();
+        let files = kept.digests.clone();
+        cache.keep(kept, files);
+        path
+    };
+    write(
+        "app.ts",
+        "export { word } from './word';\nimport './data.json';\n",
+    );
+    write("word.js", "export const word = 'one';\n");
+    write("data.json", "{}");
+    let path = stage();
+    let written = |name: &str| fs::metadata(path.join(name)).unwrap().modified().unwrap();
+    let before = written("data.json");
+    write("word.js", "export const word = 'two';\n");
+    assert_eq!(stage(), path);
+    assert_eq!(written("data.json"), before, "an unchanged file stays");
+    // This source now answers the import in place of the other.
+    write("word.ts", "export const word = 'three';\n");
+    stage();
+    fs::remove_file(app.join("word.js")).unwrap();
+    stage();
+    // The system cleared its folder for temporary files.
+    fs::remove_file(path.join("word.ts")).unwrap();
+    assert_eq!(stage(), path);
+    // A file system can take both names for one file.
+    fs::rename(app.join("word.ts"), app.join("Word.ts")).unwrap();
+    write("app.ts", "export { word } from './Word';\n");
+    stage();
+    // A folder takes the name of a file.
+    write("lib", "");
+    write("app.ts", "import './lib';\n");
+    stage();
+    fs::remove_file(app.join("lib")).unwrap();
+    write("lib/index.ts", "export {};\n");
+    stage();
+}

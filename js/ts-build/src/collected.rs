@@ -71,7 +71,7 @@ pub fn check_collected_with_direct(
         grants: Default::default(),
         mode: BuildMode::Release,
     };
-    check::types(
+    check::run(
         checker,
         &stage,
         &req,
