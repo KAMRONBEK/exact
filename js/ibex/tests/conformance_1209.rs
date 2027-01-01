@@ -1110,6 +1110,9 @@ fn seeded_package_string_compilation_requires_the_profile_denial() {
             denied("eval", eval, "capability-lockdown mode");
             const reason = "capability-safe mode";
             denied("Function", Function, reason);
+            denied("empty probe", () => new Function(""), reason);
+            const own = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+            if (!own({ a: 1 }, "a") || own({}, "a")) errors.push("bound call");
             for (const fn of [function plain(){}, async function task(){},
                               function* iter(){}, async function* stream(){}]) {
                 const proto = Object.getPrototypeOf(fn);

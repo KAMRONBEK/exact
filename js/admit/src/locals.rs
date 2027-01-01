@@ -1,3 +1,5 @@
+mod compiler;
+
 use oxc_allocator::Allocator;
 use oxc_ast::{
     ast::{
@@ -201,12 +203,38 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
     };
     for node in nodes.iter() {
         let span = match node.kind() {
+            AstKind::BindingIdentifier(id)
+                if locals.confined
+                    && id.name == "constructor"
+                    && compiler::simple_binding(nodes.parent_kind(node.id())) =>
+            {
+                locals.confined_reads.insert(id.span.start as usize);
+                continue;
+            }
+            AstKind::IdentifierReference(id)
+                if locals.confined
+                    && id.name == "constructor"
+                    && !matches!(
+                        nodes.parent_kind(node.id()),
+                        AstKind::AssignmentTargetPropertyIdentifier(_)
+                    )
+                    && id
+                        .reference_id
+                        .get()
+                        .and_then(|r| scoping.get_reference(r).symbol_id())
+                        .is_some_and(|symbol| {
+                            compiler::simple_binding(nodes.kind(scoping.symbol_declaration(symbol)))
+                        }) =>
+            {
+                locals.confined_reads.insert(id.span.start as usize);
+                continue;
+            }
             AstKind::IdentifierReference(id)
                 if locals.confined
                     && matches!(id.name.as_str(), "Function" | "globalThis")
                     && built.semantic.is_unresolved_reference(node.id())
                     && match id.name.as_str() {
-                        "Function" => compiler_alias(&built.semantic, node.id()).is_some(),
+                        "Function" => compiler::function_read(&built.semantic, node.id()).is_some(),
                         _ => guest_slot(&built.semantic, node.id()).is_some(),
                     } =>
             {
@@ -458,28 +486,6 @@ fn unmodified(sem: &Semantic<'_>, name: &str) -> bool {
         .root_unresolved_references()
         .get(name)
         .is_some_and(|refs| refs.iter().all(|&r| !scopes.get_reference(r).is_write()))
-}
-
-// The alias cannot escape. Only the confined VM sees the construction,
-// where compiling strings raises the catchable error used by JIT probes.
-fn compiler_alias(sem: &Semantic<'_>, id: NodeId) -> Option<()> {
-    let nodes = sem.nodes();
-    let AstKind::VariableDeclarator(d) = nodes.parent_kind(id) else {
-        return None;
-    };
-    let symbol = d.id.get_binding_identifier()?.symbol_id.get()?;
-    let scopes = sem.scoping();
-    let [use_id] = scopes.get_resolved_reference_ids(symbol) else {
-        return None;
-    };
-    let read = scopes.get_reference(*use_id).node_id();
-    let AstKind::NewExpression(new) = nodes.parent_kind(read) else {
-        return None;
-    };
-    (new.callee.node_id() == read
-        && scopes.symbol_redeclarations(symbol).is_empty()
-        && nodes.ancestor_kinds(id).any(|p| p.is_function_like()))
-    .then_some(())
 }
 
 // Match only these guest slots and calls. A prefix could also grant access

@@ -120,6 +120,11 @@ fn symbol_keys_cannot_select_a_formatter() {
 #[test]
 fn confined_data_and_disabled_compiler_stay_in_the_guest() {
     for src in [
+        "const own = Function.prototype.call.bind(Object.prototype.hasOwnProperty)",
+        "const apply = Function.prototype.apply",
+        "const bind = Function.prototype.bind",
+        "try { new Function('') } catch {}",
+        "function probe(){try { return new Function(''), !0 } catch { return !1 }}",
         "function probe(){let F = Function; return new F('')}",
         "var t; (t = globalThis).__zod_globalConfig ?? (t.__zod_globalConfig = {});",
         "const registry = globalThis.__zod_globalRegistry",
@@ -141,6 +146,19 @@ fn confined_data_and_disabled_compiler_stay_in_the_guest() {
     }
     for src in [
         "new Function('')",
+        "try { new Function('return 1') } catch {}",
+        "try { new Function(code) } catch {}",
+        "try { returnValue(new Function('')) } catch {}",
+        "try { new Function('') } finally {}",
+        "try { function f(){ new Function('') } } catch {}",
+        "Function('')",
+        "const alias = Function",
+        "use(Function)",
+        "Function['prototype'].call",
+        "Function.prototype['apply']",
+        "Function.prototype.call = f",
+        "Function.prototype",
+        "Function.call(null, code)",
         "function probe(){return Function('')}",
         "function probe(){let F = Function; return F}",
         "const registry = globalThis.crypto",
@@ -311,4 +329,43 @@ fn seeded_dispatch_requires_every_call_to_rule_out_a_formatter() {
             "{changed}"
         );
     }
+}
+
+#[test]
+fn seeded_constructor_bindings_end_at_their_lexical_scope() {
+    for src in [
+        "const wrap = (params, constructor) => key => constructor(key, params)",
+        "function f(make){ const constructor = make; return constructor() }",
+        "function f(make){ constructor = make; var constructor; return constructor() }",
+    ] {
+        let bundle = Bundle::confined_stateless(src).unwrap();
+        assert!(
+            bundle
+                .admit_segment(0..src.len(), NodeModules, Default::default())
+                .is_ok(),
+            "{src}"
+        );
+    }
+    for src in [
+        "function f(constructor){} constructor()",
+        "function f(){ { let constructor = make; } constructor() }",
+        "function f(x = constructor){ var constructor = make }",
+        "function f({constructor}){ return constructor }",
+        "const {constructor: make} = obj",
+        "function f(constructor){ ({constructor} = obj) }",
+        "function f(constructor){ return x['constructor'] }",
+    ] {
+        let bundle = Bundle::confined_stateless(src).unwrap();
+        assert!(
+            bundle
+                .admit_segment(0..src.len(), NodeModules, Default::default())
+                .is_err(),
+            "{src}"
+        );
+    }
+    let src = "function f(constructor){ return ({}).constructor }";
+    let err = Bundle::new(src)
+        .admit_segment(0..src.len(), NodeModules, Default::default())
+        .unwrap_err();
+    assert!(err.findings.iter().any(|f| f.symbol == ".constructor"));
 }

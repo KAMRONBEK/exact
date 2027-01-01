@@ -243,6 +243,13 @@ fn inspect(
     let base = range.start;
     let src = &bundle.src[range];
     let package = origin == ModuleOrigin::NodeModules;
+    let confined_read = |start: usize| {
+        package
+            && bundle
+                .locals
+                .get()
+                .is_some_and(|p| p.confined_reads.contains(&(base + start)))
+    };
     let whole_module = src.len() == bundle.src.len();
     let mut report = AdmissionReport {
         runtime_keys: Vec::new(),
@@ -528,12 +535,7 @@ fn inspect(
             }
         }
 
-        if package
-            && bundle
-                .locals
-                .get()
-                .is_some_and(|p| p.confined_reads.contains(&(base + tok.start)))
-        {
+        if confined_read(tok.start) {
             report.runtime_keys.push(tok.line);
             i += 1;
             continue;
@@ -611,6 +613,10 @@ fn inspect(
         if matches!(&tok.kind, TokKind::Ident(id) if id == "new")
             && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokKind::Ident(f)) if f == "Function")
         {
+            if confined_read(tokens[i + 1].start) {
+                i += 1;
+                continue;
+            }
             refuse(
                 "new Function".into(),
                 tokens[i + 1].end,
@@ -662,8 +668,7 @@ fn inspect(
             i += 1;
             continue;
         }
-        // Only a class element's `constructor(...)` defines a method. Any other bare use can
-        // reach a function constructor.
+        // Confined local bindings were handled above. A class constructor defines a method.
         if matches!(&tok.kind, TokKind::Ident(id) if id == "constructor") {
             let prev_is_expr_op = i > 0
                 && matches!(
