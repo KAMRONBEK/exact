@@ -4,9 +4,11 @@ import { instrument } from './inject.mjs';
 import { hash, recordedFrame } from '../../../gpu/ring/ring.mjs';
 import { encodeFrame, decodeFrame } from '../../../gpu/ring/tests/frame-codec.mjs';
 
+const host = await readFile(new URL('../host.mjs', import.meta.url), 'utf8');
+
 async function capture(seed = '') {
   const source = (await readFile(new URL('../worker.mjs', import.meta.url), 'utf8')).replace('PAGE_START', '{ bodies: 1 }');
-  const { worker } = instrument('', source, seed);
+  const { worker } = instrument(host, source, seed);
   const draw = worker.slice(worker.indexOf('async function draw('), worker.indexOf('const schedule ='));
   const bytes = encodeFrame({ commands: [{ name: 'EndRenderPass' }], bytes: new Uint8Array(64) });
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -36,7 +38,7 @@ test('capturing the live form is refused by the recorded-frame acceptance', asyn
 
 async function copyProbes(seed = '') {
   const source = (await readFile(new URL('../worker.mjs', import.meta.url), 'utf8')).replace('PAGE_START', '{ bodies: 1 }');
-  const { worker } = instrument('', source, '');
+  const { worker } = instrument(host, source, '');
   const fixed = await readFile(new URL('./fix2.mjs', import.meta.url), 'utf8');
   const w = { memory: new WebAssembly.Memory({ initial: 1 }), output: () => 32, output_len: () => 256, output_arena_len: () => 128 };
   const slice = Uint8Array.prototype.slice;

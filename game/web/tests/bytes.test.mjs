@@ -132,7 +132,7 @@ test('check picture glue rebases every asset fetch and refuses an unchanged seed
   const checked = pictureCheck(source);
   assert.match(checked, /new URL\(`\.\.\/assets\/\$\{name\}`/);
   assert.doesNotMatch(checked, /new URL\(`\.\/assets\//);
-  assert.throws(() => pictureCheck(source.replace('`./assets/${name}`', '`../assets/${name}`')), /picture check did not rebase/);
+  assert.throws(() => pictureCheck(source.replace('`./assets/${name}`', '`../assets/${name}`')), /seed source missing: the check page looks for `\.\/assets/);
 });
 
 test('disk capacity uses available blocks and never rounds a refusal up to the limit', async () => {
