@@ -144,7 +144,7 @@ impl<'a> Bundle<'a> {
         self.intl_for_host(false)
     }
 
-    /// Skip Locale on hosts that supply it and report the first remaining unsupported use.
+    /// Skip Locale and DisplayNames on hosts that supply them and report the first remaining unsupported use.
     pub fn intl_for_host(&self, locale: bool) -> (bool, Option<&Finding>) {
         if self.locals.get().is_none() && !locals::might_use_intl(self.src) {
             return (false, None);
@@ -181,11 +181,11 @@ fn intl_remedy(symbol: &str) -> &'static str {
     match symbol {
         "Intl.Locale" => {
             "This carrier cannot infer likely regions. Use Intl.Locale in a \
-                bundled app on iOS or macOS, or import a direct function from exact:app."
+                bundled app on iOS, macOS or Android, or import a direct function from exact:app."
         }
         "Intl.DisplayNames" => {
-            "For localized names, import a direct function from exact:app. \
-                On iOS and macOS, see the language picker in the Swift guide."
+            "Use Intl.DisplayNames in a bundled app on iOS, macOS or Android, \
+                or import a direct function from exact:app for localized names."
         }
         _ => INTL_UNAVAILABLE,
     }

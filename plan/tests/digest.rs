@@ -220,7 +220,9 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
 
 #[test]
 fn a_fixed_product_omits_the_prelude_parts_that_its_links_name() {
-    use product::code_links::{header, NO_DIGEST, NO_LOCALE, NO_NORMALIZE, NO_URL};
+    use product::code_links::{
+        header, NO_DIGEST, NO_DISPLAY_NAMES, NO_LOCALE, NO_NORMALIZE, NO_URL,
+    };
     let linked = |omitted: &str| {
         let selection = product::Selection::fixed(&[header(false), omitted].concat());
         [
@@ -228,13 +230,15 @@ fn a_fixed_product_omits_the_prelude_parts_that_its_links_name() {
             selection.digest,
             selection.normalize,
             selection.locale,
+            selection.display_names,
         ]
     };
-    assert_eq!(linked(""), [true; 4]);
-    assert_eq!(linked(NO_URL), [false, true, true, true]);
-    assert_eq!(linked(NO_DIGEST), [true, false, true, true]);
-    assert_eq!(linked(NO_NORMALIZE), [true, true, false, true]);
-    assert_eq!(linked(NO_LOCALE), [true, true, true, false]);
+    assert_eq!(linked(""), [true; 5]);
+    assert_eq!(linked(NO_URL), [false, true, true, true, true]);
+    assert_eq!(linked(NO_DIGEST), [true, false, true, true, true]);
+    assert_eq!(linked(NO_NORMALIZE), [true, true, false, true, true]);
+    assert_eq!(linked(NO_LOCALE), [true, true, true, false, true]);
+    assert_eq!(linked(NO_DISPLAY_NAMES), [true, true, true, true, false]);
 }
 
 #[test]

@@ -1023,9 +1023,18 @@ fn a_fixed_build_holds_normalize_only_for_a_program_that_names_it() {
     let target = root.join("target/ibex-links");
     std::fs::create_dir_all(&target).unwrap();
     let path = target.join("links.rs");
-    for (call, expected) in [
-        ("text.trim()", "undefined"),
-        ("new Intl.Locale(text.normalize()).language", "function"),
+    for (call, expected, names) in [
+        ("text.trim()", "undefined", "no"),
+        (
+            "new Intl.Locale(text.normalize()).language",
+            "function",
+            "no",
+        ),
+        (
+            "new Intl.DisplayNames('en', {type:'region'}).of(text)",
+            "undefined",
+            "yes",
+        ),
     ] {
         let source = format!("export function check(text) {{ return {call}; }}");
         let module = compile_module("use.js", &source).unwrap();
@@ -1042,6 +1051,7 @@ fn a_fixed_build_holds_normalize_only_for_a_program_that_names_it() {
             .current_dir(&root)
             .env("EXACT_CORE_LINKS", &path)
             .env("EXACT_EXPECTED_NORMALIZE", expected)
+            .env("EXACT_EXPECTED_NAMES", names)
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&output.stdout);
@@ -1060,6 +1070,7 @@ fn seeded_digest_links_require_a_granted_call() {
         fixed_links(body, grants)
             .replace(NO_NORMALIZE, "")
             .replace(exact_plan::code_links::NO_LOCALE, "")
+            .replace(exact_plan::code_links::NO_DISPLAY_NAMES, "")
     };
     let crypto = StatelessGrants::CRYPTO_RANDOM;
     let digest = "return crypto.subtle.digest(key, new Uint8Array(1))";

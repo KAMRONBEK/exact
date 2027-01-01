@@ -5,8 +5,22 @@ use std::{env, process::Command};
 
 fn main() {
     let selection = product::selected("../../plan");
-    println!("cargo:rustc-check-cfg=cfg(apple_locale)");
-    if !selection.locale || env::var("CARGO_CFG_TARGET_VENDOR").unwrap() != "apple" {
+    println!("cargo:rustc-check-cfg=cfg(system_locale)");
+    println!("cargo:rustc-check-cfg=cfg(system_display_names)");
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if !matches!(os.as_str(), "ios" | "macos" | "android") {
+        return;
+    }
+    let mut sources = vec!["Language.swift"];
+    if selection.locale {
+        println!("cargo:rustc-cfg=system_locale");
+        sources.push("Locale.swift");
+    }
+    if selection.display_names {
+        println!("cargo:rustc-cfg=system_display_names");
+        sources.push("DisplayNames.swift");
+    }
+    if os == "android" || sources.len() == 1 {
         return;
     }
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
@@ -14,7 +28,7 @@ fn main() {
         "x86_64" => "x86_64",
         _ => return,
     };
-    let (sdk, platform) = match env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
+    let (sdk, platform) = match os.as_str() {
         "macos" => ("macosx", "macosx13.0"),
         "ios" if env::var("TARGET").unwrap().ends_with("-sim") || arch == "x86_64" => {
             ("iphonesimulator", "ios16.0-simulator")
@@ -23,7 +37,9 @@ fn main() {
         _ => return,
     };
     let out = env::var("OUT_DIR").unwrap();
-    println!("cargo:rerun-if-changed=Locale.swift");
+    for source in &sources {
+        println!("cargo:rerun-if-changed={source}");
+    }
     let status = Command::new("xcrun")
         .args([
             "--sdk",
@@ -35,10 +51,11 @@ fn main() {
             "-Osize",
             "-emit-library",
             "-static",
-            "Locale.swift",
+            "-whole-module-optimization",
             "-o",
             &format!("{out}/libexact_locale.a"),
         ])
+        .args(sources)
         .status()
         .expect("compile the Foundation locale binding");
     assert!(status.success());
@@ -47,5 +64,4 @@ fn main() {
         println!("cargo:rustc-link-search=native=/usr/lib/swift");
     }
     println!("cargo:rustc-link-lib=static=exact_locale");
-    println!("cargo:rustc-cfg=apple_locale");
 }

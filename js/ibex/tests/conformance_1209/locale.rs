@@ -1,6 +1,6 @@
 use super::*;
 
-#[cfg(apple_locale)]
+#[cfg(system_locale)]
 #[test]
 fn locale_reaches_every_native_realm() {
     let module = compile_module(
@@ -31,7 +31,7 @@ fn locale_reaches_every_native_realm() {
     check_restored(&module, expected);
 }
 
-#[cfg(apple_locale)]
+#[cfg(system_locale)]
 fn check_restored(module: &CompiledModule, expected: Value) {
     let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
     for _ in 0..2 {
@@ -50,13 +50,22 @@ fn locale_links_require_the_global_and_constructor() {
     assert!(!selected("return text.trim()"));
     assert!(!selected("return typeof Intl"));
     assert!(!selected("return text.Locale"));
+    let names = |body| {
+        !fixed_links(body, StatelessGrants::CLOCK)
+            .contains(exact_plan::code_links::NO_DISPLAY_NAMES)
+    };
+    assert!(!names("return new Intl.Locale(text).language"));
+    assert!(!names("return text.DisplayNames"));
+    let call = "return new Intl['DisplayNames']('en', {type:'language'}).of(text)";
+    assert!(names(call));
+    assert!(!selected(call));
     assert!(selected("return new Intl.Locale(text).language"));
     assert!(selected(
         "return new Intl['Locale'](text).maximize().region"
     ));
 }
 
-#[cfg(apple_locale)]
+#[cfg(system_locale)]
 #[test]
 fn locale_keeps_web_prototypes() {
     let module = compile_module(
@@ -80,7 +89,7 @@ fn locale_keeps_web_prototypes() {
     check_restored(&module, Value::str("ja"));
 }
 
-#[cfg(apple_locale)]
+#[cfg(system_locale)]
 #[test]
 fn locale_canonicalizes_and_copies_explicit_subtags() {
     let module = compile_module("tags.js", r#"
@@ -101,7 +110,7 @@ fn locale_canonicalizes_and_copies_explicit_subtags() {
     });
 }
 
-#[cfg(apple_locale)]
+#[cfg(system_locale)]
 #[test]
 fn locale_refuses_unsupported_options() {
     let module = compile_module(
@@ -122,7 +131,7 @@ fn locale_refuses_unsupported_options() {
     });
 }
 
-#[cfg(all(feature = "intl", apple_locale))]
+#[cfg(all(feature = "intl", system_locale))]
 #[test]
 fn locale_and_postcard_formatters_share_intl() {
     use exact_js_intl_pack::{pack_base, PackFilter};
@@ -160,15 +169,117 @@ fn locale_and_postcard_formatters_share_intl() {
 
 #[cfg(target_os = "macos")]
 pub(super) fn check_fixed_product(linked: bool) {
-    assert_eq!(cfg!(apple_locale), linked);
+    let names = std::env::var("EXACT_EXPECTED_NAMES").unwrap() == "yes";
+    assert_eq!(
+        (cfg!(system_locale), cfg!(system_display_names)),
+        (linked, names)
+    );
     let module = compile_module(
         "type.js",
-        "export function check() { return typeof Intl === 'undefined' ? '' : new Intl.Locale('ja').maximize().region; }",
-    ).unwrap();
+        r#"export function check() {
+          if (typeof Intl === "undefined") return ""
+          const region = Intl.Locale ? new Intl.Locale("ja").maximize().region : ""
+          const name = Intl.DisplayNames ? new Intl.DisplayNames("en",{type:"region"}).of("JP") : ""
+          return region + name
+        }"#,
+    )
+    .unwrap();
+    let expected = [
+        if linked { "JP" } else { "" },
+        if names { "Japan" } else { "" },
+    ]
+    .concat();
     each_native_realm(&module, |call| {
-        assert_eq!(
-            call("check").unwrap(),
-            Value::str(if linked { "JP" } else { "" })
-        );
+        assert_eq!(call("check").unwrap(), Value::str(&expected));
+    });
+}
+
+#[cfg(all(system_locale, system_display_names))]
+#[test]
+fn locale_picker_resolves_names_and_preserves_options_in_every_realm() {
+    let module = compile_module(
+        "picker.js",
+        r#"
+        const locales = ["qaa", new Intl.Locale("en-u-nu-latn"), "de"]
+        const names = new Intl.DisplayNames(locales, {type:"language"})
+        export function check() {
+            const l = new Intl.Locale("ja").maximize()
+            const r = new Intl.DisplayNames(locales, {type:"region"})
+            const c = new Intl.DisplayNames(locales, {type:"currency"})
+            const s = new Intl.DisplayNames(locales, {type:"script"})
+            const o = names.resolvedOptions()
+            o.locale = "de"
+            return [names.of(l.language),r.of(l.region),s.of(l.script),c.of("jpy"),
+                names.resolvedOptions().locale,o.style,o.type,o.fallback,o.languageDisplay,
+                "languageDisplay" in c.resolvedOptions(),r.of("QM"),c.of("QQQ")].join("|")
+        }
+    "#,
+    )
+    .unwrap();
+    let expected = Value::str(
+        "Japanese|Japan|Japanese|Japanese Yen|en|long|language|code|dialect|false|QM|QQQ",
+    );
+    each_native_realm(&module, |call| assert_eq!(call("check").unwrap(), expected));
+    check_restored(&module, expected);
+}
+
+#[cfg(system_display_names)]
+#[test]
+fn locale_names_negotiate_the_whole_list_and_distinguish_missing_codes() {
+    let module = compile_module("options.js", r#"
+        export function check() {
+            const D = Intl.DisplayNames
+            const a = []
+            for (const [type, code] of [["region","QM"],["language","qaa"],["script","Qaaa"],["currency","QQQ"]]) {
+                const n = new D("en", {type, fallback:"none", style:"short"})
+                a.push(n.of(code) === undefined, n.resolvedOptions().style)
+            }
+            const locales = { length:3, 0:"qaa", 2:"de-AT-u-nu-latn" }
+            const n = new D(locales, {type:"language", localeMatcher:"lookup",
+                languageDisplay:"standard", style:"narrow"})
+            const o = n.resolvedOptions()
+            return a.concat([n.of("ja"),o.locale,o.languageDisplay,o.style,
+                new D("zh-TW", {type:"region"}).resolvedOptions().locale,
+                D.supportedLocalesOf(["qaa","DE","de","fr-u-nu-latn"]).join(",")]).join("|")
+        }
+    "#).unwrap();
+    each_native_realm(&module, |call| {
+        assert_eq!(call("check").unwrap(), Value::str("true|short|true|short|true|short|true|short|Japanisch|de-AT|standard|narrow|zh-TW|de,fr-u-nu-latn"));
+    });
+}
+
+#[cfg(system_display_names)]
+#[test]
+fn locale_names_reject_bad_arguments_and_propagate_getter_errors() {
+    let module = compile_module(
+        "errors.js",
+        r#"
+        export function check() {
+            const D = Intl.DisplayNames
+            const n = new D("en", {type:"region"})
+            const failures = []
+            function expect(cls, f) {
+                try { f(); failures.push("returned") }
+                catch (e) { if (!(e instanceof cls)) failures.push(e.name) }
+            }
+            for (const f of [() => D("en",{type:"region"}), () => new D("en"),
+                () => new D("en",{}), () => new D(null,{type:"script"}),
+                () => new D(["de",3],{type:"language"}), () => n.of(Symbol()),
+                () => n.of.call({}, "US"), () => n.resolvedOptions.call({})]) expect(TypeError, f)
+            for (const key of ["style","type","fallback","localeMatcher","languageDisplay"])
+                expect(RangeError, () => new D("en", {type:"region", [key]:"bad"}))
+            for (const [type, code] of [["region","USA"],["language","en-x-private"],
+                    ["script","latin"],["currency","€€€"]])
+                expect(RangeError, () => new D("en",{type, fallback:"none"}).of(code))
+            for (const tag of ["de_AT", "en-t-12", "en-t-de-abc", "en-t-h0", "en-t-abcd"])
+                expect(RangeError, () => new D(["en",tag],{type:"language"}))
+            expect(SyntaxError, () => new D("en",{get type(){throw new SyntaxError()}}))
+            return failures.join("|")
+        }
+    "#,
+    )
+    .unwrap();
+    each_native_realm(&module, |call| {
+        assert_eq!(call("check").unwrap(), Value::str(""))
     });
 }

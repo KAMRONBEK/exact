@@ -1257,13 +1257,9 @@ if (typeof navigator !== "undefined") { kind = typeof navigator.userAgent; }"#;
 
 #[test]
 fn locale_provider_does_not_admit_other_intl_uses() {
-    let picker = "const l = new Intl.Locale(tag).maximize();";
+    let picker = "const l = new Intl.Locale(tag).maximize(); new Intl.DisplayNames(['en'], {type:'language'}).of(l.language);";
     assert_eq!(Bundle::new(picker).intl_for_host(true), (true, None));
     for (call, expected) in [
-        (
-            "new Intl.DisplayNames(['en'], {type:'language'})",
-            "Intl.DisplayNames",
-        ),
         ("n.toLocaleString()", "toLocaleString"),
         ("new Intl.NumberFormat()", "Intl.NumberFormat"),
     ] {

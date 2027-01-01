@@ -874,7 +874,7 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
         };
         let start = node.span().start as usize;
         let reason = super::intl_remedy(&symbol);
-        let locale = symbol == "Intl.Locale";
+        let locale = matches!(symbol.as_str(), "Intl.Locale" | "Intl.DisplayNames");
         if locale && locals.locale.is_some() {
             continue;
         }

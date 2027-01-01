@@ -575,7 +575,7 @@ impl IbexEngine {
             .map_err(|e| self.map_vm_error(e, Some(&init_vm)))?;
             prelude_slots.extend(intl_slots);
         }
-        #[cfg(apple_locale)]
+        #[cfg(any(system_locale, system_display_names))]
         crate::web_events::locale::install(&mut init_vm, verified.ibc)
             .map_err(|e| self.map_vm_error(e, Some(&init_vm)))?;
         let turn_slot = if self.turn_host.is_some() {
@@ -814,7 +814,7 @@ impl IbexEngine {
             crate::intl::install_intl_globals(&mut vm, crate::intl::IntlMode::Live(provider))
                 .map_err(|e| self.map_vm_error(e, Some(&vm)))?;
         }
-        #[cfg(apple_locale)]
+        #[cfg(any(system_locale, system_display_names))]
         crate::web_events::locale::install(&mut vm, ibc_bytes)
             .map_err(|e| self.map_vm_error(e, Some(&vm)))?;
         if let Some(binding) = &self.turn_host {

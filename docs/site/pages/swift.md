@@ -684,13 +684,11 @@ A `Rows<T>` parameter passed to a direct function (and any `RowRef` read from it
 
 ## Localize a language picker
 
-On iOS and macOS, use `new Intl.Locale(tag).maximize()` in `app.ts` to fill in a missing script or region. For example, `ja` expands to `ja-Jpan-JP` and `en-GB` keeps its explicit region. Use `minimize()` to remove likely subtags. An invalid tag throws `RangeError`.
+A language picker can use the device's locale data directly from bundled `app.ts` on iOS, macOS and Android. It needs no `app.swift` or bundled list of names. On the web the browser supplies the same calls.
 
-The native constructor takes a tag or another `Intl.Locale`. It uses Foundation to canonicalize the tag. Pass an explicit region in the tag, as in `new Intl.Locale("en-GB")`. A second argument other than `undefined` throws `TypeError` because native calls do not support constructor options.
+Use `maximize()` to fill in likely subtags. For example, `ja` expands to `ja-Jpan-JP`, `zh-Hant` gets the region `TW`, and `en-GB` keeps its explicit region. Use `minimize()` to remove likely subtags. The native `Intl.Locale` constructor takes a tag or another locale. An invalid tag throws `RangeError`. Pass the region in the tag because a second argument other than `undefined` throws `TypeError`.
 
-Native `app.ts` still needs a direct Swift function for the localized names that `Intl.DisplayNames` supplies on the web. Pass the currency separately because a language tag does not specify which currency to show. Foundation reads the system's locale data.
-
-Use a one-row table to return several strings at once. Create these files in a new folder.
+Create these files in a new folder. The picker names JPY explicitly because a language tag alone cannot tell you which currency to show.
 
 ```json app.json
 {
@@ -708,48 +706,46 @@ type Labels = {
 
 component App:
   state lang = "en"
-  resource ja = caption("ja", lang, "JPY") as shape string
+  resource ja = labels("ja", lang) as shape Labels
   action german:
     lang = "de"
   view:
     column padding=20 gap=10:
-      text ja testId="japan"
+      text `${ja.language} / ${ja.region} / ${ja.currency}` testId="japan"
       button "Deutsch" press=german testId="de"
 ```
 
-```swift app.swift
-import ExactApp
-import ExactTypes
-import Foundation
-
-func labels(_ code: String, _ region: String, _ displayLanguage: String, _ currency: String) throws -> Table<Labels> {
-  let display = Locale(identifier: displayLanguage)
-  let english = Locale(identifier: "en")
-  var rows = TableBuilder<Labels>(capacity: 1)
-  try rows.push(Labels(
-    language: display.localizedString(forLanguageCode: code)
-      ?? english.localizedString(forLanguageCode: code) ?? code,
-    region: display.localizedString(forRegionCode: region)
-      ?? english.localizedString(forRegionCode: region) ?? region,
-    currency: display.localizedString(forCurrencyCode: currency)
-      ?? english.localizedString(forCurrencyCode: currency) ?? currency
-  ))
-  return rows.finish()
-}
-
-let exactApp = exactExport(direct: "labels")
-```
-
 ```ts app.ts
-import { labels } from "exact:app"
-export function caption(tag: string, lang: string, currency: string): string {
+export function labels(tag: string, displayLanguage: string) {
   const locale = new Intl.Locale(tag).maximize()
-  const row = labels(locale.language, locale.region ?? "", lang, currency).get(0)
-  return [row.language, row.region, row.currency].join(' / ')
+  const names = (type: 'language' | 'region' | 'currency', code: string) =>
+    new Intl.DisplayNames([displayLanguage, 'en'], {type}).of(code) ?? code
+  return {
+    language: names('language', locale.language),
+    region: locale.region ? names('region', locale.region) : '',
+    currency: names('currency', 'JPY'),
+  }
 }
 ```
 
-The first row reads `Japanese / Japan / Japanese Yen`. Press **Deutsch** to see `Japanisch / Japan / Japanischer Yen`. When Foundation returns no name, the helper tries English and then the code. Wording can vary by system version.
+The first row reads `Japanese / Japan / Japanese Yen`. Press **Deutsch** to see `Japanisch / Japan / Japanischer Yen`.
+
+`Intl.DisplayNames` chooses one available display locale in the order given. If none matches, it uses the system default. `resolvedOptions().locale` gives the choice. To name a script, use `new Intl.DisplayNames("en", {type: "script"}).of("Latn")`. A missing name returns the code by default. Set `fallback: "none"` to get `undefined` instead. A malformed code still throws `RangeError`.
+
+The system supplies the wording. Android uses ICU's short names for `short` and `narrow` where available. Foundation supplies one width and one local form for a language tag. For example, English can show “United States” even for `short`, and “English (United Kingdom)” for `en-GB`.
+
+For a comparison with Chrome 159, the picker maximized and minimized 46 tags and named each language, region, script and JPY in English, German, Arabic and French. All minimized tags and currency names agreed. The iOS simulator and macOS 27.3.1 agreed on all 1,104 values. The table lists where Foundation and Android 9 ICU differed from Chrome. Wording can change with the OS version.
+
+| Input | System result | Chrome result |
+| --- | --- | --- |
+| `Hant` in `zh-Hant`, `zh-HK` and `yue`, Foundation and Android | Traditional Han, Traditionelles Chinesisch, الهان التقليدية, sinogrammes traditionnels | Traditional, Traditionell, التقليدية, traditionnel |
+| `Hans` in `zh-CN`, Foundation and Android | Simplified Han, Vereinfachtes Chinesisch, الهان المبسطة, sinogrammes simplifiés | Simplified, Vereinfacht, المبسطة, simplifié |
+| `ur` in Foundation | `ur-Aran-PK` with Nastaliq, Nastaliq, نستعليق, nastaliq | `ur-Arab-PK` with Arabic, Arabisch, العربية, arabe |
+| `CN` in Foundation | China mainland, “China, Festland”, بر الصين الرئيسي, Chine continentale | China, China, الصين, Chine |
+| `yue` and `HK` in Arabic in Foundation | الكانتونية and هونج كونج | الكَنْتُونية and هونغ كونغ |
+| `TR` in English on Android | Turkey | Türkiye |
+| `nb` in German and Arabic on Android | Norwegisch Bokmål and بوكمول النرويجية | Norwegisch (Bokmål) and النرويجية بوكمال |
+| `Deva` and `VN` in French on Android | dévanâgarî and Vietnam | dévanagari and Viêt Nam |
 
 ## Minimum system versions
 

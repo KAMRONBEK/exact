@@ -132,7 +132,7 @@ pub(super) fn resolve_for_host(
         let expected =
             remaining_sources(declarations.widget_sources.as_ref().unwrap_or(plan), &own);
         let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
-        let env = if target == "ios" {
+        let env = if matches!(target, "ios" | "android") {
             env.with_system_locale()
         } else {
             env

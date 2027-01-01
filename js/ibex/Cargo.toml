@@ -48,6 +48,9 @@ ibex-vm = { workspace = true, features = ["web-apis"] }
 ibex-vm = { workspace = true, features = ["host-time-zone"] }
 libc = "0.2"
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.4"
+
 [target.'cfg(not(unix))'.dependencies]
 getrandom = "0.4"
 

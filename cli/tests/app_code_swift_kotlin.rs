@@ -272,11 +272,7 @@ fn swift_guide_examples_compile_and_pass_hostless() {
 
     let picker = extract_section_files(&doc, "## Localize a language picker");
     let dir = tempfile::tempdir().unwrap();
-    write_files(
-        dir.path(),
-        &picker,
-        &["app.json", "app.contract", "app.swift", "app.ts"],
-    );
+    write_files(dir.path(), &picker, &["app.json", "app.contract", "app.ts"]);
     fs::write(
         dir.path().join("app.test.contract"),
         r#"test "Language picker":
@@ -287,7 +283,7 @@ fn swift_guide_examples_compile_and_pass_hostless() {
     )
     .unwrap();
     let env = exact(&["test", dir.path().to_str().unwrap()], dir.path());
-    assert_all_tests_passed(&env, "Swift language picker");
+    assert_all_tests_passed(&env, "TypeScript language picker");
 }
 
 #[test]

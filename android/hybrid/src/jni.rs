@@ -670,7 +670,12 @@ impl WindowArgs {
             height: self.height,
             font,
         };
-        Some((inputs, viewport, JniMeasure::new(env, self.measurer)?))
+        let measure = JniMeasure::new(env, self.measurer)?;
+        #[cfg(all(target_os = "android", feature = "ibex-carrier"))]
+        if ibc.is_some() {
+            exact_js_ibex::bind_locale_vm(measure.vm.cast_mut().cast());
+        }
+        Some((inputs, viewport, measure))
     }
 }
 

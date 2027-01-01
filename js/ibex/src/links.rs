@@ -28,9 +28,9 @@ fn omitted(ibc: &[u8]) -> Option<Vec<&'static str>> {
     }
     let global = global || reads_global(&view)?;
     let mut omitted = Vec::new();
-    omitted.extend(
-        (!crate::artifact::uses_locale(&view)).then_some(exact_plan::code_links::NO_LOCALE),
-    );
+    let (locale, names) = crate::artifact::system_intl(&view);
+    omitted.extend((!locale).then_some(exact_plan::code_links::NO_LOCALE));
+    omitted.extend((!names).then_some(exact_plan::code_links::NO_DISPLAY_NAMES));
     omitted.extend((!url && !global).then_some(NO_URL));
     omitted.extend((!crypto || !digest && !global).then_some(NO_DIGEST));
     omitted.extend((!normalize).then_some(NO_NORMALIZE));

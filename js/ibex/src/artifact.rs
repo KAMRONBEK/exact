@@ -248,18 +248,20 @@ mod tests {
     }
 }
 
-pub(crate) fn uses_locale(view: &ibex_bc::ModuleView<'_>) -> bool {
+pub(crate) fn system_intl(view: &ibex_bc::ModuleView<'_>) -> (bool, bool) {
     let mut intl = false;
     let mut locale = false;
+    let mut names = false;
     for i in 0..view.header.num_strings {
         match view.string_entry(i).map(|s| s.raw) {
             Some(b"Intl") => intl = true,
             Some(b"Locale") => locale = true,
+            Some(b"DisplayNames") => names = true,
             _ => {}
         }
-        if intl && locale {
-            return true;
+        if intl && locale && names {
+            break;
         }
     }
-    false
+    (intl && locale, intl && names)
 }

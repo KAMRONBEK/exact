@@ -56,3 +56,17 @@ include!("engine.rs");
 mod tests;
 
 exact_plan::link_ibex_url! { pub mod links; }
+
+/// Give the JNI binding the Android VM handle already held by the host.
+/// Only ICU calls attach, on the thread making the call.
+///
+/// # Safety
+/// `vm` must be the live JavaVM pointer returned by GetJavaVM.
+#[cfg(target_os = "android")]
+#[inline]
+pub unsafe fn bind_locale_vm(vm: *mut std::ffi::c_void) {
+    #[cfg(any(system_locale, system_display_names))]
+    let _ = unsafe { jni::JavaVM::from_raw(vm.cast()) };
+    #[cfg(not(any(system_locale, system_display_names)))]
+    let _ = vm;
+}

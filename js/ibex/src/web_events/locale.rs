@@ -1,38 +1,31 @@
-//! Foundation canonicalizes the language, script and region on construction
-//! and resolves likely subtags on maximize and minimize. The realm keeps the tag.
+//! System locale data stays on the host. Only canonical tags and resolved
+//! options live in the realm, including across template resets.
 use super::*;
-use std::ffi::CString;
+
+#[cfg(system_display_names)]
+mod names;
+#[cfg(target_vendor = "apple")]
+#[path = "locale/apple.rs"]
+mod system;
+#[cfg(target_os = "android")]
+#[path = "locale/android.rs"]
+mod system;
 
 const KIND: i32 = 5;
 const NEW: u16 = 0;
 const MAX: u16 = 1;
-const MIN: u16 = 2;
-const STRING: u16 = 3;
-const BASE: u16 = 4;
-const LANGUAGE: u16 = 5;
-const SCRIPT: u16 = 6;
-const REGION: u16 = 7;
 
-unsafe extern "C" {
-    fn exact_locale_language(
-        tag: *const i8,
-        operation: u16,
-        out: *mut u8,
-        capacity: usize,
-    ) -> usize;
+#[cfg(system_locale)]
+mod operations {
+    pub(super) const MIN: u16 = 2;
+    pub(super) const STRING: u16 = 3;
+    pub(super) const BASE: u16 = 4;
+    pub(super) const LANGUAGE: u16 = 5;
+    pub(super) const SCRIPT: u16 = 6;
+    pub(super) const REGION: u16 = 7;
 }
-
-fn system(tag: &str, op: u16) -> Option<String> {
-    let input = CString::new(tag).ok()?;
-    let mut buf = [0u8; 128];
-    // The Swift function reads a terminated string, writes at most capacity
-    // bytes including the terminator and retains neither pointer.
-    let len = unsafe { exact_locale_language(input.as_ptr(), op, buf.as_mut_ptr(), buf.len()) };
-    if len == 0 {
-        return None;
-    }
-    Some(std::str::from_utf8(buf.get(..len)?).ok()?.to_owned())
-}
+#[cfg(system_locale)]
+use operations::*;
 
 struct Tag {
     language: String,
@@ -85,6 +78,28 @@ fn unicode_extension(ext: &str) -> Option<String> {
     Some(result)
 }
 
+// A transformed extension has an optional language ID, then letter-digit
+// keys each followed by one or more subtags of at least three characters.
+fn transformed_extension(ext: &str) -> Option<()> {
+    let mut parts = ext.split('-').skip(1).peekable();
+    let key = |s: &str| matches!(s.as_bytes(), [b'a'..=b'z', b'0'..=b'9']);
+    let mut language = Vec::new();
+    while let Some(part) = parts.next_if(|part| !key(part)) {
+        language.push(part);
+    }
+    if !language.is_empty() {
+        // All parts here have length >= 2, so parsing cannot recurse into an extension.
+        Tag::parse(&language.join("-"))?;
+    }
+    while let Some(field) = parts.next() {
+        if !key(field) || parts.next_if(|s| s.len() >= 3).is_none() {
+            return None;
+        }
+        while parts.next_if(|s| s.len() >= 3).is_some() {}
+    }
+    Some(())
+}
+
 impl Tag {
     fn parse(text: &str) -> Option<Self> {
         let lower = text.to_ascii_lowercase();
@@ -133,6 +148,9 @@ impl Tag {
             if ext.len() == 1 {
                 return None;
             }
+            if key == "t" {
+                transformed_extension(&ext)?;
+            }
             extensions.push(if key == "u" {
                 unicode_extension(&ext)?
             } else {
@@ -172,7 +190,7 @@ impl Tag {
     }
 
     fn resolve(&mut self, op: u16) -> Option<()> {
-        let resolved = Self::parse(&system(&self.core(), op)?)?;
+        let resolved = Self::parse(&system::language(&self.core(), op)?)?;
         self.language = resolved.language;
         if op != NEW || self.script.is_none() {
             self.script = resolved.script;
@@ -186,13 +204,15 @@ impl Tag {
 
 // The VM owns the global object's slot and events own Object.prototype's.
 // WeakMap.prototype is a distinct intrinsic that survives template resets.
+#[cfg(system_locale)]
 fn prototype_key(vm: &Vm) -> Value {
     Value::from_object(vm.roots.intrinsics.weakmap_proto)
 }
 
 pub(crate) fn install(vm: &mut Vm, bytes: &[u8]) -> Result<(), VmError> {
     let view = ibex_bc::verify_module_header(bytes).map_err(|e| VmError::Verify(e.to_string()))?;
-    if !crate::artifact::uses_locale(&view) {
+    let (locale, names) = crate::artifact::system_intl(&view);
+    if !(cfg!(system_locale) && locale || cfg!(system_display_names) && names) {
         return Ok(());
     }
     let mut scope = vm.root_scope();
@@ -206,37 +226,53 @@ pub(crate) fn install(vm: &mut Vm, bytes: &[u8]) -> Result<(), VmError> {
         intl
     };
     let intl = scope.root(intl);
-    let vm = scope.vm();
-    let module = register_external_native(vm, dispatch);
-    let proto = install_class_with_proto(
-        vm,
-        module,
-        "Locale",
-        vm.roots.intrinsics.object_proto,
-        NEW,
-        &[("maximize", MAX), ("minimize", MIN), ("toString", STRING)],
-        &[
-            ("baseName", BASE),
-            ("language", LANGUAGE),
-            ("script", SCRIPT),
-            ("region", REGION),
-        ],
-        &[],
-    )
-    .map_err(|_| VmError::OutOfMemory)?;
-    set_host_slot(vm, prototype_key(vm), Value::from_object(proto))
+    #[cfg(system_locale)]
+    if locale {
+        let vm = scope.vm();
+        let module = register_external_native(vm, dispatch);
+        let proto = install_class_with_proto(
+            vm,
+            module,
+            "Locale",
+            vm.roots.intrinsics.object_proto,
+            NEW,
+            &[("maximize", MAX), ("minimize", MIN), ("toString", STRING)],
+            &[
+                ("baseName", BASE),
+                ("language", LANGUAGE),
+                ("script", SCRIPT),
+                ("region", REGION),
+            ],
+            &[],
+        )
         .map_err(|_| VmError::OutOfMemory)?;
-    let ctor = vm.get_global("Locale");
-    let ctor = scope.root(ctor);
-    scope.vm().delete_global("Locale");
-    let name = scope.vm().roots.atoms.intern("Locale");
-    let target = scope.get_ptr(intl);
-    let ctor = scope.get(ctor);
-    put_own_prop_unchecked(scope.vm(), target, name, ctor).map_err(|_| VmError::OutOfMemory)?;
+        set_host_slot(vm, prototype_key(vm), Value::from_object(proto))
+            .map_err(|_| VmError::OutOfMemory)?;
+        let target = scope.get_ptr(intl);
+        publish(scope.vm(), target, "Locale")?;
+    }
+    #[cfg(system_display_names)]
+    if names {
+        let target = scope.get(intl);
+        names::install(scope.vm(), target)?;
+    }
     let intl = scope.get(intl);
     scope.vm().set_global("Intl", intl)
 }
 
+fn publish(vm: &mut Vm, target: HeapPtr32, name: &str) -> Result<(), VmError> {
+    let mut scope = vm.root_scope();
+    let target = scope.root(Value::from_object(target));
+    let ctor = scope.vm().get_global(name);
+    let ctor = scope.root(ctor);
+    scope.vm().delete_global(name);
+    let atom = scope.vm().roots.atoms.intern(name);
+    let target = scope.get_ptr(target);
+    let ctor = scope.get(ctor);
+    put_own_prop_unchecked(scope.vm(), target, atom, ctor).map_err(|_| VmError::OutOfMemory)
+}
+
+#[cfg(system_locale)]
 fn dispatch(vm: &mut Vm, this: Value, args: &[Value], op: u16) -> Result<Value, Value> {
     let mut scope = vm.root_scope();
     let vm = scope.vm();
@@ -294,6 +330,7 @@ fn dispatch(vm: &mut Vm, this: Value, args: &[Value], op: u16) -> Result<Value, 
     }
 }
 
+#[cfg(all(system_locale, system_display_names))]
 #[test]
 fn locale_install_survives_collection_at_every_allocation() {
     let opts = ibex_compile::CompileOptions {
@@ -301,7 +338,7 @@ fn locale_install_survives_collection_at_every_allocation() {
         ..Default::default()
     };
     let bytes = ibex_compile::compile_module_with_exports(
-        "export const region = new Intl.Locale('ja').maximize().region",
+        "export const region = new Intl.DisplayNames(['en'], {type:'region'}).of(new Intl.Locale('ja').maximize().region)",
         &opts,
     )
     .unwrap();
@@ -311,5 +348,5 @@ fn locale_install_survives_collection_at_every_allocation() {
     let exports = vm.run_module(bytes).unwrap();
     let atom = vm.roots.atoms.intern("region");
     let region = get_prop_result(&mut vm, exports, atom, None).unwrap();
-    assert_eq!(vm.format_value(region), "JP");
+    assert_eq!(vm.format_value(region), "Japan");
 }

@@ -1462,30 +1462,3 @@ fn windows_warns_when_no_icon_is_square() {
         assert!(warning.message.contains("square PNG"), "{warning:?}");
     }
 }
-
-#[test]
-fn locale_follows_the_target_even_when_the_development_cache_is_warm() {
-    if exact_js_ts_build::Tools::resolve().is_err() {
-        return;
-    }
-    let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.contract"),
-        "component App:\n  resource title = region() as shape string\n  view:\n    text title\n",
-    )
-    .unwrap();
-    std::fs::write(
-        app.path().join("app.ts"),
-        "export function region() { return new Intl.Locale('ja').maximize().region ?? '' }",
-    )
-    .unwrap();
-    let check = |host: &str| crate::run(&["check".into(), host.into()], app.path());
-    let ios = check("ios");
-    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
-    let android = check("android");
-    assert_ne!(android.exit_code, 0);
-    assert!(android
-        .findings
-        .iter()
-        .any(|f| f.message.contains("Intl.Locale")));
-}

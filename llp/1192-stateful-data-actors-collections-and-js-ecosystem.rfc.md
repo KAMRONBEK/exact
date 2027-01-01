@@ -260,10 +260,11 @@ a private table of arrows (LLP 1192.001 D3). A symbol returned by
 the unmodified global `Symbol` or `Symbol.for` cannot name a formatter.
 Follow calls through a statically named `call` or `apply`. Parentheses, optional chaining and
 erased TypeScript assertions preserve a direct call such as `n[k]!()`.
-On iOS and macOS and in a hostless session on macOS, a bundled app may read
-`Intl.Locale` by its static name. Record its first use separately so the
-carrier can admit it and still refuse a subsequent `Intl.DisplayNames` or
-formatter. The development cache distinguishes the host capability.
+On iOS, macOS, Android and in a hostless session on macOS, a bundled app
+may read `Intl.Locale` and `Intl.DisplayNames` by their static names.
+Record the first such use separately so the carrier can admit these two
+constructors and still refuse a subsequent formatter. The development
+cache distinguishes the host capability.
 Name each refused operation. For `Intl.Locale` and `Intl.DisplayNames`, point to a direct
 function imported from `exact:app` (LLP 1279 D4). For formatting, point
 to Contract's `formatNumber` and `formatDate`.
