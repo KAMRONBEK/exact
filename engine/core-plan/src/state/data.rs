@@ -656,7 +656,7 @@ impl Staging<'_> {
         #[cfg(any(not(exact_core_product), exact_event_streams, exact_data_actor))]
         let data = self.state.data.as_ref();
         match sample {
-            Sample::Value(value) => {
+            Sample::Value(ticket, value) => {
                 // A guard can decide on an actor's answer while the ticket stays open.
                 #[cfg(any(exact_data_actor, not(exact_core_product)))]
                 if !self.state.route_guards.is_empty()
@@ -664,6 +664,16 @@ impl Staging<'_> {
                     && data.is_some_and(|d| d.resources().is_actor_read(resource))
                 {
                     _settled.resources.insert(resource);
+                }
+                if SELECT & PAGINATED != 0
+                    && self
+                        .plan
+                        .pagination(exact_plan::ResourcesId(resource as u32))
+                        .is_some()
+                {
+                    return self.page::<SELECT>(turn, resource, ticket, Ok(value), true, |_| {
+                        CoreFault::InvalidPlan
+                    });
                 }
                 self.reply(turn, resource, Ok(value))
             }
@@ -745,7 +755,7 @@ type Reader = (crate::WorkTarget, Capability, u64);
 #[cfg(feature = "app-modules")]
 #[derive(Clone)]
 pub(super) enum Sample {
-    Value(Value),
+    Value(u64, Value),
     /// A value of one member.
     #[cfg(any(exact_data_actor, not(exact_core_product)))]
     Member(usize, Value),
@@ -1090,9 +1100,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut samples = readers
             .iter()
             .zip(values)
-            .filter_map(|((target, ..), value)| {
+            .filter_map(|((target, cap, ..), value)| {
                 Some(match *target {
-                    crate::WorkTarget::Resource(index) => (index, Sample::Value(value)),
+                    crate::WorkTarget::Resource(index) => {
+                        (index, Sample::Value(cap.ticket(), value))
+                    }
                     #[cfg(any(exact_data_actor, not(exact_core_product)))]
                     crate::WorkTarget::Member { family, id } => (family, Sample::Member(id, value)),
                     _ => return None,

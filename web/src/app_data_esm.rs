@@ -5,7 +5,7 @@ use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote, resource::sources};
 use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
-use exact_plan::{ResourcesId, ResourcesRow, TypeKind, TypesId};
+use exact_plan::{ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
 use sha2::{Digest, Sha256};
@@ -104,12 +104,22 @@ pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
 /// A page can use the module adapter without displaying intermediate results.
 pub(crate) fn script_streams(plan: &Plan) -> bool {
     let module = &plan.facts.app_module;
-    let names = &module.iterator_sources;
     module.local_imports
-        && !names.is_empty()
-        && plan.resources.iter().enumerate().any(|(i, row)| {
-            plan.pagination(ResourcesId(i as u32)).is_none() && names.contains(plan.str(row.source))
-        })
+        && plan
+            .resources
+            .iter()
+            .any(|row| module.iterator_sources.contains(plan.str(row.source)))
+}
+
+pub(crate) fn page_streams(plan: &Plan) -> bool {
+    let module = &plan.facts.app_module;
+    plan.resource_pages.iter().any(|page| {
+        let row = plan.resource(page.resource);
+        let name = plan.str(row.source);
+        resource(plan, row)
+            && (module.has_owned_sources() || module.iterator_sources.contains(name))
+            && !super::client::answers_once(plan, name)
+    })
 }
 
 /// True when this plan needs the ESM dispatcher.
@@ -215,7 +225,7 @@ pub(crate) fn prepare_with_direct(
             .with_build_nodes(true)
             .build(&parsed.program)
             .semantic;
-        if modules.is_empty() && map.imports_module_stream() {
+        if modules.is_empty() && (map.imports_module_stream() || client.is_some()) {
             iterator_sources = admit::iterator_sources(&semantic, required_exports);
         }
         // Linking consumes runtime imports. Only the checker needs the rest.
@@ -1132,6 +1142,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let (stream, retire_stream, start) = if owned || iterators || wasm {
         use crate::routes::select_template;
         let stream = select_template(include_str!("source-stream.js"), "owned", owned);
+        let stream = select_template(&stream, "paged", page_streams(plan));
         let stream = select_template(&stream, "client", module.client.is_some());
         let stream = select_template(&stream, "wasm", wasm);
         let stream = select_template(&stream, "script", scripts);

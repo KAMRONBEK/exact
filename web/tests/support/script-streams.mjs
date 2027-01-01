@@ -132,12 +132,40 @@ export function read(mode: string): AsyncIterator<number> {
       expect(outcomes).toEqual(['shape', 'error', 'error'].map(code => [code, 1, ['abort', 'return', 'closed']]));
     }), 30000);
 
-  test('each key and each screen follows its own app.ts reader', () =>
-    withBrowserApp('keyed-reads', async (root, browser) => {
+  test('streamed pages stop reading when both the value and the failure refuse to render', () =>
+    withBrowserApp('page-refusal', async (root, browser) => {
       const app = writeApp(root, {
-        'app.json': '{"app":{"id":"test.rooms","name":"Rooms"},"packages":["local/link"]}',
-        'modules/link/module.contract': 'module:\n  stream counts(room: string): number lossless(8)\n',
-        'modules/link/web/index.mjs': `
+        ...meter,
+        'app.contract': `component App:
+  resource feed = read(cursor)
+    pages cursor: number
+    next p => some(p)
+    limit 2
+    as shape number
+  derive ratio = 1 / (feed.length == 0 && !failed(feed) ? 1 : 0)
+  view:
+    text ratio.toString()
+`,
+        'app.ts': `import { ticks } from "local/meter";
+export async function* read(cursor: number | null) {
+  try {
+    for await (const tick of ticks()) yield tick;
+  } finally { console.log("return"); }
+}`,
+      });
+      const page = await publishedPage(app, join(root, 'site'), browser, {init: () => {
+        window.events = [];
+        window.pulls = 0;
+        console.log = line => window.events.push(line);
+      }});
+      await page.waitForFunction(() => events.includes('return') || pulls > 1);
+      expect(await page.evaluate(() => [pulls, events])).toEqual([1, ['abort', 'closed', 'return']]);
+    }), 30000);
+
+  const rooms = {
+    'app.json': '{"app":{"id":"test.rooms","name":"Rooms"},"packages":["local/link"]}',
+    'modules/link/module.contract': 'module:\n  stream counts(room: string): number lossless(8)\n',
+    'modules/link/web/index.mjs': `
 globalThis.feeds = [];
 export async function* counts({room}, {signal}) {
   const feed = {room, stops: 0, values: [], wake() {}};
@@ -152,6 +180,142 @@ export async function* counts({room}, {signal}) {
   } finally { feed.stops++; }
 }
 `,
+  };
+
+  test('streamed pages keep the suffix until its replacement arrives', () =>
+    withBrowserApp('streamed-pages', async (root, browser) => {
+      const app = writeApp(root, {
+        ...rooms,
+        'app.contract': `type Page = { items: string[], token: string? }
+component App:
+  state enabled = true
+  resource feed = batch(cursor)
+    pages cursor: string
+    next p => p.token
+    limit 3
+    when enabled
+    as shape Page
+  derive items = feed.map(p => p.items).flat()
+  action advance:
+    more feed
+  action again:
+    retry feed
+  action stop:
+    enabled = false
+  view:
+    column:
+      text \`\${items.join("")} \${pendingMore(feed)} \${failed(feed)} \${failedMore(feed)}\` testId="state"
+      button "More" press=advance
+      text (match failureMore(feed) { case some(f) => f.message, case none => "" }) testId="error"
+      button "Retry" press=again
+      button "Stop" press=stop
+`,
+        'app.ts': `import { counts } from "local/link";
+export async function* batch(cursor: string | null) {
+  for await (const n of counts({ room: cursor ?? "first" })) {
+    if (n < 0) throw Error("offline");
+    yield { items: ["ABCXDEFGHIJ"[n]], token: ["b","c",null,"c","e","f",null,null,"f",null,"k"][n] };
+  }
+}
+`,
+      });
+      const page = await publishedPage(app, join(root, 'site'), browser);
+      const click = name => page.getByRole('button', {name}).click();
+      const live = async (...expected) => {
+        await page.waitForFunction(names => window.feeds &&
+          JSON.stringify(feeds.filter(f => !f.stops).map(f => f.room)) === JSON.stringify(names), expected);
+      };
+      const send = (room, n) => page.evaluate(([room, n]) => {
+        const feed = feeds.find(f => f.room === room && !f.stops);
+        feed.values.push(n);
+        feed.wake();
+      }, [room, n]);
+      const shows = (items, pending = false, failed = false) => page.waitForFunction(text =>
+        document.querySelector('[data-testid="state"]').textContent === text,
+        `${items} ${pending} false ${failed}`);
+      await live('first');
+      await send('first', 4);
+      await shows('D');
+      await click('More');
+      await live('first', 'e');
+      await send('e', 5);
+      await shows('DE');
+      await send('first', -1);
+      await live('e');
+      await click('Retry');
+      await live('e', 'first');
+      await click('More');
+      await shows('DE', true);
+      await send('first', 4);
+      await live('e', 'first', 'f');
+      await send('first', 0);
+      await shows('AE', true);
+      await live('first', 'b');
+      await send('b', 1);
+      await shows('AB', true);
+      await live('first', 'b', 'c');
+      await send('c', 2);
+      await shows('ABC');
+      await send('b', 3);
+      await shows('AXC');
+      await live('first', 'b', 'c');
+      await send('first', 4);
+      await shows('DXC', true);
+      await live('first', 'e');
+      await send('e', 5);
+      await shows('DEC', true);
+      await live('first', 'e', 'f');
+      await send('f', 6);
+      await shows('DEF');
+      await send('e', -1);
+      await shows('DEF', false, true);
+      expect(await page.getByTestId('error').textContent()).toContain('page 2:');
+      await live('first', 'f');
+      await send('f', 7);
+      await shows('DEG', false, true);
+      await send('f', -1);
+      await live('first');
+      expect(await page.getByTestId('error').textContent()).toContain('page 2:');
+      await click('Retry');
+      await live('first', 'e');
+      await send('e', 8);
+      await shows('DHG', false, true);
+      expect(await page.getByTestId('error').textContent()).toContain('page 3:');
+      await click('Retry');
+      await live('first', 'e', 'f');
+      await send('f', 7);
+      await shows('DHG');
+      await send('first', -1);
+      await page.getByText('DHG false true false', {exact: true}).waitFor();
+      await click('Retry');
+      await live('e', 'f', 'first');
+      await send('e', 10);
+      await shows('DJG', true);
+      await live('e', 'first');
+      await send('first', 4);
+      await live('e', 'first', 'k');
+      await send('first', 9);
+      await shows('I');
+      await live('first');
+      await send('first', 0);
+      await shows('A');
+      await click('More');
+      await live('first', 'b');
+      await send('b', 1);
+      await shows('AB');
+      await send('b', 0);
+      await shows('AB', false, true);
+      expect(await page.getByTestId('error').textContent()).toBe('page 2: non-advancing pagination cursor');
+      await live('first');
+      await click('Stop');
+      await live();
+      expect(await page.evaluate(() => feeds.map(f => f.stops))).toEqual(Array(13).fill(1));
+    }), 30000);
+
+  test('each key and each screen follows its own app.ts reader', () =>
+    withBrowserApp('keyed-reads', async (root, browser) => {
+      const app = writeApp(root, {
+        ...rooms,
         'app.contract': `routes nav:
   home "/" Home
   room "/room/:name" Room

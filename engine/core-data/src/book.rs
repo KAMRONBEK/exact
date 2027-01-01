@@ -125,6 +125,7 @@ impl<'a> ResourceRows<'a> {
             row.sample.get(),
             SampleKind::Actor(_) | SampleKind::LosslessActor(_)
         ) || row.family().is_some_and(|family| family.live.streams())
+            || row.pages().is_some_and(pages::Pages::has_readers)
     }
 
     /// Whether the resource has members or pages, which hold its value.
@@ -191,6 +192,9 @@ impl dyn Book {
     /// `lossless`, `change` tasks run for each value.
     pub fn open_stream_read(&mut self, cap: Capability, lossless: bool) -> bool {
         let index = match self.target(cap) {
+            Some(Target::Resource(index)) if self.resources().rows[index].pages().is_some() => {
+                return self.open_page_read(index, cap, lossless);
+            }
             Some(Target::Resource(index)) => index,
             Some(Target::Member { family, id }) => {
                 return self.open_member_read(family, id, cap, lossless);
@@ -218,6 +222,10 @@ impl dyn Book {
         match self.target(cap) {
             Some(Target::Resource(index)) => {
                 matches!(rows[index].sample.get(), SampleKind::LosslessActor(_))
+                    || rows[index]
+                        .pages()
+                        .and_then(|p| p.reader(cap))
+                        .is_some_and(|(_, lossless)| lossless)
             }
             Some(Target::Member { family, id }) => {
                 (rows[family].family()).is_some_and(|family| family.live.is_lossless(id, cap))
@@ -234,7 +242,9 @@ impl dyn Book {
     /// [`Self::stream_sequence`] of the resource or the member that `cap` belongs to.
     pub fn sample_sequence(&self, cap: Capability) -> Option<u64> {
         match self.target(cap)? {
-            Target::Resource(index) => self.stream_sequence(index),
+            Target::Resource(index) => self
+                .stream_sequence(index)
+                .or_else(|| Some(self.resources().rows[index].pages()?.reader(cap)?.0)),
             Target::Member { family, id } => {
                 let family = self.resources().rows.get(family)?.family()?;
                 family.live.stream(id, cap)
@@ -264,7 +274,11 @@ impl dyn Book {
         let Target::Resource(index) = self.target(cap)? else {
             return None;
         };
-        Some(self.resources().rows[index].pages()?.remaining())
+        let pages = self.resources().rows[index].pages()?;
+        if pages.reader(cap).is_some() {
+            return Some(exact_core_eval::ValueSize::container().remaining());
+        }
+        Some(pages.remaining())
     }
 
     pub fn page_answer(
@@ -275,12 +289,25 @@ impl dyn Book {
         scope: &mut dyn Scope,
         answer: Answer,
     ) -> Result<Question, Trap> {
+        self.page_reply(index, plan, run, scope, answer, 0, false)
+    }
+
+    pub fn page_reply(
+        &self,
+        index: usize,
+        plan: &Plan,
+        run: Run,
+        scope: &mut dyn Scope,
+        answer: Answer,
+        ticket: u64,
+        sample: bool,
+    ) -> Result<Question, Trap> {
         self.resources()
             .rows
             .get(index)
             .and_then(Resource::pages)
             .ok_or(Trap::Malformed { pc: 0 })?
-            .answer(plan, run, scope, answer)
+            .answer(plan, run, scope, answer, ticket, sample)
     }
 
     pub fn page_projections(&self, index: usize) -> Option<&projection::Cache> {
@@ -994,6 +1021,17 @@ book! {
         value.ok_or_else(|| self.body_failure(plan, target, body))
     }
 
+    fn open_page_read(&mut self, index: usize, cap: Capability, lossless: bool) -> bool {
+        let row = &mut self.resources[index];
+        if PAGINATED && row.held.active == Some(cap)
+            && pages::pages_mut(row).is_some_and(|pages| pages.open(cap, lossless))
+        {
+            row.held.active = None;
+            return true;
+        }
+        false
+    }
+
     fn open_member_read(
         &mut self,
         family: usize,
@@ -1183,7 +1221,7 @@ book! {
             Target::Resource(index) => {
                 self.resources[index].held.http.finish(refused.is_none() && outcome.is_ok());
                 if let Some(cause) = refused {
-                    self.pending_failures.push((target, 0, cause));
+                    self.pending_failures.push((target, cap.ticket, cause));
                 } else if !PAGINATED || self.resources[index].pages().is_none() {
                     let held = &mut self.resources[index].held;
                     if outcome.is_ok() {
@@ -1199,6 +1237,14 @@ book! {
                     }
                 }
                 let row = &mut self.resources[index];
+                if PAGINATED && row.pages().is_some() {
+                    if outcome.is_ok() {
+                        pages::pages_mut(row).unwrap().finish(cap);
+                    }
+                    if row.held.active != Some(cap) {
+                        return;
+                    }
+                }
                 if CALLS { row.reset_stream(); }
                 row.held.active = None;
             }

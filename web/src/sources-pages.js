@@ -51,7 +51,11 @@ function pageDemand(index,demand){
   const key=enabled?row.query():null;
   if(enabled&&!Array.isArray(key))throw Error('invalid pagination query key');
   const reopen=row.enabled===false,reset=row.generation===0||!cacheEqual(key,row.identity);
-  const refresh=forced.delete(index),more=row.demandMore;
+  /*page-stream{*/if(row.queuedMore&&!row.active&&!row.follow){
+    row.queuedMore=false;
+    row.demandMore=true;
+  }
+  /*}else{*//*}page-stream*/const refresh=forced.delete(index),more=row.demandMore;
   const retry=row.demandRetry&&!reset&&(row.failed||row.failedMore);
   row.demandMore=row.demandRetry=false;
   row.enabled=enabled;
@@ -63,12 +67,28 @@ function pageDemand(index,demand){
     row.cursor=row.failure=row.failureMore=null;
     row.current=row.pending=row.failed=row.pendingMore=row.failedMore=row.capped=row.hasMore=false;
   }
-  const head=reset||refresh||retry&&row.failed;
+  /*page-stream{*/if(reset||refresh)row.reads=row.follow=row.queuedMore=null;
+  else if(row.follow&&!row.active){
+    pageAgain(row,index,row.follow.page,row.follow.cursor);
+    row.follow=null;
+    return true;
+  }else if(retry&&row.reads){
+    if(row.active)return false;
+    const page=row.reads.findIndex(r=>r?.failure);
+    const old=row.reads[page];
+    row.reads=row.reads.slice();
+    row.reads[page]={next:old.next};
+    pageFailures(row);
+    pageAgain(row,index,page,old.cursor);
+    return true;
+  }
+  /*}else{*//*}page-stream*/const head=reset||refresh||retry&&row.failed;
   // The page asked for before or during a refresh follows the new first page.
   const waits=!reset&&enabled&&row.hasMore&&(head?row.pendingMore:row.pending&&more&&!row.pendingMore);
   if(head)row.generation++;
   if(!enabled)return reset;
-  if(!head&&waits)return row.pendingMore=true;
+  /*page-stream{*/if(!head&&waits&&row.reads)row.queuedMore=true;
+  /*}else{*//*}page-stream*/if(!head&&waits)return row.pendingMore=true;
   if(!head&&(row.active||row.failed||!row.hasMore||!(row.failedMore?retry:more)))return false;
   const cursor=head?null:row.cursor;
   row.failed=row.failedMore=false;
@@ -83,15 +103,65 @@ function pageDemand(index,demand){
 }
 function pageAnswer(row,entry,answer){
   const tail=entry.page!==0;
-  if(row.active!==entry||entry.generation!==(tail?row.committed:row.generation))return;
+  /*page-stream{*/const previous=row.reads?.[entry.page];
+  // A refused replacement has no reader yet, but still belongs to the live chain.
+  const tracked=$readers.has(entry)||row.reads;
+  const replace=tracked&&(previous?.next!==undefined||tail&&entry.page<row.count);
+  if(!replace){
+  /*}else{*//*}page-stream*/if(row.active!==entry||entry.generation!==(tail?row.committed:row.generation))return;
   if(tail&&(entry.page!==row.count||!equal(entry.cursor,row.cursor)))return;
-  if(answer.value===pageOverflow)throw Error('ValueTooLarge');
+  /*page-stream{*/}
+  /*}else{*//*}page-stream*/if(answer.value===pageOverflow)throw Error('ValueTooLarge');
   let failure=answer.failure;
-  const size=failure?null:pageSize(answer.value,tail?row.size:null);
+  const size=failure?null:pageSize(answer.value,tail/*page-stream{*/&&!replace/*}else{*//*}page-stream*/?row.size:null);
   const next=failure?null:row.next(answer.value,entry.cursor);
   if(!pageFinite(next))throw Error('non-finite pagination cursor');
   if(tail&&!failure&&equal(next,entry.cursor))failure=['pagination','non-advancing pagination cursor',''];
-  row.active=null;
+  /*page-stream{*/if(tracked){
+    row.reads=row.reads?.slice()??[];
+    const {page,cursor}=entry;
+    if(failure){
+      row.queuedMore=false;
+      if(row.active===entry){
+        row.active=null;
+        if(!tail)row.pending=false;
+        row.pendingMore=false;
+      }
+      failure=[failure[0],`page ${page+1}: ${failure[1]}`,failure[2]];
+      row.reads[page]={cursor,next:previous?.next,failure};
+      pageFailures(row);
+      return;
+    }
+    row.reads[page]={entry,next};
+    if(replace){
+      if(row.active===entry){
+        row.active=null;
+        row.pending=row.pendingMore=false;
+      }
+      // Never edit a retained chunk or view in place. A refused turn restores both.
+      const chunks=row.chunks.slice();
+      chunks[page]=answer.value;
+      // Keep a slot for every requested page, even one still waiting for its first reply.
+      const depth=Math.max(row.reads.length,(row.active?.page??0)+1);
+      if(page+1<depth&&!equal(previous?.next,next)){
+        row.reads.length=page+1;
+        if(row.active?.page>page)row.active=null;
+        row.follow=next===null?null:{page:page+1,cursor:next};
+        row.pendingMore=!!(row.follow||row.active?.page);
+        if(next===null)chunks.length=page+1;
+        else row.reads.length=depth;
+        pageFailures(row);
+      }
+      pageReset(row);
+      row.chunks=chunks;
+      row.count=chunks.length;
+      for(const chunk of chunks)row.size=pageSize(chunk,row.size);
+      row.check?.(row);
+      if(page+1===row.count)pageCursor();
+      return;
+    }
+  }
+  /*}else{*//*}page-stream*/row.active=null;
   row.demandMore=!tail&&!failure&&row.pendingMore;
   row.pending=row.pendingMore=false;
   if(!failure){
@@ -107,7 +177,10 @@ function pageAnswer(row,entry,answer){
     row.size=size;
     row.chunks[row.count++]=answer.value;
     row.check?.(row);
-    row.cursor=next;
+    /*page-stream{*/return pageCursor();
+  }
+  function pageCursor(){
+    /*}else{*//*}page-stream*/row.cursor=next;
     row.capped=next!==null&&row.count===row.pageLimit;
     row.hasMore=next!==null&&!row.capped;
     return;
@@ -120,12 +193,25 @@ function pageAnswer(row,entry,answer){
     row.failure=failure;
   }
 }
-// Reserve children before expansion. An omitted optional field still
+/*page-stream{*/function pageFailures(row){
+  row.failure=row.reads[0]?.failure??null;
+  row.failureMore=row.reads.find((r,i)=>i>0&&r?.failure)?.failure??null;
+  row.failed=!!row.failure;
+  row.failedMore=!!row.failureMore;
+}
+function pageAgain(row,resource,page,cursor){
+  const request=row.request(cursor);
+  row.active={resource,page,cursor,request,generation:row.generation,forced:true};
+  row.pending=page===0;
+  row.pendingMore=page!==0;
+  if(request?.refusal)pageAnswer(row,row.active,{failure:readFailure(row,request.refusal)});
+}
+/*}else{*//*}page-stream*/// Reserve children before expansion. An omitted optional field still
 // occupies one position, as does each occurrence of a shared module value.
 const pageOverflow=Symbol();
 function pageDecoder(decode){
-  return function(value){
-    const prefix=this?.active?.page?this.size:null;
+  return function(value/*page-stream{*/,entry/*}else{*//*}page-stream*/){
+    const prefix=this?.active?.page/*page-stream{*/&&(!entry||entry.page===this.count)/*}else{*//*}page-stream*/?this.size:null;
     let nodes=prefix?.nodes??1,bytes=prefix?.bytes??0,overBytes=false;
     const charge=n=>{if((nodes+=n)>maxNodes)throw Error('ValueTooLarge');};
     const text=v=>{
@@ -154,8 +240,10 @@ function pageList(input,decode,charge,maximum=Infinity,path){
 /*page-app{*/
 function releasePageApp(entry){
   entry.started=true;
-  const current=()=>/*page.login*/!hidden&&resources[entry.resource].active===entry;
-  const source=resources[entry.resource].source;
+  const current=()=>/*page.login*/!hidden&&/*page-stream{*/(/*}else{*//*}page-stream*/resources[entry.resource].active===entry/*page-stream{*/||
+    resources[entry.resource].reads?.[entry.page]?.entry===entry&&$readers.has(entry))/*}else{*//*}page-stream*/;
+  /*page-stream{*/entry.live=current;
+  /*}else{*//*}page-stream*/const source=resources[entry.resource].source;
   const settle=answer=>{
     if(!current())return;
     const apply=()=>pageAnswer(resources[entry.resource],entry,answer);
@@ -165,13 +253,18 @@ function releasePageApp(entry){
       turn(()=>{});
     }
   };
-  return $appLoad(source,current).then(mod=>current()?mod[source](...entry.request.pageArgs):null).then(value=>{
+  return /*page-stream{*/pageRead(entry,
+    /*}else{*//*}page-stream*/$appLoad(source,current).then(mod=>current()?mod[source](...entry.request.pageArgs):null)/*page-stream{*/,
+    /*}else{*/.then(/*}page-stream*/value=>{
     if(!current())return;
     const row=resources[entry.resource];
     let decoded;
-    try{decoded=row.decode(value);}
+    try{decoded=row.decode(value/*page-stream{*/,entry/*}else{*//*}page-stream*/);}
     catch(error){return settle({failure:['shape',source+': /*misfit*/'+$appMessage(error),'']});}
     settle({value:decoded});
   },error=>settle({failure:[$appCode(error),source+': '+$appMessage(error),'']}));
 }
-/*}else{*//*}page-app*/
+/*page-stream{*/function pageRead(entry,call,receive,fail){
+  return call.then(v=>$sourceResult(entry,entry,v,(ok,value)=>ok?receive(value):fail(value)),fail);
+}
+/*}else{*//*}page-stream*//*}else{*//*}page-app*/

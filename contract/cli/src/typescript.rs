@@ -783,27 +783,21 @@ pub(crate) fn key(name: &str) -> String {
 
 impl crate::Manifest {
     /// The sources of `dataActor` whose resources can show each value of an async iterator.
-    pub fn declare_actor_reads(&self, plan: &Plan, text: &mut String) {
-        declare_reads(self.data_actor(), plan, text);
+    pub fn declare_actor_reads(&self, _plan: &Plan, text: &mut String) {
+        declare_reads(self.data_actor(), text);
     }
 }
 
 /// The sources whose resources can show each value of an async iterator while `app.ts` reads a
 /// module's stream.
 pub(crate) fn declare_stream_reads(plan: &Plan, text: &mut String) {
-    declare_reads(exact_core_plan::app_sources(plan), plan, text);
+    declare_reads(exact_core_plan::app_sources(plan), text);
 }
 
-/// A source used for a send or a page must always return one result.
-fn declare_reads(sources: Vec<String>, plan: &Plan, text: &mut String) {
+/// A source used for a send must always return one result.
+fn declare_reads(sources: Vec<String>, text: &mut String) {
     let keys: Vec<_> = sources
         .into_iter()
-        .filter(|name| {
-            !plan
-                .resource_pages
-                .iter()
-                .any(|page| plan.str(plan.resource(page.resource).source) == name)
-        })
         .map(|name| serde_json::json!(name).to_string())
         .collect();
     if !keys.is_empty() {

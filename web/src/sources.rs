@@ -881,6 +881,7 @@ pub(crate) fn wire(
             runtime,
             keyed(plan),
             app,
+            esm::page_streams(plan),
             crate::admission::auth::declared(plan),
         )?;
         if app {

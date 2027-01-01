@@ -1,5 +1,5 @@
 //! Pure top-level and property-access admission helpers for static web `app.ts` modules.
-use oxc_ast::ast;
+use oxc_ast::{ast, AstKind};
 use std::collections::BTreeSet;
 
 pub(super) fn iterator_sources(
@@ -28,22 +28,148 @@ pub(super) fn iterator_sources(
         .collect()
 }
 
+fn declaration<'a>(
+    semantic: &oxc_semantic::Semantic<'a>,
+    id: &ast::IdentifierReference<'a>,
+) -> Option<AstKind<'a>> {
+    let scopes = semantic.scoping();
+    let symbol = scopes.get_reference(id.reference_id.get()?).symbol_id()?;
+    if scopes.symbol_is_mutated(symbol) || !scopes.symbol_redeclarations(symbol).is_empty() {
+        return None;
+    }
+    Some(semantic.nodes().kind(scopes.symbol_declaration(symbol)))
+}
+
 /// An ordinary function can forward an iterator unless its result rules that out.
-fn single_result(is_async: bool, result: Option<&ast::TSTypeAnnotation<'_>>) -> bool {
-    use ast::TSType;
-    is_async
-        || result.is_some_and(|annotation| {
-            matches!(
-                annotation.type_annotation,
-                TSType::TSNumberKeyword(_)
-                    | TSType::TSBooleanKeyword(_)
-                    | TSType::TSStringKeyword(_)
-            )
-        })
+fn single_result<'a>(
+    semantic: &oxc_semantic::Semantic<'a>,
+    is_async: bool,
+    result: Option<&ast::TSTypeAnnotation<'a>>,
+) -> bool {
+    use ast::TSType::*;
+    fn scalar(ty: &ast::TSType<'_>) -> bool {
+        match ty {
+            TSNumberKeyword(_) | TSBooleanKeyword(_) | TSStringKeyword(_) | TSNullKeyword(_) => {
+                true
+            }
+            TSUnionType(t) => t.types.iter().all(scalar),
+            _ => false,
+        }
+    }
+    if is_async {
+        return true;
+    }
+    let Some(result) = result else { return false };
+    let mut ty = &result.type_annotation;
+    if let TSTypeReference(reference) = ty {
+        let ast::TSTypeName::IdentifierReference(id) = &reference.type_name else {
+            return false;
+        };
+        let Some(AstKind::TSTypeAliasDeclaration(alias)) = declaration(semantic, id) else {
+            return false;
+        };
+        ty = &alias.type_annotation;
+    }
+    let TSTypeLiteral(record) = ty else {
+        return scalar(ty);
+    };
+    record.members.iter().all(|member| {
+        let ast::TSSignature::TSPropertySignature(field) = member else {
+            return false;
+        };
+        if field.computed {
+            return false;
+        }
+        match key_name(&field.key) {
+            None => false,
+            Some("next" | "then") => field
+                .type_annotation
+                .as_ref()
+                .is_some_and(|ty| scalar(&ty.type_annotation)),
+            _ => true,
+        }
+    })
+}
+
+// Follow one local helper. A cycle or a further call leaves the reader in place.
+fn returns_record<'a>(
+    semantic: &oxc_semantic::Semantic<'a>,
+    body: &ast::FunctionBody<'a>,
+    follow: bool,
+) -> bool {
+    fn check<'a>(
+        stmt: &ast::Statement<'a>,
+        record: &impl Fn(&ast::Expression<'a>) -> bool,
+    ) -> bool {
+        use ast::Statement::*;
+        match stmt {
+            ReturnStatement(ret) => ret.argument.as_ref().is_some_and(record),
+            IfStatement(s) => {
+                check(&s.consequent, record)
+                    && s.alternate.as_ref().is_none_or(|a| check(a, record))
+            }
+            BlockStatement(s) => s.body.iter().all(|s| check(s, record)),
+            ThrowStatement(_) | VariableDeclaration(_) | ExpressionStatement(_) => true,
+            _ => false,
+        }
+    }
+    let record = |expr: &ast::Expression<'a>| {
+        let ast::Expression::CallExpression(call) = expr.get_inner_expression() else {
+            return plain_record(expr);
+        };
+        let ast::Expression::Identifier(id) = call.callee.get_inner_expression() else {
+            return false;
+        };
+        let Some(AstKind::Function(f)) = declaration(semantic, id) else {
+            return false;
+        };
+        follow && function_answers_once(semantic, f, false)
+    };
+    body.statements.iter().all(|stmt| check(stmt, &record))
+}
+
+// The runtime recognizes an iterator by a callable next. A cursor may have the same name.
+fn plain_record(expr: &ast::Expression<'_>) -> bool {
+    use ast::{Expression, ObjectPropertyKind};
+    let Expression::ObjectExpression(obj) = expr.get_inner_expression() else {
+        return false;
+    };
+    obj.properties.iter().all(|prop| {
+        let ObjectPropertyKind::ObjectProperty(p) = prop else {
+            return false;
+        };
+        if p.computed {
+            return false;
+        }
+        match p.key.static_name().as_ref().and_then(|key| key.as_str()) {
+            None | Some("__proto__") => false,
+            Some("next" | "then") => matches!(
+                p.value.get_inner_expression(),
+                Expression::NullLiteral(_)
+                    | Expression::StringLiteral(_)
+                    | Expression::NumericLiteral(_)
+                    | Expression::BooleanLiteral(_)
+                    | Expression::ObjectExpression(_)
+                    | Expression::ArrayExpression(_)
+            ),
+            _ => true,
+        }
+    })
+}
+
+fn function_answers_once<'a>(
+    semantic: &oxc_semantic::Semantic<'a>,
+    f: &ast::Function<'a>,
+    follow: bool,
+) -> bool {
+    !f.generator
+        && (single_result(semantic, f.r#async, f.return_type.as_deref())
+            || f.body
+                .as_deref()
+                .is_some_and(|body| returns_record(semantic, body, follow)))
 }
 
 fn answers_once(semantic: &oxc_semantic::Semantic<'_>, local: &str) -> bool {
-    use oxc_ast::AstKind;
     let scopes = semantic.scoping();
     let Some(&symbol) = scopes.get_bindings(scopes.root_scope_id()).get(local) else {
         return false;
@@ -52,14 +178,16 @@ fn answers_once(semantic: &oxc_semantic::Semantic<'_>, local: &str) -> bool {
         return false;
     }
     match semantic.nodes().kind(scopes.symbol_declaration(symbol)) {
-        AstKind::Function(f) => !f.generator && single_result(f.r#async, f.return_type.as_deref()),
+        AstKind::Function(f) => function_answers_once(semantic, f, true),
         AstKind::VariableDeclarator(var) => {
             match var.init.as_ref().map(ast::Expression::get_inner_expression) {
                 Some(ast::Expression::ArrowFunctionExpression(f)) => {
-                    single_result(f.r#async, f.return_type.as_deref())
+                    single_result(semantic, f.r#async, f.return_type.as_deref())
+                        || f.get_expression().is_some_and(plain_record)
+                        || matches!(&f.body, ast::ArrowFunctionBody::FunctionBody(body) if returns_record(semantic, body, true))
                 }
                 Some(ast::Expression::FunctionExpression(f)) => {
-                    !f.generator && single_result(f.r#async, f.return_type.as_deref())
+                    function_answers_once(semantic, f, true)
                 }
                 _ => false,
             }

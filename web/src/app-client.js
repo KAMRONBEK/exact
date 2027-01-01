@@ -102,7 +102,7 @@ function $clientOpen(){
       ready.then(app=>{
         still();
         const result=app[name](...args);
-        if(reading===true&&typeof result?.next==='function'){
+        if(reading&&typeof result?.next==='function'){
           // Hand off the iterator before a reset can reject this call.
           resolve(new $clientReader(result,signal));
           return;

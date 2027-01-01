@@ -16,7 +16,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<Vec<SlotsId>, ActionError> {
         let index = self.stream_index(cap)?;
         let landed = value.is_some();
-        let writes = self.stream_turn(index, value.map(Sample::Value), Some(callback))?;
+        let writes = self.stream_turn(
+            index,
+            value.map(|v| Sample::Value(cap.ticket(), v)),
+            Some(callback),
+        )?;
         if let Some(data) = self.data_mut().filter(|_| landed) {
             data.confirm_event(index, cap);
         }
@@ -124,7 +128,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let book = self.data().ok_or(ActionError::MissingRouter)?;
             let cell = |part| book.cell(index, part);
             let settled = match sample {
-                Sample::Value(value) => {
+                Sample::Value(_, value) => {
                     let value = state.resource_write(index, value.clone());
                     changes.insert(cell(ResourcePart::Value), value);
                     Some((None, true))

@@ -297,7 +297,7 @@ fn diagnostic<'a>(
                     || message.contains("AsyncGenerator<")
             }) {
                 messages.push(format!(
-                    "Check `{name}`. An async iterator needs a source in dataActor or an app.ts that reads a module's stream, and every caller must be a resource without `pages`. Yield its declared shape or return one result."
+                    "Check `{name}`. An async iterator needs a source in dataActor or an app.ts that reads a module's stream, and every caller must be a resource. Yield its declared shape or return one result."
                 ));
             }
             let (line, col) = export_position(source, name.map(String::as_str));

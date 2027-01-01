@@ -896,6 +896,7 @@ impl<
                         &mut self.resources[index],
                         update.payload,
                         &mut prepared,
+                        turn,
                     )?
                     else {
                         continue;

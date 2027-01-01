@@ -80,7 +80,9 @@ impl Question {
     /// resource read needs the page records themselves.
     pub fn page_lengths(&self) -> Option<Value> {
         match &self.page_change()?.delta {
-            super::Delta::Put { costs, .. } => Some(Value::List(costs.lengths.clone())),
+            super::Delta::Put { costs, .. } | super::Delta::Replace { costs, .. } => {
+                Some(Value::List(costs.lengths.clone()))
+            }
             super::Delta::Clear => Some(Value::list(Vec::new())),
             super::Delta::Keep => None,
         }
@@ -131,7 +133,31 @@ impl Cache {
         previous: usize,
         size: ValueSize,
     ) -> Result<Costs, Trap> {
-        let prefix = self.costs.as_ref().filter(|_| previous != 0);
+        self.extend(
+            page,
+            previous,
+            size,
+            self.costs.as_ref().filter(|_| previous != 0),
+        )
+    }
+
+    pub(super) fn rebuild(&self, chunks: &[Value]) -> Result<Costs, Trap> {
+        let mut size = ValueSize::container();
+        let mut costs = None;
+        for (i, page) in chunks.iter().enumerate() {
+            size.add_value(page, 0)?;
+            costs = Some(self.extend(page, i, size, costs.as_ref())?);
+        }
+        costs.ok_or(Trap::Malformed { pc: 0 })
+    }
+
+    fn extend(
+        &self,
+        page: &Value,
+        previous: usize,
+        size: ValueSize,
+        prefix: Option<&Costs>,
+    ) -> Result<Costs, Trap> {
         // Each projected list is a subtree of the page. Its flattened result
         // cannot exceed the aggregate's depth, node count or string bytes.
         let fields = match page {
@@ -248,6 +274,7 @@ pub(crate) fn read(
             reads
                 .entry(derive)
                 .or_insert_with(|| match &change.delta {
+                    super::Delta::Replace { chunks, .. } => view.collect_iter(chunks.iter()),
                     super::Delta::Clear => view.collect_iter(core::iter::empty()),
                     super::Delta::Put { index, page, .. } => view
                         .collect_iter(pages.chunks[..*index].iter().chain(core::iter::once(page))),
@@ -302,6 +329,13 @@ pub fn landing<'a>(
         (flat.resource, Some(flat.field))
     };
     let change = questions.get(&resource)?.page_change()?;
+    if let super::Delta::Replace { costs, .. } = &change.delta {
+        return Some(Landing {
+            cell: book.cell(resource, ResourcePart::Value),
+            keys: &costs.keys,
+            append: None,
+        });
+    }
     let super::Delta::Put { index, page, costs } = &change.delta else {
         return None;
     };

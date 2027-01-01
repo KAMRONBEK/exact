@@ -688,28 +688,48 @@ for (const trusted of [false, true]) {
   });
 }
 
-test('a paginated actor resource takes one answer per page', () => {
-  const out = build(app('iterator-pages', {
+test('a paginated actor resource keeps the last yield of each page', async () => {
+  site = published(app('iterator-pages', {
     dataActor: { scope: 'session-reset', sources: ['batch'] },
   }, {
-    'app.contract': `type Page = { token: string? }
+    'app.contract': `type Page = { label: string, token: string? }
 component App:
   resource feed = batch(cursor)
     pages cursor: string
     next page => page.token
     limit 3
     as shape Page
+  action advance:
+    more feed
   view:
-    text feed.length.toString()
+    column:
+      text feed.map(p => p.label).join(",") testId="items"
+      button "More" press=advance
 `,
-    'app.ts': 'export async function* batch() { yield { token: null } }',
+    'app.ts': `export function batch(cursor: string | null) { return loadPage(cursor); }
+async function* loadPage(cursor: string | null) {
+  yield { label: "loading", token: null };
+  yield { label: cursor ?? "first", token: cursor ? null : "second" };
+}`,
   }));
-  expect(out.ok).toBe(false);
-  expect(out.text).toContain('Check `batch`. An async iterator needs a source in dataActor');
+  await open(async ({page, press, errors}) => {
+    await page.getByText('first', {exact: true}).waitFor();
+    await press('More');
+    await page.getByText('first,second', {exact: true}).waitFor();
+    expect(errors).toEqual([]);
+  });
 });
 
-test('a page whose actor resources all have pages carries no code that asks again', () => {
-  const site = published(app('pages-reset', { dataActor: { scope: 'session-reset', sources: ['batch'] } }, {
+for (const [form, source] of [
+  ['function', 'export function batch(cursor: string | null) { return { token: null } }'],
+  ['next', 'export function batch(cursor: string | null) { return { next: null } }'],
+  ['arrow', 'export const batch = (cursor: string | null) => ({ token: null })'],
+  ['block', 'export const batch = (cursor: string | null) => { return { token: null } }'],
+  ['branches', 'export function batch(cursor: string | null) { if (cursor) return {token:null}; return {token:"b"} }'],
+  ['helper', 'function loadPage(cursor: string | null) { return {token:cursor} } export function batch(cursor: string | null) { return loadPage(cursor) }'],
+  ['typed', 'type Page = { token: string | null }; export function batch(cursor: string | null): Page { const page = {token:cursor}; return page }'],
+]) test('an ordinary actor page omits the page reader, ' + form, () => {
+  const site = published(app('pages-reset-' + form, { dataActor: { scope: 'session-reset', sources: ['batch'] } }, {
     'app.contract': `type Page = { token: string? }
 routes nav:
   home "/"
@@ -727,13 +747,13 @@ component App:
     column:
       text \`\${feed.length} \${top(nav).url}\`
       button "Leave" press=leave
-`,
-    'app.ts': 'export function batch(cursor: string | null) { return { token: null } }',
+`.replaceAll('token', form === 'next' ? 'next' : 'token'),
+    'app.ts': source,
   }));
   const scripts = readdirSync(site, { recursive: true }).filter(name => /\.(html|js)$/.test(name))
     .map(name => readFileSync(join(site, name), 'utf8')).join('\n');
   expect(scripts).toContain('$clientOpen');
-  expect(scripts).not.toMatch(/\$client(Restart|Gates)/);
+  expect(/\$client(Restart|Gates)|pageAgain|pageCursor|pageRead\(|row\.reads/.test(scripts)).toBe(false);
 });
 
 test('each screen and each item of a list follows its own iterator', async () => {

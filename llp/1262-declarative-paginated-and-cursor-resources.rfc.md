@@ -72,7 +72,7 @@ Key rules (`P13`, `P17`, `P18`):
 1. **Private cursor scope (`P12`):** `pages <ident>: <C>` binds `<ident>` *only* inside `source(args...)` and optionally as the second parameter of `next (page, prev) => ...`. It is **not** in scope in `when`, other resources, derives, or the view — so advancing a page never perturbs unrelated reactive graphs (`P1`).
 2. **Cursor type (`P13`).** The compiler requires a non-optional scalar or record type `C`. The source argument and the second parameter of `next` receive an `option<C>`, with `none` for page zero and `some(token)` for each subsequent request. The result of `next` is also an `option<C>`. Returning `none` ends the chain.
 3. **Progress guard (`P13`):** On page `k > 0`, if `next` returns `some(t)` where `t == prev` (the cursor just dispatched for page `k`), the runtime refuses to advance and marks the tail failed (`non-advancing pagination cursor`), preventing runaway loops against buggy servers.
-4. **Refused combinations (`P13`):** `pages` cannot be combined with `for x in list` (`syntax-resource-pages-for`), `else` (`syntax-resource-pages-else` — an unloaded paginated resource is `[]`), `with` (`syntax-resource-pages-with` — request context is outside the query identity in LLP 1027.005), or `keep` (`syntax-resource-pages-keep`). On Web, `event_streams` cannot select a paginated resource. Each page request needs exactly one reply. A separate resource can receive live events (LLP 1016.000).
+4. **Refused combinations (`P13`):** `pages` cannot be combined with `for x in list` (`syntax-resource-pages-for`), `else` (`syntax-resource-pages-else` — an unloaded paginated resource is `[]`), `with` (`syntax-resource-pages-with` — request context is outside the query identity in LLP 1027.005), or `keep` (`syntax-resource-pages-keep`). On Web, `event_streams` cannot select a paginated resource. A separate resource can receive live HTTP events (LLP 1016.000).
 
 ### 2.3 Compile-Time Query Identity & Dual-Generation State Machine (`P12`, `P14`, `P18`)
 
@@ -85,6 +85,26 @@ Each paginated resource maintains a small **dual-generation state machine**:
 - `committed: { gen: u64, pages: Page[], nextCursor: Option<C> }` — the visible snapshot returned when reading `r`.
 - `headOp: { gen: u64, status: Idle | Pending | Failed(Failure) }` — tracks page 0 (initial load or `refresh r`).
 - `tailOp: { gen: u64, pageIndex: u32, cursor: C, status: Idle | Waiting | Pending | Failed(Failure) | Exhausted | Capped }` — tracks page `k > 0` (`more r`).
+
+An `app.ts` call that returns an async iterator keeps its ticket after its first
+reply. Each page has a separate sequence. A later yield replaces that page and
+invalidates the flattened view. If the next token is unchanged, later tickets
+stay open. Otherwise retire them at commit. With no next token, remove their
+pages. With a new token, request the suffix in order up to the previous demand,
+keeping each old page visible until its replacement lands. Only one request
+at a time waits for a first value, including a retry. A `more` that arrives
+during a retry of the first page waits for any replacements to finish. It
+then uses the last page's new cursor if the chain can still grow.
+
+A failed iterator leaves its last value in place. Once a chain has opened an
+iterator, each failure names its page from 1, even if the request fails before
+the next iterator opens. The head and the earliest failed tail expose their
+own failures. A refused yield ends the reader even if the view also refuses
+the failure.
+Retry uses the failed page's original cursor. Refresh, reset and gate closure
+retire every iterator. Check this with
+`cargo test -p exact-core-engine --features app-modules --test all streamed_pages`
+and `bun test web/tests/local-read-browser.test.mjs -t 'streamed pages'`.
 
 Transitions:
 

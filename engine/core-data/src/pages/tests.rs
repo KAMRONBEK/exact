@@ -120,6 +120,21 @@ fn ten_app_calls_append_without_reading_the_prefix() {
         };
         let prepared = core
             .deliver(cap.record(), completion, |turn| {
+                let failure = book
+                    .page_answer(
+                        0,
+                        &plan,
+                        run,
+                        &mut Constant,
+                        Err(Failure::new("offline", "offline", "")),
+                    )
+                    .unwrap();
+                let failed = &failure.page_change().unwrap().state;
+                assert!(failed.streams.is_none());
+                assert_eq!(
+                    failed.failure(index == 0).unwrap().message(),
+                    Some("offline")
+                );
                 let question = book
                     .page_answer(0, &plan, run, &mut Constant, Ok(page.clone()))
                     .unwrap();
@@ -155,6 +170,7 @@ fn ten_app_calls_append_without_reading_the_prefix() {
             .downcast_ref::<Data<false, false, false, true>>()
             .unwrap();
         let live = data.resources[0].pages().unwrap();
+        assert!(live.state.streams.is_none());
         assert_eq!(live.chunks.len(), expected.len());
         assert!(
             live.aggregate.get().is_none(),
@@ -196,6 +212,8 @@ fn an_oversized_page_is_rejected_before_its_continuation_runs() {
         |_, _, _| panic!("ran the continuation on an oversized reply"),
         &mut Constant,
         Ok(page),
+        0,
+        false,
     );
     assert!(matches!(result, Err(Trap::ValueTooLarge { .. })));
 }

@@ -2106,7 +2106,9 @@ component App:
 
 The value of `feed` is a list of pages, empty until the first one arrives. `feed.map(page => page.items).flat()` joins their rows.
 
-In an action, `more feed` asks for the next page. It does nothing while a page is already on its way, after a failure, at the end of the list or at the limit. During a `refresh`, the request for the next page waits and follows the new first page. If the refresh fails, that request is dropped. `retry feed` repeats the request that failed and keeps the pages already loaded. `refresh feed` asks for the first page again and shows the old pages until it arrives.
+An [async generator in `app.ts`](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) can keep each loaded page live. Each `yield` replaces that page. If its next token stays the same, later pages keep their streams. If it changes, Exact asks for those pages again in order and keeps each old page visible until its replacement arrives. A token of `none` removes all later pages and closes their streams. An error keeps the last value. Once a stream opens, failure messages name the page, counting from 1. If several pages fail, `retry feed` retries the first failed page.
+
+In an action, `more feed` asks for the next page. It does nothing while a page is already on its way, after a failure, at the end of the list or at the limit. During a `refresh` or a retry of the first page, the request for the next page waits until the first page and any replacements arrive. If the refresh fails, that request is dropped. `retry feed` repeats the request that failed and keeps the pages already loaded. `refresh feed` asks for the first page again and shows the old pages until it arrives.
 
 | Function | Result |
 | --- | --- |

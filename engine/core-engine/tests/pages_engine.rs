@@ -456,3 +456,183 @@ component App:
     let decoded = CollectionPlan::decode(&app.envelope, Admission::Open).unwrap();
     assert_eq!(decoded.plan().page_platform(), Some("ios"));
 }
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn streamed_pages_follow_their_own_cursors() {
+    use exact_core_engine::{Capability, CoreEngine};
+    use exact_engine_api::{Answered, CallFailure, CallFailureKind, Calls, Question};
+    use exact_plan::Value;
+
+    fn token(cursor: Option<&str>) -> Value {
+        cursor.map_or(Value::NONE, |c| Value::some(Value::str(c)))
+    }
+
+    fn open(engine: &mut CoreEngine, cursor: Option<&str>) -> Capability {
+        let [call] = engine.take_calls().try_into().ok().expect("one call");
+        assert_eq!(
+            Value::from_bytes(&call.args).unwrap(),
+            Value::list(vec![token(cursor)])
+        );
+        assert_eq!(
+            engine.open_stream_read(&call.capability, true),
+            Verdict::Accepted
+        );
+        call.capability
+    }
+
+    fn send(engine: &mut CoreEngine, cap: &Capability, n: u64, label: &str, next: Option<&str>) {
+        let page = Value::record(vec![Value::list(vec![Value::str(label)]), token(next)]);
+        assert_eq!(
+            engine.publish_module_value(cap, n, page),
+            Verdict::Accepted,
+            "{label}"
+        );
+    }
+
+    fn shows(engine: &mut CoreEngine, expected: &str, active: &[&Capability]) {
+        present(engine);
+        let Answered::Node(Some(node)) = engine
+            .sync(Question::Find {
+                test_id: "state".into(),
+            })
+            .unwrap()
+        else {
+            panic!("state")
+        };
+        let Answered::Texts(text) = engine.sync(Question::Text { node }).unwrap() else {
+            panic!("text")
+        };
+        assert_eq!(text.join(""), expected);
+        assert!(engine.take_calls().is_empty());
+        assert!(active.iter().all(|cap| engine.accepts_reply(cap)));
+    }
+
+    let mut e = boot(
+        r#"
+type Page = { items: string[], token: string? }
+component App:
+  state enabled = true
+  resource feed = batch(cursor)
+    pages cursor: string
+    next p => p.token
+    limit 3
+    when enabled
+    as shape Page
+  derive items = feed.map(p => p.items).flat()
+  derive error = match failureMore(feed) { case some(f) => "/" + f.message, case none => "" }
+  action advance:
+    more feed
+  action again:
+    retry feed
+  action stop:
+    enabled = false
+  view:
+    column:
+      text `${items.join("")} ${pendingMore(feed)} ${failed(feed)} ${failedMore(feed)}${error}` testId="state"
+      button "More" press=advance testId="more"
+      button "Retry" press=again testId="retry"
+      button "Stop" press=stop testId="stop"
+"#,
+    );
+    let failure = || {
+        Reply::Called(Err(CallFailure::new(
+            CallFailureKind::Unavailable,
+            "offline",
+        )))
+    };
+    let a = open(&mut e, None);
+    send(&mut e, &a, 1, "D", Some("e"));
+    shows(&mut e, "D false false false", &[&a]);
+    press(&mut e, "more");
+    let old = open(&mut e, Some("e"));
+    send(&mut e, &old, 1, "E", Some("f"));
+    assert_eq!(e.deliver(&a, failure()), Verdict::Accepted);
+    press(&mut e, "retry");
+    let a = open(&mut e, None);
+    press(&mut e, "more");
+    shows(&mut e, "DE true false false", &[&old, &a]);
+    send(&mut e, &a, 1, "D", Some("e"));
+    let pending = open(&mut e, Some("f"));
+    send(&mut e, &a, 2, "A", Some("b"));
+    assert_eq!(e.take_cancelled(), [old.ticket(), pending.ticket()]);
+    let b = open(&mut e, Some("b"));
+    shows(&mut e, "AE true false false", &[&a, &b]);
+    send(&mut e, &b, 1, "B", Some("c"));
+    let c = open(&mut e, Some("c"));
+    shows(&mut e, "AB true false false", &[&a, &b, &c]);
+    send(&mut e, &c, 1, "C", None);
+    send(&mut e, &b, 2, "X", Some("c"));
+    shows(&mut e, "AXC false false false", &[&a, &b, &c]);
+    assert!(e.take_cancelled().is_empty());
+    send(&mut e, &a, 3, "D", Some("e"));
+    assert_eq!(e.take_cancelled(), [b.ticket(), c.ticket()]);
+    assert_eq!(e.deliver(&c, failure()), Verdict::Cancelled);
+    let second = open(&mut e, Some("e"));
+    shows(&mut e, "DXC true false false", &[&a, &second]);
+    send(&mut e, &second, 1, "E", Some("f"));
+    let third = open(&mut e, Some("f"));
+    shows(&mut e, "DEC true false false", &[&a, &second, &third]);
+    send(&mut e, &third, 1, "F", None);
+    shows(&mut e, "DEF false false false", &[&a, &second, &third]);
+    assert_eq!(e.deliver(&second, failure()), Verdict::Accepted);
+    assert!(!e.accepts_reply(&second));
+    send(&mut e, &third, 2, "G", None);
+    shows(
+        &mut e,
+        "DEG false false true/page 2: offline",
+        &[&a, &third],
+    );
+    assert_eq!(e.deliver(&third, failure()), Verdict::Accepted);
+    shows(&mut e, "DEG false false true/page 2: offline", &[&a]);
+    press(&mut e, "retry");
+    // The source can fail before returning an iterator.
+    let [call] = e.take_calls().try_into().ok().expect("one retry");
+    assert_eq!(e.deliver(&call.capability, failure()), Verdict::Accepted);
+    shows(&mut e, "DEG false false true/page 2: offline", &[&a]);
+    press(&mut e, "retry");
+    let retry = open(&mut e, Some("e"));
+    send(&mut e, &retry, 1, "H", Some("f"));
+    shows(
+        &mut e,
+        "DHG false false true/page 3: offline",
+        &[&a, &retry],
+    );
+    press(&mut e, "retry");
+    let third = open(&mut e, Some("f"));
+    send(&mut e, &third, 1, "G", None);
+    shows(&mut e, "DHG false false false", &[&a, &retry, &third]);
+    assert_eq!(e.deliver(&a, failure()), Verdict::Accepted);
+    shows(&mut e, "DHG false true false", &[&retry, &third]);
+    press(&mut e, "retry");
+    let a = open(&mut e, None);
+    send(&mut e, &retry, 2, "J", Some("k"));
+    assert_eq!(e.take_cancelled(), [third.ticket()]);
+    shows(&mut e, "DJG true false false", &[&a, &retry]);
+    send(&mut e, &a, 1, "D", Some("e"));
+    let pending = open(&mut e, Some("k"));
+    send(&mut e, &a, 2, "I", None);
+    assert_eq!(e.take_cancelled(), [retry.ticket(), pending.ticket()]);
+    assert!(!e.accepts_reply(&pending));
+    shows(&mut e, "I false false false", &[&a]);
+    send(&mut e, &a, 3, "A", Some("b"));
+    press(&mut e, "more");
+    let b = open(&mut e, Some("b"));
+    send(&mut e, &b, 1, "B", None);
+    send(&mut e, &b, 2, "X", Some("b"));
+    shows(
+        &mut e,
+        "AB false false true/page 2: non-advancing pagination cursor",
+        &[&a],
+    );
+    assert_eq!(e.take_cancelled(), [b.ticket()]);
+    press(&mut e, "retry");
+    let retry = open(&mut e, Some("b"));
+    send(&mut e, &retry, 1, "C", None);
+    assert_eq!(e.finish_actor_read(&retry), Verdict::Accepted);
+    assert!(!e.accepts_reply(&retry));
+    shows(&mut e, "AC false false false", &[&a]);
+    press(&mut e, "stop");
+    assert_eq!(e.take_cancelled(), [a.ticket()]);
+    shows(&mut e, " false false false", &[]);
+}

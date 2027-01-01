@@ -356,6 +356,10 @@ collection notes: Note key id origin:
     let rows = section("Follow a stream in each row");
     let keyed = app(&block(rows, "contract"), &script, &module);
     passes(keyed.path(), &block(rows, "contract-test"));
+
+    let pages = rows.split_once("**Keep each page live.**").unwrap().1;
+    let paged = app(&block(pages, "contract"), &block(pages, "ts"), &module);
+    passes(paged.path(), &block(pages, "contract-test"));
 }
 
 #[test]
@@ -578,9 +582,9 @@ test "a screen that is left before its first value":
     );
 }
 
-/// TypeScript refuses an iterator where the page could show no more than one answer.
+/// A mutation needs one answer even when the same script can stream to a resource.
 #[test]
-fn only_a_resource_without_pages_takes_the_values_of_a_function() {
+fn only_a_resource_takes_the_values_of_a_function() {
     let paged = "type Page = { rows: number[], next: string? }
 component App:
   resource size = received(cursor)
@@ -638,7 +642,7 @@ export async function* received(room: string) {
         (
             paged,
             &format!("import {{ packets }} from \"local/link\";\n{pages}"),
-            false,
+            true,
         ),
     ] {
         let dir = app(page, script, MODULE);

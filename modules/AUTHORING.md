@@ -4861,9 +4861,8 @@ to run `finally` at a `yield` or while awaiting a module reply. Keep that cleanu
 synchronous. Use `sender.on_close` in the Rust provider to unsubscribe. A
 `lossless(8)` sender can queue eight more packets while the loop holds one.
 
-A resource with `pages` and a function that an action calls with `send` take one
-answer. Everywhere else, each resource has an iterator of its own. See
-[a list whose rows each follow a stream](#follow-a-stream-in-each-row).
+A function that an action calls with `send` takes one answer. A resource can
+have one iterator [for each row or each page](#follow-a-stream-in-each-row).
 
 In `exact test`, give the loop its packets with
 [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
@@ -4927,6 +4926,58 @@ test "A row that leaves ends its stream":
   tap "leave-birds"
   clock +100
   expect text "size-trees" == "trees: 4"
+  expect sent packets times == 2
+```
+
+**Keep each page live.** A resource with `pages` opens an iterator for each
+page you load. For example, suppose the workspace has two log pages, each
+with a stream of revision numbers. With the [packet provider](#read-a-stream-in-appts)
+above, use the first byte as the revision and the room as the page address.
+
+```ts
+import { packets } from "local/link";
+
+export async function* revisions(workspace: string, cursor: string | null) {
+  const part = cursor ?? "recent";
+  for await (const { body } of packets({ room: workspace + "/" + part })) {
+    yield { label: part + " " + body[0], next: cursor === null ? "older" : null };
+  }
+}
+```
+
+```contract
+type Batch = { label: string, next: string? }
+component App:
+  resource log = revisions("notes", cursor)
+    pages cursor: string
+    next batch => batch.next
+    limit 2
+    as shape Batch
+  action older:
+    more log
+  view:
+    column:
+      text log.map(p => p.label).join(", ") testId="log"
+      button "Older" press=older testId="older"
+```
+
+A new value replaces just its page while the next token stays the same.
+When it changes, Exact closes the later streams and asks for those pages
+again in order. Each old page stays visible until its replacement arrives.
+A `null` token removes all later pages at once. A failed stream keeps its
+last value. Use `failure(log)` for the first page and `failureMore(log)` for
+a later one. The message names the page, counting from 1. `retry log` opens
+the failed page again.
+
+```contract-test
+test "Both pages stay live":
+  answer events "packets" with [at 0 {"room":"any","body":"KQ=="}, at 100 {"room":"any","body":"Kg=="}]
+  expect text "log" == "recent 41"
+  tap "older"
+  expect text "log" == "recent 41, older 41"
+  clock +100
+  expect text "log" == "recent 42, older 42"
+  expect sent packets.0.room == "notes/older"
   expect sent packets times == 2
 ```
 

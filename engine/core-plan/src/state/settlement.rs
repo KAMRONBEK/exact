@@ -8,6 +8,34 @@ mod bindings;
 use bindings::{check_derive, region_fault};
 pub(super) use bindings::{mode_pin, region_refusal};
 
+impl data::Staging<'_> {
+    pub(super) fn page<const SELECT: u32>(
+        &mut self,
+        turn: &mut Turn<'_>,
+        resource: usize,
+        ticket: u64,
+        answer: exact_core_data::Answer,
+        sample: bool,
+        refuse: impl FnOnce(Trap) -> CoreFault,
+    ) -> Result<(), CoreFault> {
+        let data = self.state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
+        let run = self.state.run.ok_or(CoreFault::InvalidPlan)?;
+        let mut scope = Image::<true>::new(self.state, &self.candidate.changes);
+        scope.questions = Some(&self.questions);
+        let question = data
+            .page_reply(resource, self.plan, run, &mut scope, answer, ticket, sample)
+            .map_err(refuse)?;
+        // A waiting demand or a changed cursor can ask again in this turn.
+        if question
+            .page_flags()
+            .is_some_and(|f| f[2] == Value::Bool(true))
+        {
+            self.affected.insert(data.binding(resource));
+        }
+        self.question::<SELECT>(turn, resource, question)
+    }
+}
+
 // One reply or clock sample can commit several actions before the two host drains.
 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
 fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
@@ -448,14 +476,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let owed = data
                     .pending_failures()
                     .iter()
-                    .filter_map(|(target, _, cause)| match *target {
+                    .filter_map(|(target, ticket, cause)| match *target {
                         crate::WorkTarget::Resource(resource) => {
-                            Some((resource, Err(cause.clone()), false))
+                            Some((resource, Err(cause.clone()), false, *ticket))
                         }
                         _ => None,
                     });
-                let live = reply.map(|(resource, value)| (resource, value, true));
-                for (resource, answer, is_live) in owed.chain(live) {
+                let live =
+                    reply.map(|(resource, value)| (resource, value, true, cap.unwrap().ticket()));
+                for (resource, answer, is_live, ticket) in owed.chain(live) {
                     if !state.route_guards.is_empty() && !state.guards_ask {
                         settled_view.resources.insert(resource);
                     }
@@ -465,25 +494,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             .pagination(exact_plan::ResourcesId(resource as u32))
                             .is_some()
                     {
-                        let mut scope = Image::<DATA>::new(state, &staging.candidate.changes);
-                        scope.questions = Some(&staging.questions);
-                        let run = state.run.ok_or(CoreFault::InvalidPlan)?;
-                        let question = data
-                            .page_answer(resource, &self.plan, run, &mut scope, answer)
-                            .map_err(|e| {
-                                refuse(
-                                    ActionError::Trap(e.at(ReadSite::Resource(resource))),
-                                    CoreFault::InvalidPlan,
-                                )
-                            })?;
-                        // An answered resource waits only for a page asked for during its refresh.
-                        let more = question
-                            .page_flags()
-                            .is_some_and(|f| f[2] == Value::Bool(true));
-                        staging.question::<SELECT>(turn, resource, question)?;
-                        if more {
-                            staging.affected.insert(data.binding(resource));
-                        }
+                        staging.page::<SELECT>(turn, resource, ticket, answer, false, |e| {
+                            refuse(
+                                ActionError::Trap(e.at(ReadSite::Resource(resource))),
+                                CoreFault::InvalidPlan,
+                            )
+                        })?;
                     } else {
                         // Only the live reply can own the list retained by the decoder.
                         if is_live && SELECT & delivered::DELIVERED != 0 {
