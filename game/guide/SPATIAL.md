@@ -981,7 +981,7 @@ Each canvas has its own places. You can reveal a mounted canvas and load a model
 
 The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the host keeps drawing until the first changed frame leaves the GPU’s three in-flight slots. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
 
-**List and play animations on iOS, macOS and Android.** Declare the mutation as `shape LoadedModel` to get the same flag as `shown` and the names and durations in seconds as `clips`, in file order. Each load replaces the list. A still model and a clear both give an empty list. A refused load leaves the previous picture and list in place. The animated preview accepts `play` followed by the duration in seconds and the full name, separated by spaces. Tap the second button in the list to play the second clip.
+**List and play animations.** Declare the mutation as `shape LoadedModel` to get the same flag as `shown` and the names and durations in seconds as `clips`, in file order. Each load replaces the list. A still model and a clear both give an empty list. A refused load leaves the previous picture and list in place. On iOS, macOS and Android, the animated preview accepts `play` followed by the duration in seconds and the full name, separated by spaces. Tap the second button in the list to play the second clip.
 
 ```contract
 component App:
@@ -1004,6 +1004,25 @@ component App:
       for clip in (model?.clips ?? []) key=clip.name:
         button `${clip.name}, ${clip.duration.toFixed(2)} s` press=play(clip)
 ```
+
+**Load a model in a Linux window.** A Linux window shows one of the [games that the toolchain provides](../trials/linux/README.md), and `exact-game-animated-preview` is the one with a place for a model. Its canvas is named `world` and fills the window, and the controls go inside it. [This page](../trials/linux/preview/app.contract) has a field for the address, both calls and the list of animations.
+
+```contract
+component App:
+  mutation model as shape LoadedModel
+  action preview(url: string):
+    send model = loadModel("world", "stage", url)
+  action clear:
+    send model = unloadModel("world", "stage")
+  view:
+    canvas surface=world() width="100%" height="100%":
+      row position="absolute" bottom=12 left=12 gap=8:
+        button "Preview" press=preview("https://example.org/fox.model")
+        button "Clear" press=clear
+        text (model?.shown ?? false) ? "Loaded" : "Empty"
+```
+
+The calls take a converted bundle and follow the rules above: one request for each place, two places at once, 30 seconds, 96 MiB and a direct HTTPS address. The answer shows together with the frame that it is about. A later request for a place ends the download of the earlier one. A model that the game is already loading can still appear before its replacement. Use a mutation for each request when the page must know that, since a mutation keeps only the answer of its last send. Closing the window ends the downloads. Your own game runs on the web, iOS, macOS and Android, and `exact check linux` refuses both calls for a game without places. Windows shows no games.
 
 For your own game, set `models = true` in `[package.metadata.exact.world]` in the game’s `Cargo.toml`. For an animated model like Fox, use `Solids::new().animated_models(assets, 1, 256)` as above. Add the solids to the renderer and return the animation state from the reservation. Fox needs room for 24 joints and a 1,024 px colour texture. To make it walk, emit `Animate` beside its `ModelLook` using the Walk clip.
 

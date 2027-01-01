@@ -1230,8 +1230,11 @@ version = "0.1.0"
 dependencies = [
  "chronobounce",
  "cpal",
+ "exact-game-animated-preview",
+ "exact-game-asset-bake",
  "exact-game-core",
  "exact-game-durable",
+ "exact-game-glb",
  "exact-game-host",
  "exact-game-hosted",
  "exact-game-native",

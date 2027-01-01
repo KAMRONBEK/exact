@@ -55,6 +55,7 @@ exact-library-build = { path = "../app-library/build" }
 exact-macos = { path = "../host/macos" }
 exact-plan-observe = { path = "../plan/observe" }
 exact-plan = { path = "../plan" }
+exact-plan-analysis = { path = "../plan/analysis" }
 exact-schema = { path = "../kernel/schema" }
 exact-vector = { path = "../vector" }
 exact-windows-api = { path = "../host/windows/api", features = ["picture-cache", "modules", "script", "app-code", "script-app-code", "pull-refresh", "share", "sounds", "surfaces", "video"] }

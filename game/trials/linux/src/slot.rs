@@ -213,6 +213,8 @@ mod tests {
         assert_eq!(read(&slot), b"new");
     }
 
+    // The preview takes no command.
+    #[cfg(not(feature = "preview"))]
     #[test]
     #[ignore = "requires the baked Vulkan bundle and a device"]
     fn relaunch_preserves_the_pending_command_and_first_hidden_time_once() {

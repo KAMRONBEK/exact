@@ -4,6 +4,7 @@ mod app_code;
 mod drawing;
 mod images;
 mod live;
+mod models;
 mod package;
 mod programs;
 mod providers;
@@ -193,6 +194,7 @@ fn collection(
         ).into());
     }
     let root = map.compiled_app_root();
+    models::check(root, plan.plan())?;
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
     let actor = actor::sources(root, plan.plan())?;
     let used_code = app_code.as_ref().filter(|c| c.used);
@@ -345,6 +347,7 @@ pub(super) fn check(
         exact_library_build::Host::Linux,
         plan,
     )?;
+    models::check(map.compiled_app_root(), plan)?;
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         let (app, _) = setting.prepare(map, plan, None)?;
         draws(map.compiled_app_root(), &app)?;
@@ -678,6 +681,7 @@ fn compiled(
         contract::PortCompiled::Ordinary(mut plan, map) => {
             select_scroll_views(&map, &mut plan);
             stage::check_app_code(root, exact_library_build::Host::Linux, &plan)?;
+            models::check(root, &plan)?;
             if let Some(setting) = updates::setting(root, &plan)? {
                 if release.is_none() {
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());

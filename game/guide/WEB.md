@@ -383,9 +383,11 @@ for the converted model. A relative path such as `/uploads/fox.model` fails.
 Set `models = true` under `[package.metadata.exact.world]` in the game's
 `Cargo.toml`. On Android, export `places`. See the
 [native setup and example](SPATIAL.md#load-an-upload-into-a-running-renderer)
-for each host.
+for each host. On Linux the page [names the provided animated
+preview](SPATIAL.md#load-an-upload-into-a-running-renderer) and gives
+`loadModel` a converted model at the same kind of address.
 
-`exact check` refuses the calls for tvOS, Linux and Windows. If only the web
+`exact check` refuses the calls for tvOS and Windows. If only the web
 version of your app loads models, put the `send` under
 `if page.platform == "web":`, where `page` is `exactPage()`.
 

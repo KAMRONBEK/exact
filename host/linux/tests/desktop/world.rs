@@ -214,3 +214,60 @@ fn a_game_cannot_be_sent_the_answer_about_the_sensor() {
         assert_eq!(told.is_ok(), admitted, "{payload}: {:?}", told.err());
     }
 }
+
+#[test]
+fn only_a_game_with_places_takes_a_model() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = root.join("../../game/trials/linux/preview");
+    let page = std::fs::read_to_string(root.join("app.contract")).unwrap();
+    let plan = contract::compile(&page).unwrap();
+    let game = describe(&root, &plan, false).unwrap();
+    assert_eq!(
+        game.provider(&plan).runner(),
+        "exact-linux-animated-preview"
+    );
+    assert!(game.world.unwrap().descriptor().models);
+    decode(&encode(&game, &plan).unwrap()).unwrap();
+
+    // A page can show the game and change nothing.
+    let shows = "component App:\n  view:\n    canvas surface=world() width=\"100%\" height=\"100%\":\n      text \"Stage\"\n";
+    let shows = contract::compile(shows).unwrap();
+    let game = describe(&root, &shows, false).unwrap();
+    decode(&encode(&game, &shows).unwrap()).unwrap();
+
+    // The preview publishes nothing to read.
+    let reads = "component App:\n  resource hud = exactSurface(\"world\") as shape string\n";
+    let reads = contract::compile(&page.replacen("component App:\n", reads, 1)).unwrap();
+    let why = describe(&root, &reads, false).unwrap_err();
+    assert!(why.contains("publishes no record"), "{why}");
+
+    let (other, _) = app("chronobounce");
+    assert!(describe(&other, &plan, false).is_err());
+    let why = describe(&other, &shows, false).unwrap_err();
+    assert!(why.contains("exactSurface"), "{why}");
+    let (_, asks) = asking(r#"send answer = requestPermission("accelerometer", "world")"#);
+    assert!(describe(&root, &asks, false).is_err());
+}
+
+#[test]
+fn only_a_game_with_places_links_an_http_client() {
+    let client = |game: &str| {
+        let output = std::process::Command::new(env!("CARGO"))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["tree", "--offline", "--locked", "--edges", "normal"])
+            .args(["--prefix", "none", "--format", "{p}", "--features", game])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            text.contains("gtk4 "),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        ["ureq ", "rustls "].map(|name| text.lines().any(|line| line.starts_with(name)))
+    };
+    assert_eq!(client("preview-trial"), [true, true]);
+    for game in ["world-trial", "swarm-trial", "plant-trial"] {
+        assert_eq!(client(game), [false, false], "{game}");
+    }
+}

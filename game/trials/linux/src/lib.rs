@@ -2,12 +2,19 @@
 #![deny(unsafe_code)]
 #![cfg(all(
     target_os = "linux",
-    any(feature = "chrono", feature = "swarm", feature = "plant")
+    any(
+        feature = "chrono",
+        feature = "swarm",
+        feature = "plant",
+        feature = "preview"
+    )
 ))]
 #[allow(unsafe_code)]
 mod ffi;
 #[cfg(feature = "plant")]
 mod plant;
+#[cfg(feature = "preview")]
+mod preview;
 mod slot;
 #[cfg(feature = "plant")]
 mod sound;
@@ -23,6 +30,8 @@ use std::time::{Duration, Instant};
 pub struct Canvas {
     #[cfg(feature = "plant")]
     sound: Option<exact_game_host::MobileAudioController>,
+    #[cfg(feature = "preview")]
+    places: Option<preview::Places>,
     world: HostedWorld,
     slot: Option<slot::Slot>,
     gpu: VulkanDevice,
@@ -52,7 +61,7 @@ fn last_read(frame: &Frame) -> Option<ReadbackId> {
 }
 
 impl Canvas {
-    #[cfg(not(feature = "plant"))]
+    #[cfg(not(any(feature = "plant", feature = "preview")))]
     pub fn open(bundle: &[u8], digest: &str) -> Result<Self, String> {
         #[cfg(not(feature = "swarm"))]
         use chronobounce as game;
@@ -94,6 +103,8 @@ impl Canvas {
         Ok(Self {
             world,
             slot: None,
+            #[cfg(feature = "preview")]
+            places: None,
             gpu,
             #[cfg(feature = "plant")]
             sound: None,
@@ -201,39 +212,62 @@ impl Canvas {
             target: HostTime(began.checked_add(period).ok_or("clock overflow")?),
             period,
         };
-        let answer = self
-            .world
-            .frame(clock, &mut frame)
-            .map_err(|e| reason(e.why))?;
-        let picture = answer.picture.ok_or("missing world picture")?;
-        // A cold driver may compile the garden pipelines synchronously
-        // during the first submit. Later frames only wait for completion.
-        let seconds = if self.serial == 0 { 30 } else { 5 };
+        // A cold driver may compile pipelines synchronously during the first
+        // submit, and again when a loaded model is first drawn. Other frames
+        // only wait for completion.
+        let compiles = self.serial == 0 || cfg!(feature = "preview");
+        let seconds = if compiles { 30 } else { 5 };
         let deadline = Instant::now() + Duration::from_secs(seconds);
+        let picture = loop {
+            let answer = self
+                .world
+                .frame(clock, &mut frame)
+                .map_err(|e| reason(e.why))?;
+            if let Some(picture) = answer.picture {
+                break picture;
+            }
+            // Uploads come before the first picture. A world at rest sends nothing.
+            if !frame.commands.is_empty() {
+                self.submit(&frame, None, deadline)?;
+                frame.commands.clear();
+                frame.bytes.clear();
+            }
+            if self.rgba.len() == size[0] as usize * size[1] as usize * 4 {
+                return self.publish();
+            }
+            if Instant::now() >= deadline {
+                return Err("timed out waiting for the first picture".into());
+            }
+        };
         // The host's view of the previous picture expires when it calls us again.
         const READ: ReadbackId = ReadbackId::MAX;
         self.gpu
             .return_readback(READ, std::mem::take(&mut self.rgba));
         // The painter marks its batches with a one-pixel read. Other worlds
         // can append the picture read directly to their render commands.
-        if last_read(&frame).is_some() {
+        if let Some(mut read) = last_read(&frame) {
             loop {
-                self.submit(&frame, deadline)?;
+                self.submit(&frame, Some(read), deadline)?;
                 frame.commands.clear();
                 frame.bytes.clear();
                 if !self.world.continue_overlay(&mut frame).map_err(reason)? {
                     break;
                 }
+                read = last_read(&frame).ok_or("missing completion marker")?;
             }
         }
         frame.commands.push(Command::ReadTexture {
             texture: picture,
             into: READ,
         });
-        self.rgba = self.submit(&frame, deadline)?;
+        self.rgba = self.submit(&frame, Some(READ), deadline)?;
         if self.rgba.len() != size[0] as usize * size[1] as usize * 4 {
             return Err("unexpected readback size".into());
         }
+        self.publish()
+    }
+
+    fn publish(&mut self) -> Result<(), String> {
         let answer = self.world.record(&mut self.record).map_err(reason)?;
         if let Some(e) = answer.refused.into_iter().next() {
             return Err(reason(e));
@@ -241,14 +275,19 @@ impl Canvas {
         Ok(())
     }
 
-    fn submit(&mut self, frame: &Frame, deadline: Instant) -> Result<Vec<u8>, String> {
-        let read = last_read(frame).ok_or("missing completion marker")?;
+    /// Wait for the frame, and answer what it read into `read`.
+    fn submit(
+        &mut self,
+        frame: &Frame,
+        read: Option<ReadbackId>,
+        deadline: Instant,
+    ) -> Result<Vec<u8>, String> {
         self.serial += 1;
         let id = SubmissionId(self.serial);
         self.gpu.submit(id, frame);
 
         let mut committed = false;
-        let mut pixels = None;
+        let mut pixels = read.is_none().then(Vec::new);
         while !committed || pixels.is_none() {
             let replies = self.gpu.poll();
             self.world.replies(&replies);
@@ -257,7 +296,7 @@ impl Canvas {
                 match reply.body {
                     ReplyBody::Committed if reply.submission == id => committed = true,
                     ReplyBody::Readback { id: tag, bytes, .. }
-                        if reply.submission == id && tag == read =>
+                        if reply.submission == id && Some(tag) == read =>
                     {
                         pixels = Some(bytes)
                     }
@@ -279,7 +318,7 @@ impl Canvas {
     }
 }
 
-#[cfg(all(test, not(feature = "plant")))]
+#[cfg(all(test, not(any(feature = "plant", feature = "preview"))))]
 mod tests {
     use super::*;
 

@@ -128,9 +128,14 @@ fn config() -> Builder {
 }
 
 pub(crate) fn agent() -> ureq::Agent {
+    within(TOTAL)
+}
+
+/// An agent whose requests each end within `total`, their bodies included.
+pub(crate) fn within(total: Duration) -> ureq::Agent {
     let config = config()
         .timeout_connect(Some(CONNECT))
-        .timeout_global(Some(TOTAL));
+        .timeout_global(Some(total));
     configured(config.build())
 }
 

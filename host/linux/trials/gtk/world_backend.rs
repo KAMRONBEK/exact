@@ -391,6 +391,14 @@ pub fn directory(app: &str, world: &str) -> Result<std::path::PathBuf, String> {
 }
 
 pub trait Canvas {
+    /// Give the game what the page asked of its places, before a frame is drawn.
+    fn before_frame(&mut self, _host: &mut Host) -> Result<(), String> {
+        Ok(())
+    }
+    /// Answer what the drawn frame finished.
+    fn after_frame(&mut self, _host: &mut Host) -> Result<(), String> {
+        Ok(())
+    }
     fn save(&mut self, closing: bool) -> Result<(), String>;
     fn event(&mut self, at: u64, code: u8, point: Point) -> Result<(), String>;
     fn key(&mut self, at: u64, code: &str, down: bool) -> Result<(), String>;
@@ -636,8 +644,10 @@ impl<C: Canvas> Backend for Mounted<C> {
         const PERIOD: u64 = 16_666_667;
         let at = (now * 1e6) as u64;
         self.messages(at)?;
+        self.world.before_frame(&mut self.host)?;
         let size = self.host.view().size;
         let (frame, json) = self.world.draw(size, at, PERIOD)?;
+        self.world.after_frame(&mut self.host)?;
         if (frame.width, frame.height) != size
             || frame.pixels.len() != size.0 as usize * size.1 as usize
         {

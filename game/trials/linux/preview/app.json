@@ -1,0 +1,4 @@
+{
+  "app": { "id": "org.exact3.model-preview", "name": "Model preview" },
+  "worlds": { "world": "exact-game-animated-preview" }
+}

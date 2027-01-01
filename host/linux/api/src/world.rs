@@ -15,6 +15,8 @@ pub enum World {
     VectorSwarm,
     #[serde(rename = "exact-game-plant-life")]
     PlantLife,
+    #[serde(rename = "exact-game-animated-preview")]
+    AnimatedPreview,
 }
 
 impl World {
@@ -30,6 +32,7 @@ impl World {
             Self::ChronoBounce => "exact-linux-chronobounce",
             Self::VectorSwarm => "exact-linux-vector-swarm",
             Self::PlantLife => "exact-linux-plant-life",
+            Self::AnimatedPreview => "exact-linux-animated-preview",
         }
     }
 
@@ -38,6 +41,7 @@ impl World {
             Self::ChronoBounce => include_bytes!("../chronobounce.json"),
             Self::VectorSwarm => include_bytes!("../vector-swarm.json"),
             Self::PlantLife => include_bytes!("../plant-life.json"),
+            Self::AnimatedPreview => include_bytes!("../animated-preview.json"),
         }
     }
 
@@ -73,7 +77,12 @@ pub struct Descriptor {
     pub save: u32,
     commands: Vec<String>,
     numbers: BTreeMap<String, u32>,
-    record: Value,
+    /// Absent for a game that publishes none.
+    #[serde(default)]
+    record: Option<Value>,
+    /// Whether the game reserves places for `loadModel` and `unloadModel`.
+    #[serde(default)]
+    pub models: bool,
 }
 
 fn literal(p: &Plan, expr: exact_plan::Code) -> Option<&str> {
@@ -115,6 +124,12 @@ impl Descriptor {
             })
     }
 
+    pub(super) fn takes_send(&self, source: &str) -> bool {
+        use exact_plan::{LOAD_MODEL_SEND, PERMISSION_SEND, UNLOAD_MODEL_SEND};
+        source == PERMISSION_SEND
+            || self.models && [LOAD_MODEL_SEND, UNLOAD_MODEL_SEND].contains(&source)
+    }
+
     pub(super) fn admit(&self, p: &Plan) -> Result<(), String> {
         if self.abi != 1 || !p.timers.is_empty() || !p.sequences.is_empty() {
             return Err("the Linux game provider supports direct HUD actions".into());
@@ -153,6 +168,14 @@ impl Descriptor {
             }
             ancestor = node.parent.map(|id| p.node(id));
         }
+        for (index, action) in p.actions.iter().enumerate() {
+            self.action(p, index, action)?;
+        }
+        let Some(expected) = &self.record else {
+            return p.resources.is_empty().then_some(()).ok_or_else(|| {
+                format!("{} publishes no record. Remove exactSurface().", self.world)
+            });
+        };
         let [record] = &*p.resources else {
             return Err("read the world with one exactSurface resource".into());
         };
@@ -162,12 +185,9 @@ impl Descriptor {
                 .args
                 .iter()
                 .any(|id| literal(p, p.arg(id).expr) != Some("world"))
-            || !compatible(p, record.ty, &self.record)
+            || !compatible(p, record.ty, expected)
         {
             return Err(format!("the HUD record does not match {}", self.world));
-        }
-        for (index, action) in p.actions.iter().enumerate() {
-            self.action(p, index, action)?;
         }
         Ok(())
     }
@@ -181,12 +201,16 @@ impl Descriptor {
         let code = bytecode::instructions(p.code(action.body))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| "invalid HUD action")?;
-        let asks = |i: &bytecode::Instruction| {
-            p.str(exact_plan::StrId(i.args[1] as u32)) == exact_plan::PERMISSION_SEND
-        };
+        let asks =
+            |i: &bytecode::Instruction| self.takes_send(p.str(exact_plan::StrId(i.args[1] as u32)));
         if code.iter().any(|i| i.op == Opcode::Send && !asks(i)) {
+            let models = if self.models {
+                ", loadModel and unloadModel"
+            } else {
+                ""
+            };
             return Err(format!(
-                "In {} a Linux game can send only requestPermission(\"accelerometer\", \"world\")",
+                "In {} a Linux game can send only requestPermission(\"accelerometer\", \"world\"){models}",
                 p.str(action.name)
             ));
         }

@@ -37,6 +37,21 @@ Vector Swarm requires Vulkan indirect drawing with a nonzero
 first instance. Toggle blur, reset, pulse and spawn. The second
 wave must appear. Reset returns the count to 24.
 
+For the animated preview use `exact-game-animated-preview` in the bake
+command and `--no-default-features --features preview` in both game trial
+commands. The root build takes `--features preview-trial`. Its
+[page](preview/app.contract) loads a converted model from an HTTPS address
+with `loadModel`. Convert a `.glb` with
+`cargo run -p exact-game-model-preview --example convert -- fox.glb` in `game`.
+The window check makes its own files with that program. It needs `openssl`
+for a local HTTPS server:
+
+```sh
+(cd game && cargo build --locked -p exact-game-model-preview --example convert)
+xvfb-run -a dbus-run-session -- python3 host/linux/trials/gtk/desktop_test.py \
+    --preview "$WORLD" game/target/debug/examples/convert
+```
+
 The ChronoBounce Vulkan test checks a damaged bake, the game record, both
 sides of the arena and the status pill. Set `EXACT_SAMPLE_FRAMES=60`
 before the test to time a sequence at each size. Each sample starts
@@ -136,6 +151,7 @@ Choose one pair per build.
 | chronobounce | world-trial |
 | vector-swarm | swarm-trial |
 | plant-life | plant-trial |
+| animated-preview | preview-trial |
 
 ```sh
 export EXACT_WORLD_TRIAL_SHA256=$(sha256sum "$out/world.so" | cut -d' ' -f1)
@@ -152,7 +168,12 @@ install -m 644 "$out/world.so" "$out/world.vulkan" "$dest.files/"
 if [ "$app" = plant-life ]; then
     install -m 644 "$out/world.assets" "$dest.files/"
 fi
-(cd "apps/$app" && "$bin/exact" build linux --release --version 0.14.0)
+if [ "$app" = animated-preview ]; then
+    page=game/trials/linux/preview
+else
+    page="apps/$app"
+fi
+(cd "$page" && "$bin/exact" build linux --release --version 0.14.0)
 ```
 
 Use absolute paths. The build produces a movable directory and a

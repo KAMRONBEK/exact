@@ -55,7 +55,7 @@ impl Veiled {
         self.surface(hidden);
     }
 
-    fn surface(&self, hidden: bool) {
+    pub(super) fn surface(&self, hidden: bool) {
         if let Some(surface) = &self.surface {
             surface.set_opacity(if hidden { 0. } else { 1. });
             surface.update_state(&[gtk4::accessible::State::Hidden(hidden)]);

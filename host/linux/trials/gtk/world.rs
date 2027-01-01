@@ -6,6 +6,10 @@ fn main() -> Result<(), String> {
     linux::run()
 }
 
+#[cfg(all(target_os = "linux", feature = "preview-trial"))]
+#[path = "world/models.rs"]
+mod models;
+
 #[cfg(target_os = "linux")]
 mod linux {
     use exact_linux::{
@@ -23,7 +27,11 @@ mod linux {
         source: &'static str,
     }
 
-    #[cfg(not(any(feature = "swarm-trial", feature = "plant-trial")))]
+    #[cfg(not(any(
+        feature = "swarm-trial",
+        feature = "plant-trial",
+        feature = "preview-trial"
+    )))]
     const APP: Sample = Sample {
         kind: World::ChronoBounce,
         symbol: b"exact_linux_chronobounce_v1",
@@ -31,12 +39,23 @@ mod linux {
         source: include_str!("../../../../apps/chronobounce/app.contract"),
     };
 
-    #[cfg(all(feature = "swarm-trial", not(feature = "plant-trial")))]
+    #[cfg(all(
+        feature = "swarm-trial",
+        not(any(feature = "plant-trial", feature = "preview-trial"))
+    ))]
     const APP: Sample = Sample {
         kind: World::VectorSwarm,
         symbol: b"exact_linux_vector_swarm_v1",
         manifest: include_str!("../../../../apps/vector-swarm/app.json"),
         source: include_str!("../../../../apps/vector-swarm/app.contract"),
+    };
+
+    #[cfg(all(feature = "preview-trial", not(feature = "plant-trial")))]
+    const APP: Sample = Sample {
+        kind: World::AnimatedPreview,
+        symbol: b"exact_linux_animated_preview_v1",
+        manifest: include_str!("../../../../game/trials/linux/preview/app.json"),
+        source: include_str!("../../../../game/trials/linux/preview/app.contract"),
     };
 
     #[cfg(feature = "plant-trial")]
@@ -136,6 +155,8 @@ mod linux {
         post: Post,
         draw: Draw,
         close: Close,
+        #[cfg(feature = "preview-trial")]
+        models: super::models::Models,
         save: Save,
         prompt: world::Prompt,
         skipped: Option<std::time::Instant>,
@@ -164,6 +185,8 @@ mod linux {
                 let close = *lib.get::<Close>(b"exact_linux_close_v1").map_err(reason)?;
                 let keep = *lib.get::<Keep>(b"exact_linux_keep_v1").map_err(reason)?;
                 let save = *lib.get::<Save>(b"exact_linux_save_v1").map_err(reason)?;
+                #[cfg(feature = "preview-trial")]
+                let models = super::models::Models::open(&lib)?;
                 #[cfg(feature = "plant-trial")]
                 let art = std::fs::read(dir.join("world.assets")).map_err(|e| e.to_string())?;
                 let start = || {
@@ -184,6 +207,8 @@ mod linux {
                 });
                 let mut game = Self {
                     descriptor: APP.kind.descriptor(),
+                    #[cfg(feature = "preview-trial")]
+                    models,
                     feedback,
                     handle: start()?,
                     save,
@@ -233,6 +258,14 @@ mod linux {
     }
 
     impl Canvas for Game {
+        #[cfg(feature = "preview-trial")]
+        fn before_frame(&mut self, host: &mut exact_linux::Host) -> Result<(), String> {
+            self.models.before_frame(self.handle, host)
+        }
+        #[cfg(feature = "preview-trial")]
+        fn after_frame(&mut self, host: &mut exact_linux::Host) -> Result<(), String> {
+            self.models.after_frame(self.handle, host)
+        }
         fn save(&mut self, closing: bool) -> Result<(), String> {
             // The failure dialog itself can cause a focus loss. A player who
             // skipped the save should not get another prompt from that event.

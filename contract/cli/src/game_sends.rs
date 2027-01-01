@@ -64,7 +64,7 @@ fn refused(
             if !sends || skips_command(plan, &ops, at, target) {
                 return None;
             }
-            if matches!(target, "android" | "ios" | "macos") && send != PERMISSION_SEND {
+            if matches!(target, "android" | "ios" | "macos" | "linux") && send != PERMISSION_SEND {
                 return None;
             }
             if send == PERMISSION_SEND && map.is_some_and(|map| map.motion_game(action, op.pc)) {
@@ -82,7 +82,7 @@ fn refused(
         return refused_at(sites, "permission-target", message);
     }
     let message = format!(
-        r#"`{target}` does not answer `{}` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"` or `"macos"`."#,
+        r#"`{target}` does not answer `{}` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"`, `"macos"` or `"linux"`."#,
         &send[1..]
     );
     refused_at(sites, "model-target", &message)

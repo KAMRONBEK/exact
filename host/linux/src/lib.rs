@@ -60,8 +60,10 @@ pub mod host;
     feature = "web-reads",
     feature = "app-http",
     feature = "event-streams",
+    feature = "world-models",
     all(target_os = "linux", feature = "http-tls")
 ))]
+#[cfg_attr(feature = "world-models", allow(dead_code))]
 mod http_agent;
 #[cfg(all(test, feature = "web-writes"))]
 mod http_tests;
@@ -129,6 +131,8 @@ mod settings;
 pub mod wayland;
 #[cfg(feature = "script-worker")]
 pub mod worker;
+#[cfg(feature = "world-models")]
+pub mod world_models;
 
 #[cfg(feature = "web-links")]
 pub use address::web_address;

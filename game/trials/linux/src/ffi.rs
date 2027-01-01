@@ -16,14 +16,25 @@ fn attempt<T>(run: impl FnOnce() -> Result<T, String>) -> Option<T> {
 /// # Safety
 /// The bundle must be readable for this call. Destroy the returned session once.
 #[cfg(not(feature = "plant"))]
-#[cfg_attr(feature = "swarm", export_name = "exact_linux_vector_swarm_v1")]
-#[cfg_attr(not(feature = "swarm"), export_name = "exact_linux_chronobounce_v1")]
+#[cfg_attr(feature = "preview", export_name = "exact_linux_animated_preview_v1")]
+#[cfg_attr(
+    all(feature = "swarm", not(feature = "preview")),
+    export_name = "exact_linux_vector_swarm_v1"
+)]
+#[cfg_attr(
+    not(any(feature = "swarm", feature = "preview")),
+    export_name = "exact_linux_chronobounce_v1"
+)]
 pub unsafe extern "C" fn open(bundle: *const u8, len: usize) -> *mut Canvas {
     attempt(|| {
         let pin = option_env!("EXACT_LINUX_SHA").ok_or("build with the shader bundle digest")?;
         // SAFETY: The caller owns the immutable bundle through construction.
         let bytes = unsafe { std::slice::from_raw_parts(bundle, len) };
-        Canvas::open(bytes, pin).map(|canvas| Box::into_raw(Box::new(canvas)))
+        #[cfg(feature = "preview")]
+        let canvas = Canvas::preview(bytes, pin);
+        #[cfg(not(feature = "preview"))]
+        let canvas = Canvas::open(bytes, pin);
+        canvas.map(|canvas| Box::into_raw(Box::new(canvas)))
     })
     .unwrap_or_default()
 }
@@ -70,6 +81,69 @@ pub unsafe extern "C" fn exact_linux_post_v1(
         canvas.post(at, std::str::from_utf8(bytes).map_err(|e| e.to_string())?)
     })
     .is_some()
+}
+
+/// Load a converted bundle into a place, or empty the place with a null bundle. The answer
+/// carries `id`. Call it at most once before each frame.
+///
+/// # Safety
+/// The session is exclusive. Both inputs are readable through this call.
+#[cfg(feature = "preview")]
+#[no_mangle]
+pub unsafe extern "C" fn exact_linux_model_v1(
+    canvas: *mut Canvas,
+    id: u64,
+    place: *const u8,
+    place_len: usize,
+    bundle: *const u8,
+    bundle_len: usize,
+) -> bool {
+    attempt(|| {
+        // SAFETY: The caller retains the session and both inputs until return.
+        let (canvas, place, bundle) = unsafe {
+            (
+                &mut *canvas,
+                std::slice::from_raw_parts(place, place_len),
+                (!bundle.is_null()).then(|| std::slice::from_raw_parts(bundle, bundle_len)),
+            )
+        };
+        let places = canvas.places.as_mut().ok_or("the game has no places")?;
+        let place = std::str::from_utf8(place).map_err(|e| e.to_string())?;
+        places.send(id, place, bundle)
+    })
+    .is_some()
+}
+
+/// The next answer: 1 with the JSON list of `[name, seconds]` for each animation of the model
+/// now shown, 2 for an empty place, 3 with the reason for a refusal, 0 when none is ready, or
+/// 255 when the session failed.
+///
+/// # Safety
+/// The session is exclusive and all three slots are writable. The text expires at the next call.
+#[cfg(feature = "preview")]
+#[no_mangle]
+pub unsafe extern "C" fn exact_linux_model_answer_v1(
+    canvas: *mut Canvas,
+    id: *mut u64,
+    text: *mut *const u8,
+    len: *mut usize,
+) -> u8 {
+    attempt(|| {
+        // SAFETY: Only the owning thread calls the session.
+        let canvas = unsafe { &mut *canvas };
+        let places = canvas.places.as_mut().ok_or("the game has no places")?;
+        let Some((answered, answer)) = places.answer()? else {
+            return Ok(0);
+        };
+        // SAFETY: The caller supplies three separate slots.
+        unsafe {
+            *id = answered;
+            *text = places.text.as_ptr();
+            *len = places.text.len();
+        }
+        Ok(answer as u8)
+    })
+    .unwrap_or(255)
 }
 
 /// # Safety

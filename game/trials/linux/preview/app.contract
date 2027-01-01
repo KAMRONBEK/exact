@@ -1,0 +1,22 @@
+// Shows the model at an address and lists its animations.
+component App:
+  state address = ""
+  mutation model as shape LoadedModel
+  action type(text: string):
+    address = text
+  action load:
+    send model = loadModel("world", "stage", address)
+  action clear:
+    send model = unloadModel("world", "stage")
+  view:
+    canvas surface=world() width="100%" height="100%":
+      column position="absolute" bottom=12 left=12 gap=8:
+        input aria-label="Model address" value=address input=type width=420 background-color="#ffffff" color="#111111"
+        row gap=8:
+          button press=load testId="load" background-color="#1d324d":
+            text "Preview" color="#ffffff"
+          button press=clear testId="clear" background-color="#1d324d":
+            text "Clear" color="#ffffff"
+        text (pending(model) ? "Loading…" : match failure(model) { case some(why) => why.message, case none => (model?.shown ?? false) ? "Loaded" : "Empty" }) testId="state" color="#ffffff"
+        for clip in (model?.clips ?? []) key=clip.name:
+          text `${clip.name}, ${clip.duration.toFixed(2)} s` color="#ffffff"
