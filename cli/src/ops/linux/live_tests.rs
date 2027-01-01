@@ -582,3 +582,186 @@ component App:
     assert_eq!(lock, "Provider.lock");
     super::super::tests::open(&product, &plan, root).unwrap();
 }
+
+/// Compiled code that answers `word()`.
+const WORD: &str = "use exact_app::Error;\n#[derive(Default)]\nstruct App;\nexact_app::export!(App: word);\nimpl App {\n    async fn word(&self) -> Result<String, Error> { Ok(\"one\".into()) }\n}\n";
+
+/// An SDK whose carrier prints what the source of the data crate answers.
+fn sdk(dir: &Path) {
+    let file = |path: &str, text: &str| file(&dir.join("sdk"), path, text);
+    let toolchain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust-toolchain.toml");
+    file(
+        "rust-toolchain.toml",
+        &fs::read_to_string(toolchain).unwrap(),
+    );
+    file("Cargo.toml", "[workspace]\n");
+    file("Cargo.lock", "version = 4\n");
+    file("kernel/tables/schema.json", "{}");
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+    };
+    file("data/seam/Cargo.toml", &package("exact-data-seam"));
+    file("data/seam/src/lib.rs", "");
+    let seam = "[dependencies]\nexact-data-seam = { path = \"../../data/seam\" }\n";
+    let carrier = package("exact-engine-carrier") + seam;
+    file("engine/carrier/Cargo.toml", &carrier);
+    file(
+        "engine/carrier/src/lib.rs",
+        r#"pub mod source {
+    pub struct Of<T>(std::marker::PhantomData<T>);
+    impl<T> Of<T> {
+        pub fn new() -> Self { Self(std::marker::PhantomData) }
+        pub fn make(&self, source: T) -> T { source }
+    }
+}
+pub fn serve(source: impl Fn() -> u32) { println!("{}", source()); }
+"#,
+    );
+}
+
+#[test]
+fn a_build_seals_the_worker_that_answers_beside_compiled_code() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    sdk(dir.path());
+    let root = dir.path().join("app");
+    file(
+        &root,
+        "data/src/lib.rs",
+        "#[allow(non_upper_case_globals)]\npub const Feeds: Feeds = || 7;\npub type Feeds = fn() -> u32;\n",
+    );
+    file(&root, "app.rs", WORD);
+    let source = "component App:\n  resource total = twice(1) as shape number\n  resource word = word() as shape string\n  view:\n    column:\n      text word\n      text total.toString()\n";
+    file(&root, "app.contract", source);
+    let (mut product, plan, _) = super::super::compile(&root, false, None).unwrap();
+    assert!(product.app_code.is_some());
+    let built = build(&root, &product, false).unwrap();
+    let built = built.expect("compiled code leaves `twice` to the worker");
+    let worker = root.join(api::live::FILE);
+    fs::copy(built, &worker).unwrap();
+    let answer = Command::new(&worker).output().unwrap();
+    assert_eq!(answer.stdout, b"7\n");
+    api::live::seal(&mut product, &plan, &worker).unwrap();
+    super::super::tests::open(&product, &plan, &worker).unwrap();
+}
+
+#[test]
+fn compiled_code_beside_live_queries_links_a_window_and_keeps_the_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    let root = dir.path().join("app");
+    file(&root, "app.rs", WORD);
+    let grants = "fn grants(&self) -> &str {\n    \"secret.keep token\"\n}\n";
+    file(&root, "data/src/lib.rs", grants);
+    let app = |source: &str, call: &str, look: &str| {
+        format!("{source}component App:\n  state away = false\n  resource total = twice(1) as shape number\n  resource word = word() as shape string\n{call}  view:\n    column:\n      text word\n      text total.toString(){look}\n")
+    };
+    let load = |method: &str| {
+        format!("source load() -> string:\n  url \"https://team.example/a\"\n{method}")
+    };
+    let read = "  resource names = load() as shape string\n";
+    let send = "  mutation names as shape string\n  action go:\n    send names = load()\n";
+    let fade = " opacity=(away ? 0 : 1) transition=\"opacity 1s\"";
+    let timed = "\n      time datetime=1700000300000 format=\"countdown\"";
+    use api::Provider::*;
+    for (source, provider, features) in [
+        (app("", "", ""), Queries, &["queries"][..]),
+        (app("", "", timed), TimedQueries, &["query-clock"]),
+        (
+            app(&load(""), read, fade),
+            QueryCommands,
+            &["commands", "query-clock", "reads", "query-motion"],
+        ),
+        (
+            app(&load("  method \"POST\"\n"), send, ""),
+            QueryCommands,
+            &["commands", "query-clock", "sends"],
+        ),
+    ] {
+        file(&root, "app.contract", &source);
+        let (product, plan, _) = super::super::compile(&root, false, None).unwrap();
+        assert_eq!(product.provider(&plan), provider, "{source}");
+        assert_eq!(product.app_code.as_ref().unwrap().sources, ["word"]);
+        assert_eq!(api::live::grants(&product), "secret.keep token");
+        assert!(receipt(&product).is_some(), "the build has a worker");
+        assert!(super::super::app_code::links(&product, &plan, false));
+        let (linked, _) = super::super::app_code::app_code_host(&product, &plan, false).unwrap();
+        for feature in features.iter().chain(&["app-code", "query-secrets"]) {
+            assert!(linked.contains(feature), "{feature}: {linked:?}\n{source}");
+        }
+    }
+
+    // A crate that answers nothing of the plan brings no worker.
+    let alone =
+        "component App:\n  resource word = word() as shape string\n  view:\n    text word\n";
+    file(&root, "app.contract", alone);
+    let (product, _, _) = super::super::compile(&root, false, None).unwrap();
+    assert!(receipt(&product).is_none());
+}
+
+#[test]
+fn compiled_code_and_live_queries_keep_the_worker_beside_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    let root = dir.path().join("app");
+    file(&root, "app.rs", WORD);
+    let grants = "fn grants(&self) -> &str {\n    \"secret.keep token\"\n}\n";
+    file(&root, "data/src/lib.rs", grants);
+    // An input of the data crate's own puts the app's lock into the receipt.
+    file(&root, "data/build.rs", "");
+    file(dir.path(), "Cargo.lock", "version = 4\n");
+    file(&root, "modules/still/linux/lib.rs", "// boundary double");
+    let module = "module:\n  read take() -> string\n";
+    file(&root, "modules/still/module.contract", module);
+    let settings = fs::read_to_string(root.join("app.json")).unwrap();
+    let settings = settings.replacen(
+        '{',
+        r#"{"grants":["clipboard.write"],"packages":["local/still"],"#,
+        1,
+    );
+    file(&root, "app.json", &settings);
+    let clipboard = "  action copy:\n    copyText(word)\n";
+    let native = "  resource shot = take() as shape string\n";
+    let twice = "  resource total = twice(1) as shape number\n";
+    // The check of the window before it starts the worker.
+    let opens = api::live::beside_modules;
+    for (head, part, view) in [
+        ("", clipboard, "      button \"Copy\" press=copy\n"),
+        (
+            "use take from \"local/still\"\n",
+            native,
+            "      text shot\n",
+        ),
+    ] {
+        let app = |crate_source: &str, shown: &str| {
+            format!("{head}component App:\n  resource word = word() as shape string\n{crate_source}{part}  view:\n    column:\n      text word\n{shown}{view}")
+        };
+        let source = app(twice, "      text total.toString()\n");
+        file(&root, "app.contract", &source);
+        let (mut product, plan, _) = super::super::compile(&root, false, None).unwrap();
+        assert_eq!(product.provider(&plan), api::Provider::Providers);
+        assert_eq!(product.app_code.as_ref().unwrap().sources, ["word"]);
+        let named = receipt(&product).expect("the build has a worker");
+        assert!(named.app_lock.is_some(), "{source}");
+        assert_eq!(api::live::grants(&product), "secret.keep token");
+        let (features, _) = super::super::providers::services(&product, &plan, false);
+        for feature in ["queries", "query-secrets"] {
+            assert!(features.contains(feature), "{features}");
+        }
+        let worker = root.join(api::live::FILE);
+        fs::write(&worker, "queries").unwrap();
+        api::live::seal(&mut product, &plan, &worker).unwrap();
+        super::super::tests::open(&product, &plan, &worker).unwrap();
+        assert_eq!(opens(&product, &plan, &worker), Ok(true));
+        fs::write(&worker, "another").unwrap();
+        assert!(opens(&product, &plan, &worker).is_err());
+
+        // Compiled code that answers every source leaves the crate without a worker.
+        file(&root, "app.contract", &app("", ""));
+        let (product, plan, _) = super::super::compile(&root, false, None).unwrap();
+        assert_eq!(product.provider(&plan), api::Provider::Providers);
+        assert!(receipt(&product).is_none(), "{source}");
+        assert_eq!(opens(&product, &plan, &worker), Ok(false));
+        super::super::tests::open(&product, &plan, &worker).unwrap();
+    }
+}

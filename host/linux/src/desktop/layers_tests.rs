@@ -1082,7 +1082,9 @@ component App:
             assert_eq!(app.provider(&plan), api::Provider::QueryCommands);
             app.name = name;
             let entry = LaunchUrl::default();
-            start::query_windows(app, plan.clone(), entry, false, worker)?;
+            start::query_windows(app, plan.clone(), entry, false, worker, |queries, _| {
+                Ok(queries)
+            })?;
             let starts = std::fs::read_to_string(starts).unwrap();
             assert_eq!(starts.lines().count(), 2, "each window has a worker");
             Ok(())
@@ -1189,7 +1191,14 @@ component App:
                 .set_gtk_enable_animations(true);
             let mut app = api::live::describe(root.path(), &plan, false, "sample").unwrap();
             app.name = name;
-            start::query_windows(app, plan.clone(), LaunchUrl::default(), false, worker)
+            start::query_windows(
+                app,
+                plan.clone(),
+                LaunchUrl::default(),
+                false,
+                worker,
+                |queries, _| Ok(queries),
+            )
         });
     }
 
@@ -1295,7 +1304,14 @@ component App:
                 assert!(protocol.contains(part), "{repair}");
             }
             app.name = name;
-            start::query_windows(app, plan.clone(), LaunchUrl::default(), false, worker)?;
+            start::query_windows(
+                app,
+                plan.clone(),
+                LaunchUrl::default(),
+                false,
+                worker,
+                |queries, _| Ok(queries),
+            )?;
             for (asked, body) in posts.join().unwrap() {
                 assert_eq!(asked, "POST /greet HTTP/1.1\r\n");
                 assert!(body.contains("Ada"), "{body}");

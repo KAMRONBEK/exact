@@ -292,6 +292,8 @@ pub(super) fn describe(
 ) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
     let actor = super::actor::sources(root, plan)?;
+    // Compiled code that answers every source leaves the crate without a call.
+    let package = package.filter(|_| app_code.is_none_or(|code| !code.script_sources.is_empty()));
     if let Some(name) = package {
         if root.join("rust").exists() {
             return Err("A Linux app with native modules or the clipboard answers its Rust queries while it runs. Use live queries in the folders logic and data in place of rust/answers.json.".into());

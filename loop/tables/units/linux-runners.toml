@@ -3,6 +3,9 @@ set -e
 cargo check --locked -p exact-linux --bin exact-linux-desktop --features desktop
 cargo check --locked -p exact-linux --bins --features clipboard,clipboard-image,clipboard-paste,commands,custom-sidebar,documents,drawing-activities,event-streams,gtk-refresh,local,orientation,origin,query-motion,reads,region-provider,script-actor,sends,signed-live,signed-network,surfaces,transfers,tray,wayland-desktop
 cargo check --locked -p exact-linux --lib --features origin,script-actor,app-code-direct
+cargo check --locked -p exact-linux --lib --features desktop,queries,app-code
+cargo check --locked -p exact-linux --lib --features app-code,commands,query-clock
+cargo check --locked -p exact-linux --lib --features app-code-http,commands,query-motion,sends
 """
 
 builds = "Check that the Linux runners compile."
@@ -14,4 +17,4 @@ package = "exact-linux"
 paths = ["host/linux"]
 requires = ["pkg-config --atleast-version=4.14 gtk4"]
 
-reason = "Compile the plain desktop runner alone, as it is released, every other runner with the features that need no more than GTK, and the window that a build links for a collection beside compiled code."
+reason = "Compile the plain desktop runner alone, as it is released, every other runner with the features that need no more than GTK, and the windows that a build links for a collection or live queries beside compiled code."

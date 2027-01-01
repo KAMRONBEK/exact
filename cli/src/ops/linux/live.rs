@@ -27,12 +27,16 @@ pub(super) fn refuse_grants(root: &Path) -> Result<(), String> {
     }
 }
 
+/// The receipt of the app's query worker. A drawing beside compiled code names its own Rust type
+/// there and has no worker.
+fn receipt(app: &api::App) -> Option<&api::live::Receipt> {
+    let drawn = app.app_code.is_some() && api::live::drawing(app).is_some();
+    api::live::receipt(app).filter(|_| !drawn)
+}
+
 /// Name the app's lock and grants in the receipt of its worker.
 pub(super) fn pin(root: &Path, app: &mut api::App) -> Result<(), String> {
-    if app.app_code.is_some() {
-        return Ok(());
-    }
-    if let Some(receipt) = api::live::receipt(app) {
+    if let Some(receipt) = receipt(app) {
         let lock = lock(&selection(root, &receipt.package)?)?;
         let serves = matches!(
             &app.payload,
@@ -48,10 +52,7 @@ pub(super) fn pin(root: &Path, app: &mut api::App) -> Result<(), String> {
 
 /// Refuse a worker whose lock changed after the receipt named it.
 pub(super) fn check_lock(root: &Path, app: &api::App) -> Result<(), String> {
-    if app.app_code.is_some() {
-        return Ok(());
-    }
-    let Some(receipt) = api::live::receipt(app) else {
+    let Some(receipt) = receipt(app) else {
         return Ok(());
     };
     if lock(&selection(root, &receipt.package)?)? != receipt.app_lock {
@@ -61,10 +62,7 @@ pub(super) fn check_lock(root: &Path, app: &api::App) -> Result<(), String> {
 }
 
 pub(super) fn build(root: &Path, app: &api::App, release: bool) -> Result<Option<PathBuf>, String> {
-    if app.app_code.is_some() {
-        return Ok(None);
-    }
-    let Some(receipt) = api::live::receipt(app) else {
+    let Some(receipt) = receipt(app) else {
         return Ok(None);
     };
     let input = selection(root, &receipt.package)?;

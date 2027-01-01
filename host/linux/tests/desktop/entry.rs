@@ -94,6 +94,17 @@ fn only_the_window_of_live_queries_names_its_requests_and_motion() {
     }
 }
 
+/// Compiled code that answers `sources`, sealed with a library in `root`.
+#[cfg(all(feature = "queries", feature = "app-code"))]
+fn code(root: &std::path::Path, sources: &[&str]) -> api::app_code::AppCode {
+    let library = root.join(api::app_code::FILE);
+    std::fs::write(&library, b"library").unwrap();
+    let sources = sources.iter().map(|source| source.to_string()).collect();
+    let mut code = api::app_code::AppCode::new(false, sources);
+    code.seal(&library).unwrap();
+    code
+}
+
 #[cfg(all(feature = "query-clock", feature = "commands"))]
 #[test]
 fn verify_refuses_live_queries_whose_requests_the_presenter_cannot_send() {
@@ -124,6 +135,10 @@ fn verify_refuses_live_queries_whose_requests_the_presenter_cannot_send() {
         std::fs::write(path("app.contract"), &source).unwrap();
         let plan = contract::compile_path(&path("app.contract")).unwrap();
         let mut app = api::live::describe(root.path(), &plan, false, "sample").unwrap();
+        #[cfg(feature = "app-code")]
+        {
+            app.app_code = Some(code(root.path(), &[]));
+        }
         api::live::seal(&mut app, &plan, &path(api::live::FILE)).unwrap();
         let bytes = api::encode(&app, &plan).unwrap();
         let provider = app.provider(&plan);
@@ -131,6 +146,43 @@ fn verify_refuses_live_queries_whose_requests_the_presenter_cannot_send() {
         let opens = verify_queries(&bytes, &path(api::live::FILE), provider);
         assert_eq!(opens.is_ok(), linked, "{source}{opens:?}");
     }
+}
+
+#[cfg(all(feature = "queries", feature = "app-code"))]
+#[test]
+fn verify_refuses_compiled_code_of_another_build_beside_live_queries() {
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name);
+    let named = r#"{"app":{"id":"org.example.team","name":"Team"}}"#;
+    std::fs::write(path("app.json"), named).unwrap();
+    std::fs::write(path(api::live::FILE), b"worker").unwrap();
+    let source = "component App:\n  resource two = twice(1) as shape number\n  resource word = word() as shape string\n  view:\n    column:\n      text word\n      text two.toString()\n";
+    std::fs::write(path("app.contract"), source).unwrap();
+    let plan = contract::compile_path(&path("app.contract")).unwrap();
+    let code = code(root.path(), &["word"]);
+    let app = api::live::product_with_app_code(root.path(), &plan, false, "sample", code, None);
+    let mut app = app.map_err(String::from).unwrap();
+    api::live::seal(&mut app, &plan, &path(api::live::FILE)).unwrap();
+    let provider = app.provider(&plan);
+    std::fs::write(path("app.exact"), api::encode(&app, &plan).unwrap()).unwrap();
+    let verify = || {
+        let opened = package_at::<false>(provider, vec!["--verify".into()], path("app.exact"));
+        opened.map(|opened| assert!(opened.is_none()))
+    };
+    assert_eq!(verify(), Ok(()));
+    let library = path(api::app_code::FILE);
+    std::fs::write(&library, b"another").unwrap();
+    let refused = verify().unwrap_err();
+    assert!(refused.contains("another build"), "{refused}");
+    std::fs::remove_file(&library).unwrap();
+    assert!(verify().unwrap_err().contains(api::app_code::FILE));
+
+    // A package of queries alone is not one that this window opens.
+    let mut alone = api::live::describe(root.path(), &plan, false, "sample").unwrap();
+    api::live::seal(&mut alone, &plan, &path(api::live::FILE)).unwrap();
+    assert_eq!(alone.provider(&plan), provider);
+    std::fs::write(path("app.exact"), api::encode(&alone, &plan).unwrap()).unwrap();
+    assert_eq!(verify(), Err("Missing compiled app code metadata".into()));
 }
 
 #[test]

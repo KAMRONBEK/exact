@@ -324,6 +324,42 @@ On iOS, macOS, Android and Windows, a resource or mutation can also call [a loca
 
 On Linux, live queries can run alongside local modules, the clipboard or local reminders. Leave out `app.ts` and collections. The window supplies `exactTime()` and the data crate can [keep a secret](#keep-a-secret) and [use files](#read-and-write-files).
 
+On Linux, [compiled app code](compiled-app-code.md) such as `app.rs` can share the app with live queries. Each source has one owner: `app.rs` answers the names that it exports, and the data crate answers the rest. In this example, the data crate keeps the line, as [below](#change-the-data-from-an-action), and `app.rs` counts its words:
+
+```contract
+component App:
+  state draft = ""
+  resource last = lastLine() as shape string
+  resource words = countWords(last) as shape number
+  mutation sent as shape bool queue refreshes last
+  action sendLine:
+    send sent = writeLine(draft)
+  view:
+    main:
+      column gap=12 padding=16:
+        input bind=draft aria-label="Line" testId="line"
+        button "Send" press=sendLine testId="send"
+        text last testId="last"
+        text `Words: ${words}` testId="words"
+```
+
+```rust
+use exact_app::Error;
+
+exact_app::export!(App: countWords);
+
+#[derive(Default)]
+struct App;
+
+impl App {
+    async fn count_words(&self, line: String) -> Result<f64, Error> {
+        Ok(line.split_whitespace().count() as f64)
+    }
+}
+```
+
+Such an app needs no installed presenter. `exact build linux` compiles its window with the requests, motion, secrets and files that it uses. An app with both cannot have signed updates.
+
 To show a picture from a query, bind the returned string to `image`. For example, grant the data crate `fs.read app:/data/icons` to return `app:/data/icons/build.png`. Local pictures need no network source. A computed web address still needs a declared fetch from that origin.
 
 A module on Linux saves its files in `app:/data/modules/<name>`. With these methods in the data source, `resource report = report() as shape string` shows the `report.txt` that `local/meter` saved in its `data_dir()`:

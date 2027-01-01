@@ -40,6 +40,17 @@ pub fn select(plan: &Plan) -> Option<Provider> {
     }
 }
 
+#[cfg(feature = "app-code")]
+fn queries(app: &App) -> bool {
+    #[cfg(feature = "queries")]
+    return matches!(&app.payload, Some(Payload::Queries(_)));
+    #[cfg(not(feature = "queries"))]
+    {
+        let _ = app;
+        false
+    }
+}
+
 pub(super) fn check(app: &App, plan: &Plan) -> Result<bool, String> {
     match &app.payload {
         Some(Payload::Facts(_)) => {}
@@ -51,8 +62,9 @@ pub(super) fn check(app: &App, plan: &Plan) -> Result<bool, String> {
         Some(Payload::ActivityQueries(..)) => {}
         _ => return Ok(clock(app, plan)),
     }
+    // Live queries beside compiled code have the presenter that they have alone.
     #[cfg(feature = "app-code")]
-    if app.app_code.is_some() {
+    if app.app_code.is_some() && !queries(app) {
         if !sends(plan) {
             return Err("Linux presenter does not match the plan's services".into());
         }

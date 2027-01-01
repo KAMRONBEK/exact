@@ -551,7 +551,8 @@ fn described(
     if let Some(code) = used_code {
         let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
             .with_services(code.service_names());
-        if let Some(package) = package.as_deref().filter(|_| root.join("logic").exists()) {
+        let queries = !code.script_sources.is_empty() && root.join("logic").exists();
+        if let Some(package) = package.as_deref().filter(|_| queries) {
             live::selection(root, package)?;
             return Ok((
                 api::live::product_with_app_code(root, plan, dev, package, meta, release)?,

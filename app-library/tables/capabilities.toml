@@ -3646,7 +3646,7 @@ ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::chec
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::app_library_combines_with_linked_rust_queries_in_one_session", "android/tool/src/app_code.rs::check_android_allows_combined_features_and_refuses_host_pack_and_conflicts"] }
 web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes", "web/tests/app-code-browser.test.mjs::app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome"] }
-linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_app_rs_combines_with_rust_queries", "cli/src/ops/linux/app_code.rs::app_rs_combines_with_collection_account_updates_queries_surfaces_and_modules"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_app_rs_combines_with_rust_queries", "host/linux/src/desktop/app_code.rs::compiled_code_and_rust_queries_share_a_window_with_requests_and_motion", "cli/src/ops/linux/app_code.rs::app_rs_combines_with_collection_account_updates_queries_surfaces_and_modules"] }
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_app_rs_combines_with_rust_queries", "cli/src/ops/windows/providers/tests.rs::app_rs_combines_with_rust_queries_surfaces_and_modules_on_windows"] }
 
 [capability.cells.c]
