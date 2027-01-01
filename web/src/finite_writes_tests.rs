@@ -148,6 +148,97 @@ component Press
 }
 
 #[test]
+fn only_the_callback_receiving_the_quotient_checks_its_number() {
+    let forwarded = r#"      Pair(divisor=count, first=computed, second=literal)
+      Pair(divisor=count + 1, first=computed, second=literal)"#;
+    let direct = r#"      Press(value=1 / count, hit=computed)
+      Press(value=7, hit=literal)"#;
+    for (buttons, next) in [(forwarded, "count + 1"), (forwarded, "0"), (direct, "0")] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
+  state count = 2
+  state saved = 0
+  action computed(quotient: number):
+    saved = quotient
+  action literal(constant: number):
+    saved = constant
+  action next:
+    count = {next}
+  view:
+    column:
+{buttons}
+      button "Next" press=next
+      text saved.toString()
+
+component Pair(divisor: number, first: action(number), second: action(number)):
+  view:
+    column:
+      Press(value=1 / divisor, hit=first)
+      Press(value=7, hit=second)
+
+component Press(value: number, hit: action(number)):
+  action submit:
+    hit(value)
+  view:
+    button "Go" press=submit
+"#
+        ));
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains(r#""quotient")"#), "{buttons}");
+        assert!(!html.contains(r#""constant")"#), "{buttons}");
+    }
+}
+
+#[test]
+fn arithmetic_in_a_component_argument_adds_a_check_only_where_an_action_receives_it() {
+    for (label, derive, shown, sent, checked) in [
+        ("1 / count", "", "label", "3", false),
+        ("1 / count", "", "label", "label", true),
+        ("sum(marks)", "", "label", "3", false),
+        ("sum(marks)", "", "label", "label", true),
+        ("1 / count", "label > 0 ? label : 0", "shown", "3", false),
+        ("1 / count", "label > 0 ? label : 0", "shown", "shown", true),
+        ("1 / count", "[label]", "shown.length", "3", false),
+        (
+            "1 / count",
+            "[label]",
+            "shown.length",
+            "shown.at(0) ?? 0",
+            true,
+        ),
+    ] {
+        let derive = match derive {
+            "" => String::new(),
+            body => format!("  derive shown = {body}\n"),
+        };
+        let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
+  state count = 2
+  state marks = [1, 2]
+  action set(value: number):
+    count = value
+  view:
+    column:
+      Press(label={label}, hit=set)
+      Press(label=7, hit=set)
+      text marks.length.toString()
+
+component Press(label: number, hit: action(number)):
+{derive}  view:
+    button ({shown}).toString() press=hit({sent})
+"#
+        ));
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        let found = html.contains("function finite(");
+        assert_eq!(found, checked, "{label} {derive} {sent}");
+    }
+}
+
+#[test]
 fn cached_derives_check_only_possible_numbers() {
     let (_dir, mut request) = crate::regressions_tests::fixture(
         r#"type Label = { title: string, count: number }
@@ -309,8 +400,7 @@ component Inner:
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = Plan::new(&compiled);
-    let mut graph = Graph::new(&plan).unwrap();
-    graph.follow_fills(&plan);
+    let graph = Graph::new(&plan).unwrap();
     let (mut fills, mut deepest) = (0, 0);
     for id in (0..plan.arms.len()).map(|id| exact_plan::ArmsId(id as u32)) {
         let path = plan.lexical_arms(Some(id));

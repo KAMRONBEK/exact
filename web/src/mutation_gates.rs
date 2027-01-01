@@ -27,6 +27,8 @@ fn arithmetic(plan: &Plan) -> bool {
     let derives = plan.derives.iter().filter(|d| d.owner.is_none());
     codes.extend(derives.map(|d| d.body));
     plan.any_instruction(codes, crate::derive::arithmetic)
+        || plan.facts.route_arms.is_none()
+            && crate::visit_writes::finite_writes::component_checks(plan)
 }
 
 pub(crate) fn can_cycle_gates(plan: &Plan) -> bool {

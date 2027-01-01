@@ -1,5 +1,5 @@
 //! Values supplied by the browser in addition to a handler's authored arguments.
-use super::Graph;
+use super::{Flow, Graph};
 use crate::{
     events::{self, selection, Carried, Disposition},
     mode::ancestry,
@@ -124,19 +124,26 @@ fn shown(
         } else {
             row
         };
+        // An event can cross a component boundary on its way to an
+        // enclosing handler. Only a local ancestor shares the field's call.
+        let flow = if ancestry(plan, Some(target)).any(|id| id == site) {
+            Flow::Local
+        } else {
+            Flow::Any
+        };
         if let Some(detail) = parameter(plan, &handler, 1) {
             let start = graph.actions[primary.0].params;
             graph.edge(start + primary.1, start + detail.1);
             for property in [PropId::Value, PropId::Checked] {
-                connect(graph, plan, target, property, detail)?;
+                connect(graph, plan, target, property, detail, flow)?;
             }
         }
         for &property in shown_properties(row.carried, kind) {
-            connect(graph, plan, target, property, primary)?;
+            connect(graph, plan, target, property, primary, flow)?;
         }
         for &option in options {
-            if !connect(graph, plan, option, PropId::Value, primary)? {
-                connect(graph, plan, option, PropId::Text, primary)?;
+            if !connect(graph, plan, option, PropId::Value, primary, flow)? {
+                connect(graph, plan, option, PropId::Text, primary, flow)?;
             }
         }
     }
@@ -150,13 +157,14 @@ fn connect(
     site: NodesId,
     property: PropId,
     (action, parameter): Parameter,
+    flow: Flow,
 ) -> Result<bool, String> {
     let Some(binding) = props::binding(plan, site.0 as usize, property) else {
         return Ok(false);
     };
     let scope = graph.scope(plan.node(site).arm);
     let value = graph.code(plan, binding.expr, 0, scope, None)?;
-    graph.edge(value, graph.actions[action].params + parameter);
+    graph.connect(value, graph.actions[action].params + parameter, flow);
     Ok(true)
 }
 
@@ -187,7 +195,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan, mounts: &Mounts) -> Result<
                             &[PropId::Text, PropId::Value]
                         };
                         for &property in properties {
-                            connect(graph, plan, site, property, p)?;
+                            connect(graph, plan, site, property, p, Flow::Local)?;
                         }
                     }
                 }
@@ -230,7 +238,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan, mounts: &Mounts) -> Result<
                 parameter(plan, &owner, 0).into_iter().collect()
             });
             for parameter in parameters {
-                connect(graph, plan, target, PropId::Href, parameter)?;
+                connect(graph, plan, target, PropId::Href, parameter, Flow::Any)?;
             }
         }
     }
@@ -250,7 +258,15 @@ fn scroll_key(
         for region in crate::list_window::loops(plan, site) {
             let scope = graph.scope(region.arms.iter().next());
             let key = graph.code(plan, region.key, 0, scope, None)?;
-            graph.edge(key, graph.actions[action].params + parameter);
+            let flow = if region.parent == Some(site) {
+                Flow::Local
+            } else {
+                region
+                    .arm
+                    .and_then(|arm| plan.fill_use(arm))
+                    .map_or(Flow::Any, Flow::Enter)
+            };
+            graph.connect(key, graph.actions[action].params + parameter, flow);
         }
     }
     Ok(())

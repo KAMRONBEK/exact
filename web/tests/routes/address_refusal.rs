@@ -1160,3 +1160,118 @@ fn commands_cannot_open_or_share_a_credential_url() {
     let source = field("    openURL(draft, target=\"_self\")", r#"type="password""#);
     refuses("open-here", &source, &["openURL"], "Credential");
 }
+
+fn check_shared_calls(calls: &str) {
+    let app = r#"component App:
+  state secret = ""
+  state saved = ""
+  state page = "home"
+  action edit(value: string):
+    secret = value
+  action store(value: string):
+    saved = value
+  action visit(value: string):
+    openURL("https://a.example/" + value)
+  view:
+    column:
+      input type="password" input=edit aria-label="Credential"
+"#;
+    publishes(&format!("{app}{calls}"));
+    for value in ["secret", "saved"] {
+        let leak = replace_once(calls, "page", value);
+        refuses(value, &format!("{app}{leak}"), &["openURL"], "Credential");
+    }
+}
+
+#[test]
+fn each_call_keeps_its_value_through_local_actions_and_nested_calls() {
+    let calls = r#"      Link(value=secret, follow=store)
+      Link(value=page, follow=visit)
+
+component Link(value: string, follow: action(string)):
+"#;
+    let submit = r#"  action submit:
+    follow(value)
+  view:
+    button "Go" press=submit
+"#;
+    let parameter = r#"  action submit(chosen: string):
+    follow(chosen)
+  view:
+    button "Go" press=submit(value)
+"#;
+    let state = r#"  state kept = ""
+  action keep:
+    kept = value
+  action submit:
+    follow(kept)
+  view:
+    column:
+      button "Keep" press=keep
+      button "Go" press=submit
+"#;
+    let nested = r#"  view:
+    column:
+      Inner(value="item-", other=value, follow=follow)
+      Inner(value=value, other="!", follow=follow)
+
+component Inner(value: string, other: string, follow: action(string)):
+  action submit:
+    follow(value + other)
+  view:
+    button "Go" press=submit
+"#;
+    let outer = r#"  view:
+    column:
+      Middle(value=value, follow=follow)
+      Middle(value="ordinary", follow=follow)
+
+component Middle(value: string, follow: action(string)):
+"#;
+    for body in [submit, parameter, state, nested] {
+        check_shared_calls(&format!("{calls}{body}"));
+    }
+    check_shared_calls(&format!("{calls}{outer}{nested}"));
+}
+
+#[test]
+fn each_shared_list_reports_keys_from_its_own_rows() {
+    let rows = |action: &str, key: &str| {
+        format!(
+            r#"      Rows(report={action}):
+        for i in range(8) key=`${{{key}}}-${{i}}`:
+          row height=80:
+            text `Row ${{i}}`
+"#
+        )
+    };
+    let list = r#"component Rows(report: action(string)):
+  slot
+  action seen(x: number, y: number, e: ScrollEvent):
+    match e.firstVisibleKey:
+      some(key):
+        report(key)
+      none:
+        report("")
+  view:
+    list virtualized=true estimated-item-height=80 listStyle="none" height=120 scroll=seen:
+      children
+"#;
+    let feed = r#"      Feed(value=secret, report=store)
+      Feed(value=page, report=visit)
+
+component Feed(value: string, report: action(string)):
+  view:
+    column:
+"#;
+    check_shared_calls(&format!(
+        "{}{}{list}",
+        rows("store", "secret"),
+        rows("visit", "page")
+    ));
+    check_shared_calls(&format!(
+        "{feed}{}{}{list}",
+        rows("report", "value"),
+        rows("report", "i")
+    ));
+}

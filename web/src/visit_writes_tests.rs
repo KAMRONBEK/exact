@@ -257,7 +257,8 @@ component Link(value: string, follow: action(string)):
     assert_eq!(findings(&direct), 0);
     assert_eq!(findings(&direct.replace("value=path", "value=draft")), 1);
     let computed = source.replace("follow(value)", r#"follow("item-" + value)"#);
-    assert_eq!(findings(&computed), 1);
+    assert_eq!(findings(&computed), 0);
+    assert_eq!(findings(&computed.replace("value=path", "value=draft")), 1);
 }
 
 #[test]
@@ -412,6 +413,8 @@ fn a_button_in_supplied_children_gets_its_callers_row() {
       for item in [secret] key=item:
         Panel():
           Link(value=item, follow=visit)
+          link href="https://a.example/" + item:
+            text "Open"
       Panel():
         text "Ready"
 
@@ -425,7 +428,7 @@ component Link(value: string, follow: action(string)):
   view:
     button "Go" press=follow(value)
 "#;
-    for (rows, expected) in [("[secret]", 1), (r#"["home"]"#, 0)] {
+    for (rows, expected) in [("[secret]", 2), (r#"["home"]"#, 0)] {
         let app = source.replace("[secret]", rows);
         let plan = contract::compile_at_tier(&app, contract::ComponentTier::Frames).unwrap();
         assert_eq!(plan.component_uses.len(), 4);
@@ -481,4 +484,38 @@ component Link(value: string, follow: action(string)):
         r#"input value=secret readonly=false aria-label="Copy""#,
     );
     assert_eq!(findings(&mirror), 1);
+}
+
+#[test]
+fn a_change_handler_can_receive_a_value_from_another_component() {
+    let source = r#"component App:
+  state secret = ""
+  state page = "home"
+  action edit(value: string):
+    secret = value
+  action visit(value: string):
+    openURL("https://a.example/" + value)
+  view:
+    column:
+      input type="password" input=edit aria-label="Password"
+      Panel(value=secret, follow=visit)
+      Panel(value=page, follow=edit)
+
+component Panel(value: string, follow: action(string)):
+  view:
+    column change=follow:
+      Copy(value=value)
+      Copy(value="other")
+
+component Copy(value: string):
+  view:
+    column:
+      input value=value readonly=false aria-label="Copy"
+"#;
+    for (value, expected) in [("secret", 1), ("page", 0)] {
+        let app = source.replace("value=secret", &format!("value={value}"));
+        let plan = contract::compile_at_tier(&app, contract::ComponentTier::Frames).unwrap();
+        assert_eq!(plan.component_uses.len(), 4);
+        assert_eq!(addresses(&plan).unwrap().len(), expected, "{app}");
+    }
 }

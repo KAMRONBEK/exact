@@ -57,9 +57,12 @@ fn stays_finite(op: Opcode, right: Option<f64>) -> bool {
 /// Whether the page always checks this derive where it reads it. A derive of a row can read a
 /// field without a check.
 pub(crate) fn derive_checked(plan: &Plan, derive: &DerivesRow) -> bool {
+    checked_in_turn(plan, derive) && crate::resource::guarded(plan, None)
+}
+
+pub(super) fn checked_in_turn(plan: &Plan, derive: &DerivesRow) -> bool {
     derive.owner.is_none()
         && crate::active::numeric(plan, derive.ty)
-        && crate::resource::guarded(plan, None)
         && !crate::expr::capture_thunk(plan, derive)
 }
 
@@ -102,28 +105,9 @@ impl Graph {
         }
     }
 
-    /// The graph links each arm to its parent. Only the children of a call read their caller's
-    /// rows instead, and so do the arms inside them.
-    pub(super) fn follow_fills(&mut self, plan: &Plan) {
-        if plan.component_use_frames.is_empty() {
-            return;
-        }
-        for arm in plan.component_use_frames.iter().filter_map(|f| f.slot_arm) {
-            let outer = plan.lexical_arm(Some(arm), 0);
-            self.scopes[arm.0 as usize] =
-                outer.map_or(self.clean, |(id, _)| self.arms + id.0 as usize);
-        }
-        for parent in &mut self.outer_arms {
-            if *parent != self.clean {
-                *parent = self.scopes[*parent - self.arms];
-            }
-        }
-    }
-
     /// End a value's way at the check of its site, which refuses what is not finite.
     pub(super) fn stop(&mut self, plan: &Plan, ty: TypesId, site: Site, value: usize) {
-        let checks = holds_number(plan, ty) && !known(plan, ty, site);
-        if let Some(numbers) = self.numbers.as_mut().filter(|_| checks) {
+        if let Some(numbers) = self.numbers.as_mut().filter(|_| holds_number(plan, ty)) {
             numbers.checks.push((site, value));
         }
     }
@@ -137,7 +121,7 @@ impl Graph {
         value: usize,
     ) {
         let param = plan.action(action).params.iter().nth(index);
-        match param.filter(|&param| self.numbers.is_some() && checks(plan, action, param)) {
+        match param.filter(|&param| self.numbers.is_some() && checks(plan, action, param, true)) {
             Some(param) => self.stop(plan, plan.param(param).ty, site, value),
             None => self.edge(value, self.actions[action.0 as usize].params + index),
         }
@@ -145,16 +129,16 @@ impl Graph {
 }
 
 /// Whether the page checks this argument where it is written. The runner checks no captured
-/// value, and it checks what a child passes when the bound action receives it. Only a page with
-/// arithmetic of its own has that later check.
-fn checks(plan: &Plan, action: ActionsId, param: ParamsId) -> bool {
+/// value. In a guarded turn the bound action checks what the child passes to it.
+fn checks(plan: &Plan, action: ActionsId, param: ParamsId, guarded: bool) -> bool {
     !plan.str(plan.param(param).name).starts_with('@')
-        && (plan.component_action_prop(action).is_none() || !crate::resource::guarded(plan, None))
+        && (!guarded || plan.component_action_prop(action).is_none())
 }
 
+/// Find the checks a guarded turn would run. This can decide whether the page
+/// needs such turns, so the graph cannot ask that question itself.
 fn reached(plan: &Plan) -> Result<HashSet<Site>, String> {
     let mut graph = Graph::new(plan)?;
-    graph.follow_fills(plan);
     graph.numbers = Some(Numbers {
         origin: graph.value([]),
         checks: Vec::new(),
@@ -199,6 +183,20 @@ fn sites<'a>(plan: &'a Plan) -> Option<&'a HashSet<Site>> {
     sites.as_ref()
 }
 
+/// Arithmetic in a component argument can be the only source of a
+/// nonfinite number. A value used only for display needs no write check.
+pub(crate) fn component_checks(plan: &Plan) -> bool {
+    !plan.component_uses.is_empty()
+        && plan.any_instruction(
+            crate::active::component_args(plan).collect(),
+            crate::derive::arithmetic,
+        )
+        && sites(plan).is_none_or(|sites| {
+            // A derive carries its value on to any action that reads it.
+            sites.iter().any(|site| !matches!(site, Site::Derive(_)))
+        })
+}
+
 /// Read the plan for [`arrives`] now if this page can ask.
 pub(crate) fn prepare(plan: &Plan) {
     if crate::resource::guarded(plan, None) {
@@ -232,8 +230,9 @@ pub(crate) fn argument_check(
     site: Site,
 ) -> Option<&'static str> {
     let row = plan.param(param);
-    (checks(plan, action, param) && store_checked(plan, row.ty, site))
-        .then(|| function(plan, row.ty))
+    (checks(plan, action, param, crate::resource::guarded(plan, None))
+        && store_checked(plan, row.ty, site))
+    .then(|| function(plan, row.ty))
 }
 
 pub(crate) fn store_checked(plan: &Plan, ty: TypesId, site: Site) -> bool {

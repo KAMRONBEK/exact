@@ -115,13 +115,17 @@ impl Plan<'_> {
 
     /// The call whose children `arm` holds.
     pub(crate) fn fill_call(&self, arm: ArmsId) -> Option<&exact_plan::ComponentUsesRow> {
+        self.fill_use(arm).map(|id| self.component_use(id))
+    }
+
+    pub(crate) fn fill_use(&self, arm: ArmsId) -> Option<ComponentUsesId> {
         let callers = self.facts.view.places.slot_callers.get_or_init(|| {
             self.component_use_frames
                 .iter()
                 .filter_map(|frame| Some((frame.slot_arm?, frame.use_id)))
                 .collect()
         });
-        callers.get(&arm).map(|id| self.component_use(*id))
+        callers.get(&arm).copied()
     }
 
     /// A shared body and each slot fill have their own root arm. Cross those

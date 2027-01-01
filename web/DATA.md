@@ -74,6 +74,34 @@ To copy plain text from a button press, call `copyText(value)` and declare the `
 
 Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. An address passes if it starts with `http://` or `https://`, or with a single `/` for a page of the same origin. It can hold no user name or password, and no space, tab, line break, other control character or backslash. So `javascript:`, `data:`, `mailto:`, `//host` and `checkout` are refused, and the console says so without the address. On the web, `openURL(url, id)` needs `target="_self"`.
 
+Keep passwords, payment details and one-time codes out of URLs. A shared button can keep one value local and open a public URL with another. The web publisher follows each call's value to its own action, including through a nested component or a value kept between presses.
+
+```contract
+component App:
+  state secret = ""
+  state saved = ""
+  state publicPath = "home"
+  action editSecret(value: string):
+    secret = value
+  action storeOnly(value: string):
+    saved = value
+  action openPublic(value: string):
+    openURL("https://a.example/" + value)
+  view:
+    column:
+      input type="password" input=editSecret aria-label="Password"
+      Link(label="Keep locally", value=secret, follow=storeOnly)
+      Link(label="Open home", value=publicPath, follow=openPublic)
+
+component Link(label: string, value: string, follow: action(string)):
+  action submit(chosen: string):
+    follow(chosen)
+  view:
+    button label press=submit(value)
+```
+
+The **Open home** button opens `https://a.example/home`. If you change `value=publicPath` to `value=saved`, it can include the password that **Keep locally** saved. The build then refuses the page with `web.credential-in-address`. When the publisher cannot tell which call supplied a value, it checks every possible action.
+
 ### Open a hosted checkout in this tab
 
 `openURL(url, target="_self")` opens the address in the current tab. It opens no window, so it needs no active gesture and can follow the answer to a request.
