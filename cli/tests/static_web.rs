@@ -686,3 +686,71 @@ component Story:
         "{log}"
     );
 }
+
+#[test]
+fn dev_writes_contract_costs_beside_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.costs","name":"Costs"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"ok\"\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .args(["dev", "web", "--once", "--json", "--costs", "costs.jsonl"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"]["rebuilds"], 1);
+    let text = std::fs::read_to_string(app.path().join("costs.jsonl")).unwrap();
+    let total: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(total["kind"], "total");
+    assert_eq!(total["nodes"], 1);
+}
+
+/// A native host stores the repeated bodies of a large plan once. The costs are those of what it
+/// stores.
+#[test]
+fn contract_costs_measure_the_plan_that_a_native_host_stores() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.costs","name":"Costs"}}"#,
+    )
+    .unwrap();
+    let mut source = String::from("component App:\n  state kind = \"k1\"\n  view:\n    column:\n");
+    for i in 0..40 {
+        let arms: Vec<_> = (0..40)
+            .map(|arm| {
+                format!(
+                    "(kind.toLowerCase() == \"k{arm}\" && kind != \"card-{i}\" ? {i} * 7 : {arm})"
+                )
+            })
+            .collect();
+        source += &format!("      Meter(level=({}))\n", arms.join(" + "));
+    }
+    source += "component Meter(level: number):\n  view:\n    text `${level}`\n";
+    let entry = app.path().join("app.contract");
+    std::fs::write(&entry, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .args(["check", "ios", "--json"])
+        .env("EXACT_COMPONENT_COSTS", app.path().join("costs.jsonl"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let compiled = contract::compile_path_ported_for_target(&entry, "ios").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("no collection was declared");
+    };
+    assert!(plan.shares_code_shapes());
+    let text = std::fs::read_to_string(app.path().join("costs.jsonl")).unwrap();
+    let total: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(total["bytes"], plan.encode().len());
+}

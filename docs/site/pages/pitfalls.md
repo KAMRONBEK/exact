@@ -524,6 +524,25 @@ The type check and those passes still copy `children` into each place in cases s
 - `children` contains a component with a `resource` or a `task`, or calls `localId`.
 - The app declares a `collection`.
 
+Use `--costs` to find out which calls share a body and how much space each component takes in the plan.
+
+```sh
+contract build app.contract --target web --costs costs.jsonl --json -o out.plan
+contract check app.contract --costs costs.jsonl
+exact dev web --costs costs.jsonl
+```
+
+Choose a separate file for the report. Each build replaces it, including on a save in `exact dev`. The file contains one JSON object per line. The first gives `version` 1. The compiler writes its decisions before lowering and replaces them if it selects a different plan. Until a `total` line appears, the decisions are provisional. The file leaves `--json` output alone.
+
+Match `component` declarations to `call` sites by `id`. Both give the name, file, line and column. The counts `shared` and `copied` describe calls in the compiled bodies. One line can account for several calls if its parent is copied or has a body for each placement. A `mixed` component shares some calls and has copies elsewhere. Start with the largest copies and follow the `reason` and `blocker` on each call.
+
+- For `single-use`, a copy avoids the cost of a separate body. For `insufficient-context-uses`, too few calls have the same placement. Leave these alone unless many copies come from a parent.
+- For `literal-input`, check the named attribute and argument. For example, if all the widths are in pixels, try a `number` input and pass `width=8` in place of a string such as `width="8px"`.
+- For `has-host-or-ambient-decls`, the named declaration needs its caller's scope. Keep the declaration where it belongs. If most of the cost is in a repeated view, try putting that view in a child that takes its data as arguments.
+- For `nested-dag-pruned`, follow the child in `blocker` and its own `reason`. A child may share at a direct call even when its parent must be copied. A `local-provider` can change an injected value by caller. With `provider-not-state`, the root provider cannot supply a matching state slot. If the dependency is local, try passing the value explicitly.
+
+Each `size` line gives the nodes and bytes stored for a root, shared body or set of copies. Shared bodies count once. Their `bytes` include `call_bytes` for call records and arguments. The terminal summary can charge the same code at several uses. Here, code and arguments shared between components, pooled strings, headers and other common data go in `overhead`. So does all the code of a large app in `exact dev` for a native host, which stores repeated code once. Add the `bytes` of all `size` lines and `overhead` to get the size of the encoded plan in `total`.
+
 Add `--progress` to see how far a build gets:
 
 ```sh

@@ -55,6 +55,7 @@ pub struct ComponentCensus {
 /// Whole-plan opt-in framing admission census.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FramingCensus {
+    pub(crate) detail: Option<Box<crate::components_costs::Detail>>,
     /// Per-component records (excluding the entry root component at index 0).
     pub components: Vec<ComponentCensus>,
     /// All final `component_defs` names emitted in the plan.

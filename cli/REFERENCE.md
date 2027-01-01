@@ -53,7 +53,7 @@ Verbs:
   test             Run Contract tests in fresh sessions.
   verify           Check hostless app facts and print a receipt.
   update           Move the app's toolchain pin to the qualified release.
-  dev              Reload the app on save.
+  dev              Reload on save.
   fmt              Format a Contract source file without changing literal spelling.
   lsp              Serve Contract editors over standard input and output.
   check            Check Contract and hosts.
@@ -1194,34 +1194,35 @@ Its result, when it passes:
 ### `dev`
 
 ```text
-exact dev: Reload the app on save.
+exact dev: Reload on save.
 
-Usage: exact dev [host] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
+Usage: exact dev [host] [--costs <string>] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
 
 w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
-Linux and Windows relaunch on save.
-If both are shared, name ios or macos.
+Linux/Windows relaunch.
+Sharing iOS and Mac? Name one.
 
 Hosts: web, ios, macos, android, linux, windows; optional (with none, serves web).
 Target: none.
 Arguments:
+  --costs <string>  optional. Component costs (JSONL).
   --variant <string>  optional. One of `variants`.
-  --port <integer>  optional. Web port, 0 for any.
+  --port <integer>  optional. Web port (0 auto).
   --data-dir <string>  optional. Mac provider folder.
-  --preview <string>  optional. Mac or Simulator preview.
+  --preview <string>  optional. Mac or Simulator.
   --sim <string>  optional. Simulator UDID or name.
   --device <string>  optional. iPhone UDID.
-  --sign-identity <string>  optional. Certificate fingerprint.
+  --sign-identity <string>  optional. Signing fingerprint.
   --provisioning-profile <string>  optional. App profile.
   --bundle-id <string>  optional. iOS app ID.
 Flags:
   --pick            Pick Simulator.
-  --phone           Save to iPhone over LAN.
+  --phone           iPhone over LAN.
   --no-interactive  No keys or picker.
   --once            Build only.
-  --agent-input     Allow Apple input.
+  --agent-input     Apple input.
   --lan             Share web on trusted LAN.
-  --release         Serve the web release build.
+  --release         Web release build.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.

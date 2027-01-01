@@ -2340,31 +2340,32 @@ output = '''
 
 [[operation]]
 verb = "dev"
-summary = "Reload the app on save."
+summary = "Reload on save."
 description = """
 w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
-Linux and Windows relaunch on save.
-If both are shared, name ios or macos."""
+Linux/Windows relaunch.
+Sharing iOS and Mac? Name one."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "serves web"
 flags = [
   { name = "pick", help = "Pick Simulator." },
-  { name = "phone", help = "Save to iPhone over LAN." },
+  { name = "phone", help = "iPhone over LAN." },
   { name = "no-interactive", help = "No keys or picker." },
   { name = "once", help = "Build only." },
-  { name = "agent-input", help = "Allow Apple input." },
+  { name = "agent-input", help = "Apple input." },
   { name = "lan", help = "Share web on trusted LAN." },
-  { name = "release", help = "Serve the web release build." },
+  { name = "release", help = "Web release build." },
 ]
 args = [
+  { name = "costs", type = "string", required = false, omit_if_absent = true, help = "Component costs (JSONL)." },
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "One of `variants`." },
-  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "Web port, 0 for any." },
+  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "Web port (0 auto)." },
   { name = "data-dir", type = "string", required = false, omit_if_absent = true, help = "Mac provider folder." },
-  { name = "preview", type = "string", required = false, help = "Mac or Simulator preview." },
+  { name = "preview", type = "string", required = false, help = "Mac or Simulator." },
   { name = "sim", type = "string", required = false, help = "Simulator UDID or name." },
   { name = "device", type = "string", required = false, omit_if_absent = true, help = "iPhone UDID." },
-  { name = "sign-identity", type = "string", required = false, omit_if_absent = true, help = "Certificate fingerprint." },
+  { name = "sign-identity", type = "string", required = false, omit_if_absent = true, help = "Signing fingerprint." },
   { name = "provisioning-profile", type = "string", required = false, many = true, omit_if_absent = true, help = "App profile." },
   { name = "bundle-id", type = "string", required = false, omit_if_absent = true, help = "iOS app ID." },
 ]

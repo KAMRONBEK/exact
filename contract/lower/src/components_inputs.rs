@@ -1,6 +1,6 @@
 //! Which inputs a shared body can read without expanding its calls.
 
-use crate::components::component_inputs;
+use crate::components::{component_inputs, component_reads};
 #[cfg(test)]
 use crate::components_admit::AdmissionWork;
 use crate::components_frames::{bundled_family, style_prop_reads, style_results};
@@ -39,7 +39,7 @@ pub(crate) struct SharedInputs<'a> {
     /// caller derive, or forwarded proved prop.
     pub(crate) dimension_props: BTreeMap<&'a str, crate::components_svg_tint::StyleUse>,
     /// Whether a string needs expansion because the web cannot enumerate it for this style.
-    pub(crate) open_dimension: bool,
+    pub(crate) web_literal: Option<&'a Attr>,
     pub(crate) caller_mode: bool,
     /// Optional SVG paint props (`option<string>`) mapped to the exact `StyleId`s that
     /// consume them (`Fill`, `Stroke`), validated strictly per consumer style.
@@ -47,7 +47,34 @@ pub(crate) struct SharedInputs<'a> {
     pub(crate) computed_template: bool,
     pub(crate) hidden_prop: bool,
     /// A size reads its number through another prop, such as a field of a record.
-    pub(crate) number_within: bool,
+    pub(crate) number_within: Option<&'a Attr>,
+}
+
+/// The deepest chain of unsettled derive reads a use of `c` starts, a prop read one more.
+pub(crate) fn derive_depth(c: &Component) -> usize {
+    if c.derives.is_empty() {
+        return 1;
+    }
+    let index: BTreeMap<_, _> = (c.derives.iter().enumerate())
+        .map(|(i, d)| (d.name.as_str(), i))
+        .collect();
+    let props: BTreeSet<_> = component_inputs(c).map(|p| p.name.as_str()).collect();
+    let mut depth = vec![0usize; c.derives.len()];
+    for i in component_reads(c, true).1 {
+        let (mut most, mut operands) = (0, vec![&c.derives[i].expr]);
+        while let Some(e) = operands.pop() {
+            if let Expr::Ident(n, _) | Expr::Call(n, _, _) = e {
+                match index.get(n.as_str()) {
+                    Some(&d) if d != i => most = most.max(depth[d]),
+                    _ if props.contains(n.as_str()) => most = most.max(1),
+                    _ => {}
+                }
+            }
+            operands.extend(e.operands());
+        }
+        depth[i] = most + 1;
+    }
+    depth.into_iter().max().unwrap_or(0).max(1)
 }
 
 /// Whether AppKit decides from the caller's action to show the menu of a text in `c`.
@@ -117,6 +144,7 @@ pub(crate) fn nested_inputs(
     types: &contract_types::Types,
     expanded: &contract_syntax::Component,
     keep: &mut BTreeSet<String>,
+    mut detail: Option<&mut crate::components_costs::Detail>,
 ) -> BTreeMap<Span, Vec<Attr>> {
     let components = file.components.iter().zip(&types.components).skip(1);
     let children: BTreeMap<_, _> = components
@@ -206,6 +234,34 @@ pub(crate) fn nested_inputs(
                 });
             }
             if args.len() != child.injects.len() {
+                if let Some(trace) = detail.as_deref_mut() {
+                    let input = &child.injects[args.len()];
+                    let mut at = trace.at("child", &child.name, *span);
+                    at["input"] = trace.at("inject", &input.name, input.span);
+                    let why = if local.contains(input.name.as_str()) {
+                        "local-provider"
+                    } else if page.contains_key(input.name.as_str()) {
+                        "provider-not-state"
+                    } else {
+                        "missing-shared-input"
+                    };
+                    at["reason"] = why.into();
+                    let locals = file.components.iter().skip(1).flat_map(|c| {
+                        c.provides
+                            .iter()
+                            .map(|b| ("provide", b))
+                            .chain(c.exposes.iter().map(|b| ("expose", b)))
+                    });
+                    let providers = locals
+                        .chain(root.exposes.iter().map(|b| ("expose", b)))
+                        .chain(root.provides.iter().map(|b| ("provide", b)));
+                    if let Some((kind, binding)) =
+                        providers.into_iter().find(|(_, b)| b.name == input.name)
+                    {
+                        at["provider"] = trace.at(kind, &binding.name, binding.span);
+                    }
+                    trace.block(&parent.name, at);
+                }
                 keep.remove(&parent.name);
                 break;
             }
@@ -244,7 +300,7 @@ pub(crate) fn shared_inputs<'a>(
     family_tokens: &FamilyTokens<'_>,
     (keep_ids, strict, keyed): (bool, bool, bool),
     styles: &BTreeMap<&str, &[Attr]>,
-) -> Option<SharedInputs<'a>> {
+) -> Result<SharedInputs<'a>, Option<&'a Attr>> {
     use crate::{
         tags::{self, AttrTarget},
         values::{self, PropSyntax},
@@ -258,10 +314,10 @@ pub(crate) fn shared_inputs<'a>(
         })
         && contract_analyze::declares_shortcuts(file)
     {
-        return None;
+        return Err(None);
     }
     if text_menu_needs_caller(c, types, styles) {
-        return None;
+        return Err(None);
     }
     let mut inputs = SharedInputs::default();
     let props: BTreeMap<_, _> = component_inputs(c)
@@ -309,7 +365,7 @@ pub(crate) fn shared_inputs<'a>(
         if node.exprs().flat_map(Expr::walk).any(|e| {
             matches!(e, Expr::Call(f, args, _) if f == "formatShortcut" && args.iter().any(reads_prop))
         }) {
-            return None;
+            return Err(None);
         }
         // The rows of `with style` land on elements, so they pass the same check.
         let (tag, positional, attrs): (&str, &[Expr], &[Attr]) = match node {
@@ -339,13 +395,13 @@ pub(crate) fn shared_inputs<'a>(
                 })
                 && reads_input(value)
         }) {
-            return None;
+            return Err(None);
         }
         for a in attrs {
             // The web publisher counts literal targets after substituting the caller's props.
             // A shared declaration would hide repeated IDs from that check.
             if keep_ids && a.name == "id" {
-                return None;
+                return Err(Some(a));
             }
             if matches!(
                 a.value,
@@ -359,7 +415,7 @@ pub(crate) fn shared_inputs<'a>(
             }
             let name = if let Some((state, row)) = contract_syntax::state::state_of(&a.name) {
                 if crate::states::literal_rows(state) && reads_input(&a.value) {
-                    return None;
+                    return Err(Some(a));
                 }
                 row
             } else {
@@ -378,7 +434,7 @@ pub(crate) fn shared_inputs<'a>(
                 )
                 || (name == "type" && !contract_syntax::text_input_type(&a.value));
             if literal && reads_input(&a.value) {
-                return None;
+                return Err(Some(a));
             }
             let Some(target) = tags::attr(name) else {
                 continue;
@@ -395,7 +451,7 @@ pub(crate) fn shared_inputs<'a>(
                     match syntax {
                         PropSyntax::AriaBool => {}
                         PropSyntax::AriaWords(_, words) if values::aria_takes_bool(words) => {}
-                        _ => return None,
+                        _ => return Err(Some(a)),
                     }
                     // A constant derive can inline to a string that needs checking or rewriting.
                     let reads_bools = || {
@@ -410,7 +466,7 @@ pub(crate) fn shared_inputs<'a>(
                         )
                     };
                     if !infers(&a.value, Ty::Bool) && !reads_bools() {
-                        return None;
+                        return Err(Some(a));
                     }
                     // Label extraction skips a literal aria-hidden=true after substitution.
                     if name == "aria-hidden" && matches!(a.value, Expr::Ident(..)) {
@@ -432,7 +488,7 @@ pub(crate) fn shared_inputs<'a>(
                     matches!(e, Expr::Ident(id, _) if view_names.contains(id.as_str())
                         && derives.contains_key(id.as_str()))
                 }) {
-                    return None;
+                    return Err(Some(a));
                 }
                 let colour =
                     matches!(&target, AttrTarget::Styles(rows) if values::scheme_colours(rows));
@@ -489,7 +545,7 @@ pub(crate) fn shared_inputs<'a>(
                     | StyleSyntax::PortableKeywords => false,
                 };
                 if !framed {
-                    return None;
+                    return Err(Some(a));
                 }
                 // Lowering checks the literals of a `flex` in the shared body.
                 if matches!(target, AttrTarget::Flex) {
@@ -524,7 +580,10 @@ pub(crate) fn shared_inputs<'a>(
                         || style_prop_reads(input, &derives, &BTreeMap::new(), &props)
                             .is_none_or(|reads| reads.into_iter().any(non_number))
                 };
-                inputs.computed_template |= computed;
+                if computed {
+                    inputs.computed_template = true;
+                    inputs.web_literal = Some(a);
+                }
                 let number_props = read.as_ref().is_some_and(|read| {
                     // A number that reads no input is constant, and can be one its row refuses.
                     (!read.is_empty() || !computed && !is_number())
@@ -540,7 +599,9 @@ pub(crate) fn shared_inputs<'a>(
                             if numbers
                                 .get_or_init(|| BoundedNumbers::of(c, types, &props))
                                 .are_valid(a, &a.value, name, rows, file, &all.shapes));
-                        inputs.number_within |= !valid;
+                        if !valid {
+                            inputs.number_within = Some(a);
+                        }
                     } else if !strict
                         && read.is_some()
                         && (!drawing(tag) || syntax == StyleSyntax::Motion)
@@ -568,7 +629,9 @@ pub(crate) fn shared_inputs<'a>(
                                 matches!(props.get(name), Some(Ty::Number | Ty::String))
                             })
                         {
-                            inputs.open_dimension |= !(limits(name) && scroller(node));
+                            if !(limits(name) && scroller(node)) {
+                                inputs.web_literal = Some(a);
+                            }
                             for name in read {
                                 if matches!(props.get(name), Some(Ty::String)) {
                                     inputs
@@ -587,6 +650,7 @@ pub(crate) fn shared_inputs<'a>(
                                 .are_valid(a, input, name, rows, file, &all.shapes)
                         {
                             inputs.computed_template = true;
+                            inputs.web_literal = Some(a);
                         } else if colour
                             && !read.is_empty()
                             && read.iter().all(|name| {
@@ -606,6 +670,7 @@ pub(crate) fn shared_inputs<'a>(
                         {
                             for name in read {
                                 if is_opt_paint(&name) {
+                                    inputs.web_literal = Some(a);
                                     inputs
                                         .optional_paint_props
                                         .entry(name)
@@ -624,10 +689,10 @@ pub(crate) fn shared_inputs<'a>(
                                 }
                             }
                         } else {
-                            return None;
+                            return Err(Some(a));
                         }
                     } else {
-                        return None;
+                        return Err(Some(a));
                     }
                 }
             }
@@ -641,7 +706,7 @@ pub(crate) fn shared_inputs<'a>(
                         .any(|row| matches!(row, StyleId::FontWeight | StyleId::FontStyle))
                     && bundled_family(file, family_tokens(), attrs)
                 {
-                    return None;
+                    return Err(Some(a));
                 }
                 let check = if limits(name) && *scrolls && !infers(&a.value, Ty::Number) {
                     StyleCheckKind::ScrollLimit { seen: false }
@@ -666,14 +731,14 @@ pub(crate) fn shared_inputs<'a>(
         }
     }
     if inputs.hidden_prop && crate::a11y_merge::needs_pass(Node::walk(&c.view)) {
-        return None;
+        return Err(None);
     }
     if !inputs.tint_props.is_empty()
         && !crate::components_svg_tint::is_self_contained_svg_component(c)
     {
-        return None;
+        return Err(None);
     }
-    Some(inputs)
+    Ok(inputs)
 }
 
 /// Follow aliases of the template itself. Component derives are acyclic.
@@ -946,6 +1011,7 @@ pub(crate) fn expanded_input_refusals<'a>(
     expanded: &'a contract_syntax::Expanded,
     mut candidates: StyleRows<'a>,
     mut images: BTreeMap<Span, (&'a str, bool)>,
+    mut detail: Option<&mut crate::components_costs::Detail>,
     folding: impl FnOnce() -> Option<&'a exact_forma::Folding>,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> BTreeSet<&'a str> {
@@ -1017,6 +1083,9 @@ pub(crate) fn expanded_input_refusals<'a>(
                     .first()
                     .is_some_and(|value| image_needs_caller(value, icons))
                 {
+                    if let Some(trace) = detail.as_deref_mut() {
+                        trace.block(name, trace.at("element", "image", *span));
+                    }
                     refused.insert(*name);
                 }
             }
@@ -1043,6 +1112,9 @@ pub(crate) fn expanded_input_refusals<'a>(
                         && crate::scroll_bounds::limits_height(value)
                 };
                 if !style_results(&a.value).all(limits) {
+                    if let Some(trace) = detail.as_deref_mut() {
+                        trace.attribute(name, a);
+                    }
                     refused.insert(name);
                     continue;
                 }
@@ -1115,6 +1187,9 @@ pub(crate) fn expanded_input_refusals<'a>(
                 fails
             };
             if fails {
+                if let Some(trace) = detail.as_deref_mut() {
+                    trace.attribute(name, a);
+                }
                 refused.insert(name);
             }
         }

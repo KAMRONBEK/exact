@@ -447,6 +447,13 @@ fn lower_for_port_tier(
         }
         if let Some(captured) = capture_out {
             captured.delays = own.delays;
+            if own
+                .framing_census
+                .as_ref()
+                .is_some_and(|c| c.detail.is_some())
+            {
+                captured.framing_census = own.framing_census;
+            }
         }
         return Ok((plan, sites));
     }
@@ -591,6 +598,9 @@ fn lower_expanded<'a>(
     let env_census = crate::components_census::env_enabled();
     let mut census = (env_census || options.capture_framing_census)
         .then(|| crate::FramingCensus::new(checked.file));
+    if let (Some(census), Some(output)) = (&mut census, &options.costs) {
+        census.detail = Some(Box::new(crate::components_costs::Detail::new(output)));
+    }
     let mut admit = |checked: &Checked<'_>,
                      expanded: &contract_syntax::Expanded,
                      census: Option<&mut crate::FramingCensus>,
@@ -706,6 +716,9 @@ fn lower_expanded<'a>(
             refers || bodies.chain([&p.expanded.root]).any(undecided)
         })
         .map(|_| options.clone());
+    if let (Some(census), Some(output)) = (&mut census, &options.costs) {
+        census.admission(output, checked.file, full_ex, selective.as_ref())?;
+    }
     let mut cx = LowerCx::from_options(options);
     if let Some(previous) = reuse {
         cx.style_cache.replace(previous.styles);

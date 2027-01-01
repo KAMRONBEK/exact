@@ -14,7 +14,7 @@ pub(super) fn compile_loaded_once(
     mut warned: Option<&mut Vec<CompileError>>,
     holes_out: Option<&mut TypedHoles>,
     refused: &mut sources::Refused,
-) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+) -> selected::Compiled {
     // Arms of different platforms can use different packages of one short name.
     let every_arm = cx.selected.is_some();
     crate::search_controls::check(&file, host)
@@ -145,6 +145,17 @@ pub(super) fn compile_loaded_once(
     }
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
     let checking = holes_out.is_some();
+    // Only one of the two concurrent programs can supply the published plan.
+    let mut costs = if every_arm && !checking {
+        None
+    } else {
+        crate::costs_path().map(|path| costs::Report::new(path, app_root, &sources))
+    };
+    let capture = if costs.is_some() && !capture.is_mapped() {
+        CaptureSites::Mapped
+    } else {
+        capture
+    };
     // An untargeted check validates the common plan before checking each named host.
     let common = requested_host.is_none() && checking;
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
@@ -274,6 +285,7 @@ pub(super) fn compile_loaded_once(
             None,
             targets,
             BTreeMap::new(),
+            costs.as_mut(),
         )
         .map(ordinary)
         .map_err(|all| {
@@ -281,8 +293,12 @@ pub(super) fn compile_loaded_once(
                 .map(|e| sources.resolve(e))
                 .collect::<Vec<_>>()
         })?;
+        let lowered = stored(cx, host, path, LoweredPlan::Ordinary(plan))?;
+        let report = costs
+            .zip(sites.as_ref())
+            .map(|(report, sites)| report.measure(&file, &lowered, sites));
         let map = sites.map(|sites| SourceMap::new(sites, sources, app_root, file));
-        return Ok((LoweredPlan::Ordinary(plan), map));
+        return Ok((lowered, map, report));
     }
     let app_root = app_root.to_path_buf();
     debug_assert!(refused.data_words.is_empty());
@@ -587,6 +603,7 @@ pub(super) fn compile_loaded_once(
                 holes_out,
                 targets,
                 declared_views,
+                costs.as_mut(),
             );
             warned.extend(own.into_iter().map(|e| sources.resolve(e)));
             compiled
@@ -602,6 +619,7 @@ pub(super) fn compile_loaded_once(
             holes_out,
             targets,
             declared_views,
+            costs.as_mut(),
         ),
     };
     // An earlier try can leave errors that are not this result's.
@@ -657,6 +675,10 @@ pub(super) fn compile_loaded_once(
         }
         account => account,
     };
+    let lowered = stored(cx, host, path, lowered)?;
+    let report = costs
+        .zip(sites.as_ref())
+        .map(|(report, sites)| report.measure(&file, &lowered, sites));
     // A web build counts the warnings that `exact check web` shows.
     let grouped = checking || matches!(capture, CaptureSites::Publication { .. });
     if let (true, Some(sites), Some(warnings)) = (grouped, &sites, warned) {
@@ -671,11 +693,36 @@ pub(super) fn compile_loaded_once(
         sites
             .filter(|_| !checking)
             .map(|sites| SourceMap::new(sites, sources, &app_root, file)),
+        report,
     ))
 }
 
+/// `lowered` with the shapes of its bodies stored once, if it is published for a native host.
+/// A web build turns the bodies into script, where this storage saves nothing.
+fn stored(
+    cx: &CompileCx<'_>,
+    host: Option<&str>,
+    path: &Path,
+    lowered: LoweredPlan,
+) -> Result<LoweredPlan, Vec<CompileError>> {
+    if !cx.publishing || host.is_none_or(|host| host == "web") {
+        return Ok(lowered);
+    }
+    Ok(match lowered {
+        LoweredPlan::Ordinary(mut plan) => {
+            plan.share_code_shapes();
+            LoweredPlan::Ordinary(plan)
+        }
+        LoweredPlan::Collection(plan, envelope) => {
+            let shared = plan.share_code_shapes(envelope);
+            let (plan, envelope) = shared.map_err(|e| vec![envelope_error(path, e)])?;
+            LoweredPlan::Collection(plan, envelope)
+        }
+    })
+}
+
 /// A plan that a compile changed and its collection envelope no longer holds.
-pub(super) fn envelope_error(path: &Path, e: exact_plan::collection::Error) -> CompileError {
+fn envelope_error(path: &Path, e: exact_plan::collection::Error) -> CompileError {
     CompileError {
         pass: "lower",
         id: "lower-collection-envelope".into(),

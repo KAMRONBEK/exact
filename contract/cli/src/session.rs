@@ -221,6 +221,7 @@ impl CompileSession {
             hostless: self.hostless,
             verification_entry: None,
             page_target: self.target.clone(),
+            publishing: false,
             selected: None,
             selected_ready: None,
             #[cfg(test)]

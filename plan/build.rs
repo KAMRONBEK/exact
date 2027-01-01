@@ -1053,8 +1053,16 @@ fn main() {
             let _ = writeln!(w, "    pub {}: {},", f.name, field_type(&t.name, f));
         }
         let _ = writeln!(w, "}}");
+        let width = row_width(t);
+        writeln!(
+            w,
+            "impl {p}Row {{
+    /// Bytes of one row in the encoded plan.
+    pub const WIRE_BYTES: usize = {width};
+}}"
+        )
+        .unwrap();
         if LENT_TABLES.contains(&t.name.as_str()) {
-            let width = row_width(t);
             let _ = writeln!(
                 w,
                 "impl rows::Row for {p}Row {{ const WIDTH: usize = {width};"

@@ -21,6 +21,7 @@ struct Wake {
     sender: UnixStream,
     data_dir: Option<PathBuf>,
     stderr: Option<(u64, u64)>,
+    costs: Option<PathBuf>,
 }
 
 impl Events {
@@ -52,6 +53,7 @@ impl Events {
                     .filter(|dir| *dir != app && dir.starts_with(&app))
                     .map(Path::to_owned),
                 stderr: super::stderr_id(),
+                costs: contract::costs_path(),
                 app,
                 sender,
             });
@@ -191,6 +193,9 @@ impl Wake {
             .data_dir
             .as_ref()
             .is_some_and(|dir| path.starts_with(dir))
+            || self.costs.as_ref().is_some_and(|output| {
+                output.file_name() == path.file_name() && contract::cost_path(output) == path
+            })
             || relative.as_os_str().as_bytes().ends_with(b"~")
             || !relative
                 .iter()
@@ -285,6 +290,7 @@ mod tests {
             sender: UnixStream::pair().unwrap().0,
             data_dir: None,
             stderr: None,
+            costs: None,
         };
         assert!(wake.saved(&app, false));
         assert!(wake.saved(&app.join("src"), true));
@@ -324,14 +330,19 @@ mod tests {
     }
 
     #[test]
-    fn dev_watch_ignores_data_and_redirected_errors() {
+    fn dev_watch_ignores_data_costs_and_redirected_errors() {
         let dir = tempfile::tempdir().unwrap();
-        let app = dir.path();
+        let app = dir.path().canonicalize().unwrap();
         let data = app.join("data");
         fs::create_dir(&data).unwrap();
         let db = data.join("words.sqlite-wal");
         let log = app.join("output");
-        let source = app.join("data.ts");
+        let costs = app.join("costs.jsonl");
+        let staged = app.join(".pending");
+        fs::write(&staged, "new").unwrap();
+        fs::rename(&staged, &costs).unwrap();
+        fs::create_dir(app.join("src")).unwrap();
+        let source = app.join("src/costs.jsonl");
         for path in [&db, &log, &source] {
             fs::write(path, "new").unwrap();
         }
@@ -340,10 +351,12 @@ mod tests {
             app: app.to_owned(),
             data_dir: Some(data),
             stderr: Some((meta.dev(), meta.ino())),
+            costs: Some(costs.clone()),
             sender: UnixStream::pair().unwrap().0,
         };
         assert!(wake.saved(&source, false));
         assert!(!wake.saved(&db, false));
         assert!(!wake.saved(&log, false));
+        assert!(!wake.saved(&costs, false));
     }
 }

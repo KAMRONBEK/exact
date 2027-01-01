@@ -16,6 +16,38 @@ use contract_types::{ComponentTypes, Ty, Types};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The first declaration whose owner cannot be moved into a shared body.
+pub(crate) fn ambient(c: &Component) -> Option<(&'static str, &str, Span)> {
+    if let Some(r) = c
+        .resources
+        .iter()
+        .find(|r| !contract_syntax::inline::reads_device(r))
+    {
+        return Some(("resource", &r.name, r.span));
+    }
+    if let Some(s) = c.states.iter().find(|s| s.name.starts_with("@report:")) {
+        return Some(("state", &s.name, s.span));
+    }
+    macro_rules! first {
+        ($list:expr, $kind:literal) => {
+            if let Some(d) = $list.first() {
+                return Some(($kind, &d.name, d.span));
+            }
+        };
+    }
+    first!(c.mutations, "mutation");
+    first!(c.sequences, "sequence");
+    first!(c.tools, "tool");
+    first!(c.provides, "provide");
+    first!(c.exposes, "expose");
+    first!(c.params.list, "param");
+    first!(c.anatomy.parts, "part");
+    c.anatomy
+        .marks
+        .first()
+        .map(|m| ("part", m.part.as_str(), m.span))
+}
+
 /// Tags allowed inside a Slice-B framed component body.
 /// A `list` or a `scroll` passes [`framed_scroller`] instead.
 const FRAMED_BODY_TAGS: &[&str] = &[
@@ -109,11 +141,11 @@ pub(crate) fn native_look(a: &Attr) -> bool {
 /// Refuse an element whose lowering reads what surrounds the component. `classes` names the
 /// classes that give a button the native look, or is `None` when no class can be shared.
 /// `modules` admits the tags of modules.
-fn framed_element(
+fn framed_element<'a>(
     tag: &str,
-    attrs: &[Attr],
+    attrs: &'a [Attr],
     (in_svg, classes, modules): (bool, Option<&BTreeSet<&str>>, bool),
-) -> Result<(), &'static str> {
+) -> Result<(), (&'static str, Option<&'a Attr>)> {
     // Native buttons need the caller's header, popover or dialog context.
     let native = |a: &Attr| {
         native_look(a)
@@ -123,21 +155,23 @@ fn framed_element(
                         if classes.is_some_and(|native| native.contains(name.as_str())))
                 })
     };
-    if tag == "button" && attrs.iter().any(native) {
-        return Err("native-button");
+    if tag == "button" {
+        if let Some(a) = attrs.iter().find(|a| native(a)) {
+            return Err(("native-button", Some(a)));
+        }
     }
     if !(crate::style_names::contains!(FRAMED_BODY_TAGS, tag)
         || (modules && crate::is_module_tag(tag)))
         || (!in_svg && SVG_INNER_TAGS.contains(&tag))
         || (in_svg && tag != "svg" && !SVG_INNER_TAGS.contains(&tag))
     {
-        return Err("disallowed-body-tag");
+        return Err(("disallowed-body-tag", None));
     }
-    if attrs
+    if let Some(a) = attrs
         .iter()
-        .any(|a| framed_placed(a) || (classes.is_none() && a.name == "class"))
+        .find(|a| framed_placed(a) || (classes.is_none() && a.name == "class"))
     {
-        return Err("placed-or-ambient-attr");
+        return Err(("placed-or-ambient-attr", Some(a)));
     }
     Ok(())
 }
@@ -211,6 +245,7 @@ pub(crate) fn framed_candidate<'a>(
     (keyed, strict, scrolled, placed, popover): (bool, bool, bool, bool, bool),
     (tied, ids): (&BTreeSet<&str>, &BTreeSet<&str>),
     options: &crate::LowerOptions,
+    mut detail: Option<&mut crate::components_costs::Detail>,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
     let views = &options.declared_views;
     let untyped = match signatures.get(c.name.as_str()) {
@@ -260,6 +295,9 @@ pub(crate) fn framed_candidate<'a>(
     let Some(root_tag) = root_element_tag(&c.view)
         .or_else(|| matches!(c.view.as_slice(), [Node::Use { .. }]).then_some("use"))
     else {
+        if let (Some(trace), Some(node)) = (detail.as_deref_mut(), c.view.first()) {
+            trace.block(&c.name, trace.at("view", "root", node.span()));
+        }
         return Err("disallowed-view-root");
     };
     let svg_root = root_tag == "svg";
@@ -275,6 +313,18 @@ pub(crate) fn framed_candidate<'a>(
     let mut placed_views = false;
     let mut pending: Vec<_> = c.view.iter().rev().map(|n| (n, svg_root)).collect();
     while let Some((n, mut in_svg)) = pending.pop() {
+        let mut element = |tag: &str, attrs: &[Attr], context| {
+            framed_element(tag, attrs, context).map_err(|(reason, attr)| {
+                if let Some(trace) = detail.as_deref_mut() {
+                    if let Some(attr) = attr {
+                        trace.attribute(&c.name, attr);
+                    } else {
+                        trace.block(&c.name, trace.at("element", tag, n.span()));
+                    }
+                }
+                reason
+            })
+        };
         match n {
             Node::When { .. } | Node::Match { .. } | Node::Each { .. } if svg_root && !icon => {
                 return Err("conditional-svg");
@@ -314,14 +364,14 @@ pub(crate) fn framed_candidate<'a>(
                     }
                     let plain = |a: &&Attr| a.name != "listStyle";
                     let attrs: Vec<Attr> = attrs.iter().filter(plain).cloned().collect();
-                    framed_element("view", &attrs, (false, classes, keyed))?;
+                    element("view", &attrs, (false, classes, keyed))?;
                     scrolls = true;
                 } else if grouped && tag == "section" {
-                    framed_element("view", attrs, (false, classes, keyed))?;
+                    element("view", attrs, (false, classes, keyed))?;
                 } else {
                     let declared = views.contains_key(tag);
                     placed_views |= declared;
-                    framed_element(tag, attrs, (in_svg, classes, keyed || declared))?;
+                    element(tag, attrs, (in_svg, classes, keyed || declared))?;
                 }
                 if tag == "svg" && !in_svg {
                     if svg::is_fixed_drawing(attrs, children) {
@@ -702,6 +752,7 @@ pub(crate) fn prune_nested_dag(
     file: &contract_syntax::File,
     keep: &mut BTreeSet<String>,
     copied: &BTreeSet<&str>,
+    mut detail: Option<&mut crate::components_costs::Detail>,
 ) -> EmptyProps {
     let by_name: BTreeMap<&str, &Component> = file
         .components
@@ -715,17 +766,9 @@ pub(crate) fn prune_nested_dag(
         };
         c.states.is_empty()
             && c.actions.is_empty()
-            // The body reads the resource that the root owns for the child.
-            && (c.resources.iter()).all(contract_syntax::inline::reads_device)
-            && c.mutations.is_empty()
+            && ambient(c).is_none()
             && c.tasks.is_empty()
-            && c.sequences.is_empty()
-            && c.tools.is_empty()
-            && c.provides.is_empty()
-            && c.exposes.is_empty()
             && c.injects.is_empty()
-            && c.params.list.is_empty()
-            && c.anatomy.is_empty()
             && direct_use_targets(c).is_empty()
             && !has_children_slot(c)
             && copied.contains(name)
@@ -754,9 +797,21 @@ pub(crate) fn prune_nested_dag(
                 _ => false,
             };
             match crate::components_empty::guards_of(c, &unkept) {
-                None => drop_list.push(name.clone()),
-                Some(props) if props.is_empty() => {}
-                Some(props) => {
+                Err(node) => {
+                    if let (
+                        Some(trace),
+                        Node::Use {
+                            name: child, span, ..
+                        },
+                    ) = (detail.as_deref_mut(), node)
+                    {
+                        let at = trace.at("child", child, *span);
+                        trace.block(name, at);
+                    }
+                    drop_list.push(name.clone());
+                }
+                Ok(props) if props.is_empty() => {}
+                Ok(props) => {
                     guards.insert(name.clone(), props);
                 }
             }
@@ -780,6 +835,7 @@ pub(crate) fn prune_nested_dag(
         color: &mut BTreeMap<&'a str, u8>,
         depth: &mut BTreeMap<&'a str, usize>,
         bad: &mut BTreeSet<String>,
+        detail: &mut Option<&mut crate::components_costs::Detail>,
     ) -> Option<usize> {
         match color.get(u).copied().unwrap_or(0) {
             1 => {
@@ -792,13 +848,24 @@ pub(crate) fn prune_nested_dag(
         color.insert(u, 1);
         let mut best = 1usize;
         if let Some(&c) = by_name.get(u) {
-            for v in direct_use_targets(c) {
+            for child in Node::walk(&c.view) {
+                let Node::Use { name, span, .. } = child else {
+                    continue;
+                };
+                let v = name.as_str();
                 if !keep.contains(v) {
                     continue;
                 }
-                match visit(v, by_name, keep, color, depth, bad) {
+                match visit(v, by_name, keep, color, depth, bad, detail) {
                     Some(d) if d + 1 <= 16 => best = best.max(d + 1),
-                    _ => {
+                    depth => {
+                        if let Some(trace) = detail.as_deref_mut() {
+                            let mut at = trace.at("child", v, *span);
+                            if depth.is_some() {
+                                at["reason"] = "depth-limit".into();
+                            }
+                            trace.block(u, at);
+                        }
                         bad.insert(u.to_owned());
                         color.insert(u, 2);
                         return None;
@@ -818,6 +885,7 @@ pub(crate) fn prune_nested_dag(
             &mut color,
             &mut depth,
             &mut bad,
+            &mut detail,
         );
     }
     if !bad.is_empty() {
@@ -825,7 +893,7 @@ pub(crate) fn prune_nested_dag(
             keep.remove(&name);
         }
         // Re-prune dependents of dropped nodes.
-        return prune_nested_dag(file, keep, copied);
+        return prune_nested_dag(file, keep, copied, detail);
     }
     crate::components_empty::forward(file, keep, guards)
 }

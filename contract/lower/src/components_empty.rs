@@ -56,9 +56,12 @@ pub(crate) fn passes(
     })
 }
 
-/// The props that close an `if` around each node of `c` that `needs` one, or `None` when such a
-/// node is under no `if` of that kind.
-pub(crate) fn guards_of(c: &Component, needs: &dyn Fn(&Node) -> bool) -> Option<BTreeSet<String>> {
+/// The props that close an `if` around each node of `c` that `needs` one, or the first
+/// node under no such `if`.
+pub(crate) fn guards_of<'a>(
+    c: &'a Component,
+    needs: &dyn Fn(&Node) -> bool,
+) -> Result<BTreeSet<String>, &'a Node> {
     fn go<'a>(
         nodes: &'a [Node],
         guard: Option<&'a str>,
@@ -66,10 +69,10 @@ pub(crate) fn guards_of(c: &Component, needs: &dyn Fn(&Node) -> bool) -> Option<
         props: &BTreeSet<&str>,
         needs: &dyn Fn(&Node) -> bool,
         found: &mut BTreeSet<String>,
-    ) -> Option<()> {
+    ) -> Result<(), &'a Node> {
         for n in nodes {
             if needs(n) {
-                found.insert(guard?.to_owned());
+                found.insert(guard.ok_or(n)?.to_owned());
             }
             let mut inside = guard;
             if let Node::When { cond, .. } = n {
@@ -87,12 +90,12 @@ pub(crate) fn guards_of(c: &Component, needs: &dyn Fn(&Node) -> bool) -> Option<
                 inside = guard;
             }
         }
-        Some(())
+        Ok(())
     }
     let props = props_of(c, &["string", "bool"]);
     let mut found = BTreeSet::new();
     go(&c.view, None, &mut Vec::new(), &props, needs, &mut found)?;
-    Some(found)
+    Ok(found)
 }
 
 /// Add to `guards` the props that a component in `keep` hands on to one of them.

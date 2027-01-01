@@ -6,7 +6,7 @@ use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
     hash::BuildHasher,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -207,7 +207,53 @@ fn absolute_file(path: &Path) -> io::Result<PathBuf> {
     Ok(parent.canonicalize()?.join(name))
 }
 
-fn output_error(path: &Path, cause: impl std::fmt::Display) -> CompileError {
+const COSTS: &str = "EXACT_COMPONENT_COSTS";
+
+/// `path` with the links of its folder followed.
+pub fn cost_path(path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
+    absolute_file(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// Select the cost file before the command starts compiler threads or child builds, which can
+/// run in another folder.
+pub fn request_costs(path: &str) {
+    std::env::set_var(
+        COSTS,
+        std::path::absolute(path).unwrap_or_else(|_| path.into()),
+    );
+}
+
+/// The command's output, which a development server excludes from its inputs. Its folder can
+/// appear after the command starts, so each call resolves it again.
+pub fn costs_path() -> Option<PathBuf> {
+    std::env::var_os(COSTS).map(cost_path)
+}
+
+// A reader observes either complete output. Only a temporary file this
+// invocation successfully created is removed on failure.
+pub(crate) fn write_output(path: &Path, bytes: &[u8]) -> Result<(), CompileError> {
+    // A development server lists the folder while another thread writes: it skips hidden files.
+    let thread = std::thread::current().id();
+    let name = path.file_name().unwrap_or_default();
+    let temporary = format!(".{}.{}.{thread:?}.tmp", name.display(), std::process::id());
+    let temporary = path.with_file_name(temporary);
+    let refusal = |cause| output_error(path, cause);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(refusal)?;
+    let written = file.write_all(bytes);
+    drop(file);
+    let result = written.and_then(|_| fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map_err(refusal)
+}
+
+pub(crate) fn output_error(path: &Path, cause: impl std::fmt::Display) -> CompileError {
     CompileError {
         pass: "cli",
         id: "contract-output-write".into(),

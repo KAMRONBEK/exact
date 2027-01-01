@@ -73,13 +73,18 @@ pub(super) fn input(
     _data_dir: Option<&Path>,
 ) -> impl Fn(Duration) -> Input {
     #[cfg(target_os = "linux")]
-    let (root, events) = {
+    let (root, events, costs) = {
         use rustix::fs::inotify::{init, CreateFlags};
+        let costs = contract::costs_path().map(CostWatch::new);
+        let root = costs
+            .as_ref()
+            .and_then(|_| _app.canonicalize().ok())
+            .unwrap_or_else(|| _app.to_owned());
         let events = init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).and_then(|fd| {
-            watch_folder(&fd, _app)?;
+            watch_folder(&fd, &root, costs.as_ref())?;
             Ok(fd)
         });
-        (_app.to_owned(), events.ok())
+        (root, events.ok(), costs)
     };
     #[cfg(target_os = "macos")]
     let events = fsevents::Events::start(_app, _data_dir);
@@ -103,7 +108,7 @@ pub(super) fn input(
         };
         #[cfg(target_os = "linux")]
         if let Some(fd) = &events {
-            if let Ok(saved) = wait_for_input(fd, &root, delay) {
+            if let Ok(saved) = wait_for_input(fd, &root, delay, costs.as_ref()) {
                 return if saved { Input::Saved } else { Input::Timeout };
             }
         }
@@ -112,19 +117,53 @@ pub(super) fn input(
     }
 }
 
+/// An inotify event gives the directory's watch number and the file name separately.
+#[cfg(any(target_os = "linux", test))]
+struct CostWatch {
+    path: PathBuf,
+    directory: std::cell::Cell<Option<i32>>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl CostWatch {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            directory: std::cell::Cell::new(None),
+        }
+    }
+
+    fn watch(&self, folder: &Path, wd: i32) {
+        if self.path.parent() == Some(folder) {
+            self.directory.set(Some(wd));
+        }
+    }
+
+    fn matches(&self, wd: i32, name: &str) -> bool {
+        self.directory.get() == Some(wd) && self.path.file_name() == Some(OsStr::new(name))
+    }
+}
+
 /// Watch `folder` and those below it that can hold sources. To watch one again changes nothing.
 #[cfg(target_os = "linux")]
-fn watch_folder(fd: &rustix::fd::OwnedFd, folder: &Path) -> rustix::io::Result<()> {
+fn watch_folder(
+    fd: &rustix::fd::OwnedFd,
+    folder: &Path,
+    costs: Option<&CostWatch>,
+) -> rustix::io::Result<()> {
     use rustix::fs::inotify::{add_watch, WatchFlags};
     // An editor can move or delete the old file before it writes the new
     // one. A scan between the two would build without the source.
     let mask = WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO | WatchFlags::CREATE;
-    add_watch(fd, folder, mask)?;
+    let wd = add_watch(fd, folder, mask)?;
+    if let Some(output) = costs {
+        output.watch(folder, wd);
+    }
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let below = entry.file_type().is_ok_and(|ty| ty.is_dir());
         if below && entry.file_name().to_str().is_some_and(listed) {
             // The timer covers a folder over the system's limit of watches.
-            let _ = watch_folder(fd, &entry.path());
+            let _ = watch_folder(fd, &entry.path(), costs);
         }
     }
     Ok(())
@@ -135,6 +174,7 @@ fn wait_for_input(
     fd: &rustix::fd::OwnedFd,
     root: &Path,
     delay: Duration,
+    costs: Option<&CostWatch>,
 ) -> rustix::io::Result<bool> {
     use rustix::event::{poll, PollFd, PollFlags};
     use rustix::fs::inotify::{ReadFlags, Reader};
@@ -151,7 +191,11 @@ fn wait_for_input(
         let (mut wakes, mut folder) = (false, false);
         loop {
             let event = events.next()?;
-            let saved = |name: &str| listed(name) && !name.ends_with('~');
+            let saved = |name: &str| {
+                listed(name)
+                    && !name.ends_with('~')
+                    && !costs.is_some_and(|output| output.matches(event.wd(), name))
+            };
             let named = event
                 .file_name()
                 .is_none_or(|s| s.to_str().is_ok_and(saved));
@@ -164,7 +208,10 @@ fn wait_for_input(
         }
         if folder {
             // Files can be in the new folder already.
-            watch_folder(fd, root)?;
+            if let Some(output) = costs {
+                output.directory.set(None);
+            }
+            watch_folder(fd, root, costs)?;
         }
         if wakes || folder {
             return Ok(true);
@@ -800,11 +847,21 @@ fn walk_app(root: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&
             walk(&path, entries, data_dir);
         }
     }
+    if let Some(output) = contract::costs_path() {
+        drop_output(entries, &output);
+    }
     // Every build writes to stderr. To watch a file that receives it would build without end.
     #[cfg(unix)]
     if let Some(own) = stderr_id() {
         entries.retain(|(_, (_, _, id))| *id != own);
     }
+}
+
+/// Remove the file that each build writes. The walk can reach it through a linked module.
+fn drop_output(entries: &mut Vec<(PathBuf, Stamp)>, output: &Path) {
+    entries.retain(|(path, _)| {
+        path.file_name() != output.file_name() || contract::cost_path(path) != output
+    });
 }
 
 #[cfg(unix)]

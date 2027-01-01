@@ -67,6 +67,8 @@ pub struct LowerOptions {
     pub observe_icon_paths: bool,
     /// Capture the per-component framing admission census (`LLP 1191` S4a, `LLP 1243.002` D4).
     pub capture_framing_census: bool,
+    /// Write the decisions before lowering each candidate plan.
+    pub costs: Option<std::sync::Arc<crate::CostOutput>>,
     /// Record target selection and asset reads ([`LowerCapture::reads`]).
     pub record_reads: bool,
     /// Components to expand inside a `canvas` or a `button`, which takes the platform's look from

@@ -773,3 +773,39 @@ fn a_build_learns_which_inputs_changed() {
     watch.rebuild(false, |watch| seen = watch.changed().cloned());
     assert_eq!(seen, Some(BTreeSet::from([code])));
 }
+
+#[cfg(unix)]
+#[test]
+fn dev_watch_leaves_out_a_cost_file_in_a_linked_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (app, shared) = (root.join("app"), root.join("shared"));
+    fs::create_dir_all(app.join("modules")).unwrap();
+    fs::create_dir(&shared).unwrap();
+    std::os::unix::fs::symlink(&shared, app.join("modules/shared")).unwrap();
+    for file in ["app/costs.jsonl", "shared/costs.jsonl", "shared/main.ts"] {
+        fs::write(root.join(file), "{}").unwrap();
+    }
+    let mut entries = Vec::new();
+    walk(&app, &mut entries, None);
+    walk(&app.join("modules/shared"), &mut entries, None);
+    drop_output(&mut entries, &shared.join("costs.jsonl"));
+    let kept: BTreeSet<_> = entries.into_iter().map(|(path, _)| path).collect();
+    assert!(!kept.contains(&app.join("modules/shared/costs.jsonl")));
+    // The same name elsewhere is an input.
+    assert!(kept.contains(&app.join("costs.jsonl")));
+    assert!(kept.contains(&app.join("modules/shared/main.ts")));
+}
+
+#[test]
+fn dev_watch_matches_the_report_by_directory_and_file_name() {
+    let report = CostWatch::new("app/costs.jsonl".into());
+    report.watch(Path::new("app"), 7);
+    report.watch(Path::new("app/src"), 8);
+    assert!(report.matches(7, "costs.jsonl"));
+    assert!(!report.matches(7, "app.contract"));
+    assert!(!report.matches(8, "costs.jsonl"));
+    report.watch(Path::new("app"), 9);
+    assert!(!report.matches(7, "costs.jsonl"));
+    assert!(report.matches(9, "costs.jsonl"));
+}

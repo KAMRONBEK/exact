@@ -120,7 +120,7 @@ pub use shortcuts::shortcut_findings;
 use shortcuts::shortcut_warnings_with_manifest;
 mod properties;
 mod publication;
-pub use publication::{publish_plan, publish_plan_output};
+pub use publication::{cost_path, costs_path, publish_plan, publish_plan_output, request_costs};
 mod reach;
 mod rust;
 mod shader;

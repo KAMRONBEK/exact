@@ -16,6 +16,7 @@ pub(super) fn site_step<'a>(
     body_sites: Vec<(&str, Span, u32, Option<ContextKey>, &'a str)>,
     allowed: Option<&SiteFilter>,
     sites: &SiteFilter,
+    mut detail: Option<&mut crate::components_costs::Detail>,
 ) -> SiteStep<'a> {
     let covered = |name: &str, span, chain: u32, ctx: Option<ContextKey>| {
         ctx.is_some_and(|c| sites.get(name, span, c.popover_child, chain) == Some(c))
@@ -25,6 +26,9 @@ pub(super) fn site_step<'a>(
     let mut uncovered = BTreeSet::new();
     for (name, span, chain, ctx, owner) in body_sites {
         if !covered(name, span, chain, ctx) {
+            if let Some(trace) = detail.as_deref_mut() {
+                trace.uncovered(owner, name, span);
+            }
             uncovered.insert(owner);
         }
     }
@@ -68,7 +72,7 @@ fn a_stalled_site_filter_inlines_only_the_uncovered_component() {
     retained.insert("Card".into(), span, false, 0, ctx);
     retained.insert("Label".into(), other, false, 0, ctx);
     assert_eq!(
-        site_step(&contexts, vec![], None, &retained),
+        site_step(&contexts, vec![], None, &retained, None),
         SiteStep::Ready
     );
     // Model an expansion that left a tainted call in the tree even after filtering.
@@ -77,11 +81,11 @@ fn a_stalled_site_filter_inlines_only_the_uncovered_component() {
         .unwrap()
         .push((Span::point(3, 1), 0, None, Some("tainted")));
     assert_eq!(
-        site_step(&contexts, vec![], None, &retained),
+        site_step(&contexts, vec![], None, &retained, None),
         SiteStep::Filter
     );
     assert_eq!(
-        site_step(&contexts, vec![], Some(&retained), &retained),
+        site_step(&contexts, vec![], Some(&retained), &retained, None),
         SiteStep::Inline {
             names: ["Card"].into(),
             nested: false
