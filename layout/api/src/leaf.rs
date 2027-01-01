@@ -15,7 +15,8 @@ mod metrics;
 use memo::*;
 pub use metrics::*;
 pub use simple::{
-    is_image_of_given_width, is_simple_absolute_image, is_simple_leaf, measure_simple_leaf,
+    is_image_in_flow, is_image_of_given_width, is_simple_absolute_image, is_simple_leaf,
+    measure_simple_leaf,
 };
 
 type U = LayoutUnit;
@@ -402,8 +403,8 @@ pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2])
     })
 }
 
-/// The answer for an image with an automatic size. The general solver has to find what the natural
-/// size of an image with two sizes decides.
+/// The answer for an image with an automatic size, or a height that is a percentage of an unknown
+/// one. The general solver has to find what the natural size of an image with two sizes decides.
 #[cold]
 #[inline(never)]
 pub fn measure_open_image(
@@ -411,7 +412,8 @@ pub fn measure_open_image(
     src: &dyn MeasureLeaf,
     known: [Option<U>; 2],
 ) -> Option<(U, U, U, Option<U>)> {
-    if !s.leaf_sizing.is_replaced() || !s.size.contains(&LengthValue::Auto) {
+    let open = s.size.contains(&LengthValue::Auto) || s.size[1].is_percentage();
+    if !s.leaf_sizing.is_replaced() || !open {
         return None;
     }
     let [w, h] = measure_image(s, src, known)?;

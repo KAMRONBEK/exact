@@ -88,7 +88,8 @@ fn styled_child<'a>(
     }
     let supported = match cs.display {
         Display::Block => {
-            if cs.uses_ratio()
+            let image = info.has_leaf && cs.leaf_sizing.is_replaced();
+            if cs.uses_ratio() && !image
                 || !zero_gutter_overflow(cs)
                 || tree.text_style(ch).properties.is_some()
             {
@@ -107,7 +108,7 @@ fn styled_child<'a>(
             let source = tree.leaf_source(ch).flatten();
             return source
                 .filter(|src| {
-                    is_simple_leaf(cs, src.as_ref()) || is_image_of_given_width(cs, src.as_ref())
+                    is_simple_leaf(cs, src.as_ref()) || is_image_in_flow(cs, src.as_ref())
                 })
                 .map(Some);
         }

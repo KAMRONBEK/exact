@@ -184,6 +184,94 @@ fn an_image_in_flow_follows_the_width_of_its_style() {
     }
 }
 
+/// An image in block flow fills a box of a known height by percentages of both sizes. Where that
+/// height is not known, a percentage of it is `auto`, and the ratio gives the height: that of the
+/// image, or the one of the style in its place, without the natural height as a minimum.
+#[test]
+fn an_image_in_flow_uses_its_ratio_where_its_height_is_open() {
+    let auto = LengthValue::Auto;
+    let none = [auto; 2];
+    let [all, half] = [1., 0.5].map(LengthValue::Percent);
+    // The sizes, minimums and maximums, then the size in a box of 120 by 90, but for an open height.
+    let shapes = [
+        ([all, all], none, none, (120., Some(90.))),
+        ([half, all], [px(70.), all], none, (70., Some(90.))),
+        ([px(50.), all], none, [all, half], (50., Some(45.))),
+        ([all, px(30.)], none, none, (120., Some(30.))),
+        ([all, auto], none, [half, auto], (60., None)),
+        ([all, auto], none, [auto, px(20.)], (120., Some(20.))),
+        ([half, all], [auto, px(95.)], none, (60., Some(95.))),
+    ];
+    fn authored(style: BoxStyle) -> Node {
+        let mut image = host_image(style);
+        image.0.aspect_ratio = Some(AspectRatio::new(4., 1.));
+        image.0.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: false,
+        };
+        image
+    }
+    // The ratio of an image that has loaded goes before the one that its style gives for until then.
+    fn replaced(style: BoxStyle) -> Node {
+        let mut image = authored(style);
+        image.0.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        image
+    }
+    let images: [(fn(BoxStyle) -> Node, f32); 4] = [
+        (host_image, 2.),
+        (super::image, 2.),
+        (authored, 4.),
+        (replaced, 2.),
+    ];
+    for (size, min_size, max_size, (width, height)) in shapes {
+        let limit = if min_size[1].is_auto() {
+            max_size[1]
+        } else {
+            min_size[1]
+        };
+        let mut style_of = style(Display::Block);
+        (style_of.size, style_of.min_size, style_of.max_size) = (size, min_size, max_size);
+        for (image, ratio) in images {
+            for known in [true, false] {
+                let around = |child| {
+                    let mut around = style(Display::Block);
+                    around.size = [px(120.), if known { px(90.) } else { auto }];
+                    node(style(Display::Block), vec![node(around, vec![child])])
+                };
+                let given = known || size[1] == px(30.) || [px(20.), px(95.)].contains(&limit);
+                let expected = [width, height.filter(|_| given).unwrap_or(width / ratio)];
+                let page = around(image(style_of.clone()));
+                for layout in LAYOUTS {
+                    let size_of = boxes(&layout(&page))[2];
+                    assert_eq!(size_of[2..], expected, "{size:?} {ratio} {known}");
+                }
+                let mut sized = style(Display::Block);
+                sized.size = expected.map(px);
+                let charges = |root| solve_and_charge(root, u32::MAX).1;
+                let empty = around(node(sized, vec![]));
+                assert_eq!(
+                    charges(&page),
+                    charges(&empty),
+                    "declined {size:?} {ratio} {known}"
+                );
+            }
+        }
+    }
+}
+
+/// A grid as high as its row is as wide as its image at that height, 90 by the ratio of 2.
+#[test]
+fn a_grid_of_known_height_is_as_wide_as_the_image_that_fills_it() {
+    let mut image = style(Display::Block);
+    image.size = [LengthValue::Percent(1.); 2];
+    let mut row = style(Display::Flex);
+    row.size[1] = px(90.);
+    let grid = node(style(Display::Grid), vec![host_image(image)]);
+    let size = [0., 0., 180., 90.];
+    assert_boxes(node(row, vec![grid]), &[[0., 0., 320., 90.], size, size]);
+}
+
 /// While the width of the box around it is not known, a percentage maximum of an image is none and
 /// a percentage minimum is nothing, though the least width it adds is then nothing too
 /// (CSS Sizing 3 §5.2.2).

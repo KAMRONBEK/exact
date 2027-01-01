@@ -12,19 +12,25 @@ pub fn is_simple_leaf(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
 }
 
 /// Whether the leaf is an image whose width its style gives, in lengths or percentages of the known
-/// width around it, and whose height its style or that width gives. The caller leaves out ratios. A
-/// percentage of a height is left out too: the height around the image can follow from its own.
+/// width around it, and whose height follows from its style or from that width. In block flow a
+/// percentage of a height that is not known is `auto`.
 #[cold]
-pub fn is_image_of_given_width(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
-    let px = |v: LengthValue| v.is_nonneg_finite_px();
-    let given = |v: LengthValue| px(v) || v.is_percentage();
-    let limits = |a: usize| [style.min_size[a], style.max_size[a]].into_iter();
+pub fn is_image_in_flow(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
+    let given = |v: &LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
+    let mut all = [style.size, style.min_size, style.max_size]
+        .into_iter()
+        .flatten();
     style.leaf_sizing.is_replaced()
-        && given(style.size[0])
-        && (style.size[1].is_auto() || px(style.size[1]))
-        && limits(0).all(|v| v.is_auto() || given(v))
-        && limits(1).all(|v| v.is_auto() || px(v))
+        && given(&style.size[0])
+        && all.all(|v| v.is_auto() || given(&v))
         && !source.text_can_overflow()
+}
+
+/// [`is_image_in_flow`] without percentages of a height, from which a ratio would give the image a
+/// natural width. The caller leaves out ratios.
+pub fn is_image_of_given_width(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
+    let heights = [style.size[1], style.min_size[1], style.max_size[1]];
+    !heights.iter().any(|v| v.is_percentage()) && is_image_in_flow(style, source)
 }
 
 /// Whether the leaf is an absolute image whose size follows from its style, its natural size and its
@@ -116,12 +122,14 @@ fn measure_sized_leaf(
         }
     }
     let mut height = known[1].unwrap_or_else(|| natural_height.min(max[1]).max(min[1]));
-    if known[1].is_none() && style.uses_ratio() {
+    // An image that takes its ratio from its source has been measured by it.
+    if known[1].is_none() && style.uses_ratio() && !style.leaf_sizing.ratio_from_host() {
         if let Some(ratio) = AspectRatio::preferred(style.aspect_ratio).ok()? {
             let border = style.transfer_border_size(ratio, edges, 1, width + edges[0]);
-            let content = space.ratio_block_grows_to_content(style);
+            let content =
+                !style.leaf_sizing.is_replaced() && space.ratio_block_grows_to_content(style);
             let least = if content { natural_height } else { ZERO };
-            height = (border - edges[1]).max(least);
+            height = (border - edges[1]).max(least).min(max[1]).max(min[1]);
         }
     }
     if known[1].is_none() && height != natural_height {

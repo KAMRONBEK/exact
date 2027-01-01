@@ -66,6 +66,8 @@ mod held_items;
 mod held_widths;
 #[path = "edited_and_fresh/images.rs"]
 mod images;
+#[path = "edited_and_fresh/images_in_boxes.rs"]
+mod images_in_boxes;
 #[path = "edited_and_fresh/kept_rows.rs"]
 mod kept_rows;
 #[path = "edited_and_fresh/least_sizes.rs"]
