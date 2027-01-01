@@ -136,6 +136,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let files = files.then_some((api::live::FILES, api::live::FILES_REPAIR));
     let kept = api::keeps_pictures(app);
     let kept = kept.then_some((api::PICTURES, api::PICTURES_REPAIR));
+    let windows = api::shares_collection(app, plan);
+    let windows = windows.then_some((api::COLLECTION_WINDOWS, api::COLLECTION_WINDOWS_REPAIR));
     let sidebar = api::sidebar(app, plan).then_some((api::SIDEBAR, api::SIDEBAR_REPAIR));
     let drags = app.provider(plan) == api::Provider::ScriptActor
         && exact_core_plan::native_tables::plan_uses_transfers(plan);
@@ -148,6 +150,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     parts
         .chain(popovers)
         .chain(context)
+        .chain(windows)
         .chain(sidebar)
         .chain(links)
         .chain(turns)

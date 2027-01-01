@@ -203,6 +203,7 @@ pub fn web_links(plan: &Plan) -> impl Iterator<Item = &str> {
 pub(super) fn commands(plan: &Plan) -> bool {
     use exact_plan::EventKind::{Cancel, Close, Hover};
     super::interactions(plan, false).collection_commands
+        || super::opens_windows(plan)
         || plan.nodes.iter().any(|n| {
             n.handlers
                 .iter()

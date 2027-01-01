@@ -296,6 +296,7 @@ fn seeded_label_measurements_follow_the_selected_collection() {
         let mut inspected = false;
         origin::open_collecting(
             links.select(plan).unwrap(),
+            1,
             &font,
             (540, 480),
             api::desktop_links(),

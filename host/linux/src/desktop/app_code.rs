@@ -318,16 +318,6 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
         return Ok(());
     };
     let catalogue = vector::decode(&app)?;
-    let mut options = Options::collection(&app.id, commands, plan.plan(), dev);
-    options.entry = entry;
-    options.hint_delays = app.hint_delays;
-    if MOTION {
-        options.play(plan.plan());
-    }
-    #[cfg(feature = "surfaces")]
-    {
-        options.surfaces = surface::App::new(&app);
-    }
     #[cfg(feature = "script-actor")]
     let client = script::actor::Client::take(&mut app)?;
     #[cfg(all(feature = "app-code-direct", not(feature = "script-actor")))]
@@ -338,7 +328,7 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
     #[cfg(not(feature = "script-actor"))]
     let folder = data_dir(&app);
     let identity = AppIdentity::new(&app.id, app.dev);
-    let connect: script::Connect = Box::new(move |plan, input| {
+    let connect: script::Connections = Box::new(move |plan: &Plan, input| {
         let app_code = AppCode::open_file(
             &path,
             Some(digest),
@@ -386,6 +376,28 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
             Ok(script::CollectionCalls::app_code(Box::new(app_code), input))
         }
     });
+    #[cfg(feature = "collection-windows")]
+    if api::opens_windows(plan.plan()) {
+        return origin::several::run::<MOTION>(
+            data_dir(&app)?,
+            app,
+            plan.plan(),
+            catalogue,
+            entry,
+            dev,
+            |_, _| Some(connect.again()),
+        );
+    }
+    let mut options = Options::collection(&app.id, commands, plan.plan(), dev);
+    options.entry = entry;
+    options.hint_delays = app.hint_delays;
+    if MOTION {
+        options.play(plan.plan());
+    }
+    #[cfg(feature = "surfaces")]
+    {
+        options.surfaces = surface::App::new(&app);
+    }
     window(app.name.clone(), options, move |font, channels| {
         origin::run::<MOTION>(
             data_dir(&app)?,

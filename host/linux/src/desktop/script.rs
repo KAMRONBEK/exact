@@ -82,15 +82,42 @@ pub(super) type Capability = exact_engine_origin::Capability;
 pub(super) type Connect =
     Box<dyn FnOnce(&Plan, Sender<Action>) -> Result<CollectionCalls<Capability>, String> + Send>;
 
+/// Opens the calls of the app's only window, and can make a [`Connect`] for each of several.
+#[cfg(feature = "origin")]
+pub(super) type Connections = Box<dyn Opens>;
+
+#[cfg(feature = "origin")]
+pub(super) trait Opens:
+    FnOnce(&Plan, Sender<Action>) -> Result<CollectionCalls<Capability>, String> + Send
+{
+    /// Copies app.ts for one more window.
+    #[cfg(feature = "collection-windows")]
+    fn again(&self) -> Connect;
+}
+
+#[cfg(feature = "origin")]
+impl<F> Opens for F
+where
+    F: FnOnce(&Plan, Sender<Action>) -> Result<CollectionCalls<Capability>, String>
+        + Clone
+        + Send
+        + 'static,
+{
+    #[cfg(feature = "collection-windows")]
+    fn again(&self) -> Connect {
+        Box::new(self.clone())
+    }
+}
+
 /// Take app.ts out of `app`. Only a program that names its own `S` links an HTTP client.
 #[cfg(all(feature = "origin", feature = "script"))]
-pub(super) fn connect<S: Requests + Default>(app: &mut api::App) -> Option<Connect> {
+pub(super) fn connect<S: Requests + Default>(app: &mut api::App) -> Option<Connections> {
     let Some(api::Payload::DeviceScript(_, module)) = &mut app.payload else {
         return None;
     };
     let module = std::mem::take(module);
     let folder = data_dir(app);
-    Some(Box::new(move |plan, input| {
+    Some(Box::new(move |plan: &Plan, input| {
         let worker = opener::<S>(folder, module)(plan)?;
         Ok(CollectionCalls::attach(worker, input))
     }))

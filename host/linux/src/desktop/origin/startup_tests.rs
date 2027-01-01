@@ -130,7 +130,7 @@ fn a_collection_script_knows_the_window_on_its_first_call() {
     ] {
         channels.input.send(action).unwrap();
     }
-    let size = first_size(&channels.events, &mut channels.seen)
+    let size = first_size(&channels.events, |action| channels.seen.hear(action))
         .unwrap()
         .unwrap();
     let font = facts::font();
@@ -283,4 +283,36 @@ fn seeded_device_recovery_opens_the_collection_of_each_kind_of_app() {
             assert_eq!(second.join().unwrap(), Ok(true), "{kind}");
         });
     }
+}
+
+/// Where another thread starts the writer, the directory can be free before the window hears why
+/// the start was refused.
+#[test]
+fn seeded_device_recovery_remembers_a_release_that_came_first() {
+    let root = tempfile::tempdir().unwrap();
+    let (app, envelope) = plain(root.path());
+    let (channels, mut pages) = fixture();
+    let input = channels.input.clone();
+    std::thread::scope(|scope| {
+        let window = scope.spawn(move || {
+            let tries = std::cell::Cell::new(0);
+            let attempt = |start: &mut Startup, _| {
+                tries.set(tries.get() + 1);
+                if tries.get() == 2 {
+                    return Ok(Attempt::Ready(()));
+                }
+                drop(Notify(channels.input.clone()));
+                start.receive(None)?;
+                Ok(Attempt::Refused(refusal(Why::Silent)))
+            };
+            Startup::new(&channels, (540, 480)).retried(&app, envelope, false, attempt)
+        });
+        assert_eq!(page(&mut pages).refusal.unwrap().id, 1);
+        input.send(Action::Retry(1)).unwrap();
+        let again = wait(pages.next()).flatten();
+        // A window that asked again still waits for an answer.
+        let _ = input.send(Action::End);
+        assert!(again.is_none(), "the window asked again");
+        assert_eq!(window.join().unwrap(), Ok(Some(())));
+    });
 }

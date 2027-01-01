@@ -252,8 +252,6 @@ impl WindowServices {
             "network requests and remote images"
         } else if self.features.contains(&"account") && images::pastes(plan) {
             "readImage"
-        } else if self.collection() && opens_windows(plan) {
-            "openWindow"
         } else if !plan.views.is_empty()
             || uses(&|package| {
                 !matches!(

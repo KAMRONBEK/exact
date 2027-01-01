@@ -891,7 +891,7 @@ pub(super) fn provider_windows<'a>(
         (badge, Cell::new(Some(badges)))
     };
     let first = Cell::new(Some(connected));
-    let prepare = |options: &mut Options| {
+    let connected = |options: &mut Options| {
         let connected = first.take().map_or_else(
             || linked().and_then(|linked| connect(&app, &plan, linked)),
             Ok,
@@ -908,7 +908,7 @@ pub(super) fn provider_windows<'a>(
         {
             options.badges = badges.take();
         }
-        let calls = connected.map(|connected| {
+        connected.map(|connected| {
             options.views = connected.views;
             options.editors = connected.editors;
             #[cfg_attr(
@@ -919,7 +919,38 @@ pub(super) fn provider_windows<'a>(
             #[cfg(all(feature = "notifications", feature = "tray"))]
             calls.tell_badges(badge.clone());
             calls
-        });
+        })
+    };
+    #[cfg(feature = "collection-windows")]
+    if api::origin::collection(&app)?.is_some() {
+        return origin::several::run::<false>(
+            data_dir(&app)?,
+            app.clone(),
+            &plan,
+            vector::decode(&app)?,
+            entry,
+            dev,
+            |options, images| {
+                let calls = connected(options);
+                if let Ok(calls) = &calls {
+                    calls.install_decoders(images);
+                }
+                let (answers, nav) = (answers.clone(), nav.clone());
+                Some(Box::new(move |plan, input| {
+                    let mut calls = calls?;
+                    let _actor = answers.link(&mut calls, plan, nav, true)?;
+                    let calls = script::CollectionCalls::linked(calls, input);
+                    #[cfg(feature = "script-actor")]
+                    if let Some(actor) = _actor {
+                        return Ok(calls.keeping(actor));
+                    }
+                    Ok(calls)
+                }))
+            },
+        );
+    }
+    let prepare = |options: &mut Options| {
+        let calls = connected(options);
         let (answers, nav) = (answers.clone(), nav.clone());
         #[cfg(feature = "queries")]
         let workers = workers.clone();

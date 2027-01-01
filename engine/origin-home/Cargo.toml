@@ -12,6 +12,7 @@ exact-collection-door = { path = "../api/collections" }
 exact-core-engine = { path = "../core-engine" }
 exact-engine-api = { path = "../api" }
 exact-origin-start = { path = "../origin-start" }
+exact-partition-writer = { path = "../partition-writer" }
 exact-plan = { path = "../../plan" }
 exact-store-api = { path = "../../store/api" }
 
@@ -23,7 +24,6 @@ contract-syntax = { path = "../../contract/syntax" }
 contract-types = { path = "../../contract/types" }
 exact-engine-origin = { path = "../origin" }
 exact-origin-state = { path = "../origin-state" }
-exact-partition-writer = { path = "../partition-writer" }
 exact-store-file-host = { path = "../../store/file-host" }
 exact-store-memory = { path = "../../store/memory" }
 tempfile = "3"

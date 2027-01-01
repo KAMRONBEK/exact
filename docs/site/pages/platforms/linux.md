@@ -492,10 +492,10 @@ At login, an app with an [icon in the panel](#put-an-icon-in-the-panel) starts w
 
 An app without an icon opens its window at login.
 
-An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, call `openWindow`, show remote images, or use native views and modules other than these:
+An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, show remote images, or use native views and modules other than these:
 
-- With a collection that stays on the device, the clipboard and reminders. The app cannot send network requests.
-- With a collection that belongs to an account, the clipboard without `readImage`. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
+- With a collection that stays on the device, the clipboard and reminders. The app can [open more windows](#show-a-collection-in-several-windows). It cannot send network requests.
+- With a collection that belongs to an account, the clipboard without `readImage`. The app has one window. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
 
 If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
 
@@ -573,7 +573,54 @@ component App:
 
 A click on the notification brings forward the window that the person used last, and only that window runs `answered`. A reminder stays when the window that set it closes, and one with `at` or `daily` shows at its time while any window is open.
 
-An app with a collection or an account has one window on Linux.
+## Show a collection in several windows
+
+The windows of an app share its [local collection](../data.md#keep-records-in-a-collection), unless a route of the app has a [guard](../contract-grammar.md#routes). Such an app needs presenters with the `collection-windows` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,collection-windows,wayland-desktop --bins
+```
+
+An app with native modules, the clipboard or [compiled app code](../compiled-app-code.md) needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps opens a second window over a collection.
+
+Save this as `app.contract`, with an `app.id` in `app.json`, and run `exact dev linux`:
+
+```contract
+routes nav:
+  shelf "/"
+type Book = {
+  id: string,
+  title: string,
+}
+collection books: Book key id origin:
+  order (id)
+component Books:
+  state draft = ""
+  action edit(text: string):
+    draft = text
+  action add:
+    write books.add(Book(title=draft))
+    draft = ""
+  action another:
+    openWindow(path("shelf"), reuse=false)
+  view:
+    column gap=8:
+      input value=draft input=edit submit=add aria-label="Title"
+      button "Add" press=add
+      button "New window" press=another
+      list virtualized=true height=300 estimated-item-height=32:
+        for book in books:
+          row height=32:
+            text book.title
+```
+
+Press New window and add a book in either window. Both lists show it once it is saved. Each window keeps its own draft and its own place in the app.
+
+- Edits are saved one at a time, and those of one window in the order it made them. Two windows can show the same record, so change it with [`set`](../data.md#change-records), which leaves the other fields as another window saved them.
+- A window that closes saves its edits first. The last one closes the store.
+- If the store fails, every window shows it: [`failed(books)`](../data.md#read-records) becomes true.
+- Each window runs its own copy of `app.ts`, [compiled app code](../compiled-app-code.md) and [modules](../windows.md#use-native-modules-in-several-windows).
+- `exact check linux` refuses `openWindow` in an app with an account, and in one with a collection and a route guard, because a sign-out reaches only the window that asks for it.
 
 ## Show a sidebar
 

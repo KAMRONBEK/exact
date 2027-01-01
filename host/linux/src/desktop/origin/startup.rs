@@ -1,7 +1,9 @@
 //! Only a refused device start can be retried. Ready transfers ownership to the running session.
 use super::*;
-use exact_origin_start::{Retry, StartRefused, Why};
+use exact_engine_origin::SelectedCollection;
+use exact_origin_start::{Launched, Retry, StartRefused, Starting, Why};
 use exact_partition_writer::Refused;
+use exact_plan::collection::CollectionPlan;
 use exact_store_api::Refusal;
 use std::path::PathBuf;
 
@@ -36,12 +38,62 @@ impl Prompt {
     }
 }
 
+/// How one try to open the store ended.
+pub enum Attempt<T> {
+    Closed,
+    Refused(StartRefused),
+    Ready(T),
+}
+
+/// Start the writer of the collection that `app_id` keeps in `path`.
+pub fn begin<E: Collection>(
+    app_id: &str,
+    plan: CollectionPlan,
+    path: PathBuf,
+    wake: impl Fn() + Send + Sync + 'static,
+    open: impl FnOnce(Launched, SelectedCollection) -> Result<E, String> + 'static,
+) -> Result<Starting<E>, StartRefused> {
+    let partition = collection_partition(app_id, &plan.declaration().name);
+    let collection = CollectionLinks::for_admitted_plan(&plan);
+    let writer = if collection.has_projected_order() {
+        ProjectedOrigin::LINKS
+    } else {
+        None
+    };
+    exact_origin_start::start_admitted(
+        plan,
+        ProductLinks { collection, writer },
+        path,
+        move || NativeDirectory::new(partition, Default::default()),
+        exact_engine_origin::descriptor,
+        LIMIT,
+        wake,
+        open,
+    )
+}
+
+/// The collection of `app`. It replays the admitted bytes even if an update replaced the package
+/// on disk.
+pub fn packaged(app: &api::App) -> Result<CollectionPlan, String> {
+    Ok(api::origin::collection(app)?.ok_or("Missing device collection")?)
+}
+
+/// What the window of `app` links for its plan.
+pub fn links(app: &api::App) -> fn(&exact_plan::Plan) -> exact_core_plan::Links {
+    #[cfg(feature = "providers")]
+    if let Some(api::Payload::Providers(_)) = app.payload {
+        return api::providers::links;
+    }
+    let _ = app;
+    api::window_links
+}
+
 // The worker and its poster share this callback. Its last drop follows release of the
 // directory, even if the start timed out and detached the worker.
-struct Notify(Sender<Action>);
+pub struct Notify(pub Sender<Action>);
 
 impl Notify {
-    fn wake(&self) {
+    pub fn wake(&self) {
         let _ = self.0.send(Action::Wake);
     }
 }
@@ -53,11 +105,16 @@ impl Drop for Notify {
 }
 
 pub(super) struct Startup<'a> {
-    channels: &'a worker::Channels,
+    pub channels: &'a worker::Channels,
     pub size: (u32, u32),
     pub seen: appearance::Seen,
+    /// Where a sibling sent the window.
+    #[cfg(feature = "collection-windows")]
+    pub asked: Option<String>,
     grace: Option<Duration>,
     prompt: u64,
+    /// The directory of the last start is free.
+    released: bool,
 }
 
 impl<'a> Startup<'a> {
@@ -66,78 +123,87 @@ impl<'a> Startup<'a> {
             channels,
             size,
             seen: channels.seen,
+            #[cfg(feature = "collection-windows")]
+            asked: None,
             grace: Some(Duration::from_millis(150)),
             prompt: 0,
+            released: false,
         }
     }
 
     pub fn connect(
         &mut self,
         app: &api::App,
-        mut envelope: exact_plan::collection::CollectionPlan,
+        envelope: CollectionPlan,
         path: PathBuf,
         font: text::Font,
         dev: bool,
     ) -> Result<Option<Started<Local>>, String> {
         let font = Rc::new(font);
-        loop {
-            let partition = collection_partition(&app.id, &envelope.declaration().name);
-            let collection = CollectionLinks::for_admitted_plan(&envelope);
-            let writer = if collection.has_projected_order() {
-                ProjectedOrigin::LINKS
-            } else {
-                None
-            };
-            let notify = Notify(self.channels.input.clone());
-            let font = font.clone();
-            let size = self.size;
-            #[cfg(feature = "providers")]
-            let links = match app.payload {
-                Some(api::Payload::Providers(_)) => api::providers::links,
-                _ => api::window_links,
-            };
-            #[cfg(not(feature = "providers"))]
-            let links = api::window_links;
-            let start = exact_origin_start::start_admitted(
+        let links = links(app);
+        self.retried(app, envelope, dev, |startup, envelope| {
+            let notify = Notify(startup.channels.input.clone());
+            let (font, size) = (font.clone(), startup.size);
+            let wake = move || notify.wake();
+            let start = begin(
+                &app.id,
                 envelope,
-                ProductLinks { collection, writer },
                 path.clone(),
-                move || NativeDirectory::new(partition, Default::default()),
-                exact_engine_origin::descriptor,
-                LIMIT,
-                move || notify.wake(),
+                wake,
                 move |launch, selection| {
                     let links = links(selection.plan().plan());
-                    open_collecting(
+                    let engine = open_collecting(
                         selection,
+                        1,
                         &font,
                         size,
                         links,
                         launch,
                         #[cfg(test)]
                         |_| {},
-                    )
-                    .map(Local)
+                    )?;
+                    Ok(Local(
+                        engine,
+                        #[cfg(feature = "collection-windows")]
+                        None,
+                    ))
                 },
             );
-            let why = match start {
-                Err(why) => why,
-                Ok(mut start) => loop {
-                    if matches!(self.receive(Some(start.deadline()))?, Some(Action::End)) {
-                        return Ok(None);
-                    }
-                    start = match start.pump() {
-                        Progress::Waiting(next) => next,
-                        Progress::Ready(session) => return Ok(Some(session)),
-                        Progress::Refused(why) => break why,
-                    };
-                },
+            let mut start = match start {
+                Ok(start) => start,
+                Err(why) => return Ok(Attempt::Refused(why)),
+            };
+            loop {
+                if matches!(startup.receive(Some(start.deadline()))?, Some(Action::End)) {
+                    return Ok(Attempt::Closed);
+                }
+                start = match start.pump() {
+                    Progress::Waiting(next) => next,
+                    Progress::Ready(session) => return Ok(Attempt::Ready(session)),
+                    Progress::Refused(why) => return Ok(Attempt::Refused(why)),
+                };
+            }
+        })
+    }
+
+    /// Run `attempt` until the store opens, or until the user gives up or closes the window.
+    pub fn retried<T>(
+        &mut self,
+        app: &api::App,
+        mut envelope: CollectionPlan,
+        dev: bool,
+        attempt: impl Fn(&mut Self, CollectionPlan) -> Result<Attempt<T>, String>,
+    ) -> Result<Option<T>, String> {
+        loop {
+            let why = match attempt(self, envelope)? {
+                Attempt::Ready(opened) => return Ok(Some(opened)),
+                Attempt::Refused(why) => why,
+                Attempt::Closed => return Ok(None),
             };
             if !self.recover(why, dev)? {
                 return Ok(None);
             }
-            // Replay the admitted bytes even if an update replaced the package on disk.
-            envelope = api::origin::collection(app)?.ok_or("Missing device collection")?;
+            envelope = packaged(app)?;
         }
     }
 
@@ -151,7 +217,7 @@ impl<'a> Startup<'a> {
         clock(engine, wall.origin)
     }
 
-    fn receive(&mut self, deadline: Option<Instant>) -> Result<Option<Action>, String> {
+    pub fn receive(&mut self, deadline: Option<Instant>) -> Result<Option<Action>, String> {
         let events = &self.channels.events;
         let action = match deadline {
             Some(at) if Instant::now() >= at => return Ok(None),
@@ -168,6 +234,11 @@ impl<'a> Startup<'a> {
 
     fn hear(&mut self, action: &Action) -> Result<(), String> {
         self.seen.hear(action);
+        #[cfg(feature = "collection-windows")]
+        if let Action::Open(_, url) = action {
+            self.asked = Some(url.clone());
+        }
+        self.released |= matches!(action, Action::WriterReleased);
         if let Action::Size(w, h) = *action {
             self.size = worker::dimensions(w, h)?;
         }
@@ -182,7 +253,6 @@ impl<'a> Startup<'a> {
             Why::Store(Refused::Store(Refusal::Busy)) => self.grace.take(),
             _ => None,
         };
-        let mut released = false;
         loop {
             let deadline = grace.take().map(|delay| Instant::now() + delay);
             if deadline.is_none() {
@@ -202,27 +272,23 @@ impl<'a> Startup<'a> {
             loop {
                 match self.receive(deadline)? {
                     Some(Action::End) => return Ok(false),
-                    Some(Action::WriterReleased) => released = true,
                     Some(Action::Retry(id)) if deadline.is_none() && id == self.prompt => break,
                     None => break,
                     _ => {}
                 }
             }
-            if !released {
+            if !self.released {
                 // A stalled writer returns to the prompt. Never start a second one.
                 let until = Instant::now() + LIMIT;
                 while let Some(action) = self.receive(Some(until))? {
                     match action {
                         Action::End => return Ok(false),
-                        Action::WriterReleased => {
-                            released = true;
-                            break;
-                        }
+                        Action::WriterReleased => break,
                         _ => {}
                     }
                 }
             }
-            if released {
+            if std::mem::take(&mut self.released) {
                 break;
             }
         }

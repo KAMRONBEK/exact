@@ -260,7 +260,7 @@ pub(super) mod window_tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    fn showing(text: &str) -> Vec<Window> {
+    pub(in crate::desktop) fn showing(text: &str) -> Vec<Window> {
         let windows = Window::list_toplevels().into_iter();
         let windows = windows.filter_map(|w| w.downcast::<Window>().ok());
         windows
@@ -268,7 +268,7 @@ pub(super) mod window_tests {
             .collect()
     }
 
-    async fn until(what: &str, ready: impl Fn() -> bool) {
+    pub(in crate::desktop) async fn until(what: &str, ready: impl Fn() -> bool) {
         for _ in 0..500 {
             if ready() {
                 return;
@@ -278,7 +278,7 @@ pub(super) mod window_tests {
         panic!("{what}");
     }
 
-    async fn press(page: &str, button: &str) {
+    pub(in crate::desktop) async fn press(page: &str, button: &str) {
         until(page, || showing(page).len() == 1).await;
         let label = labelled(showing(page)[0].upcast_ref(), button).unwrap();
         let button = label.ancestor(Button::static_type()).unwrap();

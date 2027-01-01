@@ -251,7 +251,11 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     #[cfg(feature = "popover-commands")]
     let parts = parts.chain([api::POPOVERS]);
+    // An account has one window.
+    let windows = cfg!(feature = "collection-windows")
+        && provider.is_some_and(|p| p.base() == api::Provider::Origin);
     let linked: String = parts
+        .chain(windows.then_some(api::COLLECTION_WINDOWS))
         .chain(sidebar)
         .chain(links)
         .chain(turns)

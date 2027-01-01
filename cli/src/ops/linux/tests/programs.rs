@@ -56,6 +56,109 @@ fn turned() -> String {
     APP.replace("component App:\n", rows) + page
 }
 
+/// `turned` with a button that hears a command, and opens another window if `action` says so.
+fn opening(action: &str) -> String {
+    let button =
+        "    column:\n      button \"Open\" press=another aria-keyshortcuts=\"Control+N\"\n";
+    turned()
+        .replace(
+            "component App:\n",
+            "routes nav:\n  home \"/\"\ncomponent App:\n  state asked = false\n",
+        )
+        .replace(
+            "  view:\n    column:\n",
+            &format!("  action another:\n    {action}\n  view:\n{button}"),
+        )
+}
+
+/// The store that several windows share is in no other presenter.
+#[test]
+fn seeded_only_a_collection_in_several_windows_links_their_store() {
+    let host = host();
+    let made = tempfile::tempdir().unwrap();
+    let root = made.path();
+    let manifest = r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
+    fs::write(root.join("app.json"), manifest).unwrap();
+    for (action, wanted) in [
+        ("openWindow(path(\"home\"), reuse=false)", true),
+        ("asked = true", false),
+    ] {
+        let source = opening(action);
+        let answer = "  resource words = greeting() as shape string\n";
+        let plain = source
+            .replace(answer, "")
+            .replace("text words", "text \"Notes\"");
+        for (source, code) in [(&source, true), (&plain, false)] {
+            let file = root.join("app.c");
+            match code {
+                true => fs::write(file, CODE).unwrap(),
+                false => fs::remove_file(file).unwrap(),
+            }
+            fs::write(root.join("app.contract"), source).unwrap();
+            let (app, plan, _) = compile(root, false, None).unwrap();
+            let needs = parts(&app, &plan);
+            let needed = needs.contains(&(api::COLLECTION_WINDOWS, api::COLLECTION_WINDOWS_REPAIR));
+            assert_eq!(needed, wanted, "{action}");
+            let mut names: Vec<_> = match code {
+                true => app_code_host(&app, &plan, false).unwrap().0,
+                false => {
+                    let runner = app.provider(&plan).runner();
+                    assert_eq!(runner, "exact-linux-origin-commands");
+                    check(runner, &needs);
+                    vec!["origin", "commands"]
+                }
+            };
+            names.extend(needs.iter().map(feature));
+            let store = closure(&host, &names).iter().any(|name| {
+                let row = host["features"][name].as_array().unwrap();
+                row.iter()
+                    .any(|f| f.as_str() == Some("dep:exact-origin-home"))
+            });
+            assert_eq!(store, wanted, "{action}: {names:?}");
+        }
+    }
+}
+
+/// A window over a collection lays out no workspace, whether or not it opens another.
+#[test]
+fn seeded_a_collection_in_several_windows_has_no_workspace() {
+    let made = tempfile::tempdir().unwrap();
+    let root = made.path();
+    let panes = r#"    column:
+      row:
+        column testId="side" width=wide:
+          scroll testId="rows" height=100:
+            text "Side"
+        input type="range" min=184 max=420 bind=wide aria-label="Side" testId="divider"
+        column testId="main":
+          input testId="title" aria-label="Title" bind=title
+          textarea testId="body" aria-label="Body" bind=body
+"#;
+    let source = opening("openWindow(path(\"home\"), reuse=false)")
+        .replace("  resource words = greeting() as shape string\n", "")
+        .replace("text words", "text \"Notes\"")
+        .replace(
+            "  state asked = false\n",
+            "  state wide = 200\n  state title = \"\"\n  state body = \"\"\n",
+        )
+        .replace("    column:\n", panes);
+    fs::write(root.join("app.contract"), source).unwrap();
+    for (host, admitted) in [
+        ("{}", true),
+        (
+            r#"{"workspace":{"panes":["side","main"],"dividers":["divider"],"rows":"rows","documentField":"body","documentTitle":"title"}}"#,
+            false,
+        ),
+    ] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.example.notes","name":"Notes"}},"host":{{"linux":{host}}}}}"#
+        );
+        fs::write(root.join("app.json"), manifest).unwrap();
+        let refused = compile(root, false, None).err();
+        assert_eq!(refused.is_none(), admitted, "{host}: {refused:?}");
+    }
+}
+
 #[test]
 fn seeded_a_window_with_compiled_code_links_each_part_that_the_app_needs() {
     let host = host();

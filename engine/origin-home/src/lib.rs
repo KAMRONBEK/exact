@@ -18,9 +18,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Bound::{Excluded, Unbounded};
 use std::sync::Arc;
 
+pub mod threads;
+
 /// A window's engine.
 pub trait Reader: Collection {
-    /// Demand the window's rows again: another window's commit moved the store's head.
+    /// Demand the window's rows again: another window's commit moved the store's head. An
+    /// engine on another thread releases that read later.
     fn read_again(&mut self);
 }
 
@@ -38,8 +41,8 @@ pub struct Of<C> {
 /// counts only its own commits, and the home stamps the partition's head and operation id
 /// when it posts an edit.
 ///
-/// It serves an app whose windows' engines run on one thread. A window's wake runs in a
-/// call into the home, so it asks for a later pump.
+/// A home stays on one thread. An engine on another thread has a [`threads::Remote`] there.
+/// A window's wake runs in a call into the home, so it asks for a later pump.
 pub struct Home<E: Reader> {
     app: Arc<ExactApp>,
     epoch: Epoch,
@@ -230,14 +233,23 @@ impl<E: Reader> Home<E> {
         self.forget(id);
     }
 
-    /// Queue the edits that window `id` admitted since it was last counted.
+    /// Queue the edits that window `id` admitted since it was last counted. Edits that left
+    /// with their engine, which admitted them last, leave the order.
     fn admitted(&mut self, id: u64) {
         let Some(window) = self.windows.get_mut(&id) else {
             return;
         };
         let unsaved = window.engine.unsaved();
         let admitted = unsaved.saturating_sub(window.unsaved);
+        let mut left = window.unsaved.saturating_sub(unsaved);
         window.unsaved = unsaved;
+        while let Some(at) = (left > 0)
+            .then(|| self.order.iter().rposition(|window| *window == id))
+            .flatten()
+        {
+            self.order.remove(at);
+            left -= 1;
+        }
         self.order.extend(std::iter::repeat_n(id, admitted));
     }
 
@@ -379,16 +391,20 @@ impl<E: Reader> Home<E> {
             }
         }
         while let (None, Some(head)) = (&self.edit, self.head) {
-            let next = self.order.pop_front();
             #[cfg(test)]
-            let next = self.seed.next(next, &mut self.order);
-            let Some(window) = next else {
+            self.seed.reorder(&mut self.order);
+            let Some(&window) = self.order.front() else {
                 break;
             };
             let released = (self.windows.get_mut(&window)).and_then(|w| w.edit.take());
+            #[cfg(test)]
+            self.seed.unreleased(released.is_none(), &mut self.order);
+            // An engine on another thread releases its next edit after it heard the last
+            // answer. The edit keeps its place until then, and the edits behind it wait.
             let Some(mut work) = released else {
-                continue;
+                break;
             };
+            self.order.pop_front();
             let CollectionOp::Edit(edit) = &mut work.op else {
                 unreachable!("the edit's slot holds an edit")
             };
@@ -435,7 +451,7 @@ impl<E: Reader> Home<E> {
                     (self.read, self.turn) = (Some(id), id);
                     post(id, work);
                 }
-                // Its engine reads no more.
+                // Its engine reads no more, or releases the read later.
                 None => window.behind = None,
             }
         }

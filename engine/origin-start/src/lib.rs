@@ -540,16 +540,8 @@ impl<E: Collection> Starting<E> {
     }
 
     fn ready(self, engine: E) -> Progress<E> {
-        Progress::Ready(Started {
-            engine,
-            door: self.writer,
-            reports: self.reports,
-            answers: self.answers,
-            outstanding: 0,
-            refused: 0,
-            replies_refused: 0,
-            ended: false,
-        })
+        let answers = (self.answers, self.reports);
+        Progress::Ready(Started::over(engine, self.writer, answers))
     }
 }
 
@@ -671,6 +663,28 @@ impl<E: Collection, D: Door<E::Capability> + AsyncClose> Closing<E, D> {
 }
 
 impl<E: Collection, D: Door<E::Capability>> Started<E, D> {
+    /// A collection whose writer another thread started. `door` takes its work there, and its
+    /// answers arrive over `answers`.
+    pub fn over(
+        engine: E,
+        door: D,
+        (answers, reports): (
+            mpsc::Sender<Report<E::Capability>>,
+            mpsc::Receiver<Report<E::Capability>>,
+        ),
+    ) -> Self {
+        Self {
+            engine,
+            door,
+            reports,
+            answers,
+            outstanding: 0,
+            refused: 0,
+            replies_refused: 0,
+            ended: false,
+        }
+    }
+
     /// The same collection, its work posted through the door `door` makes of this one.
     pub fn with_door<W: Door<E::Capability>>(self, door: impl FnOnce(D) -> W) -> Started<E, W> {
         let Started {

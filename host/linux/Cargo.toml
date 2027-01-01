@@ -102,6 +102,7 @@ exact-sdui-host = { path = "../../sdui/host", optional = true }
 exact-sdui-server = { path = "../../sdui/server", optional = true }
 exact-sdui-wire = { path = "../../sdui/wire", optional = true }
 exact-core = { path = "../../engine/core", optional = true }
+exact-origin-home = { path = "../../engine/origin-home", optional = true }
 exact-origin-start = { path = "../../engine/origin-start", optional = true }
 exact-partition-writer = { path = "../../engine/partition-writer", optional = true }
 exact-store-file-host = { path = "../../store/file-host", optional = true }
@@ -455,6 +456,8 @@ desktop-script-app-code-http = ["desktop-script-app-code", "script-http", "app-c
 documents-host = ["commands", "dep:sha2", "exact-linux-api/documents"]
 documents = ["script", "documents-host"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
+# `openWindow` in an app with a collection on the device (LLP 1172.009.001 §2.8).
+collection-windows = ["origin", "commands", "exact-linux-api/collection-windows", "dep:exact-origin-home"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
 desktop = ["full-screen", "sized-buttons", "exact-core-engine/choice-rows", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/vector-roles", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]

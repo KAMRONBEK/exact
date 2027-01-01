@@ -778,6 +778,30 @@ export const share = (s: string): Promise<string> => writeHtml({ html: `<b>${s}<
         super::tests::open(&app, &plan, root).unwrap();
         let services = WindowServices::for_app(&app, &plan);
         assert_eq!(services.map(|row| row.lock), lock);
+        let shares = "\"collection-windows";
+        assert!(!linked_for(root, &app, &plan).0.contains(shares));
+        // Each window over the collection links packages of its own.
+        if lock.is_some() {
+            let opens = source
+                .replacen("component ", "routes nav:\n  home \"/\"\ncomponent ", 1)
+                .replacen(
+                    "  mutation copied",
+                    "  action another:\n    openWindow(path(\"home\"))\n  mutation copied",
+                    1,
+                )
+                .replacen(
+                    "      button",
+                    "      button \"Open\" press=another\n      button",
+                    1,
+                );
+            let (app, plan, _) = build(&opens).unwrap();
+            super::tests::open(&app, &plan, root).unwrap();
+            let services = WindowServices::for_app(&app, &plan);
+            assert_eq!(services.map(|row| row.lock), lock);
+            let main = self::main(root, &app, &plan);
+            assert!(main.contains("run_provider_windows("), "{main}");
+            assert!(linked_for(root, &app, &plan).0.contains(shares));
+        }
         fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
         write("modules/meter/linux/lib.rs", "// boundary double");
         let module = "module:\n  async read(name: string) -> string\n";
@@ -805,10 +829,6 @@ export const share = (s: string): Promise<string> => writeHtml({ html: `<b>${s}<
         if lock.is_some() {
             let page = "  resource page = exactPage() as shape Page\n";
             refused("exactPage", "type Page = { hasFocus: bool }\n", page, "");
-            let routes = "routes nav:\n  home \"/\"\n";
-            let open = "  action another:\n    openWindow(path(\"home\"))\n";
-            let button = "      button \"Open\" press=another\n";
-            refused("openWindow", routes, open, button);
             let read = "  mutation reading as shape string\n  action measure:\n    send reading = read(name=\"a\")\n";
             let button = "      button \"Read\" press=measure\n";
             let module = "use read from \"local/meter\"\n";
@@ -938,6 +958,16 @@ fn an_account_links_the_clipboard_beside_its_sign_in() {
         assert_eq!(
             reason,
             "To use the clipboard in an app with an account on Linux, omit readImage."
+        );
+        let opens = source.replacen(
+            "  action copy:\n",
+            "  action copy:\n    openWindow(path(\"notes\"))\n",
+            1,
+        );
+        let reason = build(&opens).err().unwrap();
+        assert!(
+            reason.starts_with("An app with an account has one window"),
+            "{reason}"
         );
 
         fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
@@ -1210,6 +1240,9 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     }
     if api::status_item(plan) {
         features.push_str(r#"", "tray"#);
+    }
+    if api::shares_collection(app, plan) {
+        features.push_str(r#"", "collection-windows"#);
     }
     if api::sidebar(app, plan) {
         features.push_str(r#"", "custom-sidebar"#);

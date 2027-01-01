@@ -16,6 +16,8 @@ pull-refresh = []
 web-links = ["exact-core-plan/web-links"]
 # With `commands` or `providers`, admit menus in a window that shows a collection.
 collections = []
+# Admit `openWindow` in an app with a collection.
+collection-windows = []
 tray = ["exact-core-plan/kept-window"]
 # Admit context menus in a window with Rust queries.
 context-menus = []

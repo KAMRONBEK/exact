@@ -22,7 +22,7 @@ enum Event {
 
 // The engine owns the epoch. Order guarded worker commits and their effect
 // handoffs against reset. GTK only samples the epoch and never takes this lock.
-struct Group {
+pub(super) struct Group {
     app: Arc<crate::host::ExactApp>,
     lane: Option<Mutex<()>>,
 }
@@ -39,6 +39,12 @@ impl Group {
             app: crate::host::ExactApp::new(plan.clone()),
             lane: (!plan.route_guards.is_empty()).then(Mutex::default),
         })
+    }
+
+    /// The windows over a collection, which are registered in `app`.
+    #[cfg(feature = "collection-windows")]
+    pub fn over(app: Arc<crate::host::ExactApp>) -> Arc<Self> {
+        Arc::new(Self { app, lane: None })
     }
 
     fn ticket(self: &Arc<Self>, id: u64, epoch: u64, updates: UnboundedSender<Event>) -> Ticket {
@@ -391,26 +397,62 @@ pub(super) fn sessions<const MOTION: bool, C: crate::Calls + 'static, H: Http + 
 where
     F: FnOnce(&Plan, &mut api::Images) -> Result<(C, H), String> + Send + 'static,
 {
+    let settings = settings::open(&plan, || data_dir(app));
+    let group = exact_core_link::plan_uses_open_window(&plan).then(|| Group::of(&plan));
+    grouped::<MOTION, _>(
+        app,
+        &plan,
+        entry,
+        dev,
+        group.flatten(),
+        |options, id, input, closing| {
+            options.settings = settings.clone();
+            let open = prepare(options, id, input, closing);
+            let mut images = app.images.clone();
+            worker::work::<MOTION, _, _>(
+                plan.clone(),
+                options.reorder,
+                catalogue.clone(),
+                move |plan| {
+                    let (calls, http) = open(plan, &mut images)?;
+                    Ok((images, calls, http))
+                },
+            )
+        },
+    )
+}
+
+/// Open the windows of `app`. `begin` completes the setup of one and returns what the thread of
+/// its engine runs.
+pub(super) fn grouped<const MOTION: bool, W>(
+    app: &api::App,
+    plan: &Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    group: Option<Arc<Group>>,
+    begin: impl Fn(&mut Options, u64, Sender<Action>, Arc<AtomicBool>) -> W,
+) -> Result<(), String>
+where
+    W: FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
+{
     glib::set_prgname(Some(&app.id));
     glib::set_application_name(&app.name);
     gtk4::init().map_err(|e| e.to_string())?;
     #[cfg(feature = "tray")]
-    let mut tray = tray::Spec::read(&app.id, &plan);
+    let mut tray = tray::Spec::read(&app.id, plan);
     #[cfg(feature = "tray")]
     if let Some(spec) = &mut tray {
         spec.launches = entry.launches();
         spec.hidden = entry.at_login();
     }
-    let routes = if exact_core_link::plan_uses_open_window(&plan) {
-        Some((exact_core_plan::ROUTES.launch)(&plan, entry.url())?.0)
+    let routes = if exact_core_link::plan_uses_open_window(plan) {
+        Some((exact_core_plan::ROUTES.launch)(plan, entry.url())?.0)
     } else {
         None
     };
     let files = Arc::new(forms::files::Budget::default());
-    let settings = settings::open(&plan, || data_dir(app));
     #[cfg(feature = "reader")]
     let pages = reader::App::shared(app);
-    let group = routes.as_ref().and_then(|_| Group::of(&plan));
     let current = |epoch| group.as_ref().is_none_or(|g| g.app.auth_epoch() == epoch);
     let owns = |url: &str, target: &str| {
         (routes.as_ref()).is_some_and(|routes| crate::host::siblings::owns(routes, url, target))
@@ -445,14 +487,13 @@ where
                     &app.name,
                     Port {
                         files: files.clone(),
-                        asks: api::before_unload(&plan),
+                        asks: api::before_unload(plan),
                         ..Port::new(app, (id, url), ticket, updates.clone())
                     },
                 );
                 let mut options = Options {
                     #[cfg(feature = "transfers")]
                     drag: drag::Store::new(app),
-                    settings: settings.clone(),
                     #[cfg(feature = "event-streams")]
                     streams: app.streams.clone(),
                     #[cfg(feature = "reader")]
@@ -460,32 +501,21 @@ where
                     #[cfg(feature = "surfaces")]
                     surfaces: surface::App::new(app),
                     member: Some(member),
-                    commands: Some(commands::Policy::read(&plan)),
-                    slider: exact_core_plan::needs_slider(&plan),
+                    commands: Some(commands::Policy::read(plan)),
+                    slider: exact_core_plan::needs_slider(plan),
                     dev: dev && id == 1,
                     theme: theme.clone(),
                     before_unload: entry.asks.clone(),
                     hint_delays: app.hint_delays,
-                    ..Options::of(&plan)
+                    ..Options::of(plan)
                 };
                 #[cfg(feature = "tray")]
                 if id == 1 {
                     options.tray = tray.take();
                 }
-                options.motion::<MOTION>(&plan);
-                let reorder = options.reorder;
-                let open = prepare(&mut options, id, entry.input.clone(), entry.closing.clone());
+                options.motion::<MOTION>(plan);
+                let start = begin(&mut options, id, entry.input.clone(), entry.closing.clone());
                 live.insert(id, entry);
-                let mut images = app.images.clone();
-                let start = worker::work::<MOTION, _, _>(
-                    plan.clone(),
-                    reorder,
-                    catalogue.clone(),
-                    move |plan| {
-                        let (calls, http) = open(plan, &mut images)?;
-                        Ok((images, calls, http))
-                    },
-                );
                 let work = session(app.name.clone(), options, start);
                 tasks.push(async move { (id, work.await) });
             }

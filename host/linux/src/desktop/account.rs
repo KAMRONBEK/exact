@@ -771,7 +771,7 @@ fn open_at_size<T>(
     seen: &mut appearance::Seen,
     open: impl FnOnce() -> Result<T, String>,
 ) -> Result<Option<(T, (u32, u32))>, String> {
-    let Some(mut size) = origin::first_size(events, seen)? else {
+    let Some(mut size) = origin::first_size(events, |action| seen.hear(action))? else {
         return Ok(None);
     };
     let store = open()?;
@@ -795,6 +795,7 @@ fn opener(
         let window = window.get();
         let mut engine = origin::open_collecting(
             selection,
+            1,
             &font,
             window.size,
             links,

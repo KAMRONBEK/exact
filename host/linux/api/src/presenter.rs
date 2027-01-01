@@ -135,6 +135,11 @@ pub const POPOVERS: &str = "+popovers";
 
 pub const POPOVERS_REPAIR: &str = "This presenter was built without `showPopover`, `hidePopover`, `togglePopover`, `toggle` and a `popovertargetaction` other than `\"hide\"`. Install it again with the `popover-commands` Cargo feature.";
 
+/// Ends the protocol of a presenter whose windows share a collection.
+pub const COLLECTION_WINDOWS: &str = "+windows";
+
+pub const COLLECTION_WINDOWS_REPAIR: &str = "This presenter was built without `openWindow` in an app with a collection. Install it again with the `collection-windows` Cargo feature.";
+
 /// Ends the protocol of a presenter that links the pane of an `aside`.
 pub const SIDEBAR: &str = "+sidebar";
 
@@ -423,6 +428,40 @@ pub(super) fn window_commands(plan: &Plan) -> bool {
 /// Whether an action opens another window.
 pub fn opens_windows(plan: &Plan) -> bool {
     commands(plan).open_window
+}
+
+/// Whether several windows of the app share its collection. Only the presenter of such an app
+/// links the code for it.
+pub fn shares_collection(app: &App, plan: &Plan) -> bool {
+    let provider = app.provider(plan);
+    #[cfg(feature = "providers")]
+    let linked =
+        matches!(&app.payload, Some(Payload::Providers(data)) if data.collection.is_some());
+    #[cfg(not(feature = "providers"))]
+    let linked = false;
+    (linked || provider.collection()) && opens_windows(plan)
+}
+
+/// Refuse an app with a collection or an account that opens windows and cannot have several.
+pub(super) fn opens_beside_records(app: &App, plan: &Plan) -> Result<(), String> {
+    #[cfg(feature = "account")]
+    let signs_in = matches!(app.payload, Some(Payload::Account(_)));
+    #[cfg(not(feature = "account"))]
+    let signs_in = {
+        let _ = app;
+        false
+    };
+    let one = match signs_in {
+        true => "an account",
+        false if plan.route_guards.is_empty() => {
+            return match cfg!(feature = "collection-windows") {
+                true => Ok(()),
+                false => Err(COLLECTION_WINDOWS_REPAIR.into()),
+            }
+        }
+        false => "a collection and a route guard",
+    };
+    Err(format!("An app with {one} has one window on Linux, because a sign-out reaches only the window that asks for it. Remove `openWindow` from its Linux entry."))
 }
 
 /// Whether an element answers a secondary click. Only some presenters link the code for it.

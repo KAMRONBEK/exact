@@ -54,6 +54,8 @@ pub(super) enum Seed {
     DeafToClosed,
     /// Rows that another window's commit asked for are asked for again.
     ReadsTwice,
+    /// An edit that its engine has not released yet loses its place.
+    DropsWaiting,
 }
 
 impl Seed {
@@ -65,13 +67,16 @@ impl Seed {
         }
     }
 
-    pub(super) fn next(self, first: Option<u64>, order: &mut VecDeque<u64>) -> Option<u64> {
+    pub(super) fn reorder(self, order: &mut VecDeque<u64>) {
         if self == Self::LastFirst && !order.is_empty() {
-            order.extend(first);
             order.rotate_right(1);
-            return order.pop_back();
         }
-        first
+    }
+
+    pub(super) fn unreleased(self, waits: bool, order: &mut VecDeque<u64>) {
+        if self == Self::DropsWaiting && waits {
+            order.pop_front();
+        }
     }
 
     pub(super) fn op(self, home: OperationId, engine: OperationId) -> OperationId {
@@ -139,6 +144,16 @@ fn envelope() -> Vec<u8> {
     match contract_lower::lower_with_collection_port(&checked, &analysis, None).unwrap() {
         contract_lower::LoweredPlan::Collection(_, bytes) => bytes,
         contract_lower::LoweredPlan::Ordinary(_) => panic!("the source declares a collection"),
+    }
+}
+
+/// Notes as an app states its id, which a start asks for.
+fn named() -> Vec<u8> {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../session/tests/fixtures/origin-notes/app.contract");
+    match contract::compile_path_ported(&fixture).unwrap() {
+        contract::PortCompiled::Collection(compiled) => compiled.envelope,
+        _ => panic!("the fixture declares a collection"),
     }
 }
 
@@ -950,14 +965,7 @@ component Products:
 #[test]
 fn a_start_opens_two_windows_and_its_end_saves_their_edits() {
     const BOUND: Duration = Duration::from_secs(120);
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../session/tests/fixtures/origin-notes/app.contract");
-    let contract::PortCompiled::Collection(compiled) =
-        contract::compile_path_ported(&fixture).unwrap()
-    else {
-        panic!("the fixture declares a collection")
-    };
-    let bytes = compiled.envelope;
+    let bytes = named();
     let plan = CollectionPlan::decode(&bytes, Admission::Open).unwrap();
     let (app_id, name) = (plan.plan().app_id.clone(), plan.declaration().name.clone());
     let dir = tempfile::tempdir().unwrap();
@@ -1036,3 +1044,6 @@ fn a_start_opens_two_windows_and_its_end_saves_their_edits() {
         assert_eq!((ended.unsaved, ended.store_close), (0, None));
     }
 }
+
+#[path = "threads_tests.rs"]
+mod threads;

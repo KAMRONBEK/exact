@@ -70,7 +70,7 @@ fn open(
     let bytes = api::encode(&app, &plan).unwrap();
     api::origin::decode_sending(&bytes).unwrap_err();
     let (mut app, envelope) = api::origin::decode_actor(&bytes).unwrap();
-    let calls = script::actor::connect(&mut app);
+    let calls = script::actor::connect(&mut app).map(|open| open as script::Connect);
     start(root, app, envelope, LaunchUrl::default(), calls)
 }
 
