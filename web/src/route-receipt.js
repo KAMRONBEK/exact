@@ -102,7 +102,7 @@ else if(changed)routeBlur.restore=null;
     }
     /*shell-travel{*//* Back may refine a query on the original visit. Preserve its opener
     and scroll across replaceState, keeping private row paths out of history. */
-    if(url&&top[0]===request.visit[0]/*cover{*/&&!routeAnew()/*}else{*//*}cover*/){
+    if(url&&top[0]===request.visit[0]/*cover{*/&&routeHeir()?.[0]!==top[0]/*}else{*//*}cover*/){
       const {focus,focusVisit,focusFrame,scroll}=/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/();
       stamp(url);
       /*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/({focus,focusVisit,focusFrame,scroll});
@@ -118,7 +118,7 @@ else if(changed)routeBlur.restore=null;
       if(owner?._navigateRun&&!owner._retired){
         const visit=current().router?.stack?.at(-1)?.[0];
         if(Number.isSafeInteger(visit))owner.dataset.routeTraverse=visit;
-        try{/*cover{*/const heir=routeHeir();/*}else{*//*}cover*/routeInput(/*cover{*/heir?heir[2]+(heir[5]&&'#'+heir[5]):/*}else{*//*}cover*/routeAddress()+location.hash,owner);}
+        try{routeInput(routeDestination(),owner);}
         finally{delete owner.dataset.routeTraverse;}
       }else /*}else{*//*}shell-travel*//*split-blur{*/if(/*}else{*//*}split-blur*/turn(()=>{
       /*auth-fence{*/const curRec=current();fenced=typeof curRec.authGen!=='string'||curRec.authGen!==routeAuthGen;if(fenced){/*commit-blur{*/routeBlur.restore=null;/*}else{*//*}commit-blur*/nav=routeMove('open',typeof routeShape==='function'?routeShape({tabs:[],tab:'',next:nav.next}):{stack:[],next:nav.next},routeAddress());return;}/*}else{*//*}auth-fence*//*continuation{*/const raw=routeAddress(),arrival=current().router,d=arrival?.stack?.at(-1)?.[2]===raw?undefined:routeURL(raw,true);

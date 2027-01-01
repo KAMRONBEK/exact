@@ -484,6 +484,11 @@ fn build_wrap_payload(
     // reads of an address that the publisher did not know.
     let resume = optional(plan.router.is_some(), || {
         let known = "nv?nv.currentEntry?.getState()?.router:history.state?.router";
+        let known = if crate::routes::declared(plan).cover {
+            format!("({known})||(()=>{{try{{return sessionStorage.getItem('exact:covered:'+nv.currentEntry.key)}}catch{{}}}})()")
+        } else {
+            known.into()
+        };
         match (boot.reads_address, boot.pattern) {
             (true, true) => "if(!aw)wake();".to_owned(),
             (true, false) => format!("if(!aw&&(location.search||location.hash||({known})))wake();"),

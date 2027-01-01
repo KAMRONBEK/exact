@@ -1220,6 +1220,36 @@ fn literal_membership(plan: &Plan, args: &[Entry]) -> Option<(bool, usize)> {
     Some((hit.is_some(), hit.map_or(words.len(), |i| i + 1)))
 }
 
+// As in the engine, an unknown route leaves the router unchanged and lets
+// the action commit its other writes. A trap still stops the whole action.
+fn router_move(plan: &Plan, f: Stdlib, args: &[Entry]) -> String {
+    let step = if crate::routes::declared(plan).capture_on_write {
+        "routeNext"
+    } else {
+        "routeMove"
+    };
+    let router = &args[0].js;
+    let op = f.name();
+    let raw = match f {
+        Stdlib::Back => return format!("{step}('back',{router},'')"),
+        Stdlib::Select => return format!("{step}('select',{router},{})", args[1].js),
+        Stdlib::ReplaceCovered => format!("[{},{}]", args[1].js, args[2].js),
+        _ => args[1].js.clone(),
+    };
+    let address = args.last().and_then(|arg| arg.value.as_ref()?.as_str());
+    if plan.routes.iter().any(|row| row.notfound)
+        || address.is_some_and(|url| plan.route_pattern(url).is_some())
+    {
+        format!(r#"{step}("{op}", {router}, {raw})"#)
+    } else {
+        Helper::RouteCall.require(plan);
+        // Check the path before the move captures a departure. The transactional
+        // split accepts only forwarding links and checks them in its navigation module.
+        let decode = crate::control_emission::pick(!plan.facts.tx_split, ",routeURL");
+        format!(r#"$routeCall({step},"{op}",{router},{raw}{decode})"#)
+    }
+}
+
 /// A standard call, folded where its arguments are constant, else printed by its disposition.
 /// A budget counts list steps. Its flag selects resource page size checks.
 pub(super) fn call(
@@ -1368,6 +1398,9 @@ pub(super) fn call(
             let index = index.ok_or("params() needs the literal name of a path parameter")?;
             let list = format!("{}.stack.flatMap(e=>e[4][{index}]||[])", args[0].js);
             Ok(entry(list, false))
+        }
+        Disposition::Elsewhere(_) if plan.router.is_some() && crate::routes::moves_router(f) => {
+            Ok(entry(router_move(plan, f, &args), false))
         }
         Disposition::Elsewhere(_) if plan.router.is_some() && f != Stdlib::PerformanceNow => {
             if f == Stdlib::EncodeRouteSegment && (args[0].number_text || args[0].bool_text) {

@@ -91,6 +91,7 @@ impl Helper {
             Helper::Sort => ("$sort", "sortBy([count, 1], x => x).length"),
             Helper::Data => ("$dataValue", "slug"),
             Helper::Custom
+            | Helper::RouteCall
             | Helper::PressRole
             | Helper::SelectIds
             | Helper::SlotGroup

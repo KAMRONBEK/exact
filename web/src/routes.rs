@@ -855,30 +855,17 @@ pub(crate) fn call(
     use exact_plan::Stdlib::*;
     let arg = |i: usize| args.get(i).map(AsRef::as_ref).ok_or("route argument");
     let first = arg(0)?;
-    let step = || choose(declared(plan).capture_on_write, "routeNext", "routeMove");
     Ok(match f {
         EncodeRouteSegment => {
             plan.facts.route_encode.set(true);
             format!("((v)=>{{if(!v||v==='.'||v==='..'||/[\\/\\\\\\0]/.test(v))throw Error('PathParameter: Use a path segment without separators or NUL');return urlEncode(v)}})({first})")
         }
-        Select => format!("{}('select',{first},{})", step(), arg(1)?),
-        Back => format!("{}('back',{first},'')", step()),
         Stack => format!("{first}.stack"),
         Depth if !plan.facts.development && !stateful(plan) => "visitCount".into(),
         Depth => format!("{first}.stack.length"),
         Top if first == "nav" => "routeTop()".into(),
         Top => format!("{first}.stack.at(-1)"),
-        SearchParam => {
-            let (entry, name) = (first, arg(1)?);
-            query_param(entry, name)
-        }
-        ReplaceCovered => {
-            let (visit, address) = (arg(1)?, arg(2)?);
-            format!("{}('replaceCovered',{first},[{visit},{address}])", step())
-        }
-        Push | Replace | Go | Open | Reset => {
-            format!(r#"{}("{}", {first}, {})"#, step(), f.name(), arg(1)?)
-        }
+        SearchParam => query_param(first, arg(1)?),
         Fragment => format!("{first}[5]"),
         _ => return Err(format!("route {f:?} standard function")),
     })
@@ -999,9 +986,7 @@ pub(crate) fn refusable_tabs(plan: &Plan) -> bool {
 
 /// Whether a request that runs at a sign-out can change what a guard's source answers.
 pub(crate) fn fence_calls(plan: &Plan) -> bool {
-    !crate::resource::sources::guard_sources(plan).is_empty()
-        && !plan.mutations.is_empty()
-        && operations(plan).reset
+    !sources::guard_sources(plan).is_empty() && !plan.mutations.is_empty() && operations(plan).reset
 }
 
 fn record_key(plan: &Plan) -> serde_json::Value {

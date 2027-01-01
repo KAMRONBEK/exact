@@ -120,7 +120,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Pow => Lowered("$pow({0},{1})"),
         F::Map | F::Filter => Refused("never a call: the compiler writes the Map and Filter operations"),
         F::Push | F::Replace | F::ReplaceCovered | F::Go | F::Open | F::Reset | F::Stack | F::Top | F::Depth | F::SearchParam | F::EncodeRouteSegment
-        | F::Params | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
+        | F::Params | F::Fragment | F::Back | F::Select => Elsewhere("a route function on a page with a router, compared by the routes check"),
         F::UtcOffsetAt => Lowered("$utcOffsetAt({0},{1})"),
         F::FormatShortcut => Lowered("$shortcut({0},{1})"),
         F::TimestampAt => Lowered("$timestampAt({0},{1},{2})"),
