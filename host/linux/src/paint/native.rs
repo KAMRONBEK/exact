@@ -96,6 +96,12 @@ pub trait Native {
     #[cfg(feature = "poses")]
     fn set_grid(&mut self, _grid: Grid) {}
 
+    /// Whether drawing follows a shifted grid origin with no other use of layer coordinates.
+    #[cfg(feature = "poses")]
+    fn trims_layers(&self) -> bool {
+        false
+    }
+
     /// A separate surface takes the whole face.
     fn delegate(&mut self, _id: u32, _kind: Kind, _rect: Rect) -> bool {
         false

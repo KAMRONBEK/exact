@@ -240,6 +240,7 @@ pub(super) fn seen(pose: Pose, node: &exact_scene::Node, from: &Inherited) -> Re
 pub(super) fn open(
     pose: Pose,
     node: &exact_scene::Node,
+    leaf: bool,
     from: &mut Inherited,
     out: &mut Painted,
     native: &mut impl Native,
@@ -266,6 +267,14 @@ pub(super) fn open(
             let (now, before) = (next.scale(), outer.scale());
             let sharp = now.0.max(now.1) > DENSEST.max(before.0).max(before.1);
             if !sharp && i64::from(room.w) * i64::from(room.h) <= MOST {
+                // A translated leaf only needs its own pixels and the sampling margin.
+                // Keep the same grid density and the same limit on large layers.
+                let room = if leaf && [a, b, c, d] == [1., 0., 0., 1.] && native.trims_layers() {
+                    let rect = Rect::snap(x, y, node.width, node.height);
+                    room.intersect(next.rect(rect).inset([-2; 4]))
+                } else {
+                    room
+                };
                 (grid, part) = (next.from_pixel((room.x, room.y)), room);
                 return Some((upright, Pose::pixels(grid).after(from)));
             }

@@ -743,6 +743,12 @@ fn node<'scene, const HARDWARE: bool>(
     out.visited += 1;
     let record = item.node;
     let (change, fill) = sample(id);
+    #[cfg(feature = "motion-ends")]
+    let leaving = exits.iter().any(|l| l.parent == id);
+    #[cfg(not(feature = "motion-ends"))]
+    let leaving = false;
+    let contents = leaving || !item.children.is_empty() || record.flags & flag::SCROLLS != 0;
+    let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     #[cfg(feature = "poses")]
     let mut from = from;
     #[cfg(feature = "poses")]
@@ -755,7 +761,14 @@ fn node<'scene, const HARDWARE: bool>(
                 native.turn(&mut out.frame);
             }
         }
-        posed::open(pose, &record, &mut from, out, native)
+        // Children and focus marks can extend past the box. A sticky or displaced box
+        // can be painted somewhere other than the origin of its pose.
+        let leaf = kind == Kind::Box
+            && !contents
+            && view.focus != Some(id)
+            && (change.dx, change.dy) == (0, 0)
+            && !meta.is_some_and(|m| m.sticky);
+        posed::open(pose, &record, leaf, &mut from, out, native)
     });
     #[cfg(feature = "motion")]
     let blank = Paint::default();
@@ -781,7 +794,6 @@ fn node<'scene, const HARDWARE: bool>(
         _ => y,
     };
     let rect = Rect::snap(x, y, w, h);
-    let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     let flags = record.flags;
     let palette = from.palette.enter(view.companion, id);
     #[cfg(feature = "contrast")]
@@ -1227,14 +1239,7 @@ fn node<'scene, const HARDWARE: bool>(
             }
         }
     }
-    #[cfg(feature = "motion-ends")]
-    let leaving = exits.iter().any(|l| l.parent == id);
-    #[cfg(not(feature = "motion-ends"))]
-    let leaving = false;
-    if !kind.drawn_by_role()
-        && !composed
-        && (leaving || !item.children.is_empty() || record.flags & flag::SCROLLS != 0)
-    {
+    if !kind.drawn_by_role() && !composed && contents {
         let mut below = Inherited {
             palette,
             moving,

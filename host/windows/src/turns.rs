@@ -23,6 +23,11 @@ impl Native for Bitmap {
     fn set_grid(&mut self, grid: Grid) {
         self.grid = grid;
     }
+
+    #[cfg(feature = "scales")]
+    fn trims_layers(&self) -> bool {
+        true
+    }
 }
 
 impl<C: Sources> Display<C> {

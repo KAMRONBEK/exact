@@ -1312,6 +1312,16 @@ impl Native for Labels {
         self.grid = grid;
     }
 
+    #[cfg(feature = "scales")]
+    fn trims_layers(&self) -> bool {
+        // Selection covers use positions in the original layer.
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        if self.selection.is_some() {
+            return false;
+        }
+        !self.composes()
+    }
+
     #[cfg(all(windows, feature = "uniform"))]
     fn composes(&self) -> bool {
         self.uniform.is_some()

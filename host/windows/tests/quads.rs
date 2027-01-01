@@ -779,3 +779,92 @@ fn seeded_scale_retry_keeps_the_commands_and_retires_the_old_click() {
         );
     }
 }
+
+#[cfg(feature = "scales")]
+#[test]
+fn seeded_translated_leaf_uses_a_small_layer_and_keeps_every_pixel() {
+    use display::{frame::Grid, paint::Native};
+    struct Painter {
+        grid: Grid,
+        trim: bool,
+        layer: (u32, u32),
+    }
+
+    impl Native for Painter {
+        fn grid(&self) -> Grid {
+            self.grid
+        }
+
+        fn set_grid(&mut self, grid: Grid) {
+            self.grid = grid;
+        }
+
+        fn trims_layers(&self) -> bool {
+            self.trim
+        }
+
+        fn records(&self) -> bool {
+            true
+        }
+
+        fn replay(&mut self, frame: &mut Frame, quads: &[Quad]) {
+            if !quads.is_empty() {
+                self.layer = (frame.width, frame.height);
+                for quad in quads {
+                    quad.rasterize(frame);
+                }
+            }
+        }
+    }
+
+    // A child can paint entirely outside the box that carries it.
+    let child =
+        r#"        box position="absolute" left=15 width=4 height=4 background-color="blue""#;
+    for extra in ["", child] {
+        for dx in [22.25, -14.75] {
+            let host = boot(&format!(
+                r#"component App
+  view
+    box width=64 height=64 position="relative"
+      box testId="dot" position="absolute" left=10 top=8 width=10 height=10 border-radius=5 background-color="red" translate="{dx}px 0.5px"
+{extra}"#
+            ));
+            let dot = host.find("dot").unwrap();
+            let pose = host.pose(dot).unwrap();
+            for width in [64, 96] {
+                let grid = Grid::new((64, 64), (width, width));
+                let draw = |trim| {
+                    let mut painter = Painter {
+                        grid,
+                        trim,
+                        layer: (0, 0),
+                    };
+                    let mut batch = Vec::new();
+                    let frame = host.stage_native_layers::<false>(
+                        Vec::new(),
+                        &mut painter,
+                        Some(&mut batch),
+                        |id| Effect {
+                            pose: (id == dot).then_some(pose),
+                            ..Effect::default()
+                        },
+                    );
+                    (painter.layer, frame.frame.pixels)
+                };
+                let (full, expected) = draw(false);
+                let (small, actual) = draw(true);
+                assert!(full.0 >= width);
+                assert!(
+                    actual == expected,
+                    "width {width}, shift {dx}, child {extra}"
+                );
+                if extra.is_empty() {
+                    let side = 10 * width / 64 + 4;
+                    assert!(small.0 <= side && small.1 <= side, "{small:?}");
+                } else {
+                    assert_eq!(small, full);
+                }
+            }
+        }
+    }
+}

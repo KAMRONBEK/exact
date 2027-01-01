@@ -283,6 +283,10 @@ impl Native for Labels {
         self.grid = grid;
     }
 
+    fn trims_layers(&self) -> bool {
+        true
+    }
+
     fn title_height(&mut self, view: &View<'_>, id: u32, text: &str, width: f32) -> f32 {
         let layout = self.layout(view, (id, false), text, &[]);
         fit_text(&layout, view, id, width);
