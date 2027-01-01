@@ -7,6 +7,7 @@ use crate::routes::select_template;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::sync::Arc;
 const MEMBER_TARGET: &str = "hostTargets[0][e.resource]";
 pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
     use exact_plan::{bytecode::instructions, SlotsId, StrId};
@@ -562,7 +563,7 @@ const SPLIT_TABLES: &str = concat!(
 #[derive(Clone)]
 pub(crate) struct Inspector {
     declarations: String,
-    asset: Option<String>,
+    asset: Option<Arc<String>>,
 }
 
 pub(super) fn install_inspector(
@@ -585,11 +586,18 @@ pub(super) fn install_inspector(
     } else {
         inline
     };
-    js.insert_str(at, &inspector.declarations);
-    census
-        .edit_scripts
-        .as_ref()
-        .map(|_| at..at + inspector.declarations.len())
+    let len = inspector.declarations.len();
+    if census.inspector_documents == 1 && len >= LARGE_TABLE {
+        // The only document can use the table's buffer for its entire script.
+        let mut script = census.inspector.take().unwrap().declarations;
+        script.reserve(js.len());
+        script.insert_str(0, &js[..at]);
+        script.push_str(&js[at..]);
+        *js = script;
+    } else {
+        js.insert_str(at, &inspector.declarations);
+    }
+    census.edit_scripts.as_ref().map(|_| at..at + len)
 }
 
 impl Inspector {
@@ -604,7 +612,7 @@ impl Inspector {
     pub(crate) fn publish(
         self,
         files: &mut BTreeMap<String, Vec<u8>>,
-        scripts: BTreeMap<std::sync::Arc<String>, Vec<String>>,
+        scripts: BTreeMap<Arc<String>, Vec<String>>,
         reader: bool,
     ) {
         fn asset(files: &mut BTreeMap<String, Vec<u8>>, tag: &str, js: String) -> String {
@@ -615,6 +623,7 @@ impl Inspector {
         }
         let table = self
             .asset
+            .map(Arc::unwrap_or_clone)
             .map(|js| asset(files, "<script data-exact-inspector", js))
             .unwrap_or_default();
         const RETRY: &str = include_str!("development-retry.js");
@@ -675,13 +684,41 @@ impl Inspector {
                 asset: None,
             };
         }
-        let sites = crate::sanitize::escape_inline_script(&serde_json::to_string(sites).unwrap());
+        Self::tables(sites, styles, documents)
+    }
+
+    fn tables(
+        sites: &[impl serde::Serialize],
+        styles: &BTreeMap<usize, String>,
+        documents: usize,
+    ) -> Self {
+        // The first batch either contains the whole table or already meets both size thresholds.
+        let mut chunks = site_chunks(sites);
+        let first = chunks.next().unwrap();
         let styles = crate::sanitize::escape_inline_script(&serde_json::to_string(styles).unwrap());
-        // Bound the extra copies in a publication, including many small documents.
-        let repeated = (sites.len() + styles.len()).saturating_mul(documents.saturating_sub(1));
-        let sites = inspector_sites(sites);
-        if repeated >= LARGE_TABLE {
-            let script = format!("document.currentScript.parentElement.exactInspector={{sites:{sites},styles:{styles}}};document.currentScript.remove();");
+        let share =
+            (first.len() + styles.len()).saturating_mul(documents.saturating_sub(1)) >= LARGE_TABLE;
+        let mut script = String::from(if share {
+            "document.currentScript.parentElement.exactInspector={sites:"
+        } else {
+            "let hostSites="
+        });
+        if first.len() >= LARGE_TABLE {
+            script.push_str("JSON.parse('");
+            quote_sites(&mut script, &first);
+            for part in chunks {
+                quote_sites(&mut script, &part);
+            }
+            script.push_str("')");
+        } else {
+            script.push_str(&first);
+        }
+        if share {
+            write!(
+                script,
+                ",styles:{styles}}};document.currentScript.remove();"
+            )
+            .unwrap();
             Self {
                 declarations: concat!(
                     "let hostSites=r.exactInspector?.sites;const hostStyles=r.exactInspector?.styles;",
@@ -689,25 +726,45 @@ impl Inspector {
                     "if(!hostStyles){delete r.sessionHost;",
                     "hostBindStyle=(node,site,suffix)=>{if(suffix)node.style.cssText=suffix;};}",
                 ).into(),
-                asset: Some(script),
+                asset: Some(Arc::new(script)),
             }
         } else {
+            write!(script, ";const hostStyles={styles};").unwrap();
             Self {
-                declarations: format!("let hostSites={sites};const hostStyles={styles};"),
+                declarations: script,
                 asset: None,
             }
         }
     }
 }
 
-/// Large development pages load the site table as data. The compact JSON
-/// has already been escaped for an inline script, including line separators.
-pub(super) fn inspector_sites(json: String) -> String {
-    if json.len() < LARGE_TABLE {
-        return json;
-    }
-    let mut out = String::with_capacity(json.len() + 16);
-    out.push_str("JSON.parse('");
+fn site_chunks(sites: &[impl serde::Serialize]) -> impl Iterator<Item = String> + '_ {
+    // Stop at row boundaries so no UTF-8 or inline escape crosses a chunk.
+    let mut rows = sites.iter().enumerate();
+    let mut raw = vec![b'['];
+    std::iter::from_fn(move || {
+        if raw.is_empty() && rows.len() == 0 {
+            return None;
+        }
+        for (index, row) in rows.by_ref() {
+            if index != 0 {
+                raw.push(b',');
+            }
+            serde_json::to_writer(&mut raw, row).unwrap();
+            if raw.len() >= LARGE_TABLE {
+                break;
+            }
+        }
+        if rows.len() == 0 {
+            raw.push(b']');
+        }
+        let escaped = crate::sanitize::escape_inline_script(std::str::from_utf8(&raw).unwrap());
+        raw.clear();
+        Some(escaped)
+    })
+}
+
+fn quote_sites(out: &mut String, json: &str) {
     let mut start = 0;
     for (at, _) in json.match_indices(['\\', '\'']) {
         out.push_str(&json[start..at]);
@@ -715,8 +772,6 @@ pub(super) fn inspector_sites(json: String) -> String {
         start = at;
     }
     out.push_str(&json[start..]);
-    out.push_str("')");
-    out
 }
 
 pub(super) fn route_turn(

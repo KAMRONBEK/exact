@@ -148,16 +148,39 @@ fn seeded_member_target_hooks_refuse_absent_and_duplicate_anchors() {
 fn large_inspector_tables_preserve_inline_text_and_source_locations() {
     let site = serde_json::json!({"file":"it's\\quoted</script>\u{2028}漢.contract","line": 19});
     let sites = vec![site; 4096];
-    let raw = crate::sanitize::escape_inline_script(&serde_json::to_string(&sites).unwrap());
-    assert_eq!(inspector_sites("[]".into()), "[]");
-    let script = inspector_sites(raw);
-    assert!(script.starts_with("JSON.parse("));
+    assert!(site_chunks(&sites).count() > 1);
+    let inline = |rows: &[serde_json::Value]| Inspector::tables(rows, &BTreeMap::new(), 1);
+    assert_eq!(
+        inline(&[]).declarations,
+        "let hostSites=[];const hostStyles={};"
+    );
+    let mut census = Census::default();
+    census.inspector_documents = 1;
+    census.inspector = Some(inline(&sites));
+    let mut script = String::from("{console.log(JSON.stringify(hostSites))}");
+    install_inspector(&mut census, &mut script, 1);
+    assert!(census.inspector.is_none());
+    assert!(script.starts_with("{let hostSites=JSON.parse("));
     assert!(!script.contains("</script>"));
-    let output = crate::tests::run_js(&format!("console.log(JSON.stringify({script}))"));
+    let output = crate::tests::run_js(&script);
     assert_eq!(
         serde_json::from_slice::<Vec<serde_json::Value>>(&output).unwrap(),
         sites
     );
+}
+
+#[test]
+fn workers_share_the_published_inspector_table() {
+    let mut site = crate::provenance::Site::default();
+    site.patch.tokens = Some(vec![("color", "a".repeat(1024))]);
+    let inspector = Inspector::new(&vec![site; 256], &Default::default(), 2, false, false);
+    let worker = inspector.clone();
+    let shared = inspector.asset.as_ref().unwrap().as_ptr();
+    assert_eq!(shared, worker.asset.as_ref().unwrap().as_ptr());
+    drop(worker);
+    let mut files = Default::default();
+    inspector.publish(&mut files, Default::default(), false);
+    assert_eq!(shared, files.values().next().unwrap().as_ptr());
 }
 
 #[test]
