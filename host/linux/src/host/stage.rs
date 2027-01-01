@@ -1404,6 +1404,8 @@ impl<
             slider: self.slider_position(),
             #[cfg(feature = "slider")]
             suggestions: Some(&self.engine),
+            #[cfg(feature = "pull-refresh")]
+            pulls: self.pulls.as_deref(),
             pictures: &self.given,
             #[cfg(feature = "artwork")]
             artwork: self.artwork.as_deref().map(|a| (a, &a.drawings)),

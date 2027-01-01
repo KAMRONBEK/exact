@@ -52,6 +52,8 @@ row-lines = []
 text-cuts = []
 # `scrollend` and `scrollsnapchange` from a host that scrolls its content itself and says when it rests.
 scroll-rests = ["text-cuts"]
+# `refresh` and `refreshing` of a scroller, for a host that follows the pull itself.
+pull-refresh = ["exact-engine-api/pull-input"]
 # `intersect`, `resize` and `truncationchange` from a host that keeps no geometry of its own.
 intersections = ["text-cuts", "exact-core-plan/intersections", "exact-engine-api/intersect-input"]
 dialog-facts = []

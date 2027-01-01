@@ -77,6 +77,8 @@ impl Hints {
                 true
             }
             Input::Wheel(..) | Input::Pan(..) => true,
+            #[cfg(feature = "pull-refresh")]
+            Input::Pull(..) => true,
             _ => false,
         };
         if closes {

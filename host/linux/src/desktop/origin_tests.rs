@@ -1394,3 +1394,37 @@ fn seeded_a_status_row_presses_only_the_button_that_it_showed() {
     shown.input(status(shown.find("Again").unwrap()));
     assert!(shown.find("Pressed keep").is_some());
 }
+
+#[cfg(feature = "gtk-refresh")]
+#[test]
+fn a_pull_refreshes_a_page_that_shows_a_collection_once() {
+    let project = tempfile::tempdir().unwrap();
+    let source = with_controls(
+        "  state asked = 0\n  state busy = false\n  action reload:\n    asked = asked + 1\n    busy = true",
+        r#"text `Asked ${asked}`
+        scroll height=40 testId="feed" refresh=reload refreshing=busy"#,
+    );
+    device(
+        project.path(),
+        &source,
+        LaunchUrl::default(),
+        |input, pages| {
+            let feed = |f: &Frame| {
+                let mut all = f.controls.iter();
+                let feed = all.find(|c| c.meta.test_id.as_deref() == Some("feed"));
+                feed.and_then(|c| Some((c.target, c.port.as_ref()?.end.pull)))
+            };
+            let list = wait_for(input, pages, |f| target(f, "Asked 0").is_some());
+            input.send(Action::Presented(list.receipt.id)).unwrap();
+            let (at, pull) = feed(&list).unwrap();
+            assert!(pull.pulls && !pull.busy);
+            // The second asks a page that already refreshes.
+            for _ in 0..2 {
+                input.send(Action::Refresh(at)).unwrap();
+            }
+            let next = wait_for(input, pages, |f| target(f, "Asked 1").is_some());
+            let (_, pull) = feed(&next).unwrap();
+            assert!(pull.busy && !pull.pulls);
+        },
+    );
+}

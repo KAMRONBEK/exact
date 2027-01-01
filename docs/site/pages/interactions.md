@@ -1699,11 +1699,19 @@ component Slides:
 
 ### Pull to refresh
 
-On iOS, Android, macOS and the web, set `refresh=reload` on a `list` or `scroll` to run `reload` when someone pulls down from the top and releases. Use a trackpad on macOS or a touch screen on the web. iOS and macOS 27 show the refresh control of the system. Android shows its circular indicator, in the `accent-color`. Set `refreshing` to `true` while the request runs and clear it on success or failure.
+Set `refresh=reload` on a `list` or `scroll` to run `reload` when someone pulls down from the top and releases. Use a trackpad on macOS, a touch screen on the web, and a touch screen or a precision touchpad on Windows and Linux. iOS and macOS 27 show the refresh control of the system. Android shows its circular indicator, in the `accent-color`. Windows shows its progress ring and Linux the spinner of GTK. Set `refreshing` to `true` while the request runs and clear it on success or failure.
 
 On Android the pull starts with one finger, when the list and any scroller inside it under the finger are at their top. TalkBack offers it as the "Refresh" action of the list.
 
-For a screen shared with Linux or Windows, omit both attributes and use a button such as `button "Refresh" press=reload`.
+On Windows and Linux:
+
+- Pull down at least 128 layout pixels and release to refresh. On a Windows touchpad, a pause of 120 milliseconds ends the pull. The indicator follows at half the distance. A mouse wheel that turns at the top does not refresh.
+- F5 refreshes too. It asks the innermost `list` or `scroll` with `refresh` around the focus or, when nothing has the focus, the first one in view that can refresh. F5 skips disabled scrollers. A button with `aria-keyshortcuts="F5"` takes the key first, and a `keydown` action can cancel the refresh with `preventDefault()`.
+- While `refreshing` is `true`, the indicator stays and another pull or F5 does nothing.
+- On Windows the build compiles a program for the app. [Install the Windows build tools](platforms/windows.md#install-the-tools).
+- On Linux the app needs a presenter with the [`gtk-refresh` feature](platforms/linux.md#install-the-tools).
+
+A person with only a mouse cannot pull, so also offer a button such as `button "Refresh" press=reload`.
 
 ## Long and grouped lists
 

@@ -250,8 +250,8 @@ pub use presenter::{
     module_commands, popover_actions, reads_formats, sidebar, unsupported, DataWindow,
     MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR,
     DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
-    PICTURES, PICTURES_REPAIR, POPOVERS, POPOVERS_REPAIR, READER, READER_REPAIR, SIDEBAR,
-    SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
+    PICTURES, PICTURES_REPAIR, POPOVERS, POPOVERS_REPAIR, READER, READER_REPAIR, REFRESH,
+    REFRESH_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -516,6 +516,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let drawing = presenter.has_drawing();
     #[cfg(not(feature = "drawing-activities"))]
     let drawing = false;
+    if cfg!(not(feature = "pull-refresh")) && exact_core_link::plan_uses_refresh(p) {
+        return Err(presenter::REFRESH_REPAIR.into());
+    }
     let ranges = app.draws_ranges(p);
     if cfg!(not(feature = "field-decorations")) && ranges {
         return Err(presenter::DECORATIONS_REPAIR.into());

@@ -77,9 +77,19 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         rests.told.insert(node, (item.node.generation, offset));
     }
 
-    /// When the next movement ends, if nothing moves its scroller again. A scroll bar that is held
-    /// still moves it.
+    /// When the next movement or pull ends, if nothing moves its scroller again. A scroll bar that is
+    /// held still moves it.
     pub fn rest_due(&self) -> Option<Instant> {
+        let rest = self.movement_due();
+        #[cfg(feature = "pull-refresh")]
+        let rest = rest
+            .into_iter()
+            .chain(self.pulls.as_ref().and_then(|pulls| pulls.due()))
+            .min();
+        rest
+    }
+
+    fn movement_due(&self) -> Option<Instant> {
         let held = self.pointing.held_bar();
         let moving = self.rests.as_ref()?.moving.iter();
         let free = moving.filter(|(&node, _)| held != Some(node));
@@ -92,11 +102,19 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         if let Some(rests) = &mut self.rests {
             rests.now = Some(now);
         }
+        #[cfg(feature = "pull-refresh")]
+        if let Some(pulls) = &mut self.pulls {
+            pulls.set_clock(now);
+        }
     }
 
     /// Tell the app where its scrollers are once a frame shows it, and which came to rest. Returns
     /// whether an action was told. If it makes a frame due, the others wait until that one shows.
     pub fn report_rests(&mut self) -> Result<bool, String> {
+        #[cfg(feature = "pull-refresh")]
+        if self.report_pull()? {
+            return Ok(true);
+        }
         if self.rests.is_none() || self.stale || self.unshown.is_some() || self.awaiting_display {
             return Ok(false);
         }
@@ -108,7 +126,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         while !self.stale {
             let now = self.rests.as_ref().and_then(|rests| rests.now);
             let now = now.unwrap_or_else(Instant::now);
-            if self.rest_due().is_none_or(|at| at > now) {
+            if self.movement_due().is_none_or(|at| at > now) {
                 break;
             }
             let held = self.pointing.held_bar();

@@ -485,6 +485,9 @@ pub struct View<'a> {
     /// Reads the marks of a slider.
     #[cfg(feature = "slider")]
     pub suggestions: Option<&'a dyn Suggestions>,
+    /// The scrollers that show the sign of a refresh.
+    #[cfg(feature = "pull-refresh")]
+    pub pulls: Option<&'a crate::host::pull::Pulls>,
     /// The picture the app last gave for each image source.
     pub pictures: &'a HashMap<String, Picture>,
     #[cfg(feature = "artwork")]
@@ -1296,6 +1299,8 @@ fn node<'scene, const HARDWARE: bool>(
                     .any(Option::is_some);
                 #[cfg(not(feature = "pointing"))]
                 let barred = false;
+                #[cfg(feature = "pull-refresh")]
+                let barred = barred || view.pulls.is_some();
                 if batch.is_none()
                     && !barred
                     && rect == out.frame.bounds()
@@ -1379,6 +1384,24 @@ fn node<'scene, const HARDWARE: bool>(
                 if let Some(video) = &mut out.video {
                     video.cover(bar.ink());
                 }
+            }
+            #[cfg(feature = "pull-refresh")]
+            if let Some(part) = view.pulls.and_then(|pulls| pulls.sign(id)) {
+                finish::<HARDWARE>(&mut out.frame, batch, native);
+                let disc = toggles::refresh_disc(rect, part);
+                let clip = from.clip.within(rect);
+                #[cfg(feature = "drawn-elsewhere")]
+                {
+                    #[cfg(feature = "poses")]
+                    let upright = !from.posed;
+                    #[cfg(not(feature = "poses"))]
+                    let upright = true;
+                    let seen = disc.intersect(clip.rect);
+                    if upright && native.shows(id, Kind::Progress, seen, false) {
+                        native.turn(&mut out.frame);
+                    }
+                }
+                toggles::refresh(out, grid, disc, clip, part, (palette, alpha, flags));
             }
         }
     }

@@ -221,6 +221,7 @@ pub(super) fn property(prop: PropId) -> bool {
             | ListRows
             | ListItemKey
             | ReachMargin
+            | Refreshing
             | IntersectMargin
     )
 }

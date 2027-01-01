@@ -95,6 +95,8 @@ impl<C: crate::Sources> Display<C> {
             }
             return Ok(event);
         }
+        #[cfg(feature = "pull-refresh")]
+        let (input, puller) = self.turned(input);
         let Some(Input::Wheel(x, y, dy)) = input else {
             return Ok(event);
         };
@@ -103,7 +105,16 @@ impl<C: crate::Sources> Display<C> {
         }
         let more = std::iter::from_fn(|| {
             let next = poll()?;
-            match self.view.accept(&next) {
+            let input = self.view.accept(&next);
+            #[cfg(feature = "pull-refresh")]
+            let input = match (input, puller) {
+                (Some(Input::Pull(u, v, d, by)), Some(_)) if Some(by) == puller => {
+                    Some(Input::Wheel(u, v, d))
+                }
+                (Some(Input::Wheel(..)), Some(_)) => None,
+                (input, _) => input,
+            };
+            match input {
                 Some(Input::Wheel(u, v, d))
                     if (x, y) == (u, v) && d.signum() == dy.signum() && d != 0. =>
                 {
@@ -121,10 +132,27 @@ impl<C: crate::Sources> Display<C> {
             return Ok(event);
         }
         self.host.wheel_series(x, y, dy, more.take(63))?;
+        #[cfg(feature = "pull-refresh")]
+        if let Some(puller) = puller {
+            self.host.note_swipe(puller);
+        }
         self.view.sampled = self.host.stale();
         #[cfg(feature = "hints")]
         self.view.hints.heed(event.input);
         event.input = Input::Tick;
         Ok(event)
+    }
+
+    /// A finger or a touchpad that pulls nothing turns the page as a wheel does.
+    #[cfg(feature = "pull-refresh")]
+    fn turned(&self, input: Option<Input>) -> (Option<Input>, Option<crate::Puller>) {
+        let Some(Input::Pull(x, y, dy, puller)) = input else {
+            return (input, None);
+        };
+        let at = position(&self.host, Some(&self.view), x, y);
+        if puller == crate::Puller::Lifted || self.host.takes_pull(at.0, at.1, dy, puller) {
+            return (input, None);
+        }
+        (Some(Input::Wheel(x, y, dy)), Some(puller))
     }
 }

@@ -42,6 +42,12 @@ impl Viewport {
             Input::Wheel(..) if message.version >= self.wheel_since => message.input,
             #[cfg(feature = "shell")]
             Input::Pan(..) if message.version < self.wheel_since => Input::Tick,
+            #[cfg(feature = "pull-refresh")]
+            Input::Pull(.., puller)
+                if puller != Puller::Lifted && message.version < self.wheel_since =>
+            {
+                Input::Tick
+            }
             // A key goes to the focus, wherever that is now.
             #[cfg(feature = "shell")]
             Input::Stroke(..) if message.version != 0 => message.input,

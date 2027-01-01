@@ -231,6 +231,8 @@ full-screen = ["exact-core-engine/full-screen"]
 text-cuts = ["exact-core-engine/text-cuts"]
 # `scrollend` and `scrollsnapchange` once a scroller of a window that paints itself comes to rest.
 scroll-rests = ["pointing", "exact-core-engine/scroll-rests"]
+# `refresh` and `refreshing` in a window that paints itself (LLP 1271.005 D16).
+pull-refresh = ["scroll-rests", "toggles", "exact-core-engine/pull-refresh"]
 # `pointerdown`, `pointermove` and `pointerup` in a window that paints itself (LLP 1271.005 D12).
 windows-cursor = ["pointer-events", "exact-core-engine/windows-cursor"]
 pointer-events = ["pointing", "slider", "exact-core-engine/pointer-events"]
@@ -258,6 +260,8 @@ popover-commands = ["context-menus", "popover-actions", "exact-core-engine/popov
 tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]
 # `orientationType` and `orientationAngle` of `exactViewport()`.
 orientation = ["desktop", "dep:x11rb"]
+# `refresh` and `refreshing` in a GTK window.
+gtk-refresh = ["desktop", "exact-core-engine/pull-refresh", "exact-linux-api/pull-refresh"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 desktop-video = ["desktop-audio"]
 video-feed = ["desktop-video", "artwork", "exact-core-engine/gtk-video"]

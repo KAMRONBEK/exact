@@ -103,6 +103,8 @@ mod sounds;
 ))]
 #[path = "desktop/surface/thread.rs"]
 pub mod surface_worker;
+#[cfg(any(feature = "pull-refresh", feature = "gtk-refresh"))]
+mod travel;
 #[cfg(feature = "loopback")]
 pub use reads::Loopback;
 #[cfg(feature = "loopback-stream")]

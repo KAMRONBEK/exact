@@ -137,6 +137,9 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
                 .into(),
         );
     }
+    if exact_core_link::plan_uses_refresh(plan) {
+        return Err("remove refresh and refreshing. Nobody pulls a frame".into());
+    }
     if !plan.sounds.is_empty() {
         return Err("remove the sounds. Frames play none".into());
     }
@@ -232,4 +235,16 @@ fn frames_ignore_touch_callout() {
     )
     .unwrap();
     admit(&plan).unwrap();
+}
+
+#[test]
+fn frames_refuse_a_pull_to_refresh() {
+    for pull in ["refresh=reload", "refreshing=busy"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state busy = false\n  action reload:\n    busy = !busy\n  view:\n    column:\n      button \"Reload\" press=reload\n      scroll height=40 {pull}:\n        text \"Row\"\n"
+        ))
+        .unwrap();
+        let refusal = admit(&plan).unwrap_err();
+        assert!(refusal.contains("remove refresh"), "{pull}: {refusal}");
+    }
 }

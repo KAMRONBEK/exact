@@ -144,8 +144,8 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
         }
         for event in node.handlers.iter().map(|i| p.handler(i).event) {
             match event {
-                Press | Input | Change | Scroll | Focusin | Focusout | Intersect | Resize
-                | Truncationchange => {}
+                Press | Input | Change | Scroll | Refresh | Focusin | Focusout | Intersect
+                | Resize | Truncationchange => {}
                 Contextmenu if presenter::COLLECTION_MENUS => {}
                 #[cfg(feature = "providers")]
                 Navigate if exact_module_schema::local::routed_reminders(p) => {}
@@ -227,6 +227,7 @@ pub fn field_actions(plan: &Plan) -> bool {
                 || handles(Submit)
                 || handles(Intersect)
                 || handles(Resize)
+                || handles(Refresh)
                 || handles(Truncationchange)
                 || (handles(Input) && handles(Change))
         })

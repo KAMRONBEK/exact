@@ -699,3 +699,95 @@ fn a_live_window_opens_and_updates_with_the_chosen_clock() {
         assert_eq!(host.text("time").as_deref(), Some("15:00"));
     });
 }
+
+/// Nothing else on the page reads `busy`, so the scene stays as it was when it changes.
+#[cfg(all(feature = "origin", feature = "gtk-refresh"))]
+#[test]
+fn an_update_that_brings_a_pull_to_refresh_shows_that_it_refreshes() {
+    use crate::desktop::{
+        origin::tests::{channels, target, wait_for},
+        worker, LaunchUrl,
+    };
+    let first = SOURCE
+        .replace(
+            "  state count = 0\n",
+            "  state count = 0\n  state busy = false\n  action load:\n    busy = true\n",
+        )
+        .replace(
+            "      button \"Check\"",
+            "      button \"Load\" press=load\n      button \"Check\"",
+        );
+    let second = first
+        .replace(
+            "      button \"Load\" press=load\n",
+            "      button \"Load\" press=load\n      scroll height=40 refresh=load refreshing=busy testId=\"feed\":\n        text \"Row\"\n",
+        )
+        .replace("Morning", "Evening");
+    let slots = [SLOTS, &[("busy", "board.busy.v1")]].concat();
+    let (f, install) = app(api::Provider::Live, package(&first, &slots).unwrap());
+    let session = install.launch().unwrap();
+    let content = install.load(&session).unwrap();
+    let (seen, measure) = (Default::default(), Box::new(crate::font::Measurer));
+    let (mut owner, mut host) =
+        Owner::start(install, session, content, (540, 480), &seen, measure).unwrap();
+    let start = Instant::now();
+    publish(&f, &owner.install, 1, &package(&second, &slots).unwrap());
+    owner.painted(1, start).unwrap();
+    owner.healthy(1, start + Duration::from_secs(30)).unwrap();
+    owner.check(&mut host).unwrap();
+
+    let (channels, mut frames) = channels(
+        LaunchUrl::default(),
+        #[cfg(feature = "commands")]
+        false,
+    );
+    let input = channels.input.clone();
+    let opened = Arc::new(AtomicBool::new(false));
+    let shown = opened.clone();
+    let window = std::thread::spawn(move || {
+        let pull = |f: &Frame| {
+            let mut all = f.controls.iter();
+            let feed = all.find(|c| c.meta.test_id.as_deref() == Some("feed"));
+            feed.and_then(|c| Some(c.port.as_ref()?.end.pull)).unwrap()
+        };
+        let old = wait_for(&input, &mut frames, |f| target(f, "Morning").is_some());
+        shown.store(true, Ordering::Release);
+        input.send(Action::Presented(old.receipt.id)).unwrap();
+        let new = wait_for(&input, &mut frames, |f| target(f, "Evening").is_some());
+        assert!(pull(&new).pulls);
+        input.send(Action::Presented(new.receipt.id)).unwrap();
+        let load = target(&new, "Load").unwrap();
+        input.send(Action::Press(load)).unwrap();
+        let busy = wait_for(&input, &mut frames, |f| pull(f).busy);
+        pull(&busy).pulls
+    });
+    // The worker waits for its window, also after a failure there.
+    let end = channels.input.clone();
+    let window = std::thread::spawn(move || {
+        let pulls = window.join();
+        end.send(Action::End).unwrap();
+        pulls
+    });
+    let mut updated = false;
+    let mut control = |host: &mut Host, event: Event| {
+        let ready = matches!(event, Event::Idle) && opened.load(Ordering::Acquire);
+        if updated || !ready || !host.ready_for_update() {
+            return Ok(Step::None);
+        }
+        updated = true;
+        assert!(owner.adopt(host)?);
+        Ok(Step::Replace)
+    };
+    worker::drive::<false, _>(
+        host,
+        Default::default(),
+        Default::default(),
+        api::Images::default(),
+        27.,
+        Instant::now(),
+        channels,
+        Some(&mut control),
+    )
+    .unwrap();
+    assert!(!window.join().unwrap().unwrap());
+}

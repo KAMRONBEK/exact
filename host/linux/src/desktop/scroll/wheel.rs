@@ -14,13 +14,15 @@ pub(in crate::desktop) const SLOP: f64 = 10.;
 
 /// One step of a wheel or of a swipe.
 #[derive(Clone, Copy)]
-pub(super) struct Step {
+pub(in crate::desktop) struct Step {
     pub unit: gdk::ScrollUnit,
     pub smooth: bool,
     pub at: (f64, f64),
     /// In milliseconds. It can wrap.
     pub time: u32,
     pub modifiers: gdk::ModifierType,
+    #[cfg(feature = "gtk-refresh")]
+    pub touchpad: bool,
 }
 
 struct Gesture {
@@ -173,14 +175,7 @@ fn choose(
 
 /// Whether the port keeps vertical gestures from the scrollers around it.
 fn contains(port: &ScrolledWindow) -> bool {
-    let document = port
-        .child()
-        .and_downcast::<Viewport>()
-        .and_then(|v| v.child());
-    let layer = document
-        .and_then(|d| d.first_child())
-        .and_downcast::<Layer>();
-    layer.is_some_and(|layer| layer.imp().rows.contains.get())
+    layer(port).is_some_and(|layer| layer.imp().rows.contains.get())
 }
 
 /// Where the pointer is on the surface of a scroll event, which does not say so itself, and the
@@ -210,12 +205,14 @@ pub(in crate::desktop) fn route(window: &Window) {
             at,
             time: event.time(),
             modifiers: event.modifier_state() & gtk4::accelerator_get_default_mod_mask(),
+            #[cfg(feature = "gtk-refresh")]
+            touchpad: event.device()?.source() == gdk::InputSource::Touchpad,
         };
         Some((step, ports))
     }));
 }
 
-pub(super) fn controller(
+pub(in crate::desktop) fn controller(
     read: impl Fn(&EventControllerScroll) -> Option<(Step, Vec<ScrolledWindow>)> + 'static,
 ) -> EventControllerScroll {
     let wheel = EventControllerScroll::new(EventControllerScrollFlags::BOTH_AXES);
@@ -226,8 +223,14 @@ pub(super) fn controller(
     wheel.connect_scroll_begin(move |_| began.borrow_mut().end());
     let ended = router.clone();
     wheel.connect_scroll_end(move |_| ended.borrow_mut().end());
+    #[cfg(feature = "gtk-refresh")]
+    let swipe = refresh::Swipe::watch(&wheel);
     wheel.connect_scroll(move |wheel, dx, dy| {
         if let Some((step, ports)) = read(wheel) {
+            #[cfg(feature = "gtk-refresh")]
+            if swipe.turn(&ports, step, dx, dy) {
+                return glib::Propagation::Stop;
+            }
             router.borrow_mut().step(&ports, step, dx, dy);
         }
         glib::Propagation::Proceed

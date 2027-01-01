@@ -414,6 +414,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(feature = "contact-input")]
                 FieldAction::Contact(_) | FieldAction::Select(_) => None,
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
+                #[cfg(feature = "pull-refresh")]
+                FieldAction::Refresh => Some(Kind::Scroll),
                 _ => return self.displayed(target, accepts).is_some(),
             };
             return self

@@ -691,6 +691,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_engine_api::FieldAction::*;
         match action {
             Focus(_) | Change(_) | Blur(_) | Submit => {}
+            #[cfg(feature = "pull-refresh")]
+            Refresh => {
+                return match self.pull_state(node).pulls {
+                    true => self.deliver_action(id, EventKind::Refresh, None, writes),
+                    false => Verdict::Dropped,
+                }
+            }
             #[cfg(feature = "contact-input")]
             Formats(selection) => {
                 let kind = exact_plan::EventKind::Select;

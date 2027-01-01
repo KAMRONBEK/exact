@@ -1158,6 +1158,9 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     if !app.streams.is_empty() {
         features.push_str(r#"", "event-streams"#);
     }
+    if exact_core_link::plan_uses_refresh(plan) {
+        features.push_str(r#"", "gtk-refresh"#);
+    }
     let turns = exact_core_plan::plan_reads_orientation(plan);
     let videos = api::videos::used(plan);
     let sounds = api::sounds::used(plan);

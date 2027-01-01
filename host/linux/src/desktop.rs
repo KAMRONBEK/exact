@@ -96,6 +96,8 @@ mod present;
 mod raster;
 #[cfg(feature = "reader")]
 pub mod reader;
+#[cfg(feature = "gtk-refresh")]
+mod refresh;
 #[cfg(feature = "showcase")]
 pub mod regions;
 mod reorder;
@@ -275,6 +277,9 @@ async fn session(
     };
     #[cfg(not(feature = "commands"))]
     let window = new_window(&name);
+    // GTK asks the last controller of a window first, so a shortcut of the app comes before it.
+    #[cfg(feature = "gtk-refresh")]
+    refresh::hear_key(&window);
     #[cfg(feature = "providers")]
     if let Some((width, height)) = options.size {
         window.set_default_size(width, height);

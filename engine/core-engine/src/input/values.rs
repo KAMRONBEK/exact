@@ -140,6 +140,8 @@ pub(crate) fn field_kind(action: &FieldAction) -> EventKind {
         Resize => EventKind::Resize,
         #[cfg(feature = "intersections")]
         Truncation => EventKind::Truncationchange,
+        #[cfg(feature = "pull-refresh")]
+        Refresh => EventKind::Refresh,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,

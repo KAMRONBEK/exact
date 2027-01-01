@@ -34,16 +34,6 @@ impl Control {
     }
 }
 
-impl Control {
-    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
-    pub fn content_left(&self, left: i32) -> i32 {
-        match &self.port {
-            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
-            _ => left,
-        }
-    }
-}
-
 pub(super) struct Control {
     pub palette: paint::Palette,
     pub around: Option<Box<Around>>,
@@ -278,6 +268,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
         let mut drawn_lines = None;
+        #[cfg(feature = "gtk-refresh")]
+        let mut pulls = refresh::Pulls::default();
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
         let mut downs = keydown::Downs::default();
@@ -519,6 +511,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     shown = None;
                     watch = Default::default();
                     sizes = Default::default();
+                    #[cfg(feature = "gtk-refresh")]
+                    {
+                        pulls = Default::default();
+                    }
                     previous = None;
                     live = LiveRegions::default();
                     hold = None;
@@ -605,6 +601,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 hold = None;
                 receipt.hold = None;
             }
+            #[cfg(feature = "gtk-refresh")]
+            pulls.look(&surface, &mut changed);
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {
                 changed = transfers.lifts_changed(surface.engine);
@@ -1234,15 +1232,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 continue;
             }
+            let enabled = |t: Target| {
+                let node = surface.view.snapshot.item(t.node)?.node;
+                (live(t) && node.flags & flag::DISABLED == 0).then_some(node)
+            };
             let shown = |t: Target| {
-                let n = surface.view.snapshot.item(t.node)?.node;
-                if !live(t)
-                    || n.flags & flag::DISABLED != 0
-                    || !surface.presented?.controls.iter().any(|c| c.node == t.node)
-                {
+                let node = enabled(t)?;
+                if !surface.presented?.controls.iter().any(|c| c.node == t.node) {
                     return None;
                 }
-                Kind::of(n.kind)
+                Kind::of(node.kind)
             };
             #[cfg(feature = "commands")]
             if let Action::Files(job) = action {
@@ -1433,6 +1432,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                 Action::FieldKey(t, ..) if shown(*t) == Some(Kind::Field) => {}
+                #[cfg(feature = "gtk-refresh")]
+                Action::Refresh(t) if enabled(*t).is_some() => {}
                 Action::RefreshField(t) if live(*t) => {
                     changed = true;
                     continue;

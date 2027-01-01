@@ -323,6 +323,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             a.next = Some(Duration::ZERO);
         }
     }
+    #[cfg(feature = "pull-refresh")]
+    let input = crate::pull::pulled(host, view.as_deref(), input)?;
     #[cfg(feature = "surfaces")]
     let input = if let Some(v) = view.as_deref_mut() {
         v.surfaces.drain(host, std::io::stderr())?;
@@ -486,6 +488,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         #[cfg(feature = "dialog-blur")]
         Input::EffectsChanged => (),
         Input::Expose | Input::Tick => (),
+        #[cfg(feature = "pull-refresh")]
+        Input::Pull(..) => unreachable!("it has become a turn"),
     }
     #[cfg(feature = "motion")]
     swap_seen(host, view.as_deref_mut(), press);
@@ -885,6 +889,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             v.text = text;
             v.publish(changed, moved, same_port);
+            #[cfg(feature = "pull-refresh")]
+            v.publish_pulls(host, &painted);
             #[cfg(feature = "button-access")]
             v.publish_buttons(host, &painted.controls);
             v.revision = revision;

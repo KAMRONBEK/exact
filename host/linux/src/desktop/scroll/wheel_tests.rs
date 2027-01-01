@@ -309,6 +309,8 @@ fn seeded_a_swipe_stays_with_the_scroller_where_it_began() {
                 at: (100., 50.),
                 time: 0,
                 modifiers: gdk::ModifierType::empty(),
+                #[cfg(feature = "gtk-refresh")]
+                touchpad: false,
             }));
             let under = ports.clone();
             let read = event.clone();

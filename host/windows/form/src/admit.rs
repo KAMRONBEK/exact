@@ -32,9 +32,14 @@ pub enum AppPlan {
     Form(Box<FormPlan>),
 }
 
+const REFRESH: &str = "This program does not pull a page to refresh it. Package the app with `exact build windows`, or remove `refresh` and `refreshing` and use a button.";
+
 impl AppPlan {
     pub fn decode(bytes: &[u8], url: &str) -> Result<Self, String> {
         let plan = decode_plan(bytes)?;
+        if exact_core_link::plan_uses_refresh(&plan) {
+            return Err(REFRESH.into());
+        }
         // Inspect inactive branches too. A rejected form cannot fall
         // through to a display with no editor.
         let fields = plan

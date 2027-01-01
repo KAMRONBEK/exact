@@ -104,6 +104,7 @@ test = false
 
 [features]
 custom-sidebar = ["exact-windows/custom-sidebar"]
+pull-refresh = ["standard", "exact-windows/pull-refresh", "exact-windows-api/pull-refresh"]
 share = ["standard", "exact-windows/share", "exact-windows-api/share"]
 queries = ["modules", "dep:exact-linux", "exact-linux/linked-queries"]
 query-files = ["queries", "exact-engine-carrier/files"]

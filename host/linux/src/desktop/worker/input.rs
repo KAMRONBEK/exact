@@ -19,7 +19,7 @@ pub(in crate::desktop) struct Port {
     pub snap: [scroll::Stops; 2],
 }
 
-/// What a scroller does at the end of its axis.
+/// What a scroller does at the ends of its axis.
 #[derive(Clone, Copy, Default)]
 pub(in crate::desktop) struct End {
     /// It opens there: a list once its rows are there, and a sideways `scroll` each time its
@@ -29,6 +29,9 @@ pub(in crate::desktop) struct End {
     pub follows: bool,
     /// Vertical gestures stay with it (`overscroll-behavior-y`).
     pub contains: bool,
+    /// A person can pull it from its top to refresh it.
+    #[cfg(feature = "gtk-refresh")]
+    pub pull: exact_core_engine::PullState,
     /// The length of the box, which GTK has yet to measure when a window opens.
     pub page: i32,
 }
@@ -337,6 +340,9 @@ pub(in crate::desktop) enum Action {
     Editor(Target, u64, bool, Option<(u32, u32)>),
     Edit(Target, u64, String),
     RefreshField(Target),
+    /// A person pulled this scroller from its top, or pressed F5.
+    #[cfg(feature = "gtk-refresh")]
+    Refresh(Target),
     #[cfg(feature = "app-code")]
     StreamFrame,
     RequestClose,

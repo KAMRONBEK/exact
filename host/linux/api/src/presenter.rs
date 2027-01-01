@@ -89,6 +89,11 @@ pub const ORIENTATION: &str = "+orientation";
 
 pub const ORIENTATION_REPAIR: &str = "This presenter was built without `orientationType` and `orientationAngle`. Install it again with the `orientation` Cargo feature.";
 
+/// Ends the protocol of a presenter that links pull to refresh.
+pub const REFRESH: &str = "+refresh";
+
+pub const REFRESH_REPAIR: &str = "This presenter was built without `refresh` and `refreshing`. Install it again with the `gtk-refresh` Cargo feature.";
+
 /// Ends the protocol of a presenter that links context menus.
 pub const CONTEXT: &str = "+context";
 

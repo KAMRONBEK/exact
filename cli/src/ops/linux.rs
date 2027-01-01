@@ -78,6 +78,11 @@ fn sounds(plan: &exact_plan::Plan) -> Option<Part> {
     api::sounds::used(plan).then_some((api::sounds::PART, api::sounds::REPAIR))
 }
 
+fn pulls(plan: &exact_plan::Plan) -> Option<Part> {
+    let pulls = exact_core_link::plan_uses_refresh(plan);
+    pulls.then_some((api::REFRESH, api::REFRESH_REPAIR))
+}
+
 /// The program that an app is copied from, its protocol, and the optional parts that the app
 /// needs. An app with signed updates opens in the update presenter.
 fn presenter(
@@ -89,6 +94,7 @@ fn presenter(
         let runner = api::Provider::Live.runner();
         let protocol = api::delivery::package::protocol();
         let needs = player(plan).into_iter().chain(ranges(app, plan));
+        let needs = needs.chain(pulls(plan));
         return (runner, protocol, needs.collect());
     }
     let provider = app.provider(plan);
@@ -127,6 +133,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(sidebar)
         .chain(links)
         .chain(turns)
+        .chain(pulls(plan))
         .chain(player(plan))
         .chain(sounds(plan))
         .chain(streams)

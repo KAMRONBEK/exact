@@ -200,3 +200,48 @@ pub(super) fn progress(
     let done = Rect { w, ..track }.mirror(track, flags & flag::LAYOUTRTL != 0);
     frame.fill(done, round, clip, accent);
 }
+
+/// Where the sign of a refresh is, which comes down from the top of the scroller `port` with `part`
+/// of a pull.
+#[cfg(feature = "pull-refresh")]
+pub(super) fn refresh_disc(port: Rect, part: f32) -> Rect {
+    const SIDE: i32 = 36;
+    let down = crate::travel::Travel::place(part, SIDE as f32).round() as i32;
+    Rect::new(port.x + (port.w - SIDE) / 2, port.y + down, SIDE, SIDE)
+}
+
+/// The sign of a refresh: the ring of an unknown progress on a disc.
+#[cfg(feature = "pull-refresh")]
+pub(super) fn refresh(
+    out: &mut Painted,
+    grid: Grid,
+    disc: Rect,
+    clip: Clip,
+    part: f32,
+    (palette, alpha, flags): (Palette, u32, u32),
+) {
+    let alpha = (alpha as f32 * part).round() as u32;
+    let rect = grid.rect(disc);
+    let radii = [(rect.w / 2, rect.h / 2); 4];
+    let ground = palette.tone(Tone::Ground, [0xfdfdfdff, 0x323232ff]);
+    let edge = palette.tone(Tone::Edge, [0xc8c8c8ff, 0x5a5a5aff]);
+    let (inside, line) = (grid.clip(clip), grid.widths(disc, [1; 4]));
+    out.frame.fill(rect, radii, inside, faded(ground, alpha));
+    out.frame
+        .border(rect, radii, line, [faded(edge, alpha); 4], inside);
+    let ring = disc.inset([8; 4]);
+    progress(
+        &mut out.frame,
+        grid,
+        ring,
+        clip,
+        None,
+        (palette, alpha, flags),
+    );
+    #[cfg(feature = "pages")]
+    pages::cover(&mut out.pages, disc.intersect(clip.rect));
+    #[cfg(feature = "desktop-video")]
+    if let Some(video) = &mut out.video {
+        video.cover(disc.intersect(clip.rect));
+    }
+}

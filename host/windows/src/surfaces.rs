@@ -431,10 +431,14 @@ impl Canvases {
     }
 
     pub fn takes_wheel<C: Sources>(&self, host: &Host<C>, x: f32, y: f32) -> bool {
-        let target = Self::hit(host, x, y);
+        Self::hit(host, x, y).is_some_and(|node| self.keeps_turns(node))
+    }
+
+    /// Whether this is a canvas whose `touch-action` keeps vertical travel from the page.
+    pub fn keeps_turns(&self, node: u32) -> bool {
         self.live
             .iter()
-            .any(|l| !l.ended && Some(l.node) == target && l.pans & 2 == 0)
+            .any(|l| !l.ended && l.node == node && l.pans & 2 == 0)
     }
 
     pub fn input<C: Sources>(

@@ -73,6 +73,9 @@ pub enum FieldAction {
     /// A text is cut or whole again, which the engine reads from its layout.
     #[cfg(feature = "intersect-input")]
     Truncation,
+    /// A person pulled a scroller from its top, or asked for the same with a key.
+    #[cfg(feature = "pull-input")]
+    Refresh,
 }
 
 /// The part of a paragraph that is selected. An empty one has no text and no lines.

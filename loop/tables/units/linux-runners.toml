@@ -1,7 +1,7 @@
 check = """
 set -e
 cargo check --locked -p exact-linux --bin exact-linux-desktop --features desktop
-cargo check --locked -p exact-linux --bins --features clipboard,clipboard-image,clipboard-paste,commands,custom-sidebar,documents,drawing-activities,event-streams,local,orientation,origin,query-motion,reads,region-provider,script-actor,sends,signed-live,signed-network,surfaces,transfers,tray,wayland-desktop
+cargo check --locked -p exact-linux --bins --features clipboard,clipboard-image,clipboard-paste,commands,custom-sidebar,documents,drawing-activities,event-streams,gtk-refresh,local,orientation,origin,query-motion,reads,region-provider,script-actor,sends,signed-live,signed-network,surfaces,transfers,tray,wayland-desktop
 cargo check --locked -p exact-linux --lib --features origin,script-actor,app-code-direct
 """
 

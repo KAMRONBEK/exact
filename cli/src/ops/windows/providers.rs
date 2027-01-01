@@ -95,6 +95,7 @@ pub(super) fn stage(
     let queries = queries(root, plan, app)?;
     let custom_sidebar = exact_core_link::plan_uses_custom_sidebar(plan);
     let share = exact_core_plan::share_required(plan);
+    let pull_refresh = exact_core_link::plan_uses_refresh(plan);
     let modules = api::needs_modules(plan);
     let app_code_host = app.app_code.as_ref().is_some_and(|code| {
         portable
@@ -117,12 +118,13 @@ pub(super) fn stage(
         || !plan.surfaces.is_empty()
         || queries.is_some()
         || app_code_host;
-    if !more && !share {
+    if !more && !share && !pull_refresh {
         return Ok(None);
     }
     let mut stage = Stage::default();
     stage.custom_sidebar = custom_sidebar;
     stage.share = share;
+    stage.pull_refresh = pull_refresh;
     stage.keeps_pictures = keeps_pictures;
     stage.sounds = sounds;
     if modules {
@@ -294,7 +296,7 @@ pub(super) fn stage(
         stamp.insert_str(0, "queries:");
     }
     if !more {
-        stamp.insert_str(0, api::SHARES);
+        stamp.insert_str(0, api::WINDOW_ONLY);
     }
     app.providers = Some(stamp);
     Ok(Some(stage))
@@ -481,7 +483,7 @@ fn needs_clang(runner: api::Runner, script: bool) -> bool {
 
 fn missing_tools(missing: &[&str]) -> String {
     format!(
-            "Windows tests and apps with native modules, Rust queries, surfaces, `share`, the uniform renderer, or a `pictureCache` or declared sounds beside app code, a stream, a web page or a video compile on this computer. Install {}, then open a new terminal.",
+            "Windows tests and apps with native modules, Rust queries, surfaces, `share`, `refresh`, `refreshing`, the uniform renderer, or a `pictureCache` or declared sounds beside app code, a stream, a web page or a video compile on this computer. Install {}, then open a new terminal.",
             missing.join(" and ")
         )
 }
@@ -523,7 +525,7 @@ fn source() -> Result<PathBuf, String> {
 
 fn missing_source(installed: &Path) -> String {
     format!(
-        "Windows tests and apps with native modules, Rust queries, surfaces, `share`, the uniform renderer, or a `pictureCache` or declared sounds beside app code, a stream, a web page or a video need the Windows host source. Put the Exact source of this version in {}.",
+        "Windows tests and apps with native modules, Rust queries, surfaces, `share`, `refresh`, `refreshing`, the uniform renderer, or a `pictureCache` or declared sounds beside app code, a stream, a web page or a video need the Windows host source. Put the Exact source of this version in {}.",
         installed.display()
     )
 }
@@ -790,6 +792,9 @@ fn program_for(
     let mut feature = format!("{feature:?}");
     if stage.custom_sidebar {
         feature.push_str(r#", "custom-sidebar""#);
+    }
+    if stage.pull_refresh {
+        feature.push_str(r#", "pull-refresh""#);
     }
     if stage.share {
         feature.push_str(r#", "share""#);

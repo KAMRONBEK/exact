@@ -387,6 +387,52 @@ fn a_page_that_is_drawn_elsewhere_leaves_the_box_of_a_control() {
     assert_eq!((pixel(62, 10), pixel(80, 10)), (0xff00_0000, 0xff00_ff00));
 }
 
+/// The sign of a refresh is over the rows, which another renderer draws, and under what covers the
+/// scroller.
+#[cfg(all(feature = "drawn-elsewhere", feature = "pull-refresh"))]
+#[test]
+fn a_page_that_is_drawn_elsewhere_hears_where_the_sign_of_a_refresh_is() {
+    use exact_linux::{
+        frame::Frame,
+        paint::{paint_native, Native, Surface},
+        Rect,
+    };
+    /// What it was told, in order, and whether the frame has the sheet of the last one.
+    #[derive(Default)]
+    struct Elsewhere(Vec<(Kind, Rect)>, bool);
+    impl Native for Elsewhere {
+        fn composes(&self) -> bool {
+            true
+        }
+        fn shows(&mut self, _: u32, kind: Kind, seen: Rect, _: bool) -> bool {
+            self.0.push((kind, seen));
+            self.1 = false;
+            true
+        }
+        fn turn(&mut self, _: &mut Frame) {
+            self.1 = true;
+        }
+    }
+    let source = r##"component App:
+  state busy = true
+  action reload:
+    busy = true
+  view:
+    column width=160 height=100:
+      scroll width=160 height=100 refresh=reload refreshing=busy:
+        text "Row" height=40 flex-shrink=0
+      column position="absolute" left=0 top=0 width=160 height=20 background-color="#ff0000"
+"##;
+    let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (160, 100)).unwrap();
+    let mut told = Elsewhere::default();
+    paint_native(&host.view(), Surface::default(), &mut told);
+    let sign = (Kind::Progress, Rect::snap(62., 12., 36., 36.));
+    let order = told.0.iter().map(|it| it.0).collect::<Vec<_>>();
+    assert_eq!(order, [Kind::Text, Kind::Progress, Kind::Box]);
+    assert_eq!(told.0[1], sign);
+    assert!(told.1);
+}
+
 #[cfg(feature = "glass")]
 mod glass {
     use super::Host;

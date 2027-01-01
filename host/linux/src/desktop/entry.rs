@@ -214,6 +214,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let reader = cfg!(feature = "reader").then_some(api::READER);
     let links = cfg!(feature = "web-links").then_some(api::LINKS);
     let turns = cfg!(feature = "orientation").then_some(api::ORIENTATION);
+    let pulls = cfg!(feature = "gtk-refresh").then_some(api::REFRESH);
     let surface = cfg!(feature = "surfaces").then_some(api::surfaces::PART);
     let video = cfg!(feature = "videos").then_some(api::videos::PART);
     let sounds = cfg!(feature = "sounds").then_some(api::sounds::PART);
@@ -244,6 +245,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
         .chain(sidebar)
         .chain(links)
         .chain(turns)
+        .chain(pulls)
         .chain(video)
         .chain(sounds)
         .chain(streams)

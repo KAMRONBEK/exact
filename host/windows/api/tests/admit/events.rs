@@ -179,3 +179,23 @@ fn a_scroller_tells_where_it_is_and_where_it_rests() {
         }
     }
 }
+
+#[test]
+fn only_a_program_with_the_refresh_control_accepts_the_attributes() {
+    for (hears, runner) in [
+        ("", Runner::Plain),
+        ("refresh=reload", Runner::Standard),
+        ("refreshing=busy", Runner::Standard),
+        ("refresh=reload refreshing=busy", Runner::Standard),
+    ] {
+        let page = plan(&format!(
+            "component App:\n  state busy = false\n  action reload:\n    busy = true\n  view:\n    scroll height=200 {hears}:\n      button \"Load\" press=reload\n"
+        ));
+        if hears.is_empty() || cfg!(feature = "pull-refresh") {
+            assert_eq!(admit(&page, &App::default()).unwrap(), runner, "{hears}");
+        } else {
+            let why = refused(&page);
+            assert!(why.contains("pull-refresh"), "{hears}: {why}");
+        }
+    }
+}

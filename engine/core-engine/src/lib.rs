@@ -145,8 +145,12 @@ mod journal;
 mod later;
 #[cfg(not(exact_core_no_std))]
 mod lifecycle;
+#[cfg(feature = "pull-refresh")]
+mod pull_refresh;
 #[cfg(any(exact_geometry_observers, feature = "intersections"))]
 mod root_margin;
+#[cfg(feature = "pull-refresh")]
+pub use pull_refresh::PullState;
 #[cfg(any(all(exact_native, exact_snap_changes), feature = "scroll-rests"))]
 mod scroll_rests;
 #[cfg(not(exact_core_no_std))]

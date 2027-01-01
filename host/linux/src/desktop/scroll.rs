@@ -219,6 +219,9 @@ struct Rows {
     /// Where the content of the last frame ended. GTK has yet to measure the first one.
     end: Cell<Option<f64>>,
     pins: RefCell<Vec<Pin>>,
+    /// The pull of a scroller once it has `refresh` or shows `refreshing`.
+    #[cfg(feature = "gtk-refresh")]
+    pull: std::cell::OnceCell<Rc<refresh::Pull>>,
 }
 
 struct History {
@@ -313,6 +316,10 @@ struct Asked {
 }
 
 pub(super) struct Scroll {
+    #[cfg(feature = "gtk-refresh")]
+    target: Target,
+    #[cfg(feature = "gtk-refresh")]
+    tx: Sender<Action>,
     rows: Rc<Rows>,
     pub window: ScrolledWindow,
     pub content: Fixed,
@@ -335,7 +342,26 @@ fn report(axis: &Adjustment, target: Target, tx: &Sender<Action>) {
     let _ = tx.send(Action::Scroll(target, position));
 }
 
+/// The layer of a scroller that this host made.
+fn layer(port: &ScrolledWindow) -> Option<Layer> {
+    let view = port.child().and_downcast::<Viewport>()?;
+    view.child()?.first_child().and_downcast()
+}
+
+#[cfg(feature = "gtk-refresh")]
+pub(super) fn pull_of(port: &ScrolledWindow) -> Option<Rc<refresh::Pull>> {
+    layer(port)?.imp().rows.pull.get().cloned()
+}
+
 impl Scroll {
+    #[cfg(feature = "gtk-refresh")]
+    fn follow_pull(&self, state: exact_core_engine::PullState) {
+        if state != Default::default() || self.rows.pull.get().is_some() {
+            let new = || refresh::Pull::new(self.target, &self.window, &self.document, &self.tx);
+            self.rows.pull.get_or_init(new).follow(state);
+        }
+    }
+
     pub fn new(target: Target, tx: Sender<Action>) -> Self {
         // Keep the document's measured size independent of the minimum size of
         // a GTK control and of which rows the engine has mounted.
@@ -361,7 +387,11 @@ impl Scroll {
             .map(|c| c.downgrade())
             .collect();
         let placed = rows.clone();
-        document.connect_get_child_position(move |view, _| {
+        document.connect_get_child_position(move |view, _child| {
+            #[cfg(feature = "gtk-refresh")]
+            if !_child.is::<Layer>() {
+                return None;
+            }
             let shift = placed.shift.get();
             let (x, y) = if placed.across.get() {
                 (shift, 0)
@@ -549,6 +579,10 @@ impl Scroll {
             });
         }
         Self {
+            #[cfg(feature = "gtk-refresh")]
+            target,
+            #[cfg(feature = "gtk-refresh")]
+            tx,
             window,
             content,
             document,
@@ -626,6 +660,8 @@ impl Scroll {
         // The corrected offset below already counts from the new stops.
         self.snap.stops.replace(port.snap.clone());
         self.rows.contains.set(port.end.contains);
+        #[cfg(feature = "gtk-refresh")]
+        self.follow_pull(port.end.pull);
         let (axis, extent) = if port.across {
             (self.window.hadjustment(), port.extent.0)
         } else {

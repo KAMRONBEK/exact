@@ -243,9 +243,9 @@ impl App {
 /// The id of an app without an `app.json`. Many apps can have it.
 pub(crate) const UNNAMED: &str = "local.exact.app";
 
-/// Starts [`App::providers`] when `share` is the only reason for a program of the app's own.
+/// Marks a program built only for sharing or refresh. Neither needs a data folder.
 #[cfg(feature = "modules")]
-pub const SHARES: &str = "share:";
+pub const WINDOW_ONLY: &str = "share:";
 
 /// Read the app's identity and window from `app.json`.
 pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
@@ -363,7 +363,7 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
     let modules = app
         .providers
         .as_deref()
-        .is_some_and(|id| !id.starts_with(SHARES));
+        .is_some_and(|id| !id.starts_with(WINDOW_ONLY));
     #[cfg(not(feature = "modules"))]
     let modules = false;
     app.window.keep_running

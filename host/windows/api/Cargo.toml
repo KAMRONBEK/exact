@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [features]
+pull-refresh = []
 picture-cache = ["exact-linux-api/picture-cache"]
 default = ["preview"]
 preview = ["dep:exact-grants"]

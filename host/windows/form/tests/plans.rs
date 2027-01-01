@@ -1279,3 +1279,21 @@ fn seeded_inactive_input_rejects_line_breaks_before_the_first_edit() {
     form.press(show, shown).unwrap();
     assert_eq!(&*form.stage().unwrap().fields[1].initial, "Bring water");
 }
+
+#[test]
+fn a_pull_to_refresh_is_refused() {
+    for hears in ["refresh=reload", "refreshing=busy"] {
+        let source = format!(
+            "component App:\n  state busy = false\n  action reload:\n    busy = true\n  view:\n    scroll height=200 {hears}:\n      button \"Load\" press=reload\n"
+        );
+        let decode = |source: &str| {
+            let plan = contract::compile(source).unwrap().encode();
+            AppPlan::decode(&plan, "/").err()
+        };
+        assert!(
+            decode(&source).is_some_and(|e| e.contains("`refresh`")),
+            "{hears}"
+        );
+        assert_eq!(decode(&source.replace(hears, "")), None);
+    }
+}

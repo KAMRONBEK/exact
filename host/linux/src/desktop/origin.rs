@@ -1247,6 +1247,8 @@ impl Display {
                 return self.field(engine, t, FieldAction::Intersect { inside, ratio });
             }
             Action::Resize(t) => return self.field(engine, t, FieldAction::Resize),
+            #[cfg(feature = "gtk-refresh")]
+            Action::Refresh(t) => return self.field(engine, t, FieldAction::Refresh),
             Action::Truncation(t) => return self.field(engine, t, FieldAction::Truncation),
             #[cfg(feature = "context-menus")]
             Action::Dismiss(_, _, depth) => {

@@ -538,7 +538,7 @@ impl<
     ///
     /// 1. A shown button whose `aria-keyshortcuts` names the chord takes it, and is
     ///    pressed unless it is disabled or the key is a repeat. While a field has focus,
-    ///    only Escape or a chord with Control or Meta can trigger a button shortcut.
+    ///    shortcuts still work for Escape, the refresh key and chords with Control or Meta.
     /// 2. The page's `keydown` handlers hear it, and one that calls `preventDefault()`
     ///    keeps it.
     /// 3. With reorder steps enabled, Ctrl+Up or Ctrl+Down moves a focused handle's row.
@@ -570,7 +570,9 @@ impl<
             return Ok(self.after());
         }
         let field = |host: &Self| host.live_focus().filter(|&focus| host.editable(focus));
-        let typed = field(self).is_some() && name != "Escape" && !(held.control || held.meta);
+        let refresh = cfg!(feature = "pull-refresh") && name == "F5" && held == Held::default();
+        let typed =
+            field(self).is_some() && name != "Escape" && !refresh && !(held.control || held.meta);
         let modifier = matches!(name, "Shift" | "Control" | "Alt" | "Meta");
         // Reordering checks the displayed frame before we request a focus repaint.
         let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
@@ -605,6 +607,12 @@ impl<
         }
         #[cfg(feature = "focus-groups")]
         if self.group_key(name, held)? {
+            self.settle()?;
+            return Ok(self.after());
+        }
+        #[cfg(feature = "pull-refresh")]
+        if refresh && !repeat {
+            self.refresh_by_key()?;
             self.settle()?;
             return Ok(self.after());
         }

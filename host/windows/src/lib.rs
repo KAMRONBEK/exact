@@ -9,6 +9,8 @@ pub fn launched_at_login() -> bool {
         .is_some_and(|arg| arg == LOGIN_ARGUMENT)
 }
 
+#[cfg(feature = "pull-refresh")]
+pub use display::host::pull::Puller;
 #[cfg(feature = "pointers")]
 pub use display::host::Button;
 use display::host::ExactApp;
@@ -121,6 +123,8 @@ pub use canvas_capture::CanvasRead;
 mod colours;
 #[cfg(all(feature = "system-theme", any(windows, test)))]
 mod newest;
+#[cfg(feature = "pull-refresh")]
+pub mod pull;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
@@ -783,6 +787,9 @@ pub enum Input {
     Context(Option<(i32, i32)>, Held, PointerType),
     Cancel,
     Wheel(i32, i32, f32),
+    /// Travel as in `Wheel`, from a finger or a touchpad that can pull a page to refresh it.
+    #[cfg(feature = "pull-refresh")]
+    Pull(i32, i32, f32, Puller),
     Stroke(&'static str, Held, bool),
     #[cfg(feature = "surfaces")]
     Physical(display::surface_worker::Key),
@@ -834,6 +841,8 @@ pub struct Targets {
     frames: Arc<std::sync::Mutex<win32::frames::Pending>>,
     #[cfg(feature = "web")]
     reports: frames::Reports,
+    #[cfg(feature = "pull-refresh")]
+    pulls: pull::Slot,
     version: Arc<AtomicU64>,
     /// Counts the frames of a page that moves.
     #[cfg(feature = "motion")]

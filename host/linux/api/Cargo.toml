@@ -11,6 +11,7 @@ picture-cache = []
 local-photos = ["dep:jpeg-decoder"]
 commands = ["field-decorations"]
 field-decorations = []
+pull-refresh = []
 # With `commands`, admit `openURL` in an app without an `iframe`.
 web-links = ["exact-core-plan/web-links"]
 # With `commands` or `providers`, admit menus in a window that shows a collection.
