@@ -778,7 +778,7 @@ fn emitted_seeds(subject: &str) -> Vec<(&'static str, &'static str, &'static str
         ("late-reply-applied", "if(entry.status!=='Pending')return entry.status;", "if(entry.status==='Consumed')return entry.status;"),
         ("back-does-not-cancel", "row.failure=null;row.active=null;", "row.failure=null;"),
         ("raw-url-entry", "nav=routeMove('open',nav,d.url,d);", "nav=routeMove('open',nav,d.url,d);nav.stack.at(-1)[2]=location.pathname+location.search;"),
-        ("refused-address", "d??=routeURL(raw);if(op==='reset'){out.stack=[];}const stack=out.stack,found=", "history.replaceState(history.state,'',raw);d??=routeURL(raw);if(op==='reset'){out.stack=[];}const stack=out.stack,found="),
+        ("refused-address", "try{return move(op,router,arg,decode?.(", "history.replaceState(history.state,'',arg);try{return move(op,router,arg,decode?.("),
         ("double-back", "out.stack=stack.slice(0,index+1);", "out.stack=stack.slice(0,Math.max(1,index));"),
         ("return-one-page", "out.stack=stack.slice(0,index+1);", "out.stack=stack.slice(0,Math.max(index+1,stack.length-1));"),
     ]
