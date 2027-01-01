@@ -664,7 +664,7 @@ On iOS the bar shows a chevron for that control. Write `navigationBackDisplay="t
 
 On iOS, adding `testId="detail-back"` to that control keeps the system Back button and its history menu. In an XCTest on iOS 17 or later, use `app.navigationBars.buttons["detail-back"]`. On iOS 16, find the system button with `app.navigationBars["detail-back"].buttons["BackButton"]`. If the control is disabled or has a nonblank `aria-label`, the bar shows a custom button with the identifier on the button itself.
 
-On Android, Back on the first screen of any tab leaves the app.
+On Android, Back on the first screen of any tab leaves the app, unless the control that `navigationBack` names is on that screen. A menu that opens over the first screen closes with Back when its closing button has that `id`.
 
 A screen that opens or closes on Android slides a short way in the reading direction while the old screen fades out and the new one fades in. On Android 14 and later, a Back gesture moves the screen with the finger instead, where the screen can follow it. If one of the two screens has a text field, a video, a frame or another native view, the new screen is in its place at once, and the old one slides away over it without that view. The change shows at once in these cases:
 

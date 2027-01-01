@@ -253,6 +253,89 @@ component NotFound
 }
 
 #[test]
+fn back_presses_the_named_control_on_the_first_page() {
+    let src = r#"
+routes nav:
+  home "/" Home
+  notfound Missing
+
+component App:
+  view:
+    main navigationBack="close" width="100%" height="100%":
+      outlet
+
+component Home:
+  state open = false
+  state busy = false
+  action show:
+    open = true
+  action hide:
+    open = false
+  action work:
+    busy = !busy
+  view:
+    column:
+      button "Menu" press=show testId="menu"
+      if open:
+        button "Close" id="close" press=hide disabled=busy testId="close"
+        button "Work" press=work testId="work"
+
+component Missing:
+  props:
+    url: string
+  view:
+    text url
+"#;
+    let plan = contract::compile(src).expect("compile menu").encode();
+    let viewport = Viewport {
+        width: 393.0,
+        height: 851.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    let settle = |session: &mut Session, mirror: &mut Mirror| {
+        let delta = session
+            .take_and_acknowledge_delta()
+            .expect("delta")
+            .to_vec();
+        mirror.apply(&delta);
+        let magic = exact_android::entries_delta::ENTRIES_TAIL_MAGIC.to_le_bytes();
+        let pos = delta.windows(4).rposition(|w| w == magic).expect("entries");
+        predictive_back_enabled(&decode_entries_tail(&delta[pos..]).expect("valid entries"))
+    };
+    let press = |session: &mut Session, mirror: &Mirror, name: &str, now: u64| {
+        let id = mirror.by_test_id(name).unwrap();
+        assert!(session.press(mirror.revision, id, mirror.nodes[&id].generation, now));
+    };
+    assert!(
+        !settle(&mut session, &mut mirror),
+        "no control is on the page"
+    );
+    assert_eq!(session.back_top_visit(), None);
+
+    press(&mut session, &mirror, "menu", 10);
+    assert!(settle(&mut session, &mut mirror), "the control takes Back");
+    let visit = session.back_top_visit().expect("the first page");
+
+    // A disabled control holds Back, as it does on a pushed page.
+    press(&mut session, &mirror, "work", 20);
+    assert!(settle(&mut session, &mut mirror));
+    assert!(!session.back_if_visit(visit, 30));
+    press(&mut session, &mirror, "work", 40);
+    settle(&mut session, &mut mirror);
+
+    assert!(session.back_if_visit(visit, 50));
+    assert!(
+        !settle(&mut session, &mut mirror),
+        "Back leaves the app again"
+    );
+    assert_eq!(mirror.by_test_id("close"), None);
+    assert!(!session.back_if_visit(visit, 60));
+}
+
+#[test]
 fn horizontal_scroll_container_emits_content_width_exceeding_viewport_and_refuses_seed() {
     let src = r#"
 component App
