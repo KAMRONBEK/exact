@@ -1164,9 +1164,32 @@ always "no lines":
     let want = ["twice: held", "twice: false", "focus: false", "no lines: unknown"];
     assert_eq!(verdicts(&r), want, "{r}");
 
-    // No command checks these forms inside a component.
-    let inline = "  never refuses \"dec\"\n  always \"bound\":\n    expect state n >= 1\n  view:\n";
-    let r = check(&source.replace("  view:\n", inline), "");
-    assert_eq!(verdicts(&r), ["dec: unknown", "bound: unknown"], "{r}");
+    let r = check(
+        source,
+        r#"after "dec" "frame":
+  writes none
+  command focus "less"
+"#,
+    );
+    assert_eq!(verdicts(&r), ["frame: unknown"], "{r}");
     assert!(!r.exit_ok(), "{r}");
+
+    // No command checks these forms inside a component.
+    let inline = r#"  never refuses "dec"
+  always "bound":
+    expect state n >= 1
+  after "dec" "focus":
+    command focus "less"
+  view:
+"#;
+    let r = check(&source.replace("  view:\n", inline), "");
+    assert_eq!(verdicts(&r), ["dec: unknown", "bound: unknown", "focus: unknown"], "{r}");
+    assert!(!r.exit_ok(), "{r}");
+    for (claim, form) in r.properties().iter().zip(["never refuses", "expect state", "command"]) {
+        let Outcome::Unknown { obligation } = claim.outcome() else { panic!("{r}") };
+        assert_eq!(
+            obligation,
+            &format!("move `{form}` to `app.test.contract` and run `contract verify`")
+        );
+    }
 }
