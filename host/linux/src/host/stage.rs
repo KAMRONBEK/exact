@@ -30,7 +30,7 @@ pub(super) enum Aim {
     #[cfg(feature = "list-seek")]
     NativeRow(Vec<Value>),
     /// `showPopover`, `hidePopover` or `togglePopover`, with its arguments.
-    #[cfg(all(feature = "status-item", feature = "dialogs"))]
+    #[cfg(feature = "popover-actions")]
     Popover(String, Vec<Value>),
 }
 
@@ -555,7 +555,7 @@ impl<
             }
             #[cfg(feature = "dialogs")]
             ("showModal", Some(dialog)) => self.note_opened(dialog),
-            #[cfg(all(feature = "status-item", feature = "dialogs"))]
+            #[cfg(feature = "popover-actions")]
             ("showPopover" | "hidePopover" | "togglePopover", Some(_)) => {
                 self.aimed
                     .push(Aim::Popover(name.into(), arguments.to_vec()));
@@ -769,7 +769,7 @@ impl<
                     self.seek_row(args, measured);
                     continue;
                 }
-                #[cfg(all(feature = "status-item", feature = "dialogs"))]
+                #[cfg(feature = "popover-actions")]
                 Aim::Popover(name, args) => {
                     self.run_popover_command(&name, &args);
                     continue;

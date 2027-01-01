@@ -1084,7 +1084,7 @@ For a short tip under an iPad pointer, use [`title`](#gestures-and-pointer-event
 
 For content that can be taller than the panel, set a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout. To cut the content off instead, add `overflow="hidden"`.
 
-On the web, iOS, macOS and [Windows](platforms/windows.md#open-a-menu-from-a-button), an action can open and close a popover too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.
+On the web, iOS, macOS, [Windows](platforms/windows.md#open-a-menu-from-a-button) and [Linux](platforms/linux.md#open-a-panel-from-an-action), an action can open and close a popover too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.
 
 On the web, iOS, macOS and Android, a `dialog` with `popover` can open two ways. If you open it with `showModal` or `command="show-modal"`, popover commands leave it open. If you open it as a popover, `close(id)`, `command="close"` and `command="request-close"` leave it open. Use `command="hide-popover"` or `popovertargetaction="hide"` to dismiss it. Dismissing a popover fires neither `cancel` nor `close`.
 
@@ -1145,7 +1145,7 @@ component App:
 - The field needs a unique constant `id` outside any `for`. On iOS it must also be outside any `if`. Password and search fields, Markdown fields and fields with `atoms` are refused.
 - The arrow follows the first visible part of the range as the text scrolls or wraps. If the range becomes invalid or scrolls entirely out of view, the panel closes. It cannot open while the range is invalid or hidden.
 - `togglePopover` does not take the offsets.
-- The web, Android, Linux and Windows refuse the offsets. On the web and Windows, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
+- The web, Android, Linux and Windows refuse the offsets. On the web, Windows and Linux, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android, Linux and Windows. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 

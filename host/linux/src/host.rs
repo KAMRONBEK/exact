@@ -289,6 +289,9 @@ pub struct Host<
     companion: TerminalCompanion,
     sheet: Option<Box<height::Sheet>>,
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
+    /// The popovers that were last told that they are open, by node and generation.
+    #[cfg(feature = "popover-actions")]
+    popovers: Vec<focus::Mount>,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
     /// The buttons placed outside the page, in a plan that has one.
@@ -964,10 +967,10 @@ impl<
                     if let Some(dialogs) = &mut self.dialogs {
                         dialogs.closed.clear();
                     }
-                    #[cfg(feature = "status-item")]
-                    if self.tell_popovers()? {
-                        continue;
-                    }
+                }
+                #[cfg(feature = "popover-actions")]
+                if self.tell_popovers()? {
+                    continue;
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
                 if self.focus.is_some_and(gone) {
@@ -1209,6 +1212,8 @@ impl<
 
     fn strike(&mut self, key: Key, repeat: bool) -> Result<After, String> {
         if matches!(key, Key::Back | Key::Named("Escape")) && self.menu_back(repeat) {
+            #[cfg(feature = "popover-commands")]
+            self.settle_popovers()?;
             return Ok(self.after());
         }
         if let Some(name) = key.name() {

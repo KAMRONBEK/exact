@@ -150,6 +150,8 @@ For [context menus](interactions.md#a-menu-on-selectable-text) and [panels](plat
 cargo install --locked --profile linux --path host/linux --features query-clock,context-menus --bin exact-linux-queries --bin exact-linux-timed-queries
 ```
 
+If an action [opens a panel](platforms/linux.md#open-a-panel-from-an-action), write `popover-commands` in place of `context-menus`, and add it to the presenter below too.
+
 An app that needs the window's commands opens in a third presenter. It needs them for [pointer events](interactions.md#gestures-and-pointer-events), `selectionchange`, `decorations`, a [status item](platforms/linux.md#put-an-icon-in-the-panel), `exactPage()`, `openWindow()`, `openURL()`, `title`, keyboard shortcuts, selects and checkboxes. Leave out `tray` without a status item, and `web-links` without `openURL()`. Add `surfaces` for a canvas:
 
 ```sh

@@ -17,6 +17,8 @@ web-links = []
 share-panel = []
 kept-window = []
 full-screen = []
+# `showPopover`, `hidePopover`, `togglePopover` and `toggle` on a popover in a GTK window.
+popover-commands = []
 pointer-events = []
 windows-cursor = []
 intersections = []

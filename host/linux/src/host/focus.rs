@@ -8,7 +8,12 @@ pub(super) type NodeSet =
     std::collections::HashSet<u32, BuildHasherDefault<exact_schema::IdHasher>>;
 
 /// A node and its generation.
-#[cfg(any(feature = "dialogs", feature = "focus-groups", feature = "status-item"))]
+#[cfg(any(
+    feature = "dialogs",
+    feature = "focus-groups",
+    feature = "popover-actions",
+    feature = "status-item"
+))]
 pub(super) type Mount = (u32, u32);
 
 pub(crate) fn displayed(scene: &exact_scene::Snapshot, node: u32) -> bool {
@@ -51,7 +56,12 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
-    #[cfg(any(feature = "dialogs", feature = "focus-groups", feature = "status-item"))]
+    #[cfg(any(
+        feature = "dialogs",
+        feature = "focus-groups",
+        feature = "popover-actions",
+        feature = "status-item"
+    ))]
     pub(super) fn mount(&self, node: u32) -> Option<Mount> {
         Some((node, self.snapshot.item(node)?.node.generation))
     }

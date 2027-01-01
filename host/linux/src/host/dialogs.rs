@@ -15,9 +15,6 @@ pub(super) struct Dialogs {
     pub(super) actions: Option<u32>,
     /// While nothing has the focus: where Tab starts.
     start: Option<Spot>,
-    /// The popovers that were last told that they are open, by node and generation.
-    #[cfg(feature = "status-item")]
-    pub(super) popovers: Vec<Mount>,
 }
 
 /// An element that has or had the focus, and its place in the page.

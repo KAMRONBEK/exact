@@ -86,8 +86,9 @@ Pin all of them to the same revision and copy its `rust-toolchain.toml`. The bui
 - `reads` if it has `GET` sources or images from the web. Use `sends` instead if a source has another method.
 - `commands` if it uses the window's commands, such as `aria-keyshortcuts`.
 - `commands` and `web-links` if it calls `openURL`.
+- `popover-commands` if an action opens or closes a popover, a popover hears `toggle`, or a button has `popovertargetaction="show"` or `"toggle"`.
 
-Give `exact-linux-api` the same `commands`, `web-links`, `context-menus`, `tray` and `surfaces` as `exact-linux`. Without them the build can refuse to pack an app that uses them. To pack a JPEG of more than 4 megapixels, give it `local-photos`, and give `exact-linux` one of `reads`, `sends` and `commands`. An app that opens this way has no `iframe`.
+Give `exact-linux-api` the same `commands`, `web-links`, `context-menus`, `popover-commands`, `tray` and `surfaces` as `exact-linux`. Without them the build can refuse to pack an app that uses them. To pack a JPEG of more than 4 megapixels, give it `local-photos`, and give `exact-linux` one of `reads`, `sends` and `commands`. An app that opens this way has no `iframe`.
 
 ```rust
 // build.rs

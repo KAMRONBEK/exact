@@ -708,6 +708,7 @@ native_readers! {
         "share-panel" => [share_panel],
         "kept-window" => [kept_window],
         "full-screen" => [full_screen],
+        "popover-commands" => [popover_commands],
         "pointer-events" => [pointer_events],
         "intersections" => [intersections],
         "frame-moves" => [frame_moves],
@@ -778,6 +779,11 @@ impl NativeTables {
             "command.hideWindow" => self.kept_window,
             #[cfg(feature = "full-screen")]
             "command.requestFullscreen.window" | "command.exitFullscreen" => self.full_screen,
+            #[cfg(feature = "popover-commands")]
+            "command.showPopover"
+            | "command.hidePopover"
+            | "command.togglePopover"
+            | "handlers.event.toggle" => self.popover_commands,
             #[cfg(feature = "pointer-events")]
             "handlers.event.pointerdown"
             | "handlers.event.pointermove"
@@ -918,6 +924,13 @@ impl NativeTables {
     #[cfg(feature = "kept-window")]
     pub const fn with_kept_window(mut self) -> Self {
         self.kept_window = true;
+        self
+    }
+
+    /// A portable presenter whose actions open and close popovers.
+    #[cfg(feature = "popover-commands")]
+    pub const fn with_popover_commands(mut self) -> Self {
+        self.popover_commands = true;
         self
     }
 

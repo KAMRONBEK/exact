@@ -575,6 +575,10 @@ impl WindowState {
                 .filter_map(|n| inline::label(&n.widget));
             labels.for_each(|label| label.select_region(0, 0));
         }
+        #[cfg(feature = "popover-commands")]
+        if !aim.is_empty() {
+            self.layers.await_scroll();
+        }
         ground.aim.replace(native::aim::mount(
             &self.widgets,
             &self.editors,

@@ -238,6 +238,8 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let kept = cfg!(feature = "picture-cache").then_some(api::PICTURES);
     let sidebar = cfg!(feature = "custom-sidebar").then_some(api::SIDEBAR);
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
+    #[cfg(feature = "popover-commands")]
+    let parts = parts.chain([api::POPOVERS]);
     let linked: String = parts
         .chain(sidebar)
         .chain(links)

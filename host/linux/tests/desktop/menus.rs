@@ -107,6 +107,8 @@ fn seeded_unsupported_menu_placement_refused_on_reload() {
             r#"(ticks == 0 ? "top" : "bottom")"#,
         ),
         ("popover=\"auto\"", "popover=\"manual\""),
+        // The `popover-commands` feature admits it.
+        #[cfg(not(feature = "popover-commands"))]
         (
             "popovertargetaction=\"hide\"",
             "popovertargetaction=\"show\"",
@@ -656,6 +658,8 @@ fn a_panel_is_admitted_where_a_window_shows_one() {
             "popover=\"auto\"",
             "popover=\"auto\" role=(day == \"none\" ? \"menu\" : \"dialog\")",
         ),
+        // The `popover-commands` feature admits it.
+        #[cfg(not(feature = "popover-commands"))]
         (
             "popovertargetaction=\"hide\"",
             "popovertargetaction=\"show\"",

@@ -772,6 +772,8 @@ pub(super) fn popover(
             }
             exact_schema::PositionArea::from_name(binding.direct_text(plan)?.trim())
         });
+    #[cfg(feature = "popover-show")]
+    let [show, toggle] = shows_or_toggles(columns);
     Some(Box::new(terminal_menus::Popover {
         system_menu: windows && menu,
         anchored: root
@@ -786,9 +788,20 @@ pub(super) fn popover(
         site,
         target,
         hide,
+        #[cfg(feature = "popover-show")]
+        show,
+        #[cfg(feature = "popover-show")]
+        toggle,
         anchor: None,
         area: area.unwrap_or_default(),
     }))
+}
+
+/// Whether the button's `popovertargetaction` is `show`, and whether it is `toggle`.
+#[cfg(feature = "popover-show")]
+pub(super) fn shows_or_toggles(columns: Columns<'_>) -> [bool; 2] {
+    let action = text(columns, PropId::Popovertargetaction);
+    ["show", "toggle"].map(|word| action.as_deref() == Some(word))
 }
 
 pub(super) fn menu_action(columns: Columns<'_>) -> Option<(Option<String>, bool)> {

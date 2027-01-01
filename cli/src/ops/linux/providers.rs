@@ -1143,6 +1143,9 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     if api::context_presenter(plan) || menus {
         features.push_str(r#"", "context-menus"#);
     }
+    if api::popover_actions(plan) {
+        features.push_str(r#"", "popover-commands"#);
+    }
     if api::status_item(plan) {
         features.push_str(r#"", "tray"#);
     }

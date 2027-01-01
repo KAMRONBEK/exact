@@ -90,6 +90,8 @@ mod native;
 #[cfg(feature = "commands")]
 mod pads;
 mod photo;
+#[cfg(feature = "popover-commands")]
+mod popover_commands;
 mod present;
 mod raster;
 #[cfg(feature = "reader")]

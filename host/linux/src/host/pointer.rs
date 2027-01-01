@@ -266,11 +266,13 @@ impl<
 
     /// A press already checked against the page or the system menu's live rows.
     pub(super) fn press_command(&mut self, node: u32, event: Event) -> Result<(), String> {
-        #[cfg(all(feature = "status-item", feature = "dialogs"))]
+        #[cfg(feature = "popover-actions")]
         let (presser, serial) = (self.mount(node), self.menus.serial);
         self.press_target(node, event)?;
-        #[cfg(all(feature = "status-item", feature = "dialogs"))]
+        #[cfg(feature = "popover-actions")]
         self.note_presser(presser, serial);
+        #[cfg(feature = "popover-commands")]
+        self.settle_popovers()?;
         Ok(())
     }
 

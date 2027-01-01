@@ -109,6 +109,8 @@ impl<
         if let Some(menu) = shown.filter(|menu| asked.as_ref().is_some_and(|a| a.same_menu(menu))) {
             self.menus.replace_context(&menu);
             self.activate_menu(menu);
+            #[cfg(feature = "popover-commands")]
+            self.settle_popovers()?;
         }
         Ok(owner.is_none()
             && self.snapshot.item(hit).is_some()

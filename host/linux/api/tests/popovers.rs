@@ -1,0 +1,116 @@
+//! Which popovers an action can open and close on Linux, and what the build says of the others.
+use exact_linux_api::{describe, popover_actions, Provider};
+
+const PAGE: &str = r#"component App:
+  state shown = false
+  action open(name: string):
+    showPopover("card", source="here")
+  action flip:
+    togglePopover("card")
+  action close:
+    hidePopover("card")
+  action told(e: ToggleEvent):
+    shown = e.newState == "open"
+  view:
+    column:
+      button "Open" id="here" press=open("card")
+      button "Close" press=close
+      button "Flip" press=flip
+      column id="card" popover="auto" toggle=told:
+        text "Card"
+"#;
+
+fn check(source: &str) -> Result<Provider, String> {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.card","name":"Card"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let plan = contract::compile(source).unwrap();
+    assert!(popover_actions(&plan), "{source}");
+    let app = describe(root.path(), &plan, false).map_err(|e| e.to_string())?;
+    Ok(app.provider(&plan))
+}
+
+fn with(from: &str, to: &str) -> String {
+    let source = PAGE.replace(from, to);
+    assert_ne!(source, PAGE, "{from}");
+    source
+}
+
+#[test]
+fn an_action_opens_and_closes_a_popover_that_the_build_can_find() {
+    assert_eq!(check(PAGE), Ok(Provider::Commands));
+    // A computed name can be that of the popover, and either can be a menu.
+    for source in [
+        with(r#"showPopover("card", source="here")"#, "showPopover(name)"),
+        with(r#"source="here")"#, "source=name)"),
+        with(r#"popover="auto""#, r#"popover="manual""#),
+        with(r#"popover="auto""#, r#"popover="auto" role="menu""#)
+            .replace(r#"text "Card""#, r#"button "Card" role="menuitem""#),
+    ] {
+        assert_eq!(check(&source), Ok(Provider::Commands), "{source}");
+    }
+    // So does a button that only opens its popover, or says that it toggles.
+    for alone in [
+        r#"popovertarget="card" popovertargetaction="show""#,
+        r#"popovertarget="card" popovertargetaction="toggle""#,
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      button \"Open\" {alone}\n      column id=\"card\" popover=\"auto\":\n        text \"Card\"\n"
+        );
+        assert_eq!(check(&source), Ok(Provider::Commands), "{alone}");
+    }
+}
+
+#[test]
+fn the_build_names_what_an_action_cannot_open() {
+    for (from, to, says) in [
+        (
+            r#"hidePopover("card")"#,
+            r#"hidePopover("cart")"#,
+            "the `id` of an element",
+        ),
+        // A computed source does not hide the name of the popover.
+        (
+            r#"showPopover("card", source="here")"#,
+            r#"showPopover("cart", source=name)"#,
+            "the `id` of an element",
+        ),
+        (
+            r#"togglePopover("card")"#,
+            r#"togglePopover("cart", source=shown ? "here" : "card")"#,
+            "the `id` of an element",
+        ),
+        (r#"source="here")"#, r#"source="there")"#, "`source` names"),
+        (
+            r#"source="here")"#,
+            r#"source="here", sourceRect=DOMRect(x=1, y=1, width=1, height=1))"#,
+            "`sourceRect`",
+        ),
+    ] {
+        let source = with(from, to);
+        let refused = check(&source).unwrap_err();
+        assert!(refused.contains(says), "{to}: {refused}");
+    }
+    let hint = with(r#"popover="auto" toggle=told"#, r#"popover="hint""#)
+        .replace("press=close", r#"press=close interestfor="card""#);
+    assert!(check(&hint).unwrap_err().contains("a hint"));
+    // Another popover of the page does not stand in for the hint.
+    let mut beside = hint.replace(r#"source="here""#, "source=name");
+    for command in ["togglePopover", "hidePopover"] {
+        beside = beside.replace(&format!(r#"{command}("card")"#), r#"hidePopover("panel")"#);
+    }
+    beside.push_str("      column id=\"panel\" popover=\"auto\":\n        text \"Panel\"\n");
+    assert!(check(&beside).unwrap_err().contains("a hint"));
+    let heard = r#"component App:
+  state shown = false
+  action told(e: ToggleEvent):
+    shown = e.newState == "open"
+  view:
+    column:
+      button "Help" interestfor="tip"
+      column id="tip" popover="hint" toggle=told:
+        text "Tip"
+"#;
+    let refused = check(heard).unwrap_err();
+    assert!(refused.contains("sends `toggle`"), "{refused}");
+}

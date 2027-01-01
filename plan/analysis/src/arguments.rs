@@ -104,6 +104,61 @@ pub fn forward<T: Clone + Default>(
     Some(joins.is_empty())
 }
 
+/// `showPopover`, `togglePopover` or `hidePopover` in an action.
+#[derive(Default)]
+pub struct PopoverCommand<'a> {
+    pub hides: bool,
+    /// `None` is a computed name.
+    pub target: Option<&'a str>,
+    /// `None` is a computed name, or no source.
+    pub source: Option<&'a str>,
+    /// It names a part of its source.
+    pub part: bool,
+}
+
+pub fn opens_or_closes_popover(command: &str) -> bool {
+    matches!(command, "showPopover" | "togglePopover" | "hidePopover")
+}
+
+pub fn popover_commands(plan: &Plan) -> Vec<PopoverCommand<'_>> {
+    let mut found = Vec::new();
+    if !plan.strings.iter().any(opens_or_closes_popover) {
+        return found;
+    }
+    // The literal text of each value on the stack. Paths that meet with different texts leave none.
+    let join = |stack: &mut Vec<Option<&str>>, other: Vec<Option<&str>>| {
+        let pairs = stack.iter_mut().zip(other);
+        pairs.for_each(|(text, other)| *text = text.filter(|text| Some(*text) == other));
+        Some(())
+    };
+    for row in plan.actions.iter() {
+        let code = exact_plan::bytecode::instructions_of(plan.code_at(row.body)).map(Result::ok);
+        let read = forward(code, join, |stack, ins| {
+            let (taken, left) = stack_effect(plan, ins)?;
+            let first = stack.len().checked_sub(taken)?;
+            let text = || plan.str(StrId(ins.args[0] as u32));
+            if ins.op == Opcode::Command && opens_or_closes_popover(text()) {
+                // The two names come last, after the part of the source.
+                let mut names = stack[first..].iter().copied().skip(taken.saturating_sub(2));
+                found.push(PopoverCommand {
+                    hides: text() == "hidePopover",
+                    target: names.next().flatten(),
+                    source: names.next().flatten(),
+                    part: taken > 2,
+                });
+            }
+            stack.truncate(first);
+            stack.extend(left.then(|| (ins.op == Opcode::Str).then(text)));
+            Some(())
+        });
+        // Code that cannot be followed can name any popover.
+        if read.is_none() {
+            found.push(PopoverCommand::default());
+        }
+    }
+    found
+}
+
 /// A shared Apple host checks the loaded plan with the same rule as a standalone build.
 pub fn plan_shares_files(plan: &Plan, host: &str, can_share_files: bool) -> bool {
     plan.actions.iter().any(|row| {

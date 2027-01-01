@@ -18,6 +18,8 @@ collections = []
 tray = ["exact-core-plan/kept-window"]
 # Admit context menus in a window with Rust queries.
 context-menus = []
+# Admit popovers that an action opens or closes, and `toggle` on a popover.
+popover-commands = ["context-menus", "exact-core-plan/popover-commands", "dep:exact-plan-analysis"]
 reader = ["exact-core-plan/frame-moves", "web-links"]
 event-streams = []
 socket-streams = ["event-streams"]
@@ -86,6 +88,6 @@ zune-jpeg = "0.5.15"
 sha2 = "0.10"
 
 [dev-dependencies]
-exact-linux-api = { path = ".", features = ["local-photos", "pasted", "photos", "queries", "signed-live", "signed-updates", "videos"] }
+exact-linux-api = { path = ".", features = ["local-photos", "pasted", "photos", "popover-commands", "queries", "signed-live", "signed-updates", "videos"] }
 contract = { path = "../../../contract/cli" }
 tempfile = "3"

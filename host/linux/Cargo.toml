@@ -249,6 +249,10 @@ shortcut-menu = ["exact-core-engine/shortcut-menu"]
 # `contextmenu`, `contextPopover` and popover panels in a GTK window.
 context-menus = ["desktop", "shortcut-menu", "exact-engine-origin?/context-input", "exact-linux-api/context-menus"]
 status-item = []
+# `showPopover`, `hidePopover` and `togglePopover` in an action, and `toggle` on a popover.
+popover-actions = []
+# The same in a GTK window, with `popovertargetaction="show"`.
+popover-commands = ["context-menus", "popover-actions", "exact-core-engine/popover-show", "exact-linux-api/popover-commands"]
 # A status item in the panel of the desktop (LLP 1231.000 D15). It adds no dependency, so
 # the lock files of the provider SDK stay as they are.
 tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]

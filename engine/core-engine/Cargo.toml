@@ -64,6 +64,8 @@ kept-window = ["exact-core-plan/kept-window"]
 # What the app asks of the player of a video, and what that player reports, for a GTK window.
 gtk-video = ["exact-core-plan/gtk-video"]
 full-screen = ["exact-core-plan/full-screen"]
+# `popovertargetaction="show"`.
+popover-show = ["shortcut-menu"]
 default = []
 app-modules = ["exact-core-plan/app-modules"]
 clipboard-order = ["exact-core-plan/clipboard-order"]

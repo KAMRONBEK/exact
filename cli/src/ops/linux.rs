@@ -110,6 +110,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let clock = api::clock(app, plan).then_some((api::CLOCK, api::CLOCK_REPAIR));
     let context = api::context_part(app, plan);
     let context = context.then_some((api::CONTEXT, api::CONTEXT_REPAIR));
+    let popovers = api::popover_actions(plan);
+    let popovers = popovers.then_some((api::POPOVERS, api::POPOVERS_REPAIR));
     let secrets = api::live::keeps_secrets(app);
     let secrets = secrets.then_some((api::live::SECRETS, api::live::SECRETS_REPAIR));
     let files = api::live::keeps_files(app);
@@ -117,8 +119,11 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let kept = api::keeps_pictures(app);
     let kept = kept.then_some((api::PICTURES, api::PICTURES_REPAIR));
     let sidebar = api::sidebar(app, plan).then_some((api::SIDEBAR, api::SIDEBAR_REPAIR));
-    let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
+    // The first missing part is named, and the feature of `popovers` brings `context` too.
+    let parts = tray.into_iter().chain(reader).chain(surface);
     parts
+        .chain(popovers)
+        .chain(context)
         .chain(sidebar)
         .chain(links)
         .chain(turns)

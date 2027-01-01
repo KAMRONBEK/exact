@@ -76,6 +76,12 @@ An app that reads [`orientationType` or `orientationAngle`](../../../@main/modul
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,orientation,wayland-desktop --bins
 ```
 
+An app that [opens a popover from an action](#open-a-panel-from-an-action), hears `toggle` on one or uses `popovertargetaction="show"` or `"toggle"` needs presenters with the `popover-commands` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,popover-commands,wayland-desktop --bins
+```
+
 An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream) needs presenters with the `event-streams` feature. For a [WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md), write `socket-streams` in its place, which reads both. Install the core presenters again with it:
 
 ```sh
@@ -335,9 +341,46 @@ A panel, a menu or a [context menu](../interactions.md#a-menu-on-selectable-text
 Without a background of its own, the panel has the light or dark one of the desktop. Give it a `role` such as `"dialog"` and an `aria-label` for screen readers.
 
 - Give the panel an `id`, and write `popover` and `role` as literals.
-- Open and close it with buttons. `showPopover()`, `hidePopover()`, `togglePopover()` and `popovertargetaction="show"` do not work on Linux.
 - An app with live activities, server regions or a game has no panels. Neither has one with [signed updates](#signed-updates), unless it also has [compiled app code](../rust.md) such as `app.rs`.
 - An app with [live Rust queries](../rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
+
+### Open a panel from an action
+
+Call `showPopover` with the `id` of the panel. `source` is the `id` of the element to open it beside, which can be a button, a text or a box. Here **Next** opens one panel beside each step in turn, and the page hears when it closes:
+
+```contract
+component App:
+  state place = "inbox"
+  state touring = false
+  action next:
+    let after = place == "inbox" ? "search" : place == "search" ? "archive" : "inbox"
+    let to = touring ? after : place
+    place = to
+    showPopover("tour", source=to)
+  action stop:
+    hidePopover("tour")
+  action told(e: ToggleEvent):
+    touring = e.newState == "open"
+  view:
+    column padding=16 gap=12 align-items="flex-start":
+      button (touring ? "Next" : "Start") press=next testId="next"
+      row gap=16:
+        for name in ["inbox", "search", "archive"] key=name:
+          text name id=name
+      column id="tour" popover="manual" toggle=told padding=12 gap=8 testId="tour":
+        text `This is ${place}` testId="here"
+        button "Stop" press=stop testId="stop"
+```
+
+- `showPopover` on an open panel moves it to the new source. `hidePopover` closes it, and `togglePopover` opens or closes it.
+- Without `source`, the panel stands in the middle of the window. A `position-anchor` on the panel comes before both.
+- The panel closes when its source is out of view. To open one beside something further down, call `scrollIntoView` for the source first, in the same action.
+- `toggle` runs when a panel or a menu opens and when it closes, also after Escape or a press outside. It does not run when the panel moves.
+- If the focus is in the panel when it closes, it returns to what had it before the panel opened.
+- `popovertargetaction="show"` on a button opens the panel and leaves an open one alone. `"toggle"` opens a closed panel and closes an open one, also one that an action or another button opened.
+- An app that shows a [collection](../data.md) opens its popovers from buttons only. `sourceRect` and the text offsets do not work on Linux.
+
+Install [presenters with the `popover-commands` feature](#install-the-tools) for such an app. `exact dev` and `exact build` name the feature if it is missing.
 
 ## Put an icon in the panel
 
