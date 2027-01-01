@@ -40,6 +40,7 @@ pub(crate) struct SharedInputs<'a> {
     pub(crate) dimension_props: BTreeMap<&'a str, crate::components_svg_tint::StyleUse>,
     /// Whether a string needs expansion because the web cannot enumerate it for this style.
     pub(crate) open_dimension: bool,
+    pub(crate) caller_mode: bool,
     /// Optional SVG paint props (`option<string>`) mapped to the exact `StyleId`s that
     /// consume them (`Fill`, `Stroke`), validated strictly per consumer style.
     pub(crate) optional_paint_props: BTreeMap<&'a str, BTreeSet<exact_kernel_style::StyleId>>,
@@ -614,7 +615,7 @@ pub(crate) fn shared_inputs<'a>(
                                     use exact_kernel_style::StyleId::{
                                         BackgroundColor, Fill, Stroke,
                                     };
-                                    inputs.open_dimension |=
+                                    inputs.caller_mode |=
                                         !matches!(rows, [Fill | Stroke | BackgroundColor]);
                                     inputs
                                         .dimension_props

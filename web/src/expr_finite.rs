@@ -55,6 +55,15 @@ fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
     }
 }
 
+impl Scope {
+    pub(crate) fn checking_colors(mut self) -> Self {
+        self.string_choices = true;
+        self.optional_style = true;
+        self.validate_only = true;
+        self
+    }
+}
+
 impl Entry {
     pub(super) fn selected_type(&self) -> Option<StyleType> {
         self.empty.then_some(StyleType::Absent).or(self.style_type)
@@ -120,7 +129,8 @@ impl Entry {
             }
             _ => return,
         };
-        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) {
+        // An inlined alias already carries the choices of the prop it reads.
+        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) && !self.from_prop {
             self.among = passed(plan, id as u32);
             self.from_prop = self.among.is_some();
         }
@@ -815,6 +825,12 @@ pub(crate) fn finite_lower(
                 value.js
             ))
         } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
+            if cx.scope.validate_only && value.from_prop {
+                for item in items.iter() {
+                    map(item)?;
+                }
+                return Ok(String::new());
+            }
             if value.from_prop && items.len() == 1 && !*cx.traps {
                 return map(&items[0]);
             }

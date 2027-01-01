@@ -387,18 +387,14 @@ fn svg_tint_style(
             .iter()
             .nth(index as usize)
             .ok_or("missing tint argument")?;
-        expr::finite(
-            plan,
-            plan.arg(arg).expr,
-            &Scope::at_use(plan, u),
-            &mut |v| {
-                let key = quote(v.as_str().ok_or("expected a string tint")?);
-                if let std::collections::btree_map::Entry::Vacant(entry) = colors.entry(key) {
-                    entry.insert(leaf(v)?);
-                }
-                Ok(String::new())
-            },
-        )?;
+        let scope = Scope::at_use(plan, u).checking_colors();
+        expr::finite(plan, plan.arg(arg).expr, &scope, &mut |v| {
+            let key = quote(v.as_str().ok_or("expected a string tint")?);
+            if let std::collections::btree_map::Entry::Vacant(entry) = colors.entry(key) {
+                entry.insert(leaf(v)?);
+            }
+            Ok(String::new())
+        })?;
     }
     Ok(match colors.len() {
         0 => None,

@@ -380,42 +380,55 @@ pub(crate) fn ink_reach(plan: &Plan) -> Lowered<Vec<Ink>> {
         return Ok(reach);
     }
     let mut colors = vec![None; plan.nodes.len()];
+    let mut index = Default::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(plan, &mut index);
     for (site, node) in plan.nodes.iter().enumerate() {
         let pin = style(plan, &node, StyleId::Mode).is_some();
         let scheme = style(plan, &node, StyleId::ColorScheme).is_some();
         if !pin && !scheme || !crate::regions::included(plan, node.parent, node.arm) {
             continue;
         }
-        let path: Vec<_> = ancestry(plan, parent(plan, &node))
+        let path: Vec<_> = mounts
+            .ancestors(&node)
+            .into_iter()
             .filter_map(|id| {
                 let ancestor = plan.node(id);
                 let binding = style(plan, &ancestor, StyleId::TextColor)?;
-                let index = id.0 as usize;
-                let token = colors[index].get_or_insert_with(|| {
-                    ink_token(plan, &binding, &Scope::at_arm(plan, ancestor.arm))
+                let token = colors[id.0 as usize].get_or_insert_with(|| {
+                    let scope = Scope::in_body(plan, ancestor.arm).checking_colors();
+                    ink_token(plan, &binding, &scope)
                 });
-                Some((index, *token))
+                Some((id, *token))
             })
             .collect();
-        let varies = pin && path.iter().any(|(_, token)| *token == Some(true));
+        let Some(sliced) = path.iter().filter_map(|(_, token)| *token).max() else {
+            continue;
+        };
+        let varies = pin && sliced;
         if !scheme && !varies {
             continue;
         }
-        let mut themed = false;
         let tuples = varies
             .then(|| compose(plan, NodesId(site as u32), &Scope::at_arm(plan, node.arm)))
             .transpose()?
             .map_or_else(Tuples::new, |(_, set)| set);
-        for (ancestor, token) in path.into_iter().rev() {
-            let demand = &mut reach[ancestor];
-            demand.resets |= themed;
+        // The same declaration can have several parents. Only a color below a
+        // theme token needs to clear that token when it supplies a fixed color.
+        let several = path.len() > 1;
+        for (ancestor, token) in path {
+            let demand = &mut reach[ancestor.0 as usize];
+            demand.resets = demand.resets
+                || several
+                    && mounts
+                        .ancestors(&plan.node(ancestor))
+                        .iter()
+                        .any(|id| colors[id.0 as usize].flatten().is_some());
             demand.carries |= token.is_some();
-            themed |= token.is_some();
-            if themed {
+            if demand.carries || demand.resets {
                 demand.slots.extend(&tuples);
             }
         }
-        reach[site].reads = themed;
+        reach[site].reads = true;
         reach[site].pin = varies;
     }
     Ok(reach)

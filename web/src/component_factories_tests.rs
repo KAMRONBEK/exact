@@ -1399,3 +1399,74 @@ fn indexed_background_colors_keep_the_lookup_and_hex_check() {
         assert!(page.contains("#abcdef"));
     }
 }
+
+#[test]
+fn shared_buttons_update_their_colors_and_keep_separate_counts() {
+    let source = r##"component App:
+  state n = 0
+  action hit:
+    n = n + 1
+  view:
+    column:
+      text `total ${n}`
+      Press(fg=(n == 0 ? "#123" : "#abc"), press=hit)
+      Press(fg=(n == 1 ? "#abc" : "#345"), press=hit)
+      Press(fg=(n == 2 ? "#abc" : "#567"), press=hit)
+      Press(fg=(n == 3 ? "#abc" : "#789"), press=hit)
+component Press(fg: string, press: action()):
+  state clicks = 0
+  action act:
+    clicks = clicks + 1
+    press()
+  view:
+    button press=act color=fg border-color=fg:
+      text `${clicks}`
+"##;
+    runs_alike(
+        "Press",
+        source,
+        4,
+        "for (const i of [0,1,0]) { buttons(root)[i].onclick(ev()); show(); }",
+    );
+    let wrapped = source.replace("      Press(", "      Wrap(")
+        + r#"component Wrap(fg: string, press: action()):
+  derive ink = fg
+  view:
+    Press(fg=ink, press=press)
+"#;
+    let js = extract_scripts(&component_page(CALLS, &wrapped));
+    assert_eq!(js.matches("function _c").count(), 2, "Wrap and Press");
+    // Development keeps the derive that a release can replace with the prop.
+    let (_, dev) = crate::tests::build_app(CALLS, &wrapped, true);
+    assert_eq!(dev.exit_code, 0, "{:?}", dev.findings);
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+function check(colors) {
+  const styles = buttons(root).map(b => b.getAttribute('style').split(';'));
+  for (const name of ['color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color']) {
+    assert.deepEqual(styles.map(s => s.findLast(v => v.startsWith(name + ':'))),
+      colors.map(c => name + ':#' + c + 'ff'));
+  }
+}
+check(['112233', '334455', '556677', '778899']);
+buttons(root)[0].onclick(ev());
+check(['aabbcc', 'aabbcc', '556677', '778899']);
+"#,
+    );
+    for property in ["color", "border-color", "background-color"] {
+        let invalid = source
+            .replace("color=fg border-color=fg", &format!("{property}=fg"))
+            .replace("#abc", "bad-ink");
+        let result = crate::tests::build_app(CALLS, &invalid, false).1;
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|f| f.message.contains("bad-ink")),
+            "{property}: {:?}",
+            result.findings
+        );
+    }
+}

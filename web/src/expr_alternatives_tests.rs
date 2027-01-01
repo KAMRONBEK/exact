@@ -513,3 +513,38 @@ fn joined_bound_value_requires_a_binding_at_the_requested_depth() {
         [missing, unbound].map(|outer| crate::expr::lower(&plan, code, &nested(outer)).is_err());
     assert_eq!(refused, [true, true]);
 }
+
+#[test]
+fn checking_a_forwarded_color_visits_the_choices_without_printing_a_switch() {
+    let compiled = contract::compile(
+        r##"component App:
+  view:
+    column:
+      Wrap(fg="#123")
+      Wrap(fg="#456")
+component Wrap(fg: string):
+  view:
+    Sample(fg=fg)
+component Sample(fg: string):
+  view:
+    text "Sample" color=fg
+"##,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let call = plan
+        .component_uses
+        .iter()
+        .find(|call| plan.str(plan.component_def(call.def).name) == "Sample")
+        .unwrap();
+    let scope = Scope::at_use(&plan, call).checking_colors();
+    let arg = plan.arg(call.args.iter().next().unwrap()).expr;
+    let mut colors = Vec::new();
+    let (js, _) = crate::expr::finite(&plan, arg, &scope, &mut |v| {
+        colors.push(v.as_str().unwrap().to_owned());
+        Ok(String::new())
+    })
+    .unwrap();
+    assert_eq!(colors, ["#123", "#456"]);
+    assert!(js.is_empty(), "{js}");
+}
