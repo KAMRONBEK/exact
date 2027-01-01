@@ -348,7 +348,7 @@ internal class UniformPage {
         if (!opened) {
             opened = true
             // An app without vector drawings has no such file.
-            val drawings = runCatching { host.context.assets.open("vectors.bin").use { it.readBytes() } }
+            val drawings = runCatching { host.context.releaseFiles().open("vectors.bin").use { it.readBytes() } }
             drawings.getOrNull()?.let { UniformNative.drawings(view, it) }
         }
         val palette: IntArray? = host.themeState.roles
