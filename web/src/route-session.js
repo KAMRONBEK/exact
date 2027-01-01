@@ -88,10 +88,31 @@ function routeNext(op,live,raw,d,arrival,capture){
     /*}else{*//*}cover*/if(index>=0&&stack[index][2]===raw){out.stack=stack.slice(0,index+1);
       /*shell-travel{*/if(d&&d.fragment!==stack[index][5])out.stack[index]=[...stack[index].slice(0,5),d.fragment||''];
       /*}else{*//*}shell-travel*/return out;}
-    if(id!=null&&index<0&&saved.length===stack.length+1&&current().scope===routeScope&&top[2]===raw
+    /*tab-jump{*/const jump=out.tab!==live.tab&&saved.length>stack.length+1;
+    redo: /*}else{*//*}tab-jump*/if(id!=null&&index<0&&/*tab-jump{*/(jump||saved.length===stack.length+1)/*}else{*/saved.length===stack.length+1/*}tab-jump*/&&current().scope===routeScope&&top[2]===raw
       &&stack.every((e,i)=>{const v=saved[i];return v?.[0]===e[0]&&v?.[2]===e[2]/*cover{*/||routeTook(live,v,e)/*}else{*//*}cover*/;})
       /*other-tabs{*/&&!out.tabs.some(([,rows])=>rows.some(visit=>visit[0]===id))/*}else{*//*}other-tabs*/)
-      {d??=routeURL(raw);out.stack=[...stack,mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,d.fragment||'',id)];out.next=Math.max(out.next,id+1);/*owner-kept{*/keptLoad(id);/*}else{*//*}owner-kept*/return out;}
+    {
+      /*tab-jump{*/if(jump){
+        if(!Number.isSafeInteger(arrival.next)||arrival.next>=2**53-1)break redo;
+        const next=Math.max(out.next,arrival.next),ids=new Set([id]),missing=[];
+        for(const [,rows] of out.tabs)for(const [key] of rows)ids.add(key);
+        for(let i=stack.length;i<saved.length-1;i++){
+          const e=/*cover{*/routeSuccessor(live,saved[i])||/*}else{*//*}cover*/saved[i];
+          if(!Array.isArray(e)||typeof e[1]!=='string'||typeof e[2]!=='string'||e[3]!==out.tab
+            ||!Number.isSafeInteger(e[0])||e[0]<0||e[0]>=next||ids.has(e[0]))break redo;
+          ids.add(e[0]);
+          missing.push(e);
+        }
+        out.next=next;
+        /*owner-kept{*/for(const [key] of missing)keptLoad(key);
+        /*}else{*//*}owner-kept*/out.stack=stack.concat(missing);
+      }
+      /*}else{*//*}tab-jump*/d??=routeURL(raw);
+      out.stack=[.../*tab-jump{*/out./*}else{*//*}tab-jump*/stack,mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,d.fragment||'',id)];
+      out.next=Math.max(out.next,id+1);
+      /*owner-kept{*/keptLoad(id);/*}else{*//*}owner-kept*/return out;
+    }
     /*split-push{*/if(id!=null&&index<0&&saved.length===stack.length&&stack.length>1&&current().scope===routeScope&&top[2]===raw
       &&stack.slice(0,-1).every((e,i)=>{const v=saved[i];return v?.[0]===e[0]&&v?.[2]===e[2]/*cover{*/||routeTook(live,v,e)/*}else{*//*}cover*/;})
       /*other-tabs{*/&&!out.tabs.some(([,rows])=>rows.some(visit=>visit[0]===id))/*}else{*//*}other-tabs*/)
