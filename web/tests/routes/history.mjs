@@ -233,7 +233,7 @@ export function historyTests({test,tab,afterAll}){
   ['typed destination excludes a persistent search','active route header',
    s=>once(s,/const pane=((?:\$c\.)?r)\.querySelector\(`/,'const pane=$1.firstElementChild||$1.querySelector(`')],
   ['destination autofocus wins','browser focuses the inserted field',
-   s=>once(s,'function routeArrive(visit){','function routeArrive(visit){const requestAnimationFrame=task=>queueMicrotask(task);')],
+   s=>once(s,eligibility,'false')],
   ['browser entry keeps the opener across reload','outgoing browser entry stores the opener',
    s=>once(s,'let fields=focus.length?','let fields=false?')],
   ['selected tab focus yields to Back','Back restores the opener instead of the selected tab',

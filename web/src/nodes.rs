@@ -759,7 +759,18 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
     } else {
         ""
     };
-    if presence || muted || !image.is_empty() {
+    // A browser can queue autofocus at insertion even while another editor has focus.
+    // Let the observer set the attribute once the field is connected.
+    let focus = crate::control_emission::pick(
+        crate::autofocus::mounts_later(plan, true),
+        // Sample dispatch while writing. The observer may run after the event has ended.
+        if crate::resource_heading::late_field(plan) {
+            "if(name==='autofocus'&&!node.isConnected)node.dataset.exactAf=r._pressEvent?.eventPhase||'';else "
+        } else {
+            "if(name==='autofocus'&&!node.isConnected)node.dataset.exactAf='';else "
+        },
+    );
+    if presence || muted || !image.is_empty() || !focus.is_empty() {
         let guard = [
             "if(fresh||node.getAttribute(name)!==String(value))",
             "if((fresh&&!row.control)||node.getAttribute(name)!==String(value))",
@@ -794,7 +805,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
         hook(
             dom,
             &from,
-            &format!("{remove}{image}{guard}{write}"),
+            &format!("{remove}{image}{focus}{guard}{write}"),
             "attribute projection",
         )?;
     }

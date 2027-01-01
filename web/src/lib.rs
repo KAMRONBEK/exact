@@ -23,6 +23,7 @@ mod embed_build;
 pub use embed_build::{build_embed, build_recorded_embed};
 pub use route_embed::EmbedBuild;
 mod app_data;
+mod autofocus;
 mod baked_arms;
 #[doc(hidden)]
 pub use app_data::{rust_snapshot, RustBakeEntry, RustBakeRefusal};

@@ -1,0 +1,81 @@
+fn editor(mounted: &str) -> String {
+    format!(
+        r#"component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Edit" press=toggle
+{mounted}"#
+    )
+}
+
+const FIELD: &str = "      if open:\n        input aria-label=\"Name\" autofocus=true\n";
+
+#[test]
+fn only_a_page_that_can_mount_an_autofocus_element_brings_the_script() {
+    let build = |mounted: &str| crate::expr_tests::build(&editor(mounted)).unwrap();
+    let plain = build(FIELD);
+    assert!(plain.contains("const mounts=new MutationObserver("));
+    for part in ["_windowRail", "data-exact-closing"] {
+        assert!(!plain.contains(part), "{part}");
+    }
+    for mounted in [
+        "      input aria-label=\"Name\" autofocus=true\n      text `${open}`\n",
+        "      if open:\n        input aria-label=\"Name\"\n",
+        "      if open:\n        input aria-label=\"Name\" autofocus=false\n",
+    ] {
+        assert!(!build(mounted).contains("MutationObserver"), "{mounted}");
+    }
+}
+
+#[test]
+fn an_embedded_module_stops_watching_when_it_ends() {
+    let (_dir, mut request) = crate::regressions_tests::fixture(&editor(FIELD));
+    request.development = false;
+    let built = crate::build_embed(&request, &Default::default());
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let module = std::fs::read_to_string(request.out.join("index.js")).unwrap();
+    let watch = module
+        .find("const mounts=new MutationObserver(")
+        .expect(&module);
+    assert!(
+        module[watch..].contains("'abort',()=>mounts.disconnect()"),
+        "{module}"
+    );
+}
+
+#[test]
+fn a_persistent_shell_field_needs_no_mount_coordination() {
+    let source = r#"routes nav:
+  home "/":
+    detail "/detail"
+component App:
+  action show:
+    nav = push(nav, "/detail")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      input aria-label="Search" autofocus=true
+      button "Show" press=show
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${visit.id}`:
+          text visit.name
+"#;
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    std::fs::write(
+        request.app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},"web_routes":{"client_shell":true}}"#,
+    )
+    .unwrap();
+    let site = crate::prepare(&request).unwrap();
+    let script = site
+        .files
+        .iter()
+        .find(|(name, _)| name.starts_with("assets/session."))
+        .unwrap();
+    let script = std::str::from_utf8(script.1).unwrap();
+    assert!(script.contains("function routeArrive("));
+    assert!(!script.contains("data-exact-af"));
+}

@@ -289,7 +289,7 @@ pub(crate) fn watched(plan: &Plan) -> bool {
         && (plan.facts.binding_graph.get() || plan.reads_split())
 }
 
-pub(super) fn editor(plan: &Plan) -> bool {
+pub(crate) fn editor(plan: &Plan) -> bool {
     plan.facts.split_navigation
         && !plan.route_splits.is_empty()
         && crate::active::departing_field(plan)

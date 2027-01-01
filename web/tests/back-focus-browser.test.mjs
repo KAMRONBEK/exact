@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {inBrowser, publishLiteral} from './route-loading/literal-browser.mjs';
-import {prose} from './support/published-pages.mjs';
+import {prose, publishedPages} from './support/published-pages.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 // The browser confirms a Back, or refuses it, when the test says so.
@@ -58,6 +58,357 @@ const focusedName = () => {
 const clickQuietly = name => new Promise(done => {
   [...document.querySelectorAll('a,button')].find(node => node.textContent === name).click();
   requestAnimationFrame(() => requestAnimationFrame(done));
+});
+
+const settled = page => page.evaluate(() => new Promise(done =>
+  requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+
+describe('an autofocus field that an action mounts takes the focus', () => {
+  let dir, sites;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-mounted-field-'));
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    const source = `routes nav:
+  home "/"
+component App:
+  state open = false
+  state edited = 0
+  state other = false
+  state flipped = false
+  state search = ""
+  action toggle:
+    open = !open
+  action choose:
+    open = true
+    focus("other")
+  action edit(row: number):
+    edited = row
+  action check(on: bool):
+    other = on
+  action find(text: string):
+    search = text
+  action flip:
+    flipped = !flipped
+  view:
+    column:
+      button "Toggle" press=toggle
+      button "Choose" press=choose
+      button "Other" id="other"
+      input aria-label="Kept" autofocus=open
+      if open:
+        input aria-label="Disabled" autofocus=true disabled=true
+        column display="none":
+          input aria-label="Hidden" autofocus=true
+        input aria-label="Name" autofocus=true
+        input aria-label="Second" autofocus=true
+      for row in (flipped ? [3, 2, 1] : [1, 2, 3]) key=row:
+        row:
+          if edited == row:
+            input aria-label=\`Row \${row}\` autofocus=true
+          else:
+            button \`Edit \${row}\` press=edit(row)
+      input type="checkbox" aria-label="Else" checked=other change=check
+      if other:
+        input aria-label="Reason" autofocus=true
+      input aria-label="Search" value=search input=find
+      if search != "":
+        input aria-label="Filter" autofocus=true
+      button "Flip" press=flip
+      text "Words"
+`;
+    sites = [false, true].map(dev => publishLiteral(dir, dev ? 'dev' : 'release', source, cli, dev));
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const site of sites) await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+        const focused = () => page.evaluate(focusedName);
+        const press = name => page.getByRole('button', {name, exact: true}).click();
+        const quietly = name => page.evaluate(clickQuietly, name);
+        await open('/');
+        // Some browsers can still apply native autofocus at the next paint on the first mount.
+        const search = page.getByLabel('Search');
+        await search.press('a');
+        await settled(page);
+        await page.keyboard.press('b');
+        expect(await search.inputValue()).toBe('ab');
+        await open('/');
+        await page.evaluate(() => {
+          self.fields = [];
+          document.addEventListener('focusin', ({target}) => {
+            if (target.matches('input')) fields.push(target.ariaLabel);
+          });
+        });
+        for (const visit of ['first', 'second']) {
+          await press('Toggle');
+          await settled(page);
+          expect(await page.evaluate(() => fields.splice(0))).toEqual(['Name']);
+          expect(await focused(), `${visit} mount, past the kept field and those that cannot take it`).toBe('Name');
+          await press('Toggle');
+        }
+        for (const row of [1, 2]) {
+          await press(`Edit ${row}`);
+          expect(await focused()).toBe(`Row ${row}`);
+        }
+        await page.getByLabel('Else').press('Space');
+        expect(await focused(), 'a checkbox gives it up').toBe('Reason');
+
+        await page.getByLabel('Search').pressSequentially('ab');
+        expect(await page.getByLabel('Filter').isVisible()).toBe(true);
+        expect(await focused(), 'a field that the person types in').toBe('Search');
+        await press('Choose');
+        expect(await page.getByLabel('Name').isVisible()).toBe(true);
+        expect(await focused(), 'a target that the action names').toBe('Other');
+
+        await quietly('Toggle');
+        await quietly('Toggle');
+        expect(await page.getByLabel('Name').isVisible()).toBe(true);
+        expect(await focused(), 'a control that the person did not use for this').toBe('Other');
+        await page.getByText('Words').click();
+        await quietly('Flip');
+        expect(await focused(), 'a field that only moves').toBe('body');
+        await quietly('Toggle');
+        await quietly('Toggle');
+        expect(await focused(), 'nothing had the focus').toBe('Name');
+        expect(errors).toEqual([]);
+      });
+    } finally { await browser.close(); }
+  }, 60000);
+});
+
+describe('autofocus during a browser command', () => {
+  const {published} = publishedPages();
+  const manifest = {app: {id: 'dev.example.editor', name: 'Editor'}, web_mounted_references: true};
+  for (const engine of ['chromium', 'firefox', 'webkit']) {
+    published(`mounted dialog targets in ${engine}`, 'mounted-editor', `component App:
+  state editing = false
+  action begin:
+    editing = true
+    showModal("editor")
+  action warn:
+    editing = true
+    showModal("warning")
+  view:
+    column:
+      button "Begin" press=begin
+      button "Warn" press=warn
+      dialog id="editor" aria-label="Editor":
+        button "Stop"
+        if editing:
+          input autofocus=true aria-label="Edit"
+      if editing:
+        dialog id="warning" autofocus=true aria-label="Warning":
+          button "Dismiss"
+`, '/', async page => {
+      await page.getByText('Begin').click();
+      expect(await page.evaluate(focusedName)).toBe('Edit');
+      await page.reload();
+      // Browsers differ on whether a dialog can take focus ahead of its first button.
+      await page.evaluate(() => {
+        document.addEventListener('beforetoggle', e => window.requested = e.target.autofocus,
+          {capture: true, once: true});
+      });
+      await page.getByText('Warn').click();
+      expect(await page.evaluate(() => window.requested)).toBe(true);
+    }, [], {'app.json': JSON.stringify(manifest)}, engine);
+
+    published(`popover target in ${engine}`, 'popover-editor', `routes nav:
+  home "/"
+component App:
+  state editing = false
+  action begin:
+    editing = true
+    showPopover("editor")
+  view:
+    column:
+      button "Previous" aria-label="Previous"
+      button "Begin" press=begin
+      column id="editor" popover="manual":
+        button "Stop"
+        if editing:
+          input autofocus=true aria-label="Edit"
+`, '/', async page => {
+      // A pointer press need not move focus to the button.
+      await page.getByRole('button', {name: 'Previous'}).focus();
+      await page.getByRole('button', {name: 'Begin'}).evaluate(b => b.onmousedown = e => e.preventDefault());
+      await page.getByText('Begin').click();
+      expect(await page.evaluate(focusedName)).toBe('Edit');
+    }, [], {}, engine);
+  }
+
+  const rows = readFileSync(new URL('./workloads/pressure.contract', import.meta.url), 'utf8')
+    .replace('range(200)', 'range(200 + delivered)')
+    .replace('delivered + 1', 'delivered + 5')
+    .replace('state current = 0', 'state current = -5')
+    .replace('button press=choose(i)', 'button autofocus=(i == current) press=choose(i)');
+  published('a batch copies only the requested autofocus attributes', 'batch', rows, '/', async page => {
+    await page.getByTestId('deliver').click();
+    expect(await page.locator('[data-testid^=pick-][autofocus]').allTextContents()).toEqual(['Thread -5']);
+  });
+});
+
+describe('an autofocus field that mounts beside a dialog, a list or a route takes the focus', () => {
+  let dir, sites, transaction;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-mounted-field-'));
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    // A focus command anywhere in the app selects the ordered command queue.
+    transaction = publishLiteral(dir, 'transaction', `routes nav:
+  home "/"
+component App:
+  state editing = false
+  action begin:
+    editing = true
+    showModal("editor")
+  view:
+    column:
+      button "Begin" press=begin
+      dialog id="editor" aria-label="Editor":
+        button "Stop" commandfor="editor" command="close"
+        if editing:
+          input autofocus=true aria-label="Edit"
+`, cli);
+    const source = `keyframes out:
+  to opacity=0
+routes nav:
+  home "/"
+  later "/later"
+component App:
+  state open = false
+  state more = false
+  state prompt = false
+  action dismiss(key: string):
+    if key == "Escape":
+      open = true
+  action shortcut(key: string):
+    if key == "F2":
+      prompt = true
+      showModal("warns")
+  action rename:
+    open = true
+  action act:
+    open = true
+    close("plain")
+  action name:
+    open = true
+    close("plain")
+    focus("other")
+  action done:
+    open = false
+  action extra:
+    more = !more
+  action later:
+    nav = push(nav, "/later")
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=\`\${visit.id}\`:
+          if visit.name == "home":
+            button "Ask" commandfor="plain" command="show-modal"
+            dialog id="plain" aria-label="Plain":
+              button "Rename" keydown=dismiss press=rename commandfor="plain" command="close"
+              button "Act" press=act
+              button "Direct" press=name
+              button "Keep" press=rename
+              button "Cancel" commandfor="plain" command="close"
+            button "Fade" commandfor="fades" command="show-modal"
+            dialog id="fades" aria-label="Fades" -exact-exit-animation="out 40ms linear both":
+              button "Leave" press=rename commandfor="fades" command="close"
+            button "Shortcut" keydown=shortcut
+            button "Warn" commandfor="warns" command="show-modal"
+            dialog id="warns" aria-label="Warns" cancel=rename:
+              button "Stay"
+              if prompt:
+                input autofocus=true aria-label="Confirm"
+            button "Done" press=done
+            button "Other" id="other"
+            button "Later" press=later
+            if open:
+              input aria-label="Name" autofocus=true
+            list virtualized=true height=300 estimated-item-height=40 aria-label="Rows":
+              for i in range(400) key=i:
+                row height=40:
+                  if i == 30:
+                    input aria-label="Cell" autofocus=true
+                  else:
+                    text \`Row \${i}\`
+          else:
+            h1 "Later"
+            button "More" press=extra
+            input aria-label="Title" autofocus=true
+            if more:
+              input aria-label="Extra" autofocus=true
+`;
+    sites = [[false, false], [false, true], [true, false]].map(([shell, dev]) =>
+      publishLiteral(dir, `${shell}-${dev}`, source, cli, dev, {client_shell: shell}));
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      await inBrowser(browser, transaction, 'precommit', async ({page, open, errors}) => {
+        await open('/');
+        await page.getByText('Begin').click();
+        expect(await page.evaluate(focusedName), 'a field added while opening the dialog').toBe('Edit');
+        expect(errors).toEqual([]);
+      });
+      for (const site of sites) await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+        const focused = () => page.evaluate(focusedName);
+        const reaches = name => page.waitForFunction(({source, name}) => (0, eval)(`(${source})`)() === name,
+          {source: focusedName.toString(), name}, {timeout: 5000});
+        const press = name => page.getByRole('button', {name, exact: true}).click();
+        await open('/');
+        for (const [opener, closer] of [['Ask', 'Rename'], ['Ask', 'Act'], ['Ask', 'Rename'], ['Fade', 'Leave']]) {
+          await press(opener);
+          await press(closer);
+          await reaches('Name');
+          await press('Done');
+        }
+        await press('Ask');
+        await page.keyboard.press('Escape');
+        await reaches('Name');
+        await press('Done');
+        await press('Warn');
+        await page.keyboard.press('Escape');
+        await reaches('Name');
+        await press('Done');
+        await press('Ask');
+        await press('Direct');
+        expect(await focused(), 'a target that the action names').toBe('Other');
+        await press('Done');
+        // A pointer click need not focus a button. Use the keyboard to test focus restoration.
+        const enter = name => page.getByRole('button', {name, exact: true}).press('Enter');
+        await page.getByRole('button', {name: 'Shortcut'}).press('F2');
+        expect(await focused(), 'a field added before the queued dialog opens').toBe('Confirm');
+        await page.keyboard.press('Escape');
+        await reaches('Name');
+        await enter('Done');
+        await enter('Ask');
+        await enter('Keep');
+        expect(await focused(), 'a dialog that stays open').toBe('Keep');
+        await enter('Cancel');
+        await settled(page);
+        expect(await focused(), 'the dialog closes later').toBe('Ask');
+
+        await enter('Done');
+        const cell = page.getByLabel('Cell');
+        expect(await cell.count()).toBe(0);
+        await page.getByLabel('Rows').evaluate(list => { list.scrollTop = 1200; });
+        await cell.waitFor();
+        await settled(page);
+        expect(await focused(), 'a row that scrolls into view').toBe('Done');
+
+        await press('Later');
+        await reaches('Title');
+        await press('More');
+        expect(await focused(), 'a press on the later page').toBe('Extra');
+        expect(errors).toEqual([]);
+      });
+    } finally { await browser.close(); }
+  }, 120000);
 });
 
 describe('an autofocus field that replaces the heading of its page takes the focus', () => {
@@ -178,6 +529,32 @@ component App:
           expect(await page.getByLabel('Reply').isVisible()).toBe(true);
           expect(await focused(), `${step} before the field arrives in the same task`).toBe('body');
         }
+
+        await visit('Book');
+        await page.evaluate(() => document.addEventListener('click', e => e.stopPropagation(), {once: true}));
+        await page.getByRole('button', {name: 'Other book'}).press('Enter');
+        await page.evaluate(() => document.activeElement.blur());
+        await load();
+        expect(await focused(), 'an answer after a stopped click').toBe('body');
+
+        // Hold the arrival frame until a second turn has mounted the field.
+        await open('/');
+        await page.waitForFunction(() => document.activeElement.textContent === 'Book');
+        await page.evaluate(() => {
+          const frame = requestAnimationFrame, pending = [];
+          window.requestAnimationFrame = callback => pending.push(callback);
+          window.releaseFrames = () => {
+            window.requestAnimationFrame = frame;
+            pending.forEach(callback => frame(callback));
+          };
+        });
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('h1', {state: 'attached'});
+        await page.getByRole('button', {name: 'Load', exact: true}).press('Enter');
+        expect(await focused(), 'a press before the arrival frame').toBe('Reply');
+        await page.evaluate(() => releaseFrames());
+        await settled(page);
+        expect(await focused()).toBe('Reply');
 
         await visit('Plain');
         await load();

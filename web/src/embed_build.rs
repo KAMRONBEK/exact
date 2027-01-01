@@ -587,6 +587,7 @@ function __faces(doc,signal){{\n\
             adapter.push_str(&script.embedded(plan));
         }
     }
+    adapter.extend(crate::autofocus::embedded(plan));
     if page.boot.widget_press {
         adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));
     }

@@ -521,6 +521,13 @@ pub(crate) fn dom(
             )?;
             runtime.extend(EDGES.lines().map(str::trim_start));
             let mut fill = hook(FILL, "/*press*/", PRESS)?;
+            if crate::autofocus::mounts_later(plan, true) {
+                // Only the ordinary writer translates autofocus into a pending mount.
+                fill.before(
+                    "for(const name in prior){",
+                    "if(attrs.autofocus!==prior.autofocus)return false;",
+                )?;
+            }
             if plan.view_bindings().any(|b| {
                 b.kind == exact_plan::BindingKind::Prop
                     && exact_kernel_style::PropId::from_wire(b.id)

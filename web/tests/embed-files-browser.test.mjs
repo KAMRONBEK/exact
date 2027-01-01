@@ -281,6 +281,16 @@ beforeAll(async () => {
   };
   const app = (name, id, contract, ...flags) => publish(name, {'app.json': JSON.stringify({app: {name, id: `org.example.${id}`}}), 'app.contract': contract}, flags);
   names = {'/fits/': app('fits', 'fits', fits)};
+  names['/editor/'] = app('editor', 'editor', `component App:
+  state editing = false
+  action edit:
+    editing = true
+  view:
+    column:
+      button "Edit" press=edit
+      if editing:
+        input aria-label="Draft" autofocus=true
+`);
   for (const history of ['hash', 'document']) names[`/${history}/`] = app(history, history, addressed, '--history', history);
   names['/windowed/'] = app('windowed', 'windowed', windowed, '--history', 'document');
   for (const [name, ...parts] of versions) names[`/${name}/`] = app(name, name === 'other' ? 'other' : 'shop', named(...parts));
@@ -415,6 +425,18 @@ test.each(['its own origin', 'another origin'])('two apps from folders of %s sho
     host.stop(true);
   }
 }, 60_000);
+
+test('a shadow editor takes focus from its own host after a press', () => beside(async page => {
+  await page.evaluate(async () => {
+    const host = document.body.appendChild(document.createElement('section'));
+    host.tabIndex = 0;
+    (await import('/editor/index.js')).mount(host);
+    host.focus();
+    host.addEventListener('mousedown', event => event.preventDefault());
+  });
+  await page.getByRole('button', {name: 'Edit'}).click();
+  expect(await page.getByLabel('Draft').evaluate(node => node.matches(':focus'))).toBe(true);
+}), 60_000);
 
 test('two versions of an app draw with their own font and sheet', async () => {
   const asked = [], stray = [], store = serve(brands, asked), host = serve({}, stray);
