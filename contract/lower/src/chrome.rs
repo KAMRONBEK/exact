@@ -13,6 +13,7 @@
 //! - Refuses `chrome` on non-route components (`lower-chrome-non-route`).
 
 use crate::{overflow::Overflow, routes, LowerError};
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, BinOp, Expr, File, Node, Span, TemplatePart};
 use std::collections::BTreeMap;
 
@@ -238,7 +239,7 @@ fn attach_route_chrome(
                             span: title.span(),
                             written: true,
                         }],
-                        children: Vec::new(),
+                        children: Nodes::new(),
                         span: decl.span,
                         instance: *instance,
                     },

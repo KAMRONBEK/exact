@@ -2,7 +2,7 @@
 
 use super::{constant_children, plain_svg};
 use crate::keyframes::Limit;
-use contract_syntax::{Expr, Node};
+use contract_syntax::{Expr, Node, Nodes};
 use std::collections::BTreeSet;
 
 /// Maximum number of `<svg>` arms produced by hoisting a non-constant conditional
@@ -62,7 +62,7 @@ fn distribute(
     folded: Vec<(&Node, Option<Limit>)>,
     decide: &mut impl FnMut(&Expr) -> Result<Option<bool>, Limit>,
     arm_owners: &BTreeSet<u32>,
-    wrap_svg: &impl Fn(Vec<Node>) -> Node,
+    wrap_svg: &impl Fn(Nodes) -> Node,
     remaining_splits: &mut usize,
 ) -> Option<Node> {
     let mut choices = folded
@@ -102,8 +102,8 @@ fn distribute(
     Some(Node::When {
         tag: *tag,
         cond: cond.clone(),
-        then: arm(then)?,
-        otherwise: arm(otherwise)?,
+        then: arm(then)?.into(),
+        otherwise: arm(otherwise)?.into(),
         span: *span,
     })
 }

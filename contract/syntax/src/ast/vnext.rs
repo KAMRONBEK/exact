@@ -5,7 +5,7 @@
 //! while multi-file `use` merges carry declarations across files automatically.
 
 use crate::ast::{Action, Attr, Binding, Component, Expr, Node, Param, Stmt, TypeExpr};
-use crate::Span;
+use crate::{Nodes, Span};
 use std::collections::BTreeMap;
 
 /// The start of the name that the compiler gives the action behind `prop: action = noop`. The
@@ -244,7 +244,7 @@ pub struct ViewMatchArm {
     /// Pattern matched by this arm.
     pub pattern: MatchPattern,
     /// Arm view body.
-    pub body: Vec<Node>,
+    pub body: Nodes,
     /// Where.
     pub span: Span,
 }

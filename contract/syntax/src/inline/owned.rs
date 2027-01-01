@@ -122,7 +122,7 @@ pub(super) fn inline_each(
         index,
         list,
         key,
-        body,
+        body: body.into(),
         span: *span,
     };
     local_ids::bind_source(&mut each, source);
@@ -339,7 +339,7 @@ const MAX_COPIES: usize = 4_096;
 pub(super) struct Copies {
     drawn: std::collections::HashSet<(u32, crate::Span)>,
     copies: HashMap<crate::Span, usize>,
-    over: bool,
+    pub(super) over: bool,
 }
 
 impl Copies {
@@ -350,13 +350,32 @@ impl Copies {
 
     /// Count a draw, in the scope of `instance`, of the fill that begins at `span`. Whether
     /// that is one copy too many.
-    pub(super) fn draw(&mut self, instance: u32, span: crate::Span) -> bool {
-        if self.drawn.insert((instance, span)) {
+    pub(super) fn draw(
+        &mut self,
+        instance: u32,
+        span: crate::Span,
+        drawing: &mut [repeats::Drawing],
+    ) -> bool {
+        let first = self.drawn.insert((instance, span));
+        repeats::count(drawing, instance, span, first);
+        if first {
             return false;
         }
         let copies = self.copies.entry(span).or_default();
         *copies += 1;
         *copies >= MAX_COPIES
+    }
+
+    /// Whether these copies reach the limit.
+    pub(super) fn passes(&self, more: &BTreeMap<crate::Span, usize>) -> bool {
+        let so_far = |span| self.copies.get(span).copied().unwrap_or(0);
+        (more.iter()).any(|(span, copies)| so_far(span) + copies >= MAX_COPIES)
+    }
+
+    pub(super) fn add(&mut self, more: &BTreeMap<crate::Span, usize>) {
+        for (&span, copies) in more {
+            *self.copies.entry(span).or_default() += copies;
+        }
     }
 }
 
@@ -386,7 +405,7 @@ impl Ctx<'_> {
         let Some(span) = fill.first().map(Node::span) else {
             return false;
         };
-        let over = self.copies.draw(instance, span);
+        let over = self.copies.draw(instance, span, &mut self.drawing);
         if over {
             self.refuse_copies(span);
         }

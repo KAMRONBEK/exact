@@ -19,6 +19,7 @@ pub(crate) struct CheckedSelection {
 const NODES_BESIDE: usize = 16_384;
 
 /// Whether the selected program can compile while the whole one, which has this view, does.
+/// A shared fill counts at each of its places, because lowering can give each its own nodes.
 pub(super) fn fits_beside(whole: &contract_syntax::Expanded) -> bool {
     let nodes = contract_syntax::Node::walk(&whole.root.view);
     nodes.take(NODES_BESIDE + 1).count() <= NODES_BESIDE

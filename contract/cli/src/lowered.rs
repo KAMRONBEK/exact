@@ -701,19 +701,19 @@ fn compile_file_as_shared<'a>(
                     contract_lower::tags::style,
                     strings,
                 )
-            } else if let Some(out) = holes_out {
+            } else {
                 let (res, holes) = contract_types::check_all_with_holes(
                     file,
                     mapped,
                     contract_lower::tags::style,
                     strings,
                 );
-                for (sp, info) in holes {
-                    out.insert((sp.source_id, sp.line, sp.col, sp.end_col), info);
+                if let Some(out) = holes_out {
+                    for (sp, info) in holes {
+                        out.insert((sp.source_id, sp.line, sp.col, sp.end_col), info);
+                    }
                 }
                 res
-            } else {
-                contract_types::check_all(file, mapped, contract_lower::tags::style, strings)
             };
             let fresh = fresh_result.map_err(|all| {
                 // Reused types where checking again refuses: stale.

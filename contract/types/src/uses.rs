@@ -3,7 +3,7 @@
 //! rather than inside the component it was substituted into.
 
 use super::{checks, err, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError, Types};
-use contract_syntax::{Attr, Component, Expr, File, Node, Param, Span, TypeExpr};
+use contract_syntax::{Attr, Component, Expr, File, Node, Nodes, Param, Span, TypeExpr};
 use std::collections::{BTreeSet, HashMap};
 
 /// The declaration applies even if every caller supplies both props explicitly.
@@ -435,7 +435,7 @@ fn walk_uses_each(
 #[allow(clippy::too_many_arguments)]
 fn walk_uses_match(
     subject: &Expr,
-    some: &(String, Vec<Node>),
+    some: &(String, Nodes),
     none: &[Node],
     scope: &Scope,
     types: &Types,

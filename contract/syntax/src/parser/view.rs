@@ -105,8 +105,8 @@ impl Parser<'_> {
             let node = Node::When {
                 tag: 0,
                 cond,
-                then,
-                otherwise,
+                then: then.into(),
+                otherwise: otherwise.into(),
                 span,
             };
             let Some(previous) = earlier.pop() else {
@@ -215,7 +215,7 @@ impl Parser<'_> {
             index,
             list: list.clone(),
             key,
-            body,
+            body: body.into(),
             span,
         };
         let has_empty_clause = self.at_ident("empty")
@@ -316,8 +316,8 @@ impl Parser<'_> {
             Cases::Option(some, none) => Node::Match {
                 tag: 0,
                 subject,
-                some,
-                none,
+                some: (some.0, some.1.into()),
+                none: none.into(),
                 span,
             },
             Cases::Listed(cases) => Node::MatchArms {
@@ -328,7 +328,7 @@ impl Parser<'_> {
                     .into_iter()
                     .map(|(pattern, body, span)| ViewMatchArm {
                         pattern,
-                        body,
+                        body: body.into(),
                         span,
                     })
                     .collect(),
@@ -383,7 +383,7 @@ impl Parser<'_> {
         let call = Node::Use {
             name: word,
             args,
-            children,
+            children: children.into(),
             span,
         };
         out.push(match key {
@@ -394,7 +394,7 @@ impl Parser<'_> {
                 index: None,
                 list: Expr::List(vec![Expr::Bool(true, span)], span),
                 key,
-                body: vec![call],
+                body: vec![call].into(),
                 span,
             },
         });

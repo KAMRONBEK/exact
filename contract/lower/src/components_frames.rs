@@ -990,6 +990,8 @@ pub(crate) fn reachable_component_uses(
 /// Link each selectively inlined use to the same child of the same checked
 /// instance. Retaining a use can remove a whole subtree from the traversal. With `pruned`, a
 /// slot's fill can lose a use in one of its copies only, so each one left can be any of them.
+/// Places that share an instance in `full` ([`Expanded::repeats`]) each have their own in
+/// `selected`, which can be any of those that stand there.
 fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<Vec<usize>> {
     fn children(ex: &Expanded) -> Vec<BTreeMap<(&str, Span), Vec<usize>>> {
         let mut children = vec![BTreeMap::<(&str, Span), Vec<usize>>::new(); ex.instances.len()];
@@ -1013,11 +1015,19 @@ fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<
             let parents = &corresponding[parent];
             let same = parents.iter().filter_map(|&at| checked[at].get(component));
             let originals: Vec<usize> = same.flatten().copied().collect();
-            let paired = parents.len() == 1 && siblings.len() == originals.len();
+            // At each parent, the call stands as often as the children selected for it.
+            let complete = !parents.is_empty()
+                && parents.iter().all(|&at| {
+                    let places = checked[at].get(component).into_iter().flatten();
+                    let places: usize = places.map(|&child| full.times(child)).sum();
+                    places == siblings.len() * full.times(at)
+                });
+            let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
+            let any = pruned || complete && full.repeats;
             for (i, &child) in siblings.iter().enumerate() {
                 if paired {
                     corresponding[child].push(originals[i]);
-                } else if pruned {
+                } else if any {
                     corresponding[child].clone_from(&originals);
                 }
             }
@@ -1041,10 +1051,20 @@ pub(crate) fn project_types(
     selected: &Expanded,
     pruned: bool,
 ) -> Result<Option<contract_types::Types>, ()> {
-    if !has_lifted(full) && !has_lifted(selected) {
+    let lifted = has_lifted(full) || has_lifted(selected);
+    let surfaces = types.components[0].has_surfaces();
+    if !lifted && !surfaces {
         return Ok(None);
     }
     let instances = checked_instances(full, selected, pruned);
+    let placed = surfaces.then(|| {
+        let mut types = types.clone();
+        types.components[0].place_surfaces(&instances);
+        types
+    });
+    if !lifted {
+        return Ok(placed);
+    }
     type Row<'a> = (&'a str, Span, u32);
     fn key((name, span, _): Row<'_>, owner: usize) -> (&str, Span, usize) {
         let name = name
@@ -1143,9 +1163,9 @@ pub(crate) fn project_types(
         && kept_order(&request_ids, root.resources.len())
         && kept_order(&mutation_ids, root.mutations.len())
     {
-        return Ok(None);
+        return Ok(placed);
     }
-    let mut projected = types.clone();
+    let mut projected = placed.unwrap_or_else(|| types.clone());
     let target = &mut projected.components[0];
     target.slots = pick(&root.slots, &slots);
     target.actions = action_ids

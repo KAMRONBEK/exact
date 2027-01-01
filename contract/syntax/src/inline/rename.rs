@@ -48,7 +48,7 @@ pub(crate) fn rename_nodes(
                         written: a.written,
                     })
                     .collect(),
-                children: rename_nodes(children, map, n, discarded_slots),
+                children: rename_nodes(children, map, n, discarded_slots).into(),
                 span: *span,
                 instance: *instance,
             },
@@ -69,7 +69,7 @@ pub(crate) fn rename_nodes(
                         .into_iter()
                         .collect()
                 } else {
-                    rename_nodes(children, map, n, discarded_slots)
+                    rename_nodes(children, map, n, discarded_slots).into()
                 },
                 span: *span,
             },
@@ -83,8 +83,8 @@ pub(crate) fn rename_nodes(
             } => Node::When {
                 tag: *tag,
                 cond: renamed_locals(cond, map),
-                then: rename_nodes(then, map, n, discarded_slots),
-                otherwise: rename_nodes(otherwise, map, n, discarded_slots),
+                then: rename_nodes(then, map, n, discarded_slots).into(),
+                otherwise: rename_nodes(otherwise, map, n, discarded_slots).into(),
                 span: *span,
             },
             Node::Each {
@@ -110,7 +110,7 @@ pub(crate) fn rename_nodes(
                     index,
                     list: renamed_locals(list, map),
                     key: renamed_locals(key, &inner),
-                    body: rename_nodes(body, &inner, n, discarded_slots),
+                    body: rename_nodes(body, &inner, n, discarded_slots).into(),
                     span: *span,
                 }
             }
@@ -127,8 +127,11 @@ pub(crate) fn rename_nodes(
                 Node::Match {
                     tag: *tag,
                     subject: renamed_locals(subject, map),
-                    some: (fresh, rename_nodes(&some.1, &inner, n, discarded_slots)),
-                    none: rename_nodes(none, map, n, discarded_slots),
+                    some: (
+                        fresh,
+                        rename_nodes(&some.1, &inner, n, discarded_slots).into(),
+                    ),
+                    none: rename_nodes(none, map, n, discarded_slots).into(),
                     span: *span,
                 }
             }

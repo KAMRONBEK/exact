@@ -2,6 +2,7 @@
 //! toolbar buttons (LLP 1252, "System buttons in a native header").
 
 use crate::{controls, err, menus::BUTTON_ROLE, LowerError, Lowerer};
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, Node, Span};
 use contract_types::{Scope, Ty};
 
@@ -61,7 +62,7 @@ impl Lowerer<'_> {
                 tag: "text".into(),
                 positional: vec![words.value.clone()],
                 attrs: Vec::new(),
-                children: Vec::new(),
+                children: Nodes::new(),
                 span,
                 instance,
             });

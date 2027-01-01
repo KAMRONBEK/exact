@@ -421,8 +421,8 @@ pub(super) fn over(
         } => Node::When {
             tag: *tag,
             cond: cond.clone(),
-            then: all(then, f)?,
-            otherwise: all(otherwise, f)?,
+            then: all(then, f)?.into(),
+            otherwise: all(otherwise, f)?.into(),
             span: *span,
         },
         Node::Each {
@@ -439,7 +439,7 @@ pub(super) fn over(
             index: index.clone(),
             list: list.clone(),
             key: key.clone(),
-            body: all(body, f)?,
+            body: all(body, f)?.into(),
             span: *span,
         },
         Node::Match {
@@ -451,8 +451,8 @@ pub(super) fn over(
         } => Node::Match {
             tag: *tag,
             subject: subject.clone(),
-            some: (some.0.clone(), all(&some.1, f)?),
-            none: all(none, f)?,
+            some: (some.0.clone(), all(&some.1, f)?.into()),
+            none: all(none, f)?.into(),
             span: *span,
         },
         Node::MatchArms {
@@ -470,7 +470,7 @@ pub(super) fn over(
                 .map(|arm| {
                     Ok(contract_syntax::ast::vnext::ViewMatchArm {
                         pattern: arm.pattern.clone(),
-                        body: all(&arm.body, f)?,
+                        body: all(&arm.body, f)?.into(),
                         span: arm.span,
                     })
                 })
@@ -485,12 +485,12 @@ pub(super) fn over(
         } => Node::Let {
             name: name.clone(),
             value: value.clone(),
-            body: all(body, f)?,
+            body: all(body, f)?.into(),
             span: *span,
         },
         Node::WithStyle { attrs, body, span } => Node::WithStyle {
             attrs: attrs.clone(),
-            body: all(body, f)?,
+            body: all(body, f)?.into(),
             span: *span,
         },
         Node::Use { .. }

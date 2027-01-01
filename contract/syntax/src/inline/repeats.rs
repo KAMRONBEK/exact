@@ -1,0 +1,227 @@
+//! One expansion of a fill for the places that differ only in which arm of its component they are.
+//!
+//! The fill's nodes, scope and providers are those of the call, so a later draw differs from the
+//! first only in what stands around it. When that says nothing to the fill, the later draw holds
+//! the lists of nodes of the first ([`crate::Nodes`]), with its names, tags and instances. Two
+//! draws that one instance can show at the same time are never one, because a check can compare
+//! the states of both. Lowering needs an instance for each place. It expands such a page again
+//! ([`Expanded::repeats`]).
+
+use super::owned::{framed_row, keyed_mount};
+use super::{Ctx, Expanded, Gate, Owner};
+use crate::{Node, Span};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+/// The draws of one call's fill, by the slot's name.
+pub(super) type Draws = RefCell<BTreeMap<Option<String>, Rc<Drawn>>>;
+
+/// What an expansion reads of the place where it draws a fill.
+#[derive(PartialEq)]
+struct Place {
+    flags: [bool; 11],
+    /// The outlet arm around it, and whether the fill is directly in it.
+    visit: Option<(String, u32, usize, bool)>,
+    /// The owner of what the fill declares, if a request shares that owner.
+    asks: Option<Owner>,
+}
+
+/// What the work that a place can refuse or move has added so far.
+#[derive(PartialEq)]
+struct Work([usize; 9]);
+
+/// The first draw of a fill.
+pub(super) struct Drawn {
+    place: Place,
+    /// The paths of the places that hold these nodes. Each two [`exclude`] each other.
+    paths: RefCell<Vec<Path>>,
+    depth: (u32, usize),
+    nodes: Vec<Node>,
+    tags: u32,
+    names: u32,
+    sites: usize,
+    instances: Range<usize>,
+    /// How often each of these instances stands in this draw.
+    times: Vec<usize>,
+    copies: BTreeMap<Span, usize>,
+}
+
+/// A draw that later ones can repeat.
+pub(super) struct Drawing {
+    place: Place,
+    work: Work,
+    tags: u32,
+    names: u32,
+    sites: usize,
+    /// The first instance that this draw makes.
+    instance: usize,
+    /// How many copies of each fill another such draw would add.
+    copies: BTreeMap<Span, usize>,
+}
+
+/// The arms around a place, each with whether it is one of an `if` or a `match`.
+type Path = Vec<(Owner, bool)>;
+
+/// Whether two places are in different arms of one region, with no list between it and them.
+/// What a fill declares then stands in the same rows at both. In a list, two rows can show both
+/// places, so that region must also be the one that owns what the fill declares.
+fn exclude(a: &Path, b: &Path) -> bool {
+    let common = a.iter().zip(b).take_while(|(a, b)| a.0 == b.0).count();
+    let in_list = a[..common].iter().any(|&(_, chosen)| !chosen);
+    let (a, b) = (&a[common..], &b[common..]);
+    let (Some((Owner::Arm { tag, .. }, _)), Some((Owner::Arm { tag: other, .. }, _))) =
+        (a.first(), b.first())
+    else {
+        return false;
+    };
+    let direct = a.len() == 1 && b.len() == 1;
+    tag == other && (direct || !in_list && a.iter().chain(b).all(|&(_, chosen)| chosen))
+}
+
+/// Count a draw in the draws around it. It is a copy in a repeated one, unless its own scope
+/// begins there and this is the first draw in that scope.
+pub(super) fn count(drawing: &mut [Drawing], instance: u32, span: Span, first: bool) {
+    for draw in drawing {
+        if !first || (instance as usize) < draw.instance {
+            *draw.copies.entry(span).or_default() += 1;
+        }
+    }
+}
+
+impl Ctx<'_> {
+    /// Whether a draw can hold the nodes of an earlier one in this expansion.
+    pub(super) fn repeats_fill(&self, name: &str) -> bool {
+        self.mode.repeats() && self.parts_fill(name)
+    }
+
+    fn place(&self) -> Place {
+        let owner = self.arms.last().copied().unwrap_or(Owner::Instance);
+        Place {
+            flags: [
+                self.in_element,
+                self.popover_child,
+                self.first_root,
+                self.tabs,
+                self.virtual_panel,
+                self.row_blocked,
+                self.row.is_some(),
+                self.gates.is_empty(),
+                self.fixed_panel(),
+                keyed_mount(self),
+                framed_row(self),
+            ],
+            visit: self.route_entry.as_ref().map(|visit| {
+                let direct = visit.depth == self.gates.len();
+                let entry = visit.entry.clone();
+                (entry, visit.parent_instance, visit.depth, direct)
+            }),
+            asks: (self.requests.values().any(|&(of, _)| of == owner)).then_some(owner),
+        }
+    }
+
+    fn path_of_arms(&self) -> Path {
+        let chosen = |gate: &Gate| matches!(gate, Gate::Shown(_) | Gate::Option);
+        let arms = self.arms.iter().zip(&self.gates);
+        arms.map(|(&arm, gate)| (arm, chosen(gate))).collect()
+    }
+
+    fn work(&self) -> Work {
+        Work([
+            self.lifted_work(),
+            self.requests.len(),
+            self.framed_tasks.len(),
+            self.framed_task_calls.len(),
+            self.task_frames.len(),
+            self.errors.len(),
+            self.missing_injects.len(),
+            self.shown.len(),
+            self.bodies.len(),
+        ])
+    }
+
+    /// Draw `slot` as `drawn` did, unless this place differs for it. A page that passes a limit
+    /// here is expanded further, so that it stops where it would without this.
+    #[inline(never)]
+    pub(super) fn repeat(&mut self, drawn: &Drawn, out: &mut Vec<Node>) -> bool {
+        let deeper = self.depth > drawn.depth.0 || self.site_depth > drawn.depth.1;
+        if deeper || self.place() != drawn.place || self.copies.passes(&drawn.copies) {
+            return false;
+        }
+        let path = self.path_of_arms();
+        if !drawn.paths.borrow().iter().all(|p| exclude(p, &path)) {
+            return false;
+        }
+        let ahead = self.sites <= super::ahead::LOOK_AHEAD
+            && self.sites + drawn.sites > super::ahead::LOOK_AHEAD;
+        if ahead && self.look_ahead() {
+            return true;
+        }
+        drawn.paths.borrow_mut().push(path);
+        self.copies.add(&drawn.copies);
+        for draw in &mut self.drawing {
+            for (&span, copies) in &drawn.copies {
+                *draw.copies.entry(span).or_default() += copies;
+            }
+        }
+        self.repeats = true;
+        self.sites += drawn.sites;
+        self.repeated += drawn.sites;
+        self.next_tag += drawn.tags;
+        *self.counter += drawn.names;
+        self.times.resize(self.instances.len(), 1);
+        for (times, more) in self.times[drawn.instances.clone()]
+            .iter_mut()
+            .zip(&drawn.times)
+        {
+            *times += more;
+        }
+        out.extend_from_slice(&drawn.nodes);
+        true
+    }
+
+    #[inline(never)]
+    pub(super) fn begin_draw(&mut self) {
+        let drawing = Drawing {
+            place: self.place(),
+            work: self.work(),
+            tags: self.next_tag,
+            names: *self.counter,
+            sites: self.sites,
+            instance: self.instances.len(),
+            copies: BTreeMap::new(),
+        };
+        self.drawing.push(drawing);
+    }
+
+    /// The draw that [`Self::begin_draw`] began, if another place can repeat it.
+    #[inline(never)]
+    pub(super) fn end_draw(&mut self, nodes: &[Node]) -> Option<Rc<Drawn>> {
+        let draw = self.drawing.pop().expect("a draw began");
+        if self.copies.over || draw.work != self.work() {
+            return None;
+        }
+        let instances = draw.instance..self.instances.len();
+        self.times.resize(self.instances.len(), 1);
+        Some(Rc::new(Drawn {
+            place: draw.place,
+            paths: RefCell::new(vec![self.path_of_arms()]),
+            depth: (self.depth, self.site_depth),
+            nodes: nodes.to_vec(),
+            tags: self.next_tag - draw.tags,
+            names: *self.counter - draw.names,
+            sites: self.sites - draw.sites,
+            times: self.times[instances.clone()].to_vec(),
+            instances,
+            copies: draw.copies,
+        }))
+    }
+}
+
+impl Expanded {
+    /// At how many places instance `at` stands.
+    pub fn times(&self, at: usize) -> usize {
+        self.times.get(at).copied().unwrap_or(1)
+    }
+}

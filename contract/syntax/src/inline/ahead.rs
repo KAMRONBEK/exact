@@ -180,7 +180,7 @@ impl<'a> Walk<'_, 'a> {
 
     fn draw(&mut self, first: Option<Span>, caller: &Frame<'a, '_>) -> Result<(), Span> {
         match first {
-            Some(span) if self.copies.draw(caller.instance, span) => Err(span),
+            Some(span) if self.copies.draw(caller.instance, span, &mut []) => Err(span),
             _ => Ok(()),
         }
     }
@@ -244,7 +244,7 @@ component Named:
             [] => expand_checked(&file, false),
             kept => {
                 let kept: BTreeSet<_> = kept.iter().map(|&name| name.to_owned()).collect();
-                expand_checked_selective(&file, true, &kept)
+                expand_checked_selective(&file, true, &kept, true)
             }
         }
     }

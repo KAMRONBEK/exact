@@ -9,6 +9,7 @@
 use crate::labelled_by::untyped;
 use crate::LowerError;
 use contract_syntax::inline::settled;
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, Expanded, Expr, Node, Owner, Span, Stmt, UnOp};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -707,7 +708,7 @@ impl crate::Lowerer<'_> {
             tag: "image".into(),
             positional: vec![Expr::Str("symbol:sf/chevron.down".into(), span)],
             attrs: Vec::new(),
-            children: Vec::new(),
+            children: Nodes::new(),
             instance,
             span,
         };
@@ -753,8 +754,8 @@ impl crate::Lowerer<'_> {
                 // No authored slot can refer to this generated region.
                 tag: u32::MAX,
                 cond: cond.clone(),
-                then,
-                otherwise,
+                then: then.into(),
+                otherwise: otherwise.into(),
                 span,
             });
         } else {

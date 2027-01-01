@@ -36,6 +36,14 @@ impl<T: VisitSpans> VisitSpans for Vec<T> {
     }
 }
 
+impl VisitSpans for crate::Nodes {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        for item in self {
+            item.visit_spans(visit);
+        }
+    }
+}
+
 impl<T: VisitSpans> VisitSpans for Option<T> {
     fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
         if let Some(item) = self {

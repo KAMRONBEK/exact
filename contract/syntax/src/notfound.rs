@@ -130,7 +130,7 @@ fn wrap(nodes: &mut [Node], routes: &RoutesDecl) -> bool {
                 if let Node::When { otherwise, .. } = &mut screen {
                     *otherwise = std::mem::take(body);
                 }
-                *body = vec![screen];
+                *body = vec![screen].into();
                 wrapped = true;
             }
             continue;

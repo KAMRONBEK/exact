@@ -729,7 +729,7 @@ fn disclosed(node: &Node, separated: bool, class: ClassRows<'_>, mut sheet: Vec<
             tag: "column".into(),
             positional: Vec::new(),
             attrs,
-            children: content,
+            children: content.into(),
             span,
             instance: *instance,
         });
@@ -894,7 +894,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
             positional: positional.clone(),
             attrs: rows,
             children: if stack {
-                stack_lines(children, &class.written(attrs))
+                stack_lines(children, &class.written(attrs)).into()
             } else {
                 children.clone()
             },

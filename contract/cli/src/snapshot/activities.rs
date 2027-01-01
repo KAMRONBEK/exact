@@ -334,7 +334,7 @@ pub(super) fn compile_file(
         .view
         .remove(0);
     if let Node::Element { children, .. } = &mut container {
-        *children = std::mem::take(&mut root.view);
+        *children = std::mem::take(&mut root.view).into();
     }
     root.view.push(container);
     let (plan, sites) = super::entry::compile_file(

@@ -515,7 +515,7 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 
 ### A build is slow or runs out of memory
 
-Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches copies them twice, and ten of those around each other copy the innermost view 1,024 times. Add `--progress` to see how far a build gets:
+Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check reads such a view once for all its places. A plan needs a copy for each place where the components can't share a body. Add `--progress` to see how far a build gets:
 
 ```sh
 contract build app.contract --target web --json --progress 2> progress.txt
@@ -531,14 +531,14 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"check","ms":94,"nodes":100,"
 - `phase` is written when a phase begins and `ended` when it ends. A `phase` without its `ended` was still running.
 - `ms` is how long the phase took, and `rss_mib` is the memory of the whole process at that line, in MiB. Windows leaves out `rss_mib`. macOS starts `ps` to read it for each line, so a phase that writes several lines takes a little longer there.
 - `routes` counts the rows of `routes`, and `screens` counts those that open a component. `arms` is how many copies of screens the `outlet` holds. Routes that open one screen in the same way share an arm.
-- `nodes`, `instances` and `resources` are the size of the view after a phase, with every copy counted.
+- `nodes`, `instances` and `resources` are the size of the view that the compiler holds after a phase. After `check`, `children` that one call draws in several branches count once. After `lower`, every copy in the plan counts.
 
 The phases come in this order. `inputs` and `select` run inside `admit`. A phase can be missing or come more than once.
 
 | Phase | Work |
 | --- | --- |
 | `load` | Reads the files. |
-| `check` | Copies every component into its calls and checks the types. |
+| `check` | Copies every component into its calls and checks the types. `children` in several branches are copied once. |
 | `analyze` | Checks the rules that need the whole app. |
 | `evaluate` | Runs asserts and lists the pages of `pages=`. |
 | `rewrite` | Changes the view for `chrome`, `a11y-merge` or a `var(--token)` that a component passes on. |
@@ -553,6 +553,12 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 | `encode` | Writes the files. |
 | `selected` | Compiles the app for one platform when that waits for the whole app. It contains the phases from `check` to `finish`. |
 
-If `check` ends with far more `nodes` than your source has, look at the last line that has `components` and `fills`. It names the components with the most copies and the lines that were copied most. A line with `site_product`, before `check`, names the nested calls that multiply. When two branches differ only in style, draw `children` once and put the condition on the attribute, as in `column padding=(wide ? 24 : 12):`.
+A line with `components` and `fills` tells what multiplies. For four `Frame`s around each other that each draw `children` in two branches, `check` writes this:
 
-A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, the second waits until the first has given its memory back. Its lines then stand between the `phase` and the `ended` of `selected`.
+```text
+EXACT_FRAMING_PROGRESS {"provisional":true,"expanded":"App","sites":78,"held":15,"instances":32,"components":[{"name":"Counter","instances":16},{"name":"Frame","instances":15}],"fills":[{"source_id":0,"line":9,"col":15,"copies":15},{"source_id":0,"line":8,"col":13,"copies":7},{"source_id":0,"line":7,"col":11,"copies":3},{"source_id":0,"line":6,"col":9,"copies":1}],"rss_mib":57}
+```
+
+`sites` counts the places on the page and `held` those with nodes of their own. `components` has the components with the most places, and `fills` the lines that were drawn most often. If `sites` is far more than your source has, later phases can need that many copies. A line with `site_product`, before `check`, names the nested calls that multiply. When two branches differ only in style, draw `children` once and put the condition on the attribute, as in `column padding=(wide ? 24 : 12):`.
+
+A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, with `children` counted in every branch that draws them, the second waits until the first has given its memory back. The `nodes` after `check` can be far fewer, because they count such `children` once. Its lines then stand between the `phase` and the `ended` of `selected`.

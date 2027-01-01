@@ -5,6 +5,7 @@ use crate::ast::{
     Attr, BinOp, Expr, File, IdCarrier, Node, Placeholder, RouteDecl, RoutesDecl, TemplatePart,
     TypeExpr, UnOp,
 };
+use crate::Nodes;
 use crate::{Span, VisitSpans};
 use std::collections::BTreeSet;
 
@@ -279,12 +280,12 @@ pub fn expand_outlets(file: &File, view: &[Node]) -> Option<Vec<Node>> {
         }
         [root @ (Node::Element { .. } | Node::Use { .. })] => {
             let span = root.span();
-            *otherwise = vec![root.clone()];
+            *otherwise = vec![root.clone()].into();
             *root = Node::Element {
                 tag: "column".into(),
                 positional: Vec::new(),
                 attrs: Vec::new(),
-                children: vec![held],
+                children: vec![held].into(),
                 span,
                 instance: 0,
             };
@@ -426,7 +427,7 @@ fn build_outlet(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node> {
             return vec![Node::Use {
                 name: shell_name.clone(),
                 args: Vec::new(),
-                children: inner,
+                children: inner.into(),
                 span,
             }];
         }
@@ -565,17 +566,18 @@ fn build_split_empty_nodes(
             children: vec![Node::Use {
                 name: comp_name,
                 args: Vec::new(),
-                children: Vec::new(),
+                children: Nodes::new(),
                 span,
-            }],
+            }]
+            .into(),
             span,
             instance: 0,
         };
         out.push(Node::When {
             tag: 0,
             cond,
-            then: vec![placeholder],
-            otherwise: Vec::new(),
+            then: vec![placeholder].into(),
+            otherwise: Nodes::new(),
             span,
         });
     }
@@ -605,7 +607,7 @@ fn build_pending_outlet_node(routes: &RoutesDecl, span: Span) -> Node {
             Some(name) => vec![Node::Use {
                 name,
                 args: Vec::new(),
-                children: Vec::new(),
+                children: Nodes::new(),
                 span,
             }],
             None => Vec::new(),
@@ -627,7 +629,7 @@ fn build_pending_outlet_node(routes: &RoutesDecl, span: Span) -> Node {
                     written: false,
                 },
             ],
-            children,
+            children: children.into(),
             span,
             instance: 0,
         }]
@@ -640,8 +642,8 @@ fn build_pending_outlet_node(routes: &RoutesDecl, span: Span) -> Node {
             fallback = vec![Node::When {
                 tag: 0,
                 cond: top_is(routes, rname, span),
-                then: wrap(Some(comp)),
-                otherwise: fallback,
+                then: wrap(Some(comp)).into(),
+                otherwise: fallback.into(),
                 span,
             }];
         }
@@ -650,8 +652,8 @@ fn build_pending_outlet_node(routes: &RoutesDecl, span: Span) -> Node {
     Node::When {
         tag: 0,
         cond: Expr::Ident(ROUTE_HOLD_SLOT.into(), span),
-        then: then_body,
-        otherwise: Vec::new(),
+        then: then_body.into(),
+        otherwise: Nodes::new(),
         span,
     }
 }
@@ -706,7 +708,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
             index,
             list: stack,
             key,
-            body: arms,
+            body: arms.into(),
             span,
         };
         let mut attrs = vec![
@@ -752,7 +754,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
             tag: "column".into(),
             positional: Vec::new(),
             attrs,
-            children: panel_children,
+            children: panel_children.into(),
             span,
             instance: 0,
         };
@@ -770,7 +772,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
                 "name".into(),
                 span,
             ),
-            body: vec![panel],
+            body: vec![panel].into(),
             span,
         }]
     } else {
@@ -781,7 +783,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
             index,
             list: stack,
             key,
-            body: arms,
+            body: arms.into(),
             span,
         });
         nodes.extend(empty_nodes);
@@ -949,8 +951,8 @@ fn build_route_arms(
         let when = |cond, page| Node::When {
             tag: 0,
             cond,
-            then: vec![page],
-            otherwise: Vec::new(),
+            then: vec![page].into(),
+            otherwise: Nodes::new(),
             span,
         };
         let mut cond = visits_any(ROUTE_ENTRY_VAR, &rows, span);
@@ -985,13 +987,13 @@ fn build_route_arms(
                 index: None,
                 list: Expr::Call("slice".into(), vec![stack.clone(), at(0.), at(1.)], span),
                 key: stack_key_expr(file, routes, span),
-                body: entry_arms,
+                body: entry_arms.into(),
                 span,
             };
             page = Node::Use {
                 name: ROUTE_GROUP.into(),
                 args: Vec::new(),
-                children: vec![when(cond.clone(), page), next],
+                children: vec![when(cond.clone(), page), next].into(),
                 span,
             };
             cond = Expr::Binary(BinOp::Or, Box::new(cond), Box::new(detached), span);
@@ -1081,15 +1083,15 @@ fn route_page(file: &File, routes: &RoutesDecl, row: &RouteDecl, children: &[&Ro
     let page = Node::Use {
         args: route_component_args(file, row, &name, children),
         name,
-        children: Vec::new(),
+        children: Nodes::new(),
         span,
     };
     match not_refused(file, routes, row, ROUTE_ENTRY_VAR) {
         Some(cond) => Node::When {
             tag: 0,
             cond,
-            then: vec![page],
-            otherwise: Vec::new(),
+            then: vec![page].into(),
+            otherwise: Nodes::new(),
             span,
         },
         None => page,

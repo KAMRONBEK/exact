@@ -17,6 +17,7 @@ use super::*;
 use crate::ast::vnext::{
     EnumVocab, OutcomeVariant, RefinementKind, RefinementTarget, ScalarRefinement, STYLE_LIST_ATTR,
 };
+use crate::Nodes;
 
 /// Format a float cleanly without trailing `.0` for CSS unit strings (`14px`, `1.5rem`).
 pub(super) fn format_unit_number(n: f64) -> String {
@@ -121,7 +122,7 @@ impl Parser<'_> {
             out.push(Node::Let {
                 name,
                 value,
-                body,
+                body: body.into(),
                 span,
             });
             Ok(())
@@ -823,8 +824,8 @@ impl Parser<'_> {
                 Box::new(Expr::Number(0.0, span)),
                 span,
             ),
-            then: empty_body,
-            otherwise: vec![each_node],
+            then: empty_body.into(),
+            otherwise: vec![each_node].into(),
             span,
         }
     }
@@ -893,7 +894,7 @@ impl Parser<'_> {
             name: sec_name,
             attrs,
             when,
-            body,
+            body: body.into(),
             span,
         });
         Ok(())
@@ -914,7 +915,11 @@ impl Parser<'_> {
         }
         self.eat_block_colon_newline()?;
         let body = self.view_block()?;
-        out.push(Node::WithStyle { attrs, body, span });
+        out.push(Node::WithStyle {
+            attrs,
+            body: body.into(),
+            span,
+        });
         Ok(())
     }
 
@@ -950,7 +955,7 @@ impl Parser<'_> {
                     tag: "text".into(),
                     positional: vec![positional.remove(0)],
                     attrs: Vec::new(),
-                    children: Vec::new(),
+                    children: Nodes::new(),
                     span,
                     instance: 0,
                 },
@@ -963,7 +968,7 @@ impl Parser<'_> {
             tag,
             positional,
             attrs,
-            children: std::mem::take(children),
+            children: std::mem::take(children).into(),
             span,
             instance: 0,
         });

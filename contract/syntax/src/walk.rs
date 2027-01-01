@@ -6,6 +6,7 @@
 
 use crate::ast::{Attr, EnumMatchArm, Expr, Node, Stmt, TemplatePart, ViewMatchArm};
 use crate::stack::Stack;
+use crate::Nodes;
 
 /// The names a node or an expression binds over one list or operand under
 /// it: a `for`'s item and position over its body, a `match`'s `some(x)` or
@@ -110,16 +111,16 @@ pub enum ScopedChildListsMut<'a> {
     /// Fixed 0..=2 mutable child lists.
     Fixed {
         /// First child list.
-        first: Option<(&'a mut Vec<Node>, Binds<'a>)>,
+        first: Option<(&'a mut Nodes, Binds<'a>)>,
         /// Second child list.
-        second: Option<(&'a mut Vec<Node>, Binds<'a>)>,
+        second: Option<(&'a mut Nodes, Binds<'a>)>,
     },
     /// Multi-arm match mutable child lists.
     Arms(std::slice::IterMut<'a, ViewMatchArm>),
 }
 
 impl<'a> Iterator for ScopedChildListsMut<'a> {
-    type Item = (&'a mut Vec<Node>, Binds<'a>);
+    type Item = (&'a mut Nodes, Binds<'a>);
 
     fn next(&mut self) -> Option<Self::Item> {
         match self {
@@ -313,6 +314,21 @@ impl Node {
         Walk {
             stack: Stack::new(nodes),
         }
+    }
+
+    /// [`Node::walk`], where a list of nodes that several places share comes once.
+    pub fn walk_once(nodes: &[Node]) -> impl Iterator<Item = &Node> {
+        let mut seen = std::collections::HashSet::new();
+        let mut pending: Vec<_> = nodes.iter().rev().collect();
+        std::iter::from_fn(move || {
+            let node = pending.pop()?;
+            for list in node.child_lists().rev() {
+                if !list.is_empty() && seen.insert(list.as_ptr()) {
+                    pending.extend(list.iter().rev());
+                }
+            }
+            Some(node)
+        })
     }
 }
 

@@ -35,8 +35,13 @@ impl Ctx<'_> {
 
     fn write_counts(&self, event: &str) {
         let mut uses = BTreeMap::<&str, usize>::new();
-        for instance in self.instances.iter().skip(1) {
-            *uses.entry(&instance.component).or_default() += 1;
+        let mut places = 0;
+        for (at, instance) in self.instances.iter().enumerate() {
+            let times = self.times.get(at).copied().unwrap_or(1);
+            places += times;
+            if at > 0 {
+                *uses.entry(&instance.component).or_default() += times;
+            }
         }
         let components = most(uses, |name| format!("\"name\":\"{name}\",\"instances\""));
         let copied = self.copies.copied().map(|(at, copies)| {
@@ -46,7 +51,8 @@ impl Ctx<'_> {
         let fills = most(copied, |(source, line, col)| {
             format!("\"source_id\":{source},\"line\":{line},\"col\":{col},\"copies\"")
         });
-        let counts = [("sites", self.sites), ("instances", self.instances.len())];
+        let held = self.sites - self.repeated;
+        let counts = [("sites", self.sites), ("held", held), ("instances", places)];
         let rest = format!(",\"components\":[{components}],\"fills\":[{fills}]");
         record(event, &self.path[0], &counts, &rest);
     }

@@ -1046,6 +1046,56 @@ fn constant_templates_and_strings_resolve_to_the_same_transform_target() {
     }
 }
 
+/// The checks can hold a fill once for several places. `Row` has a shared body, so that the
+/// warnings read the view of the checks.
+#[test]
+fn handles_in_a_repeated_fill_compete_if_two_places_can_show() {
+    let page = nested_transform_targets(
+        "Frame(wide=on, mode=Mode.B)\n  Handle(by=n, move=geometry, done=release)\nRow(name=\"a\")\nRow(name=\"b\")\nRow(name=\"c\")",
+    );
+    for (places, lines) in [
+        ("children\nchildren", 2),
+        (
+            "for row in [1, 2] key=row\n  if row == 1\n    children\n  else\n    children",
+            2,
+        ),
+        // No row takes the first arm, so only the later places show their handles.
+        (
+            "for row in [1, 2] key=row\n  if row == 9\n    if wide\n      children\n  elif row == 1\n    children\n  else\n    children",
+            2,
+        ),
+        ("if wide\n  children\nelse\n  children", 0),
+        ("match mode\n  A\n    children\n  B\n    children", 0),
+        ("if wide\n  if far(1)\n    children\nelse\n  children", 0),
+    ] {
+        for shown in ["open", "far(by)"] {
+            let places = indented(&indented(&indented(places)));
+            let source = format!(
+                "enum Mode = A | B
+fn far(n: number) -> bool = n * n > 4
+{page}component Frame(wide: bool, mode: Mode)
+  slot
+  view
+    column
+{places}component Handle(by: number, move: action(number, number, number, number), done: action(number, number, number, number, number, number))
+  state open = false
+  view
+    if {shown}
+      column transformDragFor=\"outer\" transformgeometry=move transformrelease=done
+    else
+      column transformDragFor=\"inner\" transformgeometry=move transformrelease=done
+component Row(name: string)
+  view
+    row
+      text name
+      text \"row\"
+"
+            );
+            assert_eq!(owner_warnings(&source).len(), lines, "{shown} {places}");
+        }
+    }
+}
+
 #[test]
 fn a_transform_target_repeated_by_a_row_template_is_warned_once() {
     for name in ["\"photo\"", "`photo-${row}`"] {

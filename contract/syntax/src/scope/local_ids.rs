@@ -421,7 +421,7 @@ pub(crate) fn bind_source(node: &mut Node, source: Option<String>) {
     *node = Node::Let {
         name,
         value,
-        body,
+        body: body.into(),
         span,
     };
 }
@@ -461,13 +461,13 @@ pub(crate) fn push_key(
 pub(crate) fn bind_key(body: &mut Vec<Node>, capture: Option<Binding>) {
     if let Some(Binding { name, expr, span }) = capture {
         let body = match body.as_mut_slice() {
-            [Node::Element { children, .. }] => children,
+            [Node::Element { children, .. }] => &mut **children,
             _ => body,
         };
         *body = vec![Node::Let {
             name,
             value: expr,
-            body: std::mem::take(body),
+            body: std::mem::take(body).into(),
             span,
         }];
     }

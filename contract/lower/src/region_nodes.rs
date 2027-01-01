@@ -1,5 +1,6 @@
 //! Lowers the nodes that are no elements: calls, conditions, lists and matches.
 use super::*;
+use contract_syntax::Nodes;
 
 impl Lowerer<'_> {
     #[inline(never)]
@@ -234,7 +235,7 @@ impl Lowerer<'_> {
         &mut self,
         tag: u32,
         subject: &Expr,
-        some: &(String, Vec<Node>),
+        some: &(String, Nodes),
         none: &[Node],
         span: Span,
         parent: Option<NodesId>,

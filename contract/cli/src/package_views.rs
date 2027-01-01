@@ -695,7 +695,7 @@ fn map_lists(
                 span,
                 ..
             } => {
-                let pairs = map_arms(view, (then, otherwise), key, span)?;
+                let pairs = map_arms(view, (then.into(), otherwise.into()), key, span)?;
                 for (name, then, other) in pairs {
                     let (cond, then, other) = (Box::new(cond.clone()), then.into(), other.into());
                     let list = Expr::Ternary(cond, then, other, span);
@@ -709,7 +709,7 @@ fn map_lists(
                 span,
                 ..
             } => {
-                for (name, some, none) in map_arms(view, (some, none), key, span)? {
+                for (name, some, none) in map_arms(view, (some.into(), none.into()), key, span)? {
                     let list = Expr::Match {
                         subject: Box::new(subject.clone()),
                         var: local.clone(),
@@ -729,7 +729,7 @@ fn map_lists(
                 span,
                 ..
             } => {
-                for (name, items) in map_lists(view, body, Some(&key))? {
+                for (name, items) in map_lists(view, body.into(), Some(&key))? {
                     let (body, nested) = match items {
                         Expr::List(mut items, _) if items.len() == 1 => (items.remove(0), false),
                         items => (items, true),

@@ -3,6 +3,7 @@
 
 use super::{accessory, count, hidden, over, s, symbol, with, LABEL, MARK, TERTIARY};
 use contract_syntax::Node;
+use contract_syntax::Nodes;
 
 /// Whether a row's shown parts are an action cell's: one text, a symbol
 /// that is no accessory before it at most. A symbol an `if` shows (every
@@ -202,7 +203,7 @@ pub(super) fn setting_row(class: super::ClassRows<'_>, node: &Node) -> Option<No
                 span,
                 written: false,
             }],
-            children: Vec::new(),
+            children: Nodes::new(),
             span,
             instance: *instance,
         });

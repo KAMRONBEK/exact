@@ -132,7 +132,7 @@ impl Lowerer<'_> {
             tag: tag.into(),
             positional: Vec::new(),
             attrs,
-            children,
+            children: children.into(),
             span,
             instance,
         };

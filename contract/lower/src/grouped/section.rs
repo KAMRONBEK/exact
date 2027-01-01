@@ -1,4 +1,5 @@
 use super::*;
+use contract_syntax::Nodes;
 
 /// Whether a section's `display` only shows or hides it: `"block"` or
 /// `"none"`, written or chosen between, or unset (the side of a class choice
@@ -84,7 +85,7 @@ pub(super) fn section(
             tag: "view".into(),
             positional: Vec::new(),
             attrs: vec![m("margin-bottom", metric, span)],
-            children: Vec::new(),
+            children: Nodes::new(),
             span,
             instance: *instance,
         })
@@ -496,7 +497,7 @@ pub(super) fn section(
         tag: "column".into(),
         positional: Vec::new(),
         attrs: group,
-        children: body,
+        children: body.into(),
         span,
         instance: *instance,
     });
@@ -507,7 +508,7 @@ pub(super) fn section(
         tag: tag.clone(),
         positional: positional.clone(),
         attrs: sheet,
-        children: out,
+        children: out.into(),
         span,
         instance: *instance,
     })

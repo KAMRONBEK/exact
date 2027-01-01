@@ -210,7 +210,7 @@ fn element(
         tag: tag.into(),
         positional,
         attrs: attrs.into_iter().map(attr).collect(),
-        children,
+        children: children.into(),
         span,
         instance,
     }

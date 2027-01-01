@@ -95,8 +95,8 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
         return Node::When {
             tag: *tag,
             cond: cond.clone(),
-            then,
-            otherwise,
+            then: then.into(),
+            otherwise: otherwise.into(),
             span: *span,
         };
     }
@@ -123,8 +123,8 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
         return Node::Match {
             tag: *tag,
             subject: subject.clone(),
-            some: (some.0.clone(), arm),
-            none,
+            some: (some.0.clone(), arm.into()),
+            none: none.into(),
             span: *span,
         };
     }

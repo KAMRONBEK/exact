@@ -7,6 +7,7 @@ use crate::{
     CompileError, Manifest,
 };
 use contract_lower::{CaptureSites, Sites};
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, Binding, Expr, File, Node, Span, TypeExpr};
 use exact_plan::Plan;
 use serde_json::Value;
@@ -1017,7 +1018,7 @@ pub(super) fn compile_file(
                 written: true,
             })
             .collect(),
-        children: vec![],
+        children: Nodes::new(),
         span,
     }];
     // A component that injects `snapshot_viewport` reads the family's content

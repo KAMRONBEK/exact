@@ -200,7 +200,7 @@ pub(super) fn build_wrapper_file(
         tag: "column".to_string(),
         positional: Vec::new(),
         attrs: Vec::new(),
-        children: host.view,
+        children: host.view.into(),
         instance: 0,
         span: sc.span,
     }];
