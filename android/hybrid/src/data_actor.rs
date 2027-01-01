@@ -137,7 +137,7 @@ impl Requests {
 pub(crate) struct Actor {
     #[cfg(exact_app_http)]
     sender: Option<Sender<()>>,
-    sources: Vec<String>,
+    sources: std::collections::BTreeSet<String>,
     wake: Wake,
     worker: Option<Worker>,
     /// Tickets increase across resets. Kotlin can only cancel calls it has received.
@@ -159,7 +159,7 @@ fn failed(message: &str) -> Reply {
 impl Actor {
     pub fn new((sources, wake): (Vec<String>, Wake)) -> Box<Self> {
         Box::new(Self {
-            sources,
+            sources: sources.into_iter().collect(),
             wake,
             worker: None,
             #[cfg(not(exact_no_actor_modules))]
@@ -180,7 +180,7 @@ impl Actor {
     }
 
     pub fn owns(&self, name: &str) -> bool {
-        self.sources.iter().any(|s| s == name)
+        self.sources.contains(name)
     }
 
     pub fn issue(

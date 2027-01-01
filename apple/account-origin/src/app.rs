@@ -26,7 +26,7 @@ pub(crate) struct App<W: Shows> {
     script: Arc<Vec<u8>>,
     live: W::Workers<Worker>,
     #[cfg(feature = "account-actor")]
-    sources: Vec<String>,
+    sources: std::collections::BTreeSet<String>,
 }
 
 struct Worker {
@@ -125,7 +125,7 @@ impl<W: Shows> App<W> {
             script: Arc::new(script),
             live: Default::default(),
             #[cfg(feature = "account-actor")]
-            sources,
+            sources: sources.into_iter().collect(),
         })
     }
 

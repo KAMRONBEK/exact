@@ -103,7 +103,7 @@ impl Window {
             code.with_fetch_grants(&grants).bytes,
             String::new(),
             wake,
-            actor::Sources("count"),
+            actor::Sources::new("count"),
         )
         .unwrap();
         if linked {
@@ -295,7 +295,7 @@ fn signed(store: &Arc<Kept>) -> (Host, mpsc::Receiver<Request>) {
         .confined_actor();
     let mut host = host(1, SOURCE);
     let (requests, events) = mpsc::channel();
-    let sources = actor::Sources("count");
+    let sources = actor::Sources::new("count");
     let mut actor = actor::Actor::new(sources, host.scope.clone(), &code.bytes, requests).unwrap();
     host.runtime.ibex =
         exact_js_ibex::IbexAppCarrier::from_bytes(&plan(), code.bytes, Default::default())
@@ -391,7 +391,7 @@ mod addresses {
         })
         .unwrap();
         let mut actor = actor::Actor::new(
-            actor::Sources("count"),
+            actor::Sources::new("count"),
             host.scope.clone(),
             &code.bytes,
             requests,

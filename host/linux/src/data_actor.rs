@@ -317,7 +317,7 @@ struct Pending<C> {
 /// The window's end of the worker. Dropping it ends the client. `C` is what the window's engine
 /// knows a call by.
 pub struct Actor<C = Capability> {
-    sources: Vec<String>,
+    sources: std::collections::BTreeSet<String>,
     epoch: u64,
     scope: Arc<Scope>,
     jobs: mpsc::Sender<Job>,

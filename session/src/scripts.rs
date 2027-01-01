@@ -430,7 +430,7 @@ fn thrown(reply: &Reply) -> Option<&str> {
 /// The session actor as the engine's thread sees it.
 #[derive(Default)]
 struct Session {
-    sources: Vec<String>,
+    sources: std::collections::BTreeSet<String>,
     epoch: ActorEpoch,
     /// The calls it has not answered, by key.
     calls: BTreeMap<u64, (Call, Option<ActorTicket>)>,
@@ -480,7 +480,7 @@ impl Scripts {
             queue: VecDeque::new(),
             loops: BTreeMap::new(),
             actor: Session {
-                sources: actor,
+                sources: actor.into_iter().collect(),
                 ..Session::default()
             },
             cancelled: Vec::new(),

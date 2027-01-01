@@ -270,7 +270,7 @@ than the beta still needs that reason answered.
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
   actor in standalone iOS development apps and standalone macOS apps. The owner
-  waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
+  waiver of 2026-12-23 lets 1 to 256 sources share that actor, and
   `exact test` runs it. Under the same waiver the owner released retained
   sources with grant-scoped HTTP and awaited module calls in standalone
   Android APKs built from source.

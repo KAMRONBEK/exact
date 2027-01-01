@@ -13,7 +13,7 @@ use exact_js_ibex::{
     IbexActorRuntime, IbexAppCarrier,
 };
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     mpsc::{Receiver, RecvTimeoutError, Sender},
@@ -30,13 +30,17 @@ pub(super) struct Issued {
     pub reads: Receiver<Update>,
 }
 
-/// The sources that share the actor, as the build recorded them: one name a line.
-#[derive(Clone, Copy)]
-pub(super) struct Sources(pub &'static str);
+/// The worker and the reply queue share the index of names embedded by the build.
+#[derive(Clone)]
+pub(super) struct Sources(Arc<BTreeSet<&'static str>>);
 
 impl Sources {
-    pub fn find(self, source: &str) -> Option<&'static str> {
-        self.0.lines().find(|name| *name == source)
+    pub fn new(names: &'static str) -> Self {
+        Self(Arc::new(names.lines().collect()))
+    }
+
+    pub fn find(&self, source: &str) -> Option<&'static str> {
+        self.0.get(source).copied()
     }
 }
 

@@ -322,6 +322,8 @@ impl Worker {
         #[cfg(feature = "data-actor")]
         let initial = scope.clone();
         #[cfg(feature = "data-actor")]
+        let worker_sources = sources.clone();
+        #[cfg(feature = "data-actor")]
         let resume = requests.clone();
         #[cfg(exact_app_secrets)]
         let unlocks = exact_apple_keychain::Unlocks::from_grants(
@@ -356,7 +358,7 @@ impl Worker {
             .name("exact.mac.calls".into())
             .spawn(move || {
                 #[cfg(feature = "data-actor")]
-                let Ok(actor) = actor::Actor::new(sources, initial, &bytecode, resume) else {
+                let Ok(actor) = actor::Actor::new(worker_sources, initial, &bytecode, resume) else {
                     wake.post(true);
                     return;
                 };
@@ -1280,7 +1282,7 @@ pub unsafe fn start_with_plan(
         library,
         wake,
         #[cfg(feature = "data-actor")]
-        actor::Sources(option_env!("EXACT_DATA_ACTOR").unwrap_or("")),
+        actor::Sources::new(option_env!("EXACT_DATA_ACTOR").unwrap_or("")),
     )
     .map_or(std::ptr::null_mut(), |worker| {
         Box::into_raw(Box::new(worker)).cast()

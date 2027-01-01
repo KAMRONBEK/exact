@@ -82,8 +82,8 @@ cleartext WebSockets. Run `cargo test -p exact-cli --test all seeded_data_actor`
 to check these product boundaries.
 
 In `app.json`, `dataActor` has scope `session-reset` and a
-`sources` array naming 1 to 32 distinct Contract app sources exported by `app.ts`.
-The worker selects by source name and runs all of them in one realm, so a
+`sources` array naming 1 to 256 distinct Contract app sources exported by `app.ts`.
+The host indexes the names once and runs the listed sources in one realm, so a
 read sees what a write left in module state. Every other export keeps the
 fresh realm per call required by LLP 1208 D3, even in the same bytecode file.
 A session has one actor. Separate lists would need a rule for the order of

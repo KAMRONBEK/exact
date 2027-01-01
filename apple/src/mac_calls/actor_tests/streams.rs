@@ -78,7 +78,7 @@ component App:
             code.bytes,
             String::new(),
             wake,
-            actor::Sources(sources),
+            actor::Sources::new(sources),
         )
         .unwrap();
         session.modules.get_or_insert_default();
@@ -419,7 +419,7 @@ component App:
             code.clone(),
             String::new(),
             wake,
-            actor::Sources("notes\ncount"),
+            actor::Sources::new("notes\ncount"),
         )
         .unwrap();
         let collect = |s: &mut Session| {

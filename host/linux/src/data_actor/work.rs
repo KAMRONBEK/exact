@@ -134,7 +134,7 @@ impl<C> Actor<C> {
         let started = started.recv();
         started.map_err(|_| "The dataActor worker stopped before startup")??;
         Ok(Self {
-            sources,
+            sources: sources.into_iter().collect(),
             epoch: 0,
             scope,
             jobs,

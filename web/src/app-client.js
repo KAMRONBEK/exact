@@ -1,7 +1,7 @@
 // The instance of app.ts that the sources of `dataActor` share, from their first call until
 // navigation is reset (LLP 1192 D1). It has the host of js/ts-build/src/exact-actor.mjs, so it can
 // do nothing after its end.
-const $clientSources=/*sources*/,$clientSockets=/*sockets*/;
+const $clientSources=new Set(/*sources*/),$clientSockets=/*sockets*/;
 let $client=null;
 // The actor can end between a call and the first read of its result.
 class $clientReader{
@@ -125,7 +125,7 @@ function $clientEnd(){$client?.end();$client=null;/*trusted{*/$page=null;/*}else
 /*restart{*/// Invalidate the whole family if one member still depends on the client.
 function $clientRestart(readers=$readers){
   for(const [i,row]of resources.entries()){
-    if(row.family!=null||!$clientSources.includes(row.source)||row.pageLimit)continue;
+    if(row.family!=null||!$clientSources.has(row.source)||row.pageLimit)continue;
     const rows=row.members??[i],open=rows.some(j=>readers.has(j));
     if(!open&&!rows.some(j=>resources[j].pending))continue;
     for(const j of rows){
@@ -162,5 +162,5 @@ const $clientCode=()=>$appModP??=/*load*/.catch(e=>{$appModP=null;throw e;});
 function $pageSources(){return $page??=$clientCode().then(app=>app.create({signal:new AbortController().signal})).catch(e=>{$page=null;throw e;});}
 /*}else{*/const $pageSources=()=>$clientCode().then(app=>app.create({}));
 /*}trusted*/async function /*loader*/(name,reading){
-  return $clientSources.includes(name)?{[name]:(...args)=>($client??=$clientOpen()).call(name,args,reading)}:$pageSources();
+  return $clientSources.has(name)?{[name]:(...args)=>($client??=$clientOpen()).call(name,args,reading)}:$pageSources();
 }
