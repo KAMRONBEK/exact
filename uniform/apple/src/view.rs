@@ -8,10 +8,10 @@ use crate::{
 use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_motion::{Easing, TimingFunction, Transition, TransitionProperty, native};
-use exact_painted::{Part, Read, shows, sources};
+use exact_painted::{APART, Part, Read, shows, sources};
 use exact_scene::{
-    ClipRect, Effect, Gesture, KeyframeAnim, Material, MenuCommand, ParagraphLinks, PressFeedback,
-    Revision, ScrollExtent, Site, Snapshot, Transform, flag, motion::press_flag,
+    ClipRect, Dialog, Effect, Gesture, KeyframeAnim, Material, MenuCommand, ParagraphLinks,
+    PressFeedback, Revision, ScrollExtent, Site, Snapshot, Transform, flag, motion::press_flag,
 };
 use exact_uniform::{
     Colours, Face, Layer, Letter, LetterKey, Lettering, Look, Manner, Other, Page, Pictures,
@@ -1245,6 +1245,14 @@ impl View {
             };
             match self.read(part) {
                 Ok(mut read) => {
+                    // An open dialog is over what comes after it in the page too (HTML, "top layer").
+                    let covers = |node| {
+                        let presented = |part: &Surface| !part.layers.moves;
+                        self.surfaces.get(&node).is_some_and(presented)
+                            && self.scene.row::<Dialog>(node).is_some()
+                    };
+                    read.display
+                        .retain(|it| it.unread != Some(APART) || !covers(it.node));
                     read.raise();
                     if links {
                         self.mark(&mut read, scheme);
