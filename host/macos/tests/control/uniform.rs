@@ -437,7 +437,7 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
 
 #[test]
 #[ignore = "builds a release app and presses a link in its window"]
-fn the_uniform_renderer_shows_links_that_appkit_follows() {
+fn the_uniform_renderer_shows_links_and_columns_that_appkit_keeps() {
     let page = r#"component Page:
   state picked = false
   action pick:
@@ -446,6 +446,7 @@ fn the_uniform_renderer_shows_links_that_appkit_follows() {
     column width=200 padding=20 background-color="canvas":
       text "A pear" role="option" aria-selected=picked press=pick testId="option"
       text "Walk with **all** of us to [the lake](https://example.org/lake) and back" markup="markdown" user-select="text" data-markdown-links="true" testId="links"
+      text "今日は ABC" height=160 writing-mode="vertical-rl" user-select="text" testId="columns"
 "#;
     let app = tempfile::tempdir().unwrap();
     let id = json!({"id": "com.example.walks", "name": "Walks"});

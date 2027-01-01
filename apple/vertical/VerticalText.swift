@@ -1,6 +1,16 @@
 import CoreText
 import Foundation
 
+#if UNIFORM_COLUMNS
+  #if canImport(UIKit)
+    import UIKit
+    private typealias SystemFont = UIFont
+  #else
+    import AppKit
+    private typealias SystemFont = NSFont
+  #endif
+#endif
+
 /// All coordinates except the drawing rectangle are in line order. The first line
 /// occupies the rightmost column when the context turns clockwise.
 struct VerticalText {
@@ -15,6 +25,9 @@ struct VerticalText {
   ) {
     pitch = height ?? ceil(CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
     self.gap = gap
+    #if UNIFORM_COLUMNS
+      let source = Self.lettered(source)
+    #endif
     let text = NSMutableAttributedString(attributedString: source)
     var start = 0
     for cluster in source.string {
@@ -74,6 +87,48 @@ struct VerticalText {
       CTLineDraw(line, ctx)
     }
   }
+
+  #if UNIFORM_COLUMNS
+    /// The letters that lie on their side are in the renderer's font where the app names none, as on a
+    /// level line. That font has none of the upright ones.
+    static func lettered(_ source: NSAttributedString) -> NSAttributedString {
+      let text = NSMutableAttributedString(attributedString: source)
+      let name = NSAttributedString.Key(kCTFontAttributeName as String)
+      let all = NSRange(location: 0, length: text.length)
+      source.enumerateAttribute(name, in: all) { face, run, _ in
+        guard let face, let own = ownFont(like: face as! CTFont) else { return }
+        var start = run.location
+        for cluster in (source.string as NSString).substring(with: run) {
+          let range = NSRange(location: start, length: cluster.utf16.count)
+          if !upright(cluster.unicodeScalars.first!.value) {
+            text.addAttribute(name, value: own, range: range)
+          }
+          start += range.length
+        }
+      }
+      return text
+    }
+
+    /// The renderer's font for one of the system's. None for a font that the app names.
+    private static func ownFont(like face: CTFont) -> CTFont? {
+      let (size, family) = (CTFontGetSize(face), CTFontCopyFamilyName(face))
+      let isFamily = { (font: CTFont?) in font.map(CTFontCopyFamilyName) == family }
+      // An iOS worker measures in the first of these. All else is in the second.
+      let fixed =
+        isFamily(CTFontCreateUIFontForLanguage(.userFixedPitch, size, nil))
+        || isFamily(SystemFont.monospacedSystemFont(ofSize: size, weight: .regular))
+      guard fixed || isFamily(CTFontCreateUIFontForLanguage(.system, size, nil)) else { return nil }
+      let traits = CTFontCopyTraits(face) as NSDictionary
+      let weight = traits[kCTFontWeightTrait] as? CGFloat ?? 0
+      // The system's weights from 100 to 900.
+      let weights: [CGFloat] = [-0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62]
+      let nearest = weights.indices.min { abs(weights[$0] - weight) < abs(weights[$1] - weight) }!
+      let italic = CTFontGetSymbolicTraits(face).contains(.traitItalic)
+      let own = exact_uniform_system_font(
+        UInt32(nearest + 1) * 100, italic, fixed, Float(size).bitPattern)
+      return own.map { Unmanaged<CTFont>.fromOpaque($0).takeRetainedValue() }
+    }
+  #endif
 
   // Unicode 18.0.0 VerticalOrientation.txt, joined U, Tu and Tr ranges.
   // https://www.unicode.org/license.txt

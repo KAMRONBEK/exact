@@ -70,6 +70,9 @@ void exact_uniform_fonts(void *view, void *context,
 // a size in the engine's lines of glyphs. Null for a font of the platform.
 const void *exact_uniform_own_font(uint32_t face, uint32_t size);
 
+// The same for the font in place of the system's, or of its `fixed` one, in a weight of CSS.
+const void *exact_uniform_system_font(uint32_t weight, bool italic, bool fixed, uint32_t size);
+
 // Says how to get the CALayer of the view that shows a node, which `layer` returns, or null. The view
 // calls it with `context` during exact_uniform_refresh, for a node that the platform shows itself and
 // that the page paints something over.

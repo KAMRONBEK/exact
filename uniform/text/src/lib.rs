@@ -156,6 +156,13 @@ impl Face {
         Self(u32::from(weight.clamp(100, 900)) | absent << 16)
     }
 
+    /// The face in place of the platform's system font or its monospaced one, if a bundled font has it.
+    pub fn system(weight: u16, italic: bool, fixed: bool) -> Option<Self> {
+        let family = if fixed { MONO_FAMILY } else { 0 };
+        let face = Self::requested(FontId::generic(family, italic), weight);
+        face.absent().is_none().then_some(face)
+    }
+
     pub fn of(index: u32) -> Self {
         match index {
             0 => Self(400),

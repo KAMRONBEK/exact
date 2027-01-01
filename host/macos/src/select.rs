@@ -1041,6 +1041,7 @@ pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = 
         ),
         (selected.uniform && selected.grouped_rows, "UNIFORM_CARDS"),
         (selected.uniform, "TURNED_PICTURES"),
+        (selected.uniform, "UNIFORM_COLUMNS"),
         (selected.vector_dashes, "VECTOR_DASHES"),
         (selected.vector_loops, "VECTOR_LOOPS"),
     ]

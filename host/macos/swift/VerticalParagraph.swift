@@ -50,6 +50,9 @@ func drawColumns(
 @MainActor func readerPunctuation(_ source: NSAttributedString, _ reader: NSTextView)
   -> NSAttributedString
 {
+  #if UNIFORM_COLUMNS
+    let source = reader.layoutOrientation == .vertical ? VerticalText.lettered(source) : source
+  #endif
   guard reader.layoutOrientation == .vertical,
     source.string.unicodeScalars.contains(where: {
       $0.properties.generalCategory == .openPunctuation

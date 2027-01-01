@@ -15,7 +15,7 @@ use encoded::Encoded;
 pub use encoded::Lease;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
-use exact_uniform::{Scheme, State};
+use exact_uniform::{Face, Scheme, State};
 use fonts::Lend;
 use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
@@ -209,6 +209,17 @@ pub extern "C" fn exact_uniform_own_font(face: u32, size: u32) -> *const c_void 
     font.map_or(null(), |font| {
         CFRetained::into_raw(font).as_ptr().cast_const().cast()
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn exact_uniform_system_font(
+    weight: u32,
+    italic: bool,
+    fixed: bool,
+    size: u32,
+) -> *const c_void {
+    let face = Face::system(weight as u16, italic, fixed);
+    face.map_or(null(), |face| exact_uniform_own_font(face.index(), size))
 }
 
 #[unsafe(no_mangle)]

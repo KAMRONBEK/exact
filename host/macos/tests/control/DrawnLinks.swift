@@ -8,7 +8,8 @@ private final class Follower: NSObject, NSTextViewDelegate {
 
 extension ExactMacAppDelegate {
   /// AppKit follows a link where the renderer draws it. A text's view shows nothing of its own but a
-  /// selection, also that of a text that can be pressed.
+  /// selection, also that of a text that can be pressed. AppKit draws columns, with the renderer's
+  /// font for the letters that lie on their side.
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     NSApp.finishLaunching()
@@ -91,6 +92,19 @@ extension ExactMacAppDelegate {
     pump(2) { !follower.followed.isEmpty }
     check(
       follower.followed == [URL(string: "https://example.org/lake")!], "\(follower.followed)")
+
+    let columns = host.views[host.testIds.first { $0.value == "columns" }!.key] as! SceneTextView
+    let label = columns.label!
+    let column = macColumns(columns.readerText(label), label.font, nil, 160).lines[0]
+    let drawn = (CTLineGetGlyphRuns(column) as! [CTRun]).map {
+      (CTRunGetAttributes($0) as NSDictionary)[kCTFontAttributeName] as! NSFont
+    }
+    let selected = MacParagraph.reader(columns)!.textStorage!
+    let held = [0, 4].map { selected.attribute(.font, at: $0, effectiveRange: nil) as! NSFont }
+    for fonts in [[drawn.first!, drawn.last!], held] {
+      let own = fonts.map { $0.familyName == "Explain Sans" }
+      check(own == [false, true], "a column is in \(fonts)")
+    }
     window.orderOut(nil)
   }
 }

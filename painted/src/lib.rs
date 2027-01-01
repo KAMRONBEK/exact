@@ -604,6 +604,7 @@ impl Accum<'_> {
         let rectangle = (x, y, item.node.width, item.node.height);
         let heading = s.row::<Heading>(node).map(|(r, _)| *r);
         let glyphs = self.glyphs(s, node);
+        let text = text.filter(|_| glyphs.is_some() || !is_vertical(s, node));
         let mut roles = roles(s, node);
         let mut picture = picture(s, node);
         if let Some(symbol) = picture.as_mut().filter(|picture| picture.kind == SYMBOL) {
@@ -1155,6 +1156,18 @@ fn is_text(item: &exact_scene::Item) -> bool {
 fn is_run(s: &Snapshot, item: &exact_scene::Item) -> bool {
     let is_placed = item.node.width > 0. && item.node.height > 0.;
     is_text(item) && !(is_placed && s.row::<Paint>(item.node.node).is_some())
+}
+
+/// Whether a text has a vertical `writing-mode`. UIKit and AppKit show those.
+#[cfg(exact_typography)]
+fn is_vertical(s: &Snapshot, node: u32) -> bool {
+    let style = s.row::<exact_scene::TextStyle>(node);
+    style.is_some_and(|(style, _)| style.decoration & 4 != 0)
+}
+
+#[cfg(not(exact_typography))]
+fn is_vertical(_: &Snapshot, _: u32) -> bool {
+    false
 }
 
 #[cfg(exact_tier2_text)]
