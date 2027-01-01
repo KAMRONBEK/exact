@@ -541,7 +541,7 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 | `check` | Copies every component into its calls and checks the types. |
 | `analyze` | Checks the rules that need the whole app. |
 | `evaluate` | Runs asserts and lists the pages of `pages=`. |
-| `rewrite` | Copies the view for `chrome` or `a11y-merge`. |
+| `rewrite` | Changes the view for `chrome`, `a11y-merge` or a `var(--token)` that a component passes on. |
 | `admit` | Decides which components share one body. |
 | `inputs` | Checks the values that each call passes. |
 | `select` | Copies the view again, with the shared bodies left out. |
@@ -551,7 +551,8 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 | `finish` | Checks the plan against `app.json` and the host. |
 | `typescript` | Checks and bundles `app.ts`. |
 | `encode` | Writes the files. |
+| `selected` | Compiles the app for one platform when that waits for the whole app. It contains the phases from `check` to `finish`. |
 
 If `check` ends with far more `nodes` than your source has, look at the last line that has `components` and `fills`. It names the components with the most copies and the lines that were copied most. A line with `site_product`, before `check`, names the nested calls that multiply. When two branches differ only in style, draw `children` once and put the condition on the attribute, as in `column padding=(wide ? 24 : 12):`.
 
-A build for one platform compiles the app twice at the same time if the app has conditions on `exactPage().platform`, so it needs up to twice the memory. While both run, the lines of the second have `"program":"selected"`.
+A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, the second waits until the first has given its memory back. Its lines then stand between the `phase` and the `ended` of `selected`.

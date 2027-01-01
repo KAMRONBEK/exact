@@ -390,6 +390,48 @@ fn progress_covers_every_phase_and_names_the_second_program() {
 }
 
 #[test]
+fn a_large_program_gives_its_memory_back_before_the_selected_one_compiles() {
+    let condition = "    column:
+      if page.platform == \"android\":
+        text \"Android\"
+      else:
+        text \"Other\"
+";
+    let declared = "  resource page = exactPage() as shape Page\n  state a = false\n";
+    let leaf = format!("{}text(\"secret words\")\n", "  ".repeat(8));
+    // The second page expands to 1,024 copies of its lines, which is more than 16,384 nodes.
+    for (lines, beside) in [(1, true), (16, false)] {
+        let source = page(5)
+            .replacen(&leaf, &leaf.repeat(lines), 1)
+            .replacen("  state a = false\n", declared, 1)
+            .replacen("    column:\n", condition, 1);
+        let app = App::new();
+        app.write(
+            "app.contract",
+            &format!("type Page = {{ platform: string }}\n{source}"),
+        );
+        let output = contract(&app.0, &["build", "app.contract", "--target", "android"])
+            .args(["--json", "-o", "app.plan", "--progress"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let marked = records.iter().any(|r| r["program"] == "selected");
+        assert_eq!(marked, beside);
+        let alone = records.iter().position(|r| r["phase"] == "selected");
+        assert_eq!(alone.is_none(), beside);
+        let Some(alone) = alone else { continue };
+        let (whole, selected) = records.split_at(alone);
+        for program in [whole, selected] {
+            let program: Vec<_> = program.iter().collect();
+            assert!(ended_phases(&program).is_superset(&BTreeSet::from(["check", "warnings"])));
+            let checks = program.iter().filter(|r| r["phase"] == "check");
+            assert_eq!(checks.count(), 1);
+        }
+    }
+}
+
+#[test]
 fn progress_covers_the_output_of_an_entry() {
     let app = Folder::app(&[
         (

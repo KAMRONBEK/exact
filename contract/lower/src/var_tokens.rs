@@ -25,7 +25,7 @@ pub(crate) use scoped::{placed, Properties};
 
 use crate::{tags, LowerError};
 use contract_syntax::{Attr, DesignSource, Expr, File, Node, Span, TemplatePart, ThemeDecl};
-use contract_types::{Checked, Ty};
+use contract_types::Ty;
 use exact_forma as forma;
 
 /// The tokens an app declares, as a `var()` may name them.
@@ -277,8 +277,6 @@ pub(crate) struct FileTokens<'a> {
     tokens: std::cell::OnceCell<Tokens>,
     own: std::cell::OnceCell<std::collections::BTreeSet<Span>>,
     carried_rows: Vec<Attr>,
-    #[cfg(test)]
-    checked_clones: usize,
 }
 
 impl<'a> FileTokens<'a> {
@@ -288,8 +286,6 @@ impl<'a> FileTokens<'a> {
             tokens: std::cell::OnceCell::new(),
             own: std::cell::OnceCell::new(),
             carried_rows: Vec::new(),
-            #[cfg(test)]
-            checked_clones: 0,
         }
     }
 
@@ -403,35 +399,24 @@ pub(crate) fn carry_view(view: &mut [Node], file: &FileTokens<'_>) {
     });
 }
 
-/// Rewrite `var(--token)` calls that component expansion carried into style rows
-/// (including composite values like `"1px solid var(--ink)"`). Rows that fail
-/// token resolution or bind a carried `var()` in `let` stay as written so
-/// `carried` refuses unknown tokens with their authored words and `let`-bound
-/// derives keep text semantics.
-pub(crate) fn carry<'a>(
-    checked: &Checked<'a>,
-    file: &mut FileTokens<'_>,
-) -> (Option<Checked<'a>>, Vec<(Span, String)>) {
-    let will_change = Node::walk(&checked.expanded.root.view).any(|node| match node {
+/// Whether [`carry`] changes `view`.
+pub(crate) fn carries(view: &[Node], file: &FileTokens<'_>) -> bool {
+    Node::walk(view).any(|node| match node {
         Node::Element { attrs, .. } => attrs.iter().any(|a| carried_value(a, file).is_some()),
         _ => false,
-    });
-    if !will_change {
-        return (None, Vec::new());
-    }
-    #[cfg(test)]
-    {
-        file.checked_clones += 1;
-    }
-    let mut next = Checked {
-        file: checked.file,
-        types: checked.types.clone(),
-        expanded: checked.expanded.clone(),
-    };
+    })
+}
+
+/// Rewrite `var(--token)` calls that component expansion carried into style rows
+/// (including composite values like `"1px solid var(--ink)"`) and return the calls whose
+/// fallback is not read. Rows that fail token resolution or bind a carried `var()` in `let`
+/// stay as written so `carried` refuses unknown tokens with their authored words and
+/// `let`-bound derives keep text semantics.
+pub(crate) fn carry(view: &mut [Node], file: &mut FileTokens<'_>) -> Vec<(Span, String)> {
     let (mut carried_rows, mut fallbacks) = (Vec::new(), Vec::new());
     let mut said = std::collections::BTreeSet::new();
     let own = file.own_literals();
-    rewrite_element_attrs(&mut next.expanded.root.view, &mut |attrs| {
+    rewrite_element_attrs(view, &mut |attrs| {
         for a in attrs {
             let Some((written, out)) = carried_value(a, file) else {
                 continue;
@@ -450,7 +435,7 @@ pub(crate) fn carry<'a>(
         }
     });
     file.carried_rows = carried_rows;
-    (Some(next), fallbacks)
+    fallbacks
 }
 
 /// Rewrite each declared `var(--token)` inside `e` as its token name, leaving

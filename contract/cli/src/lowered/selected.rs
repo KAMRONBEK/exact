@@ -14,6 +14,16 @@ pub(crate) struct CheckedSelection {
     file: Box<File>,
 }
 
+/// The largest view with which two compiles still run side by side. A node of a checked view has
+/// taken 5 to 10 KiB in large apps, so the second view adds up to about 160 MiB.
+const NODES_BESIDE: usize = 16_384;
+
+/// Whether the selected program can compile while the whole one, which has this view, does.
+pub(super) fn fits_beside(whole: &contract_syntax::Expanded) -> bool {
+    let nodes = contract_syntax::Node::walk(&whole.root.view);
+    nodes.take(NODES_BESIDE + 1).count() <= NODES_BESIDE
+}
+
 type Compiled = Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>>;
 
 /// The compile of the selected program that ran beside the whole one, with what it adds to the
@@ -28,7 +38,8 @@ struct Early {
 
 /// Run `whole`, and `selected` on another thread from the moment that the whole program has
 /// settled the selected one's types. There is no second result when the whole program stops
-/// before that, when no thread can start and when `selected` panics.
+/// before that or does not [fit beside](fits_beside) it, when no thread can start and when
+/// `selected` panics.
 fn overlap<'c, T>(
     cx: &mut CompileCx<'c>,
     whole: impl FnOnce(&mut CompileCx<'c>) -> T,
@@ -78,8 +89,10 @@ fn overlap<'c, T>(
 /// its admission takes the selected program from it. A target that refuses only the selected
 /// program compiles the whole one: a route can name a scroller of an arm that is left out.
 /// What only the target warns about comes from the admission then.
-/// The two compiles of a build overlap ([`overlap`]). The whole program's errors still come first,
-/// and the selected program's result counts only when the whole one is accepted.
+/// The two compiles of a build overlap ([`overlap`]), unless the view is so large that both would
+/// take too much memory: the second then starts when the first has given its view back. The whole
+/// program's errors still come first, and the selected program's result counts only when the whole
+/// one is accepted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compile_loaded_lowered_with_holes(
     cx: &mut CompileCx<'_>,
@@ -200,7 +213,10 @@ pub(super) fn compile_loaded_lowered_with_holes(
             own = early.warnings;
             early.result
         }
-        None => compile(cx, *selected, sources.clone(), &mut own),
+        None => {
+            let _phase = progress::phase(progress::SELECTED, || []);
+            compile(cx, *selected, sources.clone(), &mut own)
+        }
     };
     let result = first.or_else(|errors| {
         if refuse_whole {

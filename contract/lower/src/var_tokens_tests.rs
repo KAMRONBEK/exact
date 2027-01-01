@@ -87,7 +87,7 @@ fn a_fallback_is_kept_for_the_warning() {
 }
 
 #[test]
-fn carry_skips_cloning_checked_when_candidates_do_not_rewrite() {
+fn a_view_is_left_alone_when_no_candidate_rewrites() {
     for (pad, expected) in [
         ("8px", None),
         ("var(--exact-safe-area-inset-top, 0px)", None),
@@ -109,18 +109,18 @@ component Box
 "#
         );
         let file = contract_syntax::parse(&src).unwrap();
-        let checked = contract_types::check(&file, crate::tags::style).unwrap();
+        let mut checked = contract_types::check(&file, crate::tags::style).unwrap();
         let mut ft = FileTokens::new(&file);
-        let (carried, fallbacks) = carry(&checked, &mut ft);
+        let view = &mut checked.expanded.root.view;
+        let carried = carries(view, &ft);
         if !pad.contains("var(") {
             assert!(ft.own.get().is_none() && ft.tokens.get().is_none());
         }
-        assert_eq!(ft.checked_clones, usize::from(expected.is_some()), "{pad}");
-        assert_eq!(carried.is_some(), expected.is_some(), "{pad}");
+        assert_eq!(carried, expected.is_some(), "{pad}");
         let Some(expected) = expected else {
-            assert!(ft.carried_rows().is_empty() && fallbacks.is_empty());
             continue;
         };
+        let fallbacks = carry(view, &mut ft);
         assert_eq!(ft.carried_rows().len(), 2);
         for row in ft.carried_rows() {
             assert!(matches!(&row.value, Expr::Str(s, _) if s == expected));

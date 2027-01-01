@@ -9,6 +9,37 @@ use contract_types::Checked;
 use exact_plan::{collection::CollectionPlan, Plan};
 use std::path::Path;
 
+/// A checked program to lower. `chrome`, `a11y-merge` and a `var(--token)` that a call passes on
+/// rewrite its expanded view, which can take most of a compile's memory.
+pub enum Program<'c, 'a> {
+    /// The caller reads the view again, so a rewrite takes a copy.
+    Kept(&'c Checked<'a>),
+    /// The view is rewritten where it is, and left empty once nothing reads it. The declarations
+    /// stay.
+    Spent(&'c mut Checked<'a>),
+}
+
+impl<'c, 'a> From<&'c Checked<'a>> for Program<'c, 'a> {
+    fn from(checked: &'c Checked<'a>) -> Self {
+        Self::Kept(checked)
+    }
+}
+
+impl<'c, 'a> From<&'c mut Checked<'a>> for Program<'c, 'a> {
+    fn from(checked: &'c mut Checked<'a>) -> Self {
+        Self::Spent(checked)
+    }
+}
+
+impl<'a> Program<'_, 'a> {
+    fn checked(&self) -> &Checked<'a> {
+        match self {
+            Self::Kept(checked) => checked,
+            Self::Spent(checked) => checked,
+        }
+    }
+}
+
 /// Component compilation tier selected by the caller (`LLP 1243.002` §1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ComponentTier {
@@ -45,7 +76,7 @@ pub fn lower_at_tier(
     check_no_typed_holes(checked.file).map_err(|mut all| all.swap_remove(0))?;
     check_collection_port(checked.file)?;
     lower_for_port_tier(
-        checked,
+        checked.into(),
         (asset_root, None),
         CaptureSites::None,
         Profile::Web,
@@ -160,7 +191,7 @@ pub fn lower_all_with_options(
     check_no_typed_holes(checked.file)?;
     check_collection_port(checked.file).map_err(|error| vec![error])?;
     lower_for_port_tier(
-        checked,
+        checked.into(),
         (asset_root, None),
         capture.into(),
         profile,
@@ -206,8 +237,8 @@ pub fn lower_admitted(
 /// [`lower_admitted`] with explicit [`ComponentTier`], [`LowerOptions`], and optional
 /// design-server [`LowerCapture`] (`LLP 1243.003` D1).
 #[allow(clippy::too_many_arguments)]
-pub fn lower_admitted_with_options(
-    checked: &Checked<'_>,
+pub fn lower_admitted_with_options<'c, 'a: 'c>(
+    checked: impl Into<Program<'c, 'a>>,
     assets: (Option<&Path>, Option<&serde_json::Value>),
     capture: CaptureSites,
     profile: Profile,
@@ -218,10 +249,12 @@ pub fn lower_admitted_with_options(
     options: LowerOptions,
     capture_out: Option<&mut LowerCapture>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
-    check_no_typed_holes(checked.file)?;
-    if port && !checked.file.collections().is_empty() {
+    let program = checked.into();
+    let file = program.checked().file;
+    check_no_typed_holes(file)?;
+    if port && !file.collections().is_empty() {
         return lower_admitted_port(
-            checked,
+            program,
             assets,
             capture,
             profile,
@@ -232,9 +265,9 @@ pub fn lower_admitted_with_options(
             capture_out,
         );
     }
-    check_collection_port(checked.file)?;
+    check_collection_port(file)?;
     lower_for_port_tier(
-        checked,
+        program,
         assets,
         capture,
         profile,
@@ -249,7 +282,7 @@ pub fn lower_admitted_with_options(
 
 #[allow(clippy::too_many_arguments)]
 fn lower_admitted_port(
-    checked: &Checked<'_>,
+    program: Program<'_, '_>,
     assets: (Option<&Path>, Option<&serde_json::Value>),
     capture: CaptureSites,
     profile: Profile,
@@ -259,12 +292,12 @@ fn lower_admitted_port(
     options: LowerOptions,
     capture_out: Option<&mut LowerCapture>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
-    let mut origin = Origin::new(checked.file)?;
+    let mut origin = Origin::new(program.checked().file)?;
     if let Some(origin) = origin.as_mut() {
         origin.finalize_account = finalize_account;
     }
     let (plan, sites) = lower_for_port_tier(
-        checked,
+        program,
         assets,
         capture,
         profile,
@@ -298,7 +331,7 @@ fn lower_for_port(
         ComponentTier::Inline
     };
     lower_for_port_tier(
-        checked,
+        checked.into(),
         assets,
         capture,
         profile,
@@ -312,7 +345,7 @@ fn lower_for_port(
 
 #[allow(clippy::too_many_arguments)]
 fn lower_for_port_tier(
-    checked: &Checked<'_>,
+    program: Program<'_, '_>,
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
     capture: CaptureSites,
     profile: Profile,
@@ -323,6 +356,7 @@ fn lower_for_port_tier(
     mut capture_out: Option<&mut LowerCapture>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
+    let checked = program.checked();
     check_no_typed_holes(checked.file)?;
     if capture.is_mapped() && checked.expanded.instances.is_empty() {
         return Err(vec![LowerError {
@@ -331,41 +365,59 @@ fn lower_for_port_tier(
             span: checked.expanded.root.span,
         }]);
     }
-    let inline;
-    let checked = if !compile_components && !checked.expanded.unexpanded.is_empty() {
+    let mut inline;
+    let program = if !compile_components && !checked.expanded.unexpanded.is_empty() {
         inline = check_inline(checked, capture)?;
-        &inline
+        Program::Spent(&mut inline)
     } else {
-        checked
+        program
     };
     let assets = (asset_root, manifest);
     let args = (capture, profile, tier);
     let captured = capture_out.as_deref_mut();
     let none = Default::default();
+    let mut program = rewritten(program)?;
     let full = lower_expanded(
-        checked, assets, args, warned, origin, options, captured, &none, None,
+        &mut program,
+        assets,
+        args,
+        warned,
+        origin,
+        options,
+        captured,
+        &none,
+        None,
     )?;
     let Some(mut next) = full.pruned else {
         return Ok(full.output.finish());
     };
     // Only the full expansion can supply all diagnostics and their sites.
     loop {
-        let args = (capture, profile, next.tier);
+        let Pruned {
+            mut checked,
+            tier,
+            options,
+            reuse,
+        } = *next;
+        let args = (capture, profile, tier);
         let mut own = LowerCapture::default();
         let captured = Some(&mut own);
-        let options = next.options;
-        let checked = &next.checked;
-        let Ok(lowered) = lower_expanded(
-            checked,
-            assets,
-            args,
-            None,
-            None,
-            options,
-            captured,
-            &none,
-            Some(next.reuse),
-        ) else {
+        let program = rewritten(Program::Spent(&mut checked));
+        let lowered = program.and_then(|mut program| {
+            let reuse = Some(reuse);
+            lower_expanded(
+                &mut program,
+                assets,
+                args,
+                None,
+                None,
+                options,
+                captured,
+                &none,
+                reuse,
+            )
+        });
+        let Ok(lowered) = lowered else {
             return Ok(full.output.finish());
         };
         // With fewer calls left, no body may be worth sharing. Lowering then checked the file
@@ -433,10 +485,85 @@ struct Reuse {
     prepared: Option<crate::components::Prepared>,
 }
 
+/// A program whose view has the rewrites that lowering reads.
+struct Rewritten<'c, 'a> {
+    program: Held<'c, 'a>,
+    tokens: crate::var_tokens::FileTokens<'a>,
+    /// The `var()` fallbacks that are not read.
+    fallbacks: Vec<(contract_syntax::Span, String)>,
+    /// What a view expanded later needs too.
+    chrome: bool,
+    a11y: bool,
+}
+
+enum Held<'c, 'a> {
+    Program(Program<'c, 'a>),
+    Copy(Box<Checked<'a>>),
+}
+
+impl<'a> Held<'_, 'a> {
+    fn checked(&self) -> &Checked<'a> {
+        match self {
+            Self::Program(program) => program.checked(),
+            Self::Copy(checked) => checked,
+        }
+    }
+
+    /// The program, if this compile alone reads its view.
+    fn own(&mut self) -> Option<&mut Checked<'a>> {
+        match self {
+            Self::Program(Program::Kept(_)) => None,
+            Self::Program(Program::Spent(checked)) => Some(checked),
+            Self::Copy(checked) => Some(checked),
+        }
+    }
+}
+
+fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<LowerError>> {
+    let checked = program.checked();
+    let file = checked.file;
+    let view = &checked.expanded.root.view;
+    let mut tokens = crate::var_tokens::FileTokens::new(file);
+    let carries = crate::var_tokens::carries(view, &tokens);
+    let chrome = crate::chrome::needs_pass(file);
+    let a11y = crate::a11y_merge::needs_pass(view);
+    let mut fallbacks = Vec::new();
+    let mut held = Held::Program(program);
+    if carries || chrome || a11y {
+        let _phase = progress::phase("rewrite", || []);
+        if held.own().is_none() {
+            let checked = held.checked();
+            held = Held::Copy(Box::new(Checked {
+                file,
+                types: checked.types.clone(),
+                expanded: checked.expanded.clone(),
+            }));
+        }
+        let checked = held.own().expect("a kept program was copied");
+        let view = &mut checked.expanded.root.view;
+        if carries {
+            fallbacks = crate::var_tokens::carry(view, &mut tokens);
+        }
+        if chrome {
+            crate::chrome::lower_chrome(view, file)?;
+        }
+        if a11y {
+            crate::a11y_merge::lower_a11y_merge(view)?;
+        }
+    }
+    Ok(Rewritten {
+        program: held,
+        tokens,
+        fallbacks,
+        chrome,
+        a11y,
+    })
+}
+
 /// Lower with every component in `apart` expanded.
 #[allow(clippy::too_many_arguments)]
 fn lower_expanded<'a>(
-    checked_ref: &Checked<'a>,
+    program: &mut Rewritten<'_, 'a>,
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
     (capture, profile, tier): (CaptureSites, Profile, ComponentTier),
     warned: Option<&mut Vec<LowerError>>,
@@ -447,25 +574,16 @@ fn lower_expanded<'a>(
     mut reuse: Option<Box<Reuse>>,
 ) -> Result<Lowered<'a>, Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
-    let mut var_tokens = crate::var_tokens::FileTokens::new(checked_ref.file);
-    let (carried, carried_fallbacks) = crate::var_tokens::carry(checked_ref, &mut var_tokens);
-    let checked = carried.as_ref().unwrap_or(checked_ref);
-    let needs_chrome = crate::chrome::needs_pass(checked.file);
-    let needs_a11y = crate::a11y_merge::needs_pass(&checked.expanded.root.view);
-    let transformed_ex: Option<contract_syntax::Expanded> = if needs_chrome || needs_a11y {
-        let _phase = progress::phase("rewrite", || []);
-        let mut ex = checked.expanded.clone();
-        if needs_chrome {
-            crate::chrome::lower_chrome(&mut ex.root.view, checked.file)?;
-        }
-        if needs_a11y {
-            crate::a11y_merge::lower_a11y_merge(&mut ex.root.view)?;
-        }
-        Some(ex)
-    } else {
-        None
-    };
-    let full_ex = transformed_ex.as_ref().unwrap_or(&checked.expanded);
+    let Rewritten {
+        program: held,
+        tokens: var_tokens,
+        fallbacks: carried_fallbacks,
+        chrome,
+        a11y,
+    } = &mut *program;
+    let (needs_chrome, needs_a11y) = (*chrome, *a11y);
+    let checked = held.checked();
+    let full_ex = &checked.expanded;
     let env_census = crate::components_census::env_enabled();
     let mut census = (env_census || options.capture_framing_census)
         .then(|| crate::FramingCensus::new(checked.file));
@@ -517,12 +635,13 @@ fn lower_expanded<'a>(
     // When no definition survives admission, both the declarations and
     // their types must come from the same fully expanded check.
     let used_fallback = selective.is_none() && !full_ex.unexpanded.is_empty();
-    let mut fallback;
+    let mut fallback = None;
     let (checked, full_ex) = if used_fallback {
-        fallback = whole.map_or_else(|| check_inline(checked, capture), Ok)?;
-        let view = &mut fallback.expanded.root.view;
+        let inline = whole.map_or_else(|| check_inline(checked, capture), Ok)?;
+        let inline = fallback.insert(inline);
+        let view = &mut inline.expanded.root.view;
         if !var_tokens.carried_rows().is_empty() {
-            crate::var_tokens::carry_view(view, &var_tokens);
+            crate::var_tokens::carry_view(view, var_tokens);
         }
         if needs_chrome {
             crate::chrome::lower_chrome(view, checked.file)?;
@@ -533,7 +652,7 @@ fn lower_expanded<'a>(
         if let Some(c) = &mut census {
             c.mark_entry_fallback();
         }
-        (&fallback, &fallback.expanded)
+        (&*inline, &inline.expanded)
     } else {
         (checked, full_ex)
     };
@@ -543,7 +662,7 @@ fn lower_expanded<'a>(
     }
     if let Some(prep) = &mut selective {
         if !var_tokens.carried_rows().is_empty() {
-            crate::var_tokens::carry_view(&mut prep.expanded.root.view, &var_tokens);
+            crate::var_tokens::carry_view(&mut prep.expanded.root.view, var_tokens);
         }
         if needs_chrome {
             crate::chrome::lower_chrome(&mut prep.expanded.root.view, checked.file)?;
@@ -652,7 +771,7 @@ fn lower_expanded<'a>(
         let args = (capture, profile, tier);
         let assets = (asset_root, manifest);
         return lower_expanded(
-            checked_ref,
+            program,
             assets,
             args,
             warned,
@@ -694,24 +813,16 @@ fn lower_expanded<'a>(
         extra_warnings.extend(described);
     }
     if let Some(out) = warned {
-        if let Some(w) = crate::var_tokens::fallback_warning(&carried_fallbacks) {
+        if let Some(w) = crate::var_tokens::fallback_warning(carried_fallbacks) {
             extra_warnings.push(w);
         }
-        let warn_checked = transformed_ex
-            .filter(|_| !used_fallback)
-            .map(|expanded| Checked {
-                file: checked.file,
-                types: checked.types.clone(),
-                expanded,
-            });
-        let warn_ref = warn_checked.as_ref().unwrap_or(checked);
         out.extend(warnings::with_text_styles(
             &cx,
-            warn_ref,
+            checked,
             &text_styles,
             extra_warnings,
         ));
-        termination::append_warnings(&result, warn_ref, out);
+        termination::append_warnings(&result, checked, out);
     }
     drop(phase);
     let (plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
@@ -726,6 +837,17 @@ fn lower_expanded<'a>(
             .action_instances
             .clone()
     });
+    // Only the declarations are read from here on, and pruning expands the view again.
+    let own = if used_fallback {
+        fallback.as_mut()
+    } else {
+        held.own()
+    };
+    if let Some(own) = own.filter(|_| retry.is_some()) {
+        own.expanded.root.view = Vec::new();
+    }
+    let checked = fallback.as_ref().unwrap_or_else(|| held.checked());
+    let carried = !var_tokens.carried_rows().is_empty();
     let pruned = retry.and_then(|options| {
         let checked = pruned(checked, capture)?;
         let tier = if used_fallback && selective.is_none() {
@@ -734,11 +856,7 @@ fn lower_expanded<'a>(
             tier
         };
         let prepared = selective.filter(|_| {
-            !needs_chrome
-                && !needs_a11y
-                && carried.is_none()
-                && reusable
-                && !checked.expanded.too_large
+            !needs_chrome && !needs_a11y && !carried && reusable && !checked.expanded.too_large
         });
         Some(Box::new(Pruned {
             checked,
@@ -942,5 +1060,66 @@ component Forecast
             plan.nodes.len(),
             if calls == 32 { 5 } else { 2 * calls + 1 }
         );
+    }
+}
+
+#[test]
+fn a_program_that_is_spent_is_rewritten_where_it_is() {
+    let source = |last: &str| {
+        format!(
+            r##"theme
+  ink = "#123456"
+component App
+  state open = true
+  view
+    column
+      row a11y-merge=true
+        text "one"
+        text "two"
+      Ink(ink="var(--ink)")
+{last}component Ink(ink: string)
+  view
+    text "three" color=ink
+"##
+        )
+    };
+    // A branch that a constant decides makes the compiler expand the view once more.
+    let pruned = source("      Once(a=true)\n        text \"four\"\n")
+        + "component Once(a: bool)\n  slot\n  view\n    column\n      if a:\n        children\n      else:\n        children\n";
+    for (source, left) in [(source(""), true), (pruned, false)] {
+        let file = contract_syntax::parse(&source).unwrap();
+        let mut checked = contract_types::check(&file, crate::tags::style).unwrap();
+        let lower = |program: Program<'_, '_>| {
+            let mut warned = Vec::new();
+            let (plan, _) = lower_admitted_with_options(
+                program,
+                (None, None),
+                CaptureSites::None,
+                Profile::Web,
+                false,
+                ComponentTier::Frames,
+                Some(&mut warned),
+                None,
+                LowerOptions::default(),
+                None,
+            )
+            .unwrap();
+            let LoweredPlan::Ordinary(plan) = plan else {
+                unreachable!("the app has no collection");
+            };
+            (plan.encode(), warned)
+        };
+        let before = checked.expanded.clone();
+        let kept = lower(Program::from(&checked));
+        assert!(checked.expanded == before);
+
+        let view = checked.expanded.root.view.as_ptr();
+        assert_eq!(lower(Program::from(&mut checked)), kept);
+        let after = &checked.expanded.root.view;
+        assert_eq!(!after.is_empty(), left);
+        if left {
+            assert_eq!(after.as_ptr(), view);
+            assert!(!crate::a11y_merge::needs_pass(after));
+        }
     }
 }

@@ -732,8 +732,10 @@ fn compile_file_as_shared<'a>(
     if let Some(selected) = &mut cx.selected {
         declare_inferred_types(selected, &checked);
         if let Some(ready) = cx.selected_ready.take() {
-            // Nothing receives it when no thread could start.
-            let _ = ready.send(selected.clone());
+            // Dropping the sender ends that thread's wait. Nothing receives when it could not start.
+            if selected::fits_beside(&checked.expanded) {
+                let _ = ready.send(selected.clone());
+            }
         }
     }
     if !port {
@@ -792,8 +794,14 @@ fn compile_file_as_shared<'a>(
                 routes::check_reserved_paths(file, table, &checked.expanded.root)
                     .map_err(CompileError::from)?;
             }
+            // The design server keeps the checked view for its next compile.
+            let program: contract_lower::Program<'_, '_> = if cx.retention.is_some() {
+                (&checked).into()
+            } else {
+                (&mut checked).into()
+            };
             contract_lower::lower_admitted_with_options(
-                &checked,
+                program,
                 (asset_root, manifest),
                 capture,
                 profile,
