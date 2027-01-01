@@ -29,6 +29,7 @@ fn image_snapshot_exports_follow_scene_admission() {
         for symbol in [
             "exact_images_revision_platform_paint",
             "exact_images_snapshot_platform_paint",
+            "exact_images_snapshot_detail_platform_paint",
         ] {
             assert_eq!(header.contains(symbol), panels);
             assert_eq!(swift.contains(symbol), panels);

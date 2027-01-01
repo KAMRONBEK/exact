@@ -311,3 +311,16 @@ fn android_and_ios_refuse_a_gradient_whose_values_they_cannot_list() {
         }
     }
 }
+
+#[test]
+fn a_platform_gradient_must_fit_both_hues_of_a_transparent_stop() {
+    let plan = contract::compile(r#"theme:
+  dot="-exact-platform-color(ios systemTealColor, macos systemOrangeColor, red)"
+component App:
+  view:
+    box height=42 background-image="linear-gradient(dot, transparent, blue, transparent, green, transparent, yellow, transparent, cyan, transparent, white, transparent, red)"
+"#).unwrap();
+    for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
+        assert!(emit(&plan, false, false, true, false).is_err());
+    }
+}

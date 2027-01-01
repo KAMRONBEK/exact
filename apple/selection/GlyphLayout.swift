@@ -107,14 +107,23 @@ extension ExglWire.DecodedDocument {
   }
 }
 
+// Products without coloured lines keep no line colours in their glyph runs.
+struct PlainLineInk: Equatable {
+  mutating func resolve<T, U>(_: T, _: U, _: UInt32) {}
+  func colour(strike: Bool, dark: Bool) -> UInt32? { nil }
+}
+private func initialLineInk<T>(_: T.Type) -> PlainLineInk { .init() }
+
 extension ExglWire {
   /// The colours of a part of the text, by its UTF-8 range. A run in the wire has only the light one.
   struct Ink: Equatable {
-    let bytes: Range<Int>
+    var bytes: Range<Int>
     let light: UInt32
     let dark: UInt32
     /// The lines that it has besides those of its run.
     var decorations: UInt8 = 0
+    var lines = initialLineInk(CGColor.self)
+    var inheritsInk = false
   }
 
   /// The glyphs of a run by their ink. The wire joins neighbours that differ only in the dark colour.
@@ -161,9 +170,10 @@ extension ExglWire {
           positions.append(CGPoint(x: origin.x + p.x, y: height - (origin.y + p.y)))
         }
         for part in parts(run, inks) {
-          ctx.setFillColor(
-            part.ink.map { color(dark ? $0.dark : $0.light) }
-              ?? (run.colorRgba == 0 ? ink : color(run.colorRgba)))
+          let foreground =
+            part.ink.flatMap { $0.inheritsInk ? nil : color(dark ? $0.dark : $0.light) }
+            ?? (run.colorRgba == 0 ? ink : color(run.colorRgba))
+          ctx.setFillColor(foreground)
           run.glyphs.withUnsafeBufferPointer { glyphs in
             positions.withUnsafeBufferPointer {
               CTFontDrawGlyphs(
@@ -185,12 +195,16 @@ extension ExglWire {
           let size = CGFloat(Float(bitPattern: run.sizeBits))
           let thickness = max(1, (size / 16).rounded())
           let baseline = height - (origin.y + line.originY + line.baseline)
-          func rule(_ y: CGFloat) {
+          func rule(_ y: CGFloat, strike: Bool) {
+            let line = part.ink?.lines.colour(strike: strike, dark: dark)
+            ctx.setFillColor(line.map(color) ?? foreground)
             ctx.fill(
               CGRect(x: left, y: y - thickness * 0.5, width: right - left, height: thickness))
           }
-          if decorations & decoUnderline != 0 { rule(baseline - max(1.8, size * 0.12)) }
-          if decorations & decoLineThrough != 0 { rule(baseline + size * 0.30) }
+          if decorations & decoUnderline != 0 {
+            rule(baseline - max(1.8, size * 0.12), strike: false)
+          }
+          if decorations & decoLineThrough != 0 { rule(baseline + size * 0.30, strike: true) }
         }
       }
     }

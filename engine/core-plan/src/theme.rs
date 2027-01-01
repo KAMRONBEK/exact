@@ -251,31 +251,72 @@ pub fn platform_name<'a>(value: &'a str, host: &str) -> Option<&'a str> {
     })
 }
 
-/// Whether any text or background can select a colour of this host.
+/// Whether a used colour, including a line or a gradient stop, names this host.
 #[cfg(not(exact_core_no_std))]
 pub fn uses_platform_paint(plan: &Plan, host: &str) -> bool {
-    use crate::BindingKey;
+    uses_paint(plan, host, false)
+}
+
+/// Whether the host needs to mix a gradient after resolving its named stops.
+#[cfg(not(exact_core_no_std))]
+pub fn uses_platform_gradient(plan: &Plan, host: &str) -> bool {
+    uses_paint(plan, host, true)
+}
+
+#[cfg(not(exact_core_no_std))]
+fn uses_paint(plan: &Plan, host: &str, gradients_only: bool) -> bool {
+    use crate::{computed::split_top, BindingKey};
     let names = |css: &str| platform_name(css, host).is_some();
-    if !plan.strings.iter().any(&names) {
+    let colour = |text: &str| {
+        names(text)
+            || entry(plan, text).is_some_and(|row| {
+                names(plan.str(row.value))
+                    || (0..row.slices.len).any(|i| {
+                        names(plan.str(plan.theme_slices[(row.slices.start + i) as usize].value))
+                    })
+            })
+    };
+    let gradient = |css: &str| {
+        split_top(css, |c| c == ',').any(|layer| {
+            let Some((_, args)) = layer
+                .trim()
+                .strip_suffix(')')
+                .and_then(|s| s.split_once('('))
+            else {
+                return false;
+            };
+            split_top(args, |c| c == ',').any(|stop| {
+                split_top(stop.trim(), char::is_whitespace)
+                    .next()
+                    .is_some_and(colour)
+            })
+        })
+    };
+    if !plan
+        .strings
+        .iter()
+        .any(|s| s.contains("-exact-platform-color(") && (names(s) || gradient(s)))
+    {
         return false;
     }
     plan.bindings.unique_iter().any(|b| {
-        if !b.is_style(StyleId::TextColor) && !b.is_style(StyleId::BackgroundColor) {
+        let image = b.is_style(StyleId::BackgroundImage);
+        if !image
+            && (gradients_only
+                || !b.is_style(StyleId::TextColor)
+                    && !b.is_style(StyleId::BackgroundColor)
+                    && !b.is_style(StyleId::TextDecorationColor))
+        {
             return false;
         }
         let mut found = false;
         let closed = crate::binding_closed_values(plan, &b, |v| {
             if let Some(text) = v.as_str() {
-                found |=
-                    names(text)
-                        || entry(plan, text).is_some_and(|row| {
-                            names(plan.str(row.value))
-                                || (0..row.slices.len).any(|i| {
-                                    names(plan.str(
-                                        plan.theme_slices[(row.slices.start + i) as usize].value,
-                                    ))
-                                })
-                        });
+                found |= if image {
+                    gradient(text)
+                } else {
+                    colour(text.trim())
+                };
             }
             Some(())
         });

@@ -285,3 +285,18 @@ private func repeated(
     space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
     provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
 }
+
+@MainActor func resolveAbove(
+  _ row: inout ExactSceneLinearGradient,
+  _ resolve: @MainActor (Int, inout ExactSceneGradientRamp, inout ExactSceneGradientRamp) -> Void
+) {
+  let count = Int(row.above_count)
+  withUnsafeMutableBytes(of: &row.above) { bytes in
+    let layers = bytes.bindMemory(to: ExactSceneGradientLayer.self)
+    for i in 0..<min(count, layers.count) {
+      var layer = layers[i]
+      resolve(i + 1, &layer.light, &layer.dark)
+      layers[i] = layer
+    }
+  }
+}

@@ -40,7 +40,9 @@ fn a_system_background_follows_the_contrast_and_refuses_the_seed() {
                 include_str!("../../../glass/ButtonSubtitle.swift"),
                 include_str!("../../../fonts/InlinePill.swift"),
                 include_str!("../../../colours/PlatformPaint.swift"),
+                include_str!("../../../colours/DetailPaint.swift"),
                 include_str!("../../../colours/UIKitPaint.swift"),
+                include_str!("../../../colours/ScopedTint.swift"),
                 include_str!("../../../swift/ChromeBadge.swift"),
                 include_str!("SystemBackgroundProbe.swift"),
             ]

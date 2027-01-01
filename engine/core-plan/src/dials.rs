@@ -100,9 +100,24 @@ impl Dialed {
         if let Declaration::Gradient(Some(fill)) = &mut filled {
             let fill = alloc::sync::Arc::make_mut(fill);
             for ramp in &self.ramps {
-                let layer = fill.layer_mut(ramp.layer.into());
-                if let Some((layer, baked)) = layer.zip(ramp.at(values)) {
-                    layer.ramps[usize::from(ramp.dark)] = baked;
+                let Some(layer) = fill.layer_mut(ramp.layer.into()) else {
+                    continue;
+                };
+                let side = usize::from(ramp.dark);
+                // The host mixes a named layer after replacing its platform colours.
+                #[cfg(any(not(exact_core_product), exact_platform_paint))]
+                if !layer.platform.is_empty() {
+                    for (dest, (_, stop)) in layer.ramps[side].iter_mut().zip(&ramp.stops) {
+                        if let Stop::Dial(dial) = stop {
+                            if let Some(c) = dial.at(values) {
+                                dest[1] = c.srgb8().packed();
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if let Some(baked) = ramp.at(values) {
+                    layer.ramps[side] = baked;
                 }
             }
         }

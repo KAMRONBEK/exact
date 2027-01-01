@@ -391,6 +391,11 @@ impl StylePropId {
             Self::MAX_TEXT_SIZE => matches!(v, Keyword(n) if named::body_at(n).is_some()),
             #[cfg(all(exact_decoration_ink, exact_theme_modes))]
             Self::TEXT_DECORATION_COLOR if matches!(v, ModeColor(1.., false)) => true,
+            #[cfg(all(
+                exact_decoration_ink,
+                any(not(exact_core_product), exact_platform_paint)
+            ))]
+            Self::TEXT_DECORATION_COLOR if matches!(v, PlatformColor(..)) => true,
             #[cfg(exact_decoration_ink)]
             Self::TEXT_DECORATION_COLOR => matches!(v, ColorPair(_)),
             #[cfg(exact_decoration_ink)]

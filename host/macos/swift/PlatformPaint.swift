@@ -1,4 +1,4 @@
-@MainActor private func resolvedPaint(
+@MainActor func resolvedPaint(
   _ host: SessionView, _ snapshot: Snapshot, _ node: UInt32, _ name: String
 ) -> (UInt32, UInt32)? {
   guard let colour = backdropColour(name) else { return nil }
@@ -35,6 +35,7 @@
 @MainActor func refreshPlatformFill(
   _ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ box: SceneBoxView
 ) {
+  if NativeGradient.current(box) != nil { configureGradient(host, box, scene, id) }
   guard var paint = box.paint, let pair = platformPair(host, scene, id, false) else { return }
   (paint.background_light, paint.background_dark) = pair
   box.paint = paint

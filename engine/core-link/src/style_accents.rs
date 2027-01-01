@@ -83,7 +83,7 @@ pub(super) fn platform_paint(
     use exact_core_plan::{paint::PaintOp, BindingKey};
     let key = u16::try_from(exact_core_plan::platform_paints(plan).position(|s| s == css)?).ok()?;
     let pair = colour_pair(plan, css)?;
-    let text = binding.is_style(StyleId::TextColor);
+    let text = !binding.is_style(StyleId::BackgroundColor);
     #[cfg(any(not(exact_core_product), exact_platform_paint))]
     if let super::Roles::Accent { macos } = roles {
         let host = if macos { "macos" } else { "ios" };

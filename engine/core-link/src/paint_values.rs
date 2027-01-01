@@ -31,6 +31,7 @@ pub(super) fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
 /// The layers of a background, the bottom one holding those above it.
 pub(super) fn gradient(
     image: &exact_kernel_style::gradient::BackgroundImage,
+    roles: Roles,
     source: impl FnOnce() -> u32,
 ) -> Option<Option<Gradient>> {
     let Some((bottom, above)) = image.layers().split_last() else {
@@ -45,7 +46,7 @@ pub(super) fn gradient(
     } else {
         0
     };
-    let layer = |g| layer(g, source);
+    let layer = |g| layer(g, source, roles);
     let mut fill = layer(bottom)?;
     if !above.is_empty() {
         let above = above.iter().rev().map(layer).collect::<Option<_>>()?;
@@ -59,13 +60,17 @@ pub(super) fn gradient(
 pub fn single_linear_gradient(css: &str) -> bool {
     exact_kernel_style::gradient::BackgroundImage::check(css).is_ok_and(|image| {
         matches!(image.layers(), [g] if matches!(g.kind, GradientKind::Linear(_))
-            && !g.needs_box() && layer(g, 0).is_some())
+            && !g.needs_box() && layer(g, 0, Roles::Scene).is_some())
     })
 }
 
 /// Bake both appearances once. The host only resolves the current appearance
 /// and Core Animation interpolates the kernel's premultiplied ramp.
-fn layer(g: &exact_kernel_style::gradient::Gradient, source: u32) -> Option<LinearFill> {
+fn layer(
+    g: &exact_kernel_style::gradient::Gradient,
+    source: u32,
+    roles: Roles,
+) -> Option<LinearFill> {
     use exact_color::ramp;
     use exact_kernel_style::gradient::{Direction, StopUnit};
     let (axis, corner) = match g.kind {
@@ -85,7 +90,7 @@ fn layer(g: &exact_kernel_style::gradient::Gradient, source: u32) -> Option<Line
                 || (s.unit == StopUnit::Percent && !(0.0..=100.).contains(&s.at))
                 || !matches!(
                     s.color,
-                    ColorValue::Fixed(_) | ColorValue::LightDark(..) | ColorValue::Wide(_)
+                    ColorValue::Fixed(_) | ColorValue::LightDark(..) | ColorValue::Wide(_) | ColorValue::Platform(_)
                 )
         })
     {
@@ -95,14 +100,62 @@ fn layer(g: &exact_kernel_style::gradient::Gradient, source: u32) -> Option<Line
     if g.stops.len() > max_stops {
         return None;
     }
+    // A placed layer may extend at either end. A repeating layer spans one period.
+    let pad = if needs_box {
+        [!g.repeating; 2]
+    } else {
+        [g.stops.first()?.at > 0., g.stops.last()?.at < 100.]
+    };
     let stops = g.stops.iter().map(|s| (s.at.to_bits(), s.unit));
     let stops: Box<[_]> = needs_box.then_some(stops).into_iter().flatten().collect();
-    let g = &g.spaced();
+    let mut g = g.spaced();
+    // Keep authored positions, including both sides of a hard stop. Sampling
+    // against the fallback here would give even a transparent neighbour its hue.
+    let g_count = g.stops.len();
+    let mut names = Vec::new();
+    for (index, stop) in g.stops.iter_mut().enumerate() {
+        if let ColorValue::Platform(id) = stop.color {
+            let colour = exact_kernel_style::style::roles::platform(id)?;
+            stop.color = colour.fallback;
+            let name = match roles {
+                Roles::Accent { macos: true } => colour.macos.as_deref(),
+                Roles::Accent { macos: false } => colour.ios.as_deref(),
+                _ => None,
+            };
+            if let Some(name) = name {
+                names.resize(g_count, String::new());
+                names[index] = name.into();
+            }
+        }
+    }
     let has_wide = g
         .stops
         .iter()
         .any(|s| matches!(s.color, ColorValue::Wide(_)));
     let bake = |dark| {
+        if !names.is_empty() {
+            // Thinning can remove samples between stops, but must keep both hues
+            // at a transparent stop. A platform asset can itself be transparent.
+            let split = g
+                .stops
+                .iter()
+                .enumerate()
+                .filter(|(i, s)| {
+                    (*i > 0 || pad[0])
+                        && (*i + 1 < g_count || pad[1])
+                        && (!names[*i].is_empty() || s.color.fallback().resolve(dark).a() == 0)
+                })
+                .count();
+            if g_count + usize::from(pad[0]) + usize::from(pad[1]) + split > max_stops {
+                return None;
+            }
+            return Some(
+                g.stops
+                    .iter()
+                    .map(|s| [(s.at / 100.).to_bits(), s.color.fallback().resolve(dark).0])
+                    .collect(),
+            );
+        }
         let resolved: Vec<_> = (g.resolved(dark).iter().map(|&(at, c)| (at, c.0))).collect();
         let ramp = ramp::premultiplied(&resolved);
         (has_wide || ramp.len() <= max_stops).then_some(())?;
@@ -116,6 +169,16 @@ fn layer(g: &exact_kernel_style::gradient::Gradient, source: u32) -> Option<Line
         }
         GradientKind::Conic { at, .. } => LinearFill::conic(at, axis, ramps, source)?,
         GradientKind::Linear(_) => LinearFill::linear(axis, corner, ramps),
+    };
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    let fill = if names.is_empty() {
+        fill
+    } else {
+        let how = [false, true].map(|dark| {
+            g.interpolation(dark)
+                .map_or_else(String::new, |how| how.css())
+        });
+        fill.platform_stops(&[how.join("\0"), names.join("\0")].join("\0"))
     };
     if needs_box {
         return fill.placed_by(stops, g.repeating, source);
@@ -140,6 +203,10 @@ pub(crate) fn emit_gradient(g: &LinearFill) -> String {
         ),
         _ => write!(out, "linear({:?}, {}, {ramps})", g.axis, g.corner),
     };
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    if !g.platform.is_empty() {
+        let _ = write!(out, ".platform_stops({:?})", g.platform);
+    }
     if !g.stops().is_empty() {
         let _ = write!(
             out,

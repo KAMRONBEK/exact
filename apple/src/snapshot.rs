@@ -1251,6 +1251,30 @@ pub unsafe extern "C" fn exact_snapshot_platform_paint(
 }
 
 /// # Safety
+/// The snapshot must stay live while the caller borrows the names.
+#[cfg(exact_platform_paint)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_detail_platform_paint(
+    raw: *const c_void,
+    node: u32,
+    lines: bool,
+    count: *mut usize,
+) -> *const u8 {
+    let scene = &(*raw.cast::<Held>()).scene;
+    let names = if lines {
+        scene
+            .row::<exact_scene::PlatformLines>(node)
+            .map(|(_, s)| s)
+    } else {
+        scene
+            .row::<exact_scene::PlatformStops>(node)
+            .map(|(_, s)| s)
+    };
+    *count = names.map_or(0, String::len);
+    names.map_or(ptr::null(), |s| s.as_ptr())
+}
+
+/// # Safety
 /// The revision and context must remain live for the visit.
 #[cfg(exact_platform_paint)]
 #[no_mangle]
@@ -1260,6 +1284,12 @@ pub unsafe extern "C" fn exact_revision_platform_paint(
     visit: extern "C" fn(*mut c_void, u32),
 ) {
     let revision = &*raw.cast::<Revision>();
+    for row in &revision.platform_lines {
+        visit(context, row.node);
+    }
+    for row in &revision.platform_stops {
+        visit(context, row.node);
+    }
     for row in &revision.platform_inks {
         visit(context, row.node);
     }

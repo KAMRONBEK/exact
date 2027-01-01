@@ -45,7 +45,7 @@ pub(super) fn layer(
         let (rx, ry) = match radii {
             (rx, ry) if rx > 0. && ry > 0. => (rx, ry),
             _ => {
-                last_colour(&mut ramps);
+                last_colour(fill, &mut ramps);
                 place_stops = false;
                 (1e-3, 1e-3)
             }
@@ -65,11 +65,18 @@ pub(super) fn layer(
     #[cfg(exact_background_layers)]
     let (ends, repeating) = if fill.repeats() && ends[..2] == ends[2..] {
         // A zero period or borders that consume the box leave no line to repeat.
-        last_colour(&mut ramps);
+        last_colour(fill, &mut ramps);
         ([0., 0., 1., 0.], false)
     } else {
         (ends, fill.repeats())
     };
+    // The uniform renderer paints the fallback without a native gradient layer.
+    #[cfg(all(feature = "uniform", exact_platform_paint))]
+    if !fill.platform.is_empty() {
+        for (row, method) in ramps.iter_mut().zip(fill.platform.split('\0')) {
+            crate::mix_gradient(row, method);
+        }
+    }
     Layer {
         ends,
         ramps,
@@ -123,11 +130,34 @@ fn place(
 }
 
 #[cfg(exact_background_layers)]
-fn last_colour(ramps: &mut [GradientRamp; 2]) {
+fn last_colour(_fill: &exact_core_plan::paint::LinearFill, ramps: &mut [GradientRamp; 2]) {
     for ramp in ramps {
         let color = ramp.stops[ramp.count as usize - 1].rgba;
         ramp.stops[0] = GradientStop::new(0., color);
         ramp.stops[1] = GradientStop::new(1., color);
         ramp.count = 2;
+        // A named ramp must tell the host to resolve only its last stop,
+        // even when it started with two identical fallback colours.
+        #[cfg(exact_platform_paint)]
+        if !_fill.platform.is_empty() {
+            ramp.count = 1;
+        }
+    }
+}
+
+#[cfg(all(test, exact_platform_paint, feature = "uniform"))]
+#[test]
+fn uniform_paint_samples_the_platform_fallback() {
+    let stops = [[0.25f32.to_bits(), 0xff00ffff], [0.75f32.to_bits(), 0]];
+    let fill = exact_core_plan::paint::LinearFill::linear(
+        [1f32.to_bits(), 0],
+        false,
+        [Box::new(stops), Box::new(stops)],
+    )
+    .platform_stops("\0\0systemTealColor\0");
+    let painted = layer(&fill, [200., 100.], [0.; 4]);
+    for ramp in painted.ramps {
+        assert_eq!(ramp.stops[1], GradientStop::new(0.25, 0xff00ffff));
+        assert_eq!(ramp.stops[2], GradientStop::new(0.75, 0xff00ff00));
     }
 }

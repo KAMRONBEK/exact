@@ -1151,3 +1151,36 @@ component Board:
     assert!(!android.contains("PlatformColor("));
     assert!(!android.contains("platform_background("));
 }
+
+#[test]
+fn platform_lines_and_stops_keep_their_own_colours() {
+    let source = r##"theme:
+  dot="-exact-platform-color(ios systemTealColor, macos systemTealColor, #ff00ff)"
+  edge="-exact-platform-color(ios systemOrangeColor, macos systemOrangeColor, #00ff00)"
+component Board:
+  view:
+    column:
+      text "Board" text-decoration-line="underline" text-decoration-color="edge"
+      box height=40 background-image="linear-gradient(dot, transparent, edge)"
+"##;
+    let plan = contract::compile(source).unwrap();
+    for links in [
+        exact_core_link::emit_uikit(&plan, false, false, true, true),
+        exact_core_link::emit_appkit(&plan, false, false, true, true),
+    ] {
+        let links = links.unwrap();
+        assert!(links.contains("PlatformColor("), "missing line colour");
+        assert!(
+            links.contains("platform_stops("),
+            "missing gradient colours"
+        );
+    }
+    let android = exact_core_link::emit_android(&plan).unwrap();
+    assert!(!android.contains("PlatformColor("));
+    assert!(!android.contains("platform_stops("));
+    let dot = 0xff00ffffu32;
+    let edge = 0x00ff00ffu32;
+    assert!(android.contains(&format!("ColorPair([{edge}, {edge}])")));
+    assert!(android.contains(&format!("[0, {dot}]")));
+    assert!(android.contains(&format!("[{}, {edge}]", 1f32.to_bits())));
+}

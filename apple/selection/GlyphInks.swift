@@ -18,6 +18,17 @@ extension Snapshot {
     }
   }
 
+  @MainActor func glyphInks(
+    _ host: SessionView, _ id: UInt32, _ pair: (UInt32, Range<Int>) -> (UInt32, UInt32)?
+  ) -> [ExglWire.Ink] {
+    var inks: [ExglWire.Ink] = []
+    visitGlyphTexts(id) { child, bytes in
+      inks.add(bytes, pair(child, bytes), host, self, child)
+    }
+    if inks.isEmpty { inks.add(0..<Int.max, nil, host, self, id) }
+    return inks
+  }
+
   /// Where a shaped paragraph draws the words of each control inside it.
   func glyphControls(_ id: UInt32, _ document: ExglWire.DecodedDocument) -> [(CGRect, UInt32)] {
     var words: [(CGRect, UInt32)] = []
@@ -33,13 +44,31 @@ extension Snapshot {
 }
 
 extension [ExglWire.Ink] {
-  /// Neighbours in the same colours stay one part, so an underline runs through them.
+  @MainActor mutating func add(
+    _ bytes: Range<Int>, _ pair: (UInt32, UInt32)?, _ host: SessionView, _ scene: Snapshot,
+    _ id: UInt32
+  ) {
+    var ink = ExglWire.Ink(bytes: bytes, light: pair?.0 ?? 0, dark: pair?.1 ?? 0)
+    ink.lines.resolve(host, scene, id)
+    ink.inheritsInk = pair == nil
+    guard pair != nil || ink.lines != .init() else { return }
+    add(ink)
+  }
+
   mutating func add(_ bytes: Range<Int>, _ light: UInt32, _ dark: UInt32) {
-    var start = bytes.lowerBound
-    if let last, last.bytes.upperBound == start, (last.light, last.dark) == (light, dark) {
-      start = last.bytes.lowerBound
+    add(.init(bytes: bytes, light: light, dark: dark))
+  }
+
+  /// Neighbours in the same colours stay one part, so an underline runs through them.
+  private mutating func add(_ run: ExglWire.Ink) {
+    var ink = run
+    if let last, last.bytes.upperBound == ink.bytes.lowerBound,
+      last.light == ink.light, last.dark == ink.dark, last.lines == ink.lines,
+      last.inheritsInk == ink.inheritsInk
+    {
+      ink.bytes = last.bytes.lowerBound..<ink.bytes.upperBound
       removeLast()
     }
-    append(.init(bytes: start..<bytes.upperBound, light: light, dark: dark))
+    append(ink)
   }
 }

@@ -19,7 +19,7 @@ struct Batch {
     plan: *const Plan,
     /// The tuple of modes the pass reads now, and the table of each it has read.
     now: (usize, Read),
-    tables: Vec<((usize, Read), theme::Table)>,
+    tables: Vec<((usize, Read, bool), theme::Table)>,
 }
 
 thread_local! {
@@ -52,14 +52,19 @@ pub(crate) fn run(plan: &Plan, parse: &mut dyn FnMut()) {
 }
 
 pub(crate) fn bind(plan: &Plan) -> theme::ThemeScope {
+    bind_paint(plan, false)
+}
+
+/// A gradient needs each stop's name until its colours can be mixed.
+pub(super) fn bind_paint(plan: &Plan, gradient: bool) -> theme::ThemeScope {
     ACTIVE.with_borrow_mut(|active| {
         let Some(batch) = active.as_mut().filter(|b| std::ptr::eq(b.plan, plan)) else {
-            return theme::bind(&plan_theme_table(plan, 0, Read::Default));
+            return theme::bind(&plan_theme_table(plan, 0, Read::Default, gradient));
         };
-        let now = batch.now;
+        let now = (batch.now.0, batch.now.1, gradient);
         let known = batch.tables.iter().position(|(read, _)| *read == now);
         let at = known.unwrap_or_else(|| {
-            let table = plan_theme_table(plan, now.0, now.1);
+            let table = plan_theme_table(plan, now.0, now.1, gradient);
             batch.tables.push((now, table));
             batch.tables.len() - 1
         });
@@ -67,8 +72,7 @@ pub(crate) fn bind(plan: &Plan) -> theme::ThemeScope {
     })
 }
 
-/// The original spelling of a platform colour. Other readers of the kernel table
-/// still need the fallback, including the individual stops of a gradient.
+/// The original spelling of a platform colour, before substitution of its fallback.
 pub(super) fn platform<'a>(plan: &'a Plan, word: &'a str) -> Option<&'a str> {
     if word.starts_with("-exact-platform-color(") {
         return Some(word);
@@ -134,6 +138,7 @@ fn plan_theme_table(
     plan: &Plan,
     tuple: usize,
     #[cfg_attr(not(exact_dials), allow(unused_variables))] read: Read,
+    gradient: bool,
 ) -> exact_kernel_style::style::theme::Table {
     #[cfg(test)]
     super::THEME_BUILDS.set(super::THEME_BUILDS.get() + 1);
@@ -160,7 +165,11 @@ fn plan_theme_table(
         } else {
             plan.str(row.value)
         };
-        let raw = exact_core_plan::platform_fallback(raw).unwrap_or(raw);
+        let raw = if gradient {
+            raw
+        } else {
+            exact_core_plan::platform_fallback(raw).unwrap_or(raw)
+        };
         let value = match kind {
             Kind::Type | Kind::Family => {
                 typeface::entry(kind, raw, stack).map_or(Cow::Borrowed(raw), Cow::Owned)

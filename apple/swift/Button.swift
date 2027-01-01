@@ -131,7 +131,7 @@ extension SessionView {
       contentSizeCategory: traits.preferredContentSizeCategory,
       legibilityWeight: traits.legibilityWeight, image: imageKey)
     signature.subtitle = captionKey(subtitle?.key, snapshot, titleNode)
-    let paintLines = buttonLines(snapshot, titleNode, &signature.subtitle)
+    let paintLines = buttonLines(self, snapshot, titleNode, &signature.subtitle)
     signature.keepsInk = keepInk != nil
     #if TEXT_STYLES
       let textRow = textStyle(titleNode)
@@ -265,7 +265,7 @@ extension SessionView {
     _: T, _: UInt32, _: UInt32, _: String, _: CGSize?
   ) {}
 #endif
-@inline(__always) private func buttonLines<T>(_: T, _: UInt32, _: inout AnyHashable?)
+@inline(__always) private func buttonLines<T>(_: T, _: Snapshot, _: UInt32, _: inout AnyHashable?)
   -> (@MainActor (SessionView, inout UIButton.Configuration) -> Void)?
 { nil }
 

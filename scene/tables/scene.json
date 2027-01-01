@@ -5867,6 +5867,30 @@
         ["node", "u32"],
         ["name", "str", "The host class colour or named asset. Paint carries the fallback pair."]
       ]
+    },
+    {
+      "name": "PlatformLines",
+      "rows": "platform_lines",
+      "feature": "platform_paint",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["names", "str", "The underline and strike names separated by NUL. An empty name keeps the TextLineInk pair."]
+      ]
+    },
+    {
+      "name": "PlatformStops",
+      "rows": "platform_stops",
+      "feature": "platform_paint",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["names", "str", "Layers in paint order separated by LF. A named layer has its light and dark interpolation and one name per authored stop, separated by NUL."]
+      ]
     }
   ],
   "uikit_styles": {

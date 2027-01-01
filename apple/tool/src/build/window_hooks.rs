@@ -1305,6 +1305,21 @@ pub(crate) fn attach_text_selection(
     }
 }
 
+pub(crate) fn attach_gradients(
+    hooks: &super::SwiftHooks,
+    plan: &exact_plan::Plan,
+    reloadable: bool,
+    sources: &mut Vec<PathBuf>,
+) {
+    if reloadable || exact_core_link::plan_uses_gradient(plan) {
+        sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
+        let named = hooks.platform_paint
+            && !hooks.uniform
+            && (reloadable || exact_core_plan::uses_platform_gradient(plan, "ios"));
+        sources.swift(named, "colours/GradientPaint");
+    }
+}
+
 pub(crate) fn attach_effect_hosts(
     hooks: &mut super::SwiftHooks,
     plan: &exact_plan::Plan,
@@ -1316,8 +1331,8 @@ pub(crate) fn attach_effect_hosts(
     if enabled(exact_core_plan::uses_text_selection) {
         attach_text_selection(hooks, plan, reloadable, sources);
     }
-    if enabled(exact_core_link::plan_uses_gradient) {
-        sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
+    if !canvas {
+        attach_gradients(hooks, plan, reloadable, sources);
     }
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));

@@ -94,6 +94,23 @@ column color="board.dot":
 
 The label inherits the column's colour. UIKit and AppKit draw the label and swatch in system teal for the current appearance and contrast. Other hosts use the light or dark fallback. You can also write the whole `-exact-platform-color(…)` value directly in a text's `color` or a box's `background-color`. On iOS, use `ios tintColor` to follow the nearest `accent-color`.
 
+Use the same token for an underline or a gradient stop. Add a second token to the theme for the letters and the far end of the gradient.
+
+```text
+  board.edge = -exact-platform-color(ios systemOrangeColor, macos systemOrangeColor, light-dark(#ff9500, #ff9f0a))
+```
+
+```text
+component Board:
+  view:
+    column gap=12:
+      text "Grid colour" color="board.edge" text-decoration-line="underline" text-decoration-color="board.dot"
+      box height=48 background-image="linear-gradient(to right, board.dot, board.edge)"
+      box height=80 background-image="radial-gradient(circle, board.dot, transparent)"
+```
+
+UIKit and AppKit draw the underline in system teal and the letters in system orange. Each stop takes its colour before the gradient is mixed, so the radial gradient fades from teal to transparent. Android and the uniform renderer use the light or dark fallback for the line and the gradient.
+
 You can use the same token for a native button's title and for the background of a word, including a word in selectable text.
 
 ```text

@@ -26,6 +26,20 @@ struct TextLineInk: Hashable {
     if row.lines & 2 != 0 { through = Pair(light: row.through_light, dark: row.through_dark) }
   }
 
+  @MainActor mutating func resolve(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) {
+    self = TextLineInk(scene, id)
+    guard underline != nil || through != nil else { return }
+    let ink = platformLines(host, scene, id)
+    guard ink.count == 2 else { return }
+    if let pair = ink[0] { underline = Pair(light: pair.0, dark: pair.1) }
+    if let pair = ink[1] { through = Pair(light: pair.0, dark: pair.1) }
+  }
+
+  func colour(strike: Bool, dark: Bool) -> UInt32? {
+    let pair = strike ? through : underline
+    return dark ? pair?.dark : pair?.light
+  }
+
   fileprivate func mark(
     _ attrs: inout [NSAttributedString.Key: Any], colour: (UInt32, UInt32) -> Any
   ) {
@@ -57,6 +71,17 @@ struct TextLineInk: Hashable {
       mark(&attrs) { packedNSColor(dark ? $1 : $0) }
     }
   #endif
+}
+
+@inline(__always) private func platformLines<T>(_: T, _: Snapshot, _: UInt32) -> [(UInt32, UInt32)?]
+{ [] }
+
+func initialLineInk(_: CGColor.Type) -> TextLineInk { .init() }
+
+@MainActor func readLineInk(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> TextLineInk {
+  var ink = TextLineInk()
+  ink.resolve(host, scene, id)
+  return ink
 }
 
 func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
@@ -104,13 +129,17 @@ func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
   @MainActor func markLineInk(
     _ attrs: inout [NSAttributedString.Key: Any], _ host: SessionView, _ id: UInt32
   ) {
-    if let scene = host.snapshot { TextLineInk(scene, id).mark(&attrs, colour: host.dynamicColor) }
+    if let scene = host.snapshot {
+      readLineInk(host, scene, id).mark(&attrs, colour: host.dynamicColor)
+    }
   }
 
-  @MainActor func buttonLines(_ scene: Snapshot, _ id: UInt32, _ key: inout AnyHashable?)
+  @MainActor func buttonLines(
+    _ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ key: inout AnyHashable?
+  )
     -> (@MainActor (SessionView, inout UIButton.Configuration) -> Void)?
   {
-    let ink = TextLineInk(scene, id)
+    let ink = readLineInk(host, scene, id)
     guard ink != TextLineInk() else { return nil }
     key = [key, ink]
     return ink.markTitle
@@ -122,11 +151,15 @@ func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
     _ attrs: inout [NSAttributedString.Key: Any]?, _ host: SessionView, _ id: UInt32
   ) {
     guard let scene = host.snapshot, attrs != nil else { return }
-    let ink = TextLineInk(scene, id)
+    let ink = readLineInk(host, scene, id)
     if ink != TextLineInk() {
       ink.mark(&attrs!, colour: host.dynamicColor)
       attrs?[lineInkKey] = ink
     }
+  }
+
+  @MainActor func unchangedLines(_ host: SessionView, _ id: UInt32, _ label: UILabel) -> Bool {
+    keepsLineInk(host, id, label)
   }
 
   // A change to a line alone leaves the font, string and decoration bits unchanged.
@@ -136,7 +169,7 @@ func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
       return !hasTextStroke(host, id)
     }
     let shown = text.attribute(lineInkKey, at: 0, effectiveRange: nil) as? TextLineInk
-    return (shown ?? TextLineInk()) == TextLineInk(scene, id)
+    return (shown ?? TextLineInk()) == readLineInk(host, scene, id)
   }
 #else
   func strokeRadius(_ ink: TextLineInk) -> CGFloat { CGFloat(ink.width) / 2 }

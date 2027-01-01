@@ -139,6 +139,7 @@ pub fn emit_platform_paint(
         emit_colour_lookup(mac, swift);
     }
     swift.push_str(include_str!("../../../colours/PlatformPaint.swift"));
+    swift.push_str(include_str!("../../../colours/DetailPaint.swift"));
     if uniform {
         swift.push_str(include_str!("../../../colours/UniformPaint.swift"));
     }

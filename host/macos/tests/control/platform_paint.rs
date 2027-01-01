@@ -50,6 +50,13 @@ fn check_paint(shaped: bool) {
         text "Nested "
         text "Orange" color="line"
       text "Direct" testId="direct" font-size=30 background-color="line" color="-exact-platform-color(macos systemTealColor, #ff00ff)"
+      text "Board" testId="under" font-size=30 color="#000000" text-decoration-line="underline" text-decoration-color=(swap ? "dot" : "line")
+      box width=120 height=40 testId="single" background-image="linear-gradient(to right, dot 25%, white 75%)"
+      box width=120 height=40 testId="double" background-image=(swap ? "linear-gradient(to right, line 25%, dot 75%)" : "linear-gradient(to right, dot 25%, line 75%)")
+      box width=120 height=40 testId="circle" background-image="radial-gradient(circle 40px, dot 25%, white 75%)"
+      box width=120 height=40 testId="pair" background-image="radial-gradient(circle 40px, dot 25%, line 75%)"
+      box width=120 height=40 testId="flat" background-image="radial-gradient(0px 10px, dot, line)"
+      box width=120 height=40 testId="accent" background-image="linear-gradient(to right, -exact-platform-color(macos controlAccentColor, #00ff00), transparent)"
       box height=42 testId="fill" background-color=(swap ? "dot" : "line")
       box height=42 testId="fixed" background-color="#ff00ff"
       button "Switch" testId="flip" press=flip

@@ -21,6 +21,8 @@ pub struct LinearFill {
     pub axis: [u32; 2],
     pub corner: bool,
     pub ramps: Ramps,
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    pub platform: Box<str>,
     #[cfg(gradient_layers)]
     radial: Option<Radial>,
     /// The centre of a conic gradient, whose turn starts along `axis`.
@@ -45,6 +47,8 @@ impl LinearFill {
             axis,
             corner,
             ramps,
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            platform: Box::default(),
             #[cfg(gradient_layers)]
             radial: None,
             #[cfg(gradient_layers)]
@@ -58,6 +62,13 @@ impl LinearFill {
             #[cfg(gradient_layers)]
             above: Box::new([]),
         }
+    }
+
+    /// A named layer keeps its authored stops until the host resolves them.
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    pub fn platform_stops(mut self, names: &str) -> Self {
+        self.platform = names.into();
+        self
     }
 
     /// A radial gradient, in a build with [`LAYERS`].

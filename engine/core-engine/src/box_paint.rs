@@ -42,6 +42,18 @@ pub(super) fn publish(
                     row.repeating |= repeating;
                 }
             }
+            #[cfg(all(exact_platform_paint, not(feature = "uniform")))]
+            {
+                let layers = core::iter::once(fill.as_ref()).chain(fill.above());
+                if layers.clone().any(|layer| !layer.platform.is_empty()) {
+                    let names: Vec<_> = layers.map(|layer| layer.platform.as_ref()).collect();
+                    insert(
+                        sides,
+                        exact_scene::PlatformStops::new(node),
+                        names.join("\n"),
+                    );
+                }
+            }
             side(sides, row);
         }
     }

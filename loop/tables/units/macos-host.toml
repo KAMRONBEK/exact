@@ -112,6 +112,7 @@ paths = [
     "apple/list-placement/SwipeRow.swift",
     "apple/list-selection/ListActionRows.swift",
     "apple/panes/SidebarSelection.swift",
+    "apple/colours/GradientPaint.swift",
     "apple/gradient/BackgroundLayers.swift",
     "apple/gradient/NativeGradient.swift",
     "apple/selection/ParagraphLinks.swift",

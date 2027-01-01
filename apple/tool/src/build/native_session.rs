@@ -476,6 +476,8 @@ impl Host {
         hooks.backdrop_colour =
             hooks.apple_backdrop && exact_core_plan::backdrops::names_colour(plan, "ios");
         hooks.platform_paint = exact_core_plan::uses_platform_paint(plan, "ios");
+        hooks.background_layers = selection::background_layers(plan);
+        swift_hooks::window_hooks::attach_gradients(hooks, plan, false, &mut sources);
         hooks.layout_pan = swift_hooks::layout_pan(plan).or(hooks.layout_pan);
         hooks.tap_positions = plan.uses_tap_positions();
         // An embedded host can receive its first swipe after the seed plan.
@@ -595,6 +597,7 @@ impl Host {
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.backdrop_colour, "exact_backdrop_colour"),
                 (hooks.platform_paint, "exact_platform_paint"),
+                (hooks.background_layers, "exact_background_layers"),
                 (hooks.box_transforms, "exact_box_transforms"),
                 (hooks.list_transitions, "exact_list_transitions"),
                 (hooks.popover_side, "exact_popover_side"),
@@ -645,6 +648,10 @@ impl Host {
             (hooks.vectors, SWIFT_VECTORS),
             (hooks.images, SWIFT_IMAGES),
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
+            (
+                hooks.background_layers,
+                &["-Xcc", "-DEXACT_BACKGROUND_LAYERS"],
+            ),
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
             (hooks.apple_backdrop, SWIFT_APPLE_BACKDROP),
             (hooks.box_transforms, &["-Xcc", "-DEXACT_BOX_TRANSFORMS"]),
@@ -694,6 +701,7 @@ impl Host {
         files.swift(self.title_sizing || vertical, "swift/FittingWidth");
         files.swift(self.scene_sizing, "embedding/SceneSurface");
         hooks.layout_sources(hooks.field, files);
+        files.swift(hooks.background_layers, "gradient/BackgroundLayers");
         files.swift(hooks.button, "glass/ButtonConfiguration");
         files.swift(
             hooks.button && exact_core_plan::shrinking_titles(plan),

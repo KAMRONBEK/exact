@@ -67,6 +67,11 @@ pub(super) fn platform_paint(
         exact_core_plan::platform_name(css, host).map(String::from)
     };
     if text {
+        let lines = style.platform_lines().map(|key| key.and_then(name));
+        if lines.iter().any(Option::is_some) {
+            let names = lines.map(Option::unwrap_or_default).join("\0");
+            insert(sides, exact_scene::PlatformLines::new(node), names);
+        }
         if let Some(StyleValue::PlatformColor(key, _)) = style.extension(StylePropId::COLOR) {
             if let Some(ink) = name(key) {
                 insert(sides, exact_scene::PlatformInk::new(node), ink);

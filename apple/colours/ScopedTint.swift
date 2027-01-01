@@ -18,7 +18,11 @@ private func scopedPaintTint(_ snapshot: Snapshot, _ id: UInt32) -> (UInt32, UIn
     let tinted = [true, false].contains { ink in
       stringBytes { exact_snapshot_platform_paint(snapshot.raw, node, ink, $0) } == "tintColor"
     }
-    if tinted { host.style(node) }
+    if tinted || platformDetails(snapshot, node, false).contains("tintColor")
+      || platformDetails(snapshot, node, true).contains("tintColor")
+    {
+      host.style(node)
+    }
     refreshPlatformText(host, node)
   }
 }

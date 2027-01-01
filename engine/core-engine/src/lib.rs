@@ -22,6 +22,10 @@ mod bar;
 mod border;
 #[cfg(any(exact_native, exact_box_paint))]
 mod box_paint;
+#[cfg(any(test, exact_platform_paint))]
+mod gradient;
+#[cfg(exact_platform_paint)]
+pub use gradient::mix_gradient;
 #[cfg(all(exact_native, exact_android_slider))]
 mod slider_parts;
 pub use border::inset_rgba;

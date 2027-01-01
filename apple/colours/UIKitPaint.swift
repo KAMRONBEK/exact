@@ -1,4 +1,4 @@
-@MainActor private func resolvedPaint(
+@MainActor func resolvedPaint(
   _ host: SessionView, _ snapshot: Snapshot, _ node: UInt32, _ name: String
 ) -> (UInt32, UInt32)? {
   let owner = host.views[node] ?? host.placement(node)?.0 ?? host
@@ -52,19 +52,29 @@ extension SessionView {
 
 // Paragraphs store the ink of their runs in the attributed text or glyph ranges.
 @MainActor func refreshPlatformText(_ host: SessionView, _ id: UInt32) {
-  guard let view = host.views[id] else { return }
-  if let label = view as? UILabel, paragraphOwner(host, id) {
-    host.applyLabel(label, id)
-  } else if let label = controlLabel(view),
-    let ink: ExactSceneTextColour = host.snapshot?.row(id, .textcolour)
-  {
-    label.textColor = host.labelInk(ink)
+  guard let view = host.views[id], let scene = host.snapshot else { return }
+  func hasLines(_ node: UInt32) -> Bool {
+    !platformDetails(scene, node, true).isEmpty
+  }
+  if let label = view as? UILabel ?? controlLabel(view) {
+    if label !== view, let ink: ExactSceneTextColour = scene.row(id, .textcolour) {
+      label.textColor = host.labelInk(ink)
+    }
+    if paragraphOwner(host, id) || (hasLines(id) && !unchangedLines(host, id, label)) {
+      host.applyLabel(label, id)
+    }
   } else if view is UIButton {
-    host.controlFace(id)
+    // A button can take its title from a text child.
+    if scene.subtree([id]).contains(where: {
+      hasLines($0) || !platformPaintName(scene, $0, true).isEmpty
+    }) {
+      host.controlFace(id)
+    }
   } else {
     host.glyphTextFace(id)
   }
 }
 
+@inline(__always) private func unchangedLines<T>(_: T, _: UInt32, _: UILabel) -> Bool { true }
 @MainActor private func controlLabel(_: some UIView) -> UILabel? { nil }
 @inline(__always) private func paragraphOwner<T>(_: T, _: UInt32) -> Bool { false }

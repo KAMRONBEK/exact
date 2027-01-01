@@ -66,7 +66,7 @@ pub(super) fn compile_scene_with_defines(
     } else if defines.contains(&"COLOUR_SCOPES") {
         exact_scene::scene_headers(true, false, true, false, false)
     } else if defines.contains(&"TIER2") {
-        exact_scene::scene_headers(false, false, true, false, true)
+        exact_scene::scene_headers(true, false, true, false, true)
     } else if native {
         (exact_scene::NATIVE_C_HEADER, exact_scene::NATIVE_SWIFT)
     } else {

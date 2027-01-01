@@ -69,7 +69,7 @@ struct MacInlineRuns: Hashable {
         ?? (link == nil ? nil : snapshot.textInk(child))
       let spacing = style?.spacing ?? 0
       let markdown = standalone ? direct : macMarkdownRuns(host, snapshot, child, source, &fonts)
-      let lineInk = symbol ? TextLineInk() : TextLineInk(snapshot, child)
+      let lineInk = symbol ? TextLineInk() : readLineInk(host, snapshot, child)
       let room = standalone ? RunRoom() : readRoom(snapshot, child)
       let hover = standalone ? nil : hoveredElement(snapshot, child, in: id)
       var spans = markdown.makeIterator()
@@ -245,4 +245,9 @@ extension SceneTextView {
     guard macosHasInlinePills else { return end }
     return start + NSMaxRange(manager.characterRange(forGlyphRange: shown, actualGlyphRange: nil))
   }
+}
+
+@inline(__always) private func readLineInk<T>(_: T, _ scene: Snapshot, _ id: UInt32) -> TextLineInk
+{
+  TextLineInk(scene, id)
 }

@@ -1151,11 +1151,7 @@ impl LayoutSeam {
             #[cfg(any(exact_native, exact_platform_paint))]
             let repaint = new.repaint(&row.style.get(), row.kind);
             #[cfg(exact_decoration_ink)]
-            let inked = {
-                let old = row.style.get();
-                new.line_inks() != old.line_inks()
-                    || new.underline_offset() != old.underline_offset()
-            };
+            let inked = new.line_ink_changed(&row.style.get());
             #[cfg(exact_view_that_fits)]
             let refits = new.view_that_fits() != row.style.get().view_that_fits();
             let (changes, was, relayout) = {

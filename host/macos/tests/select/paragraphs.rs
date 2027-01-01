@@ -97,3 +97,21 @@ fn appkit_only_groups_paragraphs_that_can_inherit_selection() {
         assert_eq!(selected.count(), readers, "{view}");
     }
 }
+
+#[test]
+fn a_platform_colour_on_the_box_does_not_link_a_gradient_mixer() {
+    let cfg = MacosAppConfig::defaults_for("Board");
+    for (stop, mixes) in [("blue", false), ("dot", true)] {
+        let plan = contract::compile(&format!(
+            r#"theme:
+  dot="-exact-platform-color(macos systemTealColor, red)"
+component Board:
+  view:
+    box height=40 background-color="dot" background-image="linear-gradient({stop}, white)"
+"#
+        ))
+        .unwrap();
+        let (_, swift) = super::emit_links(&select_for_plan(&plan, &cfg, true));
+        assert_eq!(swift.contains("exact_apple_mix_gradient"), mixes);
+    }
+}

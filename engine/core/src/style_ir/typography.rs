@@ -326,12 +326,35 @@ impl ComputedStyle {
         self.text_decoration_line() | self.text_keyword(ANCESTOR_DECORATION)
     }
 
+    /// Two platform names can have the same fallback pair.
+    #[cfg(exact_decoration_ink)]
+    pub(crate) fn line_ink_changed(&self, old: &Self) -> bool {
+        LINE_INKS
+            .into_iter()
+            .chain([LINE_OFFSET])
+            .any(|key| self.extension(key) != old.extension(key))
+    }
+
     /// The light and dark colour of the underline and of the line through the text, where the box
     /// that draws the line sets one. The others have the colour of the letters.
     pub fn line_inks(&self) -> [Option<[u32; 2]>; 2] {
         #[cfg(exact_decoration_ink)]
         return LINE_INKS.map(|line| match self.extension(line) {
             Some(V::ColorPair(ink)) => Some(ink),
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            Some(V::PlatformColor(_, ink)) => Some(ink),
+            _ => None,
+        });
+        #[cfg(not(exact_decoration_ink))]
+        [None; 2]
+    }
+
+    /// Platform names follow the declaring box just as the fallback pairs do.
+    #[cfg(exact_platform_paint)]
+    pub fn platform_lines(&self) -> [Option<u16>; 2] {
+        #[cfg(exact_decoration_ink)]
+        return LINE_INKS.map(|line| match self.extension(line) {
+            Some(V::PlatformColor(key, _)) => Some(key),
             _ => None,
         });
         #[cfg(not(exact_decoration_ink))]

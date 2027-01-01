@@ -82,7 +82,10 @@ impl Modes {
                     Some(StyleValue::Color(ink)) => [ink; 2],
                     Some(StyleValue::ColorPair(ink)) => ink,
                     #[cfg(any(not(exact_core_product), exact_platform_paint))]
-                    Some(StyleValue::PlatformColor(_, ink)) => ink,
+                    Some(value @ StyleValue::PlatformColor(..)) => {
+                        style.set_extension(line, value)?;
+                        continue;
+                    }
                     _ => return Err(MalformedStyle),
                 };
                 style.set_extension(line, StyleValue::ColorPair(ink))?;

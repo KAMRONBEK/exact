@@ -29,10 +29,14 @@ import QuartzCore
     objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
-  static func configure(_ view: AnyObject, _ snapshot: Snapshot, _ id: UInt32) {
-    guard let row: ExactSceneLinearGradient = snapshot.row(id, .lineargradient) else {
+  static func configure(
+    _ view: AnyObject, _ snapshot: Snapshot, _ id: UInt32,
+    resolve: @MainActor (inout ExactSceneLinearGradient) -> Void = { _ in }
+  ) {
+    guard var row: ExactSceneLinearGradient = snapshot.row(id, .lineargradient) else {
       return clear(view)
     }
+    resolve(&row)
     let previous = current(view)
     let fill = previous ?? NativeGradient()
     if previous == nil {

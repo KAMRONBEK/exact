@@ -85,6 +85,8 @@ mod combobox;
 mod focus_look;
 #[cfg(all(exact_native, exact_glass_unions))]
 mod glass_unions;
+#[cfg(exact_platform_paint)]
+mod gradient;
 #[cfg(exact_hover_look)]
 mod hover_look;
 #[cfg(exact_image_fade)]

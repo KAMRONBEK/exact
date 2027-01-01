@@ -49,11 +49,17 @@ import UIKit
     for case let above as CAGradientLayer in layer.sublayers ?? [] { above.frame = layer.bounds }
     return CATransaction.commit()
   }
-  NativeGradient.configure(view, snapshot, id)
+  configureGradient(host, view, snapshot, id)
   guard let gradient = NativeGradient.current(view) else { return }
   let paint = { gradient.paint(owner, dark: gradientIsDark(view), bounds: bounds) }
   guard gradient.layer.superlayer === owner, gradient.layer.frame != bounds else { return paint() }
   joinLayout(host, gradient.layer, ["position", "bounds"], paint)
+}
+
+@MainActor private func configureGradient<T>(
+  _: T, _ view: AnyObject, _ snapshot: Snapshot, _ id: UInt32
+) {
+  NativeGradient.configure(view, snapshot, id)
 }
 
 private func boxEdgeFace(_ view: some UIView) -> UIView { view }
