@@ -249,6 +249,11 @@ function turnExit(entry,again){
     for(const [name,value] of shown){
       const first=frames.find(frame=>name in frame);
       if(!first||owned.has(name))continue;
+      // An entrance alone owns its first frame, including after a delay.
+      if(!tracks.some(t=>t.names.includes(name))){
+        shown.delete(name);
+        continue;
+      }
       owned.add(name);
       if(!once||first.computedOffset!==0)continue;
       first[name]=value;

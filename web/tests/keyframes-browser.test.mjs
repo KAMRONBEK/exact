@@ -1180,11 +1180,11 @@ for (const engine of engines) {
             expect(await look('hint', ms), `hint at ${ms}`).toEqual([[opacity, 0, false]]);
             const [red, x] = await page.evaluate(() => {
               const el = [...document.querySelectorAll('*')].find(el => el.textContent.trim() === 'hint' && !el.children.length);
-              const {backgroundColor, transform} = getComputedStyle(el);
-              return [Number(backgroundColor.match(/\d+/)[0]), new DOMMatrix(transform).e];
+              const {backgroundColor, translate, transform} = getComputedStyle(el);
+              return [Number(backgroundColor.match(/\d+/)[0]), (parseFloat(translate) || 0) + new DOMMatrix(transform).e];
             });
             expect(Math.abs(red - shade), `${red} for ${shade} at ${ms}`).toBeLessThan(2);
-            expect(x).toBe(0);
+            expect(x).toBe(ms === 100 ? 24 : ms === 250 ? 12 : 0);
           }
           expect(await look('card', 1e6)).toEqual([[1, 0, false]]);
           expect(await press('card', 'card', 1000)).toEqual([[0.5, 20, true]]);

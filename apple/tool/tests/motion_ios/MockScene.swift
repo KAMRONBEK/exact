@@ -22,6 +22,9 @@ struct ExactSceneNode {
   var height: Float
 }
 
+// The probe supplies resolved colors, as in a host without platform fills.
+func applyPlatformFill(_: SessionView, _: Snapshot?, _: UInt32, _: inout ExactScenePaint) {}
+
 struct ExactScenePaint {
   var node: UInt32 = 0
   var background_light: UInt32 = 0

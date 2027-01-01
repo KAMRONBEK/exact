@@ -6,19 +6,26 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 /// different exit instructions without restarting its entrance.
 @MainActor final class MacFades: AppleKeyframeTracks {
   /// Transform tracks add to the static transform the laid-out frame holds.
+  typealias Channel = KeyPath<Channels, Int?>
   typealias Track = (path: String, value: (MotionStopSpec) -> Double?)
 
   // Additive transforms would sum. Keep every clock but play only the last writer.
   struct Channels {
     var opacity, rotate, scale, translate: Int?
 
-    init(_ specs: [MotionAnimSpec]) {
-      for (i, spec) in specs.enumerated() {
+    init(_ specs: [MotionAnimSpec], atTurn: Bool = false) {
+      // A filling entrance already shows. Among equal waits the last declaration wins.
+      func wait(_ i: Int) -> Float { specs[i].fillsBefore ? 0 : max(0, specs[i].delayMs) }
+      for i in specs.indices {
+        let spec = specs[i]
+        func wins(_ previous: Int?) -> Bool {
+          !atTurn || previous.map { wait(i) <= wait($0) } != false
+        }
         for stop in spec.stops {
-          if stop.opacity != nil { opacity = i }
-          if stop.rotate != nil { rotate = i }
-          if macScaleKeyframes && stop.scale != nil { scale = i }
-          if stop.translate != nil { translate = i }
+          if stop.opacity != nil, wins(opacity) { opacity = i }
+          if stop.rotate != nil, wins(rotate) { rotate = i }
+          if macScaleKeyframes && stop.scale != nil, wins(scale) { scale = i }
+          if stop.translate != nil, wins(translate) { translate = i }
         }
       }
     }
@@ -43,7 +50,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 
   typealias Clock = (start: Double, pause: Double?)
 
-  nonisolated private static let returnKey = "exact.keyframe.return.opacity"
+  nonisolated private static let returnPrefix = "exact.keyframe.return."
 
   private struct State {
     weak var layer: CALayer?
@@ -55,12 +62,17 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     let channels: Channels
     var clocks: [Clock]
     let basis: Basis
+    #if MAC_EXITS
+      var turn: Turn?
+    #else
+      var turn: Turn? { nil }
+    #endif
     /// The track whose translation a timeline gives the view itself.
     var moves: Int? = nil
 
     func clear(keepingReturn: Bool = false) {
       for key in layer?.animationKeys() ?? [] where key.hasPrefix("exact.keyframe.") {
-        if keepingReturn && key == MacFades.returnKey { continue }
+        if keepingReturn && key.hasPrefix(MacFades.returnPrefix) { continue }
         layer?.removeAnimation(forKey: key)
       }
     }
@@ -69,34 +81,53 @@ private let scaleAxes: [String: CAValueFunctionName] = [
   fileprivate let timelines = MacTimelines()
   private var states: [UInt32: State] = [:]
 
-  // Search only the parent that still holds the picture. Removing the
-  // parent or ending the animation also discards the address.
-  private final class Departure: CALayer {
-    var address: [UInt8]?
-    var start: Double = 0
-    var fade: MotionAnimSpec?
-    var remaining = 0.0
-    var cancel: (() -> Void)?
-  }
+  #if MAC_EXITS
+    // Search only the parent that still holds the picture. Removing the
+    // parent or ending the animation also discards the address.
+    final class Departure: CALayer {
+      var address: [UInt8]?
+      var start: Double = 0
+      var specs: [MotionAnimSpec] = []
+      var basis: Basis?
+      var remaining: [Channel: Double] = [:]
+      var cancel: (() -> Void)?
+    }
 
+  #endif
   // An implicit stop takes the new placement's scale at the same local time.
   func scale(_ id: UInt32, at time: Double? = nil, resting: CGFloat) -> CGFloat? {
     guard let state = states[id], let i = state.channels.scale, let layer = state.layer,
       !(macScalePairs && (state.enter[i].scalesAxes || state.basis.scaleY != nil))
     else { return nil }
     let now = time ?? layer.convertTime(CACurrentMediaTime(), from: nil)
-    return sample(state, i, now, Double(resting)) { $0.scale.map { Double($0.x) } }
-      .map { CGFloat($0) }
+    return sample(state, i, now, Double(resting), channel: \.scale) {
+      $0.scale.map { Double($0.x) }
+    }
+    .map { CGFloat($0) }
   }
 
   private func sample(
     _ state: State, _ i: Int, _ now: Double, _ resting: Double,
-    _ value: (MotionStopSpec) -> Double?
+    channel: Channel? = nil, _ value: (MotionStopSpec) -> Double?
   ) -> Double? {
     guard state.clocks.indices.contains(i) else { return nil }
     let clock = state.clocks[i]
-    let spec = state.enter[i]
+    var spec = state.enter[i]
     let time = clock.pause ?? (now - clock.start)
+    #if MAC_EXITS
+      if let channel, let turn = state.turn, turn.resumes(channel, spec),
+        let first = value(turn.shown)
+      {
+        if time < Double(spec.delayMs) / 1000 { return first }
+        let offset = Self.resumeOffset(spec)
+        let easing = spec.stops.last { $0.offset <= offset && value($0) != nil }?.easing
+        let pose = turn.shown
+        let start = MotionStopSpec(
+          offset: offset, easing: easing, opacity: pose.opacity,
+          translate: pose.translate, scale: pose.scale, rotate: pose.rotate, background: nil)
+        spec.stops = [start] + spec.stops.drop { $0.offset <= offset }
+      }
+    #endif
     let progress: Double
     let before: Bool
     if state.basis.reduced && clock.pause == nil {
@@ -127,50 +158,66 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     view.frame = view.frame.offsetBy(dx: x - Double(b.x), dy: y - Double(b.y))
   }
 
-  private typealias Pose = (basis: Basis, matrix: CGAffineTransform, correction: CGPoint)
+  #if MAC_EXITS
+    private typealias Pose = (basis: Basis, matrix: CGAffineTransform, correction: CGPoint)
 
-  /// In-process presentation composes additive matrices in the opposite order
-  /// from the window server. Sample the tracks on the layer's clock instead.
-  private func shown(_ state: State, _ layer: CALayer) -> Pose? {
-    let b = state.basis
-    let tall = b.scaleY ?? b.scale
-    let i = state.channels.scale
-    let axes = macScalePairs && (b.scaleY != nil || i.map { state.enter[$0].scalesAxes } == true)
-    guard state.channels.rotate != nil || (axes && i != nil), b.scale != 0, tall != 0
-    else { return nil }
-    let now = layer.convertTime(CACurrentMediaTime(), from: nil)
-    var pose = b
-    func take(_ i: Int?, _ resting: Float, _ value: (MotionStopSpec) -> Float?) -> Float {
-      let shown = i.flatMap {
-        sample(state, $0, now, Double(resting)) { value($0).map(Double.init) }
+    /// In-process presentation composes additive matrices in the opposite order
+    /// from the window server. Sample the tracks on the layer's clock instead.
+    private func shown(_ state: State, _ layer: CALayer) -> Pose? {
+      let b = state.basis
+      let tall = b.scaleY ?? b.scale
+      let i = state.channels.scale
+      let axes =
+        macScalePairs
+        && (b.scaleY != nil || i.map { state.enter[$0].scalesAxes } == true
+          || state.turn?.scalesAxes == true)
+      guard !state.enter.contains(where: { !$0.transforms.isEmpty }),
+        state.channels.rotate != nil || state.channels.translate != nil || (axes && i != nil)
+          || state.turn != nil,
+        b.scale != 0, tall != 0
+      else { return nil }
+      let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+      var pose = b
+      func take(_ channel: Channel, _ resting: Float, _ value: (MotionStopSpec) -> Float?) -> Float
+      {
+        if let turn = state.turn, let clock = turn.returns[channel], let first = value(turn.shown) {
+          let elapsed = now - turn.start
+          guard elapsed < clock.duration else { return resting }
+          return first + (resting - first)
+            * Float(clock.easing.evaluate(at: elapsed / clock.duration))
+        }
+        let shown = state.channels[keyPath: channel].flatMap {
+          sample(state, $0, now, Double(resting), channel: channel) { value($0).map(Double.init) }
+        }
+        return shown.map { Float($0) } ?? resting
       }
-      return shown.map { Float($0) } ?? resting
+      pose.scale = take(\.scale, b.scale) { $0.scale?.x }
+      if axes { pose.scaleY = take(\.scale, tall) { $0.scale?.y } }
+      pose.angle = take(\.rotate, b.angle) { $0.rotate }
+      pose.x = take(\.translate, b.x) { $0.translate.map { $0.0 + $0.2 * b.w } }
+      pose.y = take(\.translate, b.y) { $0.translate.map { $0.1 + $0.3 * b.h } }
+      let placed = layer.affineTransform()
+      let half = CGPoint(x: layer.bounds.width / 2, y: layer.bounds.height / 2)
+      let centre = half.applying(placed)
+      let turn = CGFloat(pose.angle - b.angle) * .pi / 180
+      let matrix = CGAffineTransform(translationX: -half.x, y: -half.y)
+        .concatenating(
+          .init(
+            scaleX: CGFloat(pose.scale / b.scale), y: CGFloat((pose.scaleY ?? pose.scale) / tall))
+        )
+        .concatenating(.init(translationX: half.x, y: half.y)).concatenating(placed)
+        .concatenating(.init(translationX: -centre.x, y: -centre.y))
+        .concatenating(.init(rotationAngle: turn))
+        .concatenating(
+          .init(
+            translationX: centre.x + CGFloat(pose.x - b.x), y: centre.y + CGFloat(pose.y - b.y)))
+      // The uniform scale also centres the entry through its position track.
+      // The sampled matrix already includes that shift.
+      let shift = axes ? 0 : CGFloat(1 - pose.scale / b.scale)
+      return (pose, matrix, CGPoint(x: shift * centre.x, y: shift * centre.y))
     }
-    pose.scale = take(i, b.scale) { $0.scale?.x }
-    if axes { pose.scaleY = take(i, tall) { $0.scale?.y } }
-    pose.angle = take(state.channels.rotate, b.angle) { $0.rotate }
-    pose.x = take(state.channels.translate, b.x) { $0.translate.map { $0.0 + $0.2 * b.w } }
-    pose.y = take(state.channels.translate, b.y) { $0.translate.map { $0.1 + $0.3 * b.h } }
-    let placed = layer.affineTransform()
-    let half = CGPoint(x: layer.bounds.width / 2, y: layer.bounds.height / 2)
-    let centre = half.applying(placed)
-    let turn = CGFloat(pose.angle - b.angle) * .pi / 180
-    let matrix = CGAffineTransform(translationX: -half.x, y: -half.y)
-      .concatenating(
-        .init(scaleX: CGFloat(pose.scale / b.scale), y: CGFloat((pose.scaleY ?? pose.scale) / tall))
-      )
-      .concatenating(.init(translationX: half.x, y: half.y)).concatenating(placed)
-      .concatenating(.init(translationX: -centre.x, y: -centre.y))
-      .concatenating(.init(rotationAngle: turn))
-      .concatenating(
-        .init(
-          translationX: centre.x + CGFloat(pose.x - b.x), y: centre.y + CGFloat(pose.y - b.y)))
-    // The uniform scale also centres the entry through its position track.
-    // The sampled matrix already includes that shift.
-    let shift = axes ? 0 : CGFloat(1 - pose.scale / b.scale)
-    return (pose, matrix, CGPoint(x: shift * centre.x, y: shift * centre.y))
-  }
 
+  #endif
   func compact(floor: Int) { compactMacDict(&states, floor: floor) }
 
   func retire(
@@ -180,25 +227,30 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     guard !states.isEmpty else { return }
     let gone = whole ? host.views.keys.filter { snapshot.node($0) == nil } : removed
     guard !gone.isEmpty else { return }
-    lazy var retiring = Set(gone.lazy.compactMap { host.views[$0].map(ObjectIdentifier.init) })
-    lazy var reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    #if MAC_EXITS
+      lazy var retiring = Set(gone.lazy.compactMap { host.views[$0].map(ObjectIdentifier.init) })
+      lazy var reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    #endif
     for id in gone {
       timelines.remove(id)
       guard let old = states.removeValue(forKey: id) else { continue }
       defer { old.clear() }
-      guard !old.exit.isEmpty, !recycled(id), !reduced, let view = host.views[id],
-        view.window != nil, !view.isHiddenOrHasHiddenAncestor, let layer = old.layer,
-        layer === view.layer
-      else { continue }
-      var parent = view.superview
-      while let item = parent, !retiring.contains(ObjectIdentifier(item)) {
-        parent = item.superview
-      }
-      if parent == nil {
-        depart(
-          layer, old.exit, old.wire, old.basis, shown(old, layer), scale: host.textScale,
-          finish: macExitResult(host, id))
-      }
+      #if MAC_EXITS
+        guard !old.exit.isEmpty, !recycled(id), !reduced, let view = host.views[id],
+          view.window != nil, !view.isHiddenOrHasHiddenAncestor, let layer = old.layer,
+          layer === view.layer
+        else { continue }
+        var parent = view.superview
+        while let item = parent, !retiring.contains(ObjectIdentifier(item)) {
+          parent = item.superview
+        }
+        if parent == nil {
+          depart(
+            layer, old.exit, old.wire, old.basis, shown(old, layer), old.turn,
+            scale: host.textScale,
+            finish: macExitResult(host, id))
+        }
+      #endif
     }
   }
 
@@ -207,21 +259,14 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     lazy var reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     for id in updates {
       if states[id]?.moves != nil { host.place(id, in: snapshot) }
-      guard let row: ExactSceneKeyframeAnim = snapshot.row(id, .keyframeanim),
+      let row: ExactSceneKeyframeAnim? = snapshot.row(id, .keyframeanim)
+      guard row != nil || states[id] != nil,
         let view = host.views[id], let layer = view.layer, let node = snapshot.node(id)
       else {
         timelines.remove(id)
-        if let old = states.removeValue(forKey: id) {
-          // Removing a future exit does not change the current fade's destination.
-          let sameTarget =
-            old.layer === host.views[id]?.layer
-            && old.generation == snapshot.node(id)?.generation
-            && old.basis.opacity == old.layer?.opacity
-          old.clear(keepingReturn: sameTarget && !reduced)
-        }
+        states.removeValue(forKey: id)?.clear()
         continue
       }
-      let wire = snapshot.sideText(id, .keyframeanim)
       let transform: ExactSceneTransform? = snapshot.row(id, .transform)
       let r = transform ?? .init()
       let factors = transform?.factors ?? CGPoint(x: 1, y: 1)
@@ -237,8 +282,20 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         old?.clear()
         old = nil
       }
+      guard let row else {
+        timelines.remove(id)
+        states.removeValue(forKey: id)?.clear()
+        // Removing a future exit leaves the current return on its original clock.
+        if !reduced, let turn = old?.turn {
+          let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+          play([], layer, basis, now, clocks: [], turn: turn)
+        }
+        continue
+      }
+      let wire = snapshot.sideText(id, .keyframeanim)
       var previous = old?.basis
       if !basis.list.active, old?.channels.rotate == nil, old?.channels.scale == nil,
+        old?.turn == nil,
         previous?.scale.sign == basis.scale.sign
       {
         previous?.scale = basis.scale
@@ -269,20 +326,27 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         states.removeValue(forKey: id)?.clear()
         continue
       }
-      // AppKit attaches the view before it attaches the backing layer.
-      if old == nil, let address = decoded.exitAddress,
-        let departure = (layer.superlayer ?? view.superview?.layer)?.sublayers?.first(where: {
-          ($0 as? Departure)?.address == address
-        }) as? Departure
-      {
-        if !reduced, Channels(decoded.enter).opacity == nil {
-          returnOpacity(departure, to: layer, now: now)
-        }
-        departure.cancel?()
-        departure.removeFromSuperlayer()
-      }
       let wasDriven = timelines.drives(id)
       let driven = timelines.update(id, decoded.timeline, decoded.enter)
+      #if MAC_EXITS
+        var turn =
+          !reduced && !startChanged && driven == wasDriven ? old?.turn : nil
+        if let old, old.enter != decoded.enter { turn?.update(old.enter, decoded.enter) }
+        // AppKit attaches the view before it attaches the backing layer.
+        if old == nil, let address = decoded.exitAddress,
+          let departure = (layer.superlayer ?? view.superview?.layer)?.sublayers?.first(where: {
+            ($0 as? Departure)?.address == address
+          }) as? Departure
+        {
+          if !reduced {
+            turn = Turn(departure, decoded.enter, self, now, resume: !driven && start.ms == nil)
+          }
+          departure.cancel?()
+          departure.removeFromSuperlayer()
+        }
+      #else
+        let turn: Turn? = nil
+      #endif
       let continuing = !newStart && !wasDriven
       let clocks =
         driven
@@ -298,15 +362,24 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           return (now - elapsed, spec.paused ? elapsed : nil)
         }
       var channels = Channels(decoded.enter)
+      #if MAC_EXITS
+        if let turn {
+          if turn.exits.opacity != nil { channels.opacity = turn.entries.opacity }
+          if turn.exits.scale != nil { channels.scale = turn.entries.scale }
+          if turn.exits.rotate != nil { channels.rotate = turn.entries.rotate }
+          if turn.exits.translate != nil { channels.translate = turn.entries.translate }
+        }
+      #endif
       let moves = driven ? channels.translate : nil
       if driven { channels.translate = nil }
       if newStart || drifted || driven || wasDriven || old?.enter != decoded.enter
         || previous != basis
       {
-        old?.clear(
-          keepingReturn: !reduced && channels.opacity == nil && previous?.opacity == basis.opacity)
-        if !driven {
-          play(decoded.enter, layer, basis, now, clocks: clocks, channels: channels) {
+        old?.clear()
+        if driven, let turn {
+          play([], layer, basis, now, clocks: [], turn: turn)
+        } else if !driven {
+          play(decoded.enter, layer, basis, now, clocks: clocks, channels: channels, turn: turn) {
             animation, key, i in
             watchEntry(
               host, id, animation, key,
@@ -315,27 +388,55 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           }
         }
       }
-      states[id] = State(
+      var state = State(
         layer: layer, generation: node.generation, start: start, wire: wire, enter: decoded.enter,
         exit: decoded.exit, channels: channels, clocks: clocks, basis: basis, moves: moves)
+      #if MAC_EXITS
+        state.turn = turn
+      #endif
+      states[id] = state
     }
     timelines.sync(host, snapshot)
   }
 
   func play(
     _ specs: [MotionAnimSpec], _ layer: CALayer, _ b: Basis, _ now: Double, clocks: [Clock]? = nil,
-    channels: Channels? = nil, observe: (CAAnimation, String, Int) -> Void = { _, _, _ in }
+    channels: Channels? = nil, turn: Turn? = nil,
+    observe: (CAAnimation, String, Int) -> Void = { _, _, _ in }
   ) {
     let writers = channels ?? Channels(specs)
     let prefix = clocks == nil ? "exact.exit" : "exact.keyframe"
-    func install(_ index: Int?, _ track: Track) {
+    func install(_ channel: Channel, _ track: Track) {
+      var index = writers[keyPath: channel]
+      var first: Double?
+      #if MAC_EXITS
+        if let turn, let exit = turn.exits[keyPath: channel], let shown = track.value(turn.shown) {
+          if let i = turn.entries[keyPath: channel] {
+            guard specs.indices.contains(i) else { return }
+            index = i
+            if turn.resumes(channel, specs[i]) {
+              first = shown
+            }
+          } else {
+            let spec = turn.specs[exit]
+            let duration = turn.duration(spec, channel, track)
+            guard turn.start + duration > now else { return }
+            play(
+              spec, layer, Self.returnPrefix + track.path, 0, false, false, false, turn.start,
+              track,
+              first: shown, returning: duration
+            ) { _ in }
+            return
+          }
+        }
+      #endif
       guard let i = index else { return }
       let paused = clocks?[i].pause
       let elapsed = paused ?? clocks.map { now - $0[i].start } ?? 0
       let key = "\(prefix).\(i).\(track.path)"
       play(
         specs[i], layer, key, elapsed, paused != nil || specs[i].paused, b.reduced, clocks == nil,
-        now, track
+        now, track, first: first
       ) {
         if !specs[i].infinite { observe($0, key, i) }
       }
@@ -401,34 +502,37 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         layer.add(anim, forKey: key)
       }
     }
-    install(writers.opacity, ("opacity", { $0.opacity.map(Double.init) }))
+    install(\.opacity, ("opacity", { $0.opacity.map(Double.init) }))
     let axes =
-      macScalePairs && (b.scaleY != nil || writers.scale.map { specs[$0].scalesAxes } == true)
+      macScalePairs
+      && (b.scaleY != nil || writers.scale.map { specs[$0].scalesAxes } == true
+        || turn?.scalesAxes == true)
     if axes {
       // Steps added first act first. CSS Transforms 2 scales a box before it turns.
       let y = b.scaleY ?? b.scale
       if b.scale != 0 {
-        install(writers.scale, ("transform.scale.x", { $0.scale.map { Double($0.x / b.scale) } }))
+        install(\.scale, ("transform.scale.x", { $0.scale.map { Double($0.x / b.scale) } }))
       }
       if y != 0 {
-        install(writers.scale, ("transform.scale.y", { $0.scale.map { Double($0.y / y) } }))
+        install(\.scale, ("transform.scale.y", { $0.scale.map { Double($0.y / y) } }))
       }
     }
-    install(writers.rotate, ("transform", { $0.rotate.map { Double($0 - b.angle) * .pi / 180 } }))
+    install(\.rotate, ("transform", { $0.rotate.map { Double($0 - b.angle) * .pi / 180 } }))
     if macScaleKeyframes && !axes && b.scale != 0 {
-      install(writers.scale, ("transform.scale", { $0.scale.map { Double($0.x / b.scale) } }))
+      install(\.scale, ("transform.scale", { $0.scale.map { Double($0.x / b.scale) } }))
     }
     install(
-      writers.translate,
+      \.translate,
       ("transform.translation.x", { $0.translate.map { Double($0.0 + $0.2 * b.w - b.x) } }))
     install(
-      writers.translate,
+      \.translate,
       ("transform.translation.y", { $0.translate.map { Double($0.1 + $0.3 * b.h - b.y) } }))
   }
 
   private func play(
     _ spec: MotionAnimSpec, _ layer: CALayer, _ key: String, _ elapsed: Double, _ paused: Bool,
-    _ reduced: Bool, _ exit: Bool, _ now: Double, _ track: Track, observe: (CAAnimation) -> Void
+    _ reduced: Bool, _ exit: Bool, _ now: Double, _ track: Track,
+    first: Double? = nil, returning: Double? = nil, observe: (CAAnimation) -> Void
   ) {
     let scaling = track.path == "transform.scale"
     let axis = macScalePairs ? scaleAxes[track.path] : nil
@@ -476,11 +580,44 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         layer.add(pin, forKey: sign == 0 ? key : "\(key).\(sign)")
       }
     }
+    var spec = spec
+    var extract = track.value
+    #if MAC_EXITS
+      if let first {
+        let offset = returning == nil ? Self.resumeOffset(spec) : 0
+        let easing = spec.stops.last { $0.offset <= offset && track.value($0) != nil }?.easing
+        let start = MotionStopSpec(
+          offset: offset, easing: easing, opacity: nil, translate: nil,
+          scale: nil, rotate: nil, background: nil)
+        spec.stops = [start] + spec.stops.drop { $0.offset <= offset }
+        extract = { $0.offset == offset ? first : track.value($0) }
+        if let returning {
+          guard first != resting else { return }
+          spec.stops = [start]
+          guard
+            let frames = buildTrack(
+              spec: spec, reverse: false, delayed: false,
+              resting: resting, extract: extract)
+          else { return }
+          let anim = CAKeyframeAnimation(keyPath: path)
+          anim.beginTime = now
+          anim.duration = returning
+          anim.keyTimes = frames.times
+          anim.values = frames.values
+          if spec.discrete {
+            anim.calculationMode = .discrete
+          } else {
+            anim.timingFunctions = frames.timings
+          }
+          return add(anim, key: key)
+        }
+      }
+    #endif
     let delay = Double(spec.delayMs) / 1000 - elapsed
     let active = spec.activeDuration
     func sample(_ progress: Double, before: Bool) -> Double {
       sampleTrack(
-        spec: spec, progress: progress, before: before, resting: resting, extract: track.value,
+        spec: spec, progress: progress, before: before, resting: resting, extract: extract,
         lerp: { $0 + ($1 - $0) * $2 }) ?? resting
     }
 
@@ -516,11 +653,21 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     guard
       let frames = buildTrack(
         spec: spec, reverse: spec.direction == 1 || spec.direction == 3, delayed: delay > 0,
-        resting: resting, extract: track.value)
+        resting: resting, extract: extract)
     else { return }
     let (anim, _) = makeAppleKeyframe(
       spec, path, frames.times, frames.values, frames.timings, layer, delay, exit, now: now)
     if delay == 0 { anim.beginTime = now }
+    #if MAC_EXITS
+      if let first, delay > 0, !spec.fillsBefore {
+        // Backwards fill would show the first jump of steps(start) during the delay.
+        let hold = CAKeyframeAnimation(keyPath: path)
+        hold.beginTime = now
+        hold.duration = delay
+        hold.values = [first, first]
+        add(hold, key: key + ".hold")
+      }
+    #endif
     // Core Animation fills a stepped track with the last held interval.
     // CSS samples the endpoint, which can be on the other side of a jump.
     if !exit && !spec.infinite && spec.fillsAfter
@@ -548,97 +695,163 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     add(anim, key: key)
   }
 
-  private func returnOpacity(_ departure: Departure, to layer: CALayer, now: Double) {
-    guard var spec = departure.fade, let parent = departure.superlayer else { return }
-    let opacity = (departure.presentation() ?? departure).opacity
-    let elapsed = parent.convertTime(CACurrentMediaTime(), from: nil) - departure.start
-    let delay = Double(spec.delayMs) / 1000
-    let held = spec.fillsBefore && spec.stops.contains { $0.offset == 0 && $0.opacity != nil }
-    let duration = min(
-      Double(spec.durationMs) / 1000,
-      departure.remaining + max(0, elapsed - (held ? min(0, delay) : delay)))
-    guard opacity != layer.opacity, duration > 0 else { return }
-    let easing = spec.stops.first { $0.offset == 0 && $0.opacity != nil }?.easing
-    spec.stops = [
-      MotionStopSpec(
-        offset: 0, easing: easing, opacity: opacity, translate: nil, scale: nil, rotate: nil,
-        background: nil)
-    ]
-    guard
-      let frames = buildTrack(
-        spec: spec, reverse: false, delayed: false, resting: layer.opacity, extract: { $0.opacity })
-    else { return }
-    let animation = CAKeyframeAnimation(keyPath: "opacity")
-    animation.beginTime = now
-    animation.duration = duration
-    animation.keyTimes = frames.times
-    animation.values = frames.values
-    if spec.discrete {
-      animation.calculationMode = .discrete
-    } else {
-      animation.timingFunctions = frames.timings
+  #if MAC_EXITS
+    // A negative delay has already consumed part of the entrance.
+    private static func resumeOffset(_ spec: MotionAnimSpec) -> Float {
+      guard spec.delayMs < 0, spec.durationMs > -spec.delayMs else { return 0 }
+      return -spec.delayMs / spec.durationMs
     }
-    layer.add(animation, forKey: Self.returnKey)
-  }
 
-  // Only the image outlives the view. An exiting card neither receives
-  // events nor remains in AppKit's accessibility tree.
-  private func depart(
-    _ source: CALayer, _ specs: [MotionAnimSpec], _ wire: String, _ b: Basis,
-    _ pose: Pose?, scale: CGFloat, finish: @autoclosure () -> (Bool) -> Void
-  ) {
-    let visible = specs.contains {
-      Double($0.durationMs) * Double($0.iterations) + Double($0.delayMs) > 0
+    final class Turn {
+      let specs: [MotionAnimSpec]
+      let remaining: [Channel: Double]
+      var returns: [Channel: (duration: Double, easing: MotionEasingSpec)] = [:]
+      let start: Double
+      let resume: Bool
+      var scalesAxes: Bool
+      let elapsed: Double
+      let shown: MotionStopSpec
+      var exits, entries: Channels
+
+      // A new writer supersedes only the property it takes over.
+      func update(_ old: [MotionAnimSpec], _ enter: [MotionAnimSpec]) {
+        let next = Channels(enter, atTurn: resume)
+        for channel: WritableKeyPath<Channels, Int?> in [\.opacity, \.translate, \.scale, \.rotate]
+        {
+          let before = entries[keyPath: channel]
+          let after = next[keyPath: channel]
+          if before != after || before.map({ old[$0] != enter[$0] }) == true {
+            exits[keyPath: channel] = nil
+            returns[channel] = nil
+          }
+        }
+        if exits.scale == nil { scalesAxes = false }
+        entries = next
+      }
+
+      @MainActor init?(
+        _ departure: Departure, _ enter: [MotionAnimSpec], _ player: MacFades,
+        _ now: Double, resume: Bool
+      ) {
+        guard let b = departure.basis, let parent = departure.superlayer else { return nil }
+        let time = parent.convertTime(CACurrentMediaTime(), from: nil) - departure.start
+        let writers = Channels(departure.specs)
+        // The matrix includes the offsets that centre a turn and a scale. Sample each
+        // component on the picture's clock so those offsets are applied only once.
+        func take(_ i: Int?, _ rest: Float, _ value: (MotionStopSpec) -> Float?) -> Float {
+          guard let i else { return rest }
+          let spec = departure.specs[i]
+          // Core Animation holds a finished exit until its longest sibling ends.
+          let progress =
+            MacFades.directedProgress(spec, atLocalTime: time, earliest: -.infinity)
+            ?? (time >= Double(spec.delayMs) / 1000 ? MacFades.finalDirectedProgress(spec) : nil)
+          guard let progress else { return rest }
+          return player.sampleTrack(
+            spec: spec, progress: progress,
+            before: spec.beforeFlag(at: time, earliest: -.infinity), resting: rest,
+            extract: value, lerp: { $0 + ($1 - $0) * Float($2) }) ?? rest
+        }
+        specs = departure.specs
+        remaining = departure.remaining
+        start = now
+        self.resume = resume
+        scalesAxes = writers.scale.map { departure.specs[$0].scalesAxes || b.scaleY != nil } == true
+        elapsed = time
+        exits = writers
+        let x = take(writers.translate, b.x) { $0.translate.map { $0.0 + $0.2 * b.w } }
+        let y = take(writers.translate, b.y) { $0.translate.map { $0.1 + $0.3 * b.h } }
+        shown = MotionStopSpec(
+          offset: 0, easing: nil, opacity: (departure.presentation() ?? departure).opacity,
+          translate: (x, y, 0, 0),
+          scale: SIMD2(
+            take(writers.scale, b.scale) { $0.scale?.x },
+            take(writers.scale, b.scaleY ?? b.scale) { $0.scale?.y }),
+          rotate: take(writers.rotate, b.angle) { $0.rotate }, background: nil)
+        entries = Channels(enter, atTurn: resume)
+      }
+
+      func resumes(_ channel: Channel, _ spec: MotionAnimSpec) -> Bool {
+        resume && exits[keyPath: channel] != nil && spec.direction == 0 && spec.iterations == 1
+          && !spec.infinite && !spec.paused && spec.transforms.isEmpty
+      }
+
+      func duration(_ spec: MotionAnimSpec, _ channel: Channel, _ track: Track) -> Double {
+        if let clock = returns[channel] { return clock.duration }
+        let delay = Double(spec.delayMs) / 1000
+        let opening = spec.stops.last { $0.offset == 0 && track.value($0) != nil }
+        let held = spec.fillsBefore && opening != nil
+        let played = max(0, elapsed - (held ? min(0, delay) : delay))
+        let duration = min(Double(spec.durationMs) / 1000, played + (remaining[channel] ?? 0))
+        returns[channel] = (duration, opening?.easing ?? spec.easing)
+        return duration
+      }
     }
-    let live = source.presentation() ?? source
-    let bounds = source.bounds
-    guard visible, let parent = source.superlayer, !bounds.isEmpty else { return }
-    let factor = min(scale, 2048 / max(bounds.width, bounds.height))
-    guard
-      let context = macBitmapContext(
-        Int(ceil(bounds.width * factor)), Int(ceil(bounds.height * factor)))
-    else { return }
-    let ghost = Departure()
-    ghost.name = "exact.exit"
-    // Before the first frame the model position has no additive scale offset.
-    let correction = live === source ? .zero : pose?.correction ?? .zero
-    ghost.position = CGPoint(x: live.position.x - correction.x, y: live.position.y - correction.y)
-    ghost.anchorPoint = live.anchorPoint
-    ghost.bounds = live.bounds
-    ghost.transform = pose.map { CATransform3DMakeAffineTransform($0.matrix) } ?? live.transform
-    ghost.zPosition = live.zPosition
-    ghost.opacity = live.opacity
-    ghost.contentsScale = factor
-    // AppKit can flip an ancestor alone. Match the source's effective
-    // coordinates when drawing into the bottom-up bitmap context.
-    let flipped = source.contentsAreFlipped()
-    if flipped { context.translateBy(x: 0, y: CGFloat(context.height)) }
-    context.scaleBy(x: factor, y: flipped ? -factor : factor)
-    context.translateBy(x: -bounds.origin.x, y: -bounds.origin.y)
-    let alpha = source.opacity
-    source.opacity = 1
-    source.render(in: context)
-    source.opacity = alpha
-    guard let image = context.makeImage() else { return }
-    ghost.contents = image
-    parent.insertSublayer(ghost, above: source)
-    CATransaction.begin()
-    let finish = finish()
-    ghost.cancel = { finish(false) }
-    let now = parent.convertTime(CACurrentMediaTime(), from: nil)
-    if let returning = source.animation(forKey: Self.returnKey) {
-      ghost.remaining = max(0, returning.beginTime + returning.duration - now)
+
+    // Only the image outlives the view. An exiting card neither receives
+    // events nor remains in AppKit's accessibility tree.
+    private func depart(
+      _ source: CALayer, _ specs: [MotionAnimSpec], _ wire: String, _ b: Basis,
+      _ pose: Pose?, _ turn: Turn?, scale: CGFloat, finish: @autoclosure () -> (Bool) -> Void
+    ) {
+      let visible = specs.contains {
+        Double($0.durationMs) * Double($0.iterations) + Double($0.delayMs) > 0
+      }
+      let live = source.presentation() ?? source
+      let bounds = source.bounds
+      guard visible, let parent = source.superlayer, !bounds.isEmpty else { return }
+      let factor = min(scale, 2048 / max(bounds.width, bounds.height))
+      guard
+        let context = macBitmapContext(
+          Int(ceil(bounds.width * factor)), Int(ceil(bounds.height * factor)))
+      else { return }
+      let ghost = Departure()
+      ghost.name = "exact.exit"
+      // Before the first frame the model position has no additive scale offset.
+      let correction = live === source ? .zero : pose?.correction ?? .zero
+      ghost.position = CGPoint(x: live.position.x - correction.x, y: live.position.y - correction.y)
+      ghost.anchorPoint = live.anchorPoint
+      ghost.bounds = live.bounds
+      ghost.transform = pose.map { CATransform3DMakeAffineTransform($0.matrix) } ?? live.transform
+      ghost.zPosition = live.zPosition
+      ghost.opacity = live.opacity
+      ghost.contentsScale = factor
+      // AppKit can flip an ancestor alone. Match the source's effective
+      // coordinates when drawing into the bottom-up bitmap context.
+      let flipped = source.contentsAreFlipped()
+      if flipped { context.translateBy(x: 0, y: CGFloat(context.height)) }
+      context.scaleBy(x: factor, y: flipped ? -factor : factor)
+      context.translateBy(x: -bounds.origin.x, y: -bounds.origin.y)
+      let alpha = source.opacity
+      source.opacity = 1
+      source.render(in: context)
+      source.opacity = alpha
+      guard let image = context.makeImage() else { return }
+      ghost.contents = image
+      parent.insertSublayer(ghost, above: source)
+      CATransaction.begin()
+      let finish = finish()
+      ghost.cancel = { finish(false) }
+      let now = parent.convertTime(CACurrentMediaTime(), from: nil)
+      if let turn {
+        ghost.remaining = turn.returns.mapValues { max(0, turn.start + $0.duration - now) }
+      }
+      ghost.start = now
+      ghost.address = MotionWire.decode(wire)?.exitAddress
+      ghost.specs = specs
+      let basis = pose?.basis ?? b.shown(live.affineTransform())
+      ghost.basis = basis
+      CATransaction.setCompletionBlock { [weak ghost] in
+        ghost?.removeFromSuperlayer()
+        finish(true)
+      }
+      play(specs, ghost, basis, now)
+      CATransaction.commit()
     }
-    ghost.start = now
-    ghost.address = MotionWire.decode(wire)?.exitAddress
-    ghost.fade = Channels(specs).opacity.map { specs[$0] }
-    CATransaction.setCompletionBlock { [weak ghost] in
-      ghost?.removeFromSuperlayer()
-      finish(true)
+  #else
+    enum Turn {
+      var scalesAxes: Bool { false }
     }
-    play(specs, ghost, pose?.basis ?? b.shown(live.affineTransform()), now)
-    CATransaction.commit()
-  }
+  #endif
 }
 
 @inline(__always) private func macExitResult<T>(_: T, _: UInt32) -> (Bool) -> Void { { _ in } }

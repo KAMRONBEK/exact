@@ -103,6 +103,19 @@ component App:
         assert_eq!(swift.contains("var factors: CGPoint {"), expected);
         assert!(!swift.contains("var planarAngle: CGFloat"));
     }
+    for exits in [false, true] {
+        let src = if exits {
+            source.to_owned()
+        } else {
+            source.replace(r#" -exact-exit-animation="vanish 350ms ease both""#, "")
+        };
+        let plan = contract::compile(&src).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let flags = exact_macos::build::swift_defines(&selected);
+        assert_eq!(flags.iter().any(|flag| flag == "MAC_EXITS"), exits);
+        let (_, swift) = emit_links(&selected);
+        assert!(swift.contains("#if MAC_EXITS\n      var turn: Turn?"));
+    }
     for attr in ["", " -exact-animation-start-time=250"] {
         let timed = source.replace("column animation", &format!("column{attr} animation"));
         let plan = contract::compile(&timed).unwrap();

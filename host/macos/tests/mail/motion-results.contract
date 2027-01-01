@@ -1,5 +1,23 @@
+keyframes stretch:
+  from transform="skewX(2deg) scaleY(2)"
+  to transform="skewX(2deg) scaleY(1)"
+keyframes slideOut:
+  to translate="60px 0"
 keyframes leave:
   to opacity=0
+keyframes away:
+  to translate="60px 0" scale=0.5
+keyframes shrink:
+  to scale="0.4 0.8"
+keyframes tilt:
+  to rotate="60deg"
+keyframes back:
+  from translate="-50px 0"
+keyframes dim:
+  from opacity=1
+  to opacity=0
+keyframes appear:
+  from opacity=0
 keyframes stepped:
   from opacity=1 animation-timing-function="steps(4, end)"
   to opacity=0
@@ -50,6 +68,26 @@ component App:
       box testId="holder" width=100 height=60 overflow="hidden" border-radius=4:
         if shown:
           text "Tooltip" id="tip" testId="tip" width=(wide ? 90 : 70) -exact-exit-animation="leave 2s linear both"
+          text "Slide" testId="slide" width=65 -exact-exit-animation="away 2s linear both"
+          text "Enter" testId="enter" width=61 animation="appear 400ms linear 100ms, appear 100ms linear 500ms" -exact-exit-animation="leave 2s linear both"
+          text "Other" testId="other" width=51 animation=(wide ? "turn 2s linear" : "none") -exact-exit-animation="leave 2s linear both"
+          box height=10 background-color="red" testId="list" width=49 animation="stretch 4s linear" -exact-exit-animation="leave 2s linear both"
+          text "Moving" testId="moving" width=48 animation="back 4s linear" -exact-exit-animation="slideOut 2s linear both"
+          text "Early" testId="early" width=47 animation="appear 400ms linear -200ms, appear 100ms linear 500ms" -exact-exit-animation="leave 2s linear both"
+          text "Offset" testId="offset" width=46 animation="appear 400ms linear -200ms" -exact-exit-animation="leave 2s linear both"
+          text "Pair" testId="pair" width=62 animation="turn 200ms linear 5s" -exact-exit-animation="shrink 2s linear both"
+          text "Uniform" testId="uniform" width=54 animation="turn 200ms linear 5s" -exact-exit-animation="away 2s linear both"
+          text "Tilt" testId="tilt" width=63 -exact-exit-animation="tilt 2s linear both"
+          text "Short" testId="short" width=64 -exact-exit-animation="tilt 400ms linear, leave 2s linear both"
+          text "Back" testId="back" width=(wide ? 68 : 66) animation="back 100ms linear 300ms" -exact-exit-animation="away 2s linear both"
+          text "Mixed" testId="mixed" width=(wide ? 69 : 67) animation="appear 200ms linear" -exact-exit-animation="away 2s linear both"
+          text "Wait" testId="wait" width=59 animation="appear 100ms steps(2, start) 300ms" -exact-exit-animation="leave 2s linear both"
+          text "Reverse" testId="reverse" width=58 animation="appear 200ms linear reverse forwards" -exact-exit-animation="dim 2s linear both"
+          text "Paused" testId="paused" width=57 animation="appear 2s linear, appear 2s linear paused" -exact-exit-animation="dim 2s linear both"
+          text "Clock" testId="clock" width=56 animation="grow 1s linear" -exact-animation-start-time=-30000 -exact-exit-animation="leave 2s linear both"
+          box testId="source" width=55 height=10 view-timeline="--source x" -exact-exit-animation="leave 2s linear both":
+            text "Source" animation="grow 1s linear both" animation-timeline="--source"
+          text "Driven" testId="driven" width=53 animation="grow 1s linear both" animation-timeline="view(x)" -exact-exit-animation="leave 2s linear both"
           text "Dynamic" testId="dynamic" width=52 -exact-exit-animation=(wide ? "none" : "leave 2s linear both")
           text "Steps" testId="stairs" width=45 -exact-exit-animation="stepped 2s linear both"
           text "Discrete" testId="discrete" width=50 -exact-exit-animation="leave 2s steps(4, end) both"

@@ -277,6 +277,18 @@ fn an_exit_belongs_only_to_the_revision_that_removed_the_card() {
 }
 
 #[test]
+fn an_exit_that_finishes_before_the_restore_is_published_answers_once() {
+    let mut screen = Screen::open();
+    screen.press("dismiss");
+    let (ticket, _) = screen.show(&["exit"])[0];
+    screen.press("restore");
+    assert_eq!(screen.end(ticket, "exit"), Some(Verdict::Accepted));
+    screen.show(&[]);
+    assert_eq!(screen.answer(ticket, "finished"), Verdict::Dropped);
+    assert_eq!(screen.log(), "8, ");
+}
+
+#[test]
 fn restoring_the_card_during_its_exit_retires_the_answer() {
     let mut screen = Screen::open();
     screen.press("dismiss");

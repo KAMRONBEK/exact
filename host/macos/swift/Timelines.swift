@@ -40,7 +40,7 @@ extension MacFades {
     defer { move(id, host) }
     guard let progress else {
       if state.clocks.isEmpty { return }
-      state.clear()
+      state.clear(keepingReturn: true)
       states[id]?.clocks = []
       return
     }
@@ -59,7 +59,7 @@ extension MacFades {
       // the resting values for implicit stops and for the next revision.
       state.clocks = state.enter.map { (0, $0.timelineTime(progress)) }
     }
-    state.clear()
+    state.clear(keepingReturn: true)
     states[id] = state
     play(state.enter, layer, state.basis, 0, clocks: state.clocks, channels: state.channels)
   }
