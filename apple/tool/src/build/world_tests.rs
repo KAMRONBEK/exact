@@ -626,14 +626,114 @@ fn ld_r_isolation_command_and_symbol_audit_enforce_world_only_exports() {
     );
 }
 
-/// Wave 0 linked-binary falsification gate (LLP 1221.000 D3.3): builds a real
-/// release world staticlib with `overflow-checks = true` + `panic = "unwind"`,
-/// prelinks it with `xcrun ld -r -exported_symbol _exact_world_*`, verifies
-/// zero leaked global symbols, links it alongside a second C object defining
-/// conflicting `_rust_eh_personality` and `___rust_alloc` (simulating `#![no_std]`
-/// `apple/src/no_std_rt.rs`), runs the linked Mach-O executable, triggers a
-/// release integer overflow inside a tick, and proves the host process stays
-/// alive and reads the terminal refusal via `exact_world_take_refusal`.
+#[test]
+fn only_a_world_beside_native_code_shares_the_ios_unwinder() {
+    let mut own = core_product::Selected::of(&BuildAction::LinkSimulatorApp);
+    let plan = |own: &core_product::Selected| {
+        own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false)
+    };
+    let shares = |own: &core_product::Selected| ArchiveOptions::ios(own, false).share_unwinder;
+    own.packages.legacy.push("SDK.swift".into());
+    assert!(plan(&own).uses_no_std());
+    assert!(!shares(&own));
+    own.set_worlds(true);
+    assert!(!plan(&own).uses_no_std());
+    assert!(shares(&own));
+    own.packages.legacy.clear();
+    assert!(!shares(&own));
+    own.config.app_code = true;
+    assert!(shares(&own));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn world_and_app_catch_panics_beside_cpp_and_objc_exceptions() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let target = &format!("{}-apple-darwin", std::env::consts::ARCH);
+    // Prelink two copies of one archive so the host and world each bring their own std.
+    fs::write(
+        dir.join("world.rs"),
+        r#"
+#[no_mangle]
+pub extern "C" fn app() -> bool { std::panic::catch_unwind(|| panic!("app")).is_err() }
+#[no_mangle]
+pub extern "C" fn exact_world_mount() -> bool {
+    std::panic::catch_unwind(|| panic!("world")).is_err()
+}
+#[no_mangle]
+pub extern "C" fn exact_world_close() {}
+"#,
+    )?;
+    let build = |tool, args: &[&str]| crate::run_in(dir, tool, &strings(args));
+    build("rustc", &["--crate-type=staticlib", "world.rs"])?;
+    let archive = dir.join("libworld.a");
+    let core = [
+        "-u",
+        "_app",
+        "-exported_symbol",
+        "_app",
+        "-exported_symbol",
+        "_rust_eh_personality",
+    ];
+    prelink(&archive, target, None, &core, &dir.join("app.o"))?;
+    let header = "bool exact_world_mount(void); void exact_world_close(void);";
+    let share = |input: &Path| isolate_symbols(input, target, dir, &[], &[], header, true);
+
+    let private = dir.join("private.o");
+    let select = ["-exported_symbol", "_exact_world_*", "-force_load"];
+    prelink(&archive, target, None, &select, &private)?;
+    let error = share(&private).unwrap_err().to_string();
+    assert!(error.contains("_rust_eh_personality"), "{error}");
+
+    // The prelink lists local names before the exported definition.
+    let local = "static void __attribute__((used)) rust_eh_personality(void) {}";
+    fs::write(dir.join("local.c"), local)?;
+    build("xcrun", &["clang", "-c", "local.c"])?;
+    build("xcrun", &["ar", "rcs", "libworld.a", "local.o"])?;
+    let world = share(&archive)?;
+    let globals = xcrun(&["nm", "-gUm"], &[&world])?;
+    assert!(
+        globals.contains("weak external _rust_eh_personality"),
+        "{globals}"
+    );
+    fs::write(
+        dir.join("sdk.cc"),
+        r#"extern "C" int cpp() { try { throw 1; } catch (int n) { return n; } }"#,
+    )?;
+    fs::write(
+        dir.join("host.m"),
+        r#"#import <Foundation/Foundation.h>
+extern bool app(void), exact_world_mount(void);
+extern int cpp(void);
+int main(void) {
+    @try { @throw @"caught"; }
+    @catch (id e) { return !(app() && exact_world_mount() && cpp() == 1); }
+    return 1;
+}
+"#,
+    )?;
+    build(
+        "xcrun",
+        &[
+            "clang",
+            "host.m",
+            "sdk.cc",
+            "app.o",
+            world.to_str().unwrap(),
+            "-lc++",
+            "-framework",
+            "Foundation",
+            "-o",
+            "host",
+        ],
+    )?;
+    run(dir.join("host").to_str().unwrap(), &[])?;
+    Ok(())
+}
+
+/// The C host supplies the conflicting personality and allocator of a no_std
+/// app. After a tick overflows, it must still read the world's refusal (LLP 1221.000 D3.3).
 #[cfg(target_os = "macos")]
 #[test]
 fn darwin_ld_r_isolates_unwind_world_and_contains_release_overflow() {
@@ -1125,6 +1225,7 @@ fn linux_world_archive_checks_the_rewritten_macho() {
             verified,
             &[dir.to_owned()],
             header(),
+            false,
         )
     };
     let exports: String = world_audit::expected_world_exports(header())

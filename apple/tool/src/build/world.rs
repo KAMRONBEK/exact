@@ -180,14 +180,10 @@ pub(super) fn prepare(
     worlds: (&BTreeMap<String, String>, &surface::Given),
     out: &Path,
     target: Option<&str>,
-    keep: bool,
+    options: ArchiveOptions,
 ) -> Result<Option<PathBuf>> {
     let Some(target) = target.filter(|_| !worlds.0.is_empty()) else {
         return Ok(None);
-    };
-    let options = ArchiveOptions {
-        keep,
-        ..Default::default()
     };
     build_archive_with_options(&root(), app, worlds, target, out, options).map(Some)
 }
@@ -785,8 +781,7 @@ fn darwin_platform(
 
 /// Builds the `xcrun ld -r` arguments that prelink a generated staticlib into a
 /// single relocatable Mach-O object that takes and exports what `select` says, such
-/// as a world's `_exact_world_*` (LLP 1221.000 D3.3), hiding its internal `std`,
-/// allocator, and `panic_unwind`/`rust_eh_personality` symbols from root UI archives.
+/// as a world's `_exact_world_*` (LLP 1221.000 D3.3).
 #[cfg(any(target_os = "macos", test))]
 fn ld_r_args(
     archive: &Path,
@@ -871,6 +866,7 @@ fn isolate_symbols(
     verified_bundles: &[Vec<u8>],
     world_dirs: &[PathBuf],
     declared: &str,
+    share_unwinder: bool,
 ) -> Result<PathBuf> {
     let symbols = xcrun(
         &["llvm-nm", "--defined-only", "--demangle", "--no-llvm-bc"],
@@ -880,12 +876,21 @@ fn isolate_symbols(
     let symbols = symbols.or_else(|_| xcrun(&["nm", "-U", "--no-llvm-bc"], &[archive]));
     world_audit::audit_archive_symbols(&symbols?)?;
     #[cfg(target_os = "macos")]
-    let isolated = out_dir.join("world-table-isolated.o");
-    #[cfg(target_os = "macos")]
-    let exports = {
-        let select = ["-exported_symbol", "_exact_world_*", "-force_load"];
-        prelink(archive, target, None, &select, &isolated)?
+    let (isolated, exports) = {
+        use native_views::library::UNWINDER;
+        let isolated = out_dir.join("world-table-isolated.o");
+        let mut select = vec!["-exported_symbol", "_exact_world_*"];
+        if share_unwinder {
+            select.extend(["-exported_symbol", UNWINDER]);
+        }
+        select.push("-force_load");
+        let mut exports = prelink(archive, target, None, &select, &isolated)?;
+        reject_if!(share_unwinder && !exports.remove(UNWINDER) =>
+            "isolated world object is missing {UNWINDER}. Rebuild the world with unwinding enabled.");
+        (isolated, exports)
     };
+    #[cfg(not(target_os = "macos"))]
+    let _ = share_unwinder;
     #[cfg(not(target_os = "macos"))]
     let (isolated, exports) = isolate_by_renaming(archive, target, out_dir)?;
     let expected = world_audit::expected_world_exports(declared)?;
@@ -902,6 +907,10 @@ fn isolate_symbols(
     let marker_refs: Vec<&str> = owned_markers.iter().map(String::as_str).collect();
     world_audit::audit_object_bytes(&obj_bytes, &excluded, &marker_refs)?;
 
+    #[cfg(target_os = "macos")]
+    if share_unwinder {
+        native_views::library::yield_unwinder(&isolated, obj_bytes)?;
+    }
     Ok(isolated)
 }
 
@@ -970,6 +979,19 @@ pub(super) struct ArchiveOptions {
     pub debug_info: bool,
     pub snapshot_capture: bool,
     pub keep: bool,
+    pub share_unwinder: bool,
+}
+
+impl ArchiveOptions {
+    pub(super) fn ios(own: &core_product::Selected, keeps: bool) -> Self {
+        let packages = own.packages.selected();
+        // CoreArchivePlan::uses_no_std excludes worlds. A no_std host has only a stub.
+        Self {
+            keep: keeps && packages,
+            share_unwinder: own.is_core() && own.config.worlds && (packages || own.config.app_code),
+            ..Self::default()
+        }
+    }
 }
 
 fn archive_flags(
@@ -1011,6 +1033,7 @@ pub(super) fn build_archive_with_options(
         debug_info,
         snapshot_capture,
         keep,
+        share_unwinder,
     } = options;
     let (manifest, world_dirs) =
         table_crate_with_dirs(root, app_dir, worlds, &given.shaders, out_dir)?;
@@ -1109,6 +1132,7 @@ pub(super) fn build_archive_with_options(
         &verified_bundles,
         &dirs,
         &declared,
+        share_unwinder,
     )
 }
 

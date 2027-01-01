@@ -1423,7 +1423,7 @@ pub(super) fn link(
         );
     let drawing = (&app_worlds, &given);
     let target = (!compile_only).then(|| catalogue::target(simulator));
-    let keep_world = keeps && own.packages.selected();
+    let world_options = world::ArchiveOptions::ios(&own, keeps);
     let packages = keeps
         .then(|| linked::packages(&mut own.packages, app_dir, &out))
         .transpose()?;
@@ -1464,7 +1464,7 @@ pub(super) fn link(
             probe,
             selected_inputs,
             app_worlds: &app_worlds,
-            world_archive: world::prepare(app_dir, drawing, &out, target, keep_world)?,
+            world_archive: world::prepare(app_dir, drawing, &out, target, world_options)?,
             uniform: own.uniform_archive(
                 &out,
                 options,
