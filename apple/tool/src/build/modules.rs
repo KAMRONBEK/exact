@@ -70,8 +70,8 @@ pub use moments::link as link_moments;
 mod origin_product;
 pub use origin_product::{
     build as build_origin_product, build_probe as build_origin_probe,
-    build_target_origin_archive_with_options, identifiers as origin_identifiers,
-    origin_session_links,
+    build_target_origin_archive_with_options, fonts as origin_fonts,
+    identifiers as origin_identifiers, origin_session_links, target_flags as origin_flags,
 };
 mod app_bytecode;
 pub mod app_code;

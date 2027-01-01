@@ -941,6 +941,9 @@ pub(super) fn link(
                 hooks.state_only_scene,
             );
             host.bind(prefix, &mut header, &mut registry);
+            if own.config.uniform {
+                origin_product::fonts(prefix, &mut header, &mut registry);
+            }
             if hooks.local_collection && navigation {
                 origin_product::navigation(&mut header, &mut registry, hooks.account_windows);
             }
@@ -1470,6 +1473,7 @@ pub(super) fn link(
                 options,
                 (&catalogue, target, piece),
                 resident,
+                origin.as_ref().map(|origin| (origin, &hooks)),
                 &minimum_os,
             )?,
             two_contacts: !contact_surfaces.is_empty(),

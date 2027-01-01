@@ -13,7 +13,7 @@ description = "The account link: sign-in, the account sources and one account's 
 doctest = false
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_no_system_spacing)', 'cfg(exact_wall_clock)', 'cfg(exact_native_measure)', 'cfg(exact_page)', 'cfg(exact_account_display)', 'cfg(exact_bundle_version)', 'cfg(exact_root_settings)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_no_system_spacing)', 'cfg(exact_wall_clock)', 'cfg(exact_native_measure)', 'cfg(exact_tier2_text)', 'cfg(exact_page)', 'cfg(exact_account_display)', 'cfg(exact_bundle_version)', 'cfg(exact_root_settings)'] }
 
 [features]
 account-modules = ["exact-engine-origin/app-modules"]

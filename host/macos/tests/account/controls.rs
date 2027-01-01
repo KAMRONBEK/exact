@@ -17,7 +17,18 @@ fn account_app(contract: &str) -> tempfile::TempDir {
 
 #[test]
 fn account_controls_post_to_the_mounted_view() {
+    controls_post_to_the_mounted_view("platform");
+    let header = controls_post_to_the_mounted_view("uniform");
+    assert!(header.contains("exact_account_view_font_ref("));
+}
+
+fn controls_post_to_the_mounted_view(renderer: &str) -> String {
     let app = account_app("controls");
+    let manifest = app.path().join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["renderer"] = renderer.into();
+    fs::write(manifest, json.to_string()).unwrap();
     let presented = compile_presented_app(app.path(), None, false).unwrap();
     let mut config = MacosAppConfig::load(app.path()).unwrap();
     let selected = presented.select(&mut config, false);
@@ -29,6 +40,7 @@ fn account_controls_post_to_the_mounted_view() {
     assert!(header.contains("bool exact_account_view_native("));
     assert!(swift.contains("exact_account_view_native(session, &t, kind, request"));
     assert!(!swift.contains("exact_origin_view_native("));
+    header
 }
 
 #[cfg(target_os = "macos")]

@@ -36,7 +36,8 @@ pub struct Product {
             exact_wall_clock,
             exact_page,
             exact_account_display,
-            exact_native_measure
+            exact_native_measure,
+            exact_tier2_text
         )
     ))]
     pub prepare: fn(&mut AccountEngine),
@@ -86,7 +87,8 @@ impl Product {
                 exact_wall_clock,
                 exact_page,
                 exact_account_display,
-                exact_native_measure
+                exact_native_measure,
+                exact_tier2_text
             )
         ))]
         (self.prepare)(&mut collecting);

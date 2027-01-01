@@ -597,6 +597,9 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
     }
 
     if selected.origin {
+        if selected.uniform {
+            exact_apple_tool::build::origin_fonts(selected.view_prefix(), header, swift);
+        }
         if collection_back {
             let prefix = selected.view_prefix();
             writeln!(header, "bool {prefix}back(void *);").unwrap();

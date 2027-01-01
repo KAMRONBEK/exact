@@ -21,6 +21,23 @@ struct Tier2HostState {
     wire_scratch: RefCell<alloc::vec::Vec<u8>>,
 }
 
+impl Tier2HostState {
+    fn font(&self, face_index: u32, size_bits: u32) -> *const c_void {
+        let mut shaper = self.shaper.borrow_mut();
+        let id = FontId(catalogued(face_index)).at_size(f32::from_bits(size_bits));
+        // SAFETY: the catalogue keeps the font for as long as the session lives.
+        unsafe { shaper.fonts.font(id).as_ptr() }
+    }
+
+    /// Forgets what was measured, and returns the number of the environment after that.
+    fn forget(&self) -> u64 {
+        self.shaper.borrow_mut().reset_session_caches();
+        let next = self.env_revision.get().wrapping_add(1);
+        self.env_revision.set(next);
+        next
+    }
+}
+
 /// Register every custom font stack (`stack >= 8`) declared in `plan` onto `shaper.fonts`
 /// so Tier-2 CoreText shaping resolves bundled and installed custom families (`LLP 1019`).
 fn register_plan_stacks(shaper: &mut CoreTextShaper, plan: &exact_plan::Plan) {
@@ -134,7 +151,7 @@ fn catalogued(face: u32) -> u32 {
 /// Attach a fresh session-local `CoreTextShaper` to `engine` via late-bound shaper attachment
 /// on product builds (`driver_*_tier2`, preserving per-plan `P9` solver selection) or via
 /// `driver_all_with_inline` on dynamic hosts (`LLP 1236.000` D1, `P12`).
-pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
+pub fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
     let mut raw_shaper = CoreTextShaper::default();
     raw_shaper.fonts.rounded = Some(rounded);
     register_plan_stacks(&mut raw_shaper, plan);
@@ -265,13 +282,12 @@ type Tier2Session = crate::Session;
 type Tier2Session = crate::captured_session::Session<crate::CoreEngine>;
 
 unsafe fn session_state<'a>(raw: *mut c_void) -> Option<&'a Tier2HostState> {
-    let handle = raw
-        .cast::<Tier2Session>()
-        .as_ref()?
-        .engine_ref()?
-        .engine
-        .tier2_host_handle()?;
-    handle.downcast_ref()
+    let session = raw.cast::<Tier2Session>().as_ref()?;
+    host_state(&session.engine_ref()?.engine)
+}
+
+fn host_state(engine: &crate::CoreEngine) -> Option<&Tier2HostState> {
+    engine.tier2_host_handle()?.downcast_ref()
 }
 
 /// Borrow the live `CTFontRef` owned by this session's `CoreTextShaper` for `(face_index, size_bits)`.
@@ -285,12 +301,19 @@ pub unsafe extern "C" fn exact_session_font_ref(
     face_index: u32,
     size_bits: u32,
 ) -> *const c_void {
-    let Some(state) = session_state(raw) else {
-        return ptr::null();
-    };
-    let mut shaper = state.shaper.borrow_mut();
-    let id = FontId(catalogued(face_index)).at_size(f32::from_bits(size_bits));
-    shaper.fonts.font(id).as_ptr()
+    session_state(raw).map_or(ptr::null(), |state| state.font(face_index, size_bits))
+}
+
+/// As [`exact_session_font_ref`], for a host that has the engine itself.
+pub fn font_ref(engine: &crate::CoreEngine, face_index: u32, size_bits: u32) -> *const c_void {
+    host_state(engine).map_or(ptr::null(), |state| state.font(face_index, size_bits))
+}
+
+/// As [`exact_session_tier2_invalidate_env`], for a host that has the engine itself.
+pub fn invalidate_env(engine: &mut crate::CoreEngine) -> u64 {
+    let next = host_state(engine).map(Tier2HostState::forget);
+    next.inspect(|next| engine.set_layout_env_revision(*next))
+        .unwrap_or(0)
 }
 
 /// Invalidate session-local Tier-2 shaping caches and bump the layout driver's
@@ -301,14 +324,8 @@ pub unsafe extern "C" fn exact_session_font_ref(
 /// `raw` must be a live exclusive session handle accessed on the main thread.
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_tier2_invalidate_env(raw: *mut c_void) -> u64 {
-    let next = {
-        let Some(state) = session_state(raw) else {
-            return 0;
-        };
-        state.shaper.borrow_mut().reset_session_caches();
-        let next = state.env_revision.get().wrapping_add(1);
-        state.env_revision.set(next);
-        next
+    let Some(next) = session_state(raw).map(Tier2HostState::forget) else {
+        return 0;
     };
     if let Ok(session) = (*raw.cast::<Tier2Session>()).engine() {
         session.engine.set_layout_env_revision(next);

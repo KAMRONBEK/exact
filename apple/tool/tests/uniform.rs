@@ -13,7 +13,8 @@ use std::fs;
 /// held, and after a press on the page. UIKit selects in a text that a person may select, and follows
 /// its links, a copied picture of an element has what it shows, and a button that UIKit turns off is
 /// fainter. A second app does not extend under the system's bars: there UIKit moves what is beside the
-/// pages, and a page that a list fills, for the navigation's bar.
+/// pages, and a page that a list fills, for the navigation's bar. A third app keeps its rows in a
+/// collection.
 #[test]
 #[ignore = "builds a UIKit product and drives it on a fresh simulator"]
 fn the_drawing_is_where_the_views_are() -> Result<()> {
@@ -26,6 +27,7 @@ fn the_drawing_is_where_the_views_are() -> Result<()> {
             include_str!("uniform/app.contract"),
         ),
         ("bar", "", include_str!("uniform/bar.contract")),
+        ("notes", "", include_str!("uniform/notes.contract")),
     ] {
         let fixture = tempfile::tempdir().map_err(|e| e.to_string())?;
         let entry = fixture.path().join("app.contract");

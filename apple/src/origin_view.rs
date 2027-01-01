@@ -274,6 +274,16 @@ entry!(exact_origin_view_take_renewed | exact_account_view_take_renewed(v, conte
     let _ = (v, context, emit);
 });
 
+#[cfg(exact_tier2_text)]
+entry!(exact_origin_view_font_ref | exact_account_view_font_ref(v, face: u32, size: u32) -> *const c_void {
+    v.engine().map_or(ptr::null(), |view| exact_apple_session::tier2_text::font_ref(view.engine, face, size))
+});
+
+#[cfg(exact_tier2_text)]
+entry!(exact_origin_view_tier2_invalidate_env | exact_account_view_tier2_invalidate_env(v) -> u64 {
+    v.engine().map_or(0, |view| exact_apple_session::tier2_text::invalidate_env(view.engine))
+});
+
 // The session's entries for what a host measures, over this kind of view.
 macro_rules! measured_entries {
     ($prefix:literal) => {

@@ -212,7 +212,8 @@ impl Launch<NativeDirectory> {
                     exact_wall_clock,
                     exact_page,
                     exact_account_display,
-                    exact_native_measure
+                    exact_native_measure,
+                    exact_tier2_text
                 )
             ))]
             prepare: |engine| {
@@ -220,6 +221,11 @@ impl Launch<NativeDirectory> {
                 engine
                     .engine_mut()
                     .set_native_view_measure(exact_apple_session::measure_native);
+                #[cfg(exact_tier2_text)]
+                {
+                    let plan = engine.engine().plan().clone();
+                    exact_apple_session::tier2_text::install(engine.engine_mut(), &plan);
+                }
                 #[cfg(exact_wall_clock)]
                 engine.set_wall_clock(exact_apple_session::wall_clock);
                 #[cfg(all(target_os = "ios", exact_page))]

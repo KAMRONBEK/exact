@@ -26,6 +26,7 @@ const SCENE: &[&str] = &[
     "hatches",
     "host_appkit",
     "hover_look",
+    "image_events",
     "image_fade",
     "inset_clip",
     "interest",

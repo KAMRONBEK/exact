@@ -252,4 +252,21 @@ final class UniformTests: XCTestCase {
       try colour(at: beside, of: XCUIScreen.main.screenshot().image), "ffa500",
       "in a tab list beside the pages")
   }
+
+  /// A note that the page adds is a row, with its words.
+  func notes() throws {
+    app.buttons["add"].tap()
+    let label = app.staticTexts["█"]
+    XCTAssertTrue(label.waitForExistence(timeout: 10), app.debugDescription)
+    let wanted = ["ff0000", "00ff00"]
+    var seen: [String] = []
+    for _ in 0..<20 where seen != wanted {
+      Thread.sleep(forTimeInterval: 0.1)
+      let screen = XCUIScreen.main.screenshot().image
+      let (row, width) = (label.frame, app.frame.width)
+      let places = [row.minX + 10, width - 30].map { CGPoint(x: $0, y: row.midY) }
+      seen = try places.map { try colour(at: $0, of: screen) }
+    }
+    XCTAssertEqual(seen, wanted)
+  }
 }

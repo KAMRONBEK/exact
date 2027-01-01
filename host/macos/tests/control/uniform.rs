@@ -226,6 +226,45 @@ fn the_uniform_renderer_shows_what_is_over_a_list_in_a_card() {
 
 #[test]
 #[ignore = "drives a hidden development window through its control socket"]
+fn the_uniform_renderer_draws_the_rows_of_a_collection() {
+    let page = r##"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action add:
+    write notes.add(Note(title="█"))
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      button "Add" press=add testId="add" height=40
+      list virtualized=true height=200 estimated-item-height=100 testId="notes":
+        for n in notes:
+          row height=100 background-color="#00ff00":
+            text n.title font-size=80 color="#ff0000"
+"##;
+    let app = tempfile::tempdir().unwrap();
+    let id = format!("com.example.drawn-notes-{}", std::process::id());
+    let manifest =
+        json!({"name": "Notes", "app": {"id": id, "name": "Notes"}, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let cache = workspace_root().join("target/macos-drawn-notes");
+    let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
+    let window = Control::start(&host.executable, &[]);
+    window.send(r#"{"op":"resize","width":320,"height":240}"#);
+    let (white, red, green) = ([255; 3], [0, 0, 255], [0, 255, 0]);
+    assert_shows(&window, "no note", &[((20, 90), white), ((300, 90), white)]);
+    window.send(r#"{"op":"press","testId":"add"}"#);
+    assert_shows(&window, "a note", &[((20, 90), red), ((300, 90), green)]);
+    drop(window);
+    let data = Path::new(&std::env::var("HOME").unwrap()).join("Library/Application Support");
+    std::fs::remove_dir_all(data.join(id)).unwrap();
+}
+
+#[test]
+#[ignore = "drives a hidden development window through its control socket"]
 fn a_spinner_in_a_drawn_button_can_be_seen_on_it() {
     let page = r#"component Page:
   view:

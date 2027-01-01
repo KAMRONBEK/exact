@@ -6,6 +6,9 @@ use crate::selection::{OriginArchive, OriginCollection};
 pub(super) const RESOURCE: &str = "origin.plan";
 const ARCHIVE: &str = "exact_apple_origin";
 pub(super) const START: &str = "_exact_apple_origin_start";
+/// What makes the engine publish the lines that the uniform renderer draws.
+pub(super) const TEXT: &str = "exact_tier2_text";
+pub(super) const UNIFORM: &str = "exact-apple-session/uniform-text";
 
 impl OriginArchive {
     pub(super) fn colour_suffix(self) -> String {
@@ -74,7 +77,8 @@ fn link_notebook(options: Options, action: BuildAction<'_>) -> Result<Product> {
     options.link_standalone("notebook", &source, action)
 }
 
-pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
+/// The switches of a collection's engine.
+pub fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     let markdown = plan.appkit_host && flags.contains(&"exact_native");
@@ -97,6 +101,7 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             plan.piece == "account-origin" && (plan.screen_turn || plan.glass_availability),
             "exact_account_display",
         ),
+        (plan.tier2, TEXT),
         (plan.appkit_host && plan.development, "exact_names_issuers"),
         (plan.development, "exact_preview_clock"),
         (plan.root_settings, "exact_root_settings"),
@@ -176,6 +181,7 @@ pub(super) fn target_directory(
             plan.debug_info,
             plan.app_module_views,
             plan.account_windows,
+            plan.uniform,
         ];
         let set = format!("{flags:?}{choices:?}");
         let set = exact_apple_stamp::host_manifest::sha256_hex(set.as_bytes());
@@ -239,6 +245,9 @@ pub fn build_target_origin_archive_with_options(
     if plan.account_windows {
         args.extend(strings(&["--features", "windows"]));
     }
+    if plan.uniform {
+        args.extend(strings(&["--features", UNIFORM]));
+    }
     if plan.debug_info {
         args.push("--config".into());
         args.push("profile.release.debug=\"line-tables-only\"".into());
@@ -293,6 +302,28 @@ pub(super) fn product_archive(
     }
 }
 
+/// What Cargo builds the engine of [`product_archive`] with.
+pub(super) fn product_recipe(
+    out: &Path,
+    target: (&str, bool),
+    (catalogue, piece): (&str, &str),
+    (origin, hooks): (&origin::Origin, &swift_hooks::SwiftHooks),
+) -> Result<Vec<String>> {
+    let (_, args) = match origin.account {
+        Some(_) => {
+            let account = account_archive(catalogue, origin.archive, origin, hooks);
+            delivery::archive_command(target.0, "account-origin", Some(account), target.1)?
+        }
+        None => command(
+            out,
+            target,
+            (catalogue, piece),
+            (false, origin.archive, hooks),
+        )?,
+    };
+    Ok(args)
+}
+
 pub(super) fn account_archive<'a>(
     catalogue: &'a str,
     archive: OriginArchive,
@@ -301,6 +332,7 @@ pub(super) fn account_archive<'a>(
 ) -> delivery::AccountArchive<'a> {
     delivery::AccountArchive {
         app_modules: hooks.app_modules,
+        uniform: hooks.uniform,
         opening_display: hooks.owner.insets.opening_display,
         app_socket: hooks.app_socket,
         app_code: hooks.app_code,
@@ -575,6 +607,7 @@ pub(super) fn command(
             "exact_app_http",
         ),
         (selected.list_primary, "-list-primary", "exact_list_primary"),
+        (hooks.uniform, "-uniform", TEXT),
     ] {
         if needed {
             directory.as_mut_os_string().push(suffix);
@@ -610,6 +643,9 @@ pub(super) fn command(
     }
     if hooks.gestures {
         args.extend(strings(&["--features", "exact-apple-session/gestures"]));
+    }
+    if hooks.uniform {
+        args.extend(strings(&["--features", UNIFORM]));
     }
     flags.extend_from_slice(release_size_flags(target, development));
     push_rustflags(&mut args, &flags);
@@ -651,6 +687,14 @@ pub(super) fn link(args: &mut Vec<String>, bundle: &Path, origin: &origin::Origi
     };
     args.extend(strings(&["-Xlinker", "-u", "-Xlinker", start]));
     fs::write(bundle.join(RESOURCE), &origin.envelope).map_err(Into::into)
+}
+
+/// The fonts that the lines of glyphs name, from the view that `prefix` names.
+pub fn fonts(prefix: &str, header: &mut String, swift: &mut String) {
+    *header += &swift_hooks::TIER2_TEXT_C_HEADER.replace("exact_session_", prefix);
+    for name in ["font_ref", "tier2_invalidate_env"] {
+        *swift += &format!("let exact_session_{name} = {prefix}{name}\n");
+    }
 }
 
 pub fn identifiers(header: &mut String, swift: &mut String) {

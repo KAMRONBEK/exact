@@ -105,8 +105,13 @@ pub(crate) fn collection_product(
             .map_err(|failure| format!("On macOS, {}", failure.message()));
     };
     let config = MacosAppConfig::load(dir)?;
-    let selected =
+    let mut selected =
         crate::select::select_host(plan, &config, false, crate::select::Session::Account);
+    // The host shows a `:hover` look by itself. Only a handler is an event of the account's view.
+    selected.hover = plan
+        .handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Hover);
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");

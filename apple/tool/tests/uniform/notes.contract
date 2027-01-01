@@ -1,0 +1,18 @@
+type Note = {
+  id: string,
+  title: string,
+}
+
+collection notes: Note key id origin:
+  order (id)
+
+component Notes:
+  action add:
+    write notes.add(Note(title="█"))
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      button "Add" press=add testId="add"
+      list virtualized=true height=400 estimated-item-height=60 testId="notes":
+        for n in notes:
+          row height=60 display="flex" align-items="center" background-color="#00ff00":
+            text n.title flex=1 font-size=40 color="#ff0000"

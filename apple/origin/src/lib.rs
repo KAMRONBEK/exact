@@ -409,6 +409,11 @@ fn open_styled(
         .engine_mut()
         .set_native_view_measure(exact_apple_session::measure_native);
     collecting.set_row_pairs(row_pairs);
+    #[cfg(exact_tier2_text)]
+    {
+        let plan = collecting.engine().plan().clone();
+        exact_apple_session::tier2_text::install(collecting.engine_mut(), &plan);
+    }
     #[cfg(exact_root_settings)]
     if let Some(store) = exact_apple_session::root_settings() {
         collecting.set_root_settings(store);

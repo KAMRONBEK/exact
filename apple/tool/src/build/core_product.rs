@@ -967,6 +967,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
         options: Options,
         (catalogue, target, piece): (&str, Option<&str>, &str),
         resident: Option<&prebuilt::Recipe>,
+        origin: Option<(&origin::Origin, &swift_hooks::SwiftHooks)>,
         minimum_os: &str,
     ) -> Result<Option<PathBuf>> {
         let Some(target) = target.filter(|_| self.config.uniform) else {
@@ -976,6 +977,9 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
             // Its Swift reads the archive's copy of the scene that has pictures.
             let pictures = "'exact_canvas_images'".to_owned();
             vec![resident.rust_flags(options.development, None), pictures]
+        } else if let Some(origin) = origin {
+            let target = (target, options.development);
+            origin_product::product_recipe(out, target, (catalogue, piece), origin)?
         } else {
             let plan = self.ios_plan(options.development, (catalogue, target, piece), false);
             core_archive_recipe("out", &plan, Some("links.rs"))?

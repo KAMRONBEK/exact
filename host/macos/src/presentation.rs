@@ -158,9 +158,10 @@ impl PresentedApp {
             };
             // `exact-apple-origin` supports the full capability-selected scene catalogue
             // (vectors, images, native hints, dialogs, typography, scene admission) on macOS,
-            // while keeping `tier2` and `custom_fonts` off until wired into Origin.
-            selected.archive_plan.tier2 = false;
-            selected.tier2 = false;
+            // while keeping `custom_fonts` off until wired into Origin. Only the uniform renderer
+            // draws its text as glyphs.
+            selected.archive_plan.tier2 = selected.uniform;
+            selected.tier2 = selected.uniform;
             selected.custom_fonts = false;
         }
 
