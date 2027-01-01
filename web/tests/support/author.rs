@@ -402,9 +402,9 @@ fn author_static_translate_requires_a_zero_z_offset() {
 fn element_reference_examples_publish() {
     let reference =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE)).unwrap();
-    let [link, list, listbox, label, disclosure] = blocks(&reference, "contract")
+    let [link, list, photos, listbox, label, disclosure] = blocks(&reference, "contract")
         .try_into()
-        .expect("the link, list, listbox, label and disclosure examples in the element reference");
+        .expect("the link, list, photo list, listbox, label and disclosure examples in the element reference");
     let markdown = guide();
     let manifest = blocks(&markdown, "json")[0];
     let rows = checked_site(manifest, list, false).unwrap();
@@ -412,6 +412,13 @@ fn element_reference_examples_publish() {
         &rows.path().join("site"),
         "index.html",
         &[">Save<", ">Bread<"],
+    )
+    .unwrap();
+    let pictures = checked_site(manifest, photos, false).unwrap();
+    contains(
+        &pictures.path().join("site"),
+        "index.html",
+        &[r#"src="/photos/0.jpg""#, ">Photo 1<"],
     )
     .unwrap();
     checked_site(manifest, label, false).unwrap();
