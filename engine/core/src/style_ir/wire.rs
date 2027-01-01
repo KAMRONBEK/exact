@@ -38,6 +38,9 @@ impl StyleValue {
             Self::Keyword(k) => Some(k.into()),
             // Negative widths are invalid and u32::MAX denotes a cleared declaration.
             Self::Hairline => Some((-1f32).to_bits()),
+            // The resolved width decides repaint within each relative unit.
+            Self::Rem(_) => Some((-2f32).to_bits()),
+            Self::Em(_) => Some((-3f32).to_bits()),
             _ => None,
         }
     }

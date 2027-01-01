@@ -115,7 +115,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
     }
     if let Some(unit) = links
         .styles
-        .filter(|unit| unit.font_math.is_some() || cfg!(exact_translate_math))
+        .filter(|unit| unit.font_math.is_some() || cfg!(exact_translate_math) || crate::CORNER_MATH)
     {
         core.link_viewport(unit.font_math, viewport_sample.points);
     }

@@ -770,7 +770,11 @@ fn set(
         return box_values::lower(p, id, &patch, value)
             .filter(|v| match v {
                 StyleValue::Math(id) if p.underline_offset() => math::font_length(*id),
-                StyleValue::Math(_) => !p.scroll_spacing(),
+                StyleValue::Math(id) if p.scroll_spacing() => {
+                    math::font_length(*id)
+                        && !math::in_lines(*id)
+                        && math::dimension(*id).is_some_and(|d| !d.has_percent())
+                }
                 StyleValue::Inset(_) => !p.underline_offset(),
                 _ => true,
             })
@@ -841,6 +845,9 @@ fn set(
             }
         }
         K::LetterSpacing => match patch.relative.get(id) {
+            Some((Unit::Viewport(axis), amount)) => StyleValue::Math(math::intern(
+                exact_kernel_style::Dimension::Viewport(axis, amount),
+            )),
             Some((Unit::Rem, n)) if n.is_finite() => StyleValue::Rem(n.to_bits()),
             Some((Unit::Em, n)) => StyleValue::Em(n.to_bits()),
             Some(_) => return None,

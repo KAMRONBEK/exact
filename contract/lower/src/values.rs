@@ -187,7 +187,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         ),
         StyleValueError::AutoNotAdmitted { .. } => "`auto` is not admitted here".into(),
         StyleValueError::OutOfRange { style: StyleId::FontWeight } => "a weight is a whole number from 1 to 1000".into(),
-        StyleValueError::OutOfRange { style: StyleId::FontSize } => "a font size is at most 3,355,443 pixels (209,715rem)".into(),
+        StyleValueError::OutOfRange { style: StyleId::FontSize } => "a font size is at most 3,355,443 pixels (209,715rem). Limit a responsive size with `min(6vw, 24px)`".into(),
         StyleValueError::OutOfRange { style } if crate::cx::ends_at_length(*style) => {
             "this length is at most 33,554,430 pixels (2,097,151rem)".into()
         }
@@ -958,14 +958,21 @@ fn style_value(
                             span,
                         );
                     }
-                    if let Err(e) = cache.check(*row, &v) {
+                    if let Err(e) = cache.check(*row, &v, cx.web_target) {
                         let ranged = matches!(e, StyleValueError::OutOfRange { .. });
-                        let span =
-                            if ranged || matches!(a.name.as_str(), "border-width" | "z-index") {
-                                value.span()
-                            } else {
-                                span
-                            };
+                        let at_value = box_sides::FAMILIES.iter().any(|family| {
+                            matches!(
+                                family[0],
+                                StyleId::BorderWidthTop
+                                    | StyleId::BorderRadiusTopLeft
+                                    | StyleId::ScrollPaddingTop
+                            ) && family.contains(row)
+                        });
+                        let span = if ranged || at_value || *row == StyleId::ZIndex {
+                            value.span()
+                        } else {
+                            span
+                        };
                         // @ref LLP 1116.014 D1 — the edit leads when the fix is one.
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
                             return err("lower-attr-value", edit, span);
@@ -995,6 +1002,13 @@ fn style_value(
                             ),
                             span,
                         );
+                    }
+                }
+                if let (StyleSyntax::Grid, false, Expr::Str(text, at)) =
+                    (syntax, cx.web_target, value)
+                {
+                    if text.contains('%') {
+                        style_syntax::check_grid_percentages(&a.name, text, *at)?;
                     }
                 }
             }
@@ -1092,7 +1106,10 @@ fn style_value(
             .any(|row| exact_kernel_style::style::takes_text(*row))
     {
         let offending = computed_string_arm(&a.value, scope, shapes, rows, &[]).or_else(|| {
-            (ty.is_string() && !css_wide_branches(&a.value, rows)).then_some(a.value.span())
+            (ty.is_string()
+                && !css_wide_branches(&a.value, rows)
+                && !matches!(a.value, Expr::EnumMatch { .. }))
+            .then_some(a.value.span())
         });
         if let Some(span) = offending {
             return err(
@@ -1202,7 +1219,30 @@ fn computed_string_arm<'a>(
         {
             None
         }
-        Expr::EnumMatch { .. } if css_wide_branches(e, rows) => None,
+        Expr::EnumMatch {
+            subject,
+            outcome,
+            arms,
+            span,
+        } => {
+            let mut found = None;
+            contract_types::each_match_arm(
+                subject,
+                outcome.as_deref(),
+                arms,
+                *span,
+                scope,
+                shapes,
+                |body, inner| {
+                    if found.is_none() {
+                        found = computed_string_arm(body, inner, shapes, rows, bound);
+                    }
+                    Ok(())
+                },
+            )
+            .ok()?;
+            found
+        }
         _ => match scope.probe(e, shapes) {
             Ok(Ty::String | Ty::Enum(_)) => Some(e.span()),
             Err(("type-branches", span)) => Some(span),

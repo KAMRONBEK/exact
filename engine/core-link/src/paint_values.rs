@@ -874,6 +874,10 @@ fn parse_row(
             Dimension::Percent(n) if n.is_finite() && n >= 0. => {
                 Some(PaintOp::percent(i, n.to_bits()))
             }
+            length if exact_kernel_style::style::offset::taken(&length) => {
+                let id = super::math::intern(length);
+                Some(PaintOp::corner_math::<super::math::Offsets>(i, id))
+            }
             Dimension::Compare(length) => {
                 display_corner::radius(&length).map(|radius| PaintOp::display(i, radius))
             }

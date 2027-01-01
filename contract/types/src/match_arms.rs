@@ -504,14 +504,14 @@ pub(crate) fn infer_expr_match(
 
 /// Visit the body of each arm in the scope of its pattern's bindings, then require the arms to be
 /// exhaustive.
-pub(crate) fn each_arm(
+pub fn each_arm<'a>(
     subject: &Expr,
     outcome: Option<&OutcomeSubject>,
-    arms: &[EnumMatchArm],
+    arms: &'a [EnumMatchArm],
     span: Span,
     scope: &Scope,
     shapes: &Shapes,
-    mut visit: impl FnMut(&Expr, &Scope) -> Result<(), TypeError>,
+    mut visit: impl FnMut(&'a Expr, &Scope) -> Result<(), TypeError>,
 ) -> Result<(), TypeError> {
     let kind = classify(subject, outcome, scope, shapes)?;
     let mut covered = BTreeSet::new();

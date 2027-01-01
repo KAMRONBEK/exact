@@ -379,6 +379,8 @@ component Timer:
 
 ## Play a sequence with `keyframes`
 
+Declare every animation name a choice can return. For example, if a helper builds an animation from `on ? "breathe" : "pulse"`, declare both `keyframes breathe` and `keyframes pulse`. To switch the animation off, use `"none"`. A percentage in `transform-origin` measures from the left and top of the box. With just `transform-origin="25%"`, the vertical origin is halfway down.
+
 A `keyframes` block lists steps: `from`, `to`, a percentage, or a list such as `0%, 100%`, each followed by styles and an optional `animation-timing-function`. `animation` plays it with the CSS shorthand, such as `pulse 1.6s ease-in-out 200ms 3 alternate both`. A bound choice with `"none"` starts and stops it.
 
 ```contract

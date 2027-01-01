@@ -408,6 +408,7 @@ fn main() {
     product::marked("exact_first_day", product::code_links::FIRST_DAY);
     update_kinds();
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
+    product::marked("exact_corner_math", "corner_math::<Offsets>(");
     product::marked("exact_translate_math", product::code_links::TRANSLATE_MATH);
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
     println!("cargo:rustc-check-cfg=cfg(exact_locale_choice)");

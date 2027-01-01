@@ -250,11 +250,12 @@ pub fn value_in(
         let n = match value {
             Literal::Number(n) => n,
             Literal::Str("-exact-hairline") => return Some(V::Hairline),
-            Literal::Str(s) if s.ends_with("rem") => {
-                let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
-                return (n >= 0. && n.is_finite()).then_some(V::Rem(n.to_bits()));
+            Literal::Str(s) if !s.trim().eq_ignore_ascii_case("normal") => {
+                return letter_spacing(s).filter(|v| match v {
+                    V::Factor(bits) | V::Em(bits) | V::Rem(bits) => f32::from_bits(*bits) >= 0.,
+                    _ => false,
+                });
             }
-            Literal::Str(s) => s.strip_suffix("px")?.parse().ok()?,
             _ => return None,
         };
         return (n >= 0. && (n as f32).is_finite()).then_some(V::Factor((n as f32).to_bits()));

@@ -248,8 +248,13 @@ impl StyleSite {
                                     e.font(input, body.points(), parent_font, pane)
                                 })
                                 .ok_or(MalformedStyle)?;
-                            let points = font.points.max(0.);
-                            if prop == StylePropId::LINE_HEIGHT {
+                            let points =
+                                if prop == StylePropId::LETTER_SPACING || prop.scroll_margin() {
+                                    font.points
+                                } else {
+                                    font.points.max(0.)
+                                };
+                            if prop != StylePropId::FONT_SIZE {
                                 style.apply(
                                     prop,
                                     StyleValue::Points(points.to_bits()),
@@ -300,11 +305,14 @@ impl StyleSite {
                 };
                 let size = style.text.size(style.font_size);
                 let resolved = range::em_length(size, f32::from_bits(bits))?;
-                style.apply(
-                    StylePropId(i as u16 + 1),
-                    StyleValue::Points(resolved.to_bits()),
-                    0.,
-                )?;
+                let prop = StylePropId(i as u16 + 1);
+                let points = if prop.border_width_side().is_some() {
+                    let width = StyleValue::Factor(resolved.to_bits());
+                    borders.map_or(width, |grid| (grid.resolve)(grid.scale, width))
+                } else {
+                    StyleValue::Points(resolved.to_bits())
+                };
+                style.apply(prop, points, 0.)?;
             }
             if insets_read != 0 {
                 style.set_extension(INSETS_READ, StyleValue::Keyword(insets_read))?;

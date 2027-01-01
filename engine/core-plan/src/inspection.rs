@@ -1143,7 +1143,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             values.iter().all(|v| (unit.parse)(p, &b, v).is_some())
                         })
                     }),
-                    AdmissionHost::Gtk => b.direct_text(p).is_some(),
+                    AdmissionHost::Gtk | AdmissionHost::Portable => b.direct_text(p).is_some(),
                     _ if apple || host == AndroidCanvas => styles
                         .and_then(|unit| unit.paint?.scale_origin)
                         .is_some_and(|check| check(p, &n, &b)),

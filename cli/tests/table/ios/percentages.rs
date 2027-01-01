@@ -61,19 +61,21 @@ fn percentage_advice_keeps_the_other_refused_choice() {
     let source = r#"component App:
   state wide = false
   view:
-    scroll(height=200, scroll-padding-top=wide ? "10vw" : "33.333%")
+    scroll(height=200, scroll-padding-top=wide ? "max(env(safe-area-inset-top), 8px)" : "33.333%")
 "#;
     let check = |text: &str| run("exact check ios", &[("app.contract", text.as_bytes())]).0;
     let out = check(source);
-    let [precision, range] = out.findings.as_slice() else {
+    let [length, precision, range] = out.findings.as_slice() else {
         panic!("{:?}", out.findings);
     };
     assert_eq!(precision.actual.as_deref(), Some("style-binding.computed"));
     assert!(precision.message.contains("33.33%"));
-    assert!(!precision.message.contains("10vw"));
+    assert!(!precision
+        .message
+        .contains("max(env(safe-area-inset-top), 8px)"));
     assert_eq!(range.range, precision.range);
     let rounded = check(&source.replace("33.333%", "33.33%"));
-    assert_eq!(rounded.findings.as_slice(), std::slice::from_ref(range));
+    assert_eq!(rounded.findings, [length.clone(), range.clone()]);
 }
 
 #[test]

@@ -116,7 +116,8 @@ fn axis(word: &str) -> Result<Dimension, &'static str> {
     }
 }
 
-fn taken(length: &Dimension) -> bool {
+/// Whether the two axes of a box and the viewport supply every basis.
+pub fn taken(length: &Dimension) -> bool {
     fn node(tree: &Node) -> bool {
         match tree {
             Node::Value(_, unit) => {

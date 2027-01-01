@@ -303,3 +303,32 @@ fn a_floating_panel_follows_only_the_near_window_corners() {
         [[24.; 2], [24.; 2], [24.; 2], [40.; 2]]
     );
 }
+
+#[test]
+fn a_viewport_radius_repaints_a_fixed_box_on_resize() {
+    let plan = compile(
+        r#"component App
+  view
+    box width=200 height=100 background-color="red" testId="card" border-radius="max(2vw, 3px)" border-top-right-radius="2vw"
+"#,
+    );
+    let mut shown = Shown {
+        engine: CoreEngine::new(&plan, 1, host(sample_at(400., 800.).viewport())).unwrap(),
+        scene: Snapshot::default(),
+    };
+    shown.engine.open("/").unwrap();
+    shown.sync();
+    assert_eq!(shown.corners("card"), [[8.; 2]; 4]);
+
+    // Stay in one width class so a route change cannot trigger the repaint.
+    let next = sample_at(500., 800.).viewport();
+    assert_eq!(shown.engine.resize(next), Verdict::Accepted);
+    assert_eq!(shown.sync(), [shown.node("card")].into());
+    assert_eq!(shown.corners("card"), [[10.; 2]; 4]);
+    let original = sample_at(400., 800.);
+    assert_eq!(shown.engine.resize_with_sample(original), Verdict::Accepted);
+    assert_eq!(shown.sync(), [shown.node("card")].into());
+    assert_eq!(shown.corners("card"), [[8.; 2]; 4]);
+    assert_eq!(shown.engine.resize(original.viewport()), Verdict::Accepted);
+    assert!(shown.engine.take_revision().unwrap().is_none());
+}

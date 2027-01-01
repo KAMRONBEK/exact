@@ -420,12 +420,12 @@ pub fn infer_recording_ternaries(
 
 /// The two arms of a ternary or a `match`, each typed by `leaf` once the
 /// condition is a bool or the subject an option.
-pub(crate) fn arms(
+pub(crate) fn arms<T>(
     e: &Expr,
     scope: &Scope,
     shapes: &Shapes,
-    leaf: fn(&Expr, &Scope, &Shapes) -> Result<Ty, TypeError>,
-) -> Result<(Ty, Ty), TypeError> {
+    leaf: fn(&Expr, &Scope, &Shapes) -> Result<T, TypeError>,
+) -> Result<(T, T), TypeError> {
     match e {
         Expr::Ternary(c, a, b, _) => {
             // Naming the type defers a condition still `?` (a derive the fixpoint has

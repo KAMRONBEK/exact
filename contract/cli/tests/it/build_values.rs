@@ -251,6 +251,16 @@ fn an_enum_match_takes_the_values_of_a_ternary() {
             "column {row}=(match kind {{ case One => {one}, case Two => {two} }})"
         )));
     }
+    for (one, two) in [
+        (r#"(on ? "unset" : 0.5)"#, "true"),
+        ("on", r#"(on ? 0.5 : "unset")"#),
+        (r#"(on ? "unset" : 0.5)"#, "[1]"),
+    ] {
+        let src = app(&format!(
+            "column opacity=(match kind {{ case One => {one}, case Two => {two} }})"
+        ));
+        assert_eq!(refused(&src).0, "type-branches", "{src}");
+    }
     for (row, one, two, says) in [
         (
             "contain-intrinsic-height",
@@ -273,6 +283,17 @@ fn an_enum_match_takes_the_values_of_a_ternary() {
         assert_eq!((id.as_str(), line, col), ("lower-attr-value", 6, written));
         assert!(message.contains(says), "{message}");
     }
+}
+
+#[test]
+fn a_negative_track_cannot_be_repaired_by_rounding() {
+    let src = r#"component App
+  view
+    box display="grid" grid-template-columns="-33.333% 1fr"
+"#;
+    let (id, _, message) = refused(src);
+    assert_eq!(id, "lower-attr-value");
+    assert!(message.contains("CSS grid tracks"), "{message}");
 }
 
 #[test]

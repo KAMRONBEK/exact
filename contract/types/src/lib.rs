@@ -54,6 +54,7 @@ mod list_maximum;
 mod lists;
 mod literals;
 mod match_arms;
+pub use match_arms::each_arm as each_match_arm;
 mod media;
 mod mutations;
 pub mod native_view;

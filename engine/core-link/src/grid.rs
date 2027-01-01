@@ -149,11 +149,7 @@ fn simple_breadth(word: &str) -> Option<Breadth> {
         w if w.ends_with("px") => Breadth::Px(number(w.strip_suffix("px")?)?),
         w if w.ends_with('%') => {
             let percent = number(w.strip_suffix('%')?)?;
-            let units = (f64::from(percent) * 100.).round();
-            if units > f64::from(i32::MAX) || (units / 100.) as f32 != percent {
-                return None;
-            }
-            Breadth::Percent(units as i32)
+            Breadth::Percent(exact_num::roundtrip_basis_points(percent)?)
         }
         _ => return None,
     })

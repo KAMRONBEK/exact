@@ -66,6 +66,7 @@ fn lower_rem_and_em_match_property_sign_and_acceptance_rules() {
     };
 
     for (p, k) in [
+        (P::BORDER_WIDTH_TOP, StyleId::BorderWidthTop),
         (P::WIDTH, StyleId::Width),
         (P::HEIGHT, StyleId::Height),
         (P::MIN_WIDTH, StyleId::MinWidth),
@@ -124,19 +125,6 @@ fn lower_rem_and_em_match_property_sign_and_acceptance_rules() {
         }
     }
 
-    assert_eq!(
-        lower_relative(
-            P::BORDER_WIDTH_TOP,
-            StyleId::BorderWidthTop,
-            Unit::Rem,
-            0.25
-        ),
-        None
-    );
-    assert_eq!(
-        lower_relative(P::BORDER_WIDTH_TOP, StyleId::BorderWidthTop, Unit::Em, 0.25),
-        None
-    );
     assert_eq!(
         lower_relative(
             P::BORDER_WIDTH_TOP,

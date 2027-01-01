@@ -95,15 +95,29 @@ fn parse_component<'i, const CANONICAL: bool>(
     parse_track::<CANONICAL>(parser).map(GridTrackComponent::Single)
 }
 
+// The token stores a fraction as binary32. Multiplying it back by 100 can
+// turn an exact hundredth into a percentage the layout grid cannot hold.
+fn percent<'i>(p: &mut Parser<'i, '_>) -> CssResult<'i, f32> {
+    p.skip_whitespace();
+    let start = p.position();
+    p.expect_percentage()?;
+    p.slice_from(start)
+        .strip_suffix('%')
+        .and_then(exact_num::css_f32)
+        .ok_or_else(|| p.new_custom_error("expected a percentage"))
+}
+
 fn parse_min<'i, const CANONICAL: bool>(
     parser: &mut Parser<'i, '_>,
 ) -> CssResult<'i, GridTrackMin> {
     if let Ok(c) = parser.try_parse(calculation::<CANONICAL>) {
         return Ok(GridTrackMin::Calc(c));
     }
+    if let Ok(n) = parser.try_parse(percent) {
+        return Ok(GridTrackMin::Percent(n));
+    }
     match parser.next()?.clone() {
         Token::Number { value, .. } if value == 0.0 => Ok(GridTrackMin::Points(0.0)),
-        Token::Percentage { unit_value, .. } => Ok(GridTrackMin::Percent(unit_value * 100.0)),
         Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") => {
             Ok(GridTrackMin::Points(value))
         }
@@ -124,9 +138,11 @@ fn parse_max<'i, const CANONICAL: bool>(
     if let Ok(c) = parser.try_parse(calculation::<CANONICAL>) {
         return Ok(GridTrackMax::Calc(c));
     }
+    if let Ok(n) = parser.try_parse(percent) {
+        return Ok(GridTrackMax::Percent(n));
+    }
     match parser.next()?.clone() {
         Token::Number { value, .. } if value == 0.0 => Ok(GridTrackMax::Points(0.0)),
-        Token::Percentage { unit_value, .. } => Ok(GridTrackMax::Percent(unit_value * 100.0)),
         Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") => {
             Ok(GridTrackMax::Points(value))
         }
@@ -161,9 +177,11 @@ fn parse_track<'i, const CANONICAL: bool>(parser: &mut Parser<'i, '_>) -> CssRes
     if let Ok(c) = parser.try_parse(calculation::<CANONICAL>) {
         return Ok(GridTrack::Calc(c));
     }
+    if let Ok(n) = parser.try_parse(percent) {
+        return Ok(GridTrack::Percent(n));
+    }
     match parser.next()?.clone() {
         Token::Number { value, .. } if value == 0.0 => Ok(GridTrack::Points(0.0)),
-        Token::Percentage { unit_value, .. } => Ok(GridTrack::Percent(unit_value * 100.0)),
         Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") => {
             Ok(GridTrack::Points(value))
         }
@@ -180,17 +198,19 @@ fn parse_track<'i, const CANONICAL: bool>(parser: &mut Parser<'i, '_>) -> CssRes
             Ok(GridTrack::MaxContent)
         }
         Token::Function(name) if name.eq_ignore_ascii_case("fit-content") => parser
-            .parse_nested_block(|p| match p.next()?.clone() {
-                Token::Number { value, .. } if value == 0.0 => {
-                    Ok(GridTrack::FitContent(GridFitContent::Points(0.0)))
+            .parse_nested_block(|p| {
+                if let Ok(n) = p.try_parse(percent) {
+                    return Ok(GridTrack::FitContent(GridFitContent::Percent(n)));
                 }
-                Token::Percentage { unit_value, .. } => Ok(GridTrack::FitContent(
-                    GridFitContent::Percent(unit_value * 100.0),
-                )),
-                Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") => {
-                    Ok(GridTrack::FitContent(GridFitContent::Points(value)))
+                match p.next()?.clone() {
+                    Token::Number { value, .. } if value == 0.0 => {
+                        Ok(GridTrack::FitContent(GridFitContent::Points(0.0)))
+                    }
+                    Token::Dimension { unit, value, .. } if unit.eq_ignore_ascii_case("px") => {
+                        Ok(GridTrack::FitContent(GridFitContent::Points(value)))
+                    }
+                    token => Err(p.new_unexpected_token_error(token)),
                 }
-                token => Err(p.new_unexpected_token_error(token)),
             }),
         token => Err(parser.new_unexpected_token_error(token)),
     }

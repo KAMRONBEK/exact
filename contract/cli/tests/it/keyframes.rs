@@ -516,9 +516,16 @@ fn a_computed_delay_staggers_and_colours_keyframe() {
     let (_, row) = animation(&r, "row");
     assert!((row.0[0].delay - 0.21).abs() < 1e-6);
 
-    // Which keyframes play may be computed too: the runner resolves the
-    // name, and a name no rule has starts nothing (LLP 1055 D5).
-    contract::compile("keyframes enter\n  from opacity=0\ncomponent App\n  state n = 1\n  view\n    text \"a\" animation=`nope ${n}ms`\n").unwrap();
+    // The delay can vary without hiding a misspelled name. A name read from
+    // state is resolved by the player.
+    let src = source.replace("enter 320ms", "nope 320ms");
+    let error = contract::compile(&src).unwrap_err();
+    assert_eq!(error.id, "lower-animation-name");
+    assert!(error.message.contains("nope"));
+    let dynamic = src
+        .replace("state step", "state name = \"enter\"\n  state step")
+        .replace("nope 320ms", "${name} 320ms");
+    contract::compile(&dynamic).unwrap();
 }
 
 /// LLP 1062 D9: a keyframe takes a `light-dark()` colour, written or

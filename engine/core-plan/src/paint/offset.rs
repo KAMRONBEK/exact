@@ -1,4 +1,4 @@
-//! A `translate` that reads the viewport or the box.
+//! A translation or corner radius that reads the viewport or the box.
 use super::{PaintField, PaintOp, PaintValue};
 
 type Read = fn([u32; 2], [f32; 2], [f32; 2]) -> Option<[f32; 2]>;
@@ -60,6 +60,22 @@ impl super::PaintInputs<'_> {
 }
 
 impl PaintOp {
+    /// A percentage in one radius takes the width for x and the height for y.
+    pub fn corner_math<R: OffsetReader>(corner: u8, id: u32) -> Self {
+        Self::new(
+            PaintField::Corner(corner),
+            PaintValue::Math([id; 2]),
+            |out, ids, [i, _], basis| {
+                let viewport = basis.core.viewport().unwrap_or_default();
+                if let Some(pair) = R::read(ids, viewport, basis.size) {
+                    out.corners[i as usize] = pair.map(|n| n.max(0.));
+                    out.corners_written = true;
+                    out.concentric.watch();
+                }
+            },
+        )
+    }
+
     pub fn translate_math<R: OffsetReader>(ids: [u32; 2]) -> Self {
         Self::new(
             PaintField::Translate,

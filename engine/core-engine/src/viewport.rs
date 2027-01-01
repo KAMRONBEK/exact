@@ -512,10 +512,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(not(exact_core_no_std))]
                 self.retire_clock_arm();
             }
-            // A box that a calculation moves leaves no edit in the core.
+            // Paint can change on resize without a layout edit in the core.
             #[cfg(exact_translate_math)]
             let split = split || self.view.sites.has_offsets();
-            self.view.status.changed(split);
+            let corners = exact_core_plan::CORNER_MATH
+                && self
+                    .view
+                    .sites
+                    .concentric
+                    .get_mut()
+                    .as_ref()
+                    .is_some_and(|held| !held.boxes.is_empty());
+            self.view.status.changed(split || corners);
         }
         #[cfg(exact_engine_development)]
         if let Some(dev) = &mut self.inspect.dev {

@@ -59,26 +59,68 @@ fn spacing_tree(e: &Expr) -> bool {
 /// any expression's are. A `let` around the choice (a shared derive's or
 /// prop's) leaves its arms the value's.
 pub fn style_value(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
-    if matches!(e, Expr::None(_)) {
-        return Ok(Ty::Unknown);
+    let result = style_branches(e, scope, shapes)?;
+    Ok(if result.mixed { Ty::Unknown } else { result.ty })
+}
+
+// Remember a concrete arm until every sibling has been checked. A mixed
+// number and string still conflicts with a bool, even in a nested choice.
+struct StyleBranches {
+    ty: Ty,
+    mixed: bool,
+}
+
+impl StyleBranches {
+    fn one(ty: Ty) -> Self {
+        Self { ty, mixed: false }
     }
-    if let Expr::Let {
-        name, value, body, ..
-    } = e
-    {
-        let t = infer(value, scope, shapes)?;
-        let mut inner = scope.clone();
-        inner.push(vec![(name.clone(), Ref::Local(0), t)]);
-        return style_value(body, &inner, shapes);
+
+    fn join(&mut self, e: &Expr, other: Self) -> Result<(), TypeError> {
+        let dimension = |t: &Ty| t == &Ty::Number || t.is_string();
+        match self.ty.unify(&other.ty) {
+            Some(ty) => self.ty = ty,
+            None if dimension(&self.ty) && dimension(&other.ty) => self.mixed = true,
+            None => return Err(disagree(e, &self.ty, &other.ty)),
+        }
+        self.mixed |= other.mixed;
+        Ok(())
     }
-    if !matches!(e, Expr::Ternary(..) | Expr::Match { .. }) {
-        return infer(e, scope, shapes);
-    }
-    let (ta, tb) = arms(e, scope, shapes, style_value)?;
-    let dimension = |t: &Ty| t == &Ty::Number || t.is_string();
-    match ta.unify(&tb) {
-        Some(t) => Ok(t),
-        None if dimension(&ta) && dimension(&tb) => Ok(Ty::Unknown),
-        None => Err(disagree(e, &ta, &tb)),
+}
+
+fn style_branches(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<StyleBranches, TypeError> {
+    match e {
+        Expr::None(_) => Ok(StyleBranches::one(Ty::Unknown)),
+        Expr::Let {
+            name, value, body, ..
+        } => {
+            let t = infer(value, scope, shapes)?;
+            let mut inner = scope.clone();
+            inner.push(vec![(name.clone(), Ref::Local(0), t)]);
+            style_branches(body, &inner, shapes)
+        }
+        Expr::EnumMatch {
+            subject,
+            outcome,
+            arms,
+            span,
+        } => {
+            let mut result = StyleBranches::one(Ty::Unknown);
+            crate::match_arms::each_arm(
+                subject,
+                outcome.as_deref(),
+                arms,
+                *span,
+                scope,
+                shapes,
+                |body, inner| result.join(e, style_branches(body, inner, shapes)?),
+            )?;
+            Ok(result)
+        }
+        Expr::Ternary(..) | Expr::Match { .. } => {
+            let (mut a, b) = arms(e, scope, shapes, style_branches)?;
+            a.join(e, b)?;
+            Ok(a)
+        }
+        _ => infer(e, scope, shapes).map(StyleBranches::one),
     }
 }
