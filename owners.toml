@@ -133,6 +133,10 @@ path = "host/linux"
 owner = "runner"
 
 [[owner]]
+path = "host/ohos"
+owner = "runner"
+
+[[owner]]
 path = "host/trials/watchos"
 owner = "apple"
 

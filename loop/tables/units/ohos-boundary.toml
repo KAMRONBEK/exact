@@ -1,0 +1,11 @@
+check = "cargo test -p exact-ohos"
+hourly_seconds = 60.0
+
+gate = false
+platform = "linux"
+
+package = "exact-ohos"
+
+paths = ["fonts/explain-sans/ExplainSans-Regular.ttf", "host/linux", "uniform/text/fonts/InterVariable.ttf"]
+
+reason = "Use an app through the C boundary of the OpenHarmony host on the build machine, and refuse each seeded shell (LLP 1284)."

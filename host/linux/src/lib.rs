@@ -125,7 +125,7 @@ pub mod samples;
 pub mod sends;
 #[cfg(all(target_os = "linux", any(test, feature = "desktop")))]
 mod settings;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub mod wayland;
 #[cfg(feature = "script-worker")]
 pub mod worker;

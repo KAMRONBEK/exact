@@ -3854,6 +3854,28 @@ name = "exact-num"
 version = "0.1.0"
 
 [[package]]
+name = "exact-ohos"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-js-ibex-compile",
+ "exact-layout",
+ "exact-linux",
+ "exact-plan",
+ "exact-scene",
+ "exact-text",
+ "exact-text-tables",
+ "exact-text-typeset",
+ "exact-uniform-text",
+ "harfrust",
+ "skrifa 0.44.0",
+]
+
+[[package]]
 name = "exact-op"
 version = "0.1.0"
 dependencies = [

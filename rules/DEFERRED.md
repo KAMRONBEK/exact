@@ -56,6 +56,11 @@ than the beta still needs that reason answered.
   `tabindex=0`, and one Tab stop, arrow keys and focus recovery in toolbars, grids and radio groups.
   LLP 1231.000 requires authoring and installation away from the build tree. The beta release criteria
   stay unchanged. Full desktop qualification still follows LLP 1209.010 D3.
+- **HarmonyOS NEXT.** The owner waiver of 2026-12-23 for requested improvements releases the engine,
+  text, the painter and `ibex` in one library with a C boundary
+  ([LLP 1284](../llp/1284-an-openharmony-host.rfc.md)). The same waiver covers an hourly check that
+  links it for `aarch64-unknown-linux-ohos` and holds nothing back. `exact build harmonyos`, an ArkTS
+  shell, packages and any claim that an app runs stay deferred until the gate in LLP 1284 is met.
 - **Direct3D 12.** Games reach Metal, Vulkan and the web's command ring first (D9). Last commit
   holding the retired `gpu/d3d12` code: `9b7ab6c51`.
 - **Android controls drawn or native beyond the settled set.** Text input, system dialogs, sheets,

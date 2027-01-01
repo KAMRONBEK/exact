@@ -153,7 +153,7 @@ mod zone {
     #[cfg(any(target_vendor = "apple", target_os = "android", target_os = "linux"))]
     impl Rules for Device {
         fn offset(&self, utc_ms: i64) -> i32 {
-            let seconds = match libc::time_t::try_from(utc_ms.div_euclid(1000)) {
+            let seconds = match utc_ms.div_euclid(1000).try_into() {
                 Ok(seconds) => seconds,
                 Err(_) => return 0,
             };

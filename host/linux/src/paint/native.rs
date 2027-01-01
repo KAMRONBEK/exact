@@ -147,6 +147,11 @@ pub trait Native {
         self.label(view, frame, label, batch)
     }
 
+    /// The platform shows this open dialog itself. The page under it still takes no input.
+    fn presents(&self, _dialog: u32) -> bool {
+        false
+    }
+
     /// Whether a paragraph's label can hold runs of any kind, such as links.
     fn shapes(&self) -> bool {
         false

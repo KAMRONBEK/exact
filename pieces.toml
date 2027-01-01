@@ -7584,6 +7584,13 @@ grow = [
 ]
 
 [[piece]]
+path = "host/ohos"
+check = "cargo test -p exact-ohos"
+seeded = "cargo test -p exact-ohos seeded_"
+interface = "host/ohos/include/ExactOhos.h"
+ceiling = 1300
+
+[[piece]]
 path = "host/linux"
 check = "cargo test -p exact-linux"
 seeded = "cargo test -p exact-linux seeded_"

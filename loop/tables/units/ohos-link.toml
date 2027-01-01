@@ -1,0 +1,14 @@
+check = "sh host/ohos/check.sh"
+hourly_seconds = 300.0
+unavailable_exit = 77
+
+gate = false
+platform = "linux"
+
+package = "exact-ohos"
+builds = "The script links the host for OpenHarmony through Cargo."
+exclusive = ["build-directory"]
+
+paths = ["host/linux", "js/ibex", "services/timers"]
+
+reason = "Link the OpenHarmony host and a C program for aarch64 with the pinned SDK (LLP 1284). Without the SDK or the Rust target it is skipped. It runs nothing on OpenHarmony."

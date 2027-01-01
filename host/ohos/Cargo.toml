@@ -1,0 +1,32 @@
+# One library with a C boundary for a shell on OpenHarmony (LLP 1284).
+[package]
+name = "exact-ohos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OpenHarmony host: lays out an app, draws it into a buffer of the shell, and runs its scripts"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+bench = false
+
+[dependencies]
+exact-core = { path = "../../engine/core" }
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-link = { path = "../../engine/core-link" }
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-layout = { path = "../../layout/api" }
+exact-linux = { path = "../linux", default-features = false, features = ["dialogs", "native-fields", "place", "script-worker"] }
+exact-plan = { path = "../../plan" }
+exact-scene = { path = "../../scene" }
+exact-text = { path = "../../text/engine" }
+exact-text-tables = { path = "../../text/tables" }
+exact-text-typeset = { path = "../../text/typeset" }
+exact-uniform-text = { path = "../../uniform/text" }
+harfrust = "0.12"
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+exact-js-ibex-compile = { path = "../../js/ibex-compile" }

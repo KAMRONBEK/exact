@@ -360,7 +360,7 @@ mod platform {
                             tv_nsec: 0,
                         },
                         it_value: libc::timespec {
-                            tv_sec: rem.as_secs() as libc::time_t,
+                            tv_sec: rem.as_secs() as _,
                             tv_nsec: if rem.is_zero() {
                                 1
                             } else {

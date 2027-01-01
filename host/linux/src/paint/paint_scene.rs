@@ -471,6 +471,9 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             #[cfg(feature = "places")]
             out.places.clear();
             finish::<HARDWARE>(&mut out.frame, &mut batch, native);
+            if native.presents(id) {
+                continue;
+            }
             let own = palette.at(scene, view.companion, Some(id));
             let veil = veil(view, id, own, |radius| {
                 native.blur_backdrop(&mut out.frame, radius);
