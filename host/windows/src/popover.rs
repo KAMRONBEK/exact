@@ -24,8 +24,8 @@ pub enum Edge {
 pub struct Shown {
     pub menu: Opened,
     pub icons: Icons,
-    /// The buttons on which the press that closes the menu would open it again, by node.
-    pub buttons: Vec<(u32, Rect)>,
+    /// Each opener, its visible bounds and whether a press keeps the menu open.
+    pub buttons: Vec<(u32, Rect, bool)>,
     /// The box to leave uncovered, if the menu does not lie over it.
     pub beside: Option<Rect>,
     pub across: (i32, Edge),
@@ -35,10 +35,9 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// The button at a point of the window on which a press would open the menu again.
-    pub fn reopens(&self, x: i32, y: i32) -> Option<u32> {
+    pub fn opener(&self, x: i32, y: i32) -> Option<(u32, bool)> {
         let mut buttons = self.buttons.iter().rev();
-        buttons.find(|b| b.1.contains(x, y)).map(|b| b.0)
+        buttons.find(|b| b.1.contains(x, y)).map(|b| (b.0, b.2))
     }
 }
 
@@ -89,10 +88,15 @@ impl<C: Sources> Display<C> {
             let mut found = controls.iter().filter(|c| c.node == node);
             found.next_back().copied()
         };
-        let buttons = frame.controls.iter();
-        let buttons = buttons.filter(|&c| shows(c) && host.reopens_menu(c.node));
-        let buttons = buttons.map(|b| (b.node, grid.rect(b.rect.intersect(b.clip))));
-        let buttons = buttons.collect();
+        let buttons = frame
+            .controls
+            .iter()
+            .filter(|c| shows(c))
+            .filter_map(|b| {
+                let keeps = host.keeps_menu(b.node)?;
+                Some((b.node, grid.rect(b.rect.intersect(b.clip)), keeps))
+            })
+            .collect();
         let mut icons = Icons::new();
         let side = (16. * grid.scale().0).round().clamp(16., 256.) as u32;
         menu_icons(host, side, &menu, &mut icons);
@@ -152,7 +156,7 @@ impl<C: Sources> Display<C> {
     }
 }
 
-fn place(menu: Opened, icons: Icons, at: Rect, buttons: Vec<(u32, Rect)>) -> Shown {
+fn place(menu: Opened, icons: Icons, at: Rect, buttons: Vec<(u32, Rect, bool)>) -> Shown {
     // From 1, the top, the bottom, the left and the right.
     let [side, cross] = menu.binding.sides();
     let sideways = matches!(side, 3 | 4);
@@ -186,5 +190,53 @@ fn place(menu: Opened, icons: Icons, at: Rect, buttons: Vec<(u32, Rect)>) -> Sho
         across,
         down,
         sideways,
+    }
+}
+
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq)]
+pub(crate) enum Click {
+    Pass,
+    Consume,
+    Show(u32),
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn filter_click(message: u32, held: &mut Option<u32>, hit: Option<u32>) -> Click {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    match message {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            *held = hit;
+            if hit.is_some() {
+                Click::Consume
+            } else {
+                Click::Pass
+            }
+        }
+        WM_LBUTTONUP => match held.take() {
+            Some(button) if hit == Some(button) => Click::Show(button),
+            Some(_) => Click::Consume,
+            None => Click::Pass,
+        },
+        _ => Click::Pass,
+    }
+}
+
+#[test]
+fn a_filtered_show_press_acts_only_on_release_over_the_same_button() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    for down in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK] {
+        let mut held = None;
+        for release in [None, Some(2), Some(1)] {
+            assert_eq!(filter_click(down, &mut held, Some(1)), Click::Consume);
+            let expected = if release == Some(1) {
+                Click::Show(1)
+            } else {
+                Click::Consume
+            };
+            assert_eq!(filter_click(WM_LBUTTONUP, &mut held, release), expected);
+            assert_eq!(filter_click(WM_LBUTTONUP, &mut held, release), Click::Pass);
+        }
+        assert_eq!(filter_click(down, &mut held, None), Click::Pass);
     }
 }

@@ -250,7 +250,7 @@ The hint waits for 500 ms. Set other delays in `app.json`:
 
 ## Open a menu from a button
 
-For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. The **Actions** button can use `popovertargetaction="show"` or omit the attribute. With the menu open, another press on it closes the menu, or with `"show"` opens it again. Leave the attribute off **More**, which opens a submenu. Use `"hide"` on **Save** to close the menu.
+For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. The **Actions** button uses `popovertargetaction="show"`, so another press leaves the menu open. Omit the attribute or use `"toggle"` to close the menu on the next press. Leave the attribute off **More**, which opens a submenu. Use `"hide"` on **Save** to close the menu.
 
 ```contract
 component App:
@@ -304,7 +304,7 @@ component App:
 
 The menu opens at the pointer. A held finger does the same. The Menu key and Shift+F10 open it below the focused element, which needs the keyboard focus, as a `button`, a `link` or an element with a `tabindex` can have. If the action calls `preventDefault()`, the menu stays closed, though a web page still opens it. The element can lie inside another one: the closest action runs, and the closest `contextPopover` names the menu. An empty name opens none. `exact check windows` refuses a `contextPopover` that names a panel or the menu of an icon, and one on a text field, on a `text` inside another `text`, on or in a hint or a system menu, or on an icon in the notification area.
 
-**Open a panel.** For a field, a link or a picture other than a button's `symbol:` image, leave off `role="menu"`. Here **Choose** opens a panel beside the whole start date row. **Done** closes it and the date stays on the page.
+**Open a panel.** For a field, a link or a picture other than a button's `symbol:` image, leave off `role="menu"`. Here **Choose** opens a panel beside the whole start date row and leaves it open on another press. **Change** opens the same panel or closes it if either button opened it. **Done** closes it and the date stays on the page.
 
 ```contract
 component App:
@@ -313,7 +313,8 @@ component App:
     column gap=12:
       row anchor-name="--field" gap=8:
         text "Start date"
-        button "Choose" popovertarget="calendar"
+        button "Choose" popovertarget="calendar" popovertargetaction="show"
+        button "Change" popovertarget="calendar" popovertargetaction="toggle"
       column id="calendar" popover="auto" position-anchor="--field" width="15rem" gap=8 padding=12:
         input bind=date aria-label="Date"
         link "Help" href="https://example.org"
@@ -323,7 +324,7 @@ component App:
 
 The panel follows the named box, or the button when you omit `position-anchor`. It flips to the other side if it runs out of room and closes when its anchor leaves view. For a long list or a picture gallery, put a `scroll height="12rem"` inside the panel.
 
-With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. With `popovertargetaction="show"`, a button opens either kind and leaves an open one open. Without it, **Choose** toggles the panel, and so does [any other button that names the panel](../interactions.md#popovers), whichever opened it. If focus is inside the panel when it closes, it returns to **Choose**. If you’re typing in a field elsewhere on the page, focus stays there.
+With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. **Change** toggles either kind, whichever button opened it. [Omitting `popovertargetaction`](../interactions.md#popovers) also means `toggle`. If focus is inside the panel when it closes, it returns to the button that opened it. If you’re typing in a field elsewhere on the page, focus stays there.
 
 With several panels open, Escape closes the most recent automatic panel. That also closes any panels opened from inside it. A separate manual panel stays open while its anchor remains in view.
 

@@ -174,7 +174,7 @@ final class MacDialogHost {
   var pointedPopover: (root: NSView, screen: NSPoint)?
   private var toggles: [(opening: MacDialogOpening, old: String, new: String)] = []
   private var openPopovers: [UInt32: Popover] = [:], pendingClose: [UInt32: UInt64] = [:]
-  private var lastDismissal: (popover: Popover, time: TimeInterval)?
+  private var lastDismissal: (popover: Popover, time: TimeInterval, mouseDown: Int?)?
   private(set) var stack: [MacDialogOpening] = []
   private var requestSeq: UInt64 = 0
   private(set) var presentedCount = 0
@@ -447,7 +447,7 @@ final class MacDialogHost {
 
   /// Return nil for ordinary buttons so only those fall through to a press.
   @MainActor func handleInvokerOrPart(
-    _ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String
+    _ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String, _ mouse: NSEvent?
   ) -> Bool? {
     rememberPickerMenu(host, buttonId) { popoverButton(buttonId, snapshot) }
     let row: ExactSceneInvocation? = snapshot.row(buttonId, .invocation)
@@ -489,7 +489,20 @@ final class MacDialogHost {
     else { return true }
     // Resolve toggle-popover against the stack left by the action.
     if handlePageMenu(host, current, buttonId, tgt, cmd) { return true }
-    if cmd == 6 { cmd = isOpenDialog(tgt) ? 5 : 4 }
+    if cmd == 6 {
+      // AppKit can dismiss on mouse-down before the button receives the matching mouse-up.
+      if let lastDismissal, lastDismissal.popover.dialog == tgt,
+        lastDismissal.popover.generation == targetGeneration
+      {
+        self.lastDismissal = nil
+        if let mouse, mouse.type == .leftMouseUp || mouse.type == .leftMouseDown,
+          lastDismissal.mouseDown == mouse.eventNumber
+        {
+          return true
+        }
+      }
+      cmd = isOpenDialog(tgt) ? 5 : 4
+    }
     runCommand(cmd, tgt, buttonId, explicit: false)
     return true
   }
@@ -678,8 +691,8 @@ final class MacDialogHost {
           edge: macPopoverEdge(snapshot, dialogId, placer, anchor.view) ?? .maxY,
           transient: spec.closedBy == 2
         ) {
-          [weak self] id in
-          self?.popoverClosedByPlatform(id)
+          [weak self] id, mouseDown in
+          self?.popoverClosedByPlatform(id, mouseDown: mouseDown)
         }
         guard shown else { return dismissDialog(dialogId, notifyClose: false) }
         MainActor.assumeIsolated { trackPopover(page, opening) }
@@ -780,12 +793,13 @@ final class MacDialogHost {
   }
 
   func allowStatusReopen(_ id: UInt32) {
-    if lastDismissal?.popover.dialog == id { lastDismissal = nil }
+    // Waive the delay but keep the click for a status button that toggles the panel.
+    if lastDismissal?.popover.dialog == id { lastDismissal?.time = -.infinity }
   }
 
-  func popoverClosedByPlatform(_ dialogId: UInt32) {
+  func popoverClosedByPlatform(_ dialogId: UInt32, mouseDown: Int? = nil) {
     guard let popover = openPopovers[dialogId] else { return }
-    lastDismissal = (popover, ProcessInfo.processInfo.systemUptime)
+    lastDismissal = (popover, ProcessInfo.processInfo.systemUptime, mouseDown)
     dismissDialog(dialogId, notifyClose: true)
   }
 

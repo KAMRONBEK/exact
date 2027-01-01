@@ -430,7 +430,7 @@ extension SessionView {
 
   func performAccessiblePress(
     _ id: UInt32, shortcut: Bool = false, queuedGeneration: UInt32? = nil, mouse: NSEvent? = nil,
-    stillEligible: () -> Bool = { true }
+    nativeButton: Bool = false, stillEligible: () -> Bool = { true }
   ) -> Bool {
     flushPendingFocusOut()
     interest.dismiss(self)
@@ -482,7 +482,11 @@ extension SessionView {
     if let done = takeMacListKeys(self, snapshot, node, shortcut: shortcut) {
       return done || queuedGeneration != nil
     }
-    if macosHasDialogs, let delivered = handleAppDialogPress(self, id, snapshot, mouseValue) {
+    // A native toolbar or status button has a click but no page coordinates.
+    if macosHasDialogs,
+      let delivered = handleAppDialogPress(
+        self, id, snapshot, mouseValue, nativeButton ? NSApp.currentEvent : mouse)
+    {
       return done(delivered)
     }
     if macosHasHrefs, let followed = followAppHref(self, id, snapshot) { return done(followed) }

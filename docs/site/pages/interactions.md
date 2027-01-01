@@ -1193,7 +1193,7 @@ For a short tip under an iPad pointer, use [`title`](#gestures-and-pointer-event
 | `auto` | Closes it | Details, pickers and menus |
 | `manual` | Leaves it open | A message that stays until you close it |
 
-On the web, Windows and Linux, a press on any button that names the open panel in `popovertarget` closes it, whichever button opened it. So **Details** in the second row closes the panel that the first row opened, and a second press opens it beside the second row. To move the panel with one press instead, open it from the action:
+On the web, macOS, Windows and Linux, a button that names a panel in `popovertarget` toggles it by default. Set `popovertargetaction="show"` to leave an open panel open. With the default action, **Details** in the second row closes the panel that the first row opened, and a second press opens it beside the second row. To move the panel with one press instead, open it from the action:
 
 ```contract
 component App:

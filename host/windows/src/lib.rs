@@ -996,9 +996,9 @@ pub struct Message {
     /// The node and generation that a person picked in a menu of the system.
     #[cfg(all(windows, feature = "tray"))]
     status: Option<(u32, u32)>,
-    /// The menu of a button that the system closed, and the row that the person picked in it.
+    /// A show press while the menu stays open, or its closure with any row the person picked.
     #[cfg(all(windows, feature = "tray"))]
-    popover: Option<win32::popover::Closed>,
+    popover: Option<win32::popover::Event>,
     #[cfg(all(windows, feature = "authored-tests"))]
     request: Option<win32::observations::Request>,
     /// How fast the pointer was at a release.

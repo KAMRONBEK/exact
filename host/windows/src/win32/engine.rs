@@ -377,11 +377,18 @@ pub(super) fn engine<C: crate::Sources>(
                 display.host.press_placed(node, generation)?;
             }
             #[cfg(feature = "tray")]
-            if let Some(closed) = input.popover.take() {
-                if let Some(button) = closed.button {
-                    display.host.focus_by_press(button);
+            if let Some(event) = input.popover.take() {
+                match event {
+                    popover::Event::Show { serial, button } => {
+                        display.host.press_menu_show(serial, button)?;
+                    }
+                    popover::Event::Close(closed) => {
+                        if let Some(button) = closed.button {
+                            display.host.focus_by_press(button);
+                        }
+                        display.host.close_menu(closed.serial, closed.picked)?;
+                    }
                 }
-                display.host.close_menu(closed.serial, closed.picked)?;
             }
             #[cfg(feature = "shortcut-menu")]
             let request = shortcut::receive(&mut display, &mut input)?;

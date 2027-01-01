@@ -1036,6 +1036,17 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         return 0;
     }
     #[cfg(feature = "tray")]
+    if message == popover::PRESS {
+        return popover::press(&targets, wparam as u32, lparam, |mut event| {
+            if foreground() {
+                event.press = Some(targets.copies.lock().unwrap().interval());
+            }
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }) as LRESULT;
+    }
+    #[cfg(feature = "tray")]
     if message == popover::CHANGED {
         if let Some(event) = popover::show(hwnd, &targets, foreground) {
             if let Err(TrySendError::Full(_)) = tx.try_send(event) {

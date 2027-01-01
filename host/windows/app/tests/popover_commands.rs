@@ -1204,7 +1204,6 @@ fn a_rectangle_beyond_a_page_with_a_sidebar_opens_nothing() {
     }
 }
 
-/// The cases that a GTK window and Chromium run too. Windows takes no `toggle`.
 #[test]
 fn a_button_toggles_a_popover_that_another_opened() {
     let source = include_str!("../../../linux/tests/popover-buttons/app.contract");
@@ -1215,11 +1214,6 @@ fn a_button_toggles_a_popover_that_another_opened() {
             panic!("{case}");
         };
         for kind in kinds.split(' ') {
-            if presses.contains("Toggle") {
-                continue;
-            }
-            let lines = (source.lines()).filter(|line| !line.contains("button \"Toggle\""));
-            let source = lines.collect::<Vec<_>>().join("\n");
             let source = match kind {
                 "menu" => source
                     .replace("popover=\"auto\"", "popover=\"auto\" role=\"menu\"")
@@ -1230,11 +1224,8 @@ fn a_button_toggles_a_popover_that_another_opened() {
             let mut told = String::new();
             for (name, event) in presses.split(' ').zip(heard.split(' ')) {
                 press_past_menu(&mut d, name);
-                match (event, name) {
-                    // The menu of the system closed before the button opened it again.
-                    ("-", "Show") if kind == "menu" => told.push_str(" closed open"),
-                    ("-", _) => {}
-                    _ => told = format!("{told} {event}"),
+                if event != "-" {
+                    told = format!("{told} {event}");
                 }
                 let said = said(&d);
                 assert_eq!(said, format!("Said{told}"), "{kind}: {presses}, {name}");
@@ -1245,7 +1236,7 @@ fn a_button_toggles_a_popover_that_another_opened() {
                 }
                 // Each button that can open it says whether it is open.
                 let open = told.ends_with("open");
-                for button in ["First", "Second", "Show"] {
+                for button in ["First", "Second", "Show", "Toggle"] {
                     let button = d.host.find(button).unwrap();
                     assert_eq!(
                         d.host.unfolds(button),
@@ -1257,25 +1248,32 @@ fn a_button_toggles_a_popover_that_another_opened() {
             ran += 1;
         }
     }
-    assert!(ran > 20, "{ran}");
+    assert_eq!(ran, 55);
 }
 
-/// Press a button of the page. A press outside an open system menu closes the menu. Where
-/// `reopens` says so, the window drops that press and only gives the button the focus.
+/// Press a button of the page. A press outside an open system menu closes the menu. A show
+/// button receives its press while the system menu is still tracking.
 fn press_past_menu(d: &mut Display<Standard>, name: &str) {
     let (x, y) = middle(d, name);
     let menu = d.popover();
-    let button = menu.as_ref().and_then(|menu| menu.reopens(x, y));
-    if let Some(button) = button {
-        d.host.focus_by_press(button);
-    }
     if let Some(menu) = menu {
+        let opener = menu.opener(x, y);
+        if let Some((button, keeps)) = opener {
+            if keeps {
+                d.host.press_menu_show(menu.menu.serial, button).unwrap();
+                show(d);
+                assert_eq!(d.popover().unwrap().menu.serial, menu.menu.serial);
+                return;
+            }
+            d.host.focus_by_press(button);
+        }
         d.host.close_menu(menu.menu.serial, None).unwrap();
         show(d);
+        if opener.is_some() {
+            return;
+        }
     }
-    if button.is_none() {
-        press(d, x, y);
-    }
+    press(d, x, y);
 }
 
 /// The build cannot read a computed name, so the window refuses what the build refuses by name.

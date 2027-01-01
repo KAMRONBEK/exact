@@ -263,7 +263,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
         ?? (sender as? NSMenuItem)?.tag,
       let host = accepting(sender)
     else { return }
-    _ = host.performAccessiblePress(UInt32(clamping: tag))
+    _ = host.performAccessiblePress(UInt32(clamping: tag), nativeButton: true)
   }
 
   /// The page, if a click on this item reaches it.

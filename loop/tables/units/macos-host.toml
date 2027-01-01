@@ -33,6 +33,7 @@ paths = [
     "modules/packages/vision/tests/sideways.jpg",
     "modules/packages/vision/tests/visitor/app.ts",
     "modules/schema/src/local/install/fit-actions/row.contract",
+    "host/linux/tests/popover-buttons",
     "host/macos",
     "docs/site/pages/platforms/macos.md",
     "web/tests/fixtures/video-part/assets/numbers.mp4",

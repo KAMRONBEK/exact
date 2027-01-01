@@ -270,3 +270,46 @@ fn seeded_a_secondary_click_opens_the_named_menu_at_the_pointer() -> Result<()> 
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn show_keeps_the_same_system_menu_open() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state presses = 0
+  action count:
+    presses = presses + 1
+  view:
+    column padding=20:
+      row:
+        button "Actions" popovertarget="actions" popovertargetaction="toggle"
+        button "Show" press=count popovertarget="actions" popovertargetaction="show"
+      column id="actions" popover="auto" role="menu":
+        button "Save"
+      text `Presses ${presses}`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open(desktop, program)?;
+        let bounds = area(&window, "Show");
+        let mut point = POINT {
+            x: bounds.left + 4,
+            y: bounds.top + 4,
+        };
+        windows::Win32::Graphics::Gdi::ScreenToClient(window.hwnd, &mut point).ok()?;
+        window.press("Actions")?;
+        let menu = until("the menu", || open(&window));
+        let at = LPARAM((point.y as isize) << 16 | (point.x as isize & 0xffff));
+        // Drag away, then click twice. Only the releases on Show count.
+        PostMessageW(Some(window.hwnd), WM_LBUTTONDOWN, WPARAM(1), at)?;
+        PostMessageW(Some(window.hwnd), WM_LBUTTONUP, WPARAM(0), LPARAM(0))?;
+        for (down, count) in [(WM_LBUTTONDOWN, 1), (WM_LBUTTONDBLCLK, 2)] {
+            PostMessageW(Some(window.hwnd), down, WPARAM(1), at)?;
+            PostMessageW(Some(window.hwnd), WM_LBUTTONUP, WPARAM(0), at)?;
+            window.shows(&format!("Presses {count}"));
+            assert_eq!(open(&window), Some(menu));
+        }
+        key(menu, (0x1b, 0x01))?;
+        until("no menu", || open(&window).is_none().then_some(()));
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}

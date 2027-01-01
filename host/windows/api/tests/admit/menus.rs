@@ -21,6 +21,15 @@ fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
     assert_eq!(admit(&accepted, &app).unwrap(), Runner::Standard);
     // A second start has to find the hidden window.
     assert!(keeps(&app, &accepted));
+    let (icon, _) = PAGE.split_once("      column id=").unwrap();
+    for action in ["show", "toggle"] {
+        let button =
+            format!(r#"button "Page" popovertarget="tools" popovertargetaction="{action}""#);
+        for (source, reason) in [(icon, "give a panel an `id`"), (PAGE, "of its own")] {
+            let message = refused(&plan(&format!("{source}      {button}\n")));
+            assert!(message.contains(reason), "{action}: {message}");
+        }
+    }
     for (from, to, reason) in [
         ("\"status\" aria", "\"file\" aria", "only for a button with"),
         ("-exact-menu=\"status\" ", "", "only for a button with"),
@@ -61,19 +70,16 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
         button "Pin" role="menuitemcheckbox" press=save aria-checked=low disabled=low
       text result
 "#;
-    assert_eq!(
-        admit(&plan(PAGE), &App::default()).unwrap(),
-        Runner::Standard
-    );
     let show = PAGE.replace(
         r#"button "Actions""#,
         r#"button "Actions" popovertargetaction="show""#,
     );
-    assert_eq!(
-        admit(&plan(&show), &App::default()).unwrap(),
-        Runner::Standard
-    );
-    for page in [PAGE, &show] {
+    let toggle = show.replace("\"show\"", "\"ToGgLe\"");
+    for page in [PAGE, &show, &toggle] {
+        assert_eq!(
+            admit(&plan(page), &App::default()).unwrap(),
+            Runner::Standard
+        );
         let panel = page.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
         for mode in ["auto", "manual"] {
             let panel = plan(&panel.replace("auto", mode));
