@@ -61,8 +61,17 @@ fn seeded_unsupported_or_malformed_worlds_declarations_fail_closed() {
         );
     }
 
-    // Seeded W1 failures: non-"world" key, two keys, non-object, non-string, empty string.
+    let pair =
+        serde_json::json!({"worlds": {"world": "exact-game-drift", "other": "exact-game-drift"}});
+    assert_eq!(parse_worlds_value(&pair).unwrap().unwrap().stem, "drift");
+    let mut touch = pair;
+    touch["worlds"]["other"] = serde_json::json!(" exact-game-drift ");
+    touch["multiTouchWorlds"] = serde_json::json!(["other"]);
+    assert!(parse_worlds_value(&touch).unwrap().unwrap().multi_touch);
     for bad in [
+        serde_json::json!({ "worlds": { "world": "game", " other ": "game" } }),
+        serde_json::json!({ "worlds": { "world": "game", "other": "game", "third": "game" } }),
+        serde_json::json!({ "worlds": { "world": "game", "": "game" } }),
         serde_json::json!({ "worlds": { "garden": "exact-game-plant-life" } }),
         serde_json::json!({ "worlds": { "world": "exact-game-plant-life", "extra": "exact-game-drift" } }),
         serde_json::json!({ "worlds": ["exact-game-plant-life"] }),
@@ -253,4 +262,29 @@ component App:
             "{why}"
         );
     }
+}
+
+#[test]
+fn two_canvases_share_the_standalone_bake() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"worlds":{"world":"exact-game-drift","other":"exact-game-drift"}}"#,
+    )
+    .unwrap();
+    let plan = contract::compile(
+        r#"component App:
+  state both = true
+  action toggle:
+    both = !both
+  view:
+    column:
+      button "Toggle" press=toggle
+      canvas surface=world() width="100%" height=220
+      if both:
+        canvas surface=other() width="100%" height=220
+"#,
+    )
+    .unwrap();
+    check_world(app.path(), &plan).unwrap();
 }

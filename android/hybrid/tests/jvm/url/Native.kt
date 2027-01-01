@@ -5,6 +5,7 @@ interface AuthFenceWaker {
 }
 
 object Native {
+    @JvmStatic external fun takeSurfaceMessage(h: Long): Array<String>?
     @JvmStatic external fun takeDelta(h: Long): ByteArray?
     @JvmStatic external fun inFlightSeq(h: Long): Long
     @JvmStatic external fun acknowledgeDelta(h: Long, seq: Long, rev: Long, gen: Int): Boolean

@@ -302,7 +302,6 @@ internal class ExactWorldHost {
         activity.owner.execute { activity.sessionHandle.takeIf { it != 0L }?.let(::turned) }
     }
 
-    fun latestRecord(): String? = null
 
     // Before Android 13 a change is read when the activity starts or resumes.
     private val motion by lazy { ValueAnimator.DurationScaleChangeListener { followMotion() } }

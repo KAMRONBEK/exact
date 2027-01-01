@@ -26,7 +26,6 @@ internal class ExactWorldHost {
         onWake: () -> Unit = {},
     ) {}
 
-    fun latestRecord(): String? = null
     fun postMessage(target: String, text: String): Int = POST_ACCEPTED
     fun onStart() {}
     fun onStop() {}
@@ -37,6 +36,16 @@ internal class ExactWorldHost {
     fun onTrimMemory(level: Int) {}
     fun dispatchKeyEvent(event: KeyEvent): Boolean = false
     fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = false
+}
+
+internal class ExactWorldPostQueue {
+    fun isNotEmpty() = false
+    fun clearRetryScheduled() {}
+    fun drainOnOwner(sessionHandle: Long, worldHost: ExactWorldHost, scheduleRetry: () -> Unit) {
+        while (takeWorldPost(sessionHandle) != null) {
+            // A shared page can send a post on a host without a world.
+        }
+    }
 }
 
 internal const val APP_SURFACES = false

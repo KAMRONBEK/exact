@@ -160,6 +160,7 @@ object AndroidHybridRegressionTest {
         ImageEventsTest.run()
         ImageRoomTest.run()
         testWorldHostDistinguishesUnattachedFromClosed()
+        testWorldPostStaysWithItsGeneration()
         testFocusScopeAndCoverDetection()
         testScrollReportAxis()
         testLeftwardScroll()
@@ -844,6 +845,27 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(false, flight.addDemand(k3, HTTP_PRIORITY_HIGH), "completed flight rejects k3 so caller starts new flight")
     }
 
+    private fun testWorldPostStaysWithItsGeneration() {
+        val host = ExactWorldHost()
+        fun show(generation: Int) {
+            val rows = ByteBuffer.allocate(50).order(ByteOrder.LITTLE_ENDIAN)
+            fun canvas(node: Int, gen: Int, name: String) {
+                rows.putInt(node).putInt(gen).putInt(name.length).put(name.toByteArray()).putInt(0).putInt(0)
+            }
+            canvas(1, 1, "world")
+            canvas(2, generation, "other")
+            host.show(rows.array())
+        }
+        show(1)
+        requireHybridEquals(ExactWorldHost.POST_FULL, host.postMessage("other", "tap"), "second canvas awaits attach")
+        val retry = host.retry("other", "tap")
+        show(2)
+        requireHybridEquals(ExactWorldHost.POST_CLOSED, retry(), "replacement cannot take the tap")
+        requireHybridEquals(ExactWorldHost.POST_FULL, host.postMessage("world", "tap"), "first canvas awaits attach")
+        show(3)
+        requireHybridEquals(ExactWorldHost.POST_FULL, host.postMessage("world", "tap"), "first canvas keeps its tap")
+    }
+
     private fun testWorldHostDistinguishesUnattachedFromClosed() {
         // Before attach(), postMessage("world", ...) must return POST_FULL (queued for retry),
         // NEVER POST_CLOSED (which would drop initial boot messages permanently).
@@ -854,33 +876,9 @@ object AndroidHybridRegressionTest {
             "unattached ExactWorldHost queues world posts via POST_FULL",
         )
         requireHybridEquals(
-            ExactWorldHost.POST_ACCEPTED,
-            host.postMessage("other", "ignored"),
-            "non-world target accepted without blocking",
-        )
-
-        // Pure state-machine checks across all lifecycle states.
-        requireHybridEquals(
             ExactWorldHost.POST_FULL,
-            ExactWorldHost.resolvePostStatus("world", ExactWorldHost.STATE_UNATTACHED, null),
-            "STATE_UNATTACHED returns POST_FULL",
-        )
-        var forwarded = 0
-        requireHybridEquals(
-            ExactWorldHost.POST_ACCEPTED,
-            ExactWorldHost.resolvePostStatus("world", ExactWorldHost.STATE_ATTACHED) {
-                forwarded++
-                ExactWorldHost.POST_ACCEPTED
-            },
-            "STATE_ATTACHED forwards to surface",
-        )
-        requireHybridEquals(1, forwarded, "attached surface postMessage invoked once")
-        requireHybridEquals(
-            ExactWorldHost.POST_CLOSED,
-            ExactWorldHost.resolvePostStatus("world", ExactWorldHost.STATE_CLOSED) {
-                throw AssertionError("closed host must not call surface")
-            },
-            "STATE_CLOSED returns POST_CLOSED without calling surface",
+            host.postMessage("other", "boot-ping"),
+            "second canvas also waits for attach",
         )
 
         // After onDestroy(), host transitions to permanently closed and returns POST_CLOSED.
