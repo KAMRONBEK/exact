@@ -13,6 +13,16 @@ pub use exact_library_build::{
 };
 use std::{process::Command, result::Result};
 
+/// The sources that compiled code answers in an installed app, for the check of an update's script.
+pub fn delivery_sources(linked: bool, app_dir: &Path) -> Result<String, String> {
+    let native = if linked {
+        sources(app_dir)?.join(" ")
+    } else {
+        String::new()
+    };
+    Ok(format!("private let deliveryNativeSources = {native:?}\n"))
+}
+
 /// Its place in a development app for the Mac.
 pub const BUNDLED: &str = "Contents/Frameworks/AppCode.dylib";
 /// Its place in a development app for the iOS Simulator.

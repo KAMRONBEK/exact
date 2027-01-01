@@ -388,3 +388,116 @@ fn publishing_names_the_missing_expression_without_listing_body_digests() {
     let grant = refusal(&candidate);
     assert!(grant.contains("grant clipboard.write"), "{grant}");
 }
+
+#[cfg(feature = "mac-collection")]
+#[test]
+fn mac_collection_launch_and_rollback_keep_the_envelope_and_script_together() {
+    let mut fixture = Fixture::new();
+    let host = &FEATURE_HOSTS[0];
+    fixture.envelope.target = host.target.into();
+    fixture.envelope.linked_capabilities.extend(linked(
+        host,
+        &["origin", "core.ibex_carrier", "collection#rooms"],
+    ));
+    let files = [
+        ("origin.plan", PLAN),
+        ("app.ibc", b"script"),
+        (VECTORS, b"drawings"),
+    ];
+    let mut release = fixture.manifest(&files);
+    release
+        .linked_capabilities
+        .extend(host.plan_files(&release.assets));
+    let mut store = fixture.open();
+    for (i, name) in ["origin.plan", "app.ibc", VECTORS].iter().enumerate() {
+        let mut wrong = release.clone();
+        wrong.assets.remove(*name);
+        if *name == "origin.plan" {
+            wrong.assets.insert("plan.bin".into(), blob(PLAN));
+        }
+        wrong
+            .linked_capabilities
+            .retain(|name| !name.starts_with(MAC_PLAN));
+        wrong
+            .linked_capabilities
+            .extend(host.plan_files(&wrong.assets));
+        assert!(
+            store
+                .stage_update(fixture.signed(2 + i as u64, &wrong).input(), SCHEMA)
+                .is_err(),
+            "accepted without {name}"
+        );
+    }
+    let mut other = release.clone();
+    other
+        .assets
+        .insert("origin.plan".into(), blob(b"another envelope"));
+    assert!(store
+        .stage_update(fixture.signed(5, &other).input(), SCHEMA)
+        .is_err());
+    let mut migrated = release.clone();
+    migrated.schema.max_read += 1;
+    migrated.schema.writes += 1;
+    assert!(matches!(
+        store.stage_update(fixture.signed(6, &migrated).input(), SCHEMA),
+        Err(Error::Schema(_))
+    ));
+    let mut renamed = release.clone();
+    renamed
+        .linked_capabilities
+        .remove("host.macos.v1.collection#rooms");
+    assert!(store
+        .stage_update(fixture.signed(7, &renamed).input(), SCHEMA)
+        .is_err());
+    let id = store
+        .stage_update(fixture.signed(8, &release).input(), SCHEMA)
+        .unwrap();
+    for (name, bytes) in files {
+        store.stage_blob(id, blob(bytes).sha256, bytes).unwrap();
+        assert_eq!(store.staged_asset(id, name).unwrap().as_ref(), bytes);
+    }
+    store.activate_at(id, SCHEMA, || Some(NOW)).unwrap();
+    for _ in 0..2 {
+        let attempt = boot(&mut store, id);
+        store.mark_abnormal_exit(attempt, 0).unwrap();
+        store = fixture.restart(store);
+    }
+    assert_eq!(
+        store.begin_launch(SCHEMA).unwrap().active,
+        ActiveRelease::Embedded
+    );
+}
+
+#[cfg(not(feature = "mac-collection"))]
+#[test]
+fn ordinary_hosts_skip_mac_collection_checks() {
+    let host = &FEATURE_HOSTS[0];
+    assert!(!host.files.iter().any(|file| file.feature == MAC_ORIGIN));
+    let caps = linked(host, &["collection#rooms"]).collect();
+    assert!(missing_capabilities(&Default::default(), &caps).is_ok());
+}
+
+#[cfg(all(
+    not(feature = "mac-collection"),
+    any(target_os = "macos", target_os = "linux", windows)
+))]
+#[test]
+fn a_signer_without_the_collection_checks_refuses_a_mac_collection() {
+    let mut fixture = Fixture::new();
+    let host = &FEATURE_HOSTS[0];
+    fixture.envelope.target = host.target.into();
+    fixture
+        .envelope
+        .linked_capabilities
+        .extend(linked(host, &["origin"]));
+    let files = [("origin.plan", PLAN), (VECTORS, b"drawings")];
+    let mut release = fixture.manifest(&files);
+    release
+        .linked_capabilities
+        .extend(host.plan_files(&release.assets));
+    let error = fixture
+        .open()
+        .stage_update(fixture.signed(2, &release).input(), SCHEMA)
+        .unwrap_err();
+    assert!(error.to_string().contains("mac-collection"), "{error}");
+}

@@ -264,11 +264,8 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
-    if is_origin && contract::delivery_file(app_dir).is_file() {
-        let key = "delivery.json";
-        refusals.insert(key.to_owned(), keyed(key, "Mac signed updates require an app without collections. Remove delivery.json or move the collection out of this build."));
-    } else if let Some((key, message)) =
-        exact_apple_tool::build::delivery::check_mac(plan, app_dir, !is_origin && !account)
+    if let Some((key, message)) =
+        exact_apple_tool::build::delivery::check_mac(plan, app_dir, !account)
     {
         refusals.insert(key.to_owned(), keyed(key, message));
     }
@@ -1040,7 +1037,10 @@ fn macos_checker<'a>(
         if !guarded && exact_core_plan::calls_command(plan, "cancelClose") {
             return Err(vec![keyed("command.cancelClose", "macOS needs beforeunload on a permanent root view to use cancelClose(). Add the listener or remove cancelClose().")]);
         }
-        config.workspace_columns(plan).map_err(|r| vec![r])?;
+        let columns = config.workspace_columns(plan).map_err(|r| vec![r])?;
+        if is_origin && !columns.is_empty() && contract::delivery_file(app_dir).exists() {
+            return Err(vec![keyed("host.macos.workspace.rows", "Remove host.macos.workspace.rows or delivery.json from the macOS collection. Its signed updates do not check the columns of a workspace table.")]);
+        }
         config
             .admit_document(plan, is_origin, false)
             .map_err(|r| vec![r])?;
@@ -1211,4 +1211,28 @@ fn numeric_transition_requires_an_independent_label_on_both_hosts() {
         native.message.contains("-exact-content-transition") && native.message.contains("beside"),
         "{native}"
     );
+}
+
+#[test]
+fn a_collection_with_signed_updates_refuses_a_workspace_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = include_str!("../tests/words/app.contract");
+    let plan = contract::compile(source).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        include_str!("../tests/words/app.json"),
+    )
+    .unwrap();
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let refused = || {
+        let refusals = admit_plan(&plan, app, true).err().unwrap_or_default();
+        refusals.iter().any(|r| {
+            r.message
+                .contains("host.macos.workspace.rows or delivery.json")
+        })
+    };
+    assert!(!refused());
+    std::fs::write(app.join("delivery.json"), "{}").unwrap();
+    assert!(refused());
 }

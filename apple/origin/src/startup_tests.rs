@@ -1049,3 +1049,56 @@ fn a_local_collection_measures_native_views() {
         assert!(refused.is_none());
     }
 }
+
+#[test]
+fn a_mac_update_must_open_the_installed_collection_before_it_can_run() {
+    let source = CLOCK_FIXTURE.replace("  order (updatedAt desc)", "  order (id)");
+    let installed = clock_fixture(&source);
+    let check = |candidate: &[u8]| {
+        let mut links = OriginRegistry::core();
+        links.select_lists();
+        accepts_update(
+            Product::for_plan(&installed.plan, links),
+            &installed.envelope,
+            candidate,
+        )
+    };
+    let update = clock_fixture(&source.replace("Sample", "New sample"));
+    check(&update.envelope).unwrap();
+    for (added, missing) in [
+        (
+            r#"input type="checkbox" aria-label="Done""#,
+            "prop.accessibilityLabel",
+        ),
+        (r#"view margin-top="-33.333%""#, "margin-top"),
+    ] {
+        let line = format!("      {added}\n      button");
+        let candidate = clock_fixture(&source.replace("      button", &line));
+        let reason = check(&candidate.envelope).unwrap_err();
+        assert!(reason.contains(missing), "{reason}");
+    }
+    assert!(check(&update.plan.plan().encode()).is_err());
+    // The installed app links the clipboard writer only if its own plan copies.
+    let copies = |source: &str| {
+        source
+            .replace(
+                "  view:",
+                "  action copy:\n    copyText(\"Copied\")\n  view:",
+            )
+            .replace(
+                "      button",
+                "      button \"Copy\" press=copy\n      button",
+            )
+    };
+    let copying = clock_fixture(&copies(&source));
+    assert!(check(&copying.envelope).is_err());
+    let next = clock_fixture(&copies(&source.replace("Sample", "New sample")));
+    let mut links = OriginRegistry::core();
+    links.select_lists();
+    let product = Product::for_plan(&copying.plan, links);
+    accepts_update(product, &copying.envelope, &next.envelope).unwrap();
+    let changed = clock_fixture(&source.replace("updatedAt", "createdAt"));
+    assert!(check(&changed.envelope).unwrap_err().contains("layout"));
+    let reordered = clock_fixture(CLOCK_FIXTURE);
+    assert!(check(&reordered.envelope).is_err());
+}

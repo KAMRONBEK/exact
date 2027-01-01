@@ -13,6 +13,8 @@ script = []
 vectors = []
 # An app with a collection opens origin.plan.
 origin = []
+# A Mac app with a collection also compares its layout.
+mac-collection = ["origin", "exact-delivery/mac-collection"]
 refusals = ["exact-delivery/refusals"]
 
 [dependencies]

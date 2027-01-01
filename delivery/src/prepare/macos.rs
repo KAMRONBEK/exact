@@ -1,6 +1,6 @@
 //! The Mac build supplies the exact plan, drawings and optional bytecode it would install.
 use super::*;
-use crate::{FEATURE_HOSTS, MAC_HOST, VECTORS};
+use crate::{mac_plan_name, MAC_HOST, VECTORS};
 use exact_trust::VerifiedOutcome;
 
 pub const MAC_TARGET: &str = "macos-arm64";
@@ -15,30 +15,7 @@ pub fn mac_build(path: &Path) -> Result<DeliveryBootstrap> {
 }
 
 pub(super) fn check_files(app: &DeliveryBootstrap, manifest: &BundleManifest) -> Result<()> {
-    let [host, _] = &FEATURE_HOSTS;
-    let assets = &manifest.assets;
-    let files = manifest
-        .linked_capabilities
-        .iter()
-        .filter(|name| name.starts_with(host.plan));
-    if !app.linked_capabilities.contains(MAC_HOST)
-        || !manifest.linked_capabilities.contains(MAC_HOST)
-        || !assets.contains_key(host.asset)
-        || !assets.contains_key(VECTORS)
-        || !files.eq(&host.plan_files(assets))
-    {
-        return Err(invalid(
-            "use linked_capabilities, plan.bin and vectors.bin from the same Mac build",
-        ));
-    }
-    if app
-        .linked_capabilities
-        .contains("host.macos.v1.core.ibex_carrier")
-        && !assets.contains_key("app.ibc")
-    {
-        return Err(invalid("the installed Mac app requires app.ibc"));
-    }
-    Ok(())
+    crate::check_mac_files(&app.linked_capabilities, manifest).map_err(invalid)
 }
 
 /// The bundle of an update built in `resources`. `roots` leads on from the root of `installed`.
@@ -108,7 +85,9 @@ pub fn mac_manifest(
     }
     check_files(installed, &manifest)?;
     for (name, blob) in &manifest.assets {
-        if !matches!(name.as_str(), "plan.bin" | VECTORS | "app.ibc") {
+        if name != mac_plan_name(&installed.linked_capabilities)
+            && !matches!(name.as_str(), VECTORS | "app.ibc")
+        {
             return Err(invalid(format!("unexpected Mac update asset {name}")));
         }
         verify_blob(open_input(&resources.join(name))?, *blob)?;
@@ -118,16 +97,15 @@ pub fn mac_manifest(
 
 /// Read the shipped plan only when its bootstrap binds these bytes.
 pub fn mac_embedded_plan(bootstrap: &Path, installed: &DeliveryBootstrap) -> Result<Vec<u8>> {
-    let host = FEATURE_HOSTS
-        .iter()
-        .find(|h| h.target == MAC_TARGET)
-        .unwrap();
-    let bytes = fs::read(bootstrap.with_file_name(host.asset))?;
-    let binding = format!("{}{}", host.plan, encode_hex(sha256_bytes(&bytes)));
-    if !installed.linked_capabilities.contains(&binding) {
-        return Err(invalid(
-            "Use plan.bin and delivery.json from the same shipped Mac build.",
-        ));
+    let name = mac_plan_name(&installed.linked_capabilities);
+    let bytes = fs::read(bootstrap.with_file_name(name))?;
+    if !installed
+        .linked_capabilities
+        .contains(&crate::mac_plan_binding(name, &bytes))
+    {
+        return Err(invalid(format!(
+            "Use {name} and delivery.json from the same shipped Mac build."
+        )));
     }
     Ok(bytes)
 }
@@ -232,7 +210,11 @@ fn saved_states(
                     status = Some("; newest release not compared (installed binary cannot run it)");
                 } else {
                     let blobs = Directory::open(&origin.join("blobs"))?;
-                    let plan = asset(&blobs, &manifest, FEATURE_HOSTS[0].asset)?;
+                    let plan = asset(
+                        &blobs,
+                        &manifest,
+                        mac_plan_name(&installed.linked_capabilities),
+                    )?;
                     if (needs.persisted)(&plan, candidate.1, None).map_err(invalid)? {
                         newest = Some(plan);
                         status = Some(" and newest release");
@@ -283,7 +265,7 @@ pub fn publish_mac(
     sign: impl FnOnce(Option<(u64, &str)>) -> Result<Vec<u8>>,
 ) -> Result<String> {
     let _lock = record::transaction(origin)?;
-    let candidate = fs::read(resources.join(FEATURE_HOSTS[0].asset))?;
+    let candidate = fs::read(resources.join(mac_plan_name(&installed.linked_capabilities)))?;
     let candidate = (manifest, &candidate[..]);
     let (compared, prior) = saved_states(origin, installed, shipped, candidate, needs, roots)?;
     let signed = sign(prior.as_ref().map(|(last, held)| (*last, held.as_str())))?;

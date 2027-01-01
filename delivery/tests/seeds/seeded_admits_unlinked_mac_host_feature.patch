@@ -1,6 +1,6 @@
 --- a/delivery/src/lib.rs
 +++ b/delivery/src/lib.rs
-@@ -547,3 +547,3 @@
+@@ -561,3 +561,3 @@
          .map(String::as_str)
 -        .filter(move |cap| !host.is_some_and(|host| cap.starts_with(host.plan)))
 +        .filter(move |cap| !host.is_some_and(|host| cap.starts_with(host.name)))

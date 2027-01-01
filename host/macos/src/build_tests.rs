@@ -1104,9 +1104,12 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
     let out = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
     write("app.contract", "component App:\n  view:\n    text \"Hi\"\n");
-    write("app.json", r#"{"app":{"id":"dev.example.hi","name":"Hi"}}"#);
-    // The build refuses this file after it has chosen where to compile.
-    write("delivery.json", "{}");
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.example.hi","name":"Hi"},"host":{"macos":{"appGroups":["group.dev.example.hi"]}}}"#,
+    );
+    // The build refuses this unrecorded file after it has chosen where to compile.
+    fs::write(out.path().join("Hi.entitlements.plist"), "").unwrap();
     let options = MacosBuildOptions {
         release: true,
         unsigned: true,
@@ -1119,7 +1122,8 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
             shares_caches,
             ..Default::default()
         };
-        assert!(build_artifacts(app.path(), &options, &release).is_err());
+        let error = build_artifacts(app.path(), &options, &release).unwrap_err();
+        assert!(error.to_string().contains("digest record"), "{error}");
         assert_eq!(caches.exists(), shares_caches);
     }
     assert!(out.path().join("work/.mac-build.lock").exists());

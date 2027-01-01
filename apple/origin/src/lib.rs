@@ -274,6 +274,50 @@ impl Collection for OriginEngine {
     }
 }
 
+/// Check the selected reader and links before delivery switches generations.
+/// Neither declaration opens the writer or changes the installed rows.
+///
+/// # Safety
+/// Both buffers must be readable for their lengths. The host supplies the product registry.
+#[cfg(exact_origin_updates)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_origin_check_update(
+    installed: *const u8,
+    installed_len: usize,
+    candidate: *const u8,
+    len: usize,
+) -> bool {
+    if installed.is_null() || candidate.is_null() {
+        return false;
+    }
+    let product = Product::take(exact_apple_origin_product_links());
+    accepts_update(
+        product,
+        std::slice::from_raw_parts(installed, installed_len),
+        std::slice::from_raw_parts(candidate, len),
+    )
+    .is_ok()
+}
+
+#[cfg(any(test, exact_origin_updates))]
+fn accepts_update(product: Product, installed: &[u8], candidate: &[u8]) -> Result<(), String> {
+    use exact_engine_origin::installation_layout;
+    let read = |bytes| (product.read)(bytes, Admission::Open).map_err(|e| e.to_string());
+    let plan = read(candidate)?;
+    let installed = read(installed)?;
+    if installation_layout(&plan)? != installation_layout(&installed)? {
+        return Err("Changed the installed collection layout".into());
+    }
+    if product.clock != ClockEntries::for_plan(&plan) || product.clock.wake != product.wakes {
+        return Err("Changed the collection clock".into());
+    }
+    product
+        .links
+        .check_origin_plan(plan.plan(), || plan.needs_account_classification())?;
+    exact_apple_session::links::check_mac_origin_update(installed.plan(), plan.plan())?;
+    product.product_links.collection.select(plan).map(|_| ())
+}
+
 /// Start on the writer's directory, then construct the engine on the owner that pumps it.
 #[no_mangle]
 pub fn exact_apple_origin_start(

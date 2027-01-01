@@ -82,7 +82,9 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
     let manifest = mac_manifest(&installed, &resources, roots.list())
         .map_err(|e| format!("{e}. Remove the change or ship a new executable."))?;
     let embedded = exact_delivery::prepare::mac_embedded_plan(&against, &installed)?;
-    let candidate = fs::read(resources.join("plan.bin"))?;
+    let candidate = fs::read(resources.join(exact_delivery::mac_plan_name(
+        &installed.linked_capabilities,
+    )))?;
     let origin = request.string("out").map(|out| request.cwd.join(out));
     let (mut saved_states, _) = exact_delivery::prepare::mac_saved_states(
         origin.as_deref().unwrap_or(_temp.path()),

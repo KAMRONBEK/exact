@@ -380,9 +380,19 @@ No host performs an in-place Exact 2 upgrade for you. Test with a copy of the ap
 | `secret.keep` | Preserve credentials in the platform store under the same app ID. Allow for sign-in again until that handoff is available. |
 | `storage.fs` | On iOS and macOS, [copy and verify named files before activation](../../@main/modules/AUTHORING.md#import-exact-2-files-on-apple-platforms). The storage provider is app-wide. Keep private records in an account collection. |
 | `storage.sqlite` | Provide a native reader called `@exact/migrate-v2` and browser export scripts. Neither ships today. The app must define how its tables map to the new records. |
-| Over-the-air updates | Transfer trust through a store binary and retire the old update directory after a successful launch. Keep the two update streams separate today. |
+| Over-the-air updates | Ship the new trust root in the replacement app. Start a separate stream and retire the old update directory after a successful launch. |
 
-Ship a new binary for Exact 3 on Mac or mobile. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS, macOS and Android can bundle `delivery.json`. For a [direct Mac release](../../@main/toolchain/guides/app.md#sign-a-mac-update), start a separate stream for each native build. A Mac app with a collection needs a new binary for each update. Leave `delivery.json` out of that build. The prebuilt iOS development host refuses it, and an installed toolchain leaves it out of an APK. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
+Ship a new binary for Exact 3 on Mac or mobile. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS, macOS and Android can bundle `delivery.json`. For a [direct Mac release](../../@main/toolchain/guides/app.md#sign-a-mac-update), start a separate stream for each native build. The prebuilt iOS development host refuses `delivery.json`, and an installed toolchain leaves it out of an APK. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
+
+For a Mac app with a device-local collection, keep the app ID and the collection's name, fields, key and order. For example, ship Rooms with `delivery.json` and save the signed app. After editing the room list or its TypeScript, check the update against that copy from the app directory.
+
+```sh
+exact push macos --against ../Rooms.app --check
+```
+
+The signed update replaces the view, collection declaration and bytecode together. A rollback reopens the same rows, including writes made after the update. A change to the record layout needs a new binary.
+
+Test the first replacement with a copy of the old installation. For an existing Mac Keychain item, preserve the app's signing requirement and use an app-owned Swift provider to read the same service and account. Check that the replacement can read it before retiring the old login path. Import named files with `AppFiles.importIfAbsent` so a second launch preserves later edits.
 
 The [`variants`](../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) of an Exact 2 app keep their members, except `host.macos.icon`: a Mac app takes its icon from `icons`. In Exact 3, the app's own schemes in `protocol_handlers` also take the suffix, so add the variant's sign-in callback to your login server.
 

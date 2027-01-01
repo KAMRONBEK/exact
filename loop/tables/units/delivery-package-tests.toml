@@ -1,4 +1,4 @@
-check = "cargo test -p exact-delivery --features refusals"
+check = "cargo test -p exact-delivery --features refusals,mac-collection"
 measured_ms = 6207
 budget_ms = 12500
 readings_ms = [6207, 5763, 5412, 5549, 5595]

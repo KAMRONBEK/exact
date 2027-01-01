@@ -473,9 +473,11 @@ once and returns focus to the key window. Minimized windows stay minimized.
 Full-screen mode and the opening URL of a named window are omitted, except
 that Settings keeps its opening URL so a request for the same window leaves
 the restored pane in place. The installed-app checks
-`relaunch_after_cancel` and `relaunch_windows` use a signed release from
-a loopback origin. The latter closes the primary window before restart,
-reuses Settings and waits for the new release to become healthy.
+`relaunch_after_cancel`, `relaunch_windows` and `relaunch_collection` use a
+signed release from a loopback origin. `relaunch_windows` closes the primary
+window before restart, reuses Settings and waits for the new release to
+become healthy. `relaunch_collection` brings back two windows that share a
+local collection.
 
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
