@@ -1032,10 +1032,10 @@ fn an_image_has_its_box_on_its_line() {
     assert_eq!(image_box(&session, icon), [2., LINE + low, 20., 8.]);
 }
 
-/// On one line, the left padding is beside what is leftmost of the element and the right one beside
+/// On each line, the left padding is beside what is leftmost of the element and the right one beside
 /// what is rightmost (CSS 2.2 §8.6). Letters and rectangles as in Chromium and Firefox.
 #[test]
-fn padding_is_at_the_sides_of_an_element_on_one_line() {
+fn padding_is_at_the_sides_of_an_element_on_its_lines() {
     let turned = |rtl| {
         let direction = [Direction::Ltr, Direction::Rtl][usize::from(rtl)];
         (P::DIRECTION, V::Direction(direction))
@@ -1090,18 +1090,91 @@ fn padding_is_at_the_sides_of_an_element_on_one_line() {
         draw(&[ltr, centre], &against),
         (vec![50.5, 66.5, 82.5], boxes)
     );
-    // The only line that a limit shows is not the whole paragraph, so its letters stay.
-    let wraps = [
+    // An element that wraps has its start on the first line and its end on the last.
+    let [narrow, wide] = [80, 90].map(|width| (P::WIDTH, px(width)));
+    let words = [
         (0, "", Some((true, 8, 24))),
         (1, "a", None),
         (1, "b cd", None),
+        (1, "e", None),
     ];
-    let (narrow, limit) = ((P::WIDTH, px(60)), (P::LINE_CLAMP, V::Integer(1)));
-    let (free, shown) = (
-        draw(&[ltr, narrow], &wraps).0,
-        draw(&[ltr, narrow, limit], &wraps).0,
+    let (places, boxes) = (vec![0., 16., 8., 24., 40.], vec![[0., 56.]; 2]);
+    assert_eq!(draw(&[ltr, narrow], &words), (places, boxes));
+    let (places, boxes) = (vec![12., 28., 20., 36., 52.], vec![[12., 56.]; 2]);
+    assert_eq!(draw(&[ltr, narrow, centre], &words), (places, boxes));
+    let hebrew = [
+        (0, "", Some((false, 8, 24))),
+        (1, "\u{5d0}", None),
+        (1, "\u{5d1} \u{5d2}\u{5d3}", None),
+        (1, "\u{5d4}", None),
+    ];
+    let (places, boxes) = (vec![48., 64., 8., 24., 40.], vec![[40., 40.], [8., 72.]]);
+    assert_eq!(draw(&[rtl, narrow], &hebrew), (places, boxes));
+    // It has neither on a line between them.
+    let three = [&words[..], &[(1, " fg", None)]].concat();
+    let places = vec![0., 16., 0., 16., 32., 8., 24.];
+    let boxes = vec![[0., 56.], [0., 48.], [0., 40.]];
+    assert_eq!(draw(&[ltr, narrow], &three), (places, boxes));
+    // The line that a limit shows is the same one.
+    let (limit, boxes) = ((P::LINE_CLAMP, V::Integer(1)), vec![[0., 56.]]);
+    let long = [words[0], words[1], (1, "b cde", None)];
+    for words in [&words[..], &long] {
+        let shown = draw(&[ltr, narrow, limit], words);
+        assert_eq!((&shown.0[..2], &shown.1), (&[0., 16.][..], &boxes));
+    }
+    // An element on one line of a paragraph that wraps.
+    let second = [&[(0, "xyz ", None)], &against[..]].concat();
+    let places = vec![0., 16., 32., 8., 24., 40.];
+    let boxes = vec![[0., 80.]];
+    let width = (P::WIDTH, px(100));
+    assert_eq!(draw(&[ltr, width], &second), (places, boxes));
+    // White space that hangs is not an edge of the element, and moves no word.
+    let hangs = [
+        (0, "", Some((false, 8, 4))),
+        (1, "ab", None),
+        (1, "c", None),
+        (1, " d", None),
+    ];
+    let (places, boxes) = (vec![42., 58., 74., 70.], vec![[34., 56.], [70., 20.]]);
+    assert_eq!(draw(&[rtl, wide], &hangs), (places, boxes));
+    let alone = [
+        (0, "abc", None),
+        (0, "", Some((false, 8, 4))),
+        (1, " ", None),
+        (1, "\u{5d0}\u{5d1}", None),
+    ];
+    let places = [42., 58., 74., 54., 70.];
+    assert_eq!(draw(&[rtl, wide], &alone).0, places);
+    let hangs = [
+        (0, "abc", None),
+        (0, "", Some((false, 8, 4))),
+        (1, "de", None),
+        (1, " f", None),
+    ];
+    let (places, boxes) = (
+        vec![12., 28., 44., 68., 84., 80.],
+        vec![[60., 40.], [80., 20.]],
     );
-    assert_eq!((free.len(), &shown[..2]), (4, &free[..2]));
+    let width = (P::WIDTH, px(100));
+    assert_eq!(draw(&[rtl, width], &hangs), (places, boxes));
+    // A space that is a text of its own is an edge.
+    let space = [
+        (0, "a", None),
+        (0, "", Some((true, 8, 24))),
+        (1, "bc", None),
+        (1, " ", None),
+    ];
+    let (places, boxes) = (vec![93., 109., 125.], vec![[85., 8.], [109., 56.]]);
+    assert_eq!(draw(&[rtl], &space), (places, boxes));
+    // An element without text is an edge.
+    let empty = [
+        (0, "\u{5d0}", None),
+        (0, "12", Some((true, 0, 0))),
+        (0, "", Some((false, 0, 24))),
+        (1, "12", Some((false, 3, 0))),
+        (1, "", Some((true, 0, 0))),
+    ];
+    assert_eq!(draw(&[ltr], &empty).0, [0., 16., 35., 51., 67.]);
     // A line that its box cuts off is whole.
     let cut = [
         (P::WHITE_SPACE, V::Keyword(2)),
@@ -1109,7 +1182,7 @@ fn padding_is_at_the_sides_of_an_element_on_one_line() {
         (P::OVERFLOW_Y, V::Keyword(1)),
         (P::TEXT_OVERFLOW, V::Keyword(1)),
     ];
-    let (places, boxes) = draw(&[&[ltr, narrow][..], &cut].concat(), &against);
+    let (places, boxes) = draw(&[&[ltr, (P::WIDTH, px(60))][..], &cut].concat(), &against);
     assert_eq!((places[0], boxes[0][0]), (8., 0.));
 
     // A sign at the end reads like the paragraph, so it is the leftmost part.
@@ -1194,6 +1267,16 @@ fn padding_is_at_the_sides_of_an_element_on_one_line() {
     ];
     let boxes = vec![[0., 67.], [8., 19.], [11., 12.]];
     assert_eq!(draw(&[ltr], &inner), (vec![27.], boxes));
+    let narrow = (P::WIDTH, px(80));
+    let boxes = vec![[0., 56.], [0., 52.], [40., 12.]];
+    let last = [element, (1, "a", None), (1, "b cd", None), image];
+    assert_eq!(draw(&[ltr, narrow], &last), (vec![0., 16., 8., 24.], boxes));
+    let boxes = vec![[0., 52.], [0., 56.], [0., 12.]];
+    let first = [element, image, (1, "b cd", None), (1, "e", None)];
+    assert_eq!(
+        draw(&[ltr, narrow], &first),
+        (vec![12., 8., 24., 40.], boxes)
+    );
     let element = (0, "", Some((false, 8, 24)));
     let boxes = vec![[89., 24.], [129., 36.], [129., 12.]];
     let first = [element, image, (1, "a", None), (0, "b", None)];

@@ -18,7 +18,7 @@ pub use hyphens::{Divide, LabelBreaks, DIVIDES_WORDS};
 
 mod fragments;
 #[cfg(exact_run_room)]
-mod one_line;
+mod sides;
 use exact_core::layout_seam::driver::PlacedRuns;
 
 /// Session-local slot populated once by [`attach_shaper`] before the first layout turn.
@@ -1359,16 +1359,7 @@ impl CoreLayoutDriver {
             return None;
         }
         let units = line_box(meta).1;
-        #[cfg(exact_run_room)]
-        let own = fitted.is_none();
         let encode = |records: &[LineRecord]| {
-            #[cfg(exact_run_room)]
-            let settled = own.then(|| self.settled(id, records, source_text.len()));
-            #[cfg(exact_run_room)]
-            let records = settled
-                .as_ref()
-                .and_then(Option::as_deref)
-                .unwrap_or(records);
             let moved = moved_lines(&meta.style, records, source_text.len(), units);
             let records = moved.as_deref().unwrap_or(records);
             let mut ellipsis = self.ellipsis_of(meta, records, source_text.len());
@@ -1391,11 +1382,17 @@ impl CoreLayoutDriver {
                 ellipsis.as_ref(),
             )
         };
+        #[cfg(exact_run_room)]
+        let settled = |records: &[LineRecord]| self.settled(id, records);
+        #[cfg(not(exact_run_room))]
+        let settled = |_: &[LineRecord]| None::<Vec<LineRecord>>;
         Some(match (fitted, added) {
             (Some(records), _) => encode(records),
-            (None, None) => self.job.with_lines(lines_id?, encode),
+            (None, None) => self.job.with_lines(lines_id?, |records| {
+                encode(settled(records).as_deref().unwrap_or(records))
+            }),
             (None, Some(added)) => self.job.with_lines(lines_id?, |records| {
-                let mut records = records.to_vec();
+                let mut records = settled(records).unwrap_or_else(|| records.to_vec());
                 added.take_out(&mut records);
                 encode(&records)
             }),

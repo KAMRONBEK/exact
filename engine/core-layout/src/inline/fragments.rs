@@ -2,30 +2,58 @@
 use super::*;
 use exact_core::{layout_seam::driver::RunFragment, style_ir::Direction};
 
-/// A text on a line: its baseline, left, right and number.
-pub(super) type Part = (LayoutUnit, LayoutUnit, LayoutUnit, usize);
+/// A text on a line.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Part {
+    pub line: usize,
+    pub left: LayoutUnit,
+    pub right: LayoutUnit,
+    /// Its number in the paragraph.
+    pub text: usize,
+    pub baseline: LayoutUnit,
+    /// White space at the end of the line, without the words of its text.
+    pub hangs: bool,
+}
+
+pub(super) fn baselines(lines: &[LineRecord]) -> Vec<LayoutUnit> {
+    let baselines = lines.iter().map(|line| line.origin.y + line.baseline);
+    baselines.collect()
+}
 
 impl CoreLayoutDriver {
-    /// The parts of the texts on the lines, without hanging white space. What stands beside a text is
-    /// in them. `texts` has the number of each text and its top from its baseline.
+    /// The parts of the texts on the lines with these baselines, from left to right, without hanging
+    /// white space. What stands beside a text is in them. `texts` has the number of each text and its
+    /// top from its baseline.
     pub(super) fn parts_of(
         &self,
         paragraph: SlotId,
         texts: &BTreeMap<NodeKey, (usize, Option<LayoutUnit>)>,
+        baselines: &[LayoutUnit],
     ) -> Option<Vec<Part>> {
         let meta = self.nodes.find(&slot_key(paragraph))?;
         let arena = self.job.arena();
         let fragment = arena.borrow(self.job.accepted_fragment(meta.key?)?);
         let parts = fragment.children.iter().filter_map(|placed| {
             let part = arena.borrow(placed.fragment);
-            let &(number, top) = texts.get(&part.node)?;
+            let &(text, top) = texts.get(&part.node)?;
             let left = placed.offset.x + part.overflow.x;
-            let right = left + part.overflow.width;
+            let bottom = placed.offset.y + part.size.height;
+            let line = baselines.partition_point(|baseline| *baseline <= bottom);
             // The baseline of an image is its lower edge.
             let top = top.unwrap_or(LayoutUnit::ZERO - part.size.height);
-            Some((placed.offset.y - top, left, right, number))
+            Some(Part {
+                line: line.saturating_sub(1),
+                left,
+                right: left + part.overflow.width,
+                text,
+                baseline: placed.offset.y - top,
+                hangs: part.overflow.width == LayoutUnit::ZERO
+                    && !self.job.tree().text(part.node).trim_ascii().is_empty(),
+            })
         });
-        Some(parts.collect())
+        let mut parts: Vec<_> = parts.collect();
+        parts.sort_unstable();
+        Some(parts)
     }
 
     /// Where each text ends in all of them, as the lines have them.
@@ -50,11 +78,11 @@ impl CoreLayoutDriver {
         let ([inset, _], width) = line_box(meta);
         // `moved` has the letters that are drawn elsewhere: where the paragraph has them, and how far.
         // `last` has the top of the last line, and how far the ellipsis after it moves its letters.
-        let (shown, cut, moved, last, one_line) = self.job.with_lines(lines, |lines| {
+        let (shown, cut, moved, last, baselines) = self.job.with_lines(lines, |lines| {
             let (shown, end) = (lines.last()?.source.end, *ends.last()?);
             #[cfg(exact_run_room)]
-            let settled = cuts_one_line(&meta.style)
-                .then(|| self.settled(paragraph, lines, end))
+            let settled = (shown < end || cuts_one_line(&meta.style))
+                .then(|| self.settled(paragraph, lines))
                 .flatten();
             #[cfg(exact_run_room)]
             let lines = settled.as_deref().unwrap_or(lines);
@@ -85,7 +113,7 @@ impl CoreLayoutDriver {
                 lines.len() == 1 && (wide || shown < end),
                 moved,
                 last,
-                lines.len() == 1 && shown >= end,
+                baselines(lines),
             ))
         })?;
         let place = |x: LayoutUnit, baseline: LayoutUnit| {
@@ -121,33 +149,27 @@ impl CoreLayoutDriver {
         }
         #[cfg(exact_run_room)]
         let rooms = self.text_runs.get(&paragraph)?;
-        #[cfg(exact_run_room)]
-        let one_line = one_line && one_line::moves(rooms, &meta.style);
         #[cfg_attr(not(exact_run_room), allow(unused_mut))]
-        let mut laid = self.parts_of(paragraph, &texts)?;
-        #[cfg(not(exact_run_room))]
-        let _ = one_line;
+        let mut parts = self.parts_of(paragraph, &texts, &baselines)?;
         #[cfg(exact_run_room)]
-        if one_line {
-            one_line::settle(&mut laid, rooms);
+        let ended = ends.partition_point(|end| *end <= shown);
+        #[cfg(exact_run_room)]
+        if sides::moves(rooms, &meta.style) {
+            sides::settle(&mut parts, rooms, ended);
         }
-        let mut parts: Vec<Part> = Vec::new();
         // The texts from this number on go on where an ellipsis stands.
         let mut whole = usize::MAX;
-        for (y, left, right, number) in laid {
-            let (mut left, mut right) = (place(left, y), place(right, y));
+        for part in &mut parts {
+            let [mut left, mut right] = [part.left, part.right].map(|x| place(x, part.baseline));
             if cut {
                 let edges = [inset, inset + width].map(LayoutUnit::from_raw);
                 if left < edges[0] || right > edges[1] {
-                    whole = whole.min(number);
+                    whole = whole.min(part.text);
                 }
                 (left, right) = (left.max(edges[0]), right.min(edges[1]));
             }
-            if left < right {
-                parts.push((y, left, right, number));
-            }
+            (part.left, part.right) = (left, right);
         }
-        parts.sort_unstable();
         let px = |unit: LayoutUnit| unit.raw() as f32 / 64.;
         let mut placed = PlacedRuns::new();
         for (run, range) in runs {
@@ -158,15 +180,13 @@ impl CoreLayoutDriver {
             {
                 // An ellipsis takes away the whole of an image that it would cut (CSS Overflow 4,
                 // `text-overflow`).
-                let own = |part: &&Part| part.3 == range.start && part.3 < whole;
-                if let Some(&(baseline, left, ..)) = parts.iter().find(own) {
+                let own = |p: &Part| p.text == range.start && p.text < whole && p.left < p.right;
+                if let Some(at) = parts.iter().position(own) {
                     // The room of the elements that begin with the image is at its left.
-                    let x = px(left)
-                        + match one_line {
-                            true => one_line::left_of(&parts, rooms, range.start),
-                            false => beside(&rooms[range.start])[0],
-                        };
-                    let y = px(baseline) - height;
+                    let elements = rooms.iter().flat_map(|run| run.elements.iter().cloned());
+                    let [before, _] = sides::rooms(&parts, elements, ended)[at];
+                    let x = px(parts[at].left + LayoutUnit::from_raw(before));
+                    let y = px(parts[at].baseline) - height;
                     let (start, end) = (true, true);
                     let image = RunFragment {
                         x,
@@ -180,35 +200,30 @@ impl CoreLayoutDriver {
                 }
                 continue;
             }
-            let rtl = meta.style.direction == Direction::Rtl;
             #[cfg(exact_run_room)]
-            let turned = |text: usize| if one_line { rtl } else { rooms[text].turned };
-            #[cfg(exact_run_room)]
-            let (at, room) = {
-                let has = |text: &usize, side: usize| rooms[*text].placed[side] > 0.;
-                let mut first = range.clone().find(|text| has(text, 0));
-                let mut last = range.clone().rfind(|text| has(text, 1));
-                if one_line {
-                    let of = |side| Some(parts[one_line::edge(&parts, range.clone(), side)?].3);
-                    (first, last) = if rtl { (of(1), of(0)) } else { (of(0), of(1)) };
+            let (edges, room) = {
+                let mut elements = rooms[range.start].elements.iter();
+                let turned = meta.style.direction == Direction::Rtl;
+                let element = elements.find(|e| e.runs == *range && e.turned == turned);
+                let edges = element.map(|e| sides::edges(&parts, range, turned, e.at));
+                let mut room = exact_core::layout_seam::run_room(meta.kind, &meta.style);
+                // An element that goes on has no end.
+                if element.is_none_or(|e| e.at[1] >= whole.min(ended)) {
+                    room[1] = [0; 2];
                 }
-                (
-                    [
-                        first,
-                        last.filter(|text| *text < whole && ends[*text] <= shown),
-                    ],
-                    exact_core::layout_seam::run_room(meta.kind, &meta.style),
-                )
+                if turned {
+                    room.reverse();
+                }
+                (edges.unwrap_or_default(), room)
             };
             #[cfg(exact_run_room)]
-            for side in [0, 1] {
-                narrow(&mut parts, at[side], side, &turned, room[side][0]);
-            }
+            narrow(&mut parts, edges, room.map(|side| side[0]));
             let lang = self.language(meta.style.typography().language);
             let [top, bottom] = extent(&text_style(meta.kind, &meta.style, lang).font)?;
             let mut list: Vec<RunFragment> = Vec::new();
-            for &(baseline, left, right, _) in parts.iter().filter(|p| range.contains(&p.3)) {
-                let (x, y, right) = (px(left), px(baseline + top), px(right));
+            let own = |part: &&Part| range.contains(&part.text) && part.left < part.right;
+            for part in parts.iter().filter(own) {
+                let (x, y, right) = (px(part.left), px(part.baseline + top), px(part.right));
                 match list.last_mut() {
                     Some(last) if last.y == y && last.x + last.width >= x => {
                         last.width = right - last.x;
@@ -238,9 +253,7 @@ impl CoreLayoutDriver {
             list[end].end = range.end <= whole && ends[range.end - 1] <= shown;
             placed.push((*run, list));
             #[cfg(exact_run_room)]
-            for side in [0, 1] {
-                narrow(&mut parts, at[side], side, &turned, room[side][1]);
-            }
+            narrow(&mut parts, edges, room.map(|side| side[1]));
         }
         Some(placed)
     }
@@ -277,33 +290,14 @@ impl CoreLayoutDriver {
     }
 }
 
-/// Takes what stands before a text from its first line (`side` 0), or what stands after it from its last
-/// (1), in the direction of the element that has the room.
+/// Takes the room of an element at its left and right from its edges.
 #[cfg(exact_run_room)]
-fn narrow(
-    parts: &mut [Part],
-    text: Option<usize>,
-    side: usize,
-    turned: &dyn Fn(usize) -> bool,
-    by: i32,
-) {
-    let Some(text) = text else { return };
-    let own = |part: &&mut Part| part.3 == text;
-    let mut lines = parts.iter_mut().filter(own).map(|part| part.0);
-    let line = match side {
-        0 => lines.next(),
-        _ => lines.next_back(),
-    };
-    let mut line = parts
-        .iter_mut()
-        .filter(own)
-        .filter(|part| Some(part.0) == line);
-    let by = LayoutUnit::from_raw(by);
-    if (side == 0) != turned(text) {
-        let Some(part) = line.next() else { return };
-        part.1 = part.1 + by;
-    } else {
-        let Some(part) = line.next_back() else { return };
-        part.2 = part.2 - by;
+fn narrow(parts: &mut [Part], [left, right]: [Option<usize>; 2], by: [i32; 2]) {
+    let by = by.map(LayoutUnit::from_raw);
+    if let Some(part) = left {
+        parts[part].left = parts[part].left + by[0];
+    }
+    if let Some(part) = right {
+        parts[part].right = parts[part].right - by[1];
     }
 }

@@ -46,6 +46,17 @@ fn without_system_border(style: &ComputedStyle) -> bool {
     cfg!(exact_host_appkit) && (style.appearance == PLAIN || style.content_sized_field())
 }
 
+/// An element in a paragraph with room at its left and right.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RunElement {
+    pub runs: core::ops::Range<usize>,
+    pub room: [f32; 2],
+    /// It goes from right to left.
+    pub turned: bool,
+    /// The runs whose `placed` has the room at its start and at its end.
+    pub at: [usize; 2],
+}
+
 /// Owned styled run stored on a multi-run Tier-1 measured leaf (LLP 1186.005 D1).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OwnedTextRun {
@@ -69,9 +80,8 @@ pub struct OwnedTextRun {
     pub placed: [f32; 2],
     /// `placed` begins at the right.
     pub turned: bool,
-    /// The elements that start with this run and have room beside them: how many runs each has,
-    /// its room at the left and right, and whether it goes from right to left.
-    pub elements: alloc::vec::Vec<(usize, [f32; 2], bool)>,
+    /// The elements that start with this run and have room beside them.
+    pub elements: alloc::vec::Vec<RunElement>,
     /// An image, with its width and height, for the lines that Exact breaks. `room` has the width
     /// too, for a host that measures the image as a letter.
     pub image: Option<(SlotId, [f32; 2])>,
