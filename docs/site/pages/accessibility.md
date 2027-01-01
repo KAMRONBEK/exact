@@ -351,13 +351,13 @@ The first answer after launch sets the state without a message, because it holds
 - a `canvas` (on iOS, only one that the app's Rust data crate, `data/Cargo.toml`, draws)
 - a box (on iOS, only one without `press` or `role="separator"`)
 
-On iOS, and on Android in an app with a toolbar, grid or tab list, `focus("id")` also reaches a button, link, checkbox or switch in the active window or sheet. It takes precedence over [automatic keyboard focus recovery](controls.md#toolbars-and-grids). On both hosts, `focus` cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
+On iOS, and on Android in an app with a toolbar, grid, tab list, listbox or tree, `focus("id")` also reaches a button, link, checkbox or switch in the active window or sheet. It takes precedence over [automatic keyboard focus recovery](controls.md#toolbars-and-grids). On both hosts, `focus` cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
 
 The hosts move the screen reader themselves when a screen changes:
 
 - **iOS:** opening a sheet moves VoiceOver into it. When the sheet closes, VoiceOver returns to the opener if it is still available and scrolls its row into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. If folding the phone hides a pane, VoiceOver can still reach any dialog or banner that stays on screen. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens. When you go back to a screen, VoiceOver returns to the element it was on there.
 - **Android:** TalkBack goes to the first item of a new sheet. Each screen remembers where TalkBack was and returns there when you come back.
-- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it. If that control is gone, hidden, disabled or `inert`, Tab goes on from where it was. In a toolbar or grid, its neighbour gets the focus instead.
+- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it. If that control is gone, hidden, disabled or `inert`, Tab goes on from where it was. If it was in a toolbar or grid, or was a radio button in a `radiogroup`, an `option` in a `listbox` or a `treeitem` in a `tree`, an available neighbour gets the focus instead when Exact supplies the group's keys.
 - **Web:** the browser handles dialogs and popovers.
 
 `tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts `tabindex` without effect.
@@ -388,11 +388,19 @@ component App:
       button "Help"
 ```
 
-Tab goes to "Name", "Address", "Card", "Expiry date", "Send" and "Help". "Send" hides itself and loses the focus, and the next Tab goes to "Help". The same happens when the focused control leaves the page or is turned off. In a toolbar or grid, its neighbour gets the focus instead. An `iframe` takes its place in this order too: Tab goes through the links and fields of its page, and then to the control after it.
+Tab goes to "Name", "Address", "Card", "Expiry date", "Send" and "Help". "Send" hides itself and loses the focus, and the next Tab goes to "Help". The same happens when the focused control leaves the page or is turned off. If that control is in a toolbar or grid, or is a radio button in a `radiogroup`, an `option` in a `listbox` or a `treeitem` in a `tree`, an available neighbour gets the focus instead. An `iframe` takes its place in this order too: Tab goes through the links and fields of its page, and then to the control after it.
 
 On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
 
-On Windows, the members of a [toolbar or grid](controls.md#toolbars-and-grids) and the radio buttons in a [`radiogroup`](controls.md#tabs-and-segmented-choices) share one Tab stop per group. The members’ own `tabindex` values apply only if you handle `keydown` on the group or on an element inside it other than a text field.
+On Windows, the members of each of these groups share one Tab stop:
+
+- the members of a [toolbar or grid](controls.md#toolbars-and-grids)
+- the radio buttons in a [`radiogroup`](controls.md#tabs-and-segmented-choices)
+- the buttons, links, checkboxes, switches and pressable elements with `role="option"` in a [`listbox`](controls.md#tabs-and-segmented-choices), or with `role="treeitem"` in a `tree`
+
+In all of these groups, the members’ own `tabindex` values apply if you handle `keydown` or `keycapture` on the group or on an element inside it. An action on a text field does not count, and neither does one in a nested toolbar, grid, listbox, tree, tab list, radio group, menu or dialog.
+
+In a `listbox` or `tree`, the members’ own values also apply if the group has `aria-activedescendant`, if another element names the group in `aria-controls`, or if every one of those items has a negative `tabindex`. Whenever the members’ own values apply, your app supplies the arrow keys.
 
 `exact check windows` refuses `tabindex` on a hint opened by `interestfor` or anything inside it. It also refuses it on a box, text or picture inside a button, link or element with `press`. An `option` cannot take it either: put it on the `select` or `input`. A `text` inside another `text` needs a `press` or a nonempty `href` to take focus.
 
@@ -413,7 +421,7 @@ A link inside a paragraph is a stop too, and the focus ring follows the link's w
 
 On Android, Tab reaches text fields, buttons, links and other controls, and each `canvas` or `view` that takes keys, in reading order. It passes by a link inside a paragraph.
 
-On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids) is one stop for the pressable controls in the toolbar, in the cells of the grid's rows, or with `role="tab"` in the tab list. The arrow keys move between them. A `keydown`, `keycapture` or `keyup` action on the group turns this off: each control keeps its own stop, and your action supplies the arrow keys. So does one on another element inside the group, except a text field or an element in a nested group.
+On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids), listbox and tree is one stop for the pressable controls in the toolbar, in the cells of the grid's rows, or with the role `tab`, `option` or `treeitem` in the others. The arrow keys move between them. A `keydown`, `keycapture` or `keyup` action on the group turns this off: each control keeps its own stop, and your action supplies the arrow keys. So does one on another element inside the group, except a text field or an element in a nested group.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`, and in [a `listbox` of `option` elements or a `tree` of `treeitem` elements](controls.md#tabs-and-segmented-choices). It leaves the focus to you in the groups whose keys that section asks you to write, and in a listbox or tree where the group or an element inside it has a `keydown`, `keycapture` or `keyup` action. Such an action on a text field or in a nested group does not count.
 

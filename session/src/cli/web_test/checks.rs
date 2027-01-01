@@ -4,7 +4,7 @@ use super::{Browser, Problem, Requests};
 use crate::api::{TestComparison, TestFailure};
 use crate::state::CALL;
 use crate::test_driver::{expect, layout::Layouts};
-use crate::test_faults::{refused, source_named, Hit, Table};
+use crate::test_faults::{refused, Hit, Table};
 use crate::test_value::{self, Committed};
 use contract_syntax::Step;
 use exact_plan::{Plan, StrId, TypeKind, TypesId, Value};
@@ -20,7 +20,9 @@ pub(super) fn check(
     step: &Step,
 ) -> Result<(), Problem> {
     let found = match step {
-        Step::ExpectState { .. } | Step::ExpectSent { .. } => return committed(browser, step),
+        Step::ExpectState { .. } | Step::ExpectSent { .. } => {
+            return committed(browser, requests, step)
+        }
         Step::ExpectRefusal { target, .. } => {
             observe(browser, requests)?;
             requests.watch.refusal(target)
@@ -103,19 +105,16 @@ impl Committed for Page<'_> {
     }
 }
 
-fn committed(browser: &mut dyn Browser, step: &Step) -> Result<(), Problem> {
-    let (label, path, comparison) = test_value::assertion(step).map_err(Failed)?;
+fn committed(browser: &mut dyn Browser, requests: &Requests, step: &Step) -> Result<(), Problem> {
+    let (label, path, comparison) =
+        test_value::assertion(step, &requests.faults).map_err(Failed)?;
     let root = |path: &str| path.split('.').next().unwrap_or_default().to_owned();
     let sent = matches!(comparison, TestComparison::Sent(_));
     let (mut names, source) = match sent {
         true => (Vec::new(), Some(root(&path))),
         false => (vec![root(&path)], None),
     };
-    let source = match (source, browser.plan()) {
-        (Some(name), Ok(plan)) => Some(source_named(plan, &name).to_owned()),
-        (source, _) => source,
-    };
-    if let TestComparison::SameAs(other) = &comparison {
+    if let TestComparison::SameAs(other) | TestComparison::DifferentFrom(other) = &comparison {
         names.push(root(other));
     }
     let question = json!({"committed":{"names":names,"source":source}});

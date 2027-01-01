@@ -1,5 +1,6 @@
 //! Read one authored assertion against the running plan and its own committed values.
 use crate::api::{Op, TestComparison, TestFailure, TestValue};
+use crate::test_faults::Faults;
 use contract_syntax::{Expr, StateComparison, Step};
 use exact_core_engine::CoreEngine;
 use exact_plan::{Plan, SourcesRow, StrId, TypeKind, TypesId, Value};
@@ -266,29 +267,45 @@ fn describe_actual(value: &Value) -> Result<String, String> {
     })
 }
 
-fn differing_index(items: &[Value], expected: &[TestValue]) -> Option<usize> {
-    items
-        .iter()
-        .zip(expected)
-        .position(|(a, b)| !matches_literal(a, b))
+// Contract list literals spell out `some`. JSON waits have only the value or null.
+#[derive(Clone, Copy)]
+enum Literal {
+    Contract,
+    Json,
 }
 
-fn matches_literal(actual: &Value, expected: &TestValue) -> bool {
-    match (actual, expected) {
-        (Value::Option(Some(a)), TestValue::Some(b)) => matches_literal(a, b),
-        (Value::List(a), TestValue::List(b)) => {
-            a.len() == b.len() && differing_index(a, b).is_none()
+impl Literal {
+    fn differing_index(self, items: &[Value], expected: &[TestValue]) -> Option<usize> {
+        items
+            .iter()
+            .zip(expected)
+            .position(|(a, b)| !self.matches(a, b))
+    }
+
+    fn matches(self, actual: &Value, expected: &TestValue) -> bool {
+        let actual = match self {
+            Self::Json => unwrapped(actual),
+            Self::Contract => actual,
+        };
+        match (actual, expected) {
+            (Value::Option(Some(a)), TestValue::Some(b)) => self.matches(a, b),
+            (Value::List(a), TestValue::List(b)) => {
+                a.len() == b.len() && self.differing_index(a, b).is_none()
+            }
+            (Value::Option(None), TestValue::None) => true,
+            (Value::Bool(a), TestValue::Bool(b)) => a == b,
+            (Value::Number(a), TestValue::Number(b)) => a == b,
+            (value, TestValue::Text(text)) => value.as_str() == Some(text.as_str()),
+            _ => false,
         }
-        (Value::Option(None), TestValue::None) => true,
-        (Value::Bool(a), TestValue::Bool(b)) => a == b,
-        (Value::Number(a), TestValue::Number(b)) => a == b,
-        (value, TestValue::Text(text)) => value.as_str() == Some(text.as_str()),
-        _ => false,
     }
 }
 
 /// The name, path and comparison of a check on a committed value.
-pub(super) fn assertion(step: &Step) -> Result<(String, String, TestComparison), String> {
+pub(super) fn assertion(
+    step: &Step,
+    faults: &Faults,
+) -> Result<(String, String, TestComparison), String> {
     let (label, path, comparison) = match step {
         Step::ExpectSent { path, value, .. } => {
             ("sent", path, TestComparison::Sent(literal(value)?))
@@ -301,7 +318,14 @@ pub(super) fn assertion(step: &Step) -> Result<(String, String, TestComparison),
         } => ("state", name, state_comparison(*comparison, value)?),
         _ => return Err("expected a state or send assertion".into()),
     };
-    Ok((format!("{label} {path}"), path.clone(), comparison))
+    let label = format!("{label} {path}");
+    let mut path = path.clone();
+    if matches!(comparison, TestComparison::Sent(_)) {
+        let end = path.find('.').unwrap_or(path.len());
+        let source = faults.lock().plan_name(&path[..end]);
+        path.replace_range(..end, &source);
+    }
+    Ok((label, path, comparison))
 }
 
 pub(super) fn sound_request(step: &Step) -> (String, Op) {
@@ -351,8 +375,8 @@ pub(super) fn sound_request(step: &Step) -> (String, Op) {
     )
 }
 
-pub(super) fn request(step: &Step) -> Result<(String, Op), String> {
-    let (label, path, comparison) = assertion(step)?;
+pub(super) fn request(step: &Step, faults: &Faults) -> Result<(String, Op), String> {
+    let (label, path, comparison) = assertion(step, faults)?;
     Ok((label, Op::TestMatches { path, comparison }))
 }
 
@@ -360,6 +384,10 @@ fn state_comparison(comparison: StateComparison, value: &Expr) -> Result<TestCom
     Ok(match (comparison, value) {
         (StateComparison::Equal, Expr::Ident(other, _)) => TestComparison::SameAs(other.clone()),
         (StateComparison::Equal, _) => TestComparison::Equal(literal(value)?),
+        (StateComparison::NotEqual, Expr::Ident(other, _)) => {
+            TestComparison::DifferentFrom(other.clone())
+        }
+        (StateComparison::NotEqual, _) => TestComparison::NotEqual(literal(value)?),
         (StateComparison::In, Expr::List(items, _)) => {
             TestComparison::In(items.iter().map(literal).collect::<Result<_, _>>()?)
         }
@@ -373,8 +401,8 @@ fn state_comparison(comparison: StateComparison, value: &Expr) -> Result<TestCom
 // and every element inside a list must match the committed shape.
 fn equals(actual: &Value, expected: &TestValue) -> bool {
     match expected {
-        TestValue::Some(_) => matches_literal(actual, expected),
-        _ => matches_literal(unwrapped(actual), expected),
+        TestValue::Some(_) => Literal::Contract.matches(actual, expected),
+        _ => Literal::Contract.matches(unwrapped(actual), expected),
     }
 }
 
@@ -400,6 +428,42 @@ pub(super) fn stream_argument(
     }
 }
 
+pub(super) fn wait_list(
+    engine: &impl Committed,
+    path: &str,
+    expected: &TestValue,
+) -> Result<(), String> {
+    match resolve(engine, path, false)? {
+        Observed::Found(value) => check_equal(&value, expected, Literal::Json),
+        Observed::Missing(why) => Err(why),
+    }
+}
+
+fn check_equal(actual: &Value, expected: &TestValue, literal: Literal) -> Result<(), String> {
+    let value = unwrapped(actual);
+    if let (Value::List(items), TestValue::List(want)) = (value, expected) {
+        if items.len() != want.len() {
+            let length = want.len();
+            return Err(format!(
+                "expected a list of length {length}, got {}",
+                describe_actual(value)?
+            ));
+        }
+        if let Some(i) = literal.differing_index(items, want) {
+            let expected = describe(&want[i]);
+            let got = describe_actual(&items[i])?;
+            return Err(format!("index {i}: expected {expected}, got {got}"));
+        }
+    } else if !equals(actual, expected) {
+        return Err(format!(
+            "expected == {}, got {}",
+            describe(expected),
+            describe_actual(actual)?
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn compare(
     engine: &impl Committed,
     path: &str,
@@ -412,27 +476,8 @@ pub(super) fn compare(
     };
     let value = unwrapped(&observed);
     let equal = |expected| equals(&observed, expected);
-    if let (
-        Value::List(items),
-        TestComparison::Equal(TestValue::List(want)) | TestComparison::Sent(TestValue::List(want)),
-    ) = (value, comparison)
-    {
-        if items.len() != want.len() {
-            let length = want.len();
-            return Err(format!(
-                "expected a list of length {length}, got {}",
-                describe_actual(value)?
-            ));
-        }
-        if let Some(i) = differing_index(items, want) {
-            let expected = describe(&want[i]);
-            let got = describe_actual(&items[i])?;
-            return Err(format!("index {i}: expected {expected}, got {got}"));
-        }
-        return Ok(());
-    }
     let expected = match comparison {
-        TestComparison::SameAs(other) => {
+        TestComparison::SameAs(other) | TestComparison::DifferentFrom(other) => {
             let scalar = |v: TestValue| match v {
                 TestValue::Unavailable(why) => Err(why),
                 TestValue::EmptyList | TestValue::NonemptyList => {
@@ -444,18 +489,28 @@ pub(super) fn compare(
             let right = read(engine, other)
                 .and_then(scalar)
                 .map_err(|why| format!("{other}: {why}"))?;
-            if left == right {
+            let same = matches!(comparison, TestComparison::SameAs(_));
+            if (left == right) == same {
                 return Ok(());
             }
+            let op = if same { "==" } else { "!=" };
             return Err(format!(
-                "expected {path} ({}) == state {other} ({})",
+                "expected {path} ({}) {op} state {other} ({})",
                 describe(&left),
                 describe(&right)
             ));
         }
-        TestComparison::Equal(v) | TestComparison::Sent(v) if equal(v) => return Ok(()),
+        TestComparison::Equal(v) | TestComparison::Sent(v) => {
+            return check_equal(&observed, v, Literal::Contract)
+        }
+        TestComparison::NotEqual(v) => {
+            leaf(value)?;
+            if !equal(v) {
+                return Ok(());
+            }
+            format!("!= {}", describe(v))
+        }
         TestComparison::In(items) if items.iter().any(equal) => return Ok(()),
-        TestComparison::Equal(v) | TestComparison::Sent(v) => format!("== {}", describe(v)),
         TestComparison::In(items) => format!(
             "one of {}",
             items.iter().map(describe).collect::<Vec<_>>().join(", ")

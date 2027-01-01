@@ -1,4 +1,5 @@
 use super::{advance, call, wait, Answer, Client, Op, TestClock, Until};
+use crate::api::TestValue;
 use std::collections::BTreeMap;
 
 /// How often `clock settle` runs work that is due within a millisecond.
@@ -28,10 +29,25 @@ pub(super) fn settle(client: &Client) -> Result<BTreeMap<String, usize>, String>
     }
 }
 
-/// The parser writes the scalar as JSON. It can itself contain ` == ` or ` within `.
-pub(super) fn until(client: &Client, arg: &str) -> Result<(), String> {
-    use crate::api::TestValue;
+fn expected_value(json: serde_json::Value) -> Result<TestValue, String> {
+    use serde_json::Value;
+    Ok(match json {
+        Value::Null => TestValue::None,
+        Value::Bool(b) => TestValue::Bool(b),
+        Value::String(s) => TestValue::Text(s),
+        Value::Number(n) => TestValue::Number(n.as_f64().ok_or("expected a finite number")?),
+        Value::Array(items) => TestValue::List(
+            items
+                .into_iter()
+                .map(expected_value)
+                .collect::<Result<_, _>>()?,
+        ),
+        Value::Object(_) => return Err("select a field of the record with `.field`".into()),
+    })
+}
 
+/// The parser writes the literal as JSON. It can itself contain ` == ` or ` within `.
+pub(super) fn until(client: &Client, arg: &str) -> Result<(), String> {
     let (path, rest) = arg
         .strip_prefix("until state ")
         .and_then(|s| s.split_once(" == "))
@@ -44,15 +60,8 @@ pub(super) fn until(client: &Client, arg: &str) -> Result<(), String> {
         .ok()
         .filter(|ms| (1..=3_600_000).contains(ms))
         .ok_or("`within` takes positive whole milliseconds up to an hour")?;
-    let expected = match serde_json::from_str(literal) {
-        Ok(serde_json::Value::Null) => TestValue::None,
-        Ok(serde_json::Value::Bool(b)) => TestValue::Bool(b),
-        Ok(serde_json::Value::String(s)) => TestValue::Text(s),
-        Ok(serde_json::Value::Number(n)) => {
-            TestValue::Number(n.as_f64().ok_or("expected a finite number")?)
-        }
-        _ => return Err("`clock until state` needs a scalar literal".into()),
-    };
+    let expected =
+        expected_value(serde_json::from_str(literal).map_err(|_| "invalid state literal")?)?;
 
     // The session checks on admission, on committed turns and at the wall-clock bound.
     // Posting a clock event here would fire app timers while the test waits.

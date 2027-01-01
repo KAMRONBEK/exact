@@ -7,7 +7,7 @@
 use crate::{
     Shape,
     lower::{Corners, Quad},
-    outline::{Contour, Pen, arc, dashes, direction, stroke},
+    outline::{Contour, Pen, arc, closed, dashes, direction, stroke},
 };
 use exact_scene::KernelBorderStyle;
 use exact_uniform_text::{Line, Mask, Point, Rule, fill};
@@ -655,14 +655,6 @@ impl Rounded {
         let place = |by: Point| [0, 1].map(|axis| at[axis] + (by[axis] - out[axis]) * radii[axis]);
         arc.into_iter().map(place).collect()
     }
-}
-
-fn closed(points: &[Point]) -> Vec<Line> {
-    let next = points.iter().cycle().skip(1);
-    let lines = points.iter().zip(next);
-    lines
-        .filter_map(|(from, to)| Line::between(*from, *to))
-        .collect()
 }
 
 #[cfg(test)]

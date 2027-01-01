@@ -2,7 +2,7 @@
 //! the answers of the settled view (LLP 1153.004 §8).
 use super::*;
 use crate::routes::requests::{GUARDED_REQUEST_HEAD, GUARDED_SHELL_HEAD};
-use crate::{plan::Facts, projection::Page, request_answers, route_documents};
+use crate::{plan::Facts, projection::Page, request_answers};
 use exact_core_engine::DevStyleSnapshot;
 use exact_core_plan::WorkFailure;
 
@@ -11,9 +11,9 @@ const ANSWER_BYTES: usize = 512 * 1024;
 
 /// What a projection of the published plan starts from, as on a thread of the publisher.
 pub(super) struct Recipe {
-    facts: Box<dyn Fn() -> Facts + Send + Sync>,
-    census: Box<dyn Fn() -> Census + Send + Sync>,
-    mode_css: BTreeMap<(String, usize), String>,
+    pub(super) facts: Box<dyn Fn() -> Facts + Send + Sync>,
+    pub(super) census: Box<dyn Fn() -> Census + Send + Sync>,
+    pub(super) mode_css: BTreeMap<(String, usize), String>,
     turn_candidate: bool,
     title: String,
     /// The resources whose failures the app reads, not only that they failed.
@@ -32,6 +32,7 @@ pub(super) struct Shell {
     /// from the first script after it.
     pub parts: [String; 5],
     classes: Vec<crate::css_sheet::Class>,
+    keys: crate::tab_keys::Selection,
     pattern: bool,
     place_boxes: bool,
     /// The published script that hides a guarded page.
@@ -53,7 +54,7 @@ impl Recipe {
     pub(super) fn new(
         plan: &Plan,
         census: &Census,
-        shared: &route_documents::Shared,
+        shared: &Pages,
         files: &BTreeMap<String, Vec<u8>>,
         public: &BTreeSet<String>,
     ) -> Self {
@@ -68,9 +69,9 @@ impl Recipe {
             digest,
             facts: Box::new(plan.facts.worker()),
             census: Box::new(census.inputs()),
-            mode_css: shared.control_mode_css.clone(),
+            mode_css: shared.control_mode_css.iter().cloned().collect(),
             turn_candidate: shared.turn_candidate,
-            title: shared.title.into(),
+            title: shared.title.clone(),
             failure_reads: request_answers::failure_reads(plan),
             browser_asks: [&BTreeSet::new(), public].map(|public| {
                 let rows = plan.resources.iter();
@@ -92,6 +93,7 @@ impl Recipe {
         let source = Plan::with_facts(view.plan(), (self.facts)());
         let mut census = (self.census)();
         census.mode_css.clone_from(&self.mode_css);
+        census.tab_keys.clone_from(&shell.keys);
         census.pattern_cover = shell.pattern;
         census.markup_only = true;
         census.request_placement = shell.place_boxes;
@@ -124,7 +126,7 @@ impl Shell {
         plan: &Plan,
         census: &Census,
         recipe: &Recipe,
-        shared: &route_documents::Shared,
+        shared: &Pages,
         (url, file): (&str, &str),
         html: &str,
     ) -> Result<Self, String> {
@@ -149,17 +151,17 @@ impl Shell {
             // Use only a script whose hash the published page already allows.
             place_boxes: content[first_script..].starts_with(&projection::placement_script()),
             classes: census.css_sheet.classes_in(head),
+            keys: shared.keys.get(file).cloned().unwrap_or_default(),
             pattern: shared.shells.contains(file)
                 || !plan.query_params.is_empty() && !url.contains('?'),
             guarded,
         };
         let view = plan.boot(url).map_err(|d| d.message)?;
-        let page = recipe.page(&view, shared.routes, &shell, false)?;
-        let (head, rest) = head
-            .split_once(crate::head::METADATA_END)
-            .ok_or_else(whole)?;
+        let page = recipe.page(&view, &shared.routes, &shell, false)?;
+        let (head, rest) =
+            output::before_metadata(head, census.pointer.sheets().1).ok_or_else(whole)?;
         let tags = crate::head::tags(&page.head);
-        let head = head.strip_suffix(&tags).ok_or_else(whole)?;
+        let rest = rest.strip_prefix(&tags).ok_or_else(whole)?;
         // The images stand before the first style, also where the published page asks for none.
         let (head, sheets) = head.split_at(head.find("<style").ok_or_else(whole)?);
         let preloads = crate::output::image_preloads(&page);

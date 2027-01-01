@@ -70,6 +70,9 @@ final class ExactCallsModule: ExactModule {
   }
 
   func callEvents(context: CallContext) -> AsyncThrowingStream<CallEvent, Error> {
+    #if os(watchOS)
+      launch()
+    #endif
     guard let receiver, let reader = receiver.subscribe() else {
       let reason = "Only one window can read callEvents."
       NSLog("callEvents busy. %@", reason)

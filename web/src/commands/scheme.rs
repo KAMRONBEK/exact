@@ -4,7 +4,7 @@ use super::selected;
 use crate::events::Template;
 use crate::plan::Plan;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SchemeCookie {
     pub name: String,
     pub path: Option<String>,

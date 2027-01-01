@@ -6,11 +6,14 @@ pub(crate) struct Reached {
     /// Every code body that the page can evaluate.
     pub(crate) codes: Vec<Code>,
     pub(crate) slots: Vec<u32>,
+    pub(crate) reports: BTreeMap<u32, (u32, exact_plan::ActionsId)>,
     pub(crate) top: bool,
     pub(crate) alias_top: bool,
     pub(crate) stack: bool,
     pub(crate) depth: bool,
     pub(crate) moves: bool,
+    /// A `replace` whose address can be refused when it runs.
+    pub(crate) unchecked_replace: bool,
     pub(crate) can_stack: bool,
     pub(crate) tab: bool,
     pub(crate) tabs: bool,
@@ -72,6 +75,19 @@ impl Reached {
             // A derive, parameter or saved router reads its own stack.
             if op.op == O::Call {
                 match Stdlib::from_wire(id as u8) {
+                    Some(Stdlib::Replace) => {
+                        let literal = ops[..at].last().filter(|v| v.op == O::Str);
+                        let valid = literal.is_some_and(|v| {
+                            let url = plan.str(exact_plan::StrId(v.args[0] as u32));
+                            let url = url.split('#').next().unwrap_or(url);
+                            crate::routes::address(plan, url).is_ok()
+                        });
+                        // A second arm can jump over the literal just before this call.
+                        self.unchecked_replace |= !valid
+                            || ops[..at]
+                                .iter()
+                                .any(|v| v.op == O::Jump && v.args[0] == op.pc as u64);
+                    }
                     Some(Stdlib::Top) => {
                         self.top = true;
                         self.alias_top |= !ops[..at].last().is_some_and(|prev| {
@@ -165,6 +181,13 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
         _ => true,
     };
     let mut codes = Vec::new();
+    result.reports = crate::reports::readers(plan);
+    codes.extend(
+        result
+            .reports
+            .values()
+            .map(|&(_, action)| plan.action(action).body),
+    );
     codes.extend(plan.kept_mutations.iter().map(|row| row.owner));
     let mut hidden = Vec::new();
     for (_, node) in plan.view_nodes() {

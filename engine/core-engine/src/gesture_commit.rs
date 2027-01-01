@@ -757,30 +757,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             target.node,
             hit,
         )?;
-        let reader = session.reader();
-        let mut captures = Vec::new();
-        let mut downs = Vec::new();
-        reader.ancestor(inner, |slot| {
-            let hears = |event| session.handler(slot, event).is_some();
-            if hears(Pointerdowncapture) {
-                captures.push((slot, Pointerdowncapture));
-            }
-            // A move-only contact still lets the nearest down listener hear the press.
-            if (cfg!(exact_host_appkit) || downs.is_empty()) && hears(Pointerdown) {
-                downs.push((slot, Pointerdown));
-            }
-            self.view.is_active_modal_slot(&reader, slot)
-                || self
-                    .view
-                    .numbers
-                    .held(slot)
-                    .is_some_and(|n| self.view.dialogs.presented.contains(&n))
-        });
-        if captures.is_empty() {
+        let listeners = self.down_listeners(session, inner);
+        if listeners.captures.is_empty() {
             return None;
         }
+        let reader = session.reader();
+        let captures = listeners.captures.into_iter().rev();
+        let captures = captures.map(|slot| (slot, Pointerdowncapture));
+        let downs = listeners.downs.into_iter().map(|slot| (slot, Pointerdown));
         let mut route = Vec::new();
-        for (slot, event) in captures.into_iter().rev().chain(downs) {
+        for (slot, event) in captures.chain(downs) {
             let Some(generation) = self.slot_generation(slot) else {
                 continue;
             };

@@ -98,6 +98,7 @@ pub(super) fn nodes_and_regions<const SELECT: u32>(
     p: &Plan,
     links: Links,
     host: AdmissionHost,
+    mut site: impl FnMut(AdmissionSite, &str),
     mut record: impl FnMut(&str, usize),
 ) -> impl Fn(&exact_plan::NodesRow) -> Option<NodesId> + '_ {
     let nodes = p.nodes.len();
@@ -128,7 +129,12 @@ pub(super) fn nodes_and_regions<const SELECT: u32>(
         if let Err(r) = links
             .region_shape::<SELECT>(p)
             .ok_or("regions.unlinked")
-            .and_then(|f| f(p, region_styles.as_ref(), columns))
+            .and_then(|f| {
+                f(p, region_styles.as_ref(), columns, &mut |id, key| {
+                    site(AdmissionSite::Binding(id), key);
+                    record(key, 1);
+                })
+            })
         {
             record(r, 1);
         }

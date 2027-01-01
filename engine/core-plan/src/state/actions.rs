@@ -3,7 +3,7 @@ use super::*;
 
 // Only the close guard reads a reduction. At dispatch the previous turn has
 // installed its frames, including covered visits, and detached departing ones.
-#[cfg(any(not(exact_core_product), exact_mac_reports))]
+#[cfg(exact_mounted_reports)]
 fn reports<const DATA: bool, const SELECT: u32>(
     plan: &Plan,
     state: &State,
@@ -315,7 +315,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         context: Context<Value>,
         _kind: EventKind,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        #[cfg(any(not(exact_core_product), exact_mac_reports))]
+        #[cfg(exact_mounted_reports)]
         if _kind == EventKind::Beforeunload {
             return self.invoke_from(id, params, context, |_, _| Ok(()), true, true);
         }
@@ -334,7 +334,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let input = Call::new(&self.plan, id, params)?;
         let writes = |plan: &Plan, state: &State, _: &mut Turn<'_>| {
             let snapshot = BTreeMap::new();
-            #[cfg(any(not(exact_core_product), exact_mac_reports))]
+            #[cfg(exact_mounted_reports)]
             let snapshot = if _collect {
                 reports::<DATA, SELECT>(plan, state)?
             } else {

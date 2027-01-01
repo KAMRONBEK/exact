@@ -175,7 +175,7 @@ pub(crate) fn pointer(extra: u32) -> crate::PointerType {
 }
 
 /// Hit the painted cell, but report the position within it to event handlers.
-fn pointer_positions<C: Sources>(
+pub(super) fn pointer_positions<C: Sources>(
     host: &Host<C>,
     view: Option<&Viewport>,
     x: i32,

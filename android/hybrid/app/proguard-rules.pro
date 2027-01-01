@@ -162,6 +162,9 @@
 -keep class exact.android.ExitNative {
     public static native <methods>;
 }
+-keep class exact.android.ChoiceNative {
+    public static native <methods>;
+}
 -keep class exact.android.FocusNative {
     public static native <methods>;
 }

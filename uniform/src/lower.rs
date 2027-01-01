@@ -550,7 +550,8 @@ fn floor(at: f32) -> i32 {
 /// The glyphs of a text whose box has its top left corner at `corner`, in points. A glyph
 /// stands on a quarter of a device pixel across and a whole one down, so that a line's letters
 /// keep their spacing and share a sharp baseline. `own` is what the lines of some words look like. `inks`
-/// gets the items whose run has no colour of its own.
+/// gets the items whose run has no colour of its own. With an `around`, it is a line of that width around
+/// each letter in place of the text.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is one fact of the text or of the page"
@@ -562,6 +563,7 @@ fn glyphs(
     group: u32,
     colour: impl Fn(&ExglRun) -> u32,
     own: (&[LineInk], Scheme),
+    around: Option<f32>,
     pictures: &Pictures,
     out: &mut Page,
     mut inks: impl FnMut(Range<usize>),
@@ -575,6 +577,10 @@ fn glyphs(
             return Err("text with a line of another kind".into());
         }
         let is_large = f32::from_bits(run.size_bits) * scale > TALLEST;
+        let drawn = |outline: Outline| match around {
+            Some(width) => outline.around(width),
+            None => outline,
+        };
         let colour = colour(run).to_be_bytes();
         let letters = out.items.len();
         for glyph in &run.glyphs {
@@ -607,20 +613,23 @@ fn glyphs(
                     .find_letter(&named)
                     .ok_or("text in a font that the host did not give")?;
                 match letter.item(key, origin, group, colour) {
-                    Some(crate::letter::Lowered::Outlined(it)) if is_large => {
-                        let outline = Arc::unwrap_or_clone(it.outline);
+                    Some(crate::letter::Lowered::Outlined(it)) if is_large || around.is_some() => {
+                        let outline = drawn(Arc::unwrap_or_clone(it.outline));
                         out.push_pieces(outline, origin, group, colour);
                     }
                     Some(crate::letter::Lowered::Outlined(it)) => {
                         out.items.push(Item::Outlined(it));
                     }
-                    Some(crate::letter::Lowered::Image(it)) => out.push_image(it),
-                    None => {}
+                    // A picture has no line around it.
+                    Some(crate::letter::Lowered::Image(it)) if around.is_none() => {
+                        out.push_image(it)
+                    }
+                    _ => {}
                 }
                 continue;
             }
-            if is_large {
-                out.push_pieces(Outline::glyph(&key), origin, group, colour);
+            if is_large || around.is_some() {
+                out.push_pieces(drawn(Outline::glyph(&key)), origin, group, colour);
                 continue;
             }
             out.items.push(Item::Glyph(Glyph {
@@ -629,6 +638,9 @@ fn glyphs(
                 group,
                 colour,
             }));
+        }
+        if around.is_some() {
+            continue;
         }
         let place = Place {
             corner,
@@ -1023,10 +1035,13 @@ fn draw(
                 let waits = lack(&picture.source);
                 let mut comes = looks().filter(|look| matches!(look.other, Other::Arrival(_)));
                 let comes = comes.next().filter(|_| !waits);
+                let before = comes.is_some().then(|| crate::before(*node));
+                let before = before.filter(|before| pictures.find(before).is_some());
                 if let Some(source) = picture
                     .stand_in
                     .as_ref()
                     .filter(|_| waits || comes.is_some())
+                    .or(before.as_ref())
                     && !lack(source)
                 {
                     let other = exact_painted::Picture {
@@ -1118,10 +1133,17 @@ fn draw(
     if shadow.is_some() {
         out.push_shade(Shade::default());
     }
+    if let Some(stroke) = decor.as_deref().and_then(|decor| decor.stroke) {
+        let (own, around) = ((&[][..], scheme), Some(stroke.width));
+        let colour = |_: &_| stroke.colours[scheme as usize];
+        glyphs(
+            lines, corner, scale, group, colour, own, around, pictures, out, drop,
+        )?;
+    }
     let own = decor.as_deref().map_or(&[][..], |decor| &decor.lines);
     let own = (own, scheme);
     glyphs(
-        lines, corner, scale, group, colour, own, pictures, out, inks,
+        lines, corner, scale, group, colour, own, None, pictures, out, inks,
     )?;
     if let Some(shadow) = shadow {
         crate::shade::cast_text(out, first, &shadow, group, manner);

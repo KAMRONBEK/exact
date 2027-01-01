@@ -31,6 +31,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "PointerTravel.class",
             "PointerCanvas.class",
             "PointerHit.class",
+            "ChoiceKeys.class",
+            "ChoiceNative.class",
             "FocusGroups.class",
             "FocusNative.class",
             "FocusPairs.class",

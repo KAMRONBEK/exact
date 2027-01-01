@@ -217,10 +217,9 @@ impl Launch<NativeDirectory> {
                 )
             ))]
             prepare: |engine| {
+                // The account opens before Swift can bind the view. Defer its first fit until then.
                 #[cfg(exact_native_measure)]
-                engine
-                    .engine_mut()
-                    .set_native_view_measure(exact_apple_session::measure_native);
+                engine.engine_mut().set_native_view_measure(|_, _, _| None);
                 #[cfg(exact_tier2_text)]
                 {
                     let plan = engine.engine().plan().clone();

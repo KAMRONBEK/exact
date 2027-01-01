@@ -5,7 +5,7 @@ use super::version::validate_relative_path;
 use super::{ResolvedKotlinDeps, StagedArtifact};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 fn dir_has_any_file(dir: &Path) -> bool {
@@ -24,9 +24,8 @@ fn dir_has_any_file(dir: &Path) -> bool {
     false
 }
 
-/// Lists and extracts ONLY `META-INF/proguard/*`, `META-INF/com.android.tools/r8*/*`, and
-/// `META-INF/services/*` entries from a JAR without unpacking `.class` files.
-fn extract_jar_metadata(jar: &Path, dest: &Path, jar_tool: &Path) -> Result<(), String> {
+/// Android reads embedded shrinker rules directly from the selected JARs.
+fn extract_services(jar: &Path, dest: &Path, jar_tool: &Path) -> Result<(), String> {
     let canon = jar.canonicalize().unwrap_or_else(|_| jar.to_path_buf());
     let list_out = Command::new(jar_tool)
         .arg("tf")
@@ -47,10 +46,7 @@ fn extract_jar_metadata(jar: &Path, dest: &Path, jar_tool: &Path) -> Result<(), 
         if entry.is_empty() || entry.ends_with('/') {
             continue;
         }
-        let keep = entry.starts_with("META-INF/proguard/")
-            || entry.starts_with("META-INF/com.android.tools/r8")
-            || entry.starts_with("META-INF/services/");
-        if keep {
+        if entry.starts_with("META-INF/services/") {
             validate_relative_path(entry, "JAR metadata entry")?;
             wanted.push(entry.to_owned());
         }
@@ -64,43 +60,34 @@ fn extract_jar_metadata(jar: &Path, dest: &Path, jar_tool: &Path) -> Result<(), 
     crate::run(cmd, &format!("extract metadata from {}", jar.display()))
 }
 
-fn collect_meta_proguard_and_services(
-    meta_root: &Path,
-    proguard_out: &mut Vec<PathBuf>,
-    services_out: &mut Option<PathBuf>,
-) -> Result<(), String> {
-    let meta_pg = meta_root.join("META-INF/proguard");
-    if meta_pg.is_dir() {
-        for pro in crate::collect_ext(&meta_pg, "pro")? {
-            if fs::metadata(&pro).map_or(0, |m| m.len()) > 0 {
-                proguard_out.push(pro);
+// A descriptor need not end in a newline. Separate the files even when one ends in a comment.
+fn merge_services(meta: &Path, dest: &Path) -> Result<(), String> {
+    use std::io::Write;
+    let dir = meta.join("META-INF/services");
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let append = || -> std::io::Result<()> {
+        fs::create_dir_all(dest)?;
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() {
+                let mut out = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dest.join(entry.file_name()))?;
+                std::io::copy(&mut fs::File::open(entry.path())?, &mut out)?;
+                writeln!(out)?;
             }
         }
-    }
-    let r8_parent = meta_root.join("META-INF/com.android.tools");
-    if r8_parent.is_dir() {
-        for entry in fs::read_dir(&r8_parent).into_iter().flatten().flatten() {
-            let p = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if p.is_dir() && name.starts_with("r8") {
-                for pro in crate::collect_ext(&p, "pro")? {
-                    if fs::metadata(&pro).map_or(0, |m| m.len()) > 0 {
-                        proguard_out.push(pro);
-                    }
-                }
-            }
-        }
-    }
-    let svc_dir = meta_root.join("META-INF/services");
-    if svc_dir.is_dir() && dir_has_any_file(&svc_dir) {
-        *services_out = Some(svc_dir);
-    }
-    Ok(())
+        Ok(())
+    };
+    append().map_err(|e| format!("{}: {e}", dir.display()))
 }
 
 /// Unpacks an `.aar` (preserving `classes.jar`, `libs/*.jar`, `AndroidManifest.xml`, `res/`,
-/// `assets/`, `proguard.txt`, `jni/<abi>/*.so`, plus `META-INF/{proguard,com.android.tools/r8*,services}`)
-/// or scans a `.jar` for `META-INF/{proguard,com.android.tools/r8*,services}`.
+/// `assets/`, `proguard.txt`, `jni/<abi>/*.so`, plus `META-INF/services`)
+/// or scans a `.jar` for `META-INF/services`.
 pub(crate) fn ingest_artifact(
     artifact: &Path,
     packaging: &str,
@@ -141,9 +128,10 @@ pub(super) fn ingest_artifact_named(
     out: &mut ResolvedKotlinDeps,
 ) -> Result<(), String> {
     let unpacked = extract_root.join(digest);
-    let stamp = unpacked.join(".extracted-v2");
+    let stamp = unpacked.join(".extracted-v3");
     let meta_root = unpacked.join("jar-meta");
-    if !stamp.is_file() {
+    let extract = !stamp.is_file();
+    if extract {
         let _ = fs::remove_dir_all(&unpacked);
         fs::create_dir_all(&unpacked).map_err(|e| format!("{}: {e}", unpacked.display()))?;
         let canon = artifact
@@ -153,20 +141,7 @@ pub(super) fn ingest_artifact_named(
             let mut cmd = Command::new(jar_tool);
             cmd.current_dir(&unpacked).arg("xf").arg(&canon);
             crate::run(cmd, &format!("unpack {}", artifact.display()))?;
-            let classes_jar = unpacked.join("classes.jar");
-            if classes_jar.is_file() {
-                extract_jar_metadata(&classes_jar, &meta_root, jar_tool)?;
-            }
-            let libs_dir = unpacked.join("libs");
-            if libs_dir.is_dir() {
-                for jar in crate::collect_ext(&libs_dir, "jar")? {
-                    extract_jar_metadata(&jar, &meta_root, jar_tool)?;
-                }
-            }
-        } else {
-            extract_jar_metadata(&canon, &meta_root, jar_tool)?;
         }
-        fs::write(&stamp, b"ok").map_err(|e| format!("{}: {e}", stamp.display()))?;
     }
 
     let mut staged = StagedArtifact {
@@ -211,7 +186,6 @@ pub(super) fn ingest_artifact_named(
         }
         let pg = unpacked.join("proguard.txt");
         if pg.is_file() && fs::metadata(&pg).map_or(0, |m| m.len()) > 0 {
-            out.proguard_files.push(pg.clone());
             staged.proguard_files.push(pg);
         }
         let jni_dir = unpacked.join("jni");
@@ -239,11 +213,17 @@ pub(super) fn ingest_artifact_named(
         staged.jars.push(p);
     }
 
-    let mut extra_pg = Vec::new();
-    collect_meta_proguard_and_services(&meta_root, &mut extra_pg, &mut staged.services_dir)?;
-    for pro in extra_pg {
-        out.proguard_files.push(pro.clone());
-        staged.proguard_files.push(pro);
+    let services = meta_root.join("services");
+    if extract {
+        for (index, jar) in staged.jars.iter().enumerate() {
+            let meta = meta_root.join(index.to_string());
+            extract_services(jar, &meta, jar_tool)?;
+            merge_services(&meta, &services)?;
+        }
+        fs::write(&stamp, b"ok").map_err(|e| format!("{}: {e}", stamp.display()))?;
+    }
+    if dir_has_any_file(&services) {
+        staged.services_dir = Some(services);
     }
     out.artifacts.push(staged);
     Ok(())

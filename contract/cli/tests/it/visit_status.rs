@@ -301,3 +301,42 @@ component Status(value: string):
     assert_eq!(err.id, "assert-component-impure", "{err}");
     assert!(err.message.contains("status read of `value`"), "{err}");
 }
+
+#[test]
+fn a_row_action_keeps_the_type_of_its_key() {
+    use exact_plan::TypeKind;
+    let source = r#"source load(id: number) -> string:
+  url "https://example.invalid/{id}"
+
+component App:
+  view:
+    column:
+      for id in [1, 2] key=(id == 1):
+        Row(id=id)
+
+component Row(id: number):
+  resource name = load(id) as shape string
+  action again:
+    retry name
+  view:
+    button name press=again
+"#;
+    for (key, kind) in [
+        ("id == 1", TypeKind::Bool),
+        ("id", TypeKind::Number),
+        ("id.toString()", TypeKind::String),
+    ] {
+        let plan = contract::compile(&source.replace("id == 1", key)).unwrap();
+        let asks = plan
+            .visit_status_slot(exact_plan::ResourcesId(0), VisitStatus::Asks)
+            .unwrap();
+        assert_eq!(plan.type_(plan.slot(asks).ty).kind, kind);
+    }
+    let all = source.replace("retry name", "refresh all name");
+    let error = contract::compile(&all).unwrap_err();
+    assert_eq!(error.id, "syntax-refresh-all");
+    assert!(
+        error.message.contains("`refresh name` for this row"),
+        "{error}"
+    );
+}

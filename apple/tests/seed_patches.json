@@ -1388,8 +1388,8 @@
       "file": "Dialogs.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      let address = captured.target\n      guard host.snapshot?.node(address.node)?.generation == address.generation,\n        host.snapshot?.inert(address.node) == false\n      else { return }\n    #endif\n    guard let target = dialogTarget(captured, in: host) else { return }\n    host.nativeInput(target, .close, reportError: false)\n  }\n",
-      "replace": "      let address = captured.target\n      guard\n        reportsRefusal\n          || (host.snapshot?.node(address.node)?.generation == address.generation\n            && host.snapshot?.inert(address.node) == false)\n      else { return }\n    #endif\n    guard let target = dialogTarget(captured, in: host) else { return }\n    host.nativeInput(target, .close, reportError: reportsRefusal)\n  }\n"
+      "find": "      let address = captured.target\n      guard host.snapshot?.node(address.node)?.generation == address.generation,\n        host.snapshot?.inert(address.node) == false\n      else { return }\n    #endif\n    guard let target = dialogTarget(captured, in: host) else { return }\n    host.nativeInput(target, .close, reportError: false)\n",
+      "replace": "      let address = captured.target\n      guard\n        reportsRefusal\n          || (host.snapshot?.node(address.node)?.generation == address.generation\n            && host.snapshot?.inert(address.node) == false)\n      else { return }\n    #endif\n    guard let target = dialogTarget(captured, in: host) else { return }\n    host.nativeInput(target, .close, reportError: reportsRefusal)\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1397,8 +1397,8 @@
         "dialog-repeats-retirement-post"
       ],
       "infrastructure": false,
-      "find": "    where !reopened(target) {\n      postRetirement(target)\n    }\n",
-      "replace": "    where !reopened(target) {\n      postRetirement(target)\n      if host?.seeded(\"dialog-repeats-retirement-post\") == true { postRetirement(target) }\n    }\n"
+      "find": "    where !reopened((seq, target, false)) {\n      postRetirement(target)\n    }\n",
+      "replace": "    where !reopened((seq, target, false)) {\n      postRetirement(target)\n      if host?.seeded(\"dialog-repeats-retirement-post\") == true { postRetirement(target) }\n    }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1420,8 +1420,8 @@
       "file": "Dialogs.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    defer { flushRetirements() }\n    guard host != nil else { return }\n    if cascaded\n",
-      "replace": "    defer { flushRetirements() }\n    guard let host else { return }\n    if cascaded\n"
+      "find": "    guard host != nil else { return }\n    if cascaded\n",
+      "replace": "    guard let host else { return }\n    if cascaded\n"
     },
     {
       "file": "Dialogs.swift",

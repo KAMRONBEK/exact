@@ -2,6 +2,16 @@
 use super::*;
 
 pub const PACKAGE_ID: &str = "@exact/bluetooth";
+pub const WATCHOS: (&str, &[&str]) = (
+    PACKAGE_ID,
+    &[
+        "requestBluetooth",
+        "write",
+        "state",
+        "scan",
+        "notifications",
+    ],
+);
 pub const LEGACY: [&str; 3] = [
     "android.permission.BLUETOOTH",
     "android.permission.BLUETOOTH_ADMIN",

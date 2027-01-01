@@ -231,7 +231,7 @@ pub(super) struct KeptStore {
 /// Host measurement, layout driver hooks, style column, and host-supplied facts.
 pub(super) struct HostConfig {
     #[cfg(exact_native_measure)]
-    pub(super) native_measure: Option<exact_core::layout_seam::NativeMeasure>,
+    pub(super) native_measure: Option<alloc::rc::Rc<exact_core::layout_seam::NativeMeasure>>,
     pub(super) facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,
     #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]
     measure: MeasurePoints,
@@ -325,7 +325,12 @@ impl HostConfig {
         Self {
             facts: self.facts.clone(),
             #[cfg(exact_native_measure)]
-            native_measure: self.native_measure,
+            native_measure: self.native_measure.as_ref().map(|m| {
+                alloc::rc::Rc::new(exact_core::layout_seam::NativeMeasure {
+                    fit: m.fit,
+                    destination: Default::default(),
+                })
+            }),
             #[cfg(all(target_os = "ios", exact_button_subtitles))]
             measure: self.measure.clone(),
             #[cfg(all(
@@ -385,7 +390,7 @@ impl HostConfig {
         }
         #[cfg(exact_native_measure)]
         {
-            inputs.native_measure = self.native_measure;
+            inputs.native_measure = self.native_measure.clone();
         }
         inputs.body = window.body;
         inputs.viewport_points = window.points;
@@ -633,6 +638,10 @@ pub(super) struct Measured {
     /// The last element that heard a press, and what was under it, for an app that reads the target.
     #[cfg(feature = "contact-input")]
     pub(super) pressed: Option<(u32, Option<SlotId>)>,
+    /// What was under the press that the capture listeners heard before its holder, and where in
+    /// the window it was.
+    #[cfg(feature = "contact-input")]
+    pub(super) heard: Option<(SlotId, [f32; 2])>,
 }
 
 #[cfg(exact_native)]

@@ -3,6 +3,7 @@ use super::{Picture, SYMBOL};
 use exact_scene::Snapshot;
 #[cfg(exact_canvas_images)]
 use exact_scene::TextColour;
+use std::collections::HashSet;
 
 #[cfg(exact_canvas_images)]
 pub(super) fn picture(s: &Snapshot, node: u32) -> Option<Picture> {
@@ -21,6 +22,25 @@ pub(super) fn picture(s: &Snapshot, node: u32) -> Option<Picture> {
 #[cfg(not(exact_canvas_images))]
 pub(super) fn picture(_: &Snapshot, _: u32) -> Option<Picture> {
     None
+}
+
+/// Whether the node is an image of this source.
+pub fn shows(s: &Snapshot, node: u32, source: &str) -> bool {
+    picture(s, node).is_some_and(|picture| picture.source == source)
+}
+
+/// The pictures that the images of a scene name, with those that stand in for them.
+#[cfg(exact_canvas_images)]
+pub fn sources(s: &Snapshot) -> HashSet<String> {
+    let images = s.rows::<exact_scene::ImageSource>().keys();
+    let pictures = images.filter_map(|node| picture(s, *node as u32));
+    let named = pictures.flat_map(|picture| [Some(picture.source), picture.stand_in]);
+    named.flatten().collect()
+}
+
+#[cfg(not(exact_canvas_images))]
+pub fn sources(_: &Snapshot) -> HashSet<String> {
+    HashSet::new()
 }
 
 /// Gives a symbol without a colour of its own that of a text in its place. Returns the colour's number if it

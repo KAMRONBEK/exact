@@ -64,7 +64,9 @@ fn main() {
         origin(),
     )
     .unwrap();
-    let (plan, _) = CollectionPlan::decode_paged(&envelope, Admission::Open).unwrap();
+    let plan = include!("paged_served.expr")
+        .decode(&envelope, Admission::Open)
+        .unwrap();
     let mut port = ServedPort::new(&plan, APP);
     engine.open("/").unwrap();
     present(&mut engine);

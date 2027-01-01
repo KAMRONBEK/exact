@@ -743,6 +743,8 @@ section    = "props" block( param [ "=" expr ] NL )
            | "bind" NAME "=" NAME NL
            | "slot" ( [ NAME ] NL | block( NAME [ "=" expr ] NL ) )
            | "provide" block( NAME [ "=" expr ] NL )
+           | "collect" block( NAME ":" "bool" "=" "any" NL )
+           | "report" block( NAME "=" expr NL )
            | "inject" block( NAME ":" type-expr [ "=" expr ] NL )
            | "fragment" NAME [ "(" [ frag-param { "," frag-param } [ "," ] ] ")" ] block( node )
            | "chrome" block( chrome-row NL )
@@ -851,6 +853,8 @@ Write the type of a state when its first value does not say it, as in `state ite
 `restore` accepts a number, string, bool, string enum or ID, or one option or list of those. It refuses a record, a list of lists and an optional list (`type-persist-type`).
 
 `exact check windows` refuses `restore` (`lower-window-restore`), and so do a tvOS build and the Contract of a watch app. Use an ordinary state there.
+
+To [check for pending saves before leaving](windows.md#finish-work-before-a-window-closes), declare `saving: bool = any` under `collect:` in the root. In each editor, write `saving = pending(saved)` under `report:`. The root's `beforeunload` action sees true if any mounted editor reports true. With no reports it sees false.
 
 ### Resources and mutations
 
@@ -1475,7 +1479,7 @@ Its timers and requests do not wait for the tab to be selected, and they continu
 
 #### A read per keyed row
 
-Keep a screen's read in the component that shows the answer. Give each live screen a unique key. Swapping two screens keeps both requests. Removing a key cancels its request and discards its answer. Opening that key again starts a fresh read.
+Give each row a unique key. In the component that owns the request, use `match` to show the answer or a retry button. If the rows move after a failure, **Retry 2** still asks for item 2 alone.
 
 ```contract
 source load(id: number) -> string:
@@ -1484,21 +1488,33 @@ source load(id: number) -> string:
 component App:
   state ids = [1, 2]
   view:
-    column:
+    scroll width="100%" height="100%":
       for id in ids key=id:
         Item(id=id)
 
 component Item(id: number):
   resource name = load(id) as shape string
+  action reload:
+    refresh name
   view:
-    text name
+    match name:
+      case Ok(value):
+        text value
+      case Pending:
+        text "Loading"
+      case Failed(error):
+        button `Retry ${id}` press=reload
 ```
+
+Swapping two rows keeps both requests. Removing a key cancels its request and discards its answer. Adding that key again starts a fresh read. If the resource has a `when` condition, add `case Idle` for when the condition is false. While it is false, `refresh name` sends no request.
 
 The child must stay mounted for the whole row. Use one `for` outside other branches and loops, without virtualization. The key, request arguments and `when` condition can use the item, values available at the root and a view `let` made from them. Keep the index, row state and other row answers out of them.
 
 A row read starts with the shape's empty value. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and custom placeholders outside the row.
 
-`pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. To show when a read is idle, test its `when` condition in the view. For shared status, outcome matching or refresh, declare a list resource in the root. Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
+`pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. Pass it the `reload` action too if it draws the retry button. To refresh all rows together, declare a list resource in the root.
+
+Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
 
 ### Accessible controls
 
@@ -1798,6 +1814,8 @@ component App:
 ```
 
 On iOS, macOS, Android, Linux and Windows, `pathLength` takes a literal above 0. On the web it can also follow state. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
+
+Outside the web, a `path`, `polygon` or `polyline` whose `d` or `points` follows state can have up to 2,048 segments. Moves and closes count. The text and the encoded outline must each fit in 64 KiB. A shape that exceeds either limit draws nothing. On iOS, Android and macOS, the development log names the shape, its `testId` if set, and the limit it exceeded. Split a long drawing into several shapes.
 
 Outside the web, a shape whose `d` or dashes follow state gets at most 1,000 dashes and gaps. With `stroke-dasharray="6 4"` that is an outline 5,000 units long. A stroke that needs more is drawn solid, and the log says so. Use longer dashes, or leave out the part of the outline that is out of sight. `exact check` refuses such a list on a shape that never changes.
 
@@ -2145,7 +2163,7 @@ Android sends them from a focused text field, or a `canvas` or `view` with `tabi
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `pointerdowncapture` | Any element | | `PointerEvent` | Web, iOS, macOS and Android, [before the child hears the press](interactions.md#track-one-hold). On native hosts put the listener around a text field, native view, `iframe` or inline text. |
+| `pointerdowncapture` | Any element | | `PointerEvent` | Web, iOS, macOS, Android, Linux and Windows, [before the child hears the press](interactions.md#track-one-hold). On native hosts put the listener around a text field, native view, `iframe` or inline text. |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. iOS on a [button, box, range or text](interactions.md#track-one-hold). Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. [Linux](interactions.md#track-one-hold): as Android, and not inside a button or a link |
 | `pointercancel` | Any element | | `PointerEvent` | Web, macOS. iOS on a button, box, range or text. Android, Windows and Linux: as `pointerdown` |
 | `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All six accept `PointerEvent`. The web, iOS, macOS, Linux and Windows accept `HoverEvent`, including on text inside other text. On Android, the canvas sends `hover` only to handlers that take the pointer. A module’s native view can send the boolean alone. Android refuses the pointer on a text field, an `iframe`, a native view or a `text` inside another `text`. |
@@ -2217,8 +2235,8 @@ These events end a drag that resizes or moves an element:
 | --- | --- | --- | --- | --- |
 | `dragstart` | A `link` with `draggable` and `dataTransfer` | | | iOS, macOS, Android, Linux |
 | `dragend` | A `link` with `draggable` and `dataTransfer` | | `DragEvent`, with only `types` and [`dropEffect`](interactions.md#drag-and-drop) filled in | iOS, macOS, Android, Linux. iOS, macOS and Linux send the record. |
-| `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a target for files or a drag source in the same app. The web sends `dragenter` and `dragleave` for a drag that an element with `drop` takes, and refuses `dragover`. |
-| `drop` | A drop target | | `DragEvent` | On iOS, omitting `dropAccept` takes any typed item from this session. For files use `dropAccept="x-exact/file"`. macOS, Android and Linux require `dropAccept`. For a type of your app, Linux needs a drag source in the same app. On the web `dropAccept` is optional and [names files, text or links](interactions.md#drag-and-drop), and an action that takes the record needs a module that picks files, unless the element takes only text or links. |
+| `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a target for files or a drag source in the same app. Windows needs an element with `drop`. The web sends `dragenter` and `dragleave` for a drag that an element with `drop` takes, and refuses `dragover`. |
+| `drop` | A drop target | | `DragEvent` | On iOS, omitting `dropAccept` takes any typed item from this session. For files use `dropAccept="x-exact/file"`. macOS, Android, Linux and Windows require `dropAccept`. For a type of your app, Linux needs a drag source in the same app. Windows takes [files, text and links](interactions.md#take-files-text-and-links-on-windows) from other apps, and no type of your app. On the web `dropAccept` is optional and [names files, text or links](interactions.md#drag-and-drop), and an action that takes the record needs a module that picks files, unless the element takes only text or links. |
 | `reorderdrop` | A vertical virtualized `list` (omit `display="flex"` and `flex-direction="row"`) | `item: string`, `before: string?` | `ReorderEvent` | All five |
 | `reorderdrop` | A virtualized `list` with `display="flex"` and `flex-direction="row"` | `item: string`, `before: string?` | `ReorderEvent` | Standalone iOS and macOS |
 | `reorderdrop` | A vertical virtualized `list` whose `bind` selects [several rows](interactions.md#drag-and-drop) | `keys: string[]`, `before: string?` | `ReorderEvent` | iOS, macOS |
@@ -2236,7 +2254,7 @@ During a drag, macOS checks up to 200 items for folders and file types. An unkno
 
 A folder, symbolic link or unreadable file prevents the entire import. If copying fails, the preview ends with `dragleave`. Then the target’s `error` action receives `"copy-failed"` once, and `drop` never runs. Removing or replacing the row during the copy discards the result.
 
-On Linux the same target takes files from the file manager, and `error` works as on macOS. See [what a Linux window takes](interactions.md#drag-and-drop).
+On Linux the same target takes files from the file manager, and `error` works as on macOS. See [what a Linux window takes](interactions.md#drag-and-drop) and [what a Windows window takes](interactions.md#take-files-text-and-links-on-windows).
 
 On Android the same target takes files dragged from another app. If Android denies access to the files or a copy fails, the target receives `dragleave`, then its `error` action receives `"copy-failed"` once, and `drop` never runs. A file of the wrong type sends `dragleave` without `error`. Removing the target during the copy discards the result. See [files from other apps on Android](interactions.md#drag-and-drop).
 
@@ -2312,7 +2330,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | An optional `ImageLoadEvent` on an `image`. An `iframe` passes no record. | On an `image`, web, iOS, macOS, Android, Linux and Windows. On an `iframe`, Android, web previews, standalone iOS and macOS apps, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a drop target for files | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux and Windows on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux, macOS and Windows on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS, Android and Linux on a [drop target for files](#drag-drop-and-reorder). |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a drop target | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux and Windows on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux, macOS and Windows on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS, Android, Linux and Windows on a [drop target for files](#drag-drop-and-reorder), and Windows on one for [text or links](interactions.md#take-files-text-and-links-on-windows). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
 | `waiting` | `video`, `audio` | | Web. Standalone iOS and macOS on an `audio`. |
 | `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
@@ -3175,7 +3193,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `copyText(text)` | Copies text. It needs the `clipboard.write` grant. The action gets no result. On the web the browser can refuse, for example on a page served over plain HTTP, and the reason is in its console. In a `copy` or `cut` action it writes to the event, which also works over plain HTTP. | All five, Windows. All but Android and Windows [refuse it in some apps](../../@main/modules/BUILTINS.md#copy-text). |
-| `copyImage("#id")` | Copies a [picture of a mounted element](../../@main/modules/BUILTINS.md#copy-a-picture). Write the ID as a literal, as in `copyImage("#chart")`. It needs the `clipboard.write` grant. iOS and macOS apps with a `collection` refuse it, as do iOS apps with `worlds` or a `canvas` drawer. On the other hosts, and in an iOS app with a `collection`, copy a description with `copyText`. | iOS, macOS |
+| `copyImage("#id")` | Copies a [picture of a mounted element](../../@main/modules/BUILTINS.md#copy-a-picture). Write the ID as a literal, as in `copyImage("#chart")`. It needs the `clipboard.write` grant. On macOS, use a local collection or omit collections. On iOS, omit collections, `worlds` and `canvas` drawers. On the other hosts, and in an iOS app with a `collection`, copy a description with `copyText`. | iOS, macOS |
 | `format(id, command[, value])` | Formats the selection in a Markdown editor. `"moveBlockUp"` and `"moveBlockDown"` move the block at the selection. | Web, iOS, macOS, Android, Linux, Windows |
 
 ### Events in progress
@@ -3266,7 +3284,7 @@ On Android, only a file input opens while it has `display="none"`.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All six |
-| `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, iOS, macOS, Android |
+| `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | All six |
 | `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web, Android, Linux, Windows, and standalone iOS and macOS without a `collection` or, on iOS, a `canvas` drawer |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |

@@ -84,6 +84,8 @@ pub(super) struct Stack {
     bindings: Vec<Binding>,
     /// The boxes that the menus of `bindings` name.
     anchors: Vec<Option<Target>>,
+    /// The buttons whose `popovertarget` is each of `bindings`, and whether each can open it.
+    buttons: Vec<Vec<(Target, bool)>>,
     /// Which of `bindings` are panels.
     #[cfg(feature = "context-menus")]
     panels: Vec<Option<Panel>>,
@@ -124,15 +126,13 @@ impl Stack {
         }
     }
 
-    /// Whether the opener's own command names this popover.
-    fn invoked(&self, i: usize) -> bool {
+    /// The controls on which a press leaves this popover to what the press does.
+    fn keeps(&self, i: usize) -> impl Iterator<Item = Target> + '_ {
         #[cfg(feature = "popover-commands")]
-        return self.asked[i].invoked;
+        let by = self.asked[i].by;
         #[cfg(not(feature = "popover-commands"))]
-        {
-            let _ = i;
-            true
-        }
+        let by = None;
+        self.buttons[i].iter().map(|b| b.0).chain(by)
     }
 
     fn target(&self, of: exact_core_engine::terminal_menus::Occurrence) -> Target {
@@ -166,9 +166,26 @@ impl Stack {
                 generation: surface.view.snapshot.item(node)?.node.generation,
             })
         };
+        let (companion, scene) = (surface.view.companion, surface.view.snapshot);
+        let buttons = |b: &Binding| {
+            let covered = |n| surface.nav.covered(scene, n);
+            let names = |n| companion.names_popover(scene, n, b, &menus.stack, covered);
+            let named = companion.nodes.iter().filter(|(&node, _)| names(node));
+            let named = named.filter_map(|(&node, meta)| {
+                let generation = scene.item(node)?.node.generation;
+                let target = Target {
+                    visit: active,
+                    node,
+                    generation,
+                };
+                Some((target, !meta.popover.as_ref()?.hide))
+            });
+            named.collect()
+        };
         Self {
             active,
             serial: menus.serial,
+            buttons: menus.stack.iter().map(buttons).collect(),
             anchors: menus.stack.iter().map(anchor).collect(),
             #[cfg(feature = "context-menus")]
             panels: {
@@ -204,6 +221,17 @@ pub(super) fn panels(surface: &backend::Surface<'_>) -> Vec<(u32, u32)> {
 pub(super) fn hears_pointer(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
     #[cfg(feature = "commands")]
     return meta.pointer.any();
+    #[cfg(not(feature = "commands"))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// Whether an element hears a press before the elements in it.
+pub(super) fn captures(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
+    #[cfg(feature = "commands")]
+    return meta.pointer.captures;
     #[cfg(not(feature = "commands"))]
     {
         let _ = meta;
@@ -484,12 +512,8 @@ struct Layer {
     items: Vec<(Widget, bool)>,
     /// What the panel stood beside when it was placed.
     at: Cell<Option<[i32; 4]>>,
-    /// The controls, apart from an opener that names the popover, that open or close it.
-    #[cfg(feature = "popover-commands")]
+    /// The controls that open or close it.
     keeps: Vec<Widget>,
-    /// Whether the opener only gives the popover its place.
-    #[cfg(feature = "popover-commands")]
-    beside: bool,
     /// What had the focus before an action opened the popover.
     #[cfg(feature = "popover-commands")]
     before: Option<glib::WeakRef<Widget>>,
@@ -503,12 +527,8 @@ impl Layer {
 
     /// Whether a press on `hit` is on a control that opens or closes this popover.
     fn answers(&self, hit: &Widget) -> bool {
-        let inside = |w: &Widget| hit == w || hit.is_ancestor(w);
-        #[cfg(feature = "popover-commands")]
-        if self.beside || self.keeps.iter().any(inside) {
-            return self.keeps.iter().any(inside);
-        }
-        self.opener.as_ref().is_some_and(inside)
+        let mut keeps = self.keeps.iter();
+        keeps.any(|w| hit == w || hit.is_ancestor(w))
     }
 
     /// The items that no `visibility` hides now.
@@ -524,7 +544,7 @@ struct Shown {
     outside: bool,
     /// What had the focus before a context menu.
     back: Option<glib::WeakRef<Widget>>,
-    /// The panel that has the focus, while a frame changes the widgets.
+    /// The layer that has the focus, while a frame changes the widgets.
     held: Option<usize>,
 }
 
@@ -812,13 +832,12 @@ impl Display {
         }
     }
 
-    /// Note which panel has the focus, before a frame changes the widgets.
+    /// Note which layer has the focus, before a frame changes the widgets. A menu that closes
+    /// while the focus is elsewhere, as on the button that closed it, leaves the focus there.
     pub fn hold(&self, focus: Option<&Widget>) {
-        if !PANELS {
-            return;
-        }
         let mut shown = self.shown.borrow_mut();
         shown.held = focus.and_then(|w| shown.layers.iter().rposition(|l| l.holds(w)));
+        shown.outside |= focus.is_some() && shown.held.is_none() && !shown.layers.is_empty();
     }
 
     /// An action scrolls or moves the focus. A panel that it also opened closes only if its place
@@ -1016,8 +1035,11 @@ impl Display {
                     button.set_width_request(button.width_request() + extra);
                 }
             }
-            if let Some(opener) = opener.as_ref().filter(|_| stack.invoked(i)) {
-                opener.update_state(&[gtk4::accessible::State::Expanded(Some(true))]);
+            for (button, _) in stack.buttons[i].iter().filter(|b| b.1) {
+                if let Some(button) = widgets.get(button) {
+                    let expanded = gtk4::accessible::State::Expanded(Some(true));
+                    button.widget.update_state(&[expanded]);
+                }
             }
             let anchor = anchor.as_ref().and_then(|t| widgets.get(t));
             layers.push(Layer {
@@ -1026,14 +1048,10 @@ impl Display {
                 anchor: anchor.map(|n| n.widget.clone()),
                 items,
                 at: Cell::default(),
-                #[cfg(feature = "popover-commands")]
-                beside: !stack.invoked(i),
-                #[cfg(feature = "popover-commands")]
                 keeps: {
-                    let keeps = stack.asked[i].keeps.iter();
-                    keeps
-                        .filter_map(|t| Some(widgets.get(t)?.widget.clone()))
-                        .collect()
+                    let keeps = stack.keeps(i);
+                    let keeps = keeps.filter_map(|t| widgets.get(&t));
+                    keeps.map(|n| n.widget.clone()).collect()
                 },
                 #[cfg(feature = "popover-commands")]
                 before: {
@@ -1063,13 +1081,15 @@ impl Display {
             });
         let (old, new) = (&previous.stack.bindings, &stack.bindings);
         let opened = new.iter().rposition(|b| !old.contains(b) && !moved(old, b));
+        let stays = |b: &Binding| new.contains(b) || moved(new, b);
         let focus = match opened {
             Some(i) if stack.panel(i).is_none() => layers[i].shown().next().map(|(w, _)| w.clone()),
             _ => {
-                let closed = old.iter().position(|b| !new.contains(b) && !moved(new, b));
+                let closed = old.iter().position(|b| !stays(b));
                 let focus = closed.and_then(|i| match (previous.panel(i), old[i].anchor) {
                     (Some(_), _) => previous.returns(&stack, widgets),
                     _ if previous.outside => None,
+                    _ if previous.held.is_some_and(|i| stays(&old[i])) => None,
                     (None, Some(_)) => back.as_ref()?.upgrade(),
                     (None, None) => previous.before(i, widgets).unwrap_or_else(|| {
                         let trigger = previous.stack.target(old[i].opener);
@@ -1098,4 +1118,4 @@ pub(super) mod tests;
 
 #[cfg(all(test, feature = "commands"))]
 #[path = "panels_tests.rs"]
-mod panels_tests;
+pub(super) mod panels_tests;

@@ -2,14 +2,12 @@ use super::*;
 use exact_apple_tool::build::tvos;
 
 pub(super) fn build(request: &Request) -> Outcome {
-    let unsupported = request
-        .args
-        .iter()
-        .any(|(&k, v)| v.is_some() && !matches!(k, "sdk" | "out" | "variant"))
-        || request.flags.iter().any(|(&k, &v)| v && k != "json");
+    let unsupported = request.args.iter().any(|(&k, v)| {
+        v.is_some() && !matches!(k, "sdk" | "out" | "variant" | "max-sites" | "max-memory")
+    }) || request.flags.iter().any(|(&k, &v)| v && k != "json");
     if unsupported || request.string("sdk") != Some("simulator") {
         return Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED,
-            "Use exact build tvos --sdk simulator with optional --out and --variant. Device archives are unavailable.")]);
+            "Use exact build tvos --sdk simulator with optional --out, --variant, --max-sites and --max-memory. Device archives are unavailable.")]);
     }
     let entry = request.cwd.join("app.contract");
     let plan = match contract::compile_path_ported_for_target(&entry, "tvos") {

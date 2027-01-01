@@ -4,7 +4,7 @@ use crate::{
     tests::{run, written},
 };
 use exact_layout::FontStyle;
-use exact_painted::Drawing;
+use exact_painted::{Decor, Drawing, Stroke};
 
 /// "II", 9.3 points apart, as the platform's font 7 has it.
 fn lent() -> (Drawing, LetterKey) {
@@ -49,6 +49,52 @@ fn a_form_of_the_platforms_font_is_drawn_from_the_pen() {
     assert_eq!((mask.width, mask.coverage[0]), (7, 128));
     // An outline is known by its glyph and by the part of a pixel that it stands on.
     assert_ne!(first.outline, second.outline);
+}
+
+#[test]
+fn the_lines_around_all_letters_are_under_the_first() {
+    let (text, key) = lent();
+    let mut pictures = Pictures::default();
+    let square = [(1., -8.), (4., -8.), (4., 0.), (1., 0.)];
+    let form = std::iter::once(Seg::Move(1., 0.)).chain(square.map(|(x, y)| Seg::Line(x, y)));
+    pictures.letter(key, Letter::Form(form.chain([Seg::Close]).collect()));
+    let own = written("II", &FontStyle::default());
+    for text in [text, own] {
+        let plain = lowered(text.clone(), &pictures).unwrap().items;
+        let stroke = Some(Stroke {
+            width: 3.,
+            colours: [0xff0000ff, 0],
+        });
+        let decor = Decor {
+            stroke,
+            ..Decor::default()
+        };
+        let decor = Some(Box::new(decor));
+        let items = lowered(Drawing { decor, ..text }, &pictures).unwrap();
+        let (lines, letters) = items.items.split_at(2);
+        assert_eq!(letters, plain);
+        for (line, letter) in lines.iter().zip(letters) {
+            let Item::Outlined(line) = line else {
+                panic!("{line:?}")
+            };
+            let (letter, origin) = match letter {
+                Item::Outlined(it) => (it.outline.rasterize().unwrap(), it.origin),
+                Item::Glyph(it) => (exact_uniform_text::rasterize(&it.key).unwrap(), it.origin),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!((line.colour, line.origin), ([255, 0, 0, 255], origin));
+            let line = line.outline.rasterize().unwrap();
+            // Three device pixels to each side.
+            let corner = [line.left - letter.left, line.top - letter.top];
+            assert_eq!(corner, [-3, -3]);
+            let sides = [(line.width, letter.width), (line.height, letter.height)];
+            assert!(sides.iter().all(|(line, letter)| *line == letter + 6));
+            // They cover the letter's upper edge, and the corners of what is outside are round.
+            let middle = (line.width * 2 + line.width / 2) as usize;
+            let seen = (line.coverage[middle], line.coverage[0]);
+            assert!(seen.0 == 255 && seen.1 < 64, "{seen:?}");
+        }
+    }
 }
 
 #[test]

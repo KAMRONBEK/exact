@@ -176,6 +176,59 @@ fn a_page_that_rests_lends_its_pictures_to_the_system() {
 }
 
 #[test]
+fn the_picture_before_stays_while_another_comes_over_it() {
+    use exact_scene::{ImageSource, Item, Kind, Node, Producer, Side, Tables};
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    let node = Node {
+        node: 1,
+        generation: 1,
+        kind: Kind::Image as u32,
+        width: 20.,
+        height: 20.,
+        ..Default::default()
+    };
+    let children = vec![];
+    scene.items.push(Item { node, children });
+    let source = ImageSource {
+        node: 1,
+        ..Default::default()
+    };
+    ImageSource::of_mut(&mut scene.sides).insert(1, (source, "photo".into()));
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    let rests = |view: &mut View| {
+        let side = Size {
+            width: 20,
+            height: 20,
+        };
+        view.refresh(PAGE, side, 1., Scheme::Light, None, &crate::display::srgb());
+        view.draw();
+        while view.tidy() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        view.pictures.size(&before(1)).is_some()
+    };
+    view.picture("photo", white(20));
+    assert!(!rests(&mut view));
+    view.arrives(1, 60.);
+    view.picture("photo", white(20));
+    assert!(rests(&mut view));
+    view.arrives(1, 0.);
+    assert!(!rests(&mut view));
+
+    // What the scene no longer names goes, and what comes last stays a while.
+    let side = (SPARE as f64 / 2.).sqrt() as usize;
+    for name in ["1", "2", "3"] {
+        view.picture(name, white(side));
+    }
+    let mut gone = vec![];
+    view.forget(|source| gone.push(source.to_string()));
+    assert_eq!(gone, ["1"]);
+}
+
+#[test]
 fn a_raised_contrast_changes_colours_but_not_those_of_a_shadow() {
     unsafe extern "C" fn raise(_: *mut c_void, both: *mut [u32; 2]) {
         let both = unsafe { &mut *both };

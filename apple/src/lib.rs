@@ -1077,6 +1077,8 @@ pub use viewport::*;
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(exact_native_measure)]
+pub mod native_destination;
 #[cfg(any(
     test,
     all(exact_button_metrics, any(exact_core_dynamic, not(exact_core_product)))

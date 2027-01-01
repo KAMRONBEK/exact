@@ -38,7 +38,7 @@ private final class ReviewTouch: UITouch {
     }
 
     // Drive the recognizer so replacement must release the touch it owns.
-    sync("swipe(both, knee=64)")
+    sync("swipe(both, knee=64, follow=both)")
     let owner = liveBridge()
     let touch = ReviewTouch()
     touch.card = card
@@ -55,19 +55,21 @@ private final class ReviewTouch: UITouch {
     touch.time = time
     owner.touchesBegan([touch], with: event)
     move(5)
+    touch.point.y += 120
     move(53)
-    precondition(card.transform.tx == 48)
-    sync("swipe(both, knee=40)")
+    precondition(card.transform.tx == 48 && card.transform.ty == 120)
+    sync("swipe(both, knee=40, follow=both)")
     precondition(liveBridge() === owner && session.owns(touch, owner) && card.transform.tx == 48)
     move(63)
-    precondition(abs(card.transform.tx - 50) < 0.01)
+    precondition(abs(card.transform.tx - 50) < 0.01 && card.transform.ty == 120)
     sync("swipe(left, knee=40)")
     precondition(liveBridge() !== owner && !session.owns(touch, owner))
     owner.touchesEnded([touch], with: event)
     precondition(card.transform.tx > 0, "The card snapped to rest")
     time += 4
     session.display(at: time)
-    precondition(card.transform.tx == 0 && session.gestureCommits().isEmpty)
+    precondition(
+      card.transform.tx == 0 && card.transform.ty == 0 && session.gestureCommits().isEmpty)
 
     // Read the commit and cue queues before UIKit drains them.
     sync("swipe(both, knee=64)")

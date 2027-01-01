@@ -878,12 +878,13 @@ impl crate::Session {
         for &(id, generation) in closed {
             if !self.dialogs.is_popover(id) {
                 events.push((id, generation, NativeEvent::Close, ""));
-            } else if self.hears_toggle(id) {
+            }
+            if self.hears_toggle(id) {
                 events.push((id, generation, NativeEvent::Toggle, "open,closed"));
             }
         }
         if let Some(&(id, generation)) = self.dialogs.open.last() {
-            if opened == Some(id) && self.dialogs.is_popover(id) && self.hears_toggle(id) {
+            if opened == Some(id) && self.hears_toggle(id) {
                 events.push((id, generation, NativeEvent::Toggle, "closed,open"));
             }
         }
@@ -892,7 +893,11 @@ impl crate::Session {
 
     fn hears_toggle(&self, _id: u32) -> bool {
         #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
-        return self.engine.hears_popover_toggle(_id);
+        return self
+            .snapshot
+            .row::<Dialog>(_id)
+            .is_some_and(|(row, _)| row.kind == 3)
+            && self.engine.hears_popover_toggle(_id);
         #[cfg(not(any(exact_popovers, all(exact_android_canvas, not(exact_core_product)))))]
         false
     }

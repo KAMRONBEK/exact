@@ -9,6 +9,8 @@ const EFFECTS: &[StyleId] = &[
     StyleId::BoxShadow,
     StyleId::Filter,
     StyleId::TextShadow,
+    StyleId::TextStrokeWidth,
+    StyleId::TextStrokeColor,
 ];
 const BORDERS: &[StyleId] = &[
     StyleId::BorderStyleTop,

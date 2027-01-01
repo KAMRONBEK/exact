@@ -7,6 +7,7 @@ gate = true
 package = "exact-windows-app"
 paths = [
   "contract/reference/docs/recipes/combobox.md",
+    "apple/tool/tests/gestures/down-capture",
     "cli/src/ops/windows/display_fixture.rs",
     "markdown/tests/commands/cases.rs",
     "host/windows",
@@ -16,6 +17,7 @@ paths = [
     "host/linux/tests/desktop/choices.json",
     "host/linux/tests/desktop/groups.contract",
     "host/linux/tests/photos/large.rs",
+    "host/linux/tests/popover-buttons",
     "apps/apple-alerts",
     "apps/apple-appearance",
     "apps/apple-fields",

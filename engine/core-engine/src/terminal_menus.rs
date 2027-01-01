@@ -20,11 +20,9 @@ pub struct Popover {
     pub target: Option<String>,
     pub hide: bool,
     /// The button leaves its popover open.
-    #[cfg(feature = "popover-show")]
     pub show: bool,
-    /// The button says `toggle`, and does not only leave its command out.
-    #[cfg(feature = "popover-show")]
-    pub toggle: bool,
+    /// The popover is a hint, which only `interestfor` opens.
+    pub hint: bool,
     pub area: exact_schema::PositionArea,
     /// The box that `position-anchor` names.
     pub anchor: Option<u32>,
@@ -146,28 +144,34 @@ impl TerminalCompanion {
     }
 
     /// Whether this button only opens its popover.
-    #[cfg(feature = "popover-show")]
     pub fn only_shows(&self, button: u32) -> bool {
         let popover = self.node(button).and_then(|m| m.popover.as_ref());
         popover.is_some_and(|p| p.show)
     }
 
-    /// Whether this button toggles the popover `open` that it names, whatever opened that. A
-    /// button that names no command moves a popover that another button opened.
-    #[cfg(feature = "popover-show")]
-    pub fn toggles(&self, button: u32, open: &Binding) -> bool {
-        let popover = self.node(button).and_then(|m| m.popover.as_ref());
-        popover.is_some_and(|p| p.target.is_some() && (p.toggle || open.command.is_some()))
+    /// Whether the `popovertarget` of this button is the popover `menu` of the stack `open`,
+    /// whatever opened that.
+    pub fn names_popover(
+        &self,
+        scene: &Snapshot,
+        button: u32,
+        menu: &Binding,
+        open: &[Binding],
+        covered: impl Fn(u32) -> bool,
+    ) -> bool {
+        let target = self.node(button).and_then(|m| m.popover.as_ref());
+        let target = target.and_then(|p| p.target.as_ref());
+        // Most buttons name another popover, and the names say so at once.
+        target.is_some()
+            && target == self.node(menu.root.node).and_then(|m| m.id.as_ref())
+            && (self.menu_binding(scene, button, open, covered))
+                .is_some_and(|b| b.root == menu.root)
     }
 
-    /// Whether an action can open this popover: a panel or a menu. Only `interestfor` opens a
-    /// hint, and a `dialog` opens as a popover from buttons only.
-    #[cfg(feature = "popover-show")]
-    pub fn opens_from_action(&self, root: u32) -> bool {
-        self.node(root).is_some_and(|meta| {
-            meta.semantic_tag.as_deref() != Some("dialog")
-                && (self.panel(root).is_some() || meta.auto_menu)
-        })
+    /// Whether this element is a hint.
+    pub fn is_hint(&self, node: u32) -> bool {
+        let popover = self.node(node).and_then(|m| m.popover.as_ref());
+        popover.is_some_and(|p| p.hint)
     }
 
     /// Whether this popover has a `position-anchor`.
@@ -578,12 +582,12 @@ impl Menus {
         self.serial += 1;
     }
 
-    /// The open panel that a button's command for one closes. Unlike a menu, a panel also closes
-    /// from a button outside it.
-    pub fn closes(&self, command: &Binding) -> Option<usize> {
-        self.stack
-            .iter()
-            .position(|b| b.root == command.root && (command.hide || b.opener == command.opener))
+    /// The place of the popover that `binding` names, if it is open. The command of a button
+    /// closes it then, [whatever opened it], unless the command is `show`.
+    ///
+    /// [whatever opened it]: https://html.spec.whatwg.org/multipage/popover.html#popover-target-attribute-activation-behavior
+    pub fn open(&self, binding: &Binding) -> Option<usize> {
+        self.stack.iter().position(|b| b.root == binding.root)
     }
 
     /// Close what a new context menu replaces, so that it opens again at its new place.
@@ -646,29 +650,14 @@ impl Menus {
 
     /// Manual panels neither replace nor are replaced by independent openings.
     pub fn activate_with(&mut self, binding: Binding, manual: impl Fn(u32) -> bool) -> bool {
-        let depth = match binding.parent {
-            None => 0,
-            Some(parent) => {
-                let Some(i) = self.stack.iter().position(|b| b.root.node == parent) else {
-                    return false;
-                };
-                i + 1
-            }
-        };
+        let open = |parent| self.stack.iter().any(|b| b.root.node == parent);
+        if !binding.parent.is_none_or(open) {
+            return false;
+        }
         let serial = self.serial;
-        let open = self.stack.iter().position(|b| b.root == binding.root);
-        if binding.hide {
-            if let Some(i) = open.filter(|i| *i < depth) {
-                self.dismiss_branch(i);
-            }
-        } else if open.is_none_or(|i| i >= depth) {
-            if let Some(i) = open {
-                let toggle = self.stack[i].opener == binding.opener;
-                self.dismiss_branch(i);
-                if toggle {
-                    return true;
-                }
-            }
+        if let Some(i) = self.open(&binding) {
+            self.dismiss_branch(i);
+        } else if !binding.hide {
             if !manual(binding.root.node) {
                 let parent = binding.parent;
                 for i in (0..self.stack.len()).rev() {
@@ -689,11 +678,6 @@ impl Binding {
     /// Whether the same live opener names the same menu. What the opener is called does not count.
     pub fn same_menu(&self, other: &Self) -> bool {
         (self.opener, self.root) == (other.opener, other.root)
-    }
-
-    /// Whether `node` opened it, and not a secondary click on `node`.
-    pub fn from_button(&self, node: u32) -> bool {
-        self.opener.node == node && self.anchor.is_none()
     }
 
     /// The node and the generation that take the focus back when this popover closes with it.

@@ -775,12 +775,15 @@ impl Tiles {
             })
     }
 
-    /// The edges of all that the page shows when nothing in it is scrolled.
+    /// The edges of all that the page shows, however far what is in its scrollers is moved.
     pub fn extent(&self) -> [i32; 4] {
-        let placed = placed(&self.renderer.groups, |_| [0; 2]);
+        let groups = &self.renderer.groups;
+        let placed = placed(groups, |_| [0; 2]);
         let chunks = self.renderer.chunks.iter();
         let shown = chunks.map(|chunk| shown(chunk.bounds, placed[chunk.group], UNCLIPPED));
-        let union = shown.filter(|edges| !is_empty(*edges)).reduce(union);
+        let scrollers = groups.iter().zip(&placed).filter(|(it, _)| it.scrolls);
+        let all = shown.chain(scrollers.map(|(_, placed)| placed.clip));
+        let union = all.filter(|edges| !is_empty(*edges)).reduce(union);
         let [left, top, right, bottom] = union.unwrap_or_default();
         [left.floor(), top.floor(), right.ceil(), bottom.ceil()].map(|edge| edge as i32)
     }

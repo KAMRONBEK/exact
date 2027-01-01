@@ -87,15 +87,6 @@ pub fn check_ios_bundles(
             None,
         ));
     }
-    if manifest.json["renderer"] == "uniform" {
-        if let Some(message) = uniform_stroke_refusal(plan) {
-            refusals.push(app_error(
-                Some("style.text_stroke".into()),
-                message.into(),
-                None,
-            ));
-        }
-    }
     if let Err(message) = fresh_entry(plan, &manifest.json) {
         refusals.push(app_error(
             Some("start_url".into()),

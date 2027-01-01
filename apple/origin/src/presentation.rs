@@ -557,6 +557,16 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
 
 include!("../../src/origin_view.rs");
 
+#[cfg(exact_host_appkit)]
+entry!(exact_origin_view_take_clipboard(v, context: *mut c_void, emit: exact_apple_session::ClipboardEmit) -> () {
+    v.call(|view| {
+        view.engine_mut().take_clipboard_items(|text, node, generation| {
+            exact_apple_session::emit_clipboard(emit, context, text, node, generation)
+        });
+        Ok(())
+    });
+});
+
 #[cfg(exact_widget_values)]
 entry!(exact_origin_view_widget_values(s, names: *const u8, len: usize, text: *mut *const u8, size: *mut usize) -> i32 {
     let (Ok(names), Ok(view)) = (read(names, len), s.engine()) else {

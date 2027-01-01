@@ -17,6 +17,14 @@ fn popovers_beside_a_collection_share_one_stack() {
     beside_a_collection(name, MIXED, mix_actions_and_buttons());
 }
 
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_button_beside_a_collection_toggles_what_another_opened() {
+    let name =
+        "popover_commands::tests::collections::a_button_beside_a_collection_toggles_what_another_opened";
+    beside_a_collection(name, &buttons("auto"), press_the_buttons("auto"));
+}
+
 /// Each row of the collection is the source of one panel.
 const ROWS: &str = r#"type Note = {
   id: string,

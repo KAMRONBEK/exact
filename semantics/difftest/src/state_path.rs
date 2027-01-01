@@ -126,31 +126,51 @@ fn item(text: &str, index: usize, open: char, close: char) -> Option<&str> {
     take_item(&mut rest)
 }
 
-/// Numeric equality applies inside lists and explicit options too. Keep the
-/// printed bits intact for the comparison between the runner and Lean.
-pub(crate) fn matches_literal(got: &str, want: &str) -> bool {
-    use crate::property::number;
-    if let Some(n) = number(want) {
-        return number(got) == Some(n);
+pub(crate) fn unwrapped(mut text: &str) -> &str {
+    while let Some(value) = some_value(text) {
+        text = value;
     }
-    if got == want {
-        return true;
-    }
-    if let Some(inner) = some_value(want) {
-        return some_value(got).is_some_and(|v| matches_literal(v, inner));
-    }
-    let (Some(mut got), Some(mut want)) = (list(got), list(want)) else {
-        return false;
-    };
-    while !want.is_empty() {
-        let (Some(a), Some(b)) = (take_item(&mut got), take_item(&mut want)) else {
+    text
+}
+
+// JSON waits omit the some(...) wrappers that Contract lists require.
+#[derive(Clone, Copy)]
+pub(crate) enum Literal {
+    Contract,
+    Json,
+}
+
+impl Literal {
+    /// Numeric equality applies inside lists and explicit options too. Keep the
+    /// printed bits intact for the comparison between the runner and Lean.
+    pub(crate) fn matches(self, got: &str, want: &str) -> bool {
+        use crate::property::number;
+        let got = match self {
+            Self::Json => unwrapped(got),
+            Self::Contract => got,
+        };
+        if let Some(n) = number(want) {
+            return number(got) == Some(n);
+        }
+        if got == want {
+            return true;
+        }
+        if let Some(inner) = some_value(want) {
+            return some_value(got).is_some_and(|v| self.matches(v, inner));
+        }
+        let (Some(mut got), Some(mut want)) = (list(got), list(want)) else {
             return false;
         };
-        if !matches_literal(a, b) {
-            return false;
+        while !want.is_empty() {
+            let (Some(a), Some(b)) = (take_item(&mut got), take_item(&mut want)) else {
+                return false;
+            };
+            if !self.matches(a, b) {
+                return false;
+            }
         }
+        got.is_empty()
     }
-    got.is_empty()
 }
 
 /// Skip one canonical value without allocating a tree or splitting inside strings.

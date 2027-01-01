@@ -307,7 +307,7 @@ impl SymbolControl {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Symbol {
     view_box: String,
     pub content: String,
@@ -315,7 +315,9 @@ pub(crate) struct Symbol {
 }
 
 /// A template needs both the mask and the original image retried.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub(crate) enum Retry {
     Mask,
     Template,

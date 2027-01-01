@@ -877,15 +877,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub(super) fn dev_aim_input(&self, event: &Event) -> Option<(Detail, Vec<(String, String)>)> {
         self.inspect.dev.as_ref()?;
         let session = self.session.as_ref()?;
-        if let Event::Module { event, .. } = event {
-            let action = self.module_handler(event);
+        let root_action = |action: Option<exact_plan::ActionsId>| {
             let detail = Detail {
                 handler: action.map(|a| self.plan.str(self.plan.action(a).name).to_string()),
                 ..Detail::default()
             };
-            return Some((detail, self.snapshot_slots(session)));
-        }
+            Some((detail, self.snapshot_slots(session)))
+        };
         let (node, kind) = match event {
+            Event::Module { event, .. } => return root_action(self.module_handler(event)),
+            Event::Tool { name, .. } => {
+                return root_action(self.tool(name).map(|tool| tool.action))
+            }
             #[cfg(exact_native)]
             Event::Native { target, kind, .. } => (target.node, crate::input::native_kind(*kind)?),
             Event::KeyboardHeight { points }

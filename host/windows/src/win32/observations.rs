@@ -170,6 +170,27 @@ pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Req
     Request::Delivered
 }
 
+/// The uniform presenter has no window bitmap. Windows can clip an overlay's
+/// bitmap to the real displays even when the test supplies a larger desktop.
+fn picture(
+    display: &crate::Display<impl crate::Sources>,
+    frame: &crate::Frame,
+    request: &[u8],
+) -> Option<Vec<u8>> {
+    let shown = display.view.shown;
+    #[cfg(feature = "uniform")]
+    if let Some(uniform) = display
+        .view
+        .labels
+        .as_ref()
+        .and_then(|l| l.uniform.as_ref())
+    {
+        let (width, rgba) = uniform.picture()?;
+        return crate::authored::uniform_crop(request, shown, width, &rgba);
+    }
+    crate::authored::overlay_crop(request, shown, frame)
+}
+
 /// Tell the driver what the window shows. False means that a newer frame is due first.
 pub(super) fn publish<C: crate::Sources>(
     display: &crate::Display<C>,
@@ -261,17 +282,10 @@ pub(super) fn publish<C: crate::Sources>(
         }));
     }
     let dir = directory()?;
-    #[cfg(feature = "uniform")]
-    if held.is_some() && !bitmap {
-        // Without the file the driver says that there is no picture.
-        let file = dir.join("picture");
-        let _ = fs::remove_file(&file);
-        let labels = display.view.labels.as_ref();
-        let uniform = labels.and_then(|labels| labels.uniform.as_ref());
-        if let Some((width, pixels)) = uniform.and_then(|uniform| uniform.picture()) {
-            fs::write(file, [&width.to_le_bytes()[..], &pixels].concat())
-                .map_err(|e| e.to_string())?;
-        }
+    if let Some(request) = held.filter(|_| !bitmap) {
+        let crop = fs::read(dir.join(format!("hold-{request}"))).map_err(|e| e.to_string())?;
+        let rgb = picture(display, &frame.frame, &crop).unwrap_or_default();
+        fs::write(dir.join("picture"), rgb).map_err(|e| e.to_string())?;
     }
     // A change of focus alone can move an editor, so both counts tell a page from the next.
     let version = display

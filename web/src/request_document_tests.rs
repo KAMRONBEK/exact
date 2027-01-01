@@ -772,24 +772,48 @@ fn a_served_api_uses_the_deployment_origin_only_for_relative_reads() {
     let dir = app(&source);
     let check = crate::check_source(&dir.path().join("app.contract"), &source);
     assert!(check.is_empty(), "{check:?}");
+    let target = tempfile::tempdir().unwrap();
+    let site = crate::Build {
+        app: dir.path().into(),
+        out: target.path().join("dist"),
+        development: false,
+        fragment: None,
+    };
+    let built = build_public(&site, None, &[]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let private = &built.result["request_server"];
+    let file = Path::new(private["path"].as_str().unwrap());
+    let pin = private["sha256"].as_str().unwrap();
+    let why = load_public(&site.out, file, pin, &[]).err().unwrap();
+    assert!(
+        why.contains("stock") && why.contains("load_public_at"),
+        "{why}"
+    );
+    assert!(load_public_at(&site.out, file, pin, &[], "http://shop.example").is_err());
     for origin in ["https://store.example:8443", "http://127.0.0.1:8080"] {
-        let server = prepare_at(dir.path(), origin).unwrap();
         let stock = format!("{origin}/api/stock/7");
-        let page = render_interactive(&server, "/products/7", LIMITS, |get| {
-            assert_eq!(get.headers, &[("Accept".into(), "application/json".into())]);
-            let body = if get.url == stock {
-                json!({"left": 3}).to_string()
-            } else {
-                assert_eq!(get.url, "https://shop.example/api/product/7");
-                answer(get.url)
-            };
-            Ok(Upstream {
-                status: 200,
-                headers: vec![],
-                body: Cursor::new(body),
+        let render = |server: &Server| {
+            render_interactive(server, "/products/7", LIMITS, |get| {
+                assert_eq!(get.headers, &[("Accept".into(), "application/json".into())]);
+                let body = if get.url == stock {
+                    json!({"left": 3}).to_string()
+                } else {
+                    assert_eq!(get.url, "https://shop.example/api/product/7");
+                    answer(get.url)
+                };
+                Ok(Upstream {
+                    status: 200,
+                    headers: vec![],
+                    body: Cursor::new(body),
+                })
             })
-        })
-        .unwrap();
+            .unwrap()
+        };
+        let page = render(&prepare_at(dir.path(), origin).unwrap());
+        let loaded = load_public_at(&site.out, file, pin, &[], origin).unwrap();
+        let answer = render(&loaded);
+        assert_eq!(answer.status, 200, "{:?}", answer.refusal);
+        assert!(answer.html == page.html);
         assert_eq!(page.status, 200, "{page:?}");
         assert!(page.failures.is_empty());
         assert_eq!(data(&page.html).1["1"][&stock]["status"], 200);
@@ -828,6 +852,118 @@ fn serving_origin_accepts_only_an_origin_and_limits_plain_http_to_loopback() {
         serving_origin("http://[::1]:8080").as_deref(),
         Some("http://[::1]:8080")
     );
+}
+
+#[test]
+fn release_preserves_the_picture_cache_key() {
+    let source = replaced(&[
+        (
+            "component App:",
+            r#"source thumb(id: string, token: string) -> Image:
+  url "https://shop.example/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state userId = "one"
+  resource cover = thumb("a", "demo") when !open"#,
+        ),
+        (
+            "        link href=\"/products/7\"",
+            "        image cover.src alt=\"Cover\"\n        link href=\"/products/7\"",
+        ),
+    ]);
+    let settings =
+        json!({"host":{"web":{"pictureCache":{"account":"userId","sources":["thumb"]}}}});
+    compare_release(&source, settings, |plan, _, _| {
+        let kept = plan.facts.kept_pictures.as_ref().expect("picture cache");
+        let mark = kept.mark(plan, plan.fetch_named("thumb").unwrap());
+        assert!(mark.contains("thumb"));
+        (kept.account, mark)
+    });
+}
+
+#[test]
+fn release_preserves_the_scheme_cookie() {
+    let source = replaced(&[(
+        "    refresh item",
+        "    setScheme(\"dark\")\n    refresh item",
+    )]);
+    compare_release(&source, json!({}), |_, census, html| {
+        let cookie = census.scheme_cookie.as_ref().expect("scheme cookie");
+        let script = crate::commands::scheme_head(Some(cookie));
+        assert!(html.contains(&script));
+        (script, cookie.path.clone())
+    });
+}
+
+#[test]
+fn release_preserves_shortcut_hints() {
+    let source = replaced(&[(
+        "        SaveButton()",
+        r#"        button "Refresh" aria-controls="hint" aria-keyshortcuts="K" press=again
+        box id="hint" role="tooltip" popover="manual" backgroundMaterial="progressive-blur":
+          text "Reload"
+        SaveButton()"#,
+    )]);
+    compare_release(
+        &source,
+        json!({"web_tooltips":{"show_shortcuts":true}}),
+        |_, census, html| {
+            assert!(html.contains("[data-tooltip-shortcut]::after"));
+            census.tooltips.show_shortcuts
+        },
+    );
+}
+
+fn compare_release<T: std::fmt::Debug + PartialEq>(
+    source: &str,
+    settings: Json,
+    feature: impl Fn(&Plan, &Census, &str) -> T,
+) {
+    let dir = app(source);
+    let mut manifest: Json =
+        serde_json::from_str(include_str!("../tests/request-adoption/app.json")).unwrap();
+    manifest
+        .as_object_mut()
+        .unwrap()
+        .extend(settings.as_object().unwrap().clone());
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    let project = |server: &Server| {
+        let url = "/products/7";
+        let engine = server
+            .request
+            .as_ref()
+            .unwrap()
+            .engine(snapshot::host())
+            .unwrap();
+        let plan = Plan::with_facts(engine.plan(), (server.recipe.facts)());
+        let reply = render(server, url, LIMITS, found);
+        assert_eq!(reply.status, 200, "{:?}", reply.refusal);
+        // The HTML reuses published scripts. Check the inputs that selected them as well.
+        (
+            feature(&plan, &(server.recipe.census)(), &reply.html),
+            reply.html,
+        )
+    };
+    let expected = project(&prepare(dir.path()).unwrap());
+    let loaded = project(&load_release(dir.path()));
+    assert_eq!(loaded.0, expected.0);
+    assert!(loaded.1 == expected.1);
+}
+
+pub(super) fn load_release(app: &Path) -> Server {
+    let site = crate::Build {
+        app: app.into(),
+        out: app.join("dist"),
+        development: false,
+        fragment: None,
+    };
+    let built = build_public(&site, None, &[]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let private = &built.result["request_server"];
+    let file = Path::new(private["path"].as_str().unwrap());
+    let pin = private["sha256"].as_str().unwrap();
+    load_public(&site.out, file, pin, &[]).unwrap()
 }
 
 #[test]

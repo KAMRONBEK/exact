@@ -72,6 +72,8 @@ pub enum FetchCheck {
 pub enum StateComparison {
     /// Structural literal equality.
     Equal,
+    /// Structural literal inequality.
+    NotEqual,
     /// A numeric lower bound, inclusive.
     AtLeast,
     /// A numeric upper bound, inclusive.
@@ -207,6 +209,9 @@ impl Step {
             Self::Drag { release: Some(_), .. } => "drag … release",
             Self::Capture { error, .. } if error.is_empty() => "answer capture",
             Self::Capture { .. } => "fail capture",
+            Self::CallTool { .. } => return Some(format!(
+                "{host} tests do not support `call tool`. Run `exact test` without a host. For a case with an `on` list, add `--target` with one platform from the list."
+            )),
             Self::FailCall { .. } if host != "web" => "fail call",
             _ => self.secret_step()?.0,
         };
@@ -517,6 +522,19 @@ pub enum Step {
         error: String,
         /// Exception message.
         message: String,
+        /// Where.
+        span: Span,
+    },
+    /// Invoke the declared root action and check its settled outcome.
+    CallTool {
+        /// The root's declared tool name.
+        name: String,
+        /// Named action arguments as a JSON object.
+        arguments: String,
+        /// The expected value of `fails when`, false by default.
+        failed: bool,
+        /// An optional JSON assertion on `returns`.
+        returns: Option<String>,
         /// Where.
         span: Span,
     },

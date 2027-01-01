@@ -14,7 +14,7 @@ use exact_diag::Range;
 use exact_module_schema::local as modules;
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_scene::{Host, Kind, Role};
-use exact_schema::{ControlKind, NodeType, PropId, StyleId};
+use exact_schema::{ControlKind, NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use AdmissionSite::{Binding, NodeBinding};
@@ -66,12 +66,6 @@ pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular, large or extra
 pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone iOS or macOS app or on the web. Remove it from other native elements.";
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
-
-/// The uniform renderer paints a glyph atlas without a separate outline pass.
-pub fn uniform_stroke_refusal(plan: &Plan) -> Option<&'static str> {
-    plan.bindings.unique_iter().any(|b| b.is_style(StyleId::TextStrokeWidth) || b.is_style(StyleId::TextStrokeColor))
-        .then_some("The uniform renderer cannot draw `-webkit-text-stroke`. Remove `renderer` from app.json or remove the stroke.")
-}
 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
@@ -128,7 +122,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On iOS, macOS and Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only iOS, macOS and Linux keep a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
-        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
+        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only Windows and the web take dragged text and links."),
         ("handlers.seeked-target", "Put `seeked` on a `video` in a standalone iOS or macOS app."),
         ("handlers.ratechange-target", "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),

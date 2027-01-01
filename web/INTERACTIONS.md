@@ -173,7 +173,7 @@ On iPad with a keyboard, a `role="toolbar"` and a `role="grid"` also get one Tab
 
 For a toolbar in the page on iOS, put `role="toolbar"` on a row or column without `toolbarPlacement`, and the press action on each button. The only placement that iOS accepts on a `role="toolbar"` is `toolbarPlacement="bottom"`, for the [native bar at the bottom of a page](../docs/site/pages/navigation.md#put-actions-and-search-at-the-bottom). For a row of buttons without the toolbar keys, use `role="group"`. Exact adds no arrow keys to that group.
 
-On the web, macOS, Linux, Windows and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it other than a text field, turns those keys off. A text field in the group keeps its own keys and Tab stop.
+On the web, macOS, Linux, Windows and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it other than a text field, turns those keys off. A text field in the group keeps its own keys and Tab stop. Windows refuses `keyup`.
 
 On Android, a `role="tablist"` of `role="tab"` buttons also gets one Tab stop, arrow keys and focus recovery. In all three groups, the arrows move focus between pressable controls, such as buttons, links, checkboxes and switches, without pressing them.
 
@@ -273,6 +273,8 @@ Bind `close=dismissed` on the `dialog` to handle Escape, light dismissal with `c
 In a dialog with `bind`, a `button` with a `value` and `command="close"` gives that value to the close action. See [Confirm before removing a row](../docs/site/pages/interactions.md#confirm-before-removing-a-row).
 
 ## Ask before leaving a page
+
+For several editors, bind `beforeunload` on the root and [collect their pending saves](../docs/site/pages/windows.md#finish-work-before-a-window-closes). Each mounted editor can report `saving = pending(saved)`. An editor under a sheet still counts. Popping its page removes the report when navigation commits.
 
 Bind `beforeunload=leave` on the editor and call `preventDefault()` in `leave` only while edits are unsaved. The listener goes away when the editor unmounts. The [browser decides whether to ask for confirmation](https://html.spec.whatwg.org/multipage/browsing-the-web.html#steps-to-fire-beforeunload) and can skip the prompt if the user has yet to interact with the page.
 
@@ -424,17 +426,24 @@ component Story(theme: string):
 
 `allow-same-origin` lets a frame keep the second origin, so its modules, fonts and storage work. It cannot reach the gallery's document, which has another origin. Exact refuses these frames without the token, and `"'self'"` beside `paths`. If `app.json` also lists other origins, a bound `src` may name one of them, so the build admits the frame without the token. The frame then stays empty while its `src` is a path.
 
-- **While you edit.** `exact dev web` prints the editor addresses that can frame stories and the second port that serves them. Open the gallery at `localhost` or `127.0.0.1` on the editor port. To show it on a phone, run `exact dev web --lan` and open the printed address for the phone's network. Restart the command if the computer's address changes. Every save reloads the gallery and its frames. Keep the chosen theme and language in the gallery's address, as above, so that they survive the reload. Behind a reverse proxy, [set `EXACT_DEV_PREVIEW_URL`](REFERENCE.md#preview-through-a-reverse-proxy).
+- **While you edit.** `exact dev web` prints the editor addresses that can frame stories and the second port that serves them. Open the gallery at `localhost` or `127.0.0.1` on the editor port. To show it on a phone, run `exact dev web --lan --port 0` and open the printed address for the phone's network. Port `0` lets the system choose a free port. Restart the command if the computer's address changes. A change to the site reloads the gallery and its frames. Keep the chosen theme and language in the gallery's address, as above, so that they survive the reload. Behind a reverse proxy, [set `EXACT_DEV_PREVIEW_URL`](REFERENCE.md#preview-through-a-reverse-proxy).
 - **When you publish.** Serve the same files at two different HTTPS origins. Give each origin in full, without a path, trailing slash or wildcard. A subdomain receives the cookies that the site sets for its whole domain. A gallery with a document policy, including one with a live Markdown reader or a source worker, requires `editor` when its frames use `paths`. Server-driven views forbid child frames, so publish the gallery separately from those views.
 - **Only for development.** Set `paths` to `"dev"` if you do not publish the gallery. `exact dev web` works as above. `exact build web` refuses a page with such a frame.
 
 Keep the build's `--json` record beside the files. For each HTML file send the corresponding policy as the `Content-Security-Policy` response header.
 
-- On `https://gallery.example.com`, keep the site's policies. Use `result.reader_policies` or `result.regions.policies` for the files they list and `result.head_policies` for the rest, including the default `404.html`. They allow only `frame-ancestors 'self'`.
+- On `https://gallery.example.com`, keep the site's policies. Use `result.reader_policies` or `result.regions.policies` for the files they list. Look in `result.head_policies` for any other documents, including the default `404.html`. If your own not-found page already has a reader policy and every document is covered, the build omits `head_policies`. All these policies allow only `frame-ancestors 'self'`.
 - On `https://stories.example.com`, use `result.preview_policies` alone. The only change is `frame-ancestors https://gallery.example.com`. Both copies keep the same script hashes and worker rules.
 
 With the bundled server, use `--publication` on both listeners. If the build reports `result.web_previews`, add `--preview-origin https://stories.example.com` on the listener for stories. Use the origin in `result.web_previews.paths`. If you use `--page-data` there, give it the same origin.
 
-In a Node server, use `staticPublication(dir)` for the gallery and `staticPublication(dir, {previewOrigin: "https://stories.example.com"})` for stories. Each returns the header in `found.policy`.
+In a Node server, create one handler for each origin. For example, with the directory of the published files in `dir`, read the two headers for the same story.
+
+```js
+const gallery = staticPublication(dir);
+const stories = staticPublication(dir, {previewOrigin: "https://stories.example.com"});
+const galleryPolicy = (await gallery("/story")).found.policy;
+const storyPolicy = (await stories("/story")).found.policy;
+```
 
 If the build omits `result.web_previews`, leave out both `--preview-origin` and `previewOrigin`. This happens even with `editor` in `app.json` when every frame uses a literal URL on another origin.

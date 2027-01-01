@@ -28,10 +28,6 @@ const TAGS: [(PropId, [&str; 5]); 4] = [
     ),
 ];
 
-/// Follows the metadata of a page in `request::prepare`, where a request puts its own. No document
-/// that a browser gets has it.
-pub(crate) const METADATA_END: &str = "<!--exact:metadata-end-->";
-
 pub(crate) fn field(id: PropId) -> Option<&'static str> {
     match id {
         PropId::HeadTitle => Some("title"),

@@ -839,3 +839,67 @@ fn publication_holds_only_the_selected_plan_and_its_sources() {
         );
     }
 }
+
+#[test]
+fn web_build_and_dev_report_the_compiler_budget() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.limit","name":"Limit"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    column:\n      text \"ok\"\n",
+    )
+    .unwrap();
+    for args in [
+        &["check"][..],
+        &["dev", "web", "--once", "--max-memory", "64GiB"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args(args)
+            .arg("--json")
+            .env("EXACT_COMPILER_MAX_SITES", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+    for (verb, host, options, unit) in [
+        #[cfg(not(windows))]
+        ("build", "ios", &["--plan", "--max-sites", "1"][..], "sites"),
+        (
+            "build",
+            "tvos",
+            &["--sdk", "simulator", "--max-sites", "1"][..],
+            "sites",
+        ),
+        (
+            "build",
+            "web",
+            &["--out", "site", "--max-sites", "1"][..],
+            "sites",
+        ),
+        (
+            "dev",
+            "web",
+            &["--once", "--max-memory", "1KiB"][..],
+            "bytes",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args([verb, host, "--json"])
+            .args(options)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{report}");
+        let error = &report["findings"][0];
+        assert_eq!(error["id"], "compile-budget", "{report}");
+        assert_eq!(error["budget"]["unit"], unit);
+        assert!(error["message"].as_str().unwrap().contains("--max-"));
+        assert!(!app.path().join("site/index.html").exists());
+    }
+}

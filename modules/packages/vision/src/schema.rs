@@ -2,6 +2,7 @@
 use super::*;
 
 pub const PACKAGE_ID: &str = "@exact/vision";
+pub const WATCHOS: (&str, &[&str]) = (PACKAGE_ID, &["cropImage", "resizeImage"]);
 pub(super) const CALLS: &[(&str, &[&str])] = &[
     ("barcodes", &["detectBarcodes"]),
     ("crop", &["cropImage"]),

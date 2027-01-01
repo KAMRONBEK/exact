@@ -1,0 +1,22 @@
+# What a popover hears after each press. A dash is a press that changes nothing.
+# `menu` is `auto` with `role="menu"`.
+# popover	presses	toggle
+auto manual menu	First First	open closed
+auto manual menu	First Second	open closed
+auto manual menu	Second First	open closed
+auto manual menu	First Toggle	open closed
+auto manual menu	First Hide	open closed
+auto manual menu	First Show	open -
+auto manual menu	Show Show	open -
+auto manual menu	Show First	open closed
+auto manual menu	Show Toggle	open closed
+auto manual menu	Toggle Second	open closed
+auto manual menu	Act First	open closed
+auto manual menu	Act Toggle	open closed
+auto manual menu	Act Show	open -
+auto manual menu	Act Hide	open closed
+auto manual menu	Hide First	- open
+auto manual menu	First Second Second	open closed open
+auto manual menu	First Second First Second	open closed open closed
+auto manual	First Inner	open closed
+auto manual	Act Inner	open closed

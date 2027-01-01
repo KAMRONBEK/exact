@@ -198,6 +198,9 @@ pub(crate) fn specialize(
                 ));
             }
         }
+        if let Some(missing) = lacking(app, &names) {
+            return Err(missing);
+        }
         esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
         return Ok(Some(Input::Owned(esm::AppModule::owned(names, client))));
     }
@@ -264,6 +267,19 @@ pub(crate) fn specialize(
     )
     .map_err(|refused| refused.report(|reason| ineligible(&reason)))?;
     Ok(Some(Input::TypeScript(inputs, module)))
+}
+
+/// The refusal of a source in `names` that the app's own web module does not answer. A module
+/// whose text does not tell what it answers has none.
+fn lacking(app: &Path, names: &[String]) -> Option<Box<Diagnostic>> {
+    let text = std::fs::read_to_string(app.join("modules/web/index.mjs")).ok()?;
+    let answered = exact_js_ts_build::check::returned_names(&text, "implementation")?;
+    let name = names.iter().find(|name| !answered.contains(name))?;
+    Some(Box::new(diagnostic::refusal(
+        diagnostic::STATIC,
+        format!("App source {name} is missing from the object that implementation() returns in modules/web/index.mjs."),
+        "Add it there. The web build does not use app.ts while modules/web exists",
+    )))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -381,6 +397,9 @@ fn specialize_app_code(
                     "Export the source from compiled app code, app.ts, or modules/web/index.mjs",
                 ));
             }
+        }
+        if let Some(missing) = lacking(app, &owned_sources) {
+            return Err(missing);
         }
     } else if has_ts {
         let ts_path = resolve(&app.join(MODULE)).map_err(|_| {

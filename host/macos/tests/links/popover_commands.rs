@@ -41,7 +41,7 @@ fn appkit_selects_popover_commands_on_both_session_owners() {
         )
         .unwrap();
     }
-    assert!(exact_core_link::admit_ios(&plan, false).is_err());
+    exact_core_link::admit_ios(&plan, false).unwrap();
 }
 
 #[test]

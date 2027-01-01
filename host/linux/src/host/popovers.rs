@@ -23,13 +23,6 @@ pub(crate) enum Step {
     Show(u32, Option<u32>),
 }
 
-/// What a button with `popovertarget` does to its open popover.
-#[cfg(feature = "popover-commands")]
-pub(crate) enum Pressed {
-    Leave,
-    Close(usize),
-}
-
 impl Page<'_> {
     fn inert(&self, node: u32) -> bool {
         self.navigation.covered(self.scene, node)
@@ -53,8 +46,9 @@ impl Page<'_> {
         };
         let root = named(0)??;
         // The build refuses these by their literal names. A computed name can still be theirs.
-        #[cfg(feature = "popover-commands")]
-        if !self.companion.opens_from_action(root) {
+        // A GTK window opens a `dialog` as a popover from buttons only.
+        let dialog = self.companion.node(root)?.semantic_tag.as_deref() == Some("dialog");
+        if self.companion.is_hint(root) || cfg!(feature = "popover-commands") && dialog {
             return None;
         }
         let open = self.menus.stack.iter().position(|b| b.root.node == root);
@@ -66,20 +60,6 @@ impl Page<'_> {
             Some(None) => None,
             source => Some(Step::Show(root, source.flatten())),
         }
-    }
-
-    /// What the button of `binding` does to its popover if that is open. `None` is for the rules of
-    /// a button that names no command.
-    #[cfg(feature = "popover-commands")]
-    pub fn pressed(&self, binding: &Binding) -> Option<Pressed> {
-        let mut stack = self.menus.stack.iter();
-        let depth = stack.position(|b| b.root == binding.root)?;
-        let button = binding.opener.node;
-        if self.companion.only_shows(button) {
-            return Some(Pressed::Leave);
-        }
-        let toggles = self.companion.toggles(button, &self.menus.stack[depth]);
-        toggles.then_some(Pressed::Close(depth))
     }
 
     pub fn binding(&self, root: u32, source: Option<u32>) -> Option<Binding> {

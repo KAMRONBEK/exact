@@ -42,7 +42,8 @@
 # 66: A Mac signing input needs a separate recovery step when its digest cannot be verified.
 # 67: A plain text field that UIKit leaves blank gets a warning naming its fix.
 # 68: The native compiler can locate a mistake in an app module.
-ids = 68
+# 69: A compiler budget stopped this build before publication.
+ids = 69
 
 # The reference page's sections, in order. A section lists the ids that start
 # with each of its prefixes, in prefix order then table order. Every id matches
@@ -57,7 +58,7 @@ prefixes = ["cli.", "explain.", "governs.", "feedback."]
 
 [[section]]
 title = "Compiler"
-prefixes = ["analyze-", "lower-", "forma."]
+prefixes = ["compile-", "analyze-", "lower-", "forma."]
 
 [[section]]
 title = "Checks and fixes"
@@ -592,6 +593,19 @@ When a called action reads the state, pass the binding to it as an argument.
 Intent is ambiguous, so no edit is machine-applicable. Related locations name
 the write and each call; the message names the derive dependency path.
 Snapshot execution, the Lean semantics and proofs retain their meaning.
+"""
+
+[[diagnostic]]
+id = "compile-budget"
+layer = "cli"
+class = "finding"
+severity = "error"
+title = "Compilation exceeded a requested budget"
+rule = """
+The compiler stopped before writing a plan. Check the components with the most
+calls and reduce repeated content. Raise `--max-sites` for a larger expansion
+or `--max-memory` if the machine has room. Memory is sampled, so keep an
+external limit for the process.
 """
 
 [[diagnostic]]

@@ -118,7 +118,7 @@ fn clock_until_state_takes_a_path_a_json_literal_and_a_bound() {
         ("clock until state g == 1 within 2.5", "whole milliseconds"),
         ("clock until state g == 1 within 0", "whole milliseconds"),
         (
-            "clock until state g == [] within 10",
+            "clock until state g == {} within 10",
             "a string, a number, true, false or null",
         ),
         (
@@ -181,4 +181,38 @@ fn a_perf_block_refuses_the_wall_clock_and_counts_need_a_block() {
     let e = contract::tests("test \"t\"\n  perf\n    clock data\n  expect perf time a == 1\n")
         .unwrap_err();
     assert!(e.message.contains("counts `query"), "{e}");
+}
+
+#[test]
+fn test_steps_keep_tool_arguments_results_and_inequality() {
+    let tests = contract::tests(
+        r#"test "rooms":
+  call tool "join" with {"name":"Tea"} expect failure returns ["General"]
+  expect state rooms != ["Tea"]
+  clock until state rooms == ["General", "a within b"] within 50
+"#,
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    let steps = &json[0]["steps"];
+    assert_eq!(
+        steps[0],
+        serde_json::json!({"op":"call-tool", "name":"join", "arguments":{"name":"Tea"}, "failed":true, "returns":["General"], "line":2})
+    );
+    assert_eq!(steps[1]["comparison"], "not-equal");
+    assert_eq!(
+        steps[2]["arg"],
+        r#"until state rooms == ["General","a within b"] within 50"#
+    );
+    for bad in [
+        r#"call tool "join" with []"#,
+        r#"call tool "join" with {} expect refused"#,
+        "clock until state rooms == [missing] within 10",
+        "expect state rooms != missing",
+    ] {
+        assert!(
+            contract::tests(&format!("test \"rooms\":\n  {bad}\n")).is_err(),
+            "{bad}"
+        );
+    }
 }

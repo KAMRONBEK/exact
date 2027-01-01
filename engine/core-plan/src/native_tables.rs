@@ -285,6 +285,17 @@ pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId
         .filter(move |(_, node)| crate::handles(plan, node, event))
 }
 
+/// A collector with no reporters needs only its initial value, false.
+pub fn mounted_reports(plan: &Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == EventKind::Beforeunload)
+        && plan
+            .actions
+            .iter()
+            .any(|a| plan.str(a.name).starts_with("@read:"))
+}
+
 /// Whether the app declares `beforeunload`, for a display that sends it only to a view that is
 /// always at the root. An error ends the host's sentence.
 #[cfg(feature = "before-unload")]
@@ -303,6 +314,19 @@ pub fn root_before_unload(plan: &Plan) -> Result<bool, &'static str> {
         return Err("needs one beforeunload listener on a permanent root view");
     }
     Ok(true)
+}
+
+/// Check an update against the parts that the installed app's plan selected. The link already
+/// checked that plan, so its own launch skips this.
+#[cfg(feature = "before-unload")]
+pub fn admit_replacement(_plan: &Plan) -> Result<(), &'static str> {
+    #[cfg(not(exact_mounted_reports))]
+    if mounted_reports(_plan) {
+        return Err(
+            "needs a mounted report reader for beforeunload. Rebuild the app with this plan",
+        );
+    }
+    Ok(())
 }
 
 pub fn key_listeners(plan: &Plan) -> KeyListeners {
@@ -765,6 +789,8 @@ impl NativeTables {
             | "handlers.event.pointermove"
             | "handlers.event.pointerup"
             | "handlers.event.pointercancel" => self.pointer_events,
+            #[cfg(feature = "pointer-events")]
+            "handlers.event.pointerdowncapture" => crate::DOWN_CAPTURE && self.pointer_events,
             #[cfg(feature = "pointer-events")]
             "handlers.event.pan" | "handlers.event.pancancel" => {
                 self.pointer_events && self.windows_display == Some(true)

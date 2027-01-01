@@ -12,7 +12,7 @@ macro_rules! println {
 mod ts;
 
 /// How to call `contract build`.
-pub const USAGE: &str = "usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--costs <file>] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map, --costs or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]";
+pub const USAGE: &str = "usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--costs <file>] [--max-sites <n>] [--max-memory <size>] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map, --costs or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]";
 /// How to call `contract preflight`.
 pub const PREFLIGHT_USAGE: &str = "contract preflight <app-directory> [--target <ios|macos|tvos|android|web|linux|windows>] [--json]";
 
@@ -140,6 +140,7 @@ struct Options<'a> {
     json: bool,
     errors_only: bool,
     progress: bool,
+    limits: crate::budget::Limits,
     costs: Option<&'a str>,
     map: Option<Map>,
     /// The file's text is stdin's, read as if saved at `input` (an editor's
@@ -166,6 +167,7 @@ fn options(args: &[String]) -> Option<Options<'_>> {
     let (mut input, mut output, mut json, mut map, mut entry) = (None, None, false, None, None);
     let (mut errors_only, mut stdin, mut profile, mut target) = (false, false, None, None);
     let (mut stdin_as, mut dev, mut skip_typecheck, mut dep_root) = (None, false, false, None);
+    let mut limits = crate::budget::Limits::default();
     let mut progress = false;
     let mut costs = None;
     let mut args = args.iter();
@@ -175,6 +177,7 @@ fn options(args: &[String]) -> Option<Options<'_>> {
             "--errors-only" if !errors_only => errors_only = true,
             "--map" if map.is_none() => map = Some(Map::Source),
             "--map-detail" if map.is_none() => map = Some(Map::Detail),
+            "--max-sites" | "--max-memory" => limits.set(&arg[2..], args.next()?).ok()?,
             "--progress" if !progress => progress = true,
             "--costs" if costs.is_none() => {
                 costs =
@@ -237,6 +240,7 @@ fn options(args: &[String]) -> Option<Options<'_>> {
         json,
         errors_only,
         progress,
+        limits,
         costs,
         map,
         stdin,
@@ -436,6 +440,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         request_costs(path);
     }
+    options.limits.request();
     if options.progress {
         progress::ask();
     }

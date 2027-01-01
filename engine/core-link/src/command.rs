@@ -32,6 +32,7 @@ const FLAGS: &[(&str, Predicate)] = &[
             .any(|b| b.is_style(StyleId::CaretColor))
     }),
     ("--has-catalogs", |plan| plan.locale.is_some()),
+    ("--has-choice-keys", link::plan_uses_choice_keys),
     ("--has-clock", |plan| {
         // A sound has a time on the session's clock.
         !features::never_wakes(plan) || features::sounds_required(plan)
@@ -299,6 +300,7 @@ fn queries() -> String {
     let mut names: Vec<_> = FLAGS.iter().map(|&(name, _)| name).collect();
     names.extend(VALUES.iter().map(|&(name, _)| name));
     names.extend([
+        "--has-android-picture-cache=<app.json>",
         "--has-background-playback=<app.json>",
         "--has-clipboard-writer=<app.json>",
         "--has-sounds=<app.json>",

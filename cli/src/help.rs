@@ -71,15 +71,27 @@ pub fn verb(op: &OpSpec) -> String {
         None => out.push_str("Target: none.\n"),
     }
     if !op.args.is_empty() {
-        out.push_str("Arguments:\n");
+        let optional = op.args.iter().all(|a| !a.required);
+        out.push_str(if optional {
+            "Optional arguments:\n"
+        } else {
+            "Arguments:\n"
+        });
         for a in op.args {
-            let need = if a.required { "required" } else { "optional" };
             let head = if a.positional { "  <" } else { "  --" };
             out.extend([head, a.name]);
             if !a.positional {
                 out.extend([" <", a.kind.word()]);
             }
-            out.extend([">  ", need, ". ", a.help, "\n"]);
+            out.push_str(">  ");
+            if !optional {
+                out.push_str(if a.required {
+                    "required. "
+                } else {
+                    "optional. "
+                });
+            }
+            out.extend([a.help, "\n"]);
         }
     }
     if !op.flags.is_empty() {

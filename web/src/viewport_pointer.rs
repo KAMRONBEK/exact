@@ -33,13 +33,67 @@ pub(crate) struct Sheet {
     size_start: Option<usize>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Paint {
     pub sides: styles::Sides,
     pub blocks_ground: bool,
 }
 
+/// The two sheets can occur on opposite sides of the document defaults.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Published {
+    nodes: BTreeMap<u32, (String, Paint)>,
+    bindings: BTreeSet<u32>,
+    styles: Vec<(u32, u32, bool)>,
+    pointer: String,
+    sizes: String,
+}
+
+impl Published {
+    pub(crate) fn sheet(self) -> Result<Sheet, String> {
+        let mut sheet = Sheet {
+            bindings: self.bindings,
+            size_start: Some(self.pointer.len()),
+            css: self.pointer + &self.sizes,
+            ..Default::default()
+        };
+        for (site, (name, paint)) in self.nodes {
+            let marker = match name.as_str() {
+                "data-exact-pointer" => "data-exact-pointer",
+                "data-exact-size" => "data-exact-size",
+                _ => return Err("Invalid viewport marker in the request server".into()),
+            };
+            sheet.mark(site, marker, paint);
+        }
+        for (site, bit, default) in self.styles {
+            let style =
+                StyleId::from_bit(bit).ok_or("Invalid viewport style in the request server")?;
+            sheet.styles.insert((site, style), default);
+        }
+        Ok(sheet)
+    }
+}
+
 impl Sheet {
+    pub(crate) fn published(&self) -> Option<Published> {
+        let (pointer, sizes) = self.sheets();
+        (!self.nodes.is_empty()).then(|| Published {
+            nodes: self
+                .nodes
+                .iter()
+                .map(|(&id, &(name, paint))| (id, (name.into(), paint)))
+                .collect(),
+            bindings: self.bindings.clone(),
+            styles: self
+                .styles
+                .iter()
+                .map(|(&(site, style), &default)| (site, style.bit(), default))
+                .collect(),
+            pointer: pointer.into(),
+            sizes: sizes.into(),
+        })
+    }
+
     fn mark(&mut self, site: u32, name: &'static str, paint: Paint) -> &'static str {
         let (marker, all) = self.nodes.entry(site).or_insert((name, Paint::default()));
         all.sides |= paint.sides;

@@ -167,6 +167,15 @@ impl CollectionPlan {
 
     /// Open a paged envelope and return its settings beside the validated collection plan.
     pub fn decode_paged(bytes: &[u8], admission: Admission) -> Result<(Self, Paging), Error> {
+        Self::decode_paged_with(bytes, admission, Self::decode_served_extended)
+    }
+
+    /// Open a paged collection with the product's reader for the inner served envelope.
+    pub fn decode_paged_with(
+        bytes: &[u8],
+        admission: Admission,
+        read: fn(&[u8], Admission) -> Result<Self, Error>,
+    ) -> Result<(Self, Paging), Error> {
         let mut frame = Reader::new(bytes);
         if frame.bytes(4)? != MAGIC {
             return Err(PlanError::BadMagic.into());
@@ -194,7 +203,7 @@ impl CollectionPlan {
             return Err(PlanError::TrailingBytes(frame.remaining()).into());
         }
         // A paged envelope wraps a served form, never a projected origin order.
-        let mut plan = Self::decode_served_extended(served, admission)?;
+        let mut plan = read(served, admission)?;
         paging.validate(plan.plan(), plan.declaration())?;
         plan.paging = Some(Box::new(paging.clone()));
         Ok((plan, paging))

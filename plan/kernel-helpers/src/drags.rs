@@ -85,6 +85,20 @@ pub fn uses_knee_range(plan: &Plan) -> bool {
     })
 }
 
+/// A template can spell a range name even when an offset comes from live state.
+fn names_knee(plan: &Plan, binding: &BindingsRow) -> bool {
+    let name = timeline::RangeName::Knee.name();
+    exact_plan::bytecode::input_instructions(plan, &plan.code_at(binding.expr))
+        .flatten()
+        .filter(|i| i.op == exact_plan::Opcode::Str)
+        .any(|i| {
+            let text = plan.str(exact_plan::StrId(i.args[0] as u32));
+            // A range name precedes an offset. A guard can compare a state to "knee" alone.
+            text.split_inclusive(|c: char| c.is_ascii_whitespace())
+                .any(|part| part.len() > name.len() && part.trim_end().eq_ignore_ascii_case(name))
+        })
+}
+
 /// A timeline name can resolve to different sources as the tree changes.
 fn swipe_names(plan: &Plan, dragged: &BTreeSet<String>) -> BTreeSet<String> {
     let mut swipes = dragged.clone();
@@ -180,12 +194,18 @@ fn check_sources(
         }
         let mut knee = false;
         let valid = last_style(plan, &node, StyleId::AnimationRange).is_some_and(|b| {
-            all_words(plan, &b, |text| {
-                AnimationRange::parse(text).is_some_and(|range| {
+            let mut valid = true;
+            let closed = all_words(plan, &b, |text| {
+                valid &= AnimationRange::parse(text).is_some_and(|range| {
                     knee |= range.knee().is_some();
                     range.lengths().is_some() || range.knee().is_some()
-                })
-            })
+                });
+                true
+            });
+            if !closed {
+                knee |= names_knee(plan, &b);
+            }
+            closed && valid
         });
         if knee
             && !last_style(plan, &node, StyleId::AnimationTimeline)

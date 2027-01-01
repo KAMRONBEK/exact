@@ -23,6 +23,31 @@ fn typescript_cannot_import_a_call_that_needs_a_live_press() {
 }
 
 #[test]
+fn a_session_actor_cannot_open_a_picker() {
+    let app = App::new();
+    app.manifest(&json!({"app": {"id": "example.picker", "name": "Picker"},
+        "packages": ["@exact/photos"], "dataActor": {"scope": "session-reset", "sources": ["pick"]}}));
+    app.write(
+        "app.contract",
+        "component App:\n  resource photo = pick() as shape string else empty()\n  view:\n    text photo\n",
+    );
+    app.write(
+        "app.ts",
+        "import { pickMedia } from '@exact/photos';\nexport async function pick() { return String(await pickMedia()); }\n",
+    );
+    for host in ["android", "ios", "macos"] {
+        let error = refusal(&app, host).expect(host);
+        assert!(
+            error.contains("contract-ts-press")
+                && error
+                    .contains("`pickMedia` from `@exact/photos` must run directly from a press")
+                && error.contains("use `pickMedia` in an action in Contract"),
+            "{host}: {error}"
+        );
+    }
+}
+
+#[test]
 fn a_package_read_or_stream_belongs_in_a_resource() {
     let app = App::new();
     app.write(
@@ -63,11 +88,11 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
     std::fs::create_dir_all(app.0.join("modules/lens/web")).unwrap();
     app.write(
         "modules/lens/web/index.mjs",
-        "export async function* frames() {}",
+        "export async function* frames() {}\nexport async function measure() { return 1; }",
     );
     app.write(
         "modules/lens/module.contract",
-        "type Frame = { pixels: bytes }\nmodule:\n  stream frames: Frame lossless(2)\n  value last: number\n",
+        "type Frame = { pixels: bytes }\nmodule:\n  stream frames: Frame lossless(2)\n  value last: number\n  async measure() -> number\n",
     );
     for source in [
         "import { frames } from 'local/lens';\nexport const go = async () => { for await (const _ of frames()) return 1; };\n",
@@ -104,6 +129,19 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
             error.contains("`frames`") && error.contains("without collections"),
             "{error}"
         );
+    }
+    app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
+        "packages": ["local/lens"], "dataActor": {"scope": "session-reset", "sources": ["go"]}}));
+    app.write(
+        "app.contract",
+        "component App:\n  resource size = go() as shape number else empty()\n  view:\n    text `${size}`\n",
+    );
+    app.write(
+        "app.ts",
+        "import { measure } from 'local/lens';\nexport const go = async () => measure();\n",
+    );
+    for host in ["ios", "macos", "android", "linux", "web"] {
+        assert_eq!(refusal(&app, host), None, "{host}");
     }
     app.write(
         "app.ts",

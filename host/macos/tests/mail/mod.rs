@@ -1340,7 +1340,10 @@ fn motion_results() {
         false,
         "MotionResults",
         include_str!("motion-results.contract"),
-        include_str!("MotionResultsWindow.swift"),
+        concat!(
+            include_str!("MotionResultsWindow.swift"),
+            include_str!("../../../../apple/tool/tests/motion_ios/RepeatedEntries.swift")
+        ),
     );
 }
 

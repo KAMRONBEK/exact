@@ -21,7 +21,7 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
         PropId::Screenbrightness => Some("a number from 0 (the dimmest) to 1 (the brightest)"),
         PropId::LiftInset => Some("inset(<px>) with an optional round <px> radius"),
         PropId::LiftBackground => Some("auto, transparent, or an Exact background or grouped background role"),
-        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or a list of file types on iOS, macOS, Linux and the web"),
+        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or a list of file types on iOS, macOS, Linux, Windows and the web"),
         PropId::TextReservation => Some(r#"a list of strings, as in ["Hide", "Reveal character"]"#),
         PropId::DropReject => Some("a list of local item ids excluded by dropAccept"),
         PropId::NavigationDetent => Some("auto alone on an iOS popover for the system sheet heights, or space-separated large, medium, finite positive point heights, or percentages of the sheet's maximum height above 0% and at most 100%; fit-content alone or as fit-content large; otherwise ascending, point heights and percentages (or medium) not mixed, large last"),

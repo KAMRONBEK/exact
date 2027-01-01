@@ -27,7 +27,7 @@ final class ExactLocalAuthModule: ExactModule {
     if hold && args.secret == nil {
       throw ModuleCallError.invalidArgument(field: "hold", detail: "Name the held secret.")
     }
-    #if os(macOS)
+    #if os(macOS) || os(watchOS)
       if hold {
         throw ModuleCallError.invalidArgument(field: "hold", detail: "Only iOS holds a secret.")
       }

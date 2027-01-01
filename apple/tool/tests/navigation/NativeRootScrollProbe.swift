@@ -6,10 +6,16 @@ struct ExactSceneAuthored {
   static let displayNone: UInt32 = 1
   let node, state: UInt32
 }
+struct ExactSceneScrollPolicy {
+  let node: UInt32
+  let content_bottom: Float = 48
+  let vertical_bottom: Float = 40
+}
 struct Revision {
-  let header = (whole: 0, revision: 1)
+  var scroll_policies: [ExactSceneScrollPolicy] = []
+  var header = (whole: 0, revision: 1)
   let roles: [ExactSceneAuthored] = []
-  let removals: [ExactSceneRemoval] = []
+  var removals: [ExactSceneRemoval] = []
 }
 enum SceneTable: UInt32 {
   case node = 0
@@ -20,6 +26,7 @@ enum SceneTable: UInt32 {
   case nativeviewdata = 5
   case cliprect = 6
   case authored = 7
+  case scrollpolicy = 8
 }
 enum SceneKind: UInt32 { case button, field, box, image, text, nativeview }
 enum SceneRole: UInt32 {
@@ -101,6 +108,7 @@ final class Snapshot {
   var raw: UnsafeMutableRawPointer? = nil
   let header = (revision: UInt64(1), generation: UInt32(1))
   var entries: [ExactSceneEntry] = []
+  var policy: ExactSceneScrollPolicy?
   var chromes: [UInt32: ExactSceneChrome] = [:]
   var nodes: [UInt32: ExactSceneNode] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
@@ -118,7 +126,8 @@ final class Snapshot {
   func role(_ id: UInt32) -> SceneRole { .none }
   func nativeTarget(_ id: UInt32) -> NativeTarget? { nil }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    table == .chrome ? chromes[id] as? T : nil
+    if table == .scrollpolicy, policy?.node == id { return policy as? T }
+    return table == .chrome ? chromes[id] as? T : nil
   }
 }
 
@@ -184,6 +193,10 @@ private final class PanelInstance: ExactNativeInstance {
 private final class ScrollListInstance: ExactNativeInstance {
   let scroll = UIScrollView()
   override var view: ExactNativeView { scroll }
+  var released: [CGFloat] = []
+  override func destroy() {
+    released = [scroll.contentInset.bottom, scroll.verticalScrollIndicatorInsets.bottom]
+  }
 }
 
 private final class PlainBoxInstance: ExactNativeInstance {
@@ -263,6 +276,97 @@ private final class SpyScrollVC: UIViewController {
 @main
 @MainActor
 struct NativeRootScrollProbeMain {
+  static func checkBarSpace(_ check: (Bool, String) -> Void) {
+    let host = SessionView()
+    let snapshot = Snapshot()
+    let policy = ExactSceneScrollPolicy(node: 1)
+    host.snapshot = snapshot
+    let box = SceneNativeViewContainer(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+    defer { box.teardown() }
+    func mount(_ tag: String, accepted: Bool = true) {
+      try! box.configure(
+        nodeId: 1, payload: "listtest." + tag, sessionView: host, accepted: accepted)
+    }
+
+    mount("list")
+    let list = box.instance as! ScrollListInstance
+    let scroll = list.scroll
+    host.views[1] = box
+    func edges() -> [CGFloat] {
+      [scroll.contentInset.bottom, scroll.verticalScrollIndicatorInsets.bottom]
+    }
+    snapshot.policy = policy
+    settleBarSpaces(host, Revision(header: (whole: 1, revision: 1)))
+    check(edges() == [48, 40], "whole revision missed the bar")
+    for _ in 0..<3 {
+      scroll.contentInset.top = 10
+      scroll.verticalScrollIndicatorInsets.top = 0
+    }
+    check(edges() == [48, 40], "repeating a top inset added the bar twice")
+    let current = scroll.contentInset
+    scroll.contentInset = current
+    check(edges() == [48, 40], "copying the inset added the bar twice")
+    snapshot.policy = nil
+    let removal = ExactSceneRemoval(table: SceneTable.scrollpolicy.rawValue, key: 1)
+    settleBarSpaces(host, Revision(removals: [removal]))
+    check(edges() == [0, 0], "removed policy left the bar in place")
+    snapshot.policy = policy
+    settleBarSpaces(host, Revision(scroll_policies: [policy]))
+    check(edges() == [48, 40], "incremental revision missed the bar")
+
+    scroll.contentInset.bottom = 12
+    scroll.verticalScrollIndicatorInsets.bottom = 5
+    scroll.contentInset.bottom = 48
+    scroll.verticalScrollIndicatorInsets.bottom = 40
+    check(edges() == [96, 80], "the bar missed a change to the module's bottom insets")
+    scroll.contentInset.left = 10
+    check(edges() == [96, 80], "a left inset added the bar twice")
+    scroll.scrollIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: 12, right: 0)
+    box.setNeedsLayout()
+    box.layoutIfNeeded()
+    check(scroll.verticalScrollIndicatorInsets.bottom == 52, "layout missed the indicator inset")
+
+    scroll.contentInset.bottom = 7
+    mount("list\0{\"@exact:id\":\"other\"}", accepted: false)
+    check(list.released == [7, 12], "destroy saw the bar on replacement")
+    let replacement = box.instance as! ScrollListInstance
+    AppModuleHost.attached(to: host)?.applied(false)
+    check(replacement.released == [0, 0], "destroy saw the bar on rejection")
+
+    mount("plain")
+    let widget = box.instance as! PlainBoxInstance
+    let holder = UIView()
+    widget.box.addSubview(holder)
+    box.layoutIfNeeded()
+    func replace() {
+      widget.nominated?.removeFromSuperview()
+      let next = UIScrollView()
+      widget.nominated = next
+      holder.addSubview(next)
+    }
+    weak var old: UIScrollView?
+    autoreleasepool {
+      replace()
+      box.layoutIfNeeded()
+      check(widget.nominated?.contentInset.bottom == 48, "missed late nested scroll view")
+      box.setNeedsLayout()
+      box.layoutIfNeeded()
+      old = widget.nominated
+      replace()
+    }
+    check(old == nil, "the old scroll view survived replacement")
+    box.layoutIfNeeded()
+    check(widget.nominated?.contentInset.bottom == 48, "a fresh scroll view missed the bar")
+    let last = widget.nominated!
+    last.removeFromSuperview()
+    widget.nominated = nil
+    box.layoutIfNeeded()
+    check(last.contentInset.bottom == 0, "the removed scroll view kept the bar")
+    replace()
+    box.layoutIfNeeded()
+    check(widget.nominated?.contentInset.bottom == 48, "missed a returning nested scroll view")
+  }
+
   static func main() async {
     func afterLayout() async {
       await withCheckedContinuation { done in
@@ -654,6 +758,7 @@ struct NativeRootScrollProbeMain {
       check(menu != nil && box?.instance === menu, "ordinary update replaced the menu")
     }
 
+    checkBarSpace(check)
     if failures.isEmpty {
       print("NATIVE_ROOT_SCROLL_PASSED")
       exit(0)

@@ -12,9 +12,9 @@ pub fn try_headless_background() -> Result<bool, String> {
 
 #[cfg(feature = "account")]
 pub mod account;
-#[cfg(any(
-    feature = "desktop-app-code",
-    all(feature = "app-code", any(feature = "queries", feature = "origin"))
+#[cfg(all(
+    feature = "app-code",
+    any(feature = "commands", feature = "queries", feature = "origin")
 ))]
 pub mod app_code;
 mod details;

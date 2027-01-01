@@ -1,4 +1,5 @@
 pub const PACKAGE_ID: &str = "@exact/passkeys";
+pub const WATCHOS: (&str, &[&str]) = (PACKAGE_ID, &[PROBE, SUPPORTED]);
 pub const PROBE: &str = "getClientCapabilities";
 pub const CAPABILITIES: &str = "capabilities";
 pub const DETAILS: &str = "details";

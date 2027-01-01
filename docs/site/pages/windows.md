@@ -104,12 +104,9 @@ component App:
         button "Close without saving" press=discard
 ```
 
-On macOS and Linux, a root component can ask whether any mounted editor has a pending save. Declare the Boolean under `collect:` and read it in the action bound to `beforeunload`. Each editor reports a Boolean expression of its own state, props or mutation status. Read layout in an action and save the result in state before reporting it.
+On the web, macOS and Linux, a root component can ask whether any mounted editor has a pending save. Declare the Boolean under `collect:` and read it in the action bound to `beforeunload`. Each editor reports a Boolean expression of its own state, props or mutation status. Read layout in an action and save the result in state before reporting it.
 
 ```contract
-routes nav:
-  home "/"
-
 source save() -> bool:
   url "https://example.org/save"
   method "POST"
@@ -120,11 +117,8 @@ component App:
   action before:
     if saving:
       preventDefault()
-  action another:
-    openWindow("/", reuse=false)
   view:
     column beforeunload=before:
-      button "New window" press=another
       Editor()
 
 component Editor:
@@ -143,7 +137,9 @@ Put `report:` on the component that owns the list. A component inside a `for` ro
 
 With no reports, `saving` is false. Visits to the same address count separately. A sheet covering an editor or a switch to another tab keeps the editor's report while it stays mounted. Popping the page removes its report as soon as navigation commits. If a write must block Quit after the page is gone, let the app own the write.
 
-On macOS, each standalone window reads only its own editors' reports. Close asks just that window. Quit asks each window in turn, including hidden windows. If the app uses `cancelClose()`, a veto pauses Quit. Call `close()` to continue to the next window or `cancelClose()` to stop Quit and leave the windows open. While Quit waits for an answer, other windows ignore Close and `close()`. Without `cancelClose()`, the first veto stops Quit.
+On the web, the browser decides whether to show a confirmation prompt. Each browser tab reads only the editors mounted in its own page.
+
+On macOS, each standalone window reads only its own editors' reports, even when you open the same route twice with `openWindow("/", reuse=false)`. Close asks just that window. Quit reviews the windows open when Quit begins, including hidden windows. A window opened while another window is deciding gets no review on that attempt. If the app uses `cancelClose()`, a veto pauses Quit. Call `close()` to continue to the next window or `cancelClose()` to stop Quit and leave the windows open. While Quit waits for an answer, other windows ignore Close and `close()`. Without `cancelClose()`, the first veto stops Quit.
 
 `exact check macos` refuses the listener in an app with a collection, an account, a `workspace`, an embedded route such as `route-panel`, or `host.macos.document`, or one that calls `restartSession`. The close button and ⌘W ask before hiding a window kept by `keepRunning` or a status item. Calling `hideWindow()` directly skips the question. ⌘Q and Quit from the Dock ask even when the window is hidden. A veto brings the window back.
 

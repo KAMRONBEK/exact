@@ -15,7 +15,15 @@ pub struct LineInk {
     pub offset: Option<f32>,
 }
 
-/// Only the scene of a build whose app colours or moves such a line carries these.
+/// The line around the letters of a text, half of it outside them. All letters are over it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stroke {
+    pub width: f32,
+    pub colours: [u32; 2],
+}
+
+/// Only the scene of a build whose app colours or moves such a line, or draws one around letters, carries
+/// these.
 #[cfg(any(
     exact_text_line_ink,
     not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
@@ -23,7 +31,7 @@ pub struct LineInk {
 mod read {
     use super::*;
     use crate::hidden;
-    use exact_scene::{Text, TextLineInk};
+    use exact_scene::{Text, TextLineInk, TextStroke};
 
     /// Those of a paragraph whose lines hold `source`, in the order of its words. The last is the
     /// paragraph's own, for words that are in none of its runs.
@@ -39,6 +47,14 @@ mod read {
             out.clear();
         }
         out
+    }
+
+    pub(crate) fn stroke(s: &Snapshot, node: u32) -> Option<Stroke> {
+        let (row, _) = s.row::<TextStroke>(node)?;
+        Some(Stroke {
+            width: row.width,
+            colours: [row.light, row.dark],
+        })
     }
 
     fn runs(s: &Snapshot, node: u32, source: &str, at: &mut usize, out: &mut Vec<LineInk>) {
@@ -67,16 +83,20 @@ mod read {
     }
 }
 
-#[cfg(any(
-    exact_text_line_ink,
-    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
-))]
-pub(crate) use read::line_inks;
-
 #[cfg(not(any(
     exact_text_line_ink,
     not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
 )))]
-pub(crate) fn line_inks(_: &Snapshot, _: u32, _: &str) -> Vec<LineInk> {
-    vec![]
+mod read {
+    use super::*;
+
+    pub(crate) fn line_inks(_: &Snapshot, _: u32, _: &str) -> Vec<LineInk> {
+        vec![]
+    }
+
+    pub(crate) fn stroke(_: &Snapshot, _: u32) -> Option<Stroke> {
+        None
+    }
 }
+
+pub(crate) use read::{line_inks, stroke};

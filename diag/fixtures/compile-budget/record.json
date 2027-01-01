@@ -1,0 +1,48 @@
+{
+  "id": "compile-budget",
+  "class": "finding",
+  "severity": "error",
+  "message": "Compilation stopped at phase=expand pass=0 with expansion sites observed=2 limit=1 unit=sites. Component sites Line=1. Reduce repeated content or raise --max-sites (compiler.maxSites in app.json).",
+  "range": {
+    "file": "app.contract",
+    "start": 76,
+    "end": 80,
+    "line": 7,
+    "column": 5
+  },
+  "lost": null,
+  "expected": null,
+  "actual": null,
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Explain the compiler budget",
+      "applicability": "none",
+      "action": {
+        "kind": "command",
+        "argv": [
+          "exact",
+          "explain",
+          "compile-budget"
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#compile-budget",
+  "consequences": [],
+  "budget": {
+    "phase": "expand",
+    "pass": 0,
+    "metric": "sites",
+    "unit": "sites",
+    "observed": 2,
+    "limit": 1,
+    "components": [
+      {
+        "name": "Line",
+        "sites": 1
+      }
+    ]
+  }
+}

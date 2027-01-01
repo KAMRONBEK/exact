@@ -544,10 +544,9 @@ pub(super) fn select_opt_in_hosts(
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
         native_controllers: own.packages.may_embed_controller(),
-        widget_back: !canvas
-            && (resident || exact_core_plan::back_guards_required(plan))
-            && own.packages.may_supply_history()
-            && (resident || selection::uikit_navigation_chrome(plan)),
+        widget_back: selection::widget_back(plan, canvas, resident)
+            && own.packages.may_supply_history(),
+        bar_space: own.packages.views && selection::bar_space(plan, canvas, reloadable),
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
         sized_select: reloadable
@@ -578,6 +577,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.widget_back, "native-views/WidgetBack");
+    sources.swift(hooks.bar_space, "native-views/BarSpace");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     hooks.select_push =
@@ -897,6 +897,7 @@ pub(super) fn host_defines(
         (flags.authored_inert, "AUTHORED_INERT"),
         (hooks.colour_scopes, "COLOUR_SCOPES"),
         (hooks.uniform, "UNIFORM"),
+        (hooks.uniform, "TURNED_PICTURES"),
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),

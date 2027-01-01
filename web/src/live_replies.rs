@@ -64,7 +64,7 @@ pub(crate) type ReaderFiles = Arc<Mutex<BTreeMap<String, &'static [u8]>>>;
 pub(crate) struct Replies {
     pub live: bool,
     pub editor: bool,
-    styled: bool,
+    pub(crate) styled: bool,
     pub handle_sites: BTreeSet<usize>,
     /// A field draws atoms.
     pub atoms: bool,
@@ -77,10 +77,10 @@ pub(crate) struct Replies {
     pub(crate) icons: BTreeSet<String>,
     pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
-    reader_inputs: HashSet<Code>,
-    sends: bool,
+    pub(crate) reader_inputs: HashSet<Code>,
+    pub(crate) sends: bool,
     // Baking an earlier app resource can change the request index of a stream.
-    streams: BTreeMap<StrId, contract::ResolvedStream>,
+    pub(crate) streams: BTreeMap<StrId, contract::ResolvedStream>,
     /// The Wasm readers that the documents of a site share, by their published paths. Without
     /// it, each script contains its reader.
     pub files: Option<ReaderFiles>,

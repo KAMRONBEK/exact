@@ -14,7 +14,7 @@ use exact_module_schema::local::media;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow};
 use std::collections::BTreeSet;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Media {
     pub(crate) enabled: bool,
     pub(crate) recorded: Recorded,
@@ -322,7 +322,9 @@ pub(crate) struct Needs {
     pub(crate) recorded: Recorded,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub(crate) struct Recorded {
     time: bool,
     duration: bool,

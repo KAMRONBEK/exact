@@ -1,0 +1,4 @@
+component App:
+  resource greeting = hello() as shape string
+  view:
+    text greeting

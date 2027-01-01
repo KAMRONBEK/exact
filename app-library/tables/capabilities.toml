@@ -2169,7 +2169,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts canno
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2179,7 +2179,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2189,7 +2189,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2199,7 +2199,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2209,7 +2209,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2219,7 +2219,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2229,7 +2229,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "The Swift service program has not been verified on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2270,7 +2270,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does 
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2280,7 +2280,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2290,7 +2290,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2300,7 +2300,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2310,7 +2310,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2320,7 +2320,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2330,7 +2330,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "The Swift service program has not been verified on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2379,7 +2379,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "app.ts exact:secret i
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2389,7 +2389,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2399,7 +2399,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2409,7 +2409,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2419,7 +2419,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2429,7 +2429,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2439,7 +2439,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "The Swift service program has not been verified on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2488,7 +2488,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts has n
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2498,7 +2498,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2508,7 +2508,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2518,7 +2518,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2528,7 +2528,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2538,7 +2538,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2548,7 +2548,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "The Swift service program has not been verified on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2593,7 +2593,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "app.ts uses @exact/ba
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2603,7 +2603,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2613,7 +2613,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2623,7 +2623,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2633,7 +2633,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2643,7 +2643,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2653,7 +2653,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "The Swift service program has not been verified on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
@@ -2698,7 +2698,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts retur
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2708,7 +2708,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2718,7 +2718,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2728,7 +2728,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2738,7 +2738,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2748,7 +2748,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2758,7 +2758,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2807,7 +2807,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does 
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2817,7 +2817,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2827,7 +2827,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2837,7 +2837,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2847,7 +2847,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2857,7 +2857,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2867,7 +2867,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2920,7 +2920,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does 
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2930,7 +2930,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2940,7 +2940,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2950,7 +2950,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2960,7 +2960,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2970,7 +2970,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -2980,7 +2980,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::li
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
@@ -3029,7 +3029,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts expos
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
 ios = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/ws_tests.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
@@ -3039,7 +3039,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/ws_tests.rs:
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
 ios = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/ws_tests.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
@@ -3049,7 +3049,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/ws_tests.rs:
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
 ios = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/ws_tests.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
@@ -3059,7 +3059,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/ws_tests.rs:
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
 ios = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/ws_tests.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
@@ -3069,7 +3069,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/ws_tests.rs:
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
 ios = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/ws_tests.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
@@ -3079,7 +3079,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
 ios = { status = "works", tests = ["apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/src/library_http/ws_tests.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
@@ -3089,7 +3089,7 @@ windows = { status = "works", tests = ["host/linux/src/library_http/ws_tests.rs:
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/ws_tests.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
@@ -3134,7 +3134,7 @@ windows = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP
 hostless = { status = "works" }
 macos = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 ios = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
@@ -3144,7 +3144,7 @@ windows = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::st
 hostless = { status = "works" }
 macos = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 ios = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
@@ -3154,7 +3154,7 @@ windows = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::st
 hostless = { status = "works" }
 macos = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 ios = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
@@ -3164,7 +3164,7 @@ windows = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::st
 hostless = { status = "works" }
 macos = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 ios = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
@@ -3174,7 +3174,7 @@ windows = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::st
 hostless = { status = "works" }
 macos = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 ios = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
@@ -3184,7 +3184,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
 ios = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml"] }
@@ -3194,7 +3194,7 @@ windows = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::st
 hostless = { status = "works" }
 macos = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
 ios = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
@@ -3703,7 +3703,7 @@ windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::
 hostless = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules and Rust query crates." }
 macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules and host.macos.store on macOS." }
 ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules and Rust query crates on iOS." }
-watchos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules on watchOS." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside native modules and Rust query crates on Android." }
 web = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside web modules app-sources." }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
@@ -3946,7 +3946,7 @@ windows = { status = "works", tests = ["host/windows/app/tests/http.rs::seeded_a
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -3956,7 +3956,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -3966,7 +3966,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -3976,7 +3976,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -3986,7 +3986,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -3996,7 +3996,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4006,7 +4006,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "app-library/build/src/swift_android_tests.rs::swift_android_local_package_swift_and_cxx_and_armv7", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
@@ -4051,7 +4051,7 @@ windows = { status = "refused", sentence = "TypeScript runs in a sandbox without
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh", "android/hybrid/tests/jvm/library_services.rs::library_services_kotlin_teardown_cancellation_and_rotation"] }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4061,7 +4061,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh", "android/hybrid/tests/jvm/library_services.rs::library_services_kotlin_teardown_cancellation_and_rotation"] }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4071,7 +4071,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh", "android/hybrid/tests/jvm/library_services.rs::library_services_kotlin_teardown_cancellation_and_rotation"] }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4081,7 +4081,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh", "android/hybrid/tests/jvm/library_services.rs::library_services_kotlin_teardown_cancellation_and_rotation"] }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4091,7 +4091,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh", "android/hybrid/tests/jvm/library_services.rs::library_services_kotlin_teardown_cancellation_and_rotation"] }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4101,7 +4101,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4111,7 +4111,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_platform_main_thread_borrows_host_handles_on_main_thread"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_platform_main_thread_borrows_host_handles_on_main_thread"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_platform_main_thread_borrows_host_handles_on_main_thread"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
@@ -4152,7 +4152,7 @@ windows = { status = "gap", date = "2026-12-31", reason = "Ordinary app.ts witho
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4162,7 +4162,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4172,7 +4172,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4182,7 +4182,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4192,7 +4192,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4202,7 +4202,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4212,7 +4212,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
@@ -4253,7 +4253,7 @@ windows = { status = "gap", date = "2026-12-31", reason = "app.ts relies on Cont
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4263,7 +4263,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4273,7 +4273,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4283,7 +4283,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4293,7 +4293,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4303,7 +4303,7 @@ windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Pyt
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
@@ -4313,7 +4313,7 @@ windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_
 hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
-watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }

@@ -39,6 +39,9 @@ impl Crossing {
 pub(in crate::desktop) struct Queue {
     pending: RefCell<Vec<Box<dyn FnOnce(Option<&gdk::Event>)>>>,
     listening: Cell<bool>,
+    /// Whether the window tells the listeners around a press of it first.
+    #[cfg(feature = "commands")]
+    pub early: Cell<bool>,
 }
 
 impl Queue {

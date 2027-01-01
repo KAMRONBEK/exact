@@ -1,8 +1,7 @@
 // A page rendered for a request, which the browser takes over with its answers (LLP 1153.004 §8).
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
-import {createHash} from 'node:crypto';
-import {mkdtempSync, readFileSync, realpathSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -17,13 +16,6 @@ const listen = async handler => {
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   return {server, origin: 'http://127.0.0.1:' + server.address().port};
 };
-
-/** The sources of the publisher's own policy: the page's inline scripts, files and view modules. */
-function policy(html) {
-  const scripts = html.matchAll(/<script(?![^>]*application\/json)[^>]*>([^]*?)<\/script>/g);
-  const digest = text => `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
-  return "script-src 'self' blob: 'wasm-unsafe-eval' " + Array.from(scripts, ([, text]) => digest(text)).join(' ');
-}
 
 beforeAll(async () => {
   work = realpathSync(mkdtempSync(join(tmpdir(), 'exact-request-adoption-')));
@@ -46,7 +38,10 @@ beforeAll(async () => {
     if (pathname === '/picture.svg') return void response.writeHead(200, {'content-type': 'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
     if (!file) return void response.writeHead(404).end();
     const read = name => edit(readFileSync(join(work, name), 'utf8'));
-    response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy(read(join(kind, published)))});
+    const policies = JSON.parse(readFileSync(join(work, kind + '-policies.json'), 'utf8'));
+    const policy = policies[published];
+    assert.ok(policy, kind + ' needs a recorded policy for ' + published);
+    response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy});
     const html = read(file);
     if (!paused(kind)) return void response.end(html);
     const cut = html.indexOf('<script type="application/json" data-exact-answers');
@@ -69,6 +64,10 @@ async function visit(check, {scripts = true, session = 'component', page: docume
   try {
     const page = await context.newPage(), errors = [];
     page.on('pageerror', error => errors.push(String(error)));
+    await page.addInitScript(() => {
+      window.blocked = [];
+      document.addEventListener('securitypolicyviolation', event => window.blocked.push(event.effectiveDirective));
+    });
     // The parser has closed the heading, and no script of the page has run.
     await page.addInitScript(() => new MutationObserver((_, observer) => {
       const heading = document.querySelector('h1');
@@ -77,7 +76,12 @@ async function visit(check, {scripts = true, session = 'component', page: docume
     const reads = (id, text) => page.waitForFunction(([id, text]) =>
       document.querySelector(`[data-testid="${id}"]`)?.textContent === text, [id, text], {timeout: 5000});
     await page.goto(site.origin + address, {waitUntil: paused(session) ? 'commit' : 'networkidle'});
+    const checkPolicy = async () => {
+      assert.deepEqual(await page.evaluate(() => window.blocked), [], 'the published policy blocked a resource');
+    };
+    if (!paused(session)) await checkPolicy();
     await check(page, reads, resume);
+    if (paused(session)) await checkPolicy();
     assert.deepEqual(errors, []);
   } finally {
     resume();
@@ -378,6 +382,18 @@ test('a page keeps the answer of its host, and only a refresh or another visit c
   await reads('title', 'Browser 7');
 }, details), 30000);
 
+test('a wrong hash in the published policy blocks a script and fails the visit', async () => {
+  const file = join(work, 'public-policies.json'), original = readFileSync(file, 'utf8');
+  const policies = JSON.parse(original), route = 'routes/1.html';
+  policies[route] = policies[route].replace(/'sha256-[^']+'/, "'sha256-" + 'A'.repeat(43) + "='");
+  try {
+    writeFileSync(file, JSON.stringify(policies));
+    await assert.rejects(visit(() => {}, details), /the published policy blocked a resource/);
+  } finally {
+    writeFileSync(file, original);
+  }
+}, 30000);
+
 test('a mixed page keeps the public answer and reads notification status on the list', () => visit(async (page, reads) => {
   assert.equal(await page.evaluate(() => window.first.text), 'Host 7');
   await reads('title', 'Host 7');
@@ -517,19 +533,15 @@ for (const [what, seed, address, session] of [
   }, {seed, address, session}), 30000);
 }
 
-const patched = (from, to) => html => {
-  assert.ok(html.includes(from), 'the seed finds its text');
-  return html.replace(from, to);
-};
-for (const [what, seed, why] of [
-  ['the answers left out', html => html.replace(/<script type="application\/json" data-exact-answers[^]*?<\/script>/, ''), /asks for nothing/],
-  ['a view mounted anew', patched('readAnswers();', 'readAnswers();r.replaceChildren(...[...r.children].map(n=>n.cloneNode(true)));'), /keeps its nodes/],
-]) {
-  test('the seed "' + what + '" is refused', () => visit(async (page, reads) => {
-    await assert.rejects(opens(page, reads), why);
-    if (why.source.includes('nothing')) assert.equal(asked.length, 2);
-  }, {seed}), 30000);
-}
+test('the seed "the answers left out" is refused', () => visit(async (page, reads) => {
+  await assert.rejects(opens(page, reads), /asks for nothing/);
+  assert.equal(asked.length, 2);
+}, {seed: html => html.replace(/<script type="application\/json" data-exact-answers[^]*?<\/script>/, '')}), 30000);
+
+test('the seed "a view mounted anew" is refused', () => visit(async (page, reads) => {
+  await page.locator('h1').evaluate(node => node.replaceWith(node.cloneNode(true)));
+  await assert.rejects(opens(page, reads), /keeps its nodes/);
+}), 30000);
 
 test('the seed "a read that does not find its answer" calls app.ts', () => visit((_, reads) => reads('title', 'Browser 7'),
-  {...details, seed: text => text.replace('url:row.signature??row.lastKey', 'url:0')}), 30000);
+  {...details, seed: text => text.replace(String.raw`"[\"7\"]":`, String.raw`"[\"8\"]":`)}), 30000);

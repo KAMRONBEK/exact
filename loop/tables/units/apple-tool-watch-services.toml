@@ -1,0 +1,29 @@
+check = "cargo test -p exact-apple-tool --lib -- --ignored --test-threads=1 watch_suite watch_release_without_services watch_names_a_package_it_cannot_link"
+gate = false
+platform = "macos"
+package = "exact-apple-tool"
+exclusive = ["simulator", "build:apple-session"]
+builds = "Build the Watch app code libraries, the Watch session archives and the signed simulator apps with Xcode."
+requires = ["command -v bun", "xcrun --find simctl", "xcrun --find swiftc", "xcrun --sdk watchsimulator --show-sdk-path"]
+paths = [
+    "app-library",
+    "apple/image-pipeline",
+    "apple/include",
+    "apple/native-views",
+    "apple/src",
+    "apple/stamp",
+    "apple/tool/src",
+    "apple/tool/tests/fixtures",
+    "apple/transport",
+    "apple/watch",
+    "contract",
+    "engine",
+    "modules/apple-runtime",
+    "modules/packages",
+    "modules/registry",
+    "modules/schema",
+    "plan",
+    "services",
+    "tools/browser/app.schema.json",
+]
+reason = "One Watch Simulator runs the compiled service programs in seven languages and exercises every linked package. Release links cover the package providers together, an entry with no services and shared code with a phone-only call."

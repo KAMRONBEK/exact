@@ -364,6 +364,7 @@ pub type RegionShape = fn(
         Option<crate::StyleColumn>,
     )>,
     Option<&'static crate::ColumnLink>,
+    &mut dyn FnMut(exact_plan::BindingsId, &'static str),
 ) -> Result<(), &'static str>;
 
 /// The entries that keep a keyed region's rows one occurrence at a time.

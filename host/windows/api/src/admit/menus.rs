@@ -32,10 +32,12 @@ pub(super) struct Menus<'a> {
     page: BTreeSet<&'a str>,
     /// A menu row names this submenu.
     submenus: BTreeSet<&'a str>,
-    /// An opener in the page or an action computes the name, as each row of a list does.
+    /// An opener in the page computes the name, as each row of a list does.
     computed: bool,
     /// The menus and panels that buttons on the page and actions can open.
     roots: BTreeSet<NodesId>,
+    /// Whether an action opens a popover by a computed name.
+    commanded: bool,
 }
 
 fn bound(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
@@ -105,7 +107,7 @@ impl<'a> Menus<'a> {
         for command in popover_commands(plan).iter().filter(|c| !c.hides) {
             match command.target {
                 Some(id) => drop(menus.page.insert(id)),
-                None => menus.computed = true,
+                None => menus.commanded = true,
             }
         }
         for (index, node) in plan.nodes.iter().enumerate() {
@@ -130,8 +132,13 @@ impl<'a> Menus<'a> {
         self.roots.contains(&root)
     }
 
-    /// Whether a button opens the menu of this element.
+    /// Whether a button or an action opens the popover of this element.
     fn opens(&self, plan: &Plan, node: &NodesRow) -> bool {
+        self.names(plan, node) || self.commanded && bound(plan, node, PropId::Id)
+    }
+
+    /// The same without the computed names in actions, which open no hint.
+    fn names(&self, plan: &Plan, node: &NodesRow) -> bool {
         match literal(plan, node, PropId::Id) {
             Some(id) => {
                 self.icons.contains(id)
@@ -245,7 +252,7 @@ impl Report<'_> {
             let opens = menus.opens(plan, node)
                 || text(PropId::SemanticTag) == Some("dialog") && bound(plan, node, PropId::Id);
             match () {
-                _ if tip && !menus.opens(plan, node) => None,
+                _ if tip && !menus.names(plan, node) => None,
                 _ if shared(id) => Some(SHARED),
                 _ if nested && !submenu => Some(NESTED),
                 _ if system && opens => None,

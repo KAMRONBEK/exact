@@ -47,6 +47,7 @@ struct Legacy {
 /// Use the same keys and slot types as the page that will restore the settings.
 pub struct TestSettings {
     pub plan: Box<exact_plan::Plan>,
+    pub aliases: Vec<(String, String)>,
     /// The `auth.web` of the published manifest.
     pub(crate) auth: Option<contract::WebAuth>,
     /// The resources that `event_streams` of the published manifest names.

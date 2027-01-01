@@ -28,6 +28,7 @@ pub(crate) struct Census {
         Box<exact_plan::Plan>,
         Option<contract::WebAuth>,
         Vec<String>,
+        Vec<(String, String)>,
     )>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
@@ -184,7 +185,7 @@ pub(crate) struct Census {
     pub mixed: bool,
     /// The routes with a document whose script runs turns (`Page::turns`).
     pub(crate) scripted: BTreeSet<usize>,
-    expected: BTreeSet<String>,
+    pub(crate) expected: BTreeSet<String>,
     pub emitted_handlers: usize,
     pub emitted: BTreeMap<String, BTreeSet<&'static str>>,
     /// The handler records of the document being projected; `emitted` holds every document's.
@@ -321,6 +322,7 @@ impl Census {
             deferred_route_hrefs,
             route_launch,
             development,
+            dev_previews,
             session_selection,
             prepare_requests,
             title,

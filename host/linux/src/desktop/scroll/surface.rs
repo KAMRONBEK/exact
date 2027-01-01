@@ -115,6 +115,7 @@ fn plain(c: &Control) -> bool {
         && !c.meta.mouse_press
         && !c.meta.has_hover
         && !layers::hears_pointer(&c.meta)
+        && !layers::captures(&c.meta)
         && inline::parts(c).is_none()
         && !layers::asks_context(&c.meta)
         && !c.meta.has_gesture

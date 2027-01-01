@@ -155,7 +155,8 @@ impl Product {
             wakes,
             read: CollectionPlan::decode_flat,
             product_links: ProductLinks {
-                collection: CollectionLinks::FLAT,
+                // Later windows reopen the envelope with the archive's table selection.
+                collection: const { CollectionLinks::FLAT.with_resource_pages() },
                 writer: None,
             },
         }
@@ -174,7 +175,7 @@ impl Product {
     fn select_projected(&mut self, collection: CollectionLinks) {
         self.read = CollectionPlan::decode;
         self.product_links = ProductLinks {
-            collection,
+            collection: collection.with_resource_pages(),
             writer: ProjectedOrigin::LINKS,
         };
     }

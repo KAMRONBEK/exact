@@ -46,9 +46,30 @@ app’s HTTP client. One fetch may serve several callers. A reset or a fault tha
 every outstanding exchange. The runtime checks the instance on each
 completion. An app with signed updates cannot bind this list.
 
-Run the [sign-in and live resource examples](../android/hybrid/tests/data_actor.rs)
-through the Android session and inspect the deltas sent to the view with
-`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --test all data_actor`.
+The window owner sends the module calls of the actor to Kotlin, through the
+queue that the other calls of `app.ts` use. A call belongs to the realm, because
+several sources can await the same promise. It therefore continues when its first
+caller leaves. Each ticket carries the realm number. When a reset or fault
+retires the realm, the worker advances that number before waking the owner.
+The owner checks it before passing a call to Kotlin or accepting a reply,
+even while the retirement event is queued. It cancels only calls Kotlin
+received. An empty reply rejects the shared promise with `targetGone`.
+Operations that require a press to present a screen belong in Contract.
+The compiler refuses their TypeScript imports by name.
+
+The APK links actor module tickets, cancellations and ownership checks only
+when Kotlin providers are staged and the TypeScript bundle exports
+`__exactLocalPump`. A call from Contract alone needs only the providers.
+
+Ibex records the request counter after module initialization and its microtasks,
+just before it invokes the source, and again when the source first waits or
+returns. Only requests issued between those points carry the press that started
+the mutation. The build refuses module streams in the actor’s TypeScript bundle.
+
+With `exact-ts-build` and its TypeScript tools installed, run the
+[Android session tests](../android/hybrid/tests/data_actor.rs), including the
+generated bindings for `@exact/location` and `@exact/clipboard`, with
+`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_upload --cfg exact_app_download --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all -- data_actor:: --include-ignored`.
 
 #### One Apple actor per session between navigation resets
 
@@ -146,10 +167,16 @@ collection, `exact-linux-origin-script-actor`, so the other presenters link none
 this. Beside compiled app code or packages the build links the actor into the app's
 program. There the window hands each call to the part that owns its source. The
 packages answer both the actor and the other sources of `app.ts` through one gate,
-and a reset or the end of the window cancels what the actor asked of them. A live
+and a reset or the end of the window cancels what the actor asked of them.
+A document store answers its own sources on the window's worker, and the actor keeps
+its thread. The presenters of documents and of signed updates link the actor with the
+feature `script-actor` and end their protocol with `+client`, so a build can name what
+is missing. The actor's presenter names drags with `+transfers`. An update at the next
+launch opens the signed `app.ts` in the same windows as an unsigned app. Live updates
+replace the view in an open window, where the client of the earlier code would
+outlive it, so the build refuses them beside an actor. A live
 activity and a drawing presenter have windows that run no `app.ts`. The build refuses
-these by name, and signed updates, an account's collection, a Rust query worker, a
-document store and drags.
+these by name, and an account's collection and a Rust query worker.
 
 `exact test` runs the actor too, on the one thread of the session's
 TypeScript functions. A test step plays the network, so a held request leaves

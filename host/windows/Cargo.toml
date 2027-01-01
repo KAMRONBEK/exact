@@ -357,6 +357,17 @@ controls = [
     "windows/Win32_Storage_FileSystem", "windows-sys/Win32_System_Registry",
     "windows-sys/Win32_UI_Controls_Dialogs",
 ]
+# Files, text and links from another application (LLP 1263.003).
+drops = [
+    "controls",
+    "clipboard-paste",
+    "dep:exact-core-engine",
+    "dep:windows-core",
+    "display/drop-targets",
+    "windows/Win32_System_Com_StructuredStorage",
+    "windows/Win32_System_SystemServices",
+    "windows/Win32_UI_Shell",
+]
 toggles = ["display/toggles"]
 reorder-steps = ["display/reorder-steps"]
 before-unload = ["exact-core-plan/before-unload"]

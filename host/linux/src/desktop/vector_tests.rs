@@ -24,7 +24,8 @@ pub(in crate::desktop) fn open(source: &str) -> (crate::Host, Catalogue) {
 
 fn graphics(host: &crate::Host, catalogue: &Catalogue) -> HashMap<u32, Graphic> {
     let rows = &host.media.as_deref().unwrap().drawings;
-    resolve(host.snapshot(), catalogue, rows).unwrap()
+    let palettes = host.palette().each(host.snapshot(), host.companion());
+    resolve(host.snapshot(), catalogue, rows, palettes).unwrap()
 }
 
 /// The bytes of the one drawing in a window, on white.
@@ -70,6 +71,43 @@ fn a_loop_paints_the_items_it_has_now_and_no_others() {
         assert!(shown != before, "each state differs from the one before");
         before = shown;
     }
+}
+
+#[test]
+fn a_drawing_takes_the_system_colours_around_it() {
+    let (host, catalogue) = open(
+        r##"component App:
+  state picked = true
+  view:
+    column:
+      column color=(picked ? "SelectedItemText" : "#112233"):
+        svg testId="selected" width=24 height=24 viewBox="0 0 24 24" fill="none" stroke="currentColor":
+          path d="M4 6h16"
+      column accent-color="#8844cc" color=(picked ? "AccentColor" : "#112233"):
+        svg testId="accent" width=24 height=24 viewBox="0 0 24 24" fill="currentColor":
+          path d="M4 6h16v4z"
+"##,
+    );
+    let graphics = graphics(&host, &catalogue);
+    let inks = |id: &str| {
+        let graphic = &graphics[&host.find(id).unwrap()];
+        let shape = graphic.record.nodes[0].shape.as_ref().unwrap();
+        [shape.fill, shape.stroke].map(|paint| {
+            let ink = |dark| graphic.source(paint, dark, gdk::RGBA::BLACK);
+            [ink(false), ink(true)]
+        })
+    };
+    let role = |dark| {
+        let palette = crate::paint::Palette {
+            dark,
+            ..host.palette()
+        };
+        palette.role(exact_scene::ColourRole::SelectedItemText)
+    };
+    let selected = [role(false), role(true)].map(|ink| Some(raster::rgba(ink.unwrap())));
+    assert_eq!(inks("selected"), [[None; 2], selected]);
+    let accent = Some(raster::rgba(0x8844ccff));
+    assert_eq!(inks("accent"), [[accent; 2], [None; 2]]);
 }
 
 #[test]

@@ -437,3 +437,46 @@ fn migration_agrees_with_check_about_music() {
         }
     }
 }
+
+#[test]
+fn verb_targets_read_the_whole_name() {
+    let run = |args: &[&str]| {
+        let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        exact_cli::run(&args, std::path::Path::new("."))
+    };
+    for op in OPERATIONS.iter().filter(|op| op.verb.contains(' ')) {
+        let words = op.verb.split(' ').collect::<Vec<_>>();
+        for command in ["help", "ops"] {
+            let mut args = vec![command];
+            args.extend(&words);
+            let out = run(&args);
+            assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
+            assert_eq!(out.result, run(&[command, op.verb]).result);
+            assert_eq!(out.receipt.input["target"], op.verb);
+            if command == "help" {
+                assert_eq!(out.text, exact_cli::help::verb(op));
+            }
+        }
+    }
+    assert_eq!(run(&["help", "keys"]).result["verb"], "keys");
+    assert_eq!(run(&["help", "keys", "renew", "extra"]).exit_code, 2);
+}
+
+#[test]
+fn unknown_subcommands_list_just_the_matching_verbs() {
+    for first in ["studio", "keys"] {
+        let (out, dir) = super::run(&format!("exact help {first} wrong --json"), &[]);
+        let quoted = exact_cli::run(&["help".into(), format!("{first} wrong")], &dir.0);
+        assert_eq!(out.findings[0].expected, quoted.findings[0].expected);
+        assert_eq!(out.exit_code, 2);
+        let finding = &out.findings[0];
+        assert_eq!(finding.id, "cli.unknown-verb");
+        let choices = finding.expected.as_deref().unwrap();
+        let verbs = OPERATIONS
+            .iter()
+            .map(|op| op.verb)
+            .filter(|name| name.starts_with(&format!("{first} ")))
+            .collect::<Vec<_>>();
+        assert_eq!(choices, format!("one of: {}", verbs.join(", ")));
+    }
+}

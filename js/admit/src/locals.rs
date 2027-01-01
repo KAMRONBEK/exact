@@ -1476,7 +1476,7 @@ pub fn check_actor_globals(src: &str) -> Result<(), String> {
     }
     let scopes = built.semantic.scoping();
     let nodes = built.semantic.nodes();
-    // Only the browser store reads this, and only apps that use it bundle it.
+    // Only the browser stores read this, and only apps that use one bundle it.
     if scopes
         .root_unresolved_references()
         .contains_key("__exactLogin")

@@ -728,3 +728,15 @@ component App:
   view:
     column padding=16 width="100%":
       text "a"
+---
+== lower-keep-gated-by-pending
+type Reply = { title: string }
+source item() -> Reply:
+  url "https://example.org/item"
+component App:
+  resource product = item() as shape Reply else empty() keep
+  derive ready = !pending(product)
+  view:
+    column:
+      if ready:
+        text product.title

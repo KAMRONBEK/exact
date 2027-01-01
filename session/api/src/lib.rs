@@ -65,7 +65,9 @@ pub enum TestValue {
 #[serde(rename_all = "snake_case")]
 pub enum TestComparison {
     Equal(TestValue),
+    NotEqual(TestValue),
     SameAs(String),
+    DifferentFrom(String),
     Sent(TestValue),
     In(Vec<TestValue>),
     AtLeast(f64),
@@ -187,6 +189,16 @@ pub enum Op {
         rate: Option<f64>,
         pan: Option<f64>,
         by: Option<String>,
+    },
+    /// Post a tool call, then check its derives once the driver has settled its replies.
+    TestTool {
+        name: String,
+        arguments: String,
+    },
+    TestToolResult {
+        name: String,
+        failed: bool,
+        returns: Option<String>,
     },
     /// Match one committed value without exporting its contents.
     TestMatches {

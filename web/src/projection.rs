@@ -397,8 +397,7 @@ pub(crate) fn project_plan<'p>(
         head: runner.head(),
         active,
         root_mode: crate::window_mode::initial(plan, runner),
-        host_head: pick(census.prepare_requests.is_some(), crate::head::METADATA_END).to_owned()
-            + &crate::commands::scheme_head(census.scheme_cookie.as_ref())
+        host_head: crate::commands::scheme_head(census.scheme_cookie.as_ref())
             + &crate::dial::head(plan, census).map_err(unsupported)?,
         ..Page::default()
     };
@@ -573,6 +572,17 @@ pub(crate) fn project_plan<'p>(
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             crate::markup::row::finish(context.census, &mut page);
             crate::mutation::listen_before_start(plan, &mut page);
+            if crate::texts::base_file(plan, context.census) {
+                // Hide stale view elements until the texts arrive. A route refusal replaces
+                // them with a text node directly under the body, which must remain visible.
+                page.host_head
+                    .push_str("<style data-exact-texts>body>*{visibility:hidden}</style>");
+                if !page.activation_module {
+                    // The split shell loads the table with its modules. An inline script awaits it.
+                    std::sync::Arc::make_mut(&mut page.activation)
+                        .insert_str("<script>(".len(), "async ");
+                }
+            }
         }
     } else if literal_mode.is_none() {
         page.activation = page

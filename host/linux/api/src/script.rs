@@ -21,12 +21,17 @@ pub fn prepared(
         Some(binding) => Payload::Documents(Box::new(binding), module),
     };
     let app = describe_inner(root, p, dev, Some(payload))?;
-    if let Some(Payload::Script(module)) = &app.payload {
-        if keeps_client(&app) {
+    match &app.payload {
+        Some(Payload::Script(module)) if keeps_client(&app) => {
             IbexAppCarrier::verify_sending_and_keeping(p, module, &[])?;
-        } else if sends(module) {
+        }
+        Some(Payload::Script(module)) if sends(module) => {
             IbexAppCarrier::verify_sending(p, module, &[])?;
         }
+        Some(Payload::Documents(binding, module)) if keeps_client(&app) => {
+            IbexAppCarrier::verify_sending_and_keeping(p, module, &binding.sources)?;
+        }
+        _ => {}
     }
     Ok(app)
 }
@@ -39,7 +44,7 @@ pub(super) fn sends(module: &[u8]) -> bool {
 /// Check app.ts in a window whose program links no HTTP client.
 pub(super) fn verify(p: &Plan, module: &[u8], native: &[String]) -> Result<(), String> {
     if sends(module) {
-        return Err("On Linux, app.ts can use `exact:http` only in an app without an account, a document store or native modules. Use a Contract HTTP source instead.".into());
+        return Err("On Linux, app.ts can use `exact:http` only in an app without an account or `rust.module`. Beside a document store or native modules, name the functions of app.ts in `dataActor` in app.json. Or use a Contract HTTP source instead.".into());
     }
     IbexAppCarrier::verify_partition(p, module, native)
 }
@@ -88,6 +93,13 @@ pub(super) fn names_sources(app: &App, p: &Plan) -> Result<(), String> {
         return Err(format!(
             "app.json/dataActor names `{name}`, which compiled app code answers."
         ));
+    }
+    if let Some(Payload::Documents(binding, _)) = &app.payload {
+        if let Some(name) = app.data_actor.iter().find(|n| binding.sources.contains(n)) {
+            return Err(format!(
+                "app.json/dataActor names `{name}`, which host.linux.store answers."
+            ));
+        }
     }
     let calls = exact_core_plan::app_sources(p);
     match app.data_actor.iter().find(|name| !calls.contains(name)) {
@@ -141,7 +153,14 @@ pub fn decode_window<const MOTION: bool>(
         Some(binding) => Payload::Documents(binding, module.to_owned()),
         None => Payload::Script(module.to_owned()),
     });
-    Ok((validate_header::<MOTION, true>(header, &plan)?, plan))
+    let app = validate_header::<MOTION, true>(header, &plan)?;
+    #[cfg(feature = "data-actor")]
+    if let Some(Payload::Documents(binding, module)) = &app.payload {
+        if keeps_client(&app) {
+            IbexAppCarrier::verify_sending_and_keeping(&plan, module, &binding.sources)?;
+        }
+    }
+    Ok((app, plan))
 }
 
 /// As [`decode_window`], in the presenter with a client.

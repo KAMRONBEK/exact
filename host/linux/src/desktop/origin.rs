@@ -1056,18 +1056,11 @@ impl Display {
         if menu.anchor.is_some() {
             self.menus.replace_context(&menu);
         }
-        #[cfg(feature = "popover-commands")]
-        if self.press_popover(&menu) {
+        if self.menus.open(&menu).is_some() && self.companion.only_shows(menu.opener.node) {
             return;
         }
-        let panel = |id| self.companion.panel(id);
-        if let Some(depth) = panel(menu.root.node).and_then(|_| self.menus.closes(&menu)) {
-            self.menus.dismiss_branch(depth);
-            self.dirty = true;
-        } else {
-            let manual = |id| panel(id).is_some_and(|p| p.manual);
-            self.dirty |= self.menus.activate_with(menu, manual);
-        }
+        let manual = |id| self.companion.panel(id).is_some_and(|p| p.manual);
+        self.dirty |= self.menus.activate_with(menu, manual);
     }
 
     pub(super) fn take_change(&mut self, target: Target, serial: u64) -> Option<String> {

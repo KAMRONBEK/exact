@@ -664,7 +664,7 @@ On iOS the bar shows a chevron for that control. Write `navigationBackDisplay="t
 
 On iOS, adding `testId="detail-back"` to that control keeps the system Back button and its history menu. In an XCTest on iOS 17 or later, use `app.navigationBars.buttons["detail-back"]`. On iOS 16, find the system button with `app.navigationBars["detail-back"].buttons["BackButton"]`. If the control is disabled or has a nonblank `aria-label`, the bar shows a custom button with the identifier on the button itself.
 
-On Android, Back on the first screen of any tab leaves the app.
+On Android, Back on the first screen of any tab leaves the app, unless the control that `navigationBack` names is on that screen. A menu that opens over the first screen closes with Back when its closing button has that `id`.
 
 A screen that opens or closes on Android slides a short way in the reading direction while the old screen fades out and the new one fades in. On Android 14 and later, a Back gesture moves the screen with the finger instead, where the screen can follow it. If one of the two screens has a text field, a video, a frame or another native view, the new screen is in its place at once, and the old one slides away over it without that view. The change shows at once in these cases:
 
@@ -688,7 +688,9 @@ On the web, `scroll document` makes a screen's scroller the page itself: the win
 
 In a standalone web app, opening a screen with `navigationPresentation="modal"` over `scroll document` holds the window still. The modal is at most as high as the window and scrolls what does not fit. In an embedded app with `--history document`, the host can still scroll the window. When Close reveals the same `scroll document` page, the window stays where the reader last saw it. A wheel step during Back starts there too.
 
-Open `/compose` directly in the example below. Because `compose` is a child of `inbox`, the inbox is visible behind the modal. It takes no input, but a script can still scroll the list. With no earlier history entry to restore, Close keeps the list where the script left it. This applies to stacks without a split layout. If the inbox uses `scroll document`, Close keeps the window in place too.
+Open `/compose` directly in the example below. Because `compose` is a child of `inbox`, the inbox stays visible behind the modal. It takes no input, but a script can still scroll the list. With no earlier history entry to restore, Close keeps the list where the script left it. In a split view, both the detail and the list beside it keep their places if they stayed visible.
+
+To put this inbox in a longer page, build it with `--embed --history document`. The list has a fixed height and the app has no `scroll document`, so the app does not reset the window position when you open or close Compose. Back restores the list and leaves the window position to the host page and the browser.
 
 A list directly under the modal keeps its measured row heights and continues to fetch pictures just beyond the visible rows when the browser is idle. This works whether the list scrolls with the window or in its own box. In a hand-written stack, give the root and each page a `navigationKey`. Scroll down the inbox, open Compose, press Send and then close it. The new message appears at the end of the list and the same message stays in view.
 
@@ -827,7 +829,49 @@ Only a visit under the top of the selected stack changes. Otherwise the router s
 - The draft is on top. Use `replace` for that case, as in `nav = top(nav).id == draftVisit ? replace(nav, url) : replaceCovered(nav, draftVisit, url)`.
 - The draft is in the stack of another tab.
 
-If no route matches the path and the app has no `notfound` route, `replaceCovered` and `replace` leave the router as it was. The other writes in the action still take effect. The first screen of a stack keeps its route or changes to a [peer](#change-a-filter-or-section) of its tab.
+The first screen of a stack can change only to a [peer](#change-a-filter-or-section) of its tab. If `replace` or `replaceCovered` tries to change it to another route, the router stays as it was. The same happens when no route matches and the app has no `notfound` route. The action keeps its other writes, including those after the call.
+
+`replaceCovered` also checks the whole address before changing the stack. A bad parameter value, an undeclared query parameter or a malformed address leaves the visit alone. On the web, the console reports what went wrong and how to fix it.
+
+For example, press **New draft**, **Save and view contact**, then **Finish save**. The reply names `/documents/x`, but `id` must be an unsigned integer. Both writes in `finish` take effect, so Contact shows “Saved, replies 1”. **Back** still opens the draft. Change `x` to `7` and repeat to open the document instead.
+
+```contract
+routes nav:
+  inbox "/":
+    draft "/draft"
+    contact "/contact"
+    document "/documents/:id: uint"
+
+component App:
+  state draftVisit = -1
+  state saved = false
+  state replies = 0
+  action edit:
+    nav = push(nav, "/draft")
+  action save:
+    draftVisit = top(nav).id
+    nav = push(nav, "/contact")
+  action finish(url: string):
+    saved = true
+    nav = replaceCovered(nav, draftVisit, url)
+    replies = replies + 1
+  action goBack:
+    nav = back(nav)
+  view:
+    main:
+      h1 top(nav).name
+      if top(nav).name == "inbox":
+        button "New draft" press=edit
+      if top(nav).name == "draft":
+        button "Save and view contact" press=save
+      if top(nav).name == "contact":
+        button "Finish save" press=finish("/documents/x")
+        button "Back" press=goBack
+      if saved:
+        text `Saved, replies ${replies}`
+```
+
+A failed `path()` stops the action before the router gets an address. The whole action also rolls back if a route reaches the top with invalid parameters, for example after `push(nav, url)` with `url` equal to `"/documents/x"`.
 
 On the web, the browser can change only the current history entry. The draft's entry keeps its old address until you return to it. For example, if the save returns `7`, Back from Contact opens `/documents/7` and corrects the address. This also works after a reload or a jump back from another site. If a second save replaces Document 7 with Document 8 while Contact is still open, Back opens `/documents/8`. Forward returns to the same visit to Contact. If the browser discards the history entry’s state and blocks tab storage, only the original address remains.
 
@@ -930,7 +974,7 @@ On macOS, `toolbarPlacement="sidebar-adaptable"` moves a tab bar whose tabs each
 
 On a Mac, if any tab has an `https://` photo, the whole bar stays in the page.
 
-For a sidebar with your own controls, use [`aside toolbarPlacement="sidebar"`](../../@main/apps/custom-sidebar/app.contract). On macOS, Linux and Windows, the first visible such aside on an uncovered screen gets the pane. A visible native tab sidebar takes precedence. Other asides stay in the page. Use `appearance="none"` to keep an aside in the page everywhere. On the web and on hosts without a native sidebar, all asides stay in the page. On macOS and Linux they also stay there in an app with a collection or an account, and on Linux in one with a drawing, a game or signed updates. A Linux app needs [presenters with the `custom-sidebar` feature](platforms/linux.md#show-a-sidebar).
+For a sidebar with your own controls, use [`aside toolbarPlacement="sidebar"`](../../@main/apps/custom-sidebar/app.contract). On macOS, Linux and Windows, the first visible such aside on an uncovered screen gets the pane. A visible native tab sidebar takes precedence. Other asides stay in the page. Use `appearance="none"` to keep an aside in the page everywhere. On the web and on hosts without a native sidebar, all asides stay in the page. On macOS and Linux they also stay there in an app with a collection or an account, and on Linux in one with a drawing, a game, or signed updates without `dataActor` or compiled app code. A Linux app needs [presenters with the `custom-sidebar` feature](platforms/linux.md#show-a-sidebar).
 
 The page gets the remaining space, but `exactViewport()` reports the full window width. If you show the aside at 700 points or wider, opening it in an 860-point window or dragging the divider leaves the reported width at 860. Narrowing the window below 700 hides the aside.
 

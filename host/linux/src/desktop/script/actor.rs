@@ -4,6 +4,7 @@ use super::*;
 use crate::app_code::{AppCode, ScriptWithAppCode};
 use crate::app_files::AppFiles;
 use crate::data_actor::{self, Actor, Kept, Network, Script};
+use crate::worker::Worker;
 use exact_service_secrets::SecretStore;
 use std::sync::Arc;
 
@@ -28,6 +29,8 @@ impl Client {
     pub fn take(app: &mut api::App) -> Result<Self, String> {
         let module = match app.payload.as_mut() {
             Some(api::Payload::Script(module)) => module,
+            #[cfg(feature = "documents-host")]
+            Some(api::Payload::Documents(_, module)) => module,
             #[cfg(feature = "origin")]
             Some(api::Payload::DeviceScript(_, module)) => module,
             #[cfg(feature = "providers")]
@@ -64,8 +67,18 @@ impl Client {
         plan: &Plan,
         keep: impl data_actor::Keep,
     ) -> Result<(data_actor::Plain, Actor<C>), String> {
+        self.start_with(plan, None, keep)
+    }
+
+    fn start_with<const DURABLE: bool, C>(
+        self,
+        plan: &Plan,
+        native: Option<(Vec<String>, crate::worker::Store)>,
+        keep: impl data_actor::Keep,
+    ) -> Result<(Worker<DURABLE, Arc<AppFiles>>, Actor<C>), String> {
         let (files, network) = (self.files(), Network::new(self.development));
-        data_actor::open(plan, self.module, self.sources, files, keep, network)
+        let (module, sources) = (self.module, self.sources);
+        data_actor::open(plan, module, native, sources, files, keep, network)
     }
 
     fn open(self, plan: &Plan) -> Result<Script, String> {
@@ -74,7 +87,30 @@ impl Client {
         Ok(Script { rest, actor })
     }
 
-    #[cfg(feature = "desktop-script-app-code")]
+    /// Run app.ts beside the document store `native`, whose calls the worker ends before it stops.
+    #[cfg(feature = "documents")]
+    pub fn store(
+        self,
+        plan: &Plan,
+        native: (Vec<String>, crate::worker::Store),
+    ) -> Result<Script<Worker<true, Arc<AppFiles>>>, String> {
+        let keep = self.keep();
+        let (rest, actor) = self.start_with(plan, Some(native), keep)?;
+        Ok(Script { rest, actor })
+    }
+
+    /// Run app.ts for a window that answers the sources of its document store and of `app_code`.
+    #[cfg(all(feature = "documents-host", feature = "app-code-direct"))]
+    pub fn store_beside(
+        self,
+        app_code: &AppCode,
+        plan: &Plan,
+    ) -> Result<(Worker<true, Arc<AppFiles>>, Actor), String> {
+        let keep = app_code.lending(self.keep());
+        self.start_with(plan, None, keep)
+    }
+
+    #[cfg(feature = "app-code-direct")]
     fn beside(
         self,
         app_code: AppCode,
@@ -139,8 +175,8 @@ pub fn run() -> Result<(), String> {
     let Some((bundle, dev, entry)) = entry::package_for::<true>(provider)? else {
         return Ok(());
     };
-    let (mut app, plan) = bundle.decode(api::script::decode_actor)?;
-    #[cfg(feature = "desktop-script-app-code")]
+    let (app, plan) = bundle.decode(api::script::decode_actor)?;
+    #[cfg(feature = "app-code-direct")]
     let library = (app.app_code.is_some())
         .then(|| app_code::verify_and_digest(&app))
         .transpose()?;
@@ -157,22 +193,47 @@ pub fn run() -> Result<(), String> {
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
-    let client = Client::take(&mut app)?;
-    #[cfg(feature = "desktop-script-app-code")]
-    if let Some((digest, path)) = library {
-        let http = app.app_code.as_ref().is_some_and(|code| code.http);
-        let folder = (dev && plan.router.is_some()).then(|| data_dir(&app).ok());
-        let folder = folder.flatten();
-        let identity = crate::app_code::AppIdentity::new(&app.id, app.dev);
-        let open = move |plan: &Plan| {
-            let code = AppCode::open_file(&path, Some(digest), plan, http, identity.clone())?;
-            let code = code.with_dev_nav(folder.clone());
-            client.clone().beside(code, plan)
-        };
-        return windows::run::<true, _>(app, plan, entry, dev, open);
+    #[cfg(feature = "app-code-direct")]
+    if let Some(library) = library {
+        return present_beside(app, plan, entry, dev, library, Default::default());
     }
+    present(app, plan, entry, dev, Default::default())
+}
+
+/// The windows of an app without compiled code.
+pub(in crate::desktop) fn present(
+    mut app: api::App,
+    plan: Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    release: windows::Release,
+) -> Result<(), String> {
+    let client = Client::take(&mut app)?;
     let open = move |plan: &Plan| client.clone().open(plan);
-    windows::run::<true, _>(app, plan, entry, dev, open)
+    windows::run_as::<true, _>(app, plan, entry, dev, release, open)
+}
+
+/// The windows of an app with compiled code.
+#[cfg(feature = "app-code-direct")]
+pub(in crate::desktop) fn present_beside(
+    mut app: api::App,
+    plan: Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    (digest, path): app_code::Library,
+    release: windows::Release,
+) -> Result<(), String> {
+    let client = Client::take(&mut app)?;
+    let http = app.app_code.as_ref().is_some_and(|code| code.http);
+    let folder = (dev && plan.router.is_some()).then(|| data_dir(&app).ok());
+    let folder = folder.flatten();
+    let identity = crate::app_code::AppIdentity::new(&app.id, app.dev);
+    let open = move |plan: &Plan| {
+        let code = AppCode::open_file(&path, Some(digest), plan, http, identity.clone())?;
+        let code = code.with_dev_nav(folder.clone());
+        client.clone().beside(code, plan)
+    };
+    windows::run_as::<true, _>(app, plan, entry, dev, release, open)
 }
 
 /// The window of a device-local collection.
@@ -187,3 +248,7 @@ pub(in crate::desktop) fn connect(app: &mut api::App) -> Option<Connect> {
     let client = Client::take(app);
     Some(Box::new(move |plan, input| client?.collect(plan, input)))
 }
+
+#[cfg(test)]
+#[path = "actor_tests.rs"]
+pub(in crate::desktop) mod tests;

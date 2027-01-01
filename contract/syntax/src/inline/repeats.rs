@@ -196,6 +196,9 @@ impl Ctx<'_> {
                 }
             }
             self.use_parents.extend_from_slice(&drawn.use_parents);
+            if self.sites >= self.count_at {
+                self.count(self.instances[self.instance as usize].call);
+            }
         }
         true
     }

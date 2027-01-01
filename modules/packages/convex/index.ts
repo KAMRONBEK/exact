@@ -25,6 +25,7 @@ export interface Auth<Login extends unknown[]> {
   signIn(mutate: Mutate, ...login: Login): Promise<Tokens | { refused: string }>
   /** Resolves to null if the session ended. A rejection is tried again later. */
   refresh(mutate: Mutate, refreshToken: string): Promise<Tokens | null>
+  /** Ends the session of the token, also if its exchange still runs. */
   signOut(mutate: Mutate, refreshToken: string): Promise<unknown>
 }
 
@@ -233,6 +234,8 @@ export function convexAccount<Login extends unknown[]>(
   let resuming: Promise<boolean> | undefined
   // The wait of the last sign-in for its answer.
   let entering: Promise<unknown> | undefined
+  // The token that `resume` exchanges. The store may not give it a second time.
+  let resumed: string | null | undefined
 
   function until<T>(answer: Promise<T>): Promise<T | undefined> {
     return new Promise((resolve, reject) => {
@@ -322,9 +325,9 @@ export function convexAccount<Login extends unknown[]>(
   async function restore(): Promise<boolean> {
     if (client) return accepted
     // If the device cannot read the token, ask for the sign-in.
-    const refreshToken = kept && await until(kept.read().catch(() => null))
-    if (!refreshToken) return false
-    const next = await exchange(refreshToken)
+    resumed = kept && await until(kept.read().catch(() => null))
+    if (!resumed) return false
+    const next = await exchange(resumed)
     if (next) return connect(next)
     if (next === null) end("SESSION_ENDED")
     return false
@@ -340,7 +343,7 @@ export function convexAccount<Login extends unknown[]>(
 
     /** Signs in with the token of an earlier launch, once there is a network. */
     resume(): Promise<boolean> {
-      return resuming ??= restore().finally(() => { resuming = undefined })
+      return resuming ??= restore().finally(() => { resuming = resumed = undefined })
     },
 
     /** Resolves to whether someone is signed in. Rejects without an answer for 15 seconds. */
@@ -363,15 +366,17 @@ export function convexAccount<Login extends unknown[]>(
      * token.
      */
     async signOut(): Promise<boolean> {
-      const leaving = client
-      if (leaving && tokens) {
-        const mutate: Mutate = leaving.mutation.bind(leaving)
+      const leaving = client, token = leaving ? tokens?.refreshToken : resumed
+      // First, because it stops the exchange and everything else that waits.
+      if (!leaving) end("")
+      if (token) {
+        const revoke = (mutate: Mutate) => within(3000, auth.signOut(mutate, token))
         // Without a connection, let the session end on the server by itself.
-        await within(3000, auth.signOut(mutate, tokens.refreshToken)).catch(() => {})
+        await (leaving ? revoke(leaving.mutation.bind(leaving)) : apart(revoke)).catch(() => {})
       }
       // A sign-in that started during the wait has ended the old one, and keeps its own token.
-      if (client === leaving) end("")
-      else for (let last; last !== entering;) await (last = entering)?.catch(() => {})
+      if (leaving && client === leaving) end("")
+      for (let last; last !== entering;) await (last = entering)?.catch(() => {})
       if (!tokens) await kept?.remove()
       return client !== undefined
     },

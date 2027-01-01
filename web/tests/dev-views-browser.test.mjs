@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
 import {spawn} from 'node:child_process';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -66,18 +66,27 @@ const swap = (text, from, to) => {
 const servers = new Map();
 let work;
 
-// Serves an app of `pages` pages and returns its origin and a function that saves its contract.
-async function serve(pages) {
+// A shell also publishes the nested page as a document in its own folder.
+async function serve(pages, initial = source(pages), tables = {}, routes = {
+  web_routes: {client_shell: true},
+  web_entries: ['/nested/first'],
+}) {
   const app = join(work, `app-${pages}`);
   mkdirSync(app);
   writeFileSync(join(app, 'app.json'), JSON.stringify({
-    app: {id: 'test.dev.views', name: 'Views'}, web_routes: {client_shell: true},
-    // This page has a document of its own, in a folder.
-    web_entries: ['/nested/first'],
+    app: {id: 'test.dev.views', name: 'Views'}, ...routes,
   }));
+  writeFileSync(join(app, 'app.contract'), initial);
+  for (const [tag, table] of Object.entries(tables)) {
+    mkdirSync(join(app, 'strings'), {recursive: true});
+    writeFileSync(join(app, 'strings', tag + '.json'), JSON.stringify(table));
+  }
+  return start(app);
+}
+
+async function start(app) {
   const file = join(app, 'app.contract');
-  let saved = source(pages);
-  writeFileSync(file, saved);
+  let saved = readFileSync(file, 'utf8');
   const dev = spawn(exact, ['dev', 'web', '--port', '0', '--no-interactive'], {cwd: app, stdio: ['ignore', 'pipe', 'pipe']});
   let log = '';
   const origin = await new Promise((done, failed) => {
@@ -98,7 +107,7 @@ async function serve(pages) {
     writeFileSync(file, saved = text);
     while (await version() === before) await Bun.sleep(10);
   };
-  return {origin, save, stop: () => new Promise(done => { dev.on('exit', done); dev.kill('SIGTERM'); })};
+  return {app, origin, save, stop: () => new Promise(done => { dev.on('exit', done); dev.kill('SIGTERM'); })};
 }
 
 beforeAll(async () => {
@@ -118,12 +127,13 @@ async function open(engine, {origin}, path, check) {
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
-    const seen = {scripts: [], loads: 0, errors: []};
+    const seen = {scripts: [], tables: [], loads: 0, errors: []};
     page.on('pageerror', error => seen.errors.push(error.message));
     page.on('request', request => {
       if (request.isNavigationRequest()) seen.loads++;
       const {pathname} = new URL(request.url());
       if (pathname.endsWith('.js')) seen.scripts.push(pathname);
+      if (pathname.startsWith('/exact-texts/')) seen.tables.push(pathname);
     });
     await page.goto(origin + path);
     await check(page, seen);
@@ -140,7 +150,173 @@ const address = (page, view) => page.evaluate(name => document.body.exactViews.p
 const taken = (page, view, before) => page.waitForFunction(
   ([name, old]) => document.body.exactViews.paths[name] !== old, [view, before]);
 
+const duplicate = '/?q=blue&q=red';
+async function checkRefusal(page) {
+  const message = page.getByText(/"reason":"Duplicate"/);
+  await message.waitFor({state: 'attached'});
+  assert.ok(await message.isVisible(), 'a duplicate parameter shows the refusal');
+}
+
+async function inspectCold(page, label) {
+  await page.addInitScript(() => {
+    globalThis.exactSessionCold = true;
+    globalThis.reads = [];
+    globalThis.fetch = url => {
+      if (String(url).includes('/exact-texts/')) reads.push(url);
+      return new Promise(() => {});
+    };
+  });
+  await page.reload();
+  assert.deepEqual(await page.evaluate(() => reads), []);
+  assert.ok(await page.getByText(label, {exact: true}).isVisible());
+}
+
 for (const engine of ['chromium', 'firefox', 'webkit']) {
+  for (const mode of ['inline', 'shared']) {
+    test(`${engine} keeps the opening request while loading the base language (${mode})`, async () => {
+      // A query needs a separate launch script. With ten documents the activation also has a retry.
+      const shared = mode === 'shared';
+      const routes = Array.from({length: shared ? 9 : 1}, (_, i) => `  page${i} "/page${i}" render=client`);
+      const app = `routes nav:
+  home "/" ?q: string = "" render=client
+${routes.join('\n')}
+type Reply = { value: string }
+source item(id: string) -> Reply:
+  url "https://requests.example/api/item/{id}"
+component App:
+  resource answer = item(${shared ? 'searchParam(top(nav), "q")' : '"blue"'}) as shape Reply else empty()
+  view:
+    main:
+      text t("title")
+      text answer.value
+      link "Other" href="/page0"
+`;
+      const server = await serve(`request-${mode}-${engine}`, app, {en: {title: 'Item'}, de: {title: 'Artikel'}}, {});
+      try {
+        await open(engine, server, duplicate, async page => {
+          await checkRefusal(page);
+          const gate = Promise.withResolvers();
+          await page.route('**/exact-texts/en.json', async route => {
+            await gate.promise;
+            await route.continue();
+          });
+          let requests = 0;
+          await page.route('https://requests.example/api/item/blue', route => {
+            requests++;
+            return route.fulfill({json: {value: 'Ready'}, headers: {'Access-Control-Allow-Origin': '*'}});
+          });
+          const response = await page.goto(server.origin + '/?q=blue');
+          gate.resolve();
+          if (shared) assert.match(await response.text(), /data-exact-retry/);
+          await shows(page, 'Ready');
+          assert.equal(requests, 1);
+          const work = await page.evaluate(() => document.body.routeRequestWork);
+          assert.equal(work.promoted, 1);
+          assert.equal(work.retired, 0);
+        });
+      } finally {
+        await server.stop();
+      }
+    }, 60_000);
+  }
+
+  test(`${engine} shows published text without a table request during cold inspection`, async () => {
+    const tables = {en: {title: 'Published'}, de: {title: 'Veröffentlicht'}};
+    const inline = 'component App:\n  view:\n    text t("title")\n';
+    const split = source(7).replace('text "Welcome"', 'text t("title")');
+    for (const [name, app, options] of [['inline', inline, {}], ['split', split, undefined]]) {
+      const server = await serve(`cold-${name}-${engine}`, app, tables, options);
+      try {
+        await open(engine, server, '/', async (page, seen) => {
+          await shows(page, 'Published');
+          assert.deepEqual(seen.tables, ['/exact-texts/en.json']);
+          await inspectCold(page, 'Published');
+        });
+      } finally {
+        await server.stop();
+      }
+    }
+  }, 60_000);
+
+  test(`${engine} updates base texts in an open view without losing a draft`, async () => {
+    const text = source(7)
+      .replace('home "/"', 'home "/" ?q: string = ""')
+      .replace('  state min', '  state draft = ""\n  action edit(s: string):\n    draft = s\n  state min')
+      .replace('      button "Home"', '      input value=draft input=edit aria-label="Draft"\n      button "Home"')
+      .replaceAll('        column:\n          text `Page', '        column:\n          text t("title", n=min)\n          text t("rows", n=min)\n          text `Page');
+    const en = {title: 'Minimum {n}', rows: '.input {$n :number} .match $n one {{One row}} * {{{n} rows}}'};
+    const server = await serve('texts-' + engine, text, {en, de: {title: 'Ab {n}'}});
+    try {
+      await open(engine, server, '/', async (page, seen) => {
+        await press(page, 'Page 1');
+        await shows(page, 'Minimum 0');
+        await press(page, 'Min 0');
+        await shows(page, '3 rows');
+        const field = page.getByRole('textbox');
+        await field.fill('keep me');
+        const save = () => writeFileSync(join(server.app, 'strings/en.json'), JSON.stringify(en));
+        const scripts = [...seen.scripts];
+        const base = '/exact-texts/en.json';
+        assert.deepEqual(seen.tables, [base]);
+        en.title = 'Threshold {n}';
+        save();
+        await page.getByText(/^Threshold /).waitFor();
+        assert.equal(seen.loads, 1);
+        assert.equal(await field.inputValue(), 'keep me');
+        await shows(page, 'Threshold 3');
+        // German supplies the title and borrows the plural from English.
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, 'languages', {value: ['de']});
+          dispatchEvent(new Event('languagechange'));
+        });
+        await shows(page, 'Ab 3');
+        en.rows = en.rows.replace('rows', 'results');
+        save();
+        await shows(page, '3 results');
+        assert.equal(await field.inputValue(), 'keep me');
+        assert.deepEqual(seen.tables, [base, base, '/exact-texts/de.json', base]);
+        assert.deepEqual(seen.scripts, scripts);
+        await press(page, 'Page 2');
+        await shows(page, 'Detail 2.1');
+        await shows(page, 'Ab 3');
+        await shows(page, '3 results');
+        assert.equal(seen.loads, 1);
+        await page.goto(server.origin + duplicate);
+        await checkRefusal(page);
+      });
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+
+  test(`${engine} updates a shared base label on a page without separate views`, async () => {
+    const app = join(work, 'texts-' + engine);
+    const example = join(import.meta.dir, '../../apps/web-fixture/texts');
+    cpSync(example, app, {recursive: true, filter: file => !file.endsWith('/.exact')});
+    const server = await start(app);
+    try {
+      await open(engine, server, '/', async (page, seen) => {
+        await press(page, 'Add');
+        await shows(page, '2 items');
+        writeFileSync(join(app, 'strings/en.json'), JSON.stringify({count: '{n} results', add: 'Add'}));
+        await shows(page, '2 results');
+        assert.equal(seen.loads, 1);
+        // A new visit must not flash the label from the last full build.
+        const gate = Promise.withResolvers();
+        await page.route('**/exact-texts/en.json', async route => {
+          await gate.promise;
+          await route.continue();
+        });
+        await page.reload({waitUntil: 'domcontentloaded'});
+        assert.equal(await page.getByText('1 items').isVisible(), false);
+        gate.resolve();
+        await shows(page, '1 results');
+      });
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+
   for (const pages of [7, 128]) {
     test(`${engine} keeps the open page of ${pages} when another view is saved`, async () => {
       const server = servers.get(pages);

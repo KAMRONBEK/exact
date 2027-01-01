@@ -1,4 +1,4 @@
-import {Cdp,chromium,quitBrowser} from '../../tools/browser/launch.mjs';
+import {Cdp,chromium,chromiumSandboxArgs,quitBrowser} from '../../tools/browser/launch.mjs';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
@@ -1348,7 +1348,9 @@ async function startBrowser(){
   // Every machine has a mouse that can hover, and a wheel step scrolls at once.
   const steady=authored?['--force-device-scale-factor=1','--disable-smooth-scrolling',
     '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4']:[];
-  browser=spawn(executable,['--headless=new',...steady,'--remote-debugging-pipe',`--user-data-dir=${profile}`,'--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+  const sandbox=authored?chromiumSandboxArgs():[];
+  if(sandbox.length)console.error('Warning: CHROME_NO_SANDBOX=1 disables the Chromium sandbox. Run only trusted tests in an isolated environment.');
+  browser=spawn(executable,['--headless=new',...steady,'--remote-debugging-pipe',`--user-data-dir=${profile}`,...sandbox,'--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
   exited=new Promise((resolve,reject)=>{browser.once('exit',resolve);browser.once('error',reject);});
   cdp=new Cdp(browser.stdio[3],browser.stdio[4]);
   cdp.listeners.push(restoreEdit,returnToClock);

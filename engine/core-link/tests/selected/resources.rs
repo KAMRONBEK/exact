@@ -125,6 +125,13 @@ fn page_resources_and_scroll_actions_select_independent_links() {
             };
             assert_eq!(links.selection() & SCROLL_ACTIONS != 0, scroll);
             assert_eq!(links.selection() & PAGINATED != 0, pages);
+            let marker = exact_plan::code_links::RESOURCE_PAGES;
+            assert_eq!(
+                exact_core_link::emit(&plan).unwrap().contains(marker),
+                pages
+            );
+            let archive = exact_core_link::archive_code(&plan).to_string();
+            assert_eq!(archive.contains("+resource-pages"), pages);
             assert_eq!(
                 links.admitted_tables_mask() & exact_plan::table_id::PAGINATED_MASK != 0,
                 pages

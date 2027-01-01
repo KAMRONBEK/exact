@@ -121,6 +121,14 @@ component App:
   view:
     column:
 "#;
+    let gates =
+        format!("{app}      if ready:\n        text title\n      if ready:\n        text title\n");
+    let lines: Vec<_> = warned(&gates)
+        .into_iter()
+        .filter(|(id, _)| id == "lower-keep-gated-by-pending")
+        .map(|(_, line)| line)
+        .collect();
+    assert_eq!(lines, [21, 23]);
     let count = |source: &str| {
         warned(source)
             .iter()
@@ -231,5 +239,47 @@ component Row
             .message
             .contains("resource result = fetchPage(item) with time.epochAtZero"),
         "{rows:?}"
+    );
+}
+
+#[test]
+fn each_file_reports_its_own_gate_on_a_kept_answer() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.write(
+        "app.contract",
+        r#"use Draft from "./draft.contract"
+use Entry from "./entry.contract"
+type Reply = { title: string }
+source item() -> Reply:
+  url "https://example.org/item"
+component App:
+  resource product = item() as shape Reply else empty() keep
+  derive ready = !pending(product)
+  view:
+    column:
+      Draft(show=ready, label=product.title)
+      Entry(show=ready, label=product.title)
+"#,
+    );
+    for name in ["Draft", "Entry"] {
+        dir.write(
+            &format!("{}.contract", name.to_lowercase()),
+            &format!("component {name}(show: bool, label: string):\n  view:\n    if show:\n      text label\n"),
+        );
+    }
+    let (result, warnings) = contract::compile_path_all_warned(&path, false);
+    result.unwrap();
+    let mut files: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.id == "lower-keep-gated-by-pending")
+        .map(|w| (w.file.as_deref().unwrap(), w.span.line))
+        .collect();
+    files.sort_unstable();
+    assert_eq!(
+        files,
+        [
+            (dir.join("draft.contract").as_path(), 3),
+            (dir.join("entry.contract").as_path(), 3)
+        ]
     );
 }

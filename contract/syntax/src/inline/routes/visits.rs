@@ -118,14 +118,22 @@ pub(in crate::inline) fn shared_refreshes(
                 all: true,
                 span,
                 ..
-            } if !visits.contains_key(target) && resources.iter().any(|r| r.name == *target) => {
-                let name = target.split('#').next().unwrap();
-                errors.push(super::SyntaxError {
-                    id: "syntax-refresh-all",
-                    message: format!(
+            } if !visits.contains_key(target) => {
+                let Some(resource) = resources.iter().find(|r| r.name == *target) else {
+                    continue;
+                };
+                let name = authored(target);
+                let message = if resource.each.is_some() && target.contains('#') {
+                    format!("Write `refresh {name}` for this row. To refresh all rows together, declare a list resource in the root.")
+                } else {
+                    format!(
                         "`refresh all` asks for every open visit of a route's screen, and no such \
                          screen declares `{name}`. Write `refresh {name}`, which asks for all of it."
-                    ),
+                    )
+                };
+                errors.push(super::SyntaxError {
+                    id: "syntax-refresh-all",
+                    message,
                     span: *span,
                 });
             }

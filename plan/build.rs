@@ -602,6 +602,7 @@ fn main() {
     if !scalars {
         schema.tables.retain(|t| t.name != "scalar_counts");
     }
+    product::marked("exact_resource_pages", product::code_links::RESOURCE_PAGES);
     product::marked("exact_full_dates", product::code_links::FULL_DATES);
     product::marked("exact_file_sizes", product::code_links::FILE_SIZES);
     println!("cargo:rustc-check-cfg=cfg(exact_date_styles)");

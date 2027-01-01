@@ -1,0 +1,7 @@
+component App:
+  view:
+    column:
+      Line()
+component Line:
+  view:
+    text "Hello"

@@ -1436,8 +1436,11 @@ fn panel_commands() -> Result<()> {
       column id="adaptive" popover="auto" navigationDetent="medium" toggle=changed width="100%" height="100%":
         text "Panel content" height=44
       button "Switch" press=reset popovertarget="switch"
-      dialog id="switch" popover="manual" background-color="white" toggle=changed aria-label="Switch panel":
+      button "Start modal" press=start
+      dialog id="switch" close=record("close") popover="manual" background-color="white" toggle=changed aria-label="Switch panel":
         button "To modal" press=switched
+        button "To popover" press=back
+        button "Hide switch" popovertarget="switch" popovertargetaction="hide"
         button "Done" commandfor="switch" command="close"
       button "Lower" press=reset commandfor="lower" command="show-modal"
       if there:
@@ -1452,6 +1455,12 @@ fn panel_commands() -> Result<()> {
         r#"  state there = true
   action drop:
     there = false
+  action start:
+    reset()
+    showModal("switch")
+  action back:
+    close("switch")
+    showPopover("switch")
   action switched:
     hidePopover("switch")
     showModal("switch")

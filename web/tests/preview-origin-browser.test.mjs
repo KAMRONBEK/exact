@@ -421,6 +421,29 @@ function publishReader(app, name, release = false) {
   return site;
 }
 
+test('a reader with its own not-found page records every policy without an empty head list', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-preview-missing-'));
+  try {
+    writeReader(app, {paths, editor}, false, {
+      web_routes:{}, host:{web:{csp:{'img-src':['https://images.example']}}},
+    });
+    const source = join(app, 'app.contract');
+    writeFileSync(source, readFileSync(source, 'utf8').replaceAll('render=client', 'render=build')
+      .replace('story "/story" Story render=build', '$&\n  notfound Missing render=build')
+      + '\ncomponent Missing:\n  view:\n    text "No story"\n');
+    const site = publishReader(app, 'site');
+    const {result} = JSON.parse(readFileSync(site + '.json'));
+    expect(result.head_policies).toBeUndefined();
+    const policy = result.reader_policies['404.html'];
+    expect(policy).toContain("img-src 'self' data: https://images.example");
+    expect((await staticPublication(site)('/missing')).found.policy).toBe(policy);
+    const frames = staticPublication(site, {previewOrigin:paths});
+    expect((await frames('/missing')).found.policy).toBe(policy.replace("frame-ancestors 'self'", 'frame-ancestors ' + editor));
+  } finally {
+    rmSync(app, {recursive:true, force:true});
+  }
+});
+
 test('a literal frame on another server leaves the preview origin unused', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-preview-literal-'));
   try {
@@ -661,17 +684,17 @@ test('only the editor can frame the published reader, with its original scripts 
 for (const [description, host, proxied] of [
   ['directly', 'localhost', false],
   ['on the LAN without a proxy', lanHosts[0], false],
-  ['through a proxy that rewrites Host', 'localhost', true],
+  ['through a proxy that rewrites Host', '127.0.0.1', true],
 ]) test.skipIf(!host)(`exact dev frames the reader ${description}`, async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-dev-reader-'));
   let dev, browser, proxy, frames;
   try {
     writeReader(app, {paths:'dev'});
-    if (proxied) proxy = proxyTo('127.0.0.1', () => frames);
+    if (proxied) proxy = proxyTo('localhost', () => frames);
     let read;
-    const directLan = host !== 'localhost';
+    const directLan = lanHosts.includes(host);
     ({dev, read} = serve(app, directLan ? ['--lan'] : [], {
-      EXACT_DEV_PUBLIC_URL:'', EXACT_DEV_PREVIEW_URL:proxy ? 'http://localhost:' + proxy.port : '',
+      EXACT_DEV_PUBLIC_URL:'', EXACT_DEV_PREVIEW_URL:proxy ? `http://${host}:${proxy.port}` : '',
     }));
     frames = await read(/serving previews on port (\d+)/);
     const main = await read(/serving http:\/\/127\.0\.0\.1:(\d+)/);

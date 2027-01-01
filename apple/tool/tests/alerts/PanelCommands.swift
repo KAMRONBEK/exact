@@ -17,7 +17,7 @@ final class Observe: XCTestCase {
       XCTAssertTrue(app.staticTexts["Toggles closed>open open>closed"].waitForExistence(timeout: 5))
     }
     for (opener, commands) in [
-      // The close of the popover arrives while the same dialog is open as a modal.
+      ("Start modal", ["To popover", "Hide switch"]),
       ("Switch", ["To modal", "Done"]),
       // UIKit dismisses the upper panel with the removed dialog below it.
       ("Lower", ["Upper", "Remove lower"]),
@@ -27,8 +27,15 @@ final class Observe: XCTestCase {
         XCTAssertTrue(button.waitForExistence(timeout: 5), "\(name) \(app.debugDescription)")
         button.tap()
       }
+      let cycle = " closed>open open>closed"
+      if opener != "Lower" {
+        XCTAssertTrue(
+          app.staticTexts["Opened close"].waitForExistence(timeout: 5),
+          "\(opener) \(app.debugDescription)")
+      }
+      let expected = "Toggles" + cycle + (opener == "Lower" ? "" : cycle)
       XCTAssertTrue(
-        app.staticTexts["Toggles closed>open open>closed"].waitForExistence(timeout: 5),
+        app.staticTexts[expected].waitForExistence(timeout: 5),
         "\(opener) \(app.debugDescription)")
     }
     let modal = ["Close", "Request", "Script"]
@@ -63,7 +70,7 @@ final class Observe: XCTestCase {
         XCTAssertTrue(
           app.staticTexts[sheet ? log : "Opened"].waitForExistence(timeout: 5),
           "\(command) on \(opener) \(app.debugDescription)")
-        let changes = sheet ? "Toggles" : "Toggles closed>open open>closed"
+        let changes = "Toggles closed>open open>closed"
         XCTAssertTrue(
           app.staticTexts[changes].waitForExistence(timeout: 5),
           "\(command) on \(opener) \(app.debugDescription)")

@@ -127,6 +127,7 @@ mod read_atoms;
 pub(crate) mod recorded;
 pub(crate) mod region_tx;
 pub(crate) mod regions;
+mod reports;
 pub mod request;
 mod request_answers;
 pub(crate) mod resource;
@@ -620,7 +621,7 @@ fn prepare_inner(
         .map_err(input_error(motion::WASM_FIX))?;
     plan.facts.motion = census.motion.clone();
     media::Media::init(manifest, &mut plan, census);
-    texts::assets(&plan, &mut assets);
+    texts::assets(&plan, census, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
     let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
@@ -1078,6 +1079,7 @@ fn prepare_inner(
     let route_documents::Out {
         mut files,
         statuses,
+        request_keys,
         mut tabs_by_document,
         mut document_files,
         mut mask_retries,
@@ -1364,7 +1366,7 @@ fn prepare_inner(
         (!census.check_only).then(|| witness::build_witness_for_files(&compiled, &files, &hash));
     let server = (census.prepare_requests.is_some())
         .then(|| {
-            request::Server::from_publication(&plan, census, &shared, &files, &openers)
+            request::Server::from_publication(&plan, census, &shared, &files, openers, request_keys)
                 .map(Box::new)
         })
         .transpose()?;
@@ -1384,18 +1386,23 @@ fn prepare_inner(
                     .then(|| "404.html".into()),
             )
             .collect::<Vec<_>>();
-        Some(
-            chunk_api::policies(
-                &docs,
-                &files,
-                &import_map,
-                false,
-                plan.facts.links_wasm(),
-                plan.facts.modules.workers,
-                &collected.head_sources,
+        // The host recognizes head directives by head_policies or web_previews.
+        if docs.is_empty() && deployment.is_some() {
+            None
+        } else {
+            Some(
+                chunk_api::policies(
+                    &docs,
+                    &files,
+                    &import_map,
+                    false,
+                    plan.facts.links_wasm(),
+                    plan.facts.modules.workers,
+                    &collected.head_sources,
+                )
+                .map_err(input_error("Check host.web.head in app.json"))?,
             )
-            .map_err(input_error("Check host.web.head in app.json"))?,
-        )
+        }
     } else {
         None
     };

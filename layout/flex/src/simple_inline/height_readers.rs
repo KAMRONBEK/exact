@@ -5,7 +5,8 @@ use super::*;
 /// Whether making `node`'s cross axis `axis` definite can be observed by its own gap or by any
 /// unshielded descendant percentage/calc length on `axis`. With `same_height`, `node` was laid
 /// out at its automatic height, no maximum held it below its content, and it keeps that height.
-/// Only resizes keep the answer, as they ask again: elsewhere that costs more than most searches.
+/// Resizes and edits keep the answer, as they ask again. A first layout does not: that costs more
+/// than most searches.
 pub(super) fn reads_incoming_percent(
     ctx: &StepContext<'_>,
     cold: &ColdContext<'_>,
@@ -19,7 +20,7 @@ pub(super) fn reads_incoming_percent(
         return false;
     }
     let search = || reads_percent_inside(tree, ctx.arena, (node, &info), axis, same_height);
-    if axis == 0 || !cold.resizes() {
+    if axis == 0 || !(cold.resizes() || cold.edits()) {
         return search();
     }
     let slot = READS_HEIGHT[usize::from(same_height)];

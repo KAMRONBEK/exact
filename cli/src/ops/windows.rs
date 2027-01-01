@@ -241,7 +241,7 @@ pub(super) fn check(
 pub(super) struct Package {
     testing: bool,
     #[cfg(any(windows, test))]
-    display_calls: BTreeSet<String>,
+    display_calls: std::collections::BTreeMap<String, Result<(), String>>,
     pub(super) app: api::App,
     pub(super) runner: api::Runner,
     /// It has a folder, which one process holds at a time.
@@ -453,7 +453,7 @@ fn compile_in(
         display_calls: if testing {
             receipt::display_calls(&plan, &map)
         } else {
-            BTreeSet::new()
+            Default::default()
         },
         app,
         runner,

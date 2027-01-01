@@ -1,6 +1,13 @@
-check = "dbus-run-session -- xvfb-run -a cargo test --locked -p exact-linux --test desktop --features documents,local,sends,tray,commands -- --ignored --test-threads=1 relaunch::"
+check = '''
+dbus-run-session -- xvfb-run -a sh -ec '
+cargo test --locked -p exact-linux --test desktop --features documents,local,sends,tray,commands -- --ignored --test-threads=1 relaunch::
+cargo test --locked -p exact-linux --lib --features documents,origin,script-actor,tray,signed-network,desktop-script-app-code,app-code-life,app-code-timers -- --include-ignored --test-threads=1 actor::tests::a_second_launch actor::tests::a_first_launch actor::tests::a_launch_connects actor::tests::app_rs_beside actor::tests::a_client_signs_in_and_out_beside_a_document_store actor::tests::an_update_without updates::tests::a_launch_that_cannot updates::tests::an_update_shows updates::tests::a_presenter_refuses
+cargo test --locked -p exact-linux --lib --features documents-host,app-code,script-actor documents::a_presenter_without
+cargo test --locked -p exact-linux --lib --features documents,app-code,signed-updates,data-actor,exact-linux-api/data-actor -- --include-ignored updates::tests::a_presenter_without
+'
+'''
 
-builds = "Build the installed Linux presenters for the two launches."
+builds = "Build the installed Linux presenters for the two launches, and the GTK library tests with compiled app code and the client of app.ts."
 exclusive = ["build-directory"]
 
 gate = false
@@ -8,6 +15,6 @@ daily = true
 platform = "linux"
 package = "exact-linux"
 paths = ["host/linux", "apps/fieldbook"]
-requires = ["command -v dbus-run-session", "command -v xvfb-run", "command -v xauth", "pkg-config --atleast-version=4.14 gtk4"]
+requires = ["command -v dbus-run-session", "command -v xvfb-run", "command -v xauth", "command -v xdotool", "pkg-config --atleast-version=4.14 gtk4"]
 
-reason = "Start each app twice on a private session bus and check that the second copy asks the first before opening a store or choosing a folder."
+reason = "Start each app twice on a private session bus and check that the second copy asks the first before opening a store, choosing a folder or opening the store of a signed update. Start the second copy of an update also while the first has no window, and when an update adds or removes the status item. Connect to the bus once, and read the package once if no copy runs. Keep the client of app.ts beside a document store, with and without compiled app code, and tell that code whether its window is active. Show an update of an app with compiled code. Refuse compiled code, or a client beside it, that the presenter cannot run, and a client in a presenter without one."

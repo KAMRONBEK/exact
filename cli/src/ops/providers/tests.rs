@@ -156,3 +156,64 @@ fn a_picture_loads_only_a_provider_with_a_decoder() {
         );
     }
 }
+
+/// Every Linux and Windows program for one app compiles through `Sdk::build`. This Cargo only tells
+/// what it was asked for.
+#[cfg(unix)]
+#[test]
+fn desktop_programs_link_only_the_reports_a_close_guard_can_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let cargo = temp.path().join("cargo");
+    let script = "#!/bin/sh\necho \"reports=$EXACT_DESKTOP_REPORTS\" >&2\nexit 1\n";
+    fs::write(&cargo, script).unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+    let source = r#"component App:
+  collect:
+    dirty: bool = any
+  action leave:
+    if dirty:
+      preventDefault()
+  view:
+    column beforeunload=leave:
+      Draft()
+component Draft:
+  report:
+    dirty = true
+  view:
+    text "Draft"
+"#;
+    let check = |source: &str, expected: &str| {
+        let plan = contract::compile(source).unwrap();
+        let sdk = Sdk {
+            host: "Linux",
+            root: &contract::root::sdk_root(),
+            lock: b"",
+            manifest: "",
+            plan: &plan,
+            builds: &temp.path().join("builds"),
+            key: [0; 32],
+        };
+        let output = temp.path().join("app");
+        let built = sdk.build(
+            &Stage::default(),
+            &cargo,
+            true,
+            ("app", &output),
+            |_, _, _| Ok(()),
+        );
+        let refusal = built.unwrap_err();
+        assert!(
+            refusal.ends_with(&format!("reports={expected}\n")),
+            "{refusal}"
+        );
+    };
+    check(source, "1");
+    check(&source.replace("  report:\n    dirty = true\n", ""), "0");
+    check(
+        &source
+            .replace(" beforeunload=leave", "")
+            .replace("if dirty:", "if false:"),
+        "0",
+    );
+}

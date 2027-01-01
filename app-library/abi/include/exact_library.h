@@ -91,6 +91,9 @@ typedef struct {
     void *windows_hwnd;
     /* Linux: GtkWindow * (NULL when absent). */
     void *linux_gtk_window;
+    /* watchOS: borrowed WKApplication and WKInterfaceDevice. */
+    void *watchos_application;
+    void *watchos_device;
 } exact_platform_handles;
 
 /* Callback executed on the host's main thread. Borrowed handles in `handles` expire on return. */

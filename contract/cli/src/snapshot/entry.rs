@@ -1064,7 +1064,6 @@ pub(super) fn compile_file(
             transient: false,
             keep: false,
             gate: None,
-            tests_idle: false,
             span: at,
         });
         wrapper.provides.push(Binding {
@@ -1075,6 +1074,9 @@ pub(super) fn compile_file(
     }
     configuration(&file, widget, &mut wrapper)?;
     file.components.insert(0, wrapper);
+    if let Some((_, manifest)) = app {
+        crate::budget::attach(&mut file, &manifest.json);
+    }
     super::paragraphs::check(&file, widget.families)?;
     let strings = match app {
         Some((app, manifest)) => crate::strings::load_with_manifest(app, manifest)?,

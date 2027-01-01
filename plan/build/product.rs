@@ -200,6 +200,7 @@ fn readers(plan: &str) -> Selection {
         let code_shapes = general && std::env::var_os("CARGO_CFG_EXACT_NO_CODE_SHAPES").is_none();
         let code = Archive {
             paged: true,
+            resource_pages: true,
             defaults,
             functions,
             live,

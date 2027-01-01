@@ -39,10 +39,13 @@ impl CoreEngine {
     ) -> Result<Self, String> {
         let plan = plan.into_plan();
         let links = exact_core_link::development(&plan, host.column, accounts);
-        // UIKit selects the clipboard adapter at build time after checking the grant.
+        // The Apple builders check the grant before linking the clipboard adapter.
         #[cfg(target_os = "ios")]
         let links = links
             .with_clipboard_writer(accounts && exact_core_plan::clipboard_writer_required(&plan));
+        #[cfg(exact_host_appkit)]
+        let links = links
+            .with_clipboard_writer(!accounts && exact_core_plan::clipboard_writer_required(&plan));
         Self::selected(plan, id, host, links)
     }
 

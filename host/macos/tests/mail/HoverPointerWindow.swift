@@ -16,10 +16,15 @@ extension ExactMacAppDelegate {
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
-    func move(
-      _ x: Int, _ y: Int, kind: NSEvent.EventType = .mouseMoved, pressure: Float = 0,
-      cursor: Bool = false
-    ) {
+    // AppKit raises an exception when the subtype or pressure of this event is read.
+    func cursorUpdate(_ x: Int, _ y: Int) {
+      host.cursorUpdate(
+        with: NSEvent.enterExitEvent(
+          with: .cursorUpdate, location: host.pointerRoot.convert(NSPoint(x: x, y: y), to: nil),
+          modifierFlags: [.shift], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+          eventNumber: 0, trackingNumber: 0, userData: nil)!)
+    }
+    func move(_ x: Int, _ y: Int, kind: NSEvent.EventType = .mouseMoved, pressure: Float = 0) {
       let point = host.pointerRoot.convert(NSPoint(x: x, y: y), to: nil)
       let mouse = NSEvent.mouseEvent(
         with: kind, location: point, modifierFlags: [.shift],
@@ -37,21 +42,28 @@ extension ExactMacAppDelegate {
       raw.setIntegerValueField(.mouseEventDeltaY, value: 3)
       let event = NSEvent(cgEvent: raw)!
       precondition(event.deltaX == 15 && event.deltaY == 3)
-      if cursor {
-        host.cursorUpdate(with: event)
-      } else {
-        host.mouseMoved(with: event)
-      }
+      host.mouseMoved(with: event)
     }
     let list = host.views[find("list")] as! NSScrollView
     list.contentView.scroll(to: NSPoint(x: 0, y: 10))
-    move(30, 25, cursor: true)
+    cursorUpdate(30, 25)
     expect(
       "report",
       "true pad mouse 1 1 true true 26 31 30 25 0 0 -1 0 0 1 false false false false false")
     host.leavePointer()
     expect(
       "report", "false pad mouse 1 1 false true 0 0 0 0 0 0 -1 0 0 1 false false false false false")
+    // A cursor update can come while a button is held.
+    let held = class_getClassMethod(NSEvent.self, #selector(getter: NSEvent.pressedMouseButtons))!
+    let live = method_getImplementation(held)
+    let first: @convention(block) (AnyObject) -> Int = { _ in 1 }
+    method_setImplementation(held, imp_implementationWithBlock(first))
+    cursorUpdate(30, 25)
+    expect(
+      "report",
+      "true pad mouse 1 1 true true 26 31 30 25 0 0 -1 1 0.5 1 false false false false false")
+    method_setImplementation(held, live)
+    host.leavePointer()
     for (y, enter, leave) in [
       (100, "pointer 1", "pointer 1"), (140, "box 120", "box 0"), (180, "flag", "flag"),
     ] {

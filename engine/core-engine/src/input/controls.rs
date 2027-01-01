@@ -636,10 +636,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Verdict {
         #[cfg(feature = "contact-input")]
         if let exact_engine_api::FieldAction::Contact(contact) = action {
-            return match self.contact_event(node, contact) {
-                Some((id, kind, record)) => self.deliver_action_args(id, kind, &[record], writes),
-                None => Verdict::Dropped,
-            };
+            return self.dispatch_contact(node, contact, writes);
         }
         #[cfg(feature = "contact-input")]
         if let exact_engine_api::FieldAction::Select(selection) = action {

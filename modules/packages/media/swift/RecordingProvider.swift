@@ -1,7 +1,9 @@
 @_spi(Recorder) import ExactAppModules
 import ExactModules
 
-@_spi(Recorder) extension ExactMediaSession: ExactTemporaryFiles {}
+#if !os(watchOS)
+  @_spi(Recorder) extension ExactMediaSession: ExactTemporaryFiles {}
+#endif
 
 class RecordingProvider: ExactModule {
   func onControlStart(_ observe: @escaping () -> Void) {}

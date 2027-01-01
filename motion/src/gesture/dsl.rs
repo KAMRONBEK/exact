@@ -107,7 +107,7 @@ impl GestureDsl {
 /// Clauses are separated by `;` (or top-level commas outside parentheses).
 /// Supported clause forms:
 /// - `swipe(right|left|both [, knee=64] [, resistance=0.2] [, commit=200] [, cancel-press=knee]
-///   [, haptic=outward|both|none] [, scroll=...])`
+///   [, follow=x|both] [, haptic=outward|both|none] [, scroll=...])`
 /// - `detents(translate|height, d0, d1, ... [, resistance=0.2] [, scroll=...])`
 /// - `height-drag(min=100, max=500, detents=120 300 480 [, scroll=...])`
 /// - `photo-transform([min-scale=1] [, max-scale=4] [, cx=0] [, cy=0] [, scroll=...])`
@@ -357,6 +357,7 @@ fn parse_swipe(args: &[&str], mut haptic: SwipeHaptic) -> Result<GestureProgram,
     let mut resistance = SWIPE_RESISTANCE;
     let mut committed_target = None;
     let mut press_ends_at_knee = false;
+    let mut follow_y = false;
     let mut scroll = ScrollPolicy::DirectionalLock;
 
     for (idx, &arg) in args.iter().enumerate() {
@@ -370,6 +371,13 @@ fn parse_swipe(args: &[&str], mut haptic: SwipeHaptic) -> Result<GestureProgram,
                         return Err(GestureError::InvalidSpec("cancel-press takes only knee"));
                     }
                     press_ends_at_knee = true;
+                }
+                "follow" => {
+                    follow_y = match v.trim() {
+                        "x" => false,
+                        "both" => true,
+                        _ => return Err(GestureError::InvalidSpec("swipe follow takes x or both")),
+                    };
                 }
                 "haptic" if cfg!(feature = "swipe-haptic") => {
                     haptic = match v.trim() {
@@ -407,6 +415,7 @@ fn parse_swipe(args: &[&str], mut haptic: SwipeHaptic) -> Result<GestureProgram,
     if let GestureProgram::Single(swipe) = &mut program {
         swipe.knee_percent = percent;
         swipe.press_ends_at_knee = press_ends_at_knee;
+        swipe.follow_y = follow_y;
         swipe.set_swipe_haptic(haptic);
     }
     Ok(with_scroll(program, scroll))

@@ -1125,3 +1125,14 @@ fn hosted_page_takes_back_while_it_has_history() -> exact_apple_tool::Result<()>
         include_str!("hosted/Observe.swift"),
     )
 }
+
+#[test]
+#[ignore = "reads the insets of a module's table under a bottom bar on an iOS simulator"]
+fn a_bottom_bar_reserves_in_a_modules_table() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "bar-space",
+        "native_views/bar/app.contract",
+        "testBarSpace",
+        include_str!("bar/Observe.swift"),
+    )
+}

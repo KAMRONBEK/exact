@@ -1203,3 +1203,119 @@ fn a_rectangle_beyond_a_page_with_a_sidebar_opens_nothing() {
         assert_eq!(d.host.text("said").as_deref(), expected, "{name}");
     }
 }
+
+/// The cases that a GTK window and Chromium run too. Windows takes `show` for a menu alone, and no
+/// `toggle`.
+#[test]
+fn a_button_toggles_a_popover_that_another_opened() {
+    let source = include_str!("../../../linux/tests/popover-buttons/app.contract");
+    let cases = include_str!("../../../linux/tests/popover-buttons/cases.tsv");
+    let mut ran = 0;
+    for case in cases.lines().filter(|line| !line.starts_with('#')) {
+        let [kinds, presses, heard] = case.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{case}");
+        };
+        for kind in kinds.split(' ') {
+            let other: &[_] = match kind {
+                "menu" => &["Toggle"],
+                _ => &["Show", "Toggle"],
+            };
+            if presses.split(' ').any(|name| other.contains(&name)) {
+                continue;
+            }
+            let lines = source.lines().filter(|line| {
+                let named = |name| line.contains(&format!("button \"{name}\""));
+                !other.iter().any(named)
+            });
+            let source = lines.collect::<Vec<_>>().join("\n");
+            let source = match kind {
+                "menu" => source
+                    .replace("popover=\"auto\"", "popover=\"auto\" role=\"menu\"")
+                    .replace("\"Inner\" popovertarget=\"card\"", "\"Inner\""),
+                kind => source.replace("\"auto\"", &format!("\"{kind}\"")),
+            };
+            let mut d = open(&source);
+            let mut told = String::new();
+            for (name, event) in presses.split(' ').zip(heard.split(' ')) {
+                press_past_menu(&mut d, name);
+                match (event, name) {
+                    // The menu of the system closed before the button opened it again.
+                    ("-", "Show") => told.push_str(" closed open"),
+                    ("-", _) => {}
+                    _ => told = format!("{told} {event}"),
+                }
+                let said = said(&d);
+                assert_eq!(said, format!("Said{told}"), "{kind}: {presses}, {name}");
+                // The button keeps the focus. Only a closing from inside moves it.
+                if name != "Inner" {
+                    let button = d.host.find(name);
+                    assert_eq!(d.host.focus(), button, "{kind}: {presses}, {name}");
+                }
+                // Each button that can open it says whether it is open.
+                let open = told.ends_with("open");
+                for button in ["First", "Second", "Show"] {
+                    if other.contains(&button) {
+                        continue;
+                    }
+                    let button = d.host.find(button).unwrap();
+                    assert_eq!(
+                        d.host.unfolds(button),
+                        Some(open),
+                        "{kind}: {presses}, {name}"
+                    );
+                }
+            }
+            ran += 1;
+        }
+    }
+    assert!(ran > 20, "{ran}");
+}
+
+/// Press a button of the page. A press outside an open system menu closes the menu. Where
+/// `reopens` says so, the window drops that press and only gives the button the focus.
+fn press_past_menu(d: &mut Display<Standard>, name: &str) {
+    let (x, y) = middle(d, name);
+    let menu = d.popover();
+    let button = menu.as_ref().and_then(|menu| menu.reopens(x, y));
+    if let Some(button) = button {
+        d.host.focus_by_press(button);
+    }
+    if let Some(menu) = menu {
+        d.host.close_menu(menu.menu.serial, None).unwrap();
+        show(d);
+    }
+    if button.is_none() {
+        press(d, x, y);
+    }
+}
+
+/// The build cannot read a computed name, so the window refuses what the build refuses by name.
+#[test]
+fn a_computed_name_opens_no_hint() {
+    let source = r#"component App:
+  action show(name: string):
+    showPopover(name)
+  view:
+    column align-items="start":
+      button "Help" interestfor="tip"
+      for name in ["panel", "menu", "tip"] key=name:
+        button name press=show(name) testId=`ask-${name}`
+      column id="panel" popover="auto":
+        text "Panel"
+      column id="menu" popover="auto" role="menu":
+        button "Act"
+      text "Tip" id="tip" ATTRIBUTES
+"#;
+    for hint in [
+        r#"popover="hint""#,
+        r#"popover="hint" role="tooltip""#,
+        r#"popover="manual" role="tooltip""#,
+    ] {
+        for (name, opens) in [("panel", true), ("menu", true), ("tip", false)] {
+            let mut d = open(&source.replace("ATTRIBUTES", hint));
+            click(&mut d, &format!("ask-{name}"));
+            let shown = d.host.view().menus.is_some_and(|m| !m.stack.is_empty());
+            assert_eq!(shown, opens, "{hint}: {name}");
+        }
+    }
+}

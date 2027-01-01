@@ -13,14 +13,14 @@ use exact_scene::{
     Snapshot, Text, TextColour,
 };
 use inset::{has_insets, inset};
-use line_inks::line_inks;
-pub use line_inks::LineInk;
+use line_inks::{line_inks, stroke};
+pub use line_inks::{LineInk, Stroke};
 #[cfg(exact_native)]
 use moves::{moved, plays};
 #[cfg(exact_native)]
 pub use moves::{movers, stays};
-pub use pictures::is_symbol;
 use pictures::{ink_of, picture};
+pub use pictures::{is_symbol, shows, sources};
 use run_boxes::runs;
 pub use run_boxes::RunBox;
 use std::{
@@ -210,6 +210,7 @@ pub struct Decor {
     pub blur: f32,
     /// The looks that the lines of its text have of their own, in the order of the words.
     pub lines: Vec<LineInk>,
+    pub stroke: Option<Stroke>,
     /// The colours of the elements in its text in order, where one has another than the text.
     pub inks: Vec<Ink>,
     /// What lies under some of its words. One is over those that it is in.
@@ -618,10 +619,12 @@ impl Accum<'_> {
                 true => vec![],
                 false => runs(s, node),
             };
-            if !lines.is_empty() || !inks.is_empty() || !runs.is_empty() {
+            let stroke = stroke(s, node);
+            if !lines.is_empty() || !inks.is_empty() || !runs.is_empty() || stroke.is_some() {
                 self.boxed.extend(runs.iter().map(|run| run.node));
                 let decor = decor.get_or_insert_default();
                 (decor.lines, decor.inks, decor.runs) = (lines, inks, runs);
+                decor.stroke = stroke;
             }
         }
         let paint = s.row::<Paint>(node).map(|(r, _)| *r);

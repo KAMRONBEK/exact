@@ -73,7 +73,8 @@ impl<S: Read + Write> Peer<S> {
     pub fn ends(&mut self) {
         // A socket that a shutdown cut off can read as reset.
         let end = self.stream.read(&mut [0]);
-        assert!(end.map_or_else(|e| e.kind() == ErrorKind::ConnectionReset, |n| n == 0));
+        let cut = [ErrorKind::ConnectionReset, ErrorKind::UnexpectedEof];
+        assert!(end.map_or_else(|e| cut.contains(&e.kind()), |n| n == 0));
     }
 }
 
@@ -104,6 +105,22 @@ pub(crate) fn accept(server: &TcpListener) -> Peer<TcpStream> {
     let (stream, _) = server.accept().unwrap();
     stream.set_read_timeout(Some(WAIT)).unwrap();
     Peer::new(stream)
+}
+
+/// The authority that signed the server of [`accept_secure`], for `SSL_CERT_FILE`.
+pub(crate) const AUTHORITY: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/tls/local-ca.pem"
+);
+
+/// As [`accept`], over TLS.
+pub(crate) fn accept_secure(server: &TcpListener) -> Peer<Server> {
+    const CERTIFICATE: &[u8] = include_bytes!("../../../tests/fixtures/tls/local-leaf.der");
+    const KEY: &[u8] = include_bytes!("../../../tests/fixtures/tls/local-leaf-key.der");
+    let (stream, _) = server.accept().unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    let session = rustls::ServerConnection::new(serving(CERTIFICATE, KEY)).unwrap();
+    Peer::new(Server::new(session, stream))
 }
 
 /// A connection without an engine, which asks for each message as soon as it has the last one.
@@ -789,19 +806,28 @@ mod pinned {
     }
 }
 
-type Server = rustls::StreamOwned<rustls::ServerConnection, TcpStream>;
+pub(crate) type Server = rustls::StreamOwned<rustls::ServerConnection, TcpStream>;
+
+fn serving(certificate: &'static [u8], key: &'static [u8]) -> Arc<rustls::ServerConfig> {
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let builder = rustls::ServerConfig::builder_with_provider(provider);
+    let builder = builder.with_safe_default_protocol_versions().unwrap();
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(key).into();
+    let builder = builder.with_no_client_auth();
+    Arc::new(
+        builder
+            .with_single_cert(vec![certificate.into()], key)
+            .unwrap(),
+    )
+}
 
 fn secure_pair(trust: bool) -> (Wire, Server, Uri) {
     const CERTIFICATE: &[u8] = include_bytes!("../../../tests/fixtures/tls/cert.der");
     const KEY: &[u8] = include_bytes!("../../../tests/fixtures/tls/key.der");
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = rustls::ServerConfig::builder_with_provider(provider.clone());
-    let builder = builder.with_safe_default_protocol_versions().unwrap();
-    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(KEY).into();
-    let certificates = vec![CERTIFICATE.into()];
-    let builder = builder.with_no_client_auth();
-    let config = Arc::new(builder.with_single_cert(certificates, key).unwrap());
+    let config = serving(CERTIFICATE, KEY);
     let (server, address) = listen();
     let uri: Uri = format!("wss://{address}/").parse().unwrap();
     let tcp = TcpStream::connect(address).unwrap();

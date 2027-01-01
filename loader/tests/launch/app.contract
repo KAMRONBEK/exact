@@ -1,6 +1,6 @@
 // Every shape the launch set refuses, one resource each, beside two it admits: `ok`, and
-// `branched`, asked on the item route with an argument `q` decides. At `/items/item` `bad` asks
-// with a non-finite argument, so `Open` there is refused.
+// `branched`, asked on the item route with an argument `q` decides. At `/items/item` `bad` has
+// a non-finite argument, so it fails there without a request.
 routes nav:
   home "/":
     item "/items/:id"

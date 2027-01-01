@@ -165,6 +165,44 @@ pub(super) fn accepts<T: AsRef<str>>(
 #[cfg(any(exact_native, feature = "typed-drag"))]
 pub(super) const FILES: &str = "Files";
 
+/// Whether a `dropAccept` names what another application drags. `kind` is [`FILES`] or the types of
+/// a text, separated by commas.
+#[cfg(feature = "typed-drag")]
+pub(super) fn takes_outside(accepted: &str, kind: &str) -> bool {
+    accepted.split(',').map(str::trim).any(|token| {
+        if kind == FILES {
+            return exact_core_plan::file_drop_filter(token);
+        }
+        kind.split(',').any(|name| name.eq_ignore_ascii_case(token))
+    })
+}
+
+/// The texts of a drop, each once, in the order that `dropAccept` names them. `data` has one text
+/// for each type in `kind`, with a NUL between them.
+#[cfg(feature = "typed-drag")]
+fn texts(props: &Properties, kind: &str, data: &str) -> Vec<exact_plan::Value> {
+    use exact_plan::Value;
+    let offered = || kind.split(',').zip(data.split('\0'));
+    with_drop_policy(props, |accepted, _| {
+        let at = |kind: &str| {
+            let mut tokens = accepted.split(',').map(str::trim);
+            tokens.position(|token| token.eq_ignore_ascii_case(kind))
+        };
+        let taken = offered().filter_map(|(kind, text)| Some((at(kind)?, kind, text)));
+        let mut taken: Vec<_> = taken.collect();
+        taken.sort_by_key(|&(at, ..)| at);
+        let items = taken.into_iter().enumerate().map(|(i, (_, kind, text))| {
+            Value::record(vec![
+                Value::Number(i as f64),
+                Value::str(kind),
+                Value::str(text),
+            ])
+        });
+        items.collect()
+    })
+    .unwrap_or_default()
+}
+
 #[cfg(any(exact_native, feature = "typed-drag"))]
 pub(super) fn payload(
     props: &Properties,
@@ -191,6 +229,8 @@ pub(super) fn payload(
         )
     )) && (kind == FILES
         || cfg!(exact_android_file_drops) && kind.starts_with("Files,"));
+    let text = cfg!(feature = "typed-drag") && kind.starts_with("text/");
+    let external = external || text;
     if (!external && (!kind.starts_with("x-exact/") || kind.len() == 8))
         || !point.into_iter().all(f64::is_finite)
     {
@@ -205,6 +245,11 @@ pub(super) fn payload(
     // A leave closes a preview even if the item just became ineligible.
     if event != EventKind::Dragleave {
         let allowed = with_drop_policy(props, |accepted, rejected| {
+            #[cfg(feature = "typed-drag")]
+            if external {
+                return takes_outside(accepted, kind);
+            }
+            #[cfg(not(feature = "typed-drag"))]
             if external {
                 return exact_core_plan::file_drop_filter(accepted);
             }
@@ -223,19 +268,20 @@ pub(super) fn payload(
             feature = "typed-drag",
             all(exact_native, any(exact_mac_file_drops, exact_android_file_drops))
         ))]
-        (true, EventKind::Drop) => {
+        (true, EventKind::Drop) if !text => {
             crate::input::controls::picked_files(data, true, exact_core_plan::relative_paths(plan))?
         }
         _ => Value::list(vec![]),
     };
-    let items = if !external && event == EventKind::Drop {
-        vec![Value::record(vec![
+    let items = match event {
+        #[cfg(feature = "typed-drag")]
+        EventKind::Drop if text => texts(props, kind, data),
+        EventKind::Drop if !external => vec![Value::record(vec![
             Value::Number(0.),
             Value::str(kind),
             Value::str(data),
-        ])]
-    } else {
-        Vec::new()
+        ])],
+        _ => Vec::new(),
     };
     Some(record(kind, point, files, items, effect))
 }
@@ -251,7 +297,9 @@ pub(super) fn record(
 ) -> exact_plan::Value {
     use exact_plan::Value;
     let [x, y, dx, dy] = point.map(Value::Number);
-    let types = if cfg!(exact_android_file_drops) && kind.starts_with("Files,") {
+    let types = if cfg!(exact_android_file_drops) && kind.starts_with("Files,")
+        || cfg!(feature = "typed-drag") && kind.starts_with("text/")
+    {
         kind.split(',').map(Value::str).collect()
     } else if kind.is_empty() {
         Vec::new()

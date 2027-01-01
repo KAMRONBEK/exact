@@ -192,6 +192,27 @@ pub fn build_observed_pair() -> Result<[Product; 2]> {
 }
 
 impl Selected {
+    pub(super) fn link_measurements(
+        &self,
+        field: bool,
+        origin: Option<&origin::Origin>,
+        inputs: Option<CapturedInputs>,
+        worker: bool,
+        sources: &mut Vec<PathBuf>,
+        header: &mut String,
+        swift: &mut String,
+    ) {
+        let prefix = origin.map(origin::Origin::view_prefix);
+        if self.config.native_measure {
+            native_views::emit_destination(prefix, header, swift);
+        }
+        if field && self.config.range_frames {
+            let prefix = prefix.unwrap_or_else(|| CapturedInputs::session_prefix(inputs, worker));
+            range_frames::emit(prefix, header, swift);
+            sources.swift(true, "swift/RangeFrames");
+        }
+    }
+
     pub(super) fn for_build(action: &BuildAction<'_>, development: bool) -> Self {
         Self {
             development,

@@ -6,6 +6,8 @@ use std::path::Path;
 
 #[path = "admit/cursor.rs"]
 mod cursor;
+#[path = "admit/drops.rs"]
+mod drops;
 #[path = "admit/effects.rs"]
 mod effects;
 #[path = "admit/events.rs"]
@@ -521,6 +523,7 @@ fn seeded_pointer_events_need_the_standard_program() {
     let runner = |events: &str| admit(&page(events), &App::default()).unwrap();
     assert_eq!(runner(""), Runner::Plain);
     for event in [
+        "pointerdowncapture",
         "pointerdown",
         "pointermove",
         "pointerup",

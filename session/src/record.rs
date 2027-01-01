@@ -266,6 +266,9 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::View(sent)) => Input::Other {
                 kind: format!("emit {} {}", label(sent.node), sent.event),
             },
+            Cause::Event(Event::Tool { name, .. }) => Input::Other {
+                kind: format!("call tool {name:?}"),
+            },
             Cause::Event(Event::Module { event, .. }) => Input::Other {
                 kind: format!("module event {event}"),
             },

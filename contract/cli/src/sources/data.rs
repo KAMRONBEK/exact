@@ -118,7 +118,25 @@ impl Loader<'_, '_> {
             return Ok(());
         }
         let mut names = BTreeMap::new();
-        for (pkg, ops) in scanned {
+        for (pkg, mut ops) in scanned {
+            if target == Some("watchos") {
+                // A shared library can contain calls used only by the phone. Contract imports
+                // are resolved separately and still require a provider for every named call.
+                let supported = exact_module_schema::local::watchos_calls(&pkg);
+                let whole = ops.is_empty();
+                let before = ops.len();
+                if whole {
+                    ops.extend(supported.iter().map(|s| (*s).to_owned()));
+                } else {
+                    ops.retain(|name| supported.contains(&name.as_str()));
+                }
+                if ops.is_empty() || (!whole && ops.len() < before) {
+                    eprintln!("warning: watchOS omits unsupported calls to {pkg} in shared app code. They return E_UNSUPPORTED.");
+                }
+                if ops.is_empty() {
+                    continue;
+                }
+            }
             let imported = ImportedNames {
                 all: ops.is_empty(),
                 names: ops,
@@ -162,11 +180,11 @@ impl Loader<'_, '_> {
     pub(super) fn load_implicit_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
         if self.sources.manifest.is_none() {
             let mut clipboard = false;
-            if self
-                .root_given
-                .file_name()
-                .is_some_and(|name| name == "app.contract")
-            {
+            if self.cx.page_target.as_deref() == Some("watchos") {
+                if !self.app_root.join("watchos.ts").is_file() {
+                    self.load_compiled_packages(Some("watchos"))?;
+                }
+            } else if self.root_given.ends_with("app.contract") {
                 if let Ok((manifest, bytes)) =
                     crate::Manifest::read_with_source_in(self.app_root, self.cx.policy.as_mut())
                 {
@@ -477,15 +495,14 @@ impl Loader<'_, '_> {
                 )]);
             }
         }
-        // Without a target the build of each host decides; compiled app code can subscribe to
-        // package streams on every host that implements the package.
+        // Compiled bindings have a typed entry for both resource reads and streams.
         let compiled = imported.is_some_and(|b| b.compiled);
         let reads = matches!(
             target,
             None | Some("ios" | "macos" | "android" | "linux" | "windows" | "web")
         );
         let contract_only = |m: &contract_syntax::ModuleDecl| {
-            contract_only(m).filter(|_| !((compiled && m.live) || (reads && streams(m))))
+            contract_only(m).filter(|_| !compiled && !(reads && streams(m)))
         };
         let members = imported.into_iter().flat_map(|bindings| &bindings.members);
         if let Some(member) = names.iter().chain(members).find(|n| {
@@ -519,15 +536,14 @@ impl Loader<'_, '_> {
         let read = |op: &str| imported.is_some_and(|b| b.reads(op)) || names.contains(op);
         if !compiled {
             let shared = imported.is_some_and(|b| b.shared_session);
-            let android_actor = shared && target == Some("android");
             if let Some(m) = file
                 .modules
                 .iter()
-                .find(|m| (android_actor || streams(m)) && (read(&m.declared) || read(WHOLE)))
+                .find(|m| streams(m) && (read(&m.declared) || read(WHOLE)))
             {
                 if shared {
                     let message = if target == Some("android") {
-                        format!("To call `{}` from `{name}` on Android, use Contract or remove dataActor from app.json.", m.declared)
+                        format!("To read the stream `{}` from `{name}` on Android, use a Contract resource or remove dataActor from app.json.", m.declared)
                     } else {
                         format!("To read the stream `{}` from `{name}` in app.ts on iOS or macOS, use a standalone app without collections.", m.declared)
                     };
@@ -899,6 +915,7 @@ fn imported(
                 && !spec.starts_with("node:")
                 && spec != exact_js_admit::CONVEX
                 && spec != exact_js_admit::CONVEX_STORAGE
+                && spec != exact_js_admit::CONVEX_COOKIE
             {
                 let key = (dir.to_path_buf(), spec.clone());
                 if bindings.star {

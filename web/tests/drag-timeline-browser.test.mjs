@@ -36,7 +36,7 @@ component App:
       text result testId="result"
       column timeline-scope="--grade":
         if shown:
-          box testId="card" translate=(result == "Good" ? "16px 0px" : "0px 0px") width=400 height=100 gesture="swipe(both, knee=25%)" swiperight=good -exact-drag-timeline="--grade x":
+          box testId="card" translate=(result == "Good" ? "16px 0px" : "0px 0px") width=400 height=100 gesture="swipe(both, knee=25%, follow=both)" swiperight=good -exact-drag-timeline="--grade x":
             box testId="right" class=Mark animation-range="0px 64px":
               box testId="own" width=10 height=10 animation="dim 1s linear both"
             box testId="late" class=Mark animation="fade 1s linear 1s both" animation-range="0px 64px"
@@ -75,8 +75,8 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
           done({x: parseFloat(x) || 0, y: parseFloat(y), opacity: Number(getComputedStyle(mark).opacity)});
         }));
       }), [id, follower]);
-      const releaseFrames = async (source, follower, axis) => {
-        await page.evaluate(([source, follower, axis]) => { window.seenFrames = new Promise(done => {
+      const releaseFrames = async (source, follower) => {
+        await page.evaluate(([source, follower]) => { window.seenFrames = new Promise(done => {
           const [box, mark] = [source, follower].map(id => document.querySelector(`[data-testid=${id}]`));
           const seen = [];
           // Each frame is one step of the clock, so a slow machine sees the whole spring.
@@ -84,8 +84,8 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
           Object.defineProperty(document.timeline, 'currentTime', {configurable: true, get: () => clock});
           const sample = () => {
             clock += 16;
-            const position = parseFloat(getComputedStyle(box).translate.split(' ')[axis] ?? '0');
-            seen.push([position, Number(getComputedStyle(mark).opacity)]);
+            const [x, y = '0'] = getComputedStyle(box).translate.split(' ');
+            seen.push([parseFloat(x) || 0, parseFloat(y), Number(getComputedStyle(mark).opacity)]);
             if (box.getAnimations().length || seen.length < 3) requestAnimationFrame(sample);
             else {
               delete document.timeline.currentTime;
@@ -93,7 +93,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
             }
           };
           addEventListener('pointerup', () => queueMicrotask(() => requestAnimationFrame(sample)), {once: true});
-        }); }, [source, follower, axis]);
+        }); }, [source, follower]);
         await page.mouse.up();
         return page.evaluate(() => window.seenFrames);
       };
@@ -114,8 +114,9 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
         await page.mouse.down();
         await page.mouse.move(x + 20, y);
         for (const finger of [44, 90, 30, -50]) {
-          await page.mouse.move(x + finger, y);
+          await page.mouse.move(x + finger, y + 120);
           const at = await inOneFrame('card', 'right');
+          near(at.y, 120);
           expect(Math.abs(at.x)).toBeGreaterThan(5);
           near(at.opacity, portion(at.x / 64));
           near(await look('left'), portion(-at.x / 100));
@@ -125,10 +126,11 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
           expect(await look('step')).toBe(at.x < 10 ? 0 : 1);
           expect(await look('own')).toBe(0.5);
         }
-        await page.mouse.move(x, y);
-        await page.mouse.up();
-        await page.waitForFunction(() => !document.querySelector('[data-testid=card]').getAnimations().length);
-        near(await look('left'), 0);
+        // The card is left of its place and below it, and both coordinates return in the same frames.
+        const back = await releaseFrames('card', 'left');
+        expect(back.some(([x, y]) => x < 0 && y > 0 && y < 120)).toBe(reducedMotion === 'no-preference');
+        for (const [x, , opacity] of back) near(opacity, portion(-x / 100));
+        expect(back.at(-1)).toEqual([0, 0, 0]);
         expect(await page.getByTestId('result').textContent()).toBe('none');
       }
 
@@ -144,10 +146,10 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
       }
       await page.getByTestId('card').evaluate(el => el.style.width = '300px');
       near((await inOneFrame('card', 'full')).opacity, 0.8);
-      const returning = await releaseFrames('card', 'full', 0);
+      const returning = await releaseFrames('card', 'full');
       expect(returning.some(([x]) => x > 0 && x < 80)).toBe(true);
-      for (const [x, opacity] of returning) near(opacity, portion(x / 100));
-      expect(returning.at(-1)).toEqual([0, 0]);
+      for (const [x, , opacity] of returning) near(opacity, portion(x / 100));
+      expect(returning.at(-1)).toEqual([0, 0, 0]);
       expect(await page.getByTestId('result').textContent()).toBe('none');
 
       // A class can move the idle card without rewriting its inline translation.
@@ -181,10 +183,10 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
       await page.mouse.move(sheet.x + 100, sheet.y + 70);
       // Past halfway, so that the sheet opens however slowly the pointer moves.
       await page.mouse.move(sheet.x + 100, sheet.y + 140);
-      const seen = await releaseFrames('sheet', 'behind', 1);
-      expect(seen.filter(([y]) => y > 60 && y < 99).length).toBeGreaterThan(3);
-      for (const [y, opacity] of seen) near(opacity, portion(y / 100));
-      expect(seen.at(-1)).toEqual([100, 1]);
+      const seen = await releaseFrames('sheet', 'behind');
+      expect(seen.filter(([, y]) => y > 60 && y < 99).length).toBeGreaterThan(3);
+      for (const [, y, opacity] of seen) near(opacity, portion(y / 100));
+      expect(seen.at(-1)).toEqual([0, 100, 1]);
 
       // Retuning changes both the cue and the release decision. An open row keeps its offset.
       await page.emulateMedia({reducedMotion: 'reduce'});
@@ -208,6 +210,26 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
       await ready('card');
       expect(await look('left')).toBe(0);
 
+      if (engine === 'chromium') {
+        const card = page.getByTestId('card');
+        await card.evaluate(el => {
+          const parent = el.parentElement;
+          parent.style.height = '100px';
+          parent.style.overflowY = 'auto';
+          parent.appendChild(document.createElement('div')).style.minHeight = '500px';
+        });
+        const {x, y} = await card.boundingBox();
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type, dy) => cdp.send('Input.dispatchTouchEvent', {
+          type, touchPoints: dy == null ? [] : [{x: x + 100, y: y + dy}],
+        });
+        await touch('touchStart', 90);
+        await touch('touchMove', 60);
+        await touch('touchMove', 10);
+        await touch('touchEnd');
+        await page.waitForFunction(() => document.querySelector('[data-testid=card]').parentElement.scrollTop > 0);
+        near((await inOneFrame('card', 'full')).y, 0);
+      }
       expect(errors).toEqual([]);
     } finally {
       await browser?.close();

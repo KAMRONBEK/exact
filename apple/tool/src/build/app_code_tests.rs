@@ -1027,3 +1027,17 @@ fn multi_language_compiled_apps_combine_and_name_owning_file_on_overlap() {
         );
     }
 }
+
+#[test]
+fn watch_frameworks_belong_to_the_watch() {
+    let manifest = serde_json::json!({"host":{
+        "ios":{"frameworks":["UIKit"]},
+        "watchos":{"frameworks":["HealthKit","CoreMotion"]}
+    }});
+    for target in ["aarch64-apple-watchos", "aarch64-apple-watchos-sim"] {
+        assert_eq!(
+            super::declared_framework_flags(&manifest, target).unwrap(),
+            ["-framework", "HealthKit", "-framework", "CoreMotion"]
+        );
+    }
+}

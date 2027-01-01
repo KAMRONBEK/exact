@@ -65,6 +65,8 @@ typealias UniformFont =
   /// Whether memory is to be given back soon.
   private var tidies = false
   private var given: [String: CGImage] = [:]
+  /// Whether one of them came after the pages last let go of some.
+  private var hasNew = false
   /// The renderer's own fonts that text views took, by the face and the bits of the size.
   private var fonts: [UInt64: CTFont] = [:]
   /// The session whose engine's thread has this view too.
@@ -190,7 +192,7 @@ typealias UniformFont =
   /// Gives a picture to the images that name `source`. One that stands in for it takes no other's place.
   func give(_ source: String, _ image: CGImage, standsIn: Bool = false) {
     guard given[source] !== image, !standsIn || given[source] == nil else { return }
-    given[source] = image
+    (given[source], hasNew) = (image, true)
     var source = source
     source.withUTF8 {
       exact_uniform_picture(
@@ -216,6 +218,7 @@ typealias UniformFont =
     alone(waits: true) {
       readPlatformPaint(self)
       settle()
+      if hasNew { forget() }
     }
   }
 
@@ -476,6 +479,19 @@ typealias UniformFont =
       var isLeft = true
       alone { isLeft = exact_uniform_tidy(self.view) }
       if isLeft { tidy() }
+    }
+  }
+
+  /// Lets go of the pictures that the scene no longer names.
+  private func forget() {
+    hasNew = false
+    let pages = Unmanaged.passUnretained(self).toOpaque()
+    exact_uniform_forget(view, pages) { pages, source, count in
+      let source = String(decoding: UnsafeBufferPointer(start: source, count: count), as: UTF8.self)
+      MainActor.assumeIsolated {
+        let pages = Unmanaged<UniformPages>.fromOpaque(pages!).takeUnretainedValue()
+        pages.given[source] = nil
+      }
     }
   }
 }

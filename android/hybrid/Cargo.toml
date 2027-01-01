@@ -161,6 +161,7 @@ exact-service-secrets = { path = "../../services/secrets" }
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+exact-scene = { path = "../../scene", features = ["choice_keys"] }
 exact-kept = { path = "../../engine/kept" }
 exact-kept-store = { path = "../../engine/kept/store" }
 exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
@@ -279,6 +280,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_option_lines)',
   'cfg(exact_android_toggles)',
   'cfg(exact_focus_groups)',
+  'cfg(exact_choice_keys)',
   'cfg(exact_key_routes)',
   'cfg(exact_android_shortcuts)',
   'cfg(exact_keyboard_dismissal)',
@@ -344,6 +346,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
   'cfg(exact_script_streams)',
+  'cfg(exact_no_actor_modules)',
   'cfg(exact_no_module_calls)',
   'cfg(exact_app_library)',
   'cfg(exact_app_direct)',

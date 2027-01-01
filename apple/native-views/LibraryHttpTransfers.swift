@@ -3,6 +3,8 @@ import ObjectiveC
 
 #if os(iOS)
   import UIKit
+#elseif os(watchOS)
+  import WatchKit
 #elseif canImport(AppKit)
   import AppKit
 #endif
@@ -97,8 +99,16 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
   private var startedAfterInit: Set<String> = []
   private var tasksById: [String: URLSessionTask] = [:]
   private var uploadReplies: [String: Data] = [:]
-  private var completionHandler: (() -> Void)?
-  private var onFinishEventsHook: (() -> Void)?
+  private struct Delivery {
+    var needsEvents: Bool
+    var needsWake: Bool
+    let complete: () -> Void
+  }
+
+  // Session recreation can deliver the last event before the application delegate registers.
+  private var finishedEarly = false
+  private var expiredBeforeFinish = false
+  private var deliveries: [UInt64: Delivery] = [:]
   private var released = false
   private var ownerRefs = 1
 
@@ -269,22 +279,48 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
     return changed
   }
 
-  func setBackgroundCompletionHandler(_ handler: @escaping () -> Void) {
+  /// The owner token also distinguishes simultaneous tasks for one session identifier.
+  fileprivate func receive(
+    _ token: UInt64, completion: @escaping () -> Void,
+    wake: ((String, LibraryBackgroundTransferManager, @escaping () -> Void) -> Void)?
+  ) -> () -> Void {
     lock.lock()
-    completionHandler = handler
+    let launch = listeners.isEmpty ? wake : nil
+    deliveries[token] = Delivery(
+      needsEvents: !finishedEarly, needsWake: launch != nil, complete: completion)
+    finishedEarly = false
+    completeIfReady(token)
     lock.unlock()
+
+    launch?(identifier, self) { [self] in
+      lock.withLock {
+        deliveries[token]?.needsWake = false
+        completeIfReady(token)
+      }
+    }
+    let expire = { [weak self] in
+      guard let self else { return }
+      self.lock.withLock { self.completeIfReady(token, expired: true) }
+    }
+    #if os(iOS)
+      if launch != nil {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(25), execute: expire)
+      }
+    #endif
+    return expire
   }
 
-  func setOnFinishEventsHook(_ hook: @escaping () -> Void) {
-    lock.lock()
-    onFinishEventsHook = hook
-    lock.unlock()
-  }
-
-  var hasListeners: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return !listeners.isEmpty
+  /// Remove under the session lock so expiry and either callback can race safely.
+  private func completeIfReady(_ token: UInt64, expired: Bool = false) {
+    guard let task = deliveries[token],
+      expired || (!task.needsEvents && !task.needsWake)
+    else { return }
+    if task.needsEvents { expiredBeforeFinish = true }
+    deliveries.removeValue(forKey: token)
+    DispatchQueue.main.async { [self] in
+      releaseOwner(listenerId: token)
+      task.complete()
+    }
   }
 
   /// Attaches an additional C listener (e.g. a windowless background task running alongside an
@@ -691,15 +727,13 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
   }
 
   func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-    lock.lock()
-    let handler = completionHandler
-    completionHandler = nil
-    let hook = onFinishEventsHook
-    onFinishEventsHook = nil
-    lock.unlock()
-    hook?()
-    if let handler {
-      DispatchQueue.main.async { handler() }
+    lock.withLock {
+      finishedEarly = deliveries.isEmpty && !expiredBeforeFinish
+      expiredBeforeFinish = false
+      for token in deliveries.keys {
+        deliveries[token]?.needsEvents = false
+        completeIfReady(token)
+      }
     }
   }
 
@@ -767,41 +801,15 @@ final class ExactLibraryTransfersHost: NSObject, @unchecked Sendable {
     return (created, 1)
   }
 
+  @discardableResult
   func handleBackgroundURLSession(
     identifier: String,
     storeDir: String,
     completionHandler: @escaping () -> Void,
     wakeLibrary: ((String, LibraryBackgroundTransferManager, @escaping () -> Void) -> Void)?
-  ) {
-    // Opening recreates the background session before this returns, as iOS requires.
-    let (mgr, token) = open(identifier: identifier, storeDir: storeDir)
-    if mgr.hasListeners {
-      mgr.setBackgroundCompletionHandler(completionHandler)
-      mgr.releaseOwner(listenerId: token)
-      return
-    }
-
-    // No window or run listens: collect the finished transfers' events, wake compiled app code
-    // that listens, then call iOS's completionHandler on the main thread.
-    let finishGroup = DispatchGroup()
-    finishGroup.enter()
-    mgr.setOnFinishEventsHook {
-      finishGroup.leave()
-    }
-    if let wakeLibrary {
-      finishGroup.enter()
-      wakeLibrary(identifier, mgr) {
-        finishGroup.leave()
-      }
-    }
-    DispatchQueue.global(qos: .utility).async {
-      // Guard against runaway turns exceeding iOS's ~30 s background execution budget.
-      _ = finishGroup.wait(timeout: .now() + .seconds(25))
-      mgr.releaseOwner(listenerId: token)
-      DispatchQueue.main.async {
-        completionHandler()
-      }
-    }
+  ) -> () -> Void {
+    let (manager, token) = open(identifier: identifier, storeDir: storeDir)
+    return manager.receive(token, completion: completionHandler, wake: wakeLibrary)
   }
 }
 
@@ -812,14 +820,15 @@ func defaultLibraryTransferStoreDir() -> String {
   return appSupport.appendingPathComponent("exact-transfers").path
 }
 
+@discardableResult
 func exactHandleLibraryBackgroundURLSession(
   _ owner: AnyObject,
   identifier: String,
   completionHandler: @escaping () -> Void,
   wakeLibrary: ((String, LibraryBackgroundTransferManager, @escaping () -> Void) -> Void)? = nil
-) {
+) -> () -> Void {
   let host = ExactLibraryTransfersHost.attached(to: owner)
-  host.handleBackgroundURLSession(
+  return host.handleBackgroundURLSession(
     identifier: identifier,
     storeDir: defaultLibraryTransferStoreDir(),
     completionHandler: completionHandler,
@@ -862,6 +871,10 @@ private func currentTransfersHost() -> ExactLibraryTransfersHost? {
       host = UIApplication.shared.delegate.map { ExactLibraryTransfersHost.attached(to: $0) }
     }
     return host
+  #elseif os(watchOS)
+    let current = { @MainActor in ExactLibraryTransfersHost.attached(to: WKApplication.shared()) }
+    if Thread.isMainThread { return MainActor.assumeIsolated(current) }
+    return DispatchQueue.main.sync { current() }
   #elseif canImport(AppKit)
     if Thread.isMainThread {
       return MainActor.assumeIsolated {

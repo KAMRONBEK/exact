@@ -406,7 +406,7 @@ extension SessionView {
     return bounds
   }
 
-  #if NAV_CHROME && VIEWPORT && SCROLL
+  #if NAV_CHROME && SCROLL
     // Compare scene coordinates before pixel snapping. Style can run before
     // placement, and a change in title height can leave native bounds unchanged.
     private func fullListClip(_ id: UInt32, _ clip: ExactSceneClipRect) -> Bool {
@@ -438,7 +438,7 @@ extension SessionView {
         fullListClip(id, clip)
       else { return original }
       let sheet = (parent.next as? UIViewController)?.inPresentedSheet == true
-      guard sheet || !viewportCover else { return original }
+      guard sheet || !chromeCoversWindow else { return original }
       let wrapped = node == route || box != nil
       if sheet && snapshot?.role(id) != .list { return original }
       // A route painting its own ground sits between the list and UIKit.
@@ -458,7 +458,12 @@ extension SessionView {
       // At 3x, adding the snapped origin and height can round differently
       // from subtracting the safe inset, even at the same physical pixel.
       let safeBottom = bottom - parent.safeAreaInsets.bottom
-      let edge = abs(rect.maxY - safeBottom) <= bottom.ulp ? bottom : rect.maxY
+      // The safe top can advance before the shorter scene arrives. Hold an
+      // extended list at the controller bottom, but preserve an authored gap.
+      let expanding =
+        rect.maxY > safeBottom && snapshot?.node(route)?.height == clip.height
+        && views[id]?.bounds.height == bottom
+      let edge = expanding || abs(rect.maxY - safeBottom) <= bottom.ulp ? bottom : rect.maxY
       return CGRect(x: original.minX, y: 0, width: original.width, height: edge)
     }
 
@@ -537,7 +542,7 @@ extension SessionView {
     let painted: ExactScenePaint? = snapshot?.row(id, .paint)
     let radii = painted.map(paintRadii) ?? []
     let rounded = radii.contains(where: isRounded)
-    #if NAV_CHROME && VIEWPORT && SCROLL
+    #if NAV_CHROME && SCROLL
       if !rounded, let parent = scroll?.superview,
         parent is SceneContent
           || (parent.superview is SceneContent && parent.tag == parent.superview?.tag),

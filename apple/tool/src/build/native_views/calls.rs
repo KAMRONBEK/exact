@@ -71,7 +71,11 @@ fn collection_bridge_declares_only_the_six_session_operations() {
 }
 
 /// Each selected media feature extends the same module instance.
-pub(super) fn provider_type(schema: &ModuleSchema, module: &str, out: &mut String) -> String {
+pub(in crate::build) fn provider_type(
+    schema: &ModuleSchema,
+    module: &str,
+    out: &mut String,
+) -> String {
     use exact_module_schema::local::media;
     let mut provider = codegen::swift_provider(module);
     if schema.package_id != media::PACKAGE_ID {

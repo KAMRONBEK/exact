@@ -80,6 +80,8 @@ pub const PlatformHandles = extern struct {
     macos_window: ?*anyopaque,
     windows_hwnd: ?*anyopaque,
     linux_gtk_window: ?*anyopaque,
+    watchos_application: ?*anyopaque,
+    watchos_device: ?*anyopaque,
 
     pub fn kind(self: *const PlatformHandles) PlatformKind {
         return std.meta.intToEnum(PlatformKind, self.platform_kind) catch .hostless;

@@ -111,7 +111,6 @@ pub(super) fn split(
             args,
             identity: None,
             keep: false,
-            tests_idle: false,
             span,
             ..r.clone()
         };

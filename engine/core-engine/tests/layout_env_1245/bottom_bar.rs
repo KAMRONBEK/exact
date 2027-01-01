@@ -289,3 +289,47 @@ component App:
         assert_eq!(edges, (step != 1).then_some((48., 40.)));
     }
 }
+
+#[test]
+fn a_bar_reserves_in_a_native_view_and_releases_it_for_a_scroll() {
+    let plan = compile(
+        r##"
+component App:
+  state step = 0
+  action next:
+    step = step + 1
+  view:
+    column position="relative" height=330:
+      button "Next" press=next testId="next"
+      row flex=1:
+        if step == 3:
+          scroll id="results" testId="scroll" flex=1
+        else:
+          results-table id=(step == 2 ? "other" : "results") testId="table" flex=1
+      row navigationKey="2" position="absolute" bottom=0 height=96 -exact-scroll-content-inset="bottom #other"
+      row position="absolute" bottom=0 height=(step == 1 ? 72 : 40) -exact-scroll-content-inset="bottom #results 8px"
+"##,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let node = node_id(&mut engine, "next");
+    for (step, port, edges) in [
+        (0, "table", Some((48., 40.))),
+        (1, "table", Some((80., 72.))),
+        (2, "table", None),
+        (3, "scroll", Some((48., 40.))),
+        (4, "table", Some((48., 40.))),
+    ] {
+        if step > 0 {
+            engine.post(exact_engine_api::Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        let port = node_id(&mut engine, port);
+        let row = scene.row::<ScrollPolicy>(port);
+        let found = row.map(|(p, _)| (p.content_bottom, p.vertical_bottom));
+        assert_eq!(found, edges, "step {step}");
+    }
+}

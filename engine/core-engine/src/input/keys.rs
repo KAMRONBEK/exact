@@ -106,7 +106,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .is_some_and(|item| item.node.flags & flag::PRESSABLE != 0)
                         && core::iter::successors(scene.parent(target.node), |&id| scene.parent(id))
                             .find_map(|id| match scene.role(id)? {
-                                Role::Toolbar | Role::Grid | Role::Tablist => Some(true),
+                                Role::Toolbar
+                                | Role::Grid
+                                | Role::Tablist
+                                | Role::Listbox
+                                | Role::Tree => Some(true),
                                 Role::Dialog
                                 | Role::Alertdialog
                                 | Role::Menu

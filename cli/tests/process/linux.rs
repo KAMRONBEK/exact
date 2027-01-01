@@ -231,6 +231,40 @@ fn seeded_a_package_holds_its_videos_and_names_the_libraries_of_its_presenter() 
 }
 
 #[test]
+fn a_document_package_names_the_keyring_of_a_presenter_with_a_client() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = dir.path();
+    let cli = root.join("exact");
+    fs::hard_link(env!("CARGO_BIN_EXE_exact"), &cli).unwrap();
+    let fieldbook = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/fieldbook");
+    for file in [
+        "app.contract",
+        "app.json",
+        "app.ts",
+        "writing.ts",
+        "store.rs",
+    ] {
+        fs::copy(format!("{fieldbook}/{file}"), root.join(file)).unwrap();
+    }
+    let documents = exact_linux_api::Provider::Documents;
+    for (part, links) in [("", 0), ("+client", 1)] {
+        let presenter = root.join(documents.runner());
+        let script = format!("#!/bin/sh\necho '{}{part}'\n", documents.protocol());
+        fs::write(&presenter, script).unwrap();
+        fs::set_permissions(&presenter, fs::Permissions::from_mode(0o700)).unwrap();
+        let output = Command::new(&cli)
+            .current_dir(root)
+            .args(["build", "linux", "--release", "--json"])
+            .output()
+            .unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.status.success(), "{reply}");
+        let depends = reply["result"]["host"]["debian_depends"].as_str().unwrap();
+        assert_eq!(depends.matches("libsecret-1-0").count(), links, "{depends}");
+    }
+}
+
+#[test]
 fn a_presenter_that_lacks_an_event_is_refused() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = dir.path();

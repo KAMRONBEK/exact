@@ -36,12 +36,26 @@ pub(super) struct Graphic {
     size: (i32, i32),
 }
 
+/// The colours that a platform role has in `palette`, light and dark. Another ink stays as it is.
+fn resolved(ink: Ink, palette: impl FnOnce() -> crate::paint::Palette) -> Ink {
+    let (2, role, _) = ink else {
+        return ink;
+    };
+    let palette = palette();
+    let shown = |dark| crate::paint::Palette { dark, ..palette }.tint(None, Some(role as u8));
+    match (shown(false), shown(true)) {
+        (Some(light), Some(dark)) => (1, light, dark),
+        _ => (0, 0, 0),
+    }
+}
+
 // Site numbers identify the drawing. Node numbers distinguish repeated
 // instances of that drawing, each with its own paint and shapes.
 pub(super) fn resolve(
     scene: &Snapshot,
     catalogue: &Catalogue,
     rows: &[VectorNodeRow],
+    palette: impl Fn(u32) -> crate::paint::Palette,
 ) -> Result<HashMap<u32, Graphic>, String> {
     let mut roots = HashMap::new();
     let mut parts = HashMap::<u32, (Vec<Element<'_>>, Vec<&VectorNodeRow>)>::new();
@@ -55,7 +69,8 @@ pub(super) fn resolve(
                         item.node.width.round() as i32,
                         item.node.height.round() as i32,
                     );
-                    roots.insert(id, (row.site, row.current, size));
+                    let current = resolved(row.current, || palette(id));
+                    roots.insert(id, (row.site, current, size));
                 }
                 let (elements, rows) = parts.entry(id).or_default();
                 elements.push(Element {
@@ -81,12 +96,13 @@ pub(super) fn resolve(
             let mut paint = Vec::with_capacity(now.from.len());
             for (key, from) in now.record.rows.iter().zip(now.from) {
                 let value = rows[from.ok_or("missing dynamic vector paint")?];
-                paint.push(match key.what {
+                let ink = match key.what {
                     Dynamic::Fill => value.fill,
                     Dynamic::Stroke => value.stroke,
                     // A row of a shape keeps its place, because a paint names its row by number.
                     _ => value.current,
-                });
+                };
+                paint.push(resolved(ink, || palette(value.node)));
             }
             Ok((
                 id,

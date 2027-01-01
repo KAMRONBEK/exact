@@ -88,7 +88,11 @@ test "first data":
   expect state rows.length == 2
   expect state rows.1.title in "a" "b"
   expect state picked == none
+  expect state first.id != state draft
+  expect state first.title != "Coffee"
   expect state first.id == state draft // wrong
+test "inequality":
+  expect state draft != "a" // wrong
 test "sent":
   tap "mark"
   expect sent stamp times == 1

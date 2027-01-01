@@ -51,8 +51,11 @@ type DecodePage = fn(
     exact_core_fetch::Counts,
 );
 
-pub(crate) type PagedPlan =
-    fn(&[u8], Admission) -> Result<(CollectionPlan, Paging), exact_plan::collection::Error>;
+pub(crate) type PagedPlan = fn(
+    &[u8],
+    Admission,
+    links::ReadPlan,
+) -> Result<(CollectionPlan, Paging), exact_plan::collection::Error>;
 pub(crate) type AnswerPage = fn(
     &PageSlot,
     Result<PageAck, PageRefused>,
@@ -62,7 +65,7 @@ pub(crate) type AnswerPage = fn(
 impl PagingLinks {
     /// The product entry for a paged served collection.
     pub const PAGED: Self = Self {
-        read: CollectionPlan::decode_paged,
+        read: CollectionPlan::decode_paged_with,
         runner: &exact_origin_state::PageLinks::PAGED,
         open: PageLoop::open,
         reply: page_rows,

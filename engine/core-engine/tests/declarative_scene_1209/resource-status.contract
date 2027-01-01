@@ -2,23 +2,26 @@ source load(id: string) -> string:
   url "https://notes.example/{id}"
 
 component App:
-  state ids = ["a", "b"]
+  state ids = ["a", "b", "c"]
   resource order = load("order") as shape string
   resource docs = load("docs") as shape string
   provide:
     latest = docs
   action retryOrder:
     refresh order
+  action remove:
+    ids = ["b", "c"]
   action swap:
-    ids = ["b", "a"]
+    ids = ["b", "a", "c"]
   view:
     column:
       Status(id="order", value=order)
       Details()
-      for id in ids key=(id == "a" ? id : "second-order-line"):
+      for id in ids key=(id == "b" ? "second-order-line" : id):
         Item(id=id)
       button "Retry" press=retryOrder testId="retry"
       button "Swap" press=swap testId="swap"
+      button "Remove" press=remove testId="remove"
 
 component Details:
   inject:
@@ -27,9 +30,21 @@ component Details:
     Forward(id="docs", result=latest)
 
 component Item(id: string):
-  resource item = load(id) as shape string
+  resource item = load(id) when id != "c" as shape string
+  action again:
+    refresh item
   view:
-    Forward(id=id, result=item)
+    column:
+      Forward(id=id, result=item)
+      match item:
+        case Idle:
+          button "Check" press=again testId=`idle-${id}`
+        case Pending:
+          text "Waiting" testId=`waiting-${id}`
+        case Failed(error):
+          button error.reason press=again testId=`again-${id}`
+        case Ok(value):
+          text value testId=`answer-${id}`
 
 component Forward(id: string, result: string):
   view:

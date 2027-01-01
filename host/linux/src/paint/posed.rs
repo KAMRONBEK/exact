@@ -115,10 +115,6 @@ pub(super) struct Layer {
     back: Option<(Pose, Pose)>,
     targets: Targets,
     posed: usize,
-    #[cfg(feature = "places")]
-    places: usize,
-    #[cfg(feature = "places")]
-    enclosed: bool,
     /// What lies under the box. The box covers it where it shows, and not where it is upright.
     #[cfg(feature = "native-fields")]
     covers: Option<super::fields::Covers>,
@@ -130,6 +126,8 @@ pub(super) struct Layer {
 
 /// The first target of each kind inside a layer or a rounded clip.
 pub(super) struct Targets {
+    #[cfg(feature = "places")]
+    places: usize,
     controls: usize,
     scrollers: usize,
     #[cfg(feature = "toggles")]
@@ -143,6 +141,8 @@ pub(super) struct Targets {
 impl Targets {
     pub(super) fn start(out: &Painted) -> Self {
         Self {
+            #[cfg(feature = "places")]
+            places: out.places.len(),
             controls: out.controls.len(),
             scrollers: out.scrollers.len(),
             #[cfg(feature = "toggles")]
@@ -154,7 +154,34 @@ impl Targets {
         }
     }
 
-    pub(super) fn rounded(&self, out: &mut Painted, clip: Clip) {
+    pub(super) fn clip(
+        out: &Painted,
+        from: Inherited,
+        clip: Clip,
+    ) -> Option<impl FnOnce(&mut Painted)> {
+        let needed = from.posed;
+        #[cfg(feature = "places")]
+        let needed = needed || !out.places.is_empty();
+        if !needed || clip.round.is_none() || clip.round == from.clip.round {
+            return None;
+        }
+        let start = Self::start(out);
+        Some(move |out: &mut Painted| {
+            // Outside a transform only places need the rounded mask for drop hit testing.
+            #[cfg(feature = "places")]
+            let start = if from.posed {
+                start
+            } else {
+                Self {
+                    places: start.places,
+                    ..Self::start(out)
+                }
+            };
+            start.rounded(out, clip);
+        })
+    }
+
+    fn rounded(&self, out: &mut Painted, clip: Clip) {
         self.record(out, Pose([1., 0., 0., 1., 0., 0.]), Some(clip));
     }
 
@@ -184,6 +211,11 @@ impl Targets {
         let targets = targets.chain(
             (out.pointers.iter().enumerate().skip(self.pointers))
                 .map(|(at, (p, _))| (Target::Pointer(at), p.rect, p.clip)),
+        );
+        #[cfg(feature = "places")]
+        let targets = targets.chain(
+            (out.places.iter().enumerate().skip(self.places))
+                .map(|(at, c)| (Target::Place(at), c.rect, c.clip)),
         );
         out.posed.extend(targets.map(|(target, whole, clip)| {
             let part = mask.map_or_else(
@@ -254,10 +286,6 @@ pub(super) fn open(
         back,
         targets: Targets::start(out),
         posed: out.posed.len(),
-        #[cfg(feature = "places")]
-        places: out.places.len(),
-        #[cfg(feature = "places")]
-        enclosed: from.posed,
         #[cfg(feature = "native-fields")]
         covers: out.covers.take(),
         #[cfg(feature = "pages")]
@@ -285,26 +313,6 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
             inner.back = inner.back.after(back);
         }
         layer.targets.record(out, back, None);
-        #[cfg(feature = "places")]
-        if layer.enclosed {
-            out.posed.extend(
-                out.places
-                    .iter()
-                    .enumerate()
-                    .skip(layer.places)
-                    .map(|(i, c)| {
-                        let part = Clip::to(c.rect.intersect(c.clip));
-                        (
-                            Target::Place(i),
-                            Upright {
-                                back,
-                                whole: c.rect,
-                                part,
-                            },
-                        )
-                    }),
-            );
-        }
     }
     let boxes = out.controls[layer.targets.controls..].iter_mut();
     #[cfg(feature = "toggles")]
@@ -314,7 +322,7 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
     #[cfg(feature = "pointer-events")]
     let boxes = boxes.chain((out.pointers[layer.targets.pointers..].iter_mut()).map(|(p, _)| p));
     #[cfg(feature = "places")]
-    let boxes = boxes.chain(&mut out.places[layer.places..]);
+    let boxes = boxes.chain(&mut out.places[layer.targets.places..]);
     for target in boxes {
         // Two disjoint rectangles can have overlapping bounds after a turn.
         target.clip = port(target.rect.intersect(target.clip));

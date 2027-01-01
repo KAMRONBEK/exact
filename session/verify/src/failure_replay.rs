@@ -88,7 +88,7 @@ impl Candidate {
         let entry = app.path.join("app.contract");
         let tests = contract::app_tests(&source, &entry, mode.runs_as())
             .map_err(|error| error.to_string())?;
-        test_driver::check_calls(&tests, app.path, mode, Some(ctx.plan))?;
+        test_driver::check_calls(&tests, app.path, mode, app.suite.and_then(|s| s.shared_plan()))?;
         let [test] = tests.as_slice() else { return Err("expected one failure test".into()) };
         app.run(test, mode, |client, result| {
             if !result.failures.is_empty() {

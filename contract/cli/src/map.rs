@@ -351,6 +351,12 @@ impl SourceMap {
         self.sources.hostless
     }
 
+    /// Local names of module operations across the compiled files, paired with
+    /// their program-wide names. Different files can reuse a local name.
+    pub fn module_aliases(&self) -> &[(String, String)] {
+        &self.sources.module_aliases
+    }
+
     /// Whether TypeScript imports a stream from an app-owned module.
     pub fn imports_module_stream(&self) -> bool {
         self.sources.imports_module_stream

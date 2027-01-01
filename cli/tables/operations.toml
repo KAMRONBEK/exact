@@ -129,7 +129,9 @@ verbs = 59 # Renew an update root (LLP 1172.014 E5).
 # +33 covers `--release` on `dev` (LLP 1177.022.000 D6).
 # +775 covers `keys renew`: its page, its three changes of keys and policy, and its line in
 # the list (LLP 1172.014 E5).
-help_bytes = 53649
+# +372 covers the compiler limits on build and dev and the compile-budget refusal
+# on those commands and check. Their help grows by 378 bytes with 6 available (LLP 1243.002 D4).
+help_bytes = 54021
 
 [[flag]]
 name = "json"
@@ -189,8 +191,8 @@ verbs = ["build", "swift", "cache", "release", "keys", "keys renew", "sign", "pu
 verb = "help"
 summary = "Print help for exact or for one verb."
 description = """
-Lists verbs, hosts and global flags. With a verb, describes it, as
-`exact <verb> --help` does."""
+Lists verbs, hosts and global flags. Try `exact help keys renew`
+or `exact keys renew --help`."""
 handler = "crate::ops::help::run"
 hosts = []
 target = { name = "verb", required = false, help = "The verb to describe." }
@@ -241,10 +243,9 @@ output = '''
 verb = "ops"
 summary = "Print the operation table and each operation's schemas."
 description = """
-Prints every row of the operation table, or one verb's: its hosts, target,
-flags, side effects, progress, cancellation and refusals, with the JSON schema
-of its input and of the envelope it returns. With --json, the schemas are data
-for a tool to read."""
+Lists each verb's hosts, target, flags, side effects, progress, cancellation,
+refusals and schemas for its input and result envelope. For one row as JSON,
+try `exact ops studio tick --json`."""
 handler = "crate::ops::operations::run"
 hosts = []
 target = { name = "verb", required = false, help = "Print only this verb's row." }
@@ -2100,7 +2101,9 @@ refused = '{"type":"object","required":["checkpoint"],"additionalProperties":fal
 [[operation]]
 verb = "test"
 summary = "Run Contract tests in fresh sessions."
-description = "iOS needs a Mac with Xcode."
+description = """
+iOS needs a Mac with Xcode. Web runs Chromium sandboxed by default.
+Only for trusted tests in isolated CI, `CHROME_NO_SANDBOX=1` disables the sandbox."""
 handler = "crate::ops::test"
 target = { name = "file", required = false, many = true, help = "Test or component files or folders (default app.test.contract)." }
 hosts = ["web", "ios", "windows"]
@@ -2358,6 +2361,8 @@ flags = [
   { name = "release", help = "Web release build." },
 ]
 args = [
+  { name = "max-sites", type = "string", required = false, omit_if_absent = true, help = "Sites per expansion." },
+  { name = "max-memory", type = "string", required = false, omit_if_absent = true, help = "Compiler memory, e.g. 8GiB." },
   { name = "costs", type = "string", required = false, omit_if_absent = true, help = "Component costs (JSONL)." },
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "One of `variants`." },
   { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "Web port (0 auto)." },
@@ -2372,7 +2377,7 @@ args = [
 side_effects = ["writes-files", "network", "spawns", "device"]
 progress = "events"
 cancellation = "instant"
-refusals = ["dev.no-app", "dev.refused", "build.module-error"]
+refusals = ["compile-budget", "dev.no-app", "dev.refused", "build.module-error"]
 output = '''
 {
   "type": "object",
@@ -2476,7 +2481,7 @@ args = [
 side_effects = []
 progress = "none"
 cancellation = "instant"
-refusals = ["check.finding", "check.warning"]
+refusals = ["compile-budget", "check.finding", "check.warning"]
 output = '''
 {
   "type": "object",
@@ -2618,6 +2623,7 @@ handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux", "tvos"]
 without_host = "builds for the web"
 flags = [
+  { name = "request-server", help = "Write a private request renderer beside the web release." },
   { name = "release", help = "Release." },
   { name = "plan", help = "Report blockers." },
   { name = "unsigned", help = "Unsigned .app." },
@@ -2627,6 +2633,9 @@ flags = [
   { name = "dmg", help = "Mac release image." },
 ]
 args = [
+  { name = "public-source", type = "string", many = true, required = false, omit_if_absent = true, help = "Allow this app.ts read in --request-server. Repeat for each public source." },
+  { name = "max-sites", type = "string", required = false, omit_if_absent = true, help = "Sites per expansion." },
+  { name = "max-memory", type = "string", required = false, omit_if_absent = true, help = "Compiler memory, e.g. 8GiB." },
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "Variant name." },
   { name = "abis", type = "string", required = false, help = "Android ABIs, comma-separated." },
   { name = "store-input", type = "string", required = false, help = "Play module or iOS archive." },
@@ -2652,6 +2661,7 @@ side_effects = ["writes-files", "network", "spawns"]
 progress = "events"
 cancellation = "per-file"
 refusals = [
+  "compile-budget",
   "build.release-requires-catalogue-link",
   "build.android-refused",
   "build.module-error",
@@ -2670,6 +2680,10 @@ output = '''
   "required": ["target", "release", "profile", "build_mode", "permits_native_code_ota", "privacy_manifest", "symbol_archive"],
   "properties": {
     "target": { "type": "string" },
+    "request_server": {
+      "type": "object", "required": ["path", "sha256"], "additionalProperties": false,
+      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+    },
     "release": { "type": "boolean" },
     "flavor": { "enum": ["development", "release"] },
     "sdk": { "enum": ["device", "simulator", null] },

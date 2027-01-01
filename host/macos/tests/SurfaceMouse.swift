@@ -111,6 +111,11 @@ func hears(_ view: Recorder) -> Bool {
   declined.time = 42
   view.mouseDown(with: declined)
   view.mouseExited(with: mouse())
+  // AppKit's own event, whose subtype raises an exception. The pen came last.
+  view.mouseEntered(
+    with: NSEvent.enterExitEvent(
+      with: .mouseEntered, location: NSPoint(x: 10, y: 20), modifierFlags: [], timestamp: 0,
+      windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!)
   let step = scroll(0, -1)
   step.keys = [.control, .option]
   view.scrollWheel(with: step)
@@ -152,7 +157,7 @@ func hears(_ view: Recorder) -> Bool {
       "point 0 button 0 keys 0 at 10.0 80.0",
       "point 2 button 0 keys 0 at 10.0 80.0",
       "pen 0", "pen 2", "pen 4",
-      "point 0 button 0 keys 0 at 10.0 80.0", "pen 5",
+      "point 0 button 0 keys 0 at 10.0 80.0", "pen 5", "pen 4",
       "wheel 255 false false by 0.0 40.0 keys 6",
       "wheel 0 false true by 3.0 -1.0 keys 0",
       "wheel 2 false true by 0.0 5.0 keys 0",

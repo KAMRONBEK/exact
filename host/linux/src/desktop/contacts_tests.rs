@@ -3,6 +3,8 @@ use super::*;
 
 #[path = "contacts_tests/areas.rs"]
 mod areas;
+#[path = "contacts_tests/captures.rs"]
+mod captures;
 #[path = "contacts_tests/menus.rs"]
 mod menus;
 #[path = "contacts_tests/rest.rs"]

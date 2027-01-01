@@ -10,8 +10,10 @@ struct PlatformApp {
                 (void)p.macos_window();
                 (void)p.windows_hwnd();
                 (void)p.linux_gtk_window();
+                const bool ready = p.kind() != exact::platform::PlatformKind::Watchos ||
+                                   (p.watchos_application() && p.watchos_device());
                 return std::pair<const char *, int64_t>{
-                    exact::platform::kind_name(p.kind()), 42
+                    exact::platform::kind_name(p.kind()), ready ? 42 : 0
                 };
             });
         co_return std::string("platform:") + kind_label + ":" + std::to_string(val);

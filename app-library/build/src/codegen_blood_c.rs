@@ -89,7 +89,7 @@ pub(super) fn render_bridge_c(
              extern void exact_blood_entry_transfer(uint64_t box_h, uint64_t call_h, uint64_t tag, uint64_t ctx, uint32_t kind, uint64_t handle, bool ok);\n\
              extern void exact_blood_entry_ws(uint64_t box_h, uint64_t rt_h, uint64_t sock_id, uint32_t kind, uint32_t code, uint64_t handle, uint64_t tag, uint64_t ctx);\n\
              extern void exact_blood_entry_package(uint64_t box_h, uint64_t rt_h, uint64_t call_h, uint64_t tag, uint64_t ctx, uint32_t ev_kind, uint64_t rep_h, bool ok);\n\
-             extern uint64_t exact_blood_entry_on_main(uint32_t pk, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t tag, uint64_t ctx);\n\
+             extern uint64_t exact_blood_entry_on_main(uint32_t pk, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t w, uint64_t v, uint64_t tag, uint64_t ctx);\n\
              extern void exact_blood_entry_platform(uint64_t box_h, uint64_t call_h, uint64_t tag, uint64_t ctx, uint64_t result, bool ok);\n\
              extern void exact_blood_entry_stream_demand(uint64_t box_h, uint64_t call_h, uint32_t credits, uint64_t tag, uint64_t ctx);\n\
              extern void exact_blood_entry_wake(uint64_t box_h, uint64_t rt_h, uint64_t tag, uint64_t ctx);\n\n\
@@ -186,9 +186,9 @@ pub(super) fn render_bridge_c(
              \x20   exact_bld_check_trap_(box);\n\
              \x20   exact_bld_active_scope_ = prev;\n\
              }\n\
-             static uint64_t exact_bld_dispatch_on_main_(uint32_t pk, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t tag, uint64_t ctx) {\n\
+             static uint64_t exact_bld_dispatch_on_main_(uint32_t pk, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t w, uint64_t v, uint64_t tag, uint64_t ctx) {\n\
              \x20   exact_bld_ensure_thread_();\n\
-             \x20   return exact_blood_entry_on_main(pk, a, b, c, d, e, f, g, h, i, j, tag, ctx);\n\
+             \x20   return exact_blood_entry_on_main(pk, a, b, c, d, e, f, g, h, i, j, w, v, tag, ctx);\n\
              }\n\
              static void exact_bld_dispatch_platform_(exact_bld_app_box_ *box, uint64_t call_h, uint64_t tag, uint64_t ctx, uint64_t result, bool ok) {\n\
              \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
@@ -294,7 +294,7 @@ pub(super) fn render_bridge_c(
              static void exact_bld_dispatch_transfer_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint64_t d, uint32_t e, uint64_t f, bool g) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; }\n\
              static void exact_bld_dispatch_ws_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint32_t d, uint32_t e, uint64_t f, uint64_t g, uint64_t h) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; }\n\
              static void exact_bld_dispatch_package_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint32_t f, uint64_t g, bool h) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; }\n\
-             static uint64_t exact_bld_dispatch_on_main_(uint32_t pk, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t k, uint64_t l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; return (uint64_t)pk; }\n\
+             static uint64_t exact_bld_dispatch_on_main_(uint32_t pk, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t w, uint64_t v, uint64_t k, uint64_t l) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)w; (void)v; (void)k; (void)l; return (uint64_t)pk; }\n\
              static void exact_bld_dispatch_platform_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, bool f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; }\n\
              static void exact_bld_dispatch_stream_demand_(exact_bld_app_box_ *a, uint64_t b, uint32_t c, uint64_t d, uint64_t e) { (void)a; (void)b; (void)c; (void)d; (void)e; }\n\
              static void exact_bld_dispatch_wake_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint64_t d) { (void)a; (void)b; (void)c; (void)d; }\n\n",

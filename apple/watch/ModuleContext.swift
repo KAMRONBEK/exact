@@ -18,6 +18,9 @@ public final class ExactTicket {
 
 @MainActor
 public final class ExactModuleContext {
+  #if WATCH_IMAGES
+    let images = WatchImages()
+  #endif
   public init() {}
 
   public func frames(_ body: @escaping @MainActor (Double) -> Void) -> ExactTicket {

@@ -106,7 +106,7 @@ impl SchmittTracker {
 
 impl GestureRuntime {
     /// Update swipes without releasing a contact. Return false before changing anything if
-    /// the recognizers must change or the new swipe excludes the held direction.
+    /// the recognizers or followed axes must change, or the swipe excludes the held direction.
     pub fn retune(&mut self, node: u64, from: &str, to: &str) -> bool {
         self.retune_with_default(node, from, to, SwipeHaptic::Outward)
     }
@@ -162,7 +162,7 @@ impl GestureRuntime {
             let Some((pid, active, width)) = registered.next() else {
                 return false;
             };
-            if old.scroll != next.scroll {
+            if old.scroll != next.scroll || old.follow_y != next.follow_y {
                 return false;
             }
             if let Some(hold) = active {
@@ -196,7 +196,7 @@ impl GestureRuntime {
                         .swiped
                         .get(&node)
                         .map_or(0., |[_, origin]| hold.caught_value.x - origin);
-                    hold.began_input = self.arena.pan_translation(*gesture_id);
+                    hold.began_input[0] = self.arena.pan_translation(*gesture_id)[0];
                     hold.caught_scalar = x;
                     (hold.origin_scalar, hold.dyn_clamp_min, hold.dyn_clamp_max) =
                         next.hold_origin(x, caught);

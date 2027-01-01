@@ -5,7 +5,7 @@ import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {chromium, chromiumSandboxArgs} from '../../tools/browser/launch.mjs';
+import {chromium, chromiumSandboxArgs, suiteBrowser} from '../../tools/browser/launch.mjs';
 import {serveStatic, staticPublication, webContentType} from '../serve/serve.mjs';
 import {webPublisher} from './support/browser.mjs';
 import {prose} from './support/published-pages.mjs';
@@ -530,7 +530,7 @@ test('a file left out is not kept when the host changes it', async () => {
   }
 }, 120000);
 
-/** Half a minute of a tone, more than a browser loads ahead, as 16-bit PCM. */
+/** Half a minute of a tone as 16-bit PCM. */
 function tone() {
   const rate = 44100, samples = rate * 30, out = Buffer.alloc(44 + samples * 2);
   out.write('RIFF', 0);
@@ -546,14 +546,20 @@ const player = {
   // `film.mp4` shows a picture for four seconds.
   assets: {'talk.wav': tone(), 'film.mp4': readFileSync(join(import.meta.dir, 'fixtures/video-part/assets/numbers.mp4'))},
   source: `component App:
+  state loaded = false
   state paused = true
+  action load:
+    loaded = true
   action toggle:
     paused = !paused
   view:
     column:
-      audio "assets/talk.wav" id="talk" paused=paused
-      video "assets/film.mp4" paused=paused muted=true width=128 height=32
-      button "Play" press=toggle
+      if loaded:
+        audio "assets/talk.wav" id="talk" paused=paused muted=true
+        video "assets/film.mp4" paused=paused muted=true width=128 height=32
+        button "Play" press=toggle
+      else:
+        button "Load" press=load
 `,
 };
 /** The published address and bytes of the sound. */
@@ -581,26 +587,51 @@ const part = (page, url, range, options) => page.evaluate(async ([url, range, op
     size: bytes.length, start: [...bytes.subarray(0, 100)]};
 }, [url, range, options]);
 
-for (const engine of engines) for (const [kind, offline] of [['stored', true], ['left-out', {except: ['assets/talk.wav', 'assets/film.mp4']}]])
-  test(`${engine} a sound and a film that are ${kind} play and seek without a connection`, async () => {
+// WebKit needs a running audio output even for muted playback. Check its clock
+// on a blank page so a broken player or worker can never cause a skip.
+async function webkitAudioClock() {
+  const browser = await suiteBrowser('webkit');
+  try {
+    const page = await browser.newPage();
+    return await page.evaluate(() => {
+      const audio = new AudioContext();
+      const silent = audio.createBufferSource();
+      silent.buffer = audio.createBuffer(1, 128, audio.sampleRate);
+      silent.connect(audio.destination);
+      return new Promise((resolve, reject) => {
+        audio.resume().catch(reject);
+        silent.onended = () => resolve(true);
+        silent.start();
+        setTimeout(() => resolve(audio.currentTime > 0), 3000);
+      });
+    });
+  } finally {
+    await browser.close();
+  }
+}
+const noOutput = engines.includes('webkit') && !await webkitAudioClock();
+for (const engine of engines) for (const [kind, offline] of [['stored', true], ['left-out', {except: ['assets/talk.wav', 'assets/film.mp4']}]]) {
+  const skip = engine === 'webkit' && noOutput;
+  const reason = skip ? ' (no working audio output)' : '';
+  test.skipIf(skip)(`${engine} a sound and a film that are ${kind} play and seek without a connection${reason}`, async () => {
     const name = `${engine}-sound-${kind}`, left = kind !== 'stored';
-    // Firefox does not finish storing a site while its page holds a sound that came in parts.
-    const site = await origin(engine === 'firefox' && !left ? plain : null);
+    const site = await origin();
     const out = publish(name, {...player, offline}), [url, bytes] = talk(out);
     site.publish(out);
     let context = await browser(name, engine);
     try {
       const page = await open(context, site.url + '/');
       await worker(page, 'active');
-      // The worker answers for the player from the next load on.
-      await page.reload();
+      await page.waitForFunction(() => navigator.serviceWorker.controller);
+      // A browser can preload the entire sound as soon as the player mounts.
+      if (left) expect(site.requests).not.toContain(url);
+      for (const type of ['.wav', '.mp4']) expect(await storedSounds(page, type)).toBe(left ? 0 : 1);
+      await page.getByRole('button', {name: 'Load'}).click();
       await page.waitForFunction(() => document.querySelector('audio').readyState > 2);
-      // What the player has not read is not fetched for it. WebKit reads all of this sound at once.
-      if (engine !== 'webkit') expect(await storedSounds(page)).toBe(left ? 0 : 1);
       await page.getByRole('button', {name: 'Play'}).click();
       expect(await playsFrom(page, 1)).toBe(true);
       if (left) {
-        // The rest comes in two parts, the end before the middle.
+        // Seek ahead before returning to the middle.
         expect(await playsFrom(page, 20)).toBe(true);
         await page.evaluate(() => { document.querySelector('audio').playbackRate = 16; });
         await page.waitForFunction(() => document.querySelector('audio').ended);
@@ -619,6 +650,7 @@ for (const engine of engines) for (const [kind, offline] of [['stored', true], [
 
       context = await browser(name, engine);
       const again = await open(context, site.url + '/');
+      await again.getByRole('button', {name: 'Load'}).click();
       await again.getByRole('button', {name: 'Play'}).click();
       expect(await playsFrom(again, 0)).toBe(true);
       expect(await playsFrom(again, 25)).toBe(true);
@@ -641,6 +673,7 @@ for (const engine of engines) for (const [kind, offline] of [['stored', true], [
       await site.stop();
     }
   }, 120000);
+}
 
 for (const engine of engines) test(`${engine} a file that comes in parts is kept once it is whole and right`, async () => {
   let kind = 'no-store';

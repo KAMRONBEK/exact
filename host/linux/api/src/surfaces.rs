@@ -14,7 +14,7 @@ pub const PART: &str = "+surface";
 pub const REPAIR: &str =
     "This presenter was built without app surfaces. Install it again with the `surfaces` Cargo feature.";
 
-const REFUSAL: &str = "This Linux window has no app surface. An app has none with an account, live activities, build facts, signed updates, server regions or a game. Leave the canvas out of the Linux entry.";
+pub const REFUSAL: &str = "This Linux window has no app surface. An app has none with an account, live activities, build facts, signed updates, server regions or a game. Leave the canvas out of the Linux entry.";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

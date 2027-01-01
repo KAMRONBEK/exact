@@ -675,6 +675,7 @@ fn check_node_features(
     errors.extend(reorder_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
     errors.extend(drag_refusals(plan, target, map));
+    errors.extend(crate::module_targets::native_bar_refusal(plan, target, map));
     if target != "macos" {
         for name in exact_core_plan::MAC_WINDOW_CONTROLS {
             if !exact_core_plan::calls_command(plan, name) {

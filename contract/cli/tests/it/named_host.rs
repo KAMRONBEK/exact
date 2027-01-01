@@ -239,7 +239,7 @@ fn an_unnamed_check_considers_the_shipped_hosts_for_circles() {
 }
 
 #[test]
-fn pointer_down_capture_needs_a_host_that_delivers_it_before_the_child() {
+fn each_host_with_a_pointer_takes_pointer_down_capture() {
     let source = r#"component App:
   state pressed = false
   action heard:
@@ -252,18 +252,6 @@ fn pointer_down_capture_needs_a_host_that_delivers_it_before_the_child() {
     for host in ["web", "macos", "ios", "android", "linux", "windows"] {
         let mut session = contract::CompileSession::new();
         let result = session.check_target(&app, Some(host), &mut Default::default());
-        if matches!(host, "web" | "macos" | "ios" | "android") {
-            assert!(result.is_ok(), "{:?}", result.err());
-        } else {
-            let errors = result.err().expect(host);
-            assert!(
-                errors
-                    .iter()
-                    .any(|e| e.message.contains("pointerdowncapture")
-                        && e.message.contains("Handle `pointerdown` on the child")
-                        && !e.message.contains("target web")),
-                "{host}: {errors:?}"
-            );
-        }
+        assert!(result.is_ok(), "{host}: {:?}", result.err());
     }
 }

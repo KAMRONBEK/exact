@@ -199,6 +199,23 @@ impl Targets {
     }
 }
 
+/// Whether the plan uses drag and drop only to take what another application drags.
+#[cfg(feature = "drops")]
+pub(super) fn only_drops(plan: &Plan) -> bool {
+    use exact_core_plan::{
+        native_tables::transfer_property, outside_drop_filter, vocab::PropId, BindingKey,
+    };
+    let mut props = (plan.bindings.iter()).filter(|b| b.kind == exact_plan::BindingKind::Prop);
+    props.all(|b| match PropId::from_wire(b.id) {
+        Some(PropId::DropAccept) => b.direct_text(plan).is_some_and(outside_drop_filter),
+        Some(key) => !transfer_property(key),
+        None => true,
+    }) && !plan.handlers.iter().any(|h| {
+        use exact_plan::EventKind::{Dragend, Dragstart};
+        matches!(h.event, Dragstart | Dragend)
+    })
+}
+
 #[cfg(feature = "text-drag")]
 pub(super) fn admit_drag<C: Sources>(plan: &Plan, writer: bool) -> Result<(), String> {
     use exact_core_plan::{native_tables::transfer_property, vocab::PropId};

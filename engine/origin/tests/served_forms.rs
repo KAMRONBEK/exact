@@ -269,6 +269,7 @@ fn links_of(expression: &str) -> CollectionLinks {
             "with_composite_window()" => links.with_composite_window(),
             "with_projected_order()" => links.with_projected_order(),
             "with_paging()" => links.with_paging(),
+            "with_resource_pages()" => links.with_resource_pages(),
             other => panic!("an emitted entry {other:?}"),
         };
     }
@@ -281,6 +282,42 @@ fn emitted_links_check(
     plan: CollectionPlan,
 ) -> Result<(), String> {
     links_of(&emit(&plan)).select(plan).map(|_| ())
+}
+
+#[test]
+fn collection_paging_and_resource_pages_select_independent_readers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let flat = format!("{PRODUCTS}  order (id)\n{VIEW}");
+    for source in [
+        flat.as_str(),
+        include_str!("fixtures/paged_served.contract"),
+    ] {
+        let source = source.replace(
+            "  view:",
+            "  resource rows = read(c) pages c: string next p => some(p) limit 2 as shape string\n  view:",
+        );
+        std::fs::write(&path, source).unwrap();
+        let app = contract::compile_path_collection_mapped(&path).unwrap();
+        let emitted = exact_core_link::emit_collection(&app.plan);
+        let open = |links: CollectionLinks| links.decode(&app.envelope, Admission::Open);
+        let plain = links_of(emitted.trim_end_matches(".with_resource_pages()"));
+        assert!(matches!(
+            open(plain),
+            Err(Error::Format(exact_plan::PlanError::UnadmittedTable {
+                id: exact_plan::table_id::RESOURCE_PAGES,
+                ..
+            }))
+        ));
+        for links in [
+            links_of(&emitted),
+            CollectionLinks::for_admitted_plan(&app.plan),
+        ] {
+            let opened = open(links).unwrap();
+            assert_eq!(opened.plan().resource_pages.len(), 1);
+            assert_eq!(opened.paging(), app.plan.paging());
+        }
+    }
 }
 
 fn compiled_paged() -> (tempfile::TempDir, contract::CompiledCollection) {

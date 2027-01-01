@@ -104,7 +104,13 @@ fn seeded_pointer_events_require_a_presenter_that_sends_them() {
         assert_eq!(heard, (Provider::Plain, false), "{attributes}");
     }
     assert_eq!(app("hover=cross").unwrap(), (Provider::Commands, true));
-    for event in ["pointerdown", "pointermove", "pointerup", "pointercancel"] {
+    for event in [
+        "pointerdowncapture",
+        "pointerdown",
+        "pointermove",
+        "pointerup",
+        "pointercancel",
+    ] {
         let heard = app(&format!("{event}=hold touch-action=\"none\"")).unwrap();
         assert_eq!(heard, (Provider::Commands, true), "{event}");
     }

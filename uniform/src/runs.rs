@@ -110,7 +110,8 @@ pub(crate) fn name(
     }
     let mut inks = vec![];
     if let Some(decor) = drawing.decor.as_deref() {
-        if decor.text.is_some() || decor.blur > 0. || !decor.lines.is_empty() {
+        let has_lines = !decor.lines.is_empty() || decor.stroke.is_some();
+        if decor.text.is_some() || decor.blur > 0. || has_lines {
             return None;
         }
         let ink = |ink: &exact_painted::Ink| (ink.end, ink.number, ink.colour);

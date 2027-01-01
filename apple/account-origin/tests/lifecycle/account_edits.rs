@@ -273,3 +273,62 @@ fn settings_example_reopens_existing_notes() {
     );
     assert_eq!(settings.notes(), ["original"]);
 }
+
+#[test]
+fn a_page_and_a_note_settle_in_their_own_account() {
+    let mut world = World::new();
+    let app = source(world.port, false)
+        .replace("source whoAmI()", "source whoAmI(after: string)")
+        .replace("  header \"Authorization\"", "  header \"X-After\" \"{after}\"\n  header \"Authorization\"")
+        .replace(
+            r#"  resource profile = whoAmI() when account.state == "signed-in" as shape Profile else empty(subject="")"#,
+            r#"  resource history = whoAmI(cursor ?? "")
+    pages cursor: string
+    next (page, previous) => (previous ?? "") == "" ? some(page.subject) : none
+    limit 2
+    when account.state == "signed-in"
+  derive subjects = history.map(page => page.subject).join(",")
+  action older:
+    more history"#,
+        )
+        .replace(
+            r#"        if current(profile) && profile.subject == account.subject:
+          text `Profile ${profile.subject}`"#,
+            r#"        button "Older" press=older testId="older"
+        text subjects"#,
+        );
+    world.app = compile_with_strings(world.port, app, &[]);
+    let mut host = world.launch(Startup::Active);
+    let subjects = |host: &mut Host| {
+        host.engine()
+            .derive("subjects")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    host.sign_in(ACCOUNTS[0]);
+    assert_eq!(subjects(&mut host), ACCOUNTS[0]);
+    host.type_draft("saved");
+    host.carrier.hold.store(true, SeqCst);
+    host.press("older");
+    assert_eq!(host.carrier.held(), 1);
+    post(host.engine(), "add", None);
+    host.carrier.release();
+    host.settle();
+    assert_eq!(subjects(&mut host), "acct-a,acct-a");
+    assert_eq!(host.notes(), ["saved"]);
+    host.press("sign-out");
+    assert_eq!(subjects(&mut host), "");
+    host.sign_in(ACCOUNTS[1]);
+    assert_eq!(subjects(&mut host), ACCOUNTS[1]);
+    assert!(host.notes().is_empty());
+    let sent = host.carrier.sent.lock().unwrap();
+    let cursors = sent
+        .iter()
+        .flat_map(|request| &request.headers)
+        .filter(|(name, _)| name.eq_ignore_ascii_case("X-After"))
+        .map(|(_, value)| value.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(cursors, ["", ACCOUNTS[0], ""]);
+}

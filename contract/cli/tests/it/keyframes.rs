@@ -309,6 +309,10 @@ fn a_chosen_animation_without_keyframes_is_refused_where_its_name_is_written() {
         assert!(error.message.contains("names `pulse`"), "{error}");
     }
     for (declared, attrs) in [
+        (
+            "  state seconds = 2\n",
+            r#"animation=`breathe ${seconds}s ${-1}s`"#,
+        ),
         ("", "animation=timed(on ? \"breathe\" : \"none\")"),
         ("", "animation=plain(on ? \"still\" : \"breathe\")"),
         (

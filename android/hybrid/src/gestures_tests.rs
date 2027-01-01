@@ -199,19 +199,22 @@ fn a_swipe_drags_from_the_authored_place_and_returns_to_it() {
     let cases = [40., -40., 0.].into_iter();
     for (origin, distance) in cases.flat_map(|origin| [(origin, 100.), (origin, 40.)]) {
         let mut s = HybridGestureSession::new(8.);
-        assert_ne!(s.register_dsl(9, "swipe(both, knee=64, resistance=1)"), 0);
+        assert_ne!(
+            s.register_dsl(9, "swipe(both, knee=64, resistance=1, follow=both)"),
+            0
+        );
         s.observe_box_style(9, 0, [origin, 6., 25., 0.], BOX, 0.);
         s.sample_transform(9, 5.);
-        for (time, phase, x) in [(5., 0, 0.), (5.02, 1, 12.), (5.04, 1, 12. + distance)] {
+        for (time, phase, x) in [(5., 0, 0.), (5.02, 1, 12.)] {
             s.step_pointer(1, phase, x, 0., time, 100., 100., &[9]);
         }
-        // The rest of the authored translation stays.
+        s.step_pointer(1, 1, 12. + distance, 120., 5.04, 100., 100., &[9]);
         let place = |s: &mut HybridGestureSession, now| {
             let pose = s.sample_transform(9, now).0;
             [0, 1, 6].map(|i| pose[i])
         };
-        assert_eq!(place(&mut s, 5.05), [origin + distance, 6., 25.]);
-        s.step_pointer(1, 2, 12. + distance, 0., 5.3, 100., 100., &[]);
+        assert_eq!(place(&mut s, 5.05), [origin + distance, 126., 25.]);
+        s.step_pointer(1, 2, 12. + distance, 120., 5.3, 100., 100., &[]);
         assert_eq!(s.take_commits().len(), usize::from(distance > 64.));
         assert_eq!(place(&mut s, 12.), [origin, 6., 25.]);
     }

@@ -38,6 +38,12 @@ pub mod photos;
 pub mod test_permission;
 
 mod apple;
+#[path = "../../packages/auth-session/src/watchos.rs"]
+pub mod auth_session;
+#[path = "../../packages/notifications/src/watchos.rs"]
+mod notifications;
+#[path = "../../packages/sign-in/src/watchos.rs"]
+mod sign_in;
 pub use apple::{
     alarm_countdown, apple_access, apple_provider, check_ios_background, icloud_container,
     ios_background_audio, ios_calls_requested, ios_entitlements, ios_remote_notification,
@@ -870,7 +876,8 @@ const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
 pub fn provider_interface(id: &str) -> &str {
     match id.strip_prefix("local/") {
         Some(
-            name @ (media::PACKAGE_ID
+            name @ (auth_session::PACKAGE_ID
+            | media::PACKAGE_ID
             | NOTIFICATIONS
             | MAPS
             | webview::PACKAGE_ID
@@ -1037,7 +1044,7 @@ pub fn standalone_ios_refusals(
 pub fn runs_beside_collection(package: &str, target: &str) -> bool {
     match target {
         "ios" => package == calls::PACKAGE_ID,
-        "macos" => package == login_item::PACKAGE_ID,
+        "macos" => matches!(package, login_item::PACKAGE_ID | vision::PACKAGE_ID),
         _ => false,
     }
 }

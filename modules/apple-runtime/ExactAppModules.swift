@@ -495,6 +495,13 @@ open class ExactNativeInstance {
 @MainActor
 public final class ExactNativeFactory {
   public typealias Measurement = (height: CGFloat, firstBaseline: CGFloat?)
+  #if os(macOS)
+    public typealias MeasurementContext = NSAppearance
+    public static var measurementContext: MeasurementContext { .currentDrawing() }
+  #else
+    public typealias MeasurementContext = UITraitCollection
+    public static var measurementContext: MeasurementContext { .current }
+  #endif
   public typealias Measure = @MainActor (CGFloat, [String: String]) throws -> Measurement?
 
   /// Layout can ask at several widths before it creates or updates the live view.
@@ -517,6 +524,20 @@ public final class ExactNativeFactory {
       }
       return try make(typed, props, events)
     }
+  }
+
+  public convenience init<M: ExactModule>(
+    for type: M.Type,
+    firstFrame: Bool = false,
+    measureAtWidth fit:
+      @escaping @MainActor (CGFloat, [String: String], MeasurementContext) throws -> Measurement?,
+    _ make: @escaping (M, [String: String], ExactNativeEvents) throws -> ExactNativeInstance
+  ) {
+    self.init(
+      for: type, firstFrame: firstFrame,
+      measureAtWidth: { width, props in
+        try fit(width, props, Self.measurementContext)
+      }, make)
   }
 
   public func create(

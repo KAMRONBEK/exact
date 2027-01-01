@@ -227,6 +227,25 @@ fn seeded_canvas_menu_opens_in_the_scene_that_its_action_leaves() {
     thread.join().unwrap();
 }
 
+#[test]
+fn a_canvas_button_that_shows_a_menu_leaves_an_open_one_alone() {
+    let source = MENUS
+        .replace("canvas surface=chart(level)", "if level > 5:\n        canvas surface=chart(level)")
+        .replace(
+            "        button \"Keep\"",
+            "        button \"Only\" id=\"only\" popovertarget=\"tools\" popovertargetaction=\"show\"\n        button \"Keep\"",
+        )
+        .replace("press=raise", "press=raise popovertargetaction=\"show\"");
+    let (mut app, thread) = mounted(drawing(&source));
+    for button in ["only", "only", "both", "show", "only", "keep"] {
+        press(&mut app, button);
+        let open = !matches!(button, "show" | "keep");
+        assert_eq!(!showing(&app).0.is_empty(), open, "{button}");
+    }
+    drop(app);
+    thread.join().unwrap();
+}
+
 /// The button and its menu stay beside the pages, so only the navigation closes the menu.
 #[test]
 fn seeded_canvas_menu_closes_when_the_page_changes() {

@@ -1,6 +1,4 @@
 //! Open menus and hints, and how a menu or a dialog closes.
-#[cfg(feature = "popover-commands")]
-use super::popovers::Pressed;
 #[cfg(feature = "popover-actions")]
 use super::popovers::{Page, Step};
 use super::*;
@@ -100,17 +98,11 @@ impl<
     }
 
     pub(super) fn activate_menu(&mut self, binding: Binding) {
-        #[cfg(feature = "popover-commands")]
-        match self.popover_page().pressed(&binding) {
-            Some(Pressed::Leave) => return,
-            Some(Pressed::Close(depth)) => return self.dismiss_menu(depth),
-            None => {}
-        }
-        let closes =
-            panel(&self.companion, binding.root.node).and_then(|_| self.menus.closes(&binding));
-        if let Some(depth) = closes {
-            self.dismiss_menu(depth);
-            return;
+        if let Some(depth) = self.menus.open(&binding) {
+            if self.companion.only_shows(binding.opener.node) {
+                return;
+            }
+            return self.dismiss_menu(depth);
         }
         let around = self.focused_panel();
         let manual = |id| panel(&self.companion, id).is_some_and(|p| p.manual);
@@ -346,27 +338,30 @@ impl<
     }
 
     /// Whether a press on `node` leaves this popover to what the press does, which can then close
-    /// it. That is the button that opened it, or whose action did. The source that an action names
-    /// counts only if its own `popovertarget` is this popover.
+    /// it. That is each button whose `popovertarget` is this popover, and the one whose action
+    /// opened it.
     #[cfg(feature = "status-item")]
     fn toggles(&self, open: &Binding, node: u32) -> bool {
-        let Some(command) = open.command else {
-            return open.from_button(node);
-        };
-        let pressed = |(by, _)| by == node && self.mount(by) == command.by;
-        command.by.is_some_and(pressed)
-            || node == open.opener.node
-                && self.menu_binding(node).is_some_and(|b| b.root == open.root)
+        let by = open.command.and_then(|c| c.by);
+        by.is_some_and(|by| by.0 == node && self.mount(node) == Some(by))
+            || self.names_popover(node, open)
     }
 
-    /// The button that opened the menu, for a window that drops the press on it that closed the
-    /// menu.
     #[cfg(feature = "status-item")]
-    pub fn menu_button(&self) -> Option<u32> {
-        let open = self.menus.stack.last()?;
-        let by = open.command.and_then(|c| c.by).map(|(node, _)| node);
-        let mut buttons = by.into_iter().chain([open.opener.node]);
-        buttons.find(|&node| self.toggles(open, node))
+    fn names_popover(&self, node: u32, open: &Binding) -> bool {
+        let covered = |n| self.navigation.covered(&self.snapshot, n);
+        let stack = &self.menus.stack;
+        (self.companion).names_popover(&self.snapshot, node, open, stack, covered)
+    }
+
+    /// Whether a window drops the press on `node` that has closed the open menu, because it would
+    /// open the menu again. A button that only shows the menu does open it again.
+    #[cfg(feature = "status-item")]
+    pub fn reopens_menu(&self, node: u32) -> bool {
+        let popover = self.companion.node(node).and_then(|m| m.popover.as_ref());
+        let open = self.menus.stack.last();
+        !popover.is_some_and(|p| p.hide || p.show)
+            && open.is_some_and(|open| self.toggles(open, node))
     }
 
     /// The box beside which the open system menu asks to stand. An action can name one.
@@ -392,14 +387,14 @@ impl<
     pub fn unfolds(&self, node: u32) -> Option<bool> {
         let popover = self.companion.node(node)?.popover.as_ref()?;
         let opens = popover.target.is_some() && !popover.hide && self.engine.windows_forms();
-        opens.then(|| self.menus.stack.iter().any(|b| b.from_button(node)))
+        opens.then(|| self.menus.stack.iter().any(|b| self.names_popover(node, b)))
     }
 
     /// Close the menu of this button, if it is open.
     #[cfg(feature = "status-item")]
     pub fn fold(&mut self, node: u32) {
         let mut open = self.menus.stack.iter();
-        if let Some(depth) = open.position(|b| b.from_button(node)) {
+        if let Some(depth) = open.position(|b| self.names_popover(node, b)) {
             self.dismiss_menu(depth);
         }
     }

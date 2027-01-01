@@ -1,0 +1,2 @@
+test "the linked Watch providers answer through compiled calls":
+  expect text "providers" == "providers ready"

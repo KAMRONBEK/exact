@@ -190,6 +190,44 @@ For other standard streams and views, such as `transferProgress`, `exact check` 
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
 
+## Apple Watch
+
+A Watch app can use these operations in Contract and compiled code. Use
+the package's usual grants and Apple purpose strings. The Watch builds its
+own selection, even when the phone and Watch share one source file.
+
+| Package | Operations on watchOS |
+|---|---|
+| `@exact/auth-session` | `openAuthSession` uses the [system authentication browser](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession). Grant `auth.callback` for the callback URL. |
+| `@exact/bluetooth` | `requestBluetooth`, `state`, `scan`, `notifications` and `write` use [Core Bluetooth](https://developer.apple.com/documentation/corebluetooth/cbcentralmanager) in the foreground. |
+| `@exact/calls` | `callEvents` receives [PushKit VoIP](https://developer.apple.com/documentation/pushkit/pkpushtype/voip) and CallKit events. Sign the Watch app for push. |
+| `@exact/device` | `getInfo`, `getNetwork` and `networkChanges`. The Watch has neither MetricKit exit reports nor a widget pin request. |
+| `@exact/local-auth` | `canAuthenticate` and `authenticate` use the [device owner policy](https://developer.apple.com/documentation/localauthentication/lapolicy/deviceownerauthentication). Omit the iOS secret and hold options. |
+| `@exact/local-network` | `nearbyServices` browses the Bonjour types in the app's `net.dns-sd` grants, subject to [Watch networking limits](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos). |
+| `@exact/location` | `geolocationPermission` reads the current permission. `getCurrentPosition` asks when necessary. |
+| `@exact/media` | `startAudioRecording`, `audioLevel` and `stopAudioRecording` use the [audio recorder](https://developer.apple.com/documentation/avfaudio/avaudiorecorder). Camera capture and the playback view's level are unavailable. |
+| `@exact/notifications` | `notificationStatus`, `notificationSettings`, `requestNotificationPermission`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `pushSubscription` and `unsubscribePush`. The Watch reports `notSupported` for badges. The phone's notification event handlers do not run here. |
+| `@exact/passkeys` | `getClientCapabilities` checks device security. `isSupported` returns false because watchOS lacks the [platform credential provider](https://developer.apple.com/documentation/authenticationservices/asauthorizationplatformpublickeycredentialprovider) for creation, authentication and account updates. |
+| `@exact/sign-in` | `signInWithApple`, `getAppleCredentialState` and `signInWithGoogle`. Register the Watch bundle with the identity provider. |
+| `@exact/vision` | `cropImage` and `resizeImage` use [Image I/O](https://developer.apple.com/documentation/imageio). Grant `fs.read` for input folders. Vision detection requests are unavailable. |
+
+The other Swift providers depend on interfaces the Watch app cannot use.
+
+| Package | Why it is unavailable |
+|---|---|
+| `@exact/age-range` | The Declared Age Range service is unavailable. |
+| `@exact/app-icon`, `@exact/clipboard`, `@exact/dictionary`, `@exact/keyboard` | WatchKit has no alternate app icon, general pasteboard, reference library controller or UIKit keyboard responder. |
+| `@exact/background` | The sync coordinator uses BGTaskScheduler. Use Watch application refresh and background URL sessions in compiled code. |
+| `@exact/barcode-scanner`, `@exact/photos` | Camera metadata capture, the photo picker and PhotoKit library access are unavailable. |
+| `@exact/contacts` | The package only exports `selectContacts`, which needs the [contact picker](https://developer.apple.com/documentation/contactsui/cncontactpickerviewcontroller). Compiled code can use [CNContactStore](https://developer.apple.com/documentation/contacts/cncontactstore) directly. |
+| `@exact/in-app-browser`, `@exact/webview` | The Safari view controller and WKWebView are unavailable. |
+| `@exact/language-model`, `@exact/translation` | SystemLanguageModel and TranslationSession are unavailable. |
+| `@exact/local-server` | The provider binds a BSD listener. [Physical watches do not support BSD sockets](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos). |
+| `@exact/login-item` | Login items require macOS. |
+| `@exact/maps`, `@exact/pencil` | Their native views require MKMapView or pencil interaction. |
+| `@exact/oauth` | The Swift session requires an issuer transport and the package cannot scope its issuer grant. Use `@exact/auth-session` to open the authorization page. |
+| `@exact/sensors` | Its only stream, `hingeChanges`, needs UIHingeInteraction. Compiled code can use Core Motion. |
+
 ## Call a package from TypeScript
 
 `app.ts` can import a package's operations and types. Each operation takes
@@ -607,19 +645,19 @@ and add it again, because its launcher entry gets another name.
 
 ### `@exact/auth-session`
 
-Web only. Opens a sign-in page in a popup and returns the callback URL
-after checking the `state` value.
+On the web, opens a sign-in page in a popup. On Apple Watch, opens the
+system authentication browser. Both return the callback URL after
+checking the `state` value.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `openAuthSession` | `url: string`, `callback: string`, `state: string`, `ephemeral?: bool` | `AuthResult` | `auth.callback` |
 
 `AuthResult` is `{ callbackUrl: string, ephemeral: bool }`. The `url` must
-use `https`, or `http` on a loopback address. On the web, also list the
-callback in `grants` as `"auth.callback <callback URL>"`, or the call
+use `https`, or `http` on a loopback address. List the callback in `grants` as `"auth.callback <callback URL>"`, or the call
 fails with `GrantDenied`.
 
-One window is open at a time, and other calls of the page go on meanwhile.
+On the web, one window is open at a time, and other calls of the page go on meanwhile.
 
 - If the person closes the window, the call stays pending: a browser can
   report an open sign-in page as closed. The next `openAuthSession` ends
@@ -4626,8 +4664,8 @@ to an origin. For an app that signs in to its own backend, see the
 ### `@exact/passkeys`
 
 Create a passkey for an account on your server, and sign in with it.
-Standalone iOS, macOS and Android apps and the web can use this package.
-`exact check` refuses it for other targets.
+Standalone iOS, macOS and Android apps and the web can create and use passkeys.
+[Apple Watch](#apple-watch) can check device security and passkey support.
 
 For iOS and macOS, set `passkeys.rpId` to the domain that the passkeys belong
 to. WebAuthn calls it the relying party ID. Android and the web need no

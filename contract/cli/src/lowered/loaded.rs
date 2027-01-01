@@ -59,7 +59,11 @@ pub(super) fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
+    if host == Some("watchos") {
+        // Every Watch package operation goes through the linked Swift provider.
+        carry_package_calls(&mut file, sources.selected.as_deref_mut());
+    } else if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host
+    {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         } else {
@@ -85,11 +89,15 @@ pub(super) fn compile_loaded_once(
         let (manifest, file, errors, bytes) = Manifest::inspect(app_root);
         if !errors.is_empty() {
             let mut failures = invalid_manifest(Manifest::error_message(&errors), path);
-            // The message holds every error, and the first with a value in the file gives the place.
-            let mut spans = errors
-                .iter()
-                .filter_map(|e| Manifest::span_of(&bytes, &e.pointer));
-            if let Some(span) = spans.next() {
+            // A missing member has no token. Point at the object that needs it.
+            if let Some(span) = errors.iter().find_map(|e| {
+                let pointer = if e.code == "manifest-required" {
+                    e.pointer.rsplit_once('/')?.0
+                } else {
+                    &e.pointer
+                };
+                Manifest::span_of(&bytes, pointer)
+            }) {
                 failures[0].span = span;
                 failures[0].file = Some(file.into_boxed_path());
             }
@@ -105,6 +113,7 @@ pub(super) fn compile_loaded_once(
         .manifest
         .as_ref()
         .expect("compiler holds its manifest");
+    crate::budget::attach(&mut file, &manifest.json);
     if manifest.json["quiet_push_when_shown"] == true {
         let problem = if file.routes.is_none() {
             Some("Declare routes or remove quiet_push_when_shown from app.json.")

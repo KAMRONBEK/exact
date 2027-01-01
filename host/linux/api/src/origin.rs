@@ -151,7 +151,8 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
                 Toggle if cfg!(feature = "popover-commands") && presenter::COLLECTION_MENUS => {}
                 #[cfg(feature = "providers")]
                 Navigate if exact_module_schema::local::routed_reminders(p) => {}
-                Hover | Pointerdown | Pointermove | Pointerup | Pointercancel | Selectionchange
+                Hover | Pointerdown | Pointerdowncapture | Pointermove | Pointerup
+                | Pointercancel | Selectionchange
                     if cfg!(feature = "commands") => {}
                 Cancel | Close if cfg!(feature = "commands") && tag("dialog") => {}
                 // `videos::admit` checks the video.

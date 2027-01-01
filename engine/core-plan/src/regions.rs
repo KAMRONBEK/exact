@@ -392,6 +392,7 @@ pub(super) fn check<const LISTS: bool, const ROWS: u32>(
         Option<StyleColumn>,
     )>,
     columns: Option<&'static crate::ColumnLink>,
+    refuse: &mut dyn FnMut(exact_plan::BindingsId, &'static str),
 ) -> Result<(), &'static str> {
     // An update can introduce a select mount below the outer region's root.
     if !LIVE_OPTIONS && select_mounts(p).next().is_some() {
@@ -399,21 +400,29 @@ pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     }
     let uikit = matches!(styles, Some((AdmissionHost::UIKit, ..)));
     let styles = styles.map(|(_, unit, read, column)| (unit, *read, *column));
-    let checked =
-        cell::LazyCell::new(|| cell::RefCell::new(BindingCache::new(p.bindings.cacheable_len())));
+    let mut checked = None;
     Template::check(
         p,
         scopes::<ROWS>(p),
         |n| selected_layout_kind::<LISTS, ROWS>(p, n),
-        |b| {
+        |id| {
+            let b = p.binding(id);
             // UIKit checks every filter at its declaration, where a refusal
             // can name the binding even when several arms share it.
             if uikit && b.is_style(S::Filter) {
                 return Ok(None);
             }
-            checked.borrow_mut().get_or_insert_with(*b, || {
-                classify_binding::<LISTS, ROWS>(p, b, styles, columns)
-            })
+            let cache =
+                checked.get_or_insert_with(|| BindingCache::new(p.bindings.cacheable_len()));
+            let field = cache.get_or_insert_with(b, || {
+                classify_binding::<LISTS, ROWS>(p, &b, styles, columns)
+            });
+            // A host may have a specific repair for just one of the refused styles.
+            if let Err(key @ "regions.style-binding.computed") = field {
+                refuse(id, key);
+                return Ok(None);
+            }
+            field
         },
     )
 }

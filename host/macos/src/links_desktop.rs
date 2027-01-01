@@ -452,7 +452,7 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     }
     if selected.archive_plan.clipboard_writer {
         exact_apple_tool::build::clipboard::register(
-            prefix,
+            selected.view_prefix(),
             selected.archive_plan.copy_image,
             header,
             swift,

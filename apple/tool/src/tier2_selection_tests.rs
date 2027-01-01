@@ -1047,8 +1047,8 @@ fn uikit_scale_origin_selects_the_transform_presenter() {
     assert!(exact_apple_stamp::classify::uikit_style_refusals(&plan).is_empty());
     exact_core_link::admit_ios(&plan, false).unwrap();
     let emitted = exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
-    assert!(exact_core_link::emit_native(&plan, false, false, true, true).is_err());
-    assert!(exact_core_link::emit(&plan).is_err());
+    exact_core_link::emit_native(&plan, false, false, true, true).unwrap();
+    exact_core_link::emit(&plan).unwrap();
     let mac = exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
     let arguments = [0, 50_f32.to_bits()];
     assert!(emitted.contains(&format!("PaintOp::transform_origin({arguments:?}, 3)")));
@@ -1065,6 +1065,14 @@ fn uikit_scale_origin_selects_the_transform_presenter() {
         let bad = contract::compile(&source.replace(r#""left center""#, replacement)).unwrap();
         assert!(
             exact_core_link::emit_appkit(&bad, false, false, true, true).is_err(),
+            "{replacement}"
+        );
+        // The portable host takes an origin that the plan holds as text, without these two styles.
+        assert_eq!(
+            exact_core_link::emit_native(&bad, false, false, true, true).is_err(),
+            replacement.starts_with('(')
+                || replacement.contains("-exact-layout-transition")
+                || replacement.contains("rotate"),
             "{replacement}"
         );
         let refused = vec![(0, "transform_origin")];

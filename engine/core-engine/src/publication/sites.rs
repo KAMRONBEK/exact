@@ -26,10 +26,20 @@ enum Bars {
     DrawnWithSidebar,
 }
 
+#[cfg(exact_drawing_limits)]
+#[derive(Default)]
+struct DrawingLimits {
+    reported: BTreeSet<u32>,
+    pending: Vec<String>,
+}
+
 pub(crate) struct Sites<const SELECT: u32> {
     // Authored rows never grow. A boxed slice saves the word that `concentric` needs.
     pub(super) authored: Box<[(Kind, Site)]>,
     pub(super) clips: Option<&'static exact_core_plan::ClipUnit>,
+    /// What `next_limit` says of each shape left blank because its data is over a limit.
+    #[cfg(exact_drawing_limits)]
+    undrawn: core::cell::OnceCell<Box<core::cell::RefCell<DrawingLimits>>>,
     #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
     pub(crate) repeated: RepeatedSites,
     #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
@@ -173,6 +183,39 @@ impl<const SELECT: u32> Sites<SELECT> {
             && self.dialogs
     }
 
+    #[cfg(exact_drawing_limits)]
+    pub(super) fn report_outline_limit(
+        &self,
+        node: u32,
+        properties: &exact_core::scene_delta::Properties,
+        element: &str,
+        limit: exact_vector::lower::OutlineLimit,
+    ) {
+        use exact_vector::{
+            lower::OutlineLimit,
+            record::{RUNTIME_MAX_SEGMENTS, RUNTIME_MAX_WIRE_BYTES},
+        };
+        let mut log = self.undrawn.get_or_init(Default::default).borrow_mut();
+        if !log.reported.insert(node) {
+            return;
+        }
+        let name = properties
+            .string(StringProperty::TestId)
+            .map_or_else(String::new, |id| id.with_str(|id| format!(" `{id}`")));
+        let bound = match limit {
+            OutlineLimit::Segments => format!("{RUNTIME_MAX_SEGMENTS} segments"),
+            OutlineLimit::Bytes => format!("{} KiB", RUNTIME_MAX_WIRE_BYTES / 1024),
+        };
+        log.pending.push(format!(
+            "The {element}{name} draws nothing because its data exceeds {bound}. Split it into several elements."
+        ));
+    }
+
+    #[cfg(exact_drawing_limits)]
+    pub(crate) fn next_drawing_limit(&mut self) -> Option<String> {
+        self.undrawn.get_mut()?.get_mut().pending.pop()
+    }
+
     #[cfg(any(
         exact_native,
         not(exact_core_no_std),
@@ -282,6 +325,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         let reorder = crate::carried::uses_reorder(_uses);
         Ok(Self {
             clips: links.clips,
+            #[cfg(exact_drawing_limits)]
+            undrawn: Default::default(),
             #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
             repeated: Default::default(),
             #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]

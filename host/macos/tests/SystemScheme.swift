@@ -47,10 +47,14 @@ struct ExactWindowFrames {
 }
 
 @MainActor private func attachRangeReader(_: SessionView, _: UnsafeMutableRawPointer) {}
+@MainActor private func attachNativeDestination(_: SessionView, _: UnsafeMutableRawPointer) {}
 @MainActor private func enableAppListPlacement(_: SessionView, _: UnsafeMutableRawPointer) {}
 @MainActor private func prepareMacDevelopment(_: SessionView, _: UnsafeMutableRawPointer) {}
 
 extension SessionView {
+  func installAppInputs(_: UnsafeMutableRawPointer) -> Bool { fatalError("ordinary session") }
+  func sessionError() -> String { fatalError("ordinary session") }
+
   func resizeViewport(_ session: UnsafeMutableRawPointer) {
     _ = viewport.resize(self, session)
   }

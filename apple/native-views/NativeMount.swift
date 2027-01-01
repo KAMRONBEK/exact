@@ -89,6 +89,8 @@ func queueNativeViewTurn(
   @inline(__always) private func embedsControllers(_: Any.Type) -> Bool { false }
 #endif
 
+@inline(__always) private func retireBarSpace(_: some ExactNativeView) {}
+
 @MainActor
 final class NativeMount {
   private enum Content {
@@ -423,6 +425,7 @@ final class NativeMount {
     #endif
     guard let attachment else { return }
     self.attachment = nil
+    if let parent = attachment.parent { retireBarSpace(parent) }
     #if !os(macOS)
       // A module can clear its view in destroy(). Leave UIKit the last presented frame.
       if keepingDisplay, let parent = attachment.parent, let child = attachment.child,

@@ -500,6 +500,8 @@ impl Services for MockHost {
                         macos_window: 0x108usize as *mut c_void,
                         windows_hwnd: 0x109usize as *mut c_void,
                         linux_gtk_window: 0x10ausize as *mut c_void,
+                        watchos_application: 0x10busize as *mut c_void,
+                        watchos_device: 0x10cusize as *mut c_void,
                     };
                     closure.run_with(&h);
                     r.give_service(token, ServiceReply::PlatformMain(Ok(())));
@@ -676,7 +678,7 @@ fn run_all_section_d_probes(lang: Language) {
     // 9. platform main_thread on another OS thread with all 11 PlatformHandles fields
     assert_eq!(
         ask_str(&carrier, "probePlatform"),
-        "plat:2617",
+        "plat:3152",
         "{lang:?} probePlatform"
     );
 

@@ -446,34 +446,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     };
     let long_wires = toggled("long", 10_000., 0.);
     let early_wires = toggled("early", 1000., -500.);
-    let pause_toggle_running_wire = wire(
-        &[anim_op(
-            "pauseToggle",
-            400.0,
-            0.0,
-            1.0,
-            0,
-            1,
-            false,
-            0.0,
-            1.0,
-        )],
-        &[],
-    );
-    let pause_toggle_paused_wire = wire(
-        &[anim_op(
-            "pauseToggle",
-            400.0,
-            0.0,
-            1.0,
-            0,
-            1,
-            true,
-            0.0,
-            1.0,
-        )],
-        &[],
-    );
+    let [pause_toggle_running_wire, pause_toggle_paused_wire] = toggled("pauseToggle", 400., 0.);
 
     let valid_raw = encode_wire(
         &[anim_op("ok", 200.0, 0.0, 1.0, 0, 1, false, 0.0, 1.0)],
@@ -509,6 +482,26 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let axis_scale = include_str!("AxisScale.swift");
     let axis_scale_checks = axis_scale::checks();
 
+    let repeated = include_str!("RepeatedEntries.swift");
+    let pulse = |ms| anim_op("pulse", ms, 0., 1., 0, 0, false, 0., 1.);
+    let paused = anim_op("pulse", 10000., 0., 1., 0, 3, true, 0., 1.);
+    let held = wire(&[paused.clone()], &[]);
+    let edit = wire(&[pulse(250.), paused], &[]);
+    let fill = |delay| anim_op("pulse", 80., delay, 1., 0, 1, false, 0., 1.);
+    let filled = wire(&[pulse(250.), fill(-100.)], &[]);
+    let filling = wire(&[pulse(250.), fill(0.)], &[]);
+    let single = wire(&[pulse(10000.)], &[]);
+    let pair = wire(&[pulse(200.), pulse(10000.)], &[]);
+    let short = wire(&[pulse(100.)], &[]);
+    let long_first = wire(&[pulse(10000.), pulse(100.)], &[]);
+    let delayed = |fill| {
+        wire(
+            &[anim_op("pulse", 0., 250., 1., 0, fill, false, 0., 1.)],
+            &[],
+        )
+    };
+    let delay = delayed(3);
+    let unfilled = delayed(0);
     let midpoints = super::list_midpoints();
     let harness = format!(
         r#"import Foundation
@@ -516,6 +509,7 @@ import QuartzCore
 import UIKit
 
 {mock_scene}
+{repeated}
 {route_motion}
 {gesture_input}
 typealias ExactGestureBridge = GestureProbe
@@ -1115,6 +1109,22 @@ func runProbe() {{
   let entryEnd = Date().addingTimeInterval(5)
   while entries.isEmpty && Date() < entryEnd {{ RunLoop.main.run(mode: .default, before: entryEnd) }}
   check(entries == [true], "the entry must finish once, got \(entries)")
+  let rows = [
+    "single": {single:?}, "pair": {pair:?}, "short": {short:?}, "longFirst": {long_first:?},
+    "held": {held:?}, "edit": {edit:?}, "filled": {filled:?}, "filling": {filling:?},
+    "delay": {delay:?}, "unfilled": {unfilled:?},
+  ]
+  checkRepeatedEntries(session, entryId) {{ name in
+    if name == "held" {{
+      let start = UInt32(truncatingIfNeeded: Int64(hostNow() - session.clockOrigin - 2000))
+      snap.keyframeAnims[entryId] = ExactSceneKeyframeAnim(node: entryId, flags: 5, start: start)
+    }} else if name != "edit" {{
+      snap.keyframeAnims[entryId] = ExactSceneKeyframeAnim(node: entryId, flags: 1)
+    }}
+    beginMotionResults(session)
+    snap.keyframeWires[entryId] = rows[name].map {{ Array($0.utf8) }}
+    session.syncMotionApply([entryId])
+  }}
   session.layers.removeValue(forKey: entryId)
   entryPaint.removeFromSuperlayer()
   entry.removeFromSuperview()
@@ -1206,9 +1216,10 @@ func runProbe() {{
   snap.keyframeAnims[declId] = ExactSceneKeyframeAnim(node: declId, flags: 1)
   snap.keyframeWires[declId] = Array(declOrderWire.utf8)
   session.syncMotionApply([declId])
-  let slowAnim = declView.layer.animation(forKey: "exact.keyframe.0.opacity")
+  let slowPaint = declView.layer.animation(forKey: "exact.keyframe.0.opacity")
+  let slowAnim = declView.layer.animation(forKey: "exact.keyframe.0.clock")
   let fastAnim = declView.layer.animation(forKey: "exact.keyframe.1.opacity")
-  check(slowAnim != nil && fastAnim != nil, "both declaration-order enter specs attached")
+  check(slowPaint != nil && slowAnim != nil && fastAnim != nil, "both declaration-order enter specs attached")
   // Complete spec 1 (fast -> 0.9) FIRST, then spec 0 (slow -> 0.4) SECOND:
   fastAnim!.delegate!.animationDidStop!(fastAnim!, finished: true)
   check(abs(declView.alpha - 0.9) < 0.01, "after fast spec 1 finishes, alpha=0.9")

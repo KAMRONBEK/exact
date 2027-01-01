@@ -235,7 +235,6 @@ fn list_and_tree_keys_need_an_action_on_native_hosts() {
                 let text = element.starts_with("text");
                 let supplied = match host {
                     "web" => true,
-                    "android" => false,
                     // A text with `press` takes no focus there.
                     "linux" => !text,
                     _ => !text || !action.is_empty(),

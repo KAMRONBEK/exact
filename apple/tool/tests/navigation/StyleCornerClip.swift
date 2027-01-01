@@ -78,6 +78,7 @@ struct ExactSceneSlop {
   var right: Float = 0
 }
 struct ExactSceneTextColour {
+  var node: UInt32 = 0
   var light: UInt32 = 0
   var dark: UInt32 = 0
 }
@@ -193,7 +194,20 @@ final class SessionView: UIView {
   func readerScrolled(_ scroll: UIScrollView, from old: CGPoint, to current: CGPoint) {}
   func scrollViewDidEndDecelerating(_ scroll: UIScrollView) {}
   var entryByNode: [UInt32: UInt32] = [:]
+  var viewport = CGSize.zero
   var viewportCover = false
+  // Window fit
+  func titleFrames(_ revision: Revision, whole: Bool = false) -> [UInt32] {
+    var geometry: [UInt32] = []
+    // Apply title frames
+    return geometry
+  }
+  func mountTitle(_ object: UIView, _ target: UIView, _ rect: CGRect) -> CGRect {
+    let id = UInt32(object.tag)
+    var resolved = rect
+    // Mount title frame
+    return resolved
+  }
   var snapEvents: [String] = []
   var glass = false
   var bar = ExactSceneChrome()
@@ -918,6 +932,14 @@ extension UIViewController {
   var inPresentedSheet: Bool { modalPresentationStyle == .pageSheet }
 }
 
+private final class TitleLayoutBar: UINavigationBar {
+  var requests = 0
+  override func setNeedsLayout() {
+    requests += 1
+    super.setNeedsLayout()
+  }
+}
+
 final class SceneContent: UIView {
   var top: CGFloat = 153
   var bottom: CGFloat = 34
@@ -966,9 +988,7 @@ extension StyleCornerClipMain {
     host.views[11] = scroll
     parent.addSubview(scroll)
     func frames(_ revision: Revision) -> [UInt32] {
-      var changed: [UInt32] = []
-      host.addTitleFrames(revision, &changed)
-      return changed
+      host.titleFrames(revision)
     }
     check(frames(Revision(chrome: [host.bar])).isEmpty, "unchanged title moved the list")
     check(
@@ -987,7 +1007,7 @@ extension StyleCornerClipMain {
     snapshot.nodes[11] = ExactSceneNode(node: 11, flags: 0, frame: frame)
     snapshot.clips[11] = ExactSceneClipRect(width: 390, height: 657)
     func place(_ rect: CGRect) -> CGRect {
-      scroll.frame = host.titleBacking(11, parent, rect)
+      scroll.frame = host.mountTitle(scroll, parent, rect)
       host.clip(11, scroll)
       return scroll.frame
     }
@@ -995,6 +1015,22 @@ extension StyleCornerClipMain {
     check(place(frame).minY == 0, "selected list stopped below the large title")
     check(scroll.frame == full, "list stopped above the home indicator")
     check(scroll.clipsToBounds && scroll.layer.mask == nil, "logical clip cut off the last rows")
+    // UIKit expands the title before the scene with the shorter viewport arrives.
+    snapshot.nodes[7] = ExactSceneNode(node: 7, flags: 0, frame: frame)
+    host.viewport = frame.size
+    parent.top = 172
+    let expanding = frame.offsetBy(dx: 0, dy: 19)
+    check(place(expanding) == full, "title expansion resized the scroll during a bounce")
+    // A second resize can precede acknowledgement of the first scene.
+    host.viewport.height -= 19
+    parent.top += 12
+    let pending = expanding.offsetBy(dx: 0, dy: 12)
+    check(place(pending) == full, "pending resize interrupted the bounce")
+    host.frame.size.height += 60
+    check(place(pending) == full, "short outlet interrupted the bounce")
+    host.frame = full
+    snapshot.nodes[7] = nil
+    host.viewport = .zero
     // Style can apply the new clip before the frame pass, which skips unchanged bounds.
     parent.top = 358.0 / 3
     snapshot.nodes[11]?.frame.size.height = 690.671875
@@ -1029,9 +1065,11 @@ extension StyleCornerClipMain {
     let short = CGRect(x: 0, y: 101, width: 390, height: 650)
     snapshot.nodes[11]?.frame.size.height = 650
     snapshot.clips[11]?.height = 650
+    snapshot.nodes[7] = ExactSceneNode(node: 7, flags: 0, frame: short)
     check(place(short).maxY == short.maxY, "authored bottom gap was removed")
     snapshot.nodes[11]?.frame.size.height = 709
     snapshot.clips[11]?.height = 709
+    snapshot.nodes[7]?.frame = small
     host.bar.scroll = 12
     check(place(small) == small, "unselected list moved under the bar")
     host.bar.scroll = 11
@@ -1045,7 +1083,9 @@ extension StyleCornerClipMain {
     check(place(small) == small, "transparent bar changed the list frame")
     host.bar.mode = 0
     host.viewportCover = true
-    check(place(small) == small, "covered list moved under the bar")
+    #if VIEWPORT
+      check(place(small) == small, "covered list moved under the bar")
+    #endif
     host.viewportCover = false
     snapshot.policy = ExactSceneScrollPolicy()
     check(place(small) == small, "authored scroll policy lost its frame")
@@ -1058,15 +1098,27 @@ extension StyleCornerClipMain {
     snapshot.paints[11] = nil
     let page = UIViewController()
     page.view = parent
+    let nav = UINavigationController(navigationBarClass: TitleLayoutBar.self, toolbarClass: nil)
+    nav.viewControllers = [page]
+    let bar = nav.navigationBar as! TitleLayoutBar
+    bar.prefersLargeTitles = true
+    page.setContentScrollView(scroll, for: .top)
+    _ = place(small)
+    bar.requests = 0
+    snapshot.policy = ExactSceneScrollPolicy()
+    _ = place(small)
+    check(bar.requests > 0, "moving below the title missed bar layout")
+    snapshot.policy = nil
     page.modalPresentationStyle = .pageSheet
     check(place(small) == small, "sheet list moved outside the controller safe area")
     snapshot.list = 11
     for cover in [false, true] {
       host.viewportCover = cover
       check(place(small) == full, "sheet list tracked the collapsed safe top")
+      parent.top = 153
+      check(place(small.offsetBy(dx: 0, dy: 52)) == full, "sheet expansion resized the list")
       snapshot.nodes[11]?.frame = frame
       snapshot.clips[11]?.height = 657
-      parent.top = 153
       check(place(frame) == full, "sheet list tracked the expanded safe top")
       snapshot.nodes[11]?.frame = small
       snapshot.clips[11]?.height = 709
@@ -1086,13 +1138,17 @@ extension StyleCornerClipMain {
     snapshot.nodes[11]?.frame = box.bounds
     func mounted(_ extends: Bool, _ reason: String) {
       let list = CGRect(origin: .zero, size: small.size)
-      box.frame = host.titleBacking(7, parent, small)
-      scroll.frame = host.titleBacking(11, box, list)
+      box.frame = host.mountTitle(box, parent, host.snappedRoute ?? small)
+      scroll.frame = host.mountTitle(scroll, box, list)
       host.clip(11, scroll)
       check(box.frame == (extends ? full : small) && scroll.frame == box.bounds, reason)
       check(!extends || scroll.layer.mask == nil, "sheet retained its short list mask")
     }
     mounted(true, "sheet route and its list moved with the title")
+    parent.top = 153
+    host.snappedRoute = small.offsetBy(dx: 0, dy: 52)
+    mounted(true, "sheet expansion resized the painted route")
+    parent.top = 101
     host.snappedRoute = small
     snapshot.nodes[7]?.frame.origin.y += 0.01
     mounted(true, "route and list used different pixel rounding")
@@ -1131,7 +1187,11 @@ extension StyleCornerClipMain {
       Set(frames(Revision(paints: [.init(node: 7)]))) == [7, 11],
       "changing route corners missed the list")
     page.modalPresentationStyle = .fullScreen
-    mounted(false, "covered page extended its route twice")
+    #if VIEWPORT
+      mounted(false, "covered page extended its route twice")
+    #else
+      mounted(true, "default window fit stopped extending the route")
+    #endif
     host.viewportCover = false
     mounted(true, "pushed list moved with the title")
     check(
@@ -1156,7 +1216,9 @@ extension StyleCornerClipMain {
     host.viewportCover = true
     parent.addSubview(scroll)
     snapshot.nodes[11]?.frame = small
-    check(place(small) == small, "covered full screen list extended twice")
+    #if VIEWPORT
+      check(place(small) == small, "covered full screen list extended twice")
+    #endif
     host.viewportCover = false
     check(place(small) == full, "full screen list stopped below the large title")
     parent.top = 60

@@ -1,0 +1,4 @@
+module:
+  view results-table:
+    prop own: number
+    prop second: boolean

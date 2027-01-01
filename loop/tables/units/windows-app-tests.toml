@@ -1,4 +1,4 @@
-check = "cargo.exe test --locked --offline -p exact-cli --test arguments -- --ignored --exact seeded_windows_drives_and_compares_the_rust_meter seeded_windows_presented_text_and_layout seeded_windows_screenshot_has_the_native_field_until_it_closes && cargo.exe test --locked --offline -p exact-windows --features web,surfaces,authored-tests --lib -- win32::forms:: win32::observations:: authored:: surfaces::tests::only_the_focused_text_canvas_receives_a_commit"
+check = "cargo.exe test --locked --offline -p exact-cli --test arguments --test all -- --ignored --exact module::installed::capture_fixture_answers_in_a_window seeded_windows_drives_and_compares_the_rust_meter seeded_windows_presented_text_and_layout seeded_windows_screenshot_has_the_native_field_until_it_closes && cargo.exe test --locked --offline -p exact-windows --features web,surfaces,authored-tests --lib -- win32::forms:: win32::observations:: authored:: surfaces::tests::only_the_focused_text_canvas_receives_a_commit"
 
 builds = "Run Windows Cargo from the Linux subsystem."
 exclusive = ["build-directory"]
@@ -12,4 +12,4 @@ requires = [
     "rustc.exe -vV | grep -q 'host: x86_64-pc-windows-msvc'",
 ]
 
-reason = "Run authored tests in an app's window on a private desktop. Check taps, drags, edits, keys and screenshot regions against presented frames."
+reason = "Run authored tests in an app's window on a private desktop. Check taps, drags, edits, keys, synthetic displays and screenshot regions against presented frames."

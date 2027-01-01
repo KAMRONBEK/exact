@@ -1120,6 +1120,12 @@ pub(super) fn lower_ops(
                         return Ok(None);
                     }
                     let slot = &plan.slots[id as usize];
+                    // A report's destination identifies the owner. It never receives a write.
+                    if plan.str(slot.name).starts_with("@report:") {
+                        let value = pop(&mut stack)?;
+                        statements.push_str(&format!("return {};", value.js));
+                        return Ok(None);
+                    }
                     let mut value = store_input(&mut stack, &mut statements)?;
                     // A queued store evaluates its input here. Only the check and the
                     // write wait until all the action's reads have completed.

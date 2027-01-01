@@ -89,6 +89,8 @@ export const folderTitle: TypeScriptSources["folderTitle"] = (n) => ({
                     Err(e) => panic!("{e}"),
                 }
             };
+            // On macOS the accepted socket inherits the listener's nonblocking mode.
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();

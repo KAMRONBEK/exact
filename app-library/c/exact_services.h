@@ -790,11 +790,8 @@ static inline void exact_package_unsubscribe(exact_runtime *rt, uint64_t sub_id)
 /* --- Platform main-thread handles (LLP 1279 step 5c) ---
  * Runs `run(user_data, handles)` on the host's main/UI thread.
  *
- * HANDLE LIFETIME: every non-null pointer inside `handles` (`android_application`,
- * `android_activity`, `java_vm`, `class_loader`, `ios_window_scene`, `ios_window`,
- * `ios_view_controller`, `macos_window`, `windows_hwnd`, `linux_gtk_window`) is borrowed
- * ONLY for the synchronous duration of `run`. Do NOT store, cache, or use any handle after
- * `run` returns.
+ * Every pointer in `handles` is borrowed for the duration of `run`.
+ * Do not store or use a handle after `run` returns.
  *
  * OWNERSHIP: either `run` OR `drop_ctx` is invoked exactly once for `user_data`. */
 static inline void exact_platform_main_thread(

@@ -99,6 +99,17 @@ extension ExactMacAppDelegate {
           && stroke?.contentsScale == 2 && stroke?.mask?.contentsScale == 2
       }
     precondition(scaled)
+    let solid = SceneBoxView(nodeId: 1, frame: row.frame)
+    probe.contentView!.addSubview(solid)
+    solid.paint = scene.row(id("seed")!, .paint)
+    solid.paint?.top_light = 0xff00_00ff
+    solid.paint?.top_dark = 0xff00_00ff
+    solid.updateLayer()
+    let wedges = solid.layer!.sublayers!.compactMap { $0 as? CAShapeLayer }
+    precondition(wedges.count == 4 && wedges.allSatisfy { $0.mask?.contentsScale == 2 })
+    probe.scale = 1
+    solid.viewDidChangeBackingProperties()
+    precondition(wedges.allSatisfy { $0.contentsScale == 1 && $0.mask?.contentsScale == 1 })
     func advance() {
       func style() -> UInt32 {
         let row: ExactSceneBorderPattern? = host.snapshot?.row(ring, .borderpattern)

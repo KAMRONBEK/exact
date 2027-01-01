@@ -1095,3 +1095,203 @@ fn two_swipes_both_run_only_together() {
         );
     }
 }
+
+#[test]
+fn curved_swipe_keeps_horizontal_ownership_and_decisions() {
+    use PointerPhase::*;
+    for (option, first, x, end, action) in [
+        ("", (20., 0.), 60., Up, None),
+        ("", (20., 0.), 60., Cancel, None),
+        (", follow=both", (0., 20.), 95., Up, None),
+        (", follow=both", (20., 0.), 60., Up, None),
+        (
+            ", follow=both",
+            (20., 0.),
+            95.,
+            Up,
+            Some(GestureCommitKind::SwipeRight),
+        ),
+        (
+            ", follow=both",
+            (20., 0.),
+            -95.,
+            Up,
+            Some(GestureCommitKind::SwipeLeft),
+        ),
+        (", follow=both", (20., 0.), 95., Cancel, None),
+    ] {
+        let mut engine = Engine::new();
+        seed_all(&mut engine, 1, None);
+        let mut rt = GestureRuntime::new();
+        rt.register_dsl(1, &format!("swipe(both, knee=90{option})"))
+            .unwrap();
+        assert_eq!(rt.touch_action_for_node(1).as_css(), "pan-y pinch-zoom");
+        let sample = |phase, dx, dy, t| PointerSample::new(1, phase, 200. + dx, 100. + dy, t);
+        rt.step_down(sample(Down, 0., 0., 0.), &[1], &mut engine)
+            .unwrap();
+        rt.step(sample(Move, first.0, first.1, 0.01), &mut engine)
+            .unwrap();
+        let mut cues = 0;
+        for (dx, dy, time) in [(30., 20., 0.02), (0., 0., 0.03), (x, 120., 0.04)] {
+            let events = rt
+                .step(sample(Move, first.0 + dx, first.1 + dy, time), &mut engine)
+                .unwrap();
+            cues += events
+                .iter()
+                .filter(|e| matches!(e, GestureProgramEvent::Haptic(_)))
+                .count();
+        }
+        let held = engine.value(1, Property::Translate).unwrap();
+        let expected = if first.0 == 0. {
+            Value::new(0., 0.)
+        } else {
+            Value::new(
+                if x == 60. { x } else { x.signum() * 91. },
+                if option.is_empty() { 0. } else { 120. },
+            )
+        };
+        assert_eq!(held, expected);
+        assert_eq!(cues, usize::from(expected.x.abs() >= 90.));
+        let events = rt
+            .step(sample(end, first.0 + x, first.1 + 120., 0.2), &mut engine)
+            .unwrap();
+        assert_eq!(
+            commits(&events)
+                .into_iter()
+                .map(|c| c.kind)
+                .collect::<Vec<_>>(),
+            action.into_iter().collect::<Vec<_>>()
+        );
+        if option.is_empty() && end == Cancel {
+            assert_eq!(engine.value(1, Property::Translate), Some(Value::ZERO));
+        }
+        if expected.y != 0. {
+            engine.advance(0.22).unwrap();
+            let returning = engine.value(1, Property::Translate).unwrap();
+            assert!(returning.y > 0. && returning.y < held.y);
+            assert!(returning.x.abs() > 0. && returning.x.abs() < held.x.abs());
+        }
+        engine.advance(5.).unwrap();
+        assert_eq!(
+            engine.value(1, Property::Translate),
+            Some(Value::new(0., 0.))
+        );
+    }
+}
+
+#[test]
+fn curved_swipe_keeps_the_first_contact_and_retunes_only_x() {
+    use PointerPhase::*;
+    let mut engine = Engine::new();
+    seed_all(&mut engine, 1, None);
+    engine.set_still(true);
+    let mut rt = GestureRuntime::new();
+    let swipe = "swipe(both, follow=both, knee=90)";
+    rt.register_dsl(1, swipe).unwrap();
+    let point = PointerSample::new;
+    rt.step_down(point(1, Down, 100., 100., 0.), &[1], &mut engine)
+        .unwrap();
+    rt.step(point(1, Move, 120., 100., 0.01), &mut engine)
+        .unwrap();
+    rt.step(point(1, Move, 180., 220., 0.02), &mut engine)
+        .unwrap();
+    rt.step_down(point(2, Down, 200., 220., 0.03), &[1], &mut engine)
+        .unwrap();
+    rt.step(point(2, Move, 400., 120., 0.04), &mut engine)
+        .unwrap();
+    assert!(commits(
+        &rt.step(point(2, Up, 400., 120., 0.05), &mut engine)
+            .unwrap()
+    )
+    .is_empty());
+    assert_eq!(
+        engine.value(1, Property::Translate),
+        Some(Value::new(60., 120.))
+    );
+    assert!(rt.retune(1, swipe, "swipe(both, follow=both, knee=100)"));
+    rt.step(point(1, Move, 190., 210., 0.06), &mut engine)
+        .unwrap();
+    assert_eq!(
+        engine.value(1, Property::Translate),
+        Some(Value::new(70., 110.))
+    );
+    rt.step(point(1, Cancel, 190., 210., 0.07), &mut engine)
+        .unwrap();
+    assert_eq!(engine.value(1, Property::Translate), Some(Value::ZERO));
+}
+
+#[test]
+fn curved_swipe_refuses_to_switch_axes_during_a_hold() {
+    use PointerPhase::*;
+    let x = "swipe(both, follow=x)";
+    let both = "swipe(both, follow=both)";
+    for (from, to, y) in [(both, x, 130.), (x, both, 0.)] {
+        let mut engine = Engine::new();
+        seed_all(&mut engine, 1, None);
+        let mut rt = GestureRuntime::new();
+        rt.register_dsl(1, from).unwrap();
+        let sample = |phase, x, y, t| PointerSample::new(1, phase, x, y, t);
+        rt.step_down(sample(Down, 0., 0., 0.), &[1], &mut engine)
+            .unwrap();
+        rt.step(sample(Move, 20., 0., 0.01), &mut engine).unwrap();
+        rt.step(sample(Move, 60., 120., 0.02), &mut engine).unwrap();
+        let changed = rt.retune(1, from, to);
+        rt.step(sample(Move, 65., 130., 0.03), &mut engine).unwrap();
+        assert_eq!(engine.value(1, Property::Translate).unwrap().y, y, "{from}");
+        assert!(!changed);
+    }
+}
+
+/// AppKit measures a swipe from the press. Other hosts measure it from where the swipe won.
+#[test]
+fn curved_swipe_measures_both_axes_from_the_same_point() {
+    use PointerPhase::*;
+    let mut engine = Engine::new();
+    seed_all(&mut engine, 1, None);
+    let mut rt = GestureRuntime::new();
+    rt.register_dsl(1, "swipe(both, knee=90, follow=both)")
+        .unwrap();
+    let sample = |phase, x, y, t| PointerSample::new(1, phase, x, y, t);
+    rt.step_down(sample(Down, 0., 0., 0.), &[1], &mut engine)
+        .unwrap();
+    for (x, y, t) in [(20., 8., 0.01), (60., 120., 0.02)] {
+        rt.step(sample(Move, x, y, t), &mut engine).unwrap();
+        let [from_x, from_y] = if cfg!(exact_mac_swipes) {
+            [0., 0.]
+        } else {
+            [20., 8.]
+        };
+        assert_eq!(
+            engine.value(1, Property::Translate),
+            Some(Value::new(x - from_x, y - from_y))
+        );
+    }
+}
+
+#[test]
+fn a_host_that_returns_every_swipe_ignores_the_committed_offset() {
+    use PointerPhase::*;
+    for returns in [false, true] {
+        let mut engine = Engine::new();
+        seed_all(&mut engine, 1, None);
+        let mut rt = GestureRuntime::new();
+        rt.register_dsl(1, "swipe(both, knee=64, commit=110)")
+            .unwrap();
+        if returns {
+            rt.return_swipes(1);
+        }
+        let sample = |phase, x, t| PointerSample::new(1, phase, x, 0., t);
+        rt.step_down(sample(Down, 0., 0.), &[1], &mut engine)
+            .unwrap();
+        rt.step(sample(Move, 20., 0.01), &mut engine).unwrap();
+        rt.step(sample(Move, 110., 0.02), &mut engine).unwrap();
+        let events = rt.step(sample(Up, 110., 0.3), &mut engine).unwrap();
+        assert_eq!(commits(&events)[0].kind, GestureCommitKind::SwipeRight);
+        engine.advance(5.).unwrap();
+        let rest = if returns { 0. } else { 110. };
+        assert_eq!(
+            engine.value(1, Property::Translate),
+            Some(Value::new(rest, 0.))
+        );
+    }
+}

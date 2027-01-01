@@ -89,15 +89,21 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
     #elseif canImport(LocalAuthentication)
       let ctx = LAContext()
       defer { ctx.invalidate() }
-      var bioError: NSError?
-      let hasBiometry = ctx.canEvaluatePolicy(
-        .deviceOwnerAuthenticationWithBiometrics,
-        error: &bioError
-      )
+      #if os(watchOS)
+        let biometry = BiometricStrength.none
+      #else
+        var bioError: NSError?
+        let hasBiometry = ctx.canEvaluatePolicy(
+          .deviceOwnerAuthenticationWithBiometrics,
+          error: &bioError
+        )
+        let biometry: BiometricStrength =
+          hasBiometry && ctx.biometryType != .none ? .strongClass3 : .none
+      #endif
       var passcodeError: NSError?
       return LocalAuthCapabilities(
         available: ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &passcodeError),
-        biometry: hasBiometry && ctx.biometryType != .none ? .strongClass3 : .none
+        biometry: biometry
       )
     #else
       return LocalAuthCapabilities(available: false, biometry: .none)
@@ -147,7 +153,9 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
           field: "secret", detail: "Name a protected secret.keep grant on iOS or omit secret.")
       }
       let laContext = prompt?.context ?? LAContext()
-      laContext.touchIDAuthenticationAllowableReuseDuration = 0
+      #if !os(watchOS)
+        laContext.touchIDAuthenticationAllowableReuseDuration = 0
+      #endif
       let contextBox = ContextBox(context: laContext)
       try lock.withLock { st in
         if st.destroyed {
@@ -219,9 +227,11 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
     static func status(_ code: LAError.Code) -> LocalAuthStatus {
       switch code {
       case .userCancel, .appCancel, .systemCancel: .cancelled
-      case .biometryLockout: .lockedOut
-      case .passcodeNotSet, .biometryNotAvailable, .biometryNotEnrolled, .notInteractive:
-        .unavailable
+      #if !os(watchOS)
+        case .biometryLockout: .lockedOut
+        case .biometryNotAvailable, .biometryNotEnrolled: .unavailable
+      #endif
+      case .passcodeNotSet, .notInteractive: .unavailable
       default: .failed
       }
     }

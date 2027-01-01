@@ -80,7 +80,6 @@ pub(crate) struct StagedArtifact {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ResolvedKotlinDeps {
     pub(crate) classpath_jars: Vec<PathBuf>,
-    pub(crate) proguard_files: Vec<PathBuf>,
     pub(crate) jni_libs: BTreeMap<String, Vec<PathBuf>>,
     pub(crate) artifacts: Vec<StagedArtifact>,
     pub(crate) watch_files: Vec<PathBuf>,

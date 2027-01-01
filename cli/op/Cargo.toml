@@ -11,5 +11,5 @@ exact-diag = { path = "../../diag" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-[target.'cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))'.dependencies]
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2"

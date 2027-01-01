@@ -834,13 +834,15 @@ pub(super) fn link(
         let activities = session_archive.is_some_and(|archive| archive.activities)
             || canvas_config.is_some_and(|canvas| canvas.activities);
         own.emit_activities(activities, app_dir, &manifest, (&mut header, &mut registry))?;
-        if hooks.field && own.config.range_frames {
-            let prefix = origin.as_ref().map(origin::Origin::view_prefix);
-            let prefix = prefix
-                .unwrap_or_else(|| CapturedInputs::session_prefix(selected_inputs, worker_engine));
-            range_frames::emit(prefix, &mut header, &mut registry);
-            sources.swift(true, "swift/RangeFrames");
-        }
+        own.link_measurements(
+            hooks.field,
+            origin.as_ref(),
+            selected_inputs,
+            worker_engine,
+            &mut sources,
+            &mut header,
+            &mut registry,
+        );
         if hooks.slider {
             emit_slider_limits(hooks.slider_limits, companion, &mut header, &mut registry);
         }

@@ -61,7 +61,7 @@ pub use lower::{
     Shape, lower,
 };
 pub use outline::Outline;
-pub use picture::{Enlarged, Picture, Pictures, RasterKey};
+pub use picture::{Enlarged, Picture, Pictures, RasterKey, before};
 pub use pose::{POSE_WGSL, Pose, Poser};
 pub use preview::Card;
 pub use quick::{QuickMap, QuickSet};

@@ -55,9 +55,9 @@ pub struct Shell {
     pub opened: Option<Opened>,
 }
 
-#[cfg(feature = "tray")]
+#[cfg(any(feature = "tray", feature = "authored-tests"))]
 impl<C: crate::Sources> super::App<C> {
-    /// Whether the window has an edge for a menu bar.
+    /// An overlay is the only window without a frame.
     pub(super) fn framed(&self) -> bool {
         let kind = self.shell.as_ref().map(|shell| shell.kind);
         !matches!(kind, Some(WindowKind::Overlay))

@@ -330,6 +330,18 @@ fn ios_bundle_settings_name_the_invalid_value() {
     fs::write(root.join("script"), b"#!/bin/sh").unwrap();
     fs::write(root.join("binary"), [0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]).unwrap();
     for (setting, key, line) in [
+        (
+            r#""resources":[
+            {"from":"app.contract"}]"#,
+            "resources",
+            4,
+        ),
+        (
+            r#""resources":[
+            {"to":"Gallery"}]"#,
+            "resources",
+            4,
+        ),
         (r#""resources":42"#, "resources", 3),
         (r#""resources":{"Gallery/script":"script"}"#, "resources", 3),
         (r#""resources":{"Gallery/bin":"binary"}"#, "resources", 3),

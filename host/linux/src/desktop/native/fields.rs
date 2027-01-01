@@ -434,14 +434,19 @@ const NODE: &str = "exact-node";
 
 /// Let the window name `widget`'s node when the focus moves.
 pub(in crate::desktop) fn name_node(widget: &Widget, target: Target) {
-    // SAFETY: `NODE` holds a `(u32, u32)` written and read only on this GTK thread.
-    unsafe { widget.set_data(NODE, (target.node, target.generation)) }
+    // SAFETY: `NODE` holds a `Target` written and read only on this GTK thread.
+    unsafe { widget.set_data(NODE, target) }
 }
 
 /// The node of a widget that shows an element, with its generation.
 pub(in crate::desktop) fn node(widget: &Widget) -> Option<(u32, u32)> {
+    target(widget).map(|t| (t.node, t.generation))
+}
+
+/// The element that a widget shows.
+pub(in crate::desktop) fn target(widget: &Widget) -> Option<Target> {
     // SAFETY: As in `name_node`. The value is copied before GTK can drop it.
-    unsafe { widget.data::<(u32, u32)>(NODE).map(|node| *node.as_ref()) }
+    unsafe { widget.data::<Target>(NODE).map(|target| *target.as_ref()) }
 }
 
 #[cfg(feature = "context-menus")]

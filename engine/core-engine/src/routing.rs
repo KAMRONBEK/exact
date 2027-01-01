@@ -1182,11 +1182,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         routes.tab_return(value)
     }
 
-    /// The outgoing visit for a pop or an opted-in tab switch.
+    /// The visit that Back acts on: one that a pop or an opted-in tab switch leaves, or the
+    /// first page of a stack while the control that `navigationBack` names is on it.
     pub fn back_top_visit(&self) -> Option<u64> {
         let (r, v) = ROUTES.then(|| self.session.as_ref()?.route())??;
         r.back_top_visit(v)
             .or_else(|| self.tab_return().map(|(visit, _)| visit))
+            .or_else(|| {
+                #[cfg(all(not(exact_core_no_std), any(exact_native, not(exact_core_product))))]
+                if self.view.sites.back_guards && self.find_active_back_guard().is_some() {
+                    return Some(exact_route::top(&r.router(v)?)?.id);
+                }
+                None
+            })
     }
 
     /// Visit ids removed if `Event::Back` fires right now, including live inspector

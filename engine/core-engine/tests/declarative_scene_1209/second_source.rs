@@ -321,6 +321,8 @@ fn resource_status_follows_the_input_and_row_key() {
         }
     };
     check(&mut engine, &shown);
+    post(&mut engine, "idle-c", None);
+    assert!(work(&mut engine).is_empty());
     for i in [1, 3, 2, 0] {
         let id = ids[i];
         if i == 3 {
@@ -348,4 +350,16 @@ fn resource_status_follows_the_input_and_row_key() {
     deliver(&mut engine, &retry[0].1, reply("Ready"));
     shown[3] = "false|false||true|Ready".into();
     check(&mut engine, &shown);
+
+    assert_text(&mut engine, "again-b", "b");
+    post(&mut engine, "again-b", None);
+    let retry = work(&mut engine);
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].0, "b");
+    assert_text(&mut engine, "waiting-b", "Waiting");
+    deliver(&mut engine, &retry[0].1, reply("Second"));
+    shown[1] = "false|false||true|Second".into();
+    check(&mut engine, &shown);
+    assert_text(&mut engine, "answer-b", "Second");
+    assert_text(&mut engine, "again-a", "a");
 }

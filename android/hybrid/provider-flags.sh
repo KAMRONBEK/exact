@@ -22,6 +22,7 @@ if [ "$has_data_actor" = 1 ]; then
         echo "Build an Android dataActor from a source checkout or remove dataActor from app.json." >&2
         exit 1
     fi
+    actor_modules=$(provider_flag actor_modules)
     EXACT_ANDROID_ACTOR=$(sed -n 's/^actor_sources=//p' "$stage/providers.meta")
     : "${EXACT_ANDROID_ACTOR:?Update exact-android-tool to report the retained sources}"
     export EXACT_ANDROID_ACTOR

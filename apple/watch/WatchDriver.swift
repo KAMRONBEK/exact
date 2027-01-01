@@ -67,6 +67,9 @@ enum WatchEvent: Sendable {
     /// Compiled app code answered a call on its own thread.
     case library
   #endif
+  #if WATCH_APP_STREAMS
+    case streamFrame
+  #endif
   /// A timer may be due, or the app came to the front.
   case wake
 }
@@ -77,6 +80,9 @@ struct WatchDue: Sendable {
   var haptics: [UInt8] = []
   /// Milliseconds until the next timer. Infinite when none is set.
   var wait = Double.infinity
+  #if WATCH_APP_STREAMS
+    var hasLatest = false
+  #endif
   #if WATCH_MODULES
     var requests: [WatchRequest] = []
   #endif
@@ -377,6 +383,11 @@ private final class Session {
         }
       #endif
       worker = calls
+      #if WATCH_APP_SOCKETS
+        guard installLibrarySockets(calls) else {
+          throw WatchRefusal("Cannot install watch WebSockets.")
+        }
+      #endif
       #if WATCH_APP_HTTP && !WATCH_IBEX
         guard installLibraryHTTP(calls) else {
           throw WatchRefusal("Cannot install watch HTTP pool.")
@@ -440,12 +451,15 @@ private final class Session {
         context?.assumingMemoryBound(to: [UInt8].self).pointee.append(kind)
       }
     }
+    var due = WatchDue(haptics: haptics, wait: exact_watch_wait(raw))
     #if WATCH_MODULES
-      defer { requests.removeAll() }
-      return WatchDue(haptics: haptics, wait: exact_watch_wait(raw), requests: requests)
-    #else
-      return WatchDue(haptics: haptics, wait: exact_watch_wait(raw))
+      due.requests = requests
+      requests.removeAll()
     #endif
+    #if WATCH_APP_STREAMS
+      if let worker { due.hasLatest = exact_mac_calls_has_pending_latest(worker) }
+    #endif
+    return due
   }
 
   func send(_ event: WatchEvent) throws -> WatchFrame? {
@@ -475,6 +489,10 @@ private final class Session {
     #if WATCH_APP_CODE
       case .library:
         accepted = true
+    #endif
+    #if WATCH_APP_STREAMS
+      case .streamFrame:
+        accepted = worker.map { exact_mac_calls_pump_frame($0, raw) } ?? false
     #endif
     case .wake:
       accepted = setTime() && exact_watch_wake(raw)
@@ -663,49 +681,13 @@ private final class Session {
       let sourceBytes = Array(source.utf8)
       let args = Data([6, 0, 0, 0, 0])
       let libs = exact_app_libraries()
-      let appGroup = exactLibraryAppGroupId()
-      return exactWithAppleFolders(appGroupId: appGroup) { folders in
-        planData.withUnsafeBytes { planBuf in
-          sourceBytes.withUnsafeBufferPointer { srcBuf in
-            args.withUnsafeBytes { argBuf in
-              #if WATCH_APP_HTTP
-                var hooks = ExactAppleHttpHooks(
-                  open: openLibraryHTTP,
-                  start: startLibraryHTTP,
-                  read_next: readNextLibraryHTTP,
-                  push_body: pushBodyLibraryHTTP,
-                  cancel: cancelLibraryHTTP,
-                  close: closeLibraryHTTP
-                )
-                return withUnsafePointer(to: &hooks) { httpPtr in
-                  exact_library_background_run(
-                    planBuf.bindMemory(to: UInt8.self).baseAddress, planBuf.count,
-                    libs,
-                    srcBuf.baseAddress, srcBuf.count,
-                    argBuf.bindMemory(to: UInt8.self).baseAddress, argBuf.count,
-                    15_000,
-                    cancel.pointer,
-                    folders,
-                    nil, 0,
-                    httpPtr,
-                    nil, nil
-                  ) == 0
-                }
-              #else
-                return exact_library_background_run(
-                  planBuf.bindMemory(to: UInt8.self).baseAddress, planBuf.count,
-                  libs,
-                  srcBuf.baseAddress, srcBuf.count,
-                  argBuf.bindMemory(to: UInt8.self).baseAddress, argBuf.count,
-                  15_000,
-                  cancel.pointer,
-                  folders,
-                  nil, 0,
-                  nil,
-                  nil, nil
-                ) == 0
-              #endif
-            }
+      return planData.withUnsafeBytes { planBuf in
+        sourceBytes.withUnsafeBufferPointer { srcBuf in
+          args.withUnsafeBytes { argBuf in
+            runWatchBackground(
+              planBuf.bindMemory(to: UInt8.self).baseAddress, planBuf.count, libs,
+              srcBuf.baseAddress, srcBuf.count, argBuf.bindMemory(to: UInt8.self).baseAddress,
+              argBuf.count, cancel) == 0
           }
         }
       }

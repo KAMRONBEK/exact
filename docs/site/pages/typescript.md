@@ -236,7 +236,13 @@ In an [account app](sign-in.md#keep-records-per-account), each window has its ow
 
 The web, Linux, Android, iOS and macOS support this declaration. On iOS, use a development build. Release support awaits a run on a physical iPhone. For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). For Linux, [install one more presenter](#keep-a-client-on-linux), then run `exact dev linux`, or `exact build linux --release` for a package. With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos --release` for a Mac release. On either Apple host, omit `delivery.json`. The app binary fixes which sources share state and whether it includes WebSocket support. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
-For Android, run `exact build android` from a source checkout on macOS or Linux. Use a standalone APK without a host pack, the Play profile or `delivery.json`. Android refuses `dataActor` in an app with a collection. The APK fixes the source list. An Android actor can keep a client and await `exact:http` for a resource. When you declare `dataActor` on Android, keep WebSockets, secret storage and native module calls out of `app.ts` and its imports, even in exports outside the actor. You cannot import `exact:app` or `exact:table` there either.
+For Android, run `exact build android` from a source checkout on macOS or Linux. Use a standalone APK without a host pack, the Play profile or `delivery.json`. Android refuses `dataActor` in an app with a collection. The APK fixes the source list.
+
+An Android actor can keep a client and await `exact:http` for a resource. It can also await the `async` operations that app-owned modules and [standard packages expose to TypeScript on Android](../../@main/modules/PACKAGES.md#call-a-package-from-typescript). For example, with the `storage.files` grant, a source can read a persistent preference with `getItem` from [`local/kv-storage`](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences).
+
+To let `getCurrentPosition()` ask for location permission, call it from a mutation started by a press, before the first `await`. Module initialization and later continuations receive no press. For `@exact/clipboard`, call `readText()` directly from a press in a Contract action. Use `writeText(text=value)` as a Contract statement. Neither clipboard operation is available to TypeScript on Android.
+
+When you declare `dataActor` on Android, keep WebSockets, secret storage and module streams out of `app.ts` and its imports, even in exports outside the actor. You cannot import `exact:app` or `exact:table` there either.
 
 Add this field to `app.json` to keep one TypeScript client in memory between calls. List every Contract app source that uses the client. The list takes 1 to 32 distinct names. Export each one from `app.ts`.
 
@@ -571,12 +577,62 @@ component App:
 
 A new price can arrive while a row is saved, and the saved rows stay after a reset. Test such an app with `exact test --target linux`.
 
+An app that has no collection can use [drag and drop](interactions.md#drag-and-drop) instead. Install its presenter with `transfers`:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features script-actor,transfers --bin exact-linux-script-actor
+```
+
+With this `app.contract`, a person drags the live price to a box that keeps it:
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state code = ""
+  state kept = "nothing yet"
+  resource line = price() as shape string else empty()
+  mutation entered as shape bool
+  mutation left as shape bool then finish
+  action keep(e: DragEvent):
+    kept = e.items.slice(0, 1).map((item) => item.data).join("")
+  action enter:
+    send entered = signIn(code)
+  action leave:
+    send left = signOut()
+  action finish:
+    kept = "nothing yet"
+    nav = reset(nav, path("home"))
+  view:
+    column(gap=8):
+      link href="/" draggable=true dataTransfer=DataTransfer(type="x-exact/price", data=line, effectAllowed="copy"):
+        text line
+      view padding=16 background-color="-exact-fill" dropAccept="x-exact/price" drop=keep:
+        text `Kept: ${kept}`
+      input value=code aria-label="Code" type="password"
+      button "Sign in" press=enter
+      button "Sign out" press=leave
+```
+
+`finish` clears `kept` itself, because a reset keeps the `state` of the root component.
+
+To ship changes to such an app, turn on [signed updates](platforms/linux.md#signed-updates) in `nextLaunch` mode. Its `app.ts` and `app.contract` then change at the next launch, and the client starts in the new code. Install the update presenter with `script-actor`, and with `transfers` if the app has drags:
+
+```sh
+cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network,orientation,script-actor,transfers
+```
+
+Add the features of the other window parts that the app uses: `tray` for a status item, `popover-commands` for popovers that an action opens or closes, `custom-sidebar` for a sidebar of your own, and `reader` for an `iframe`. `exact build` names a part that the presenter lacks.
+
 - Each window has its own client. A reset, a reload in `exact dev linux` or closing the window ends it. Requests still out are cancelled, sockets close with code 1000, and late replies are dropped.
 - Each `new WebSocket` follows the [address rules of requests](#what-a-function-can-use), with `net.websocket` grants. A granted name that leads to a private address also needs a grant for that address or `net.websocket local-network`. Use `wss://`. Only `exact dev linux` opens `ws://`, and only at a granted `127.0.0.1` or `[::1]`. The `message` of the `error` event names what to change.
 - The release package names `libsecret-1-0` as a dependency. On a desktop without a running keyring, `read`, `write` and `remove` fail with the code `SecretUnavailable`. The rest of the client works.
 - A device collection, [compiled app code](compiled-app-code.md), and packages work in the same window. Linux refuses a package of your own (`local/<slug>`) beside a collection, with or without a client. The sources that `dataActor` names share the client. Compiled app code answers its own sources, so `dataActor` cannot name one of them. The other sources of `app.ts` start with fresh module state on each call.
 - A reset or closing the window also cancels what the client asked of a package. It keeps the rows of a collection, so delete those that belong to a person who signs out.
-- `exact check linux` refuses `dataActor` beside `host.linux.drawing` and live activities, because those windows run no `app.ts`. It also refuses `host.linux.updates`, a collection of an account, `rust.module`, a document store, and drag and drop. The message names the one to remove.
+- `exact check linux` refuses `dataActor` beside `host.linux.drawing` and live activities, because those windows run no `app.ts`. It also refuses a collection of an account and `rust.module`. The message names the one to remove.
+- Drag and drop needs an app without `app.rs`, `app.c`, native modules, gestures or animations. Signed updates need `nextLaunch` mode. They work beside `app.rs`, which changes only with a new build.
+- An app with a document store (`host.linux.store`) opens in `exact-linux-documents`, or in `exact-linux-documents-motion` if it has gestures or animations. Install the one that your app needs with `--features documents,script-actor`. `dataActor` cannot name a source that the store answers, and the documents stay after a reset. Such an app takes no signed updates.
 
 ### Keep a client on the web
 
@@ -1113,11 +1169,12 @@ Pass `betterAuth` to `convexAccount`, and add `net.fetch https://happy-animal-12
 
 - **`refresh` returns `null` only when the session has ended.** If it throws, for example without a network, the package tries again after one second and then after longer pauses of up to 30 seconds. Nobody is signed out.
 - **The first argument calls a mutation of the deployment** before anyone is signed in, for a server whose sign-in is a Convex function.
-- **On the web, use the browser's `fetch`** in place of `exact:http`, and `await reply.json()` for its body. The server must allow your page's origin.
+- **On the web, use the browser's `fetch`** in place of `exact:http`, and `await reply.json()` for its body. The server must allow your page's origin. If it sets a cookie, [leave the session there](#keep-the-convex-sign-in-in-a-cookie).
+- **`signOut` can get a token whose exchange still runs,** when the person signs out during `resume`. End the whole session of that token.
 
 ### Keep the Convex sign-in on the web
 
-By default, reloading the page ends the sign-in. To keep it, add an import to [the sign-in example](#sign-in-to-convex) and pass a store to its client. Choose a name that no other app on this origin uses.
+By default, reloading the page ends the sign-in. If your auth server sets an `HttpOnly` cookie, [keep the sign-in in that cookie](#keep-the-convex-sign-in-in-a-cookie), which no script can read. For a server that only returns tokens, such as the functions of Convex Auth above, use this store. Add an import to [the sign-in example](#sign-in-to-convex) and pass a store to its client. Choose a name that no other app on this origin uses.
 
 ```ts
 import { keptInStorage } from "@exact/convex/storage"
@@ -1125,14 +1182,94 @@ import { keptInStorage } from "@exact/convex/storage"
 const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth), keptInStorage("messages"))
 ```
 
-Any script on the page can read the refresh token in `localStorage`. An app that needs more protection should keep its session on its own server.
+Any script on the page can read the refresh token in `localStorage`.
 
 - **Keep `account()` and `resume()` in the root component.** After a reload or a navigation reset, `resume` exchanges the saved token for a new one. Without a network it waits.
 - **Tabs share one sign-in.** Signing in or out in one tab changes the account in the others. A new sign-in ends the one before it as soon as it starts. If it fails or gets no answer, every tab stays signed out.
-- **Signing out while `resume` still waits removes the token from the browser.** The server is not told, and its session ends when it expires.
+- **Signing out while `resume` still waits** removes the token. When the restore has a token, its session ends on the server too, or at its expiry if the server does not answer within 3 seconds. If the browser cannot read the store, only the sign-in on this page ends.
 - **Publish over HTTPS.** On HTTPS and localhost, [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) let one tab at a time exchange the token. A reload can lose the reply, so the server must accept the old token until the next one is used, as Convex Auth 2.1 does.
 - **If the browser blocks storage**, the sign-in lasts only on this page. If it refuses to remove the token, `failed(left)` lets the app warn the person.
 - **Use `keptInStorage` only on the web, in a session actor.** Name the functions of `app.ts` in `dataActor`, as the example does. Native builds and `exact test` refuse it. Test the page with `exact test web`.
+
+### Keep the Convex sign-in in a cookie
+
+`cookieAccount` takes the place of `convexAccount` and leaves the session in an `HttpOnly` cookie of your auth server. The page asks that server for a Convex token at each start and before the token expires. This example uses the HTTP routes of the [Better Auth component](https://www.convex.dev/components/better-auth) on a server at `auth.example.com`, for a page at `app.example.com`. Put this file beside the `app.contract` of [the sign-in example](#sign-in-to-convex).
+
+```ts cookie-auth.ts
+import type { CookieServer } from "@exact/convex/cookie"
+
+const server = "https://auth.example.com/api/auth"
+
+async function ask(path: string, init: RequestInit, body?: object) {
+  const reply = await fetch(`${server}/${path}`, body ? {
+    ...init,
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  } : init)
+  if (!reply.ok && reply.status !== 401) throw Error(`Status ${reply.status}`)
+  return reply
+}
+
+async function refresh(init: RequestInit) {
+  const reply = await ask("convex/token", init)
+  if (reply.status === 401) return null
+  const accessToken = String((await reply.json()).token)
+  const claims = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")
+  return { accessToken, id: JSON.parse(atob(claims)).sessionId }
+}
+
+export const cookieAuth: CookieServer<[email: string, password: string]> = {
+  async signIn(init, email, password) {
+    const reply = await ask("sign-in/email", init, { email, password })
+    if (reply.status === 401) return { refused: "INVALID_CREDENTIALS" }
+    const session = await refresh(init)
+    if (!session) throw Error("The browser did not send the cookie of the sign-in")
+    return session
+  },
+  refresh,
+  async signOut(init) {
+    const reply = await ask("sign-out", init, {})
+    if (!reply.ok || !(await reply.json()).success) throw Error("The session has not ended")
+  },
+}
+```
+
+This `app.ts` replaces the one of the sign-in example, and `app.contract` stays as it is. Choose a name in place of `"messages"` that no other app on this origin uses.
+
+```ts app.ts
+import { cookieAccount } from "@exact/convex/cookie"
+import { api } from "./convex/_generated/api"
+import { cookieAuth } from "./cookie-auth"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+clock
+crypto.random`
+
+const client = cookieAccount(import.meta.env.CONVEX_URL, "messages", cookieAuth)
+
+export const { account, connection, resume, signIn, signOut } = client
+
+export function messages(channel: string) {
+  return client.live(api.messages.list, { channel })
+}
+```
+
+- **Serve the page and the auth server from the same site over HTTPS,** such as `app.example.com` and `auth.example.com`, or send `/api/auth` of the page's own origin to the auth server. Browsers can block the cookie of another site, such as `convex.site`. Set the cookie with `HttpOnly`, `Secure` and `SameSite=Lax`.
+- **On another origin, the auth server must allow the page by name.** It answers with `Access-Control-Allow-Origin: https://app.example.com` and `Access-Control-Allow-Credentials: true`, and allows the `content-type` header. For Better Auth, also add the page to `trustedOrigins`. If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), add the auth server there.
+- **Pass `init` to every `fetch`.** It sends the cookie and stops the request when a later call takes its place. That call waits until the request has ended, for at most 15 seconds, so that no late reply can change its cookie.
+- **`id` names the session.** It must stay the same when the server replaces the cookie, and must not be a token, because `localStorage` keeps it to tell the other tabs who is signed in. In the example it is the `sessionId` claim, which Better Auth's [`convex` plugin](https://www.convex.dev/components/better-auth) adds to the token on the server. If you issue the token with Better Auth's own `jwt` plugin, return `sessionId: session.id` from [`jwt.definePayload`](https://www.better-auth.com/docs/plugins/jwt). Without an `id`, `signIn` and `resume` fail, and `failure(resumed)` has a `message` that names the claim.
+- **`signIn` returns `refused` only when the server has set no cookie.** For every other answer that is not a session, it throws.
+- **`refresh` returns `null` only when the cookie has no session.** If it throws, the package asks again after one second, and then after longer pauses of up to 30 seconds.
+- **`signOut` returns only when the server has said that the cookie has no session now,** also if it had none before. It throws for every other answer, a 401 included, because the session can still live then.
+- **Keep `account()` and `resume()` in the root component.** `resume` asks the server at each start, also on a first visit.
+- **Tabs share one sign-in, and one at a time asks the server.** Signing in or out in one tab changes the account in the others.
+- **The browser must have [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) and `localStorage`.** Chrome, Firefox and Safari have all had Web Locks since 2022, on HTTPS and localhost. Without Web Locks, `signIn` and `resume` fail. Without `localStorage`, `signIn` fails, and so does a `resume` that finds a session. [`failure`](contract-grammar.md) gives the app the message to show.
+- **A new sign-in replaces the cookie,** whoever it belongs to, once the server accepts it. A wrong password changes nothing for the other tabs, and a reload shows the earlier account again. The page cannot end the replaced session, so it lasts on the server until it expires, unless your server ends it at the sign-in.
+- **`signOut` signs the browser out.** It ends whichever session the cookie has, also when somebody else has signed in on another site of the auth server since. The page shows the sign-in at once, and `signOut` resolves when the server has answered.
+- **If a sign-out fails,** `failed(left)` lets the app warn the person, because only the server can remove the cookie. The next start of the page finishes the sign-out first. If the server refuses again, or does not answer for 15 seconds, `resume` fails and the app can show its sign-in. A sign-in also finishes the sign-out first. It goes on if that request fails, and fails itself if no answer comes within 15 seconds.
+- **Scripts on the page cannot read the cookie,** but they can still send requests with it while the page is open. Better Auth also returns its session token in the answer to a sign-in. The example drops it.
+- **Use `cookieAccount` only on the web, in a session actor,** as with `keptInStorage`.
 
 ### Read a reply as it arrives
 
@@ -1436,11 +1573,11 @@ If the app declares `dataActor`, both app code and packages can test for global 
 
 For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. For a resource, list the source in [`dataActor.sources`](#share-typescript-state-across-calls) and use `await fetch(url, {})`. This works in standalone Android APKs built from source, on Linux and macOS, and in standalone iOS development builds. Windows supports only the mutation form. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
 
-On Linux, an app that imports `exact:http` can also have a [device collection](data.md#check-which-hosts-run-it) or a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), but not both. It cannot have an account, a document store or any other Contract HTTP source, and it needs [`dataActor`](#keep-a-client-on-linux) to have native modules. Without a collection, an app with `app.ts` cannot read `exactTime()` or `exactViewport()` on Linux. The import needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools).
+On Linux, an app that imports `exact:http` can also have a [device collection](data.md#check-which-hosts-run-it) or a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), but not both. It cannot have an account or any other Contract HTTP source, and it needs [`dataActor`](#keep-a-client-on-linux) to have a document store or native modules. Without a collection, an app with `app.ts` cannot read `exactTime()` or `exactViewport()` on Linux. The import needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools).
 
 On Windows, an `app.ts` that imports `exact:http` cannot also call a native module. Call the module from an action in `app.contract`, or use a Contract HTTP source.
 
-`app.ts` can import from `exact:http` and [`exact:secrets`](#keep-a-secret). In an app with `dataActor`, it can also import from [`exact:fetch`](#read-a-reply-as-it-arrives). Beside compiled app code such as `app.rs`, it can [import from `exact:app` and `exact:table`](rust.md#call-rust-from-typescript), except on Android in an app with `dataActor`. Native builds and `exact test` refuse every other `exact:` import, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
+`app.ts` can import from `exact:http` and [`exact:secrets`](#keep-a-secret). In an app with `dataActor`, it can also import from [`exact:fetch`](#read-a-reply-as-it-arrives). Beside compiled app code such as `app.rs`, it can [import from `exact:app` and `exact:table`](rust.md#call-rust-from-typescript), except on Android in an app with `dataActor`, and on iOS and macOS in an [account app](sign-in.md#keep-records-per-account). In those apps, export a source from the compiled file and call it from Contract. Native builds and `exact test` refuse every other `exact:` import, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
 
 | To | Use |
 | --- | --- |

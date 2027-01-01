@@ -1,6 +1,10 @@
 @_spi(Recorder) import ExactAppModules
 import ExactModules
 
+#if os(watchOS)
+  import AVFAudio
+#endif
+
 /// The live level overrides these calls. A movie provider inherits them when the app links both.
 typealias MovieBase = VoiceProvider
 
@@ -11,10 +15,17 @@ class VoiceProvider: RecordingProvider {
     guard !busy else { throw ModuleCallError.busy(resource: "microphone") }
     sessionId = call.sessionId
     let start = Task { [context, session] in
-      guard try await context.request(.microphone, for: call) else {
+      #if os(watchOS)
+        let allowed = await AVAudioApplication.requestRecordPermission()
+      #else
+        let allowed = try await context.request(.microphone, for: call)
+      #endif
+      guard allowed else {
         throw ModuleCallError.permissionDenied(detail: "Allow microphone access to record.")
       }
-      try context.register(session, for: call)
+      #if !os(watchOS)
+        try context.register(session, for: call)
+      #endif
       try await session.startAudioRecording(context: call, args: args)
     }
     starting = start

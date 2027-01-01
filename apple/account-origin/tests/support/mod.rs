@@ -864,14 +864,7 @@ impl Drop for ClearTheme {
 }
 
 #[cfg(all(target_vendor = "apple", exact_native_measure))]
-#[no_mangle]
-extern "C" fn exact_measure_native(
-    _: *const u8,
-    _: usize,
-    _: *const u8,
-    _: usize,
-    width: f32,
-    _: *mut f32,
-) -> f32 {
-    width / 2.
-}
+#[path = "../../../origin/tests/support/destination.rs"]
+mod destination;
+#[cfg(all(target_vendor = "apple", exact_native_measure))]
+pub use destination::sizing_destination;

@@ -429,3 +429,31 @@ component App:
     files.push(("rust/answers.json", b"[]"));
     assert_ne!(run("exact check linux", &files).0.exit_code, 0);
 }
+
+#[test]
+fn fixed_rust_answers_warn_only_for_unanswered_ios_calls() {
+    let calls = include_bytes!("../../../apple/tool/tests/unanswered.contract");
+    let live = live_files(calls, LIVE_APP);
+    assert!(run("exact check ios", &live).0.findings.is_empty());
+    let mut fixed: Vec<(&str, &[u8])> = vec![
+        ("app.contract", calls),
+        ("app.json", LIVE_APP),
+        ("rust/answers.json", b"[]"),
+    ];
+    let out = run("exact check ios", &fixed).0;
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let [warning] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    assert_eq!(warning.id, "check.warning");
+    assert_eq!(warning.range.as_ref().unwrap().file, "app.json");
+    for word in ["iOS", "rust/answers.json", "board", "nearest", "app.ts"] {
+        assert!(warning.message.contains(word), "{warning:?}");
+    }
+    assert_eq!(run("exact check ios --strict", &fixed).0.exit_code, 1);
+    let release = run("exact check ios --release", &fixed).0;
+    assert_eq!(release.exit_code, 1);
+    assert_eq!(release.findings.len(), 1);
+    fixed[0].1 = b"component App:\n  view:\n    text \"Hi\"\n";
+    assert!(run("exact check ios", &fixed).0.findings.is_empty());
+}

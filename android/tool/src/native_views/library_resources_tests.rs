@@ -36,9 +36,11 @@ fn kotlin_keeps_module_ids(work: &Path, modules: &Path, title: u32) {
     .unwrap();
     let manifest = work.join("AndroidManifest.xml");
     fs::write(&manifest, r#"<manifest package="example.kotlin"/>"#).unwrap();
+    let pg = work.join("proguard.txt");
+    fs::write(&pg, "-keep class example.kotlin.R$*").unwrap();
     let deps = serde_json::json!({"artifacts": [{
         "coordinate": "example:words:1", "group": "example", "artifact": "words",
-        "version": "1", "packaging": "aar", "jars": [], "proguard_files": [],
+        "version": "1", "packaging": "aar", "jars": [], "proguard_files": [pg],
         "manifest": manifest, "res_dir": res
     }]});
     fs::write(work.join("kotlin-deps.json"), deps.to_string()).unwrap();
@@ -57,6 +59,8 @@ fn kotlin_keeps_module_ids(work: &Path, modules: &Path, title: u32) {
     })
     .unwrap();
     let merged = work.join("kotlin-aars");
+    let rules = fs::read_to_string(merged.join("consumer.pro")).unwrap();
+    assert!(rules.contains("example.kotlin.R$string"), "{rules}");
     let kotlin_id = |name| string_id(&merged, "kotlin-resources.jar", "example.kotlin", name);
     assert_eq!(title, kotlin_id("title"));
     assert_ne!(title, kotlin_id("alphabet"));

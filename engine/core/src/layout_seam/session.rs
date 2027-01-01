@@ -270,7 +270,7 @@ enum HostText {
 #[derive(Default, Clone)]
 pub struct TextSource {
     #[cfg(exact_native_measure)]
-    pub native_measure: Option<NativeMeasure>,
+    pub native_measure: Option<Rc<NativeMeasure>>,
     host: Option<Rc<HostText>>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
@@ -378,7 +378,7 @@ pub type ShaperAttachHook =
 /// Inputs consumed when booting a fresh layout session.
 pub struct SessionInputs {
     #[cfg(exact_native_measure)]
-    pub native_measure: Option<NativeMeasure>,
+    pub native_measure: Option<Rc<NativeMeasure>>,
     #[cfg(exact_markdown_runs)]
     pub markdown_runs: Option<MarkdownRuns>,
     /// Host dimensions before rounding the layout constraints.

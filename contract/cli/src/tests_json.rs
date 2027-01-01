@@ -459,6 +459,21 @@ fn step_json(step: &Step, s: &mut String) {
                 "width": width, "height": height, "error": error, "message": message });
             return s.push_str(&record.to_string());
         }
+        Step::CallTool {
+            name,
+            arguments,
+            failed,
+            returns,
+            ..
+        } => {
+            s.push_str(r#"{"op":"call-tool","name":"#);
+            q(name, s);
+            s.push_str(&format!(r#","arguments":{arguments},"failed":{failed}"#));
+            if let Some(value) = returns {
+                s.push_str(r#","returns":"#);
+                s.push_str(value);
+            }
+        }
         Step::AnswerCall { source, body, .. } => {
             s.push_str("{\"op\":\"answer-call\",\"source\":");
             q(source, s);
@@ -1136,6 +1151,7 @@ fn layout_box(target: &LayoutBox, s: &mut String) {
 fn comparison_name(comparison: contract_syntax::StateComparison) -> &'static str {
     match comparison {
         contract_syntax::StateComparison::Equal => "equal",
+        contract_syntax::StateComparison::NotEqual => "not-equal",
         contract_syntax::StateComparison::AtLeast => "at-least",
         contract_syntax::StateComparison::AtMost => "at-most",
         contract_syntax::StateComparison::In => "in",

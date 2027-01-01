@@ -3,8 +3,8 @@
 Run from the repository root with Kotlin 2, JDK 17 or newer and the Android 36 SDK.
 Set `KOTLIN_HOME` to the compiler distribution and put the SDK build tools and
 platform tools on `PATH`. Set `POPPINS` to the Poppins Regular font used by
-the [line height probe](../line_height/README.md). Its line gap checks that
-wrapped hints use the spacing of their own font size.
+the line height probe in `android/hybrid/tests/line_height`. Its line gap
+checks that wrapped hints use the spacing of their own font size.
 
 The JVM check exercises fractional offsets near the end of a page. The device
 check uses the hybrid host's no-image selection with the production link role.

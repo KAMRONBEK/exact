@@ -10,7 +10,7 @@ mod pairs;
 mod shaper;
 
 pub use outline::{
-    ANYWHERE, GlyphKey, Line, Mask, Point, Rule, bounds, crossing, fill, lines, rasterize,
+    ANYWHERE, GlyphKey, Line, Mask, Point, Rule, bounds, contours, crossing, fill, lines, rasterize,
 };
 pub use shaper::BundledShaper;
 

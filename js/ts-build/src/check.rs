@@ -2,6 +2,10 @@ use crate::{
     cannot_start, tools, BuildError, BuildRequest, Location, ToolDigest, ToolOutput, CHECKER_ENV,
 };
 use oxc_allocator::Allocator;
+use oxc_ast::ast::{
+    ArrowFunctionBody, Declaration, Expression, FunctionBody, ObjectPropertyKind, Statement,
+    VariableDeclaration,
+};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use std::env::consts::{EXE_EXTENSION, EXE_SUFFIX};
@@ -367,6 +371,63 @@ pub fn export_offset(source: &str, name: &str) -> Option<usize> {
         .filter_map(|entry| entry.export_name.span())
         .find(|span| span.source_text(source) == name)
         .map(|span| span.start as usize)
+}
+
+/// The names in the object that the exported function `name` returns. `None` if its text does not
+/// tell them all, as when it spreads another object or returns in two places.
+pub fn returned_names(source: &str, name: &str) -> Option<Vec<String>> {
+    fn returned<'a, 'b>(body: &'b FunctionBody<'a>) -> Option<&'b Expression<'a>> {
+        let (Statement::ReturnStatement(last), before) = body.statements.split_last()? else {
+            return None;
+        };
+        let plain = |s: &Statement<'_>| {
+            matches!(
+                s,
+                Statement::VariableDeclaration(_)
+                    | Statement::FunctionDeclaration(_)
+                    | Statement::ExpressionStatement(_)
+            )
+        };
+        before.iter().all(plain).then_some(last.argument.as_ref()?)
+    }
+    fn assigned<'a, 'b>(
+        rows: &'b VariableDeclaration<'a>,
+        name: &str,
+    ) -> Option<&'b Expression<'a>> {
+        let named = |row: &&oxc_ast::ast::VariableDeclarator<'_>| {
+            (row.id.get_identifier_name()).is_some_and(|id| id.as_str() == name)
+        };
+        match rows.declarations.iter().find(named)?.init.as_ref()? {
+            Expression::ArrowFunctionExpression(f) => match &f.body {
+                ArrowFunctionBody::FunctionBody(body) => returned(body),
+                value => value.as_expression(),
+            },
+            Expression::FunctionExpression(f) => returned(f.body.as_ref()?),
+            _ => None,
+        }
+    }
+    let arena = Allocator::default();
+    let parsed = Parser::new(&arena, source, SourceType::mjs()).parse();
+    let value = parsed.program.body.iter().find_map(|statement| {
+        let Statement::ExportDeclaration(export) = statement else {
+            return None;
+        };
+        match &export.declaration {
+            Declaration::FunctionDeclaration(f) if f.id.as_ref()?.name == name => {
+                returned(f.body.as_ref()?)
+            }
+            Declaration::VariableDeclaration(rows) => assigned(rows, name),
+            _ => None,
+        }
+    })?;
+    let Expression::ObjectExpression(object) = value.get_inner_expression() else {
+        return None;
+    };
+    let key = |property: &ObjectPropertyKind<'_>| match property {
+        ObjectPropertyKind::ObjectProperty(p) => Some(p.key.static_name()?.as_str()?.to_owned()),
+        ObjectPropertyKind::SpreadProperty(_) => None,
+    };
+    object.properties.iter().map(key).collect()
 }
 
 /// Whether `source` has an `export *`, whose names only the other module tells.

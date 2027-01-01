@@ -1,0 +1,8 @@
+use sampleBpm from "local/pulse"
+component App:
+  resource label = greeting() as shape string
+  resource bpm = sampleBpm() as shape number
+  view:
+    column:
+      text label testId="label"
+      text `${bpm}` testId="bpm"

@@ -1,0 +1,3 @@
+test "answers a compiled call to an unavailable phone package":
+  tap "paste"
+  expect text "answer" == "E_UNSUPPORTED"

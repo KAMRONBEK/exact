@@ -890,6 +890,7 @@ pub(super) fn provider_windows<'a>(
     let result = match transport {
         api::Transport::Offline => windows::sessions::<LINKED_MOTION, _, _, _>(
             &app,
+            vector::decode(&app)?,
             plan.clone(),
             entry,
             dev,

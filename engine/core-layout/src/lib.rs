@@ -279,6 +279,10 @@ impl CoreLayoutDriver {
             }
             for _ in 0..32 {
                 let Some(item) = self.undo.pop() else { break };
+                #[cfg(exact_native_measure)]
+                if let DriverUndo::Remove { slot, old, .. } = &item {
+                    self.retire_native_offer(*slot, old.kind);
+                }
                 drop(item);
             }
         }
@@ -351,6 +355,17 @@ impl CoreLayoutDriver {
         self.rollback_count.take().map(|n| n as u64)
     }
 
+    #[cfg(exact_native_measure)]
+    fn retire_native_offer(&self, id: SlotId, kind: LayoutKind) {
+        if kind == LayoutKind::NativeView {
+            if let Some(measure) = &self.measurer.borrow().native_measure {
+                if let Some(host) = measure.destination.borrow().as_deref() {
+                    host.retire(id);
+                }
+            }
+        }
+    }
+
     fn undo_one(&mut self, item: DriverUndo) {
         fn restore<T>(map: &mut BTreeMap<SlotId, T>, slot: SlotId, old: Option<T>) {
             if let Some(value) = old {
@@ -367,7 +382,10 @@ impl CoreLayoutDriver {
                 was_root,
                 was_abs,
             } => {
-                self.nodes.remove(&slot_key(slot));
+                if let Some(_old) = self.nodes.remove(&slot_key(slot)) {
+                    #[cfg(exact_native_measure)]
+                    self.retire_native_offer(slot, _old.kind);
+                }
                 if let Some(k) = key {
                     self.key_to_slot.remove(&k);
                 }
@@ -895,6 +913,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let recased = meta.style.text_transform() != style.text_transform()
             || self.dividing(&meta.style).map(|(_, language)| language)
                 != self.dividing(style).map(|(_, language)| language);
+        // A native offer uses its provider's font. The host invalidates it
+        // separately when the destination changes the traits it used.
+        let native_offer = cfg!(exact_native_measure) && kind == LayoutKind::NativeView;
         let remeasure = self.uses_measured_leaf(kind, style)
             && (meta.leaf_stale
                 || exact_core::style_ir::ANDROID_IMAGE_SIZES
@@ -902,7 +923,7 @@ impl LayoutDriver for CoreLayoutDriver {
                     && meta.style.needs_image_size() != style.needs_image_size()
                 || meta.style.content_sized_field() != style.content_sized_field()
                 || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
-                || font_size(kind, &meta.style) != font_size(kind, style)
+                || !native_offer && font_size(kind, &meta.style) != font_size(kind, style)
                 || cfg!(exact_button_metrics)
                     && (matches!(
                         kind,
@@ -922,7 +943,7 @@ impl LayoutDriver for CoreLayoutDriver {
                                 | LayoutKind::Checkbox
                         ) && meta.style.button_configuration()[1]
                             != style.button_configuration()[1])
-                || if self.typography.is_some() {
+                || if !native_offer && self.typography.is_some() {
                     !meta.style.measures_text_as(style)
                 } else {
                     matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)

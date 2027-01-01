@@ -79,7 +79,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("webview"),
 ];
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Modules {
     browser: bool,
     /// The published script that loads the others.

@@ -122,7 +122,7 @@ pub fn describe_documents(
         if !module.is_empty() {
             let mut native = binding.sources.clone();
             native.extend(code.sources.iter().cloned());
-            verify_script(plan, module, &native, false)?;
+            verify_script(plan, module, &native, script::keeps_client(&app))?;
         }
     }
     Ok(app)
@@ -195,7 +195,7 @@ pub(super) fn validate(app: &App, p: &Plan) -> Result<(), String> {
             {
                 let mut native = binding.sources.clone();
                 native.extend(code.sources.iter().cloned());
-                return verify_script(p, module, &native, false);
+                return verify_script(p, module, &native, script::keeps_client(app));
             }
             #[cfg(not(feature = "script"))]
             return Err("Linux document app code with app.ts requires the script feature".into());

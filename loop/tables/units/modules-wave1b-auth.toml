@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-pkg-auth-session"
 
-paths = ["modules/packages/auth-session", "modules/packages/oauth", "modules/packages/sign-in", "modules/packages/local-auth", "modules/packages/webview", "modules/packages/notifications"]
+paths = ["modules/packages/auth-session", "modules/registry/declarations", "modules/packages/oauth", "modules/packages/sign-in", "modules/packages/local-auth", "modules/packages/webview", "modules/packages/notifications"]
 
 reason = "Wave 1B auth, identity, webview partition security, and unified notifications/push packages block."

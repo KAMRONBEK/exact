@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, test } from 'bun:test';
-import { assertNoDeliveryQueue, protocolOf, withoutSound } from '../build.mjs';
+import { assertNoDeliveryQueue, embedSource, games, gateSeams, protocolOf, readSource, selectGame, withoutSound } from '../build.mjs';
 import { sentences } from '../sound.mjs';
 import { assertMessagesCovered, assertMessagesRun, messageDrivers, RUN_BY_A_GAME } from './messages.mjs';
 import { assertSeedsExpected, expectations, refusedAsExpected } from './seeds.mjs';
 import { seeds } from './browser.mjs';
+import { soundCfg } from './heard.mjs';
+import { deliverySeed, instrument, pageSeeds, probing, ringSeed, soundSeed, swap } from './inject.mjs';
+import { startSeeds } from './start.mjs';
 import { ownCopy } from '../../scripts/optimizer.mjs';
 
 describe('the seed table', () => {
@@ -18,6 +21,56 @@ describe('the seed table', () => {
     const { 'sound-swap': _, ...without } = expectations;
     assert.throws(() => assertSeedsExpected(seeds, without), /every declared seed has one expectation/);
     assert.throws(() => assertSeedsExpected(seeds.filter(s => s !== 'sound-swap')), /every declared seed has one expectation/);
+  });
+  test('every seed still edits the present sources', async () => {
+    // These break a Rust build, a page's head or a page's description, or ask the build for a part the page lacks.
+    const elsewhere = [...Object.keys(soundCfg), ...startSeeds, 'sound-eager', 'one-session', 'raise-unwritten', 'cap-unwritten', 'hook-drops-payload', 'delivery-linked', 'proof-exported', 'key-does-nothing', 'start-dropped', 'resume-always', 'device-key-dropped'];
+    const declared = [...seeds, ...pageSeeds];
+    const sound = Object.fromEntries(await Promise.all(['sound.mjs', 'sound-worker.mjs', 'worklet.mjs'].map(async name => [name, await readSource(`game/web/${name}`)])));
+    const edited = new Set();
+    // Each seed is tried on a page its own check builds: host-count's has a bridge and an embed.
+    const bridged = pageSeeds.filter(seed => /^(?:publish|embed)-/.test(seed));
+    for (const [name, heard, tried] of [['drift', false, seeds], ['sounding', true, seeds], ['plant-life', false, pageSeeds.filter(seed => !bridged.includes(seed))], ['host-count', false, bridged]]) {
+      const game = await selectGame(['--game', name]), bridge = name === 'host-count';
+      const built = { './host.mjs': await readSource('game/web/host.mjs'), './worker.mjs': await readSource('game/web/worker.mjs'), './ring/ring.mjs': await readSource('gpu/ring/ring.mjs'), './store.mjs': await readSource('game/web/store.mjs'), './embed.mjs': await readSource('game/web/embed.mjs') };
+      if (bridge) built['./embed.mjs'] = embedSource(built['./embed.mjs'], game.embed.command, { [game.embed.command]: 'Str' }, bridge);
+      gateSeams(built, game, heard, false, bridge);
+      const copies = seed => {
+        const delivery = { ...built };
+        deliverySeed(delivery, seed);
+        return JSON.stringify([delivery, instrument(built['./host.mjs'], built['./worker.mjs'], seed), ringSeed(built['./ring/ring.mjs'], seed), Object.entries(sound).map(([file, source]) => soundSeed(file, source, seed))]);
+      };
+      const unseeded = copies('');
+      for (const seed of tried) if (copies(seed) !== unseeded) edited.add(seed);
+    }
+    assert.deepEqual(declared.filter(seed => !edited.has(seed) && !elsewhere.includes(seed)), [], 'seeds that change nothing');
+  });
+  test('every page with probes of its own has the texts its check copy edits', async () => {
+    const names = [];
+    for (const name of Object.keys(games)) {
+      const game = await selectGame(['--game', name]);
+      if (!game.check?.example || game.check.instrument) continue;
+      const built = { './host.mjs': await readSource('game/web/host.mjs'), './worker.mjs': await readSource('game/web/worker.mjs') };
+      gateSeams(built, game, false, !!game.assets, false, true, true);
+      const module = game.check.module && `./${basename(game.check.module)}`;
+      probing(built['./host.mjs'], built['./worker.mjs'], '');
+      if (module) assert(probing(`${built['./host.mjs']}\nexport { x } from '${module}';\n`, built['./worker.mjs'], '', module).host.includes(`from '.${module}'`));
+      names.push(name);
+    }
+    assert(names.includes('lantern-field'), `pages with probes: ${names}`);
+  });
+  test('an edit of a check copy refuses a text the source lacks or repeats', async () => {
+    assert.equal(swap('a b', 'b', 'c', 'x'), 'a c');
+    assert.throws(() => swap('a b', 'd', 'c', 'x'), /seed source missing: x looks for d/);
+    assert.throws(() => swap('a b b', 'b', 'c', 'x'), /seed source repeated: x/);
+    assert.throws(() => swap('a b b', /b/, 'c', 'x'), /seed source repeated: x/);
+    const built = { './host.mjs': await readSource('game/web/host.mjs'), './worker.mjs': await readSource('game/web/worker.mjs') };
+    gateSeams(built, await selectGame(['--game', 'drift']), false, false);
+    // Texts that only the instrumentation edits, taken out of the worker or the host in turn.
+    for (const [file, text] of [['./worker.mjs', "case 'suspend':"], ['./worker.mjs', 'const ran = n => {'], ['./worker.mjs', 'if (!await drain(inspect)) return;'], ['./worker.mjs', '// Test message seam.'], ['./host.mjs', '// Test control seam.'], ['./host.mjs', 'workerOptions.origin = performance.timeOrigin;']]) {
+      const without = { ...built, [file]: built[file].replace(text, '') };
+      assert.throws(() => instrument(without['./host.mjs'], without['./worker.mjs'], ''), /seed source missing: the check page/, text);
+    }
   });
   test('sound-drop is refused for the failure the held check reports', async () => {
     const heard = await readFile('game/web/tests/heard.mjs', 'utf8');

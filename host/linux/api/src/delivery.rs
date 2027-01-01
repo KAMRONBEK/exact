@@ -219,9 +219,14 @@ pub fn updated_product(
     let payload = status_payload(root, p, release)?;
     let ranges = exact_core_plan::field_decorations(p);
     #[cfg(feature = "app-code")]
-    return super::describe_build(root, p, false, payload, ranges, None);
+    let app = super::describe_build(root, p, false, payload, ranges, None)?;
     #[cfg(not(feature = "app-code"))]
-    super::describe_build(root, p, false, payload, ranges)
+    let app = super::describe_build(root, p, false, payload, ranges)?;
+    // An update carries one file, so it has no library of canvases.
+    if app.surfaces.is_some() {
+        return Err(super::surfaces::REFUSAL.into());
+    }
+    Ok(app)
 }
 
 pub(super) fn standalone(

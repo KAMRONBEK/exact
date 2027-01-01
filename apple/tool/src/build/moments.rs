@@ -126,6 +126,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "refreshPointerTips(host)",
             "settleGlassUnions(host, revision, shown, changed().union(placed()), animated)",
             "refreshWidgetBackOwners(host, changed().union(placed()))",
+            "settleBarSpaces(host, revision)",
             "refreshDateSuggestions(host, shown, changed())",
             "refreshSliderLists(host, shown, changed(), !revision.removals.isEmpty)",
         ],

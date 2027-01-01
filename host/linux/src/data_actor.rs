@@ -4,7 +4,7 @@
 use crate::answer::{Answer, Mailbox};
 use crate::app_files::AppFiles;
 use crate::event_streams::socket::{Route, GOODBYE};
-use crate::worker::Worker;
+use crate::worker::{Store, Worker};
 use crate::{Calls, Host, Http};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply, Verdict};
@@ -58,15 +58,16 @@ pub fn keeping(secrets: Option<Arc<dyn SecretStore>>) -> impl Keep {
     }
 }
 
-/// Start the realm of `sources`, and the worker of the module's other sources.
-pub(crate) fn open<C>(
+/// Start the realm of `sources`, and the worker of the module's other sources and of `native`.
+pub(crate) fn open<const DURABLE: bool, C>(
     plan: &Plan,
     module: Vec<u8>,
+    native: Option<(Vec<String>, Store)>,
     sources: Vec<String>,
     files: Arc<AppFiles>,
     keep: impl Keep,
     network: Network,
-) -> Result<(Plain, Actor<C>), String> {
+) -> Result<(Worker<DURABLE, Arc<AppFiles>>, Actor<C>), String> {
     let linked = Linked::default();
     let actor = Actor::open(
         plan,
@@ -77,7 +78,7 @@ pub(crate) fn open<C>(
         network,
         linked,
     )?;
-    let worker = Worker::open_with(plan.clone(), module, None, files, keep)?;
+    let worker = Worker::open_with(plan.clone(), module, native, files, keep)?;
     Ok((worker, actor))
 }
 
@@ -123,12 +124,24 @@ impl Script {
         secrets: Option<Arc<dyn SecretStore>>,
         network: Network,
     ) -> Result<Self, String> {
-        let (rest, actor) = open(plan, module, sources, files, keeping(secrets), network)?;
+        let (rest, actor) = open(
+            plan,
+            module,
+            None,
+            sources,
+            files,
+            keeping(secrets),
+            network,
+        )?;
         Ok(Self { rest, actor })
     }
 }
 
 impl<W: Calls> Calls for Script<W> {
+    fn durable() -> bool {
+        W::durable()
+    }
+
     fn cancellable() -> bool {
         W::cancellable()
     }
@@ -165,6 +178,11 @@ impl<W: Calls> Calls for Script<W> {
     #[cfg(feature = "app-code")]
     fn dev_nav_dir(&self) -> Option<&std::path::Path> {
         self.rest.dev_nav_dir()
+    }
+
+    #[cfg(feature = "app-code-life")]
+    fn window_active(&mut self, active: bool) {
+        self.rest.window_active(active);
     }
 
     fn picked(&self, name: &str, copy: &Arc<std::fs::File>, bytes: std::ops::Range<u64>) {

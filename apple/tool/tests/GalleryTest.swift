@@ -1,5 +1,6 @@
 import Foundation
 import Photos
+import Synchronization
 
 @MainActor protocol ExactModule {}
 struct CallContext {}
@@ -24,19 +25,28 @@ func NSHomeDirectory() -> String { root.path }
     library.requests += 1
     return authorizationStatus(for: level)
   }
-  func performChanges(_ changes: () -> Void) async throws {
-    if fail { throw CocoaError(.fileWriteUnknown) }
-    changes()
+  /// Photos runs the changes on a queue of its own.
+  nonisolated func performChanges(_ changes: @escaping () -> Void) async throws {
+    if await fail { throw CocoaError(.fileWriteUnknown) }
+    nonisolated(unsafe) let changes = changes
+    let added = await withCheckedContinuation { done in
+      DispatchQueue(label: "photos").async {
+        changes()
+        done.resume(returning: PHAssetCreationRequest.added.withLock { $0 })
+      }
+    }
+    await MainActor.run { writes = added }
   }
 }
 
-@MainActor struct PHAssetCreationRequest {
+struct PHAssetCreationRequest {
+  static let added = Mutex([Data]())
   static func forAsset() -> Self { Self() }
   func addResource(
     with type: PHAssetResourceType, data: Data, options: PHAssetResourceCreationOptions?
   ) {
     precondition(type == .photo)
-    PHPhotoLibrary.library.writes.append(data)
+    Self.added.withLock { $0.append(data) }
   }
 }
 

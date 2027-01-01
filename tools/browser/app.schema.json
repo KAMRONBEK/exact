@@ -687,6 +687,16 @@
       "description": "Static web pre-render entry paths beyond `/`.",
       "x-ios-impact": "metadata-only"
     },
+    "compiler": {
+      "type": "object",
+      "description": "Optional limits per Contract compilation. Command-line values override these limits.",
+      "additionalProperties": false,
+      "properties": {
+        "maxSites": { "type": "integer", "minimum": 1, "maximum": 18446744073709551615 },
+        "maxMemory": { "type": "string", "description": "A positive whole number of bytes or a size such as 512MiB or 8GiB." }
+      },
+      "x-ios-impact": "metadata-only"
+    },
     "web_closure_limit": {
       "type": "integer",
       "minimum": 1,
@@ -2832,8 +2842,19 @@
         },
         "watchos": {
           "type": "object",
-          "description": "The watchos host's settings.",
+          "description": "Apple Watch settings.",
+          "additionalProperties": false,
           "properties": {
+            "frameworks": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+              },
+              "description": "Extra Apple system frameworks to link into the Watch app, such as HealthKit and CoreMotion.",
+              "x-ios-impact": "native-binary"
+            },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },

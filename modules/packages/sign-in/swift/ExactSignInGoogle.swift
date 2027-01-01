@@ -88,7 +88,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
     serverClientId: String,
     anchorProvider: (@MainActor @Sendable () -> AnyObject?)?
   ) -> Result<any ExactGoogleSignInBridge, ModuleCallError> {
-    #if canImport(AuthenticationServices) && (os(iOS) || os(macOS) || os(visionOS))
+    #if canImport(AuthenticationServices) && (os(iOS) || os(macOS) || os(visionOS) || os(watchOS))
       do {
         let bridge = try ExactGoogleWebAuthBridge(
           iosClientId: iosClientId ?? "",
@@ -292,7 +292,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
   }
 }
 
-#if canImport(AuthenticationServices) && (os(iOS) || os(macOS) || os(visionOS))
+#if canImport(AuthenticationServices) && (os(iOS) || os(macOS) || os(visionOS) || os(watchOS))
   /// Default iOS Google presenter: the OIDC authorization-code flow in
   /// `ASWebAuthenticationSession` under the iOS client (`google.iosClientId`), bound by PKCE
   /// S256, a fresh `state` and the hashed nonce, redeemed at Google's token endpoint for the ID
@@ -305,10 +305,12 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
     public let iosClientId: String
     /// `com.googleusercontent.apps.<prefix>:/oauthredirect` for `iosClientId`.
     public let redirectUri: String
-    /// Held for the bridge's lifetime: `ASWebAuthenticationSession` keeps its
-    /// `presentationContextProvider` only weakly.
-    public let presentationContextProvider: ExactGoogleWebAuthPresentationContext
+    #if !os(watchOS)
+      /// Held for the bridge's lifetime: `ASWebAuthenticationSession` keeps its
+      /// `presentationContextProvider` only weakly.
+      public let presentationContextProvider: ExactGoogleWebAuthPresentationContext
 
+    #endif
     /// Refuses, as `invalidArgument` on `google.iosClientId`, an id that is missing, is not a
     /// Google client id, or is `serverClientId`: a web or server client has no reversed-id
     /// redirect, so it cannot complete this flow.
@@ -337,9 +339,11 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       }
       self.iosClientId = iosClientId
       self.redirectUri = redirectUri
-      self.presentationContextProvider = ExactGoogleWebAuthPresentationContext(
-        anchorProvider: anchorProvider
-      )
+      #if !os(watchOS)
+        self.presentationContextProvider = ExactGoogleWebAuthPresentationContext(
+          anchorProvider: anchorProvider
+        )
+      #endif
     }
 
     /// The redirect URI Google registers for an iOS client: its reversed client id scheme.
@@ -584,7 +588,9 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
         callbackURLScheme: callbackScheme,
         completionHandler: completion
       )
-      webSession.presentationContextProvider = presentationContextProvider
+      #if !os(watchOS)
+        webSession.presentationContextProvider = presentationContextProvider
+      #endif
       return webSession
     }
 
@@ -595,7 +601,9 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       requestId: UInt64
     ) async throws -> URL {
       let holder = GoogleWebSessionHolder()
-      holder.contextProvider = presentationContextProvider
+      #if !os(watchOS)
+        holder.contextProvider = presentationContextProvider
+      #endif
       return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation {
           (continuation: CheckedContinuation<URL, Error>) in
@@ -653,40 +661,42 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
     }
   }
 
-  /// Supplies the window an `ASWebAuthenticationSession` presents over: the injected anchor
-  /// when it is one, else the key window.
-  @MainActor
-  public final class ExactGoogleWebAuthPresentationContext: NSObject,
-    ASWebAuthenticationPresentationContextProviding
-  {
-    private let anchorProvider: (@MainActor @Sendable () -> AnyObject?)?
+  #if !os(watchOS)
+    /// Supplies the window an `ASWebAuthenticationSession` presents over: the injected anchor
+    /// when it is one, else the key window.
+    @MainActor
+    public final class ExactGoogleWebAuthPresentationContext: NSObject,
+      ASWebAuthenticationPresentationContextProviding
+    {
+      private let anchorProvider: (@MainActor @Sendable () -> AnyObject?)?
 
-    public nonisolated init(anchorProvider: (@MainActor @Sendable () -> AnyObject?)?) {
-      self.anchorProvider = anchorProvider
-      super.init()
+      public nonisolated init(anchorProvider: (@MainActor @Sendable () -> AnyObject?)?) {
+        self.anchorProvider = anchorProvider
+        super.init()
+      }
+
+      public func presentationAnchor(for _: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        (anchorProvider?() as? ASPresentationAnchor) ?? Self.keyWindowAnchor()
+          ?? ASPresentationAnchor()
+      }
+
+      /// The key window of the foreground scene, or of the application on macOS.
+      public static func keyWindowAnchor() -> ASPresentationAnchor? {
+        #if canImport(UIKit)
+          let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          let active = scenes.filter { $0.activationState == .foregroundActive }
+          let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }
+          return windows.first { $0.isKeyWindow } ?? windows.first
+        #elseif canImport(AppKit)
+          guard let app = NSApp else { return nil }
+          return app.keyWindow ?? app.mainWindow ?? app.windows.first
+        #else
+          return nil
+        #endif
+      }
     }
 
-    public func presentationAnchor(for _: ASWebAuthenticationSession) -> ASPresentationAnchor {
-      (anchorProvider?() as? ASPresentationAnchor) ?? Self.keyWindowAnchor()
-        ?? ASPresentationAnchor()
-    }
-
-    /// The key window of the foreground scene, or of the application on macOS.
-    public static func keyWindowAnchor() -> ASPresentationAnchor? {
-      #if canImport(UIKit)
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let active = scenes.filter { $0.activationState == .foregroundActive }
-        let windows = (active.isEmpty ? scenes : active).flatMap { $0.windows }
-        return windows.first { $0.isKeyWindow } ?? windows.first
-      #elseif canImport(AppKit)
-        guard let app = NSApp else { return nil }
-        return app.keyWindow ?? app.mainWindow ?? app.windows.first
-      #else
-        return nil
-      #endif
-    }
-  }
-
+  #endif
   /// Refuses 3xx redirects on the OAuth token POST so the authorization code and PKCE verifier
   /// are never forwarded to another origin.
   private final class GoogleTokenRedirectRefuser: NSObject, URLSessionTaskDelegate, Sendable {
@@ -706,13 +716,17 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
   @MainActor
   private final class GoogleWebSessionHolder {
     var session: ASWebAuthenticationSession?
-    var contextProvider: ExactGoogleWebAuthPresentationContext?
+    #if !os(watchOS)
+      var contextProvider: ExactGoogleWebAuthPresentationContext?
+    #endif
     var cancelContinuation: (@Sendable () -> Void)?
 
     func cancel() {
       session?.cancel()
       session = nil
-      contextProvider = nil
+      #if !os(watchOS)
+        contextProvider = nil
+      #endif
       cancelContinuation?()
       cancelContinuation = nil
     }

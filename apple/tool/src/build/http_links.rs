@@ -15,8 +15,14 @@ extension AppDelegate {\n\
     handleEventsForBackgroundURLSession identifier: String,\n\
     completionHandler: @escaping () -> Void\n\
   ) {\n\
+    _ = exactHandleLibraryTransferEvents(self, identifier: identifier, completionHandler: completionHandler)\n\
+  }\n\
+}\n";
+pub const LIBRARY_TRANSFER_EVENTS: &str = "\
+import Foundation\n\
+func exactHandleLibraryTransferEvents(_ owner: AnyObject, identifier: String, completionHandler: @escaping () -> Void) -> () -> Void {\n\
     exactHandleLibraryBackgroundURLSession(\n\
-      self,\n\
+      owner,\n\
       identifier: identifier,\n\
       completionHandler: completionHandler,\n\
       wakeLibrary: { sessionId, _, done in\n\
@@ -39,7 +45,6 @@ extension AppDelegate {\n\
         }\n\
       }\n\
     )\n\
-  }\n\
 }\n";
 pub const LIBRARY_HTTP_HEADER: &str = "\
 typedef struct ExactLibraryHttpHooks {\n\

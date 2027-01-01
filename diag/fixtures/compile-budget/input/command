@@ -1,0 +1,3 @@
+exact dev web --once
+exact build web --plan
+exact check

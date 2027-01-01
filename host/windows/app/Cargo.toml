@@ -154,7 +154,7 @@ streams = ["script", "streams-only"]
 sockets = ["script", "sockets-only"]
 # Play bundled and network video (LLP 1042).
 video = ["sockets", "exact-windows-api/video", "exact-windows/video-feed"]
-standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/field-decorations", "exact-windows/field-markdown", "exact-windows/hints", "exact-windows/list-seek", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2", "dep:windows-sys"]
+standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/drops", "exact-windows/field-decorations", "exact-windows/field-markdown", "exact-windows/hints", "exact-windows/list-seek", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2", "dep:windows-sys"]
 
 [dependencies]
 exact-engine-carrier = { path = "../../../engine/carrier", optional = true }

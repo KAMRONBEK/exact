@@ -62,8 +62,10 @@ fn adds_up(
             if cs.display == Display::None || !in_flow(cs) {
                 return true;
             }
-            // The heights of a vertical box are its inline sizes.
+            // The heights of a vertical box are its inline sizes, and `content_height` adds up none
+            // of what a box reaches beyond its place.
             if cs.writing.mode != WritingMode::HorizontalTb
+                || cs.flex_outset.is_some()
                 || ![cs.size[1], cs.min_size[1], cs.max_size[1]]
                     .into_iter()
                     .all(px_or_auto)

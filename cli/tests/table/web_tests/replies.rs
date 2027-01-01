@@ -379,15 +379,22 @@ component App:
 "#;
     let coding = r#"test "renamed operation":
   answer call "normalize" with "B2"
-  defer call "normalize"
+  defer call "itemCode"
   tap "look"
   expect text "code" == "looking"
+  expect sent itemCode.0.value == "a1"
   release call "normalize"
   expect text "code" == "B2"
-  fail call "normalize" as unavailable times 1
+  fail call "itemCode" as unavailable times 1
   tap "look"
   expect text "code" == "failed"
   expect text "code" == "B2" // wrong
+test "by alias":
+  answer call "itemCode" with "B2"
+  tap "look"
+  expect sent normalize times == 1
+  expect text "code" == "B2"
+  expect text "code" == "A1" // wrong
 "#;
     let modules = r#""packages":["local/item-code"]"#;
     let streams = r#""event_streams":{"latest":{"on_open":"heard","on_event":"heard","on_end":"heard","idle_ms":60000}}"#;

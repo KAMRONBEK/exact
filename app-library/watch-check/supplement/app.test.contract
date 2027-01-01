@@ -1,0 +1,4 @@
+test "delivers Watch life transitions once per change":
+  expect text "ready" == "asset:watch:picker unavailable"
+  tap "events"
+  expect text "result" == "Background Foreground Background"

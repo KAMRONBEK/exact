@@ -136,7 +136,7 @@ pub(crate) fn attached(plan: &Plan) -> &'static str {
     crate::control_emission::pick(nodes.any(|(_, node)| hears(plan, &node)), HEARS)
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct FrameSizing {
     passive: bool,
     managed: BTreeSet<usize>,

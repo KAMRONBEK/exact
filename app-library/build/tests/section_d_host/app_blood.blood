@@ -289,7 +289,7 @@ pub fn on_main(handles: exact.PlatformHandles, tag: u64, ctx: u64) -> u64 {
         + handles.android_application + handles.android_activity
         + handles.java_vm + handles.class_loader
         + handles.ios_window_scene + handles.ios_window + handles.ios_view_controller
-        + handles.macos_window + handles.windows_hwnd + handles.linux_gtk_window
+        + handles.macos_window + handles.windows_hwnd + handles.linux_gtk_window + handles.watchos_application + handles.watchos_device
 }
 
 pub fn on_platform(mut app: App, call: exact.Call, tag: u64, ctx: u64, result: u64, ok: bool) needs { exact.Host } {

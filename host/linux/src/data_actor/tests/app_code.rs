@@ -5,6 +5,10 @@ use exact_app::__private::{Answer as Given, Answering, App, RawTable, Value as N
 use exact_library_session::{abi, AppLibraries};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether the first call of `Compiled` is at work.
+static AT_WORK: AtomicBool = AtomicBool::new(false);
 
 /// Its first call never answers.
 #[derive(Default)]
@@ -15,6 +19,7 @@ impl App for Compiled {
         Box::pin(async move {
             self.0.set(self.0.get() + 1);
             if self.0.get() == 1 {
+                AT_WORK.store(true, Ordering::Release);
                 std::future::pending::<()>().await;
             }
             Ok(Given::Value(Native::Text(format!("rs {}", self.0.get()))))
@@ -44,7 +49,8 @@ fn the_client_ends_once_while_compiled_code_is_still_at_work() {
         let keep = app_code.lending(keeping(None));
         let files = Default::default();
         let network = Network::new(true);
-        let opened = super::super::open(&plan, module.clone(), sources(), files, keep, network);
+        let opened =
+            super::super::open(&plan, module.clone(), None, sources(), files, keep, network);
         let (script, actor) = opened.unwrap();
         let rest = ScriptWithAppCode { app_code, script };
         Page::with(plan, Script { rest, actor })
@@ -61,6 +67,12 @@ fn the_client_ends_once_while_compiled_code_is_still_at_work() {
     let mut page = open();
     let mut old = talk(&mut page);
     page.press("plain");
+    // A call that a reset ends before it starts is never counted.
+    let deadline = Instant::now() + WAIT;
+    while !AT_WORK.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "app.rs was not called");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     page.press("reset");
     assert_eq!(old.receive(), (8, b"\x03\xe8".into()));
     old.ends();

@@ -636,6 +636,31 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     }))
                 })));
             }
+            Op::TestTool { name, arguments } => {
+                let plan = self.engine.read_engine().plan();
+                let args = self
+                    .require_test()
+                    .and_then(|()| crate::test_driver::tools::arguments(plan, &name, &arguments))
+                    .map_err(|why| Refused::new(Code::Malformed, why))?;
+                return self.handle(Op::Input(Event::Tool {
+                    name,
+                    arguments: exact_plan::Value::list(args).to_bytes(),
+                }));
+            }
+            Op::TestToolResult {
+                name,
+                failed,
+                returns,
+            } => {
+                return Ok(Answer::TestMatches(self.require_test().and_then(|()| {
+                    crate::test_driver::tools::check(
+                        self.engine.read_engine(),
+                        &name,
+                        failed,
+                        returns.as_deref(),
+                    )
+                })));
+            }
             Op::TestMatches { path, comparison } => {
                 return Ok(Answer::TestMatches(
                     self.require_test()

@@ -127,7 +127,7 @@ fn eligible<'p>(plan: &'p Plan, check_sensitive: bool) -> Result<Vec<OwnSlot<'p>
         .iter()
         .enumerate()
         .filter_map(|(i, &id)| {
-            if transient.contains(&id) {
+            if transient.contains(&id) || crate::active::reached(plan).reports.contains_key(&id) {
                 return None;
             }
             let owner = plan.slot(SlotsId(id)).owner?;

@@ -540,7 +540,7 @@ fn aar_ingestion_preserves_manifest_res_assets_services_r8_rules_and_jni() {
     .unwrap();
     fs::write(
         cls_src.join("META-INF/services/dev.test.Spi"),
-        "dev.test.SpiImpl\n",
+        "dev.test.SpiImpl # first",
     )
     .unwrap();
     let aar_src = dir.path().join("aar_src");
@@ -556,6 +556,21 @@ fn aar_ingestion_preserves_manifest_res_assets_services_r8_rules_and_jni() {
             cls_src.to_str().unwrap(),
             "."
         ])
+        .status()
+        .unwrap()
+        .success());
+    fs::write(
+        cls_src.join("META-INF/services/dev.test.Spi"),
+        "dev.test.Other",
+    )
+    .unwrap();
+    fs::create_dir(aar_src.join("libs")).unwrap();
+    assert!(Command::new(&jar_tool)
+        .arg("cf")
+        .arg(aar_src.join("libs/other.jar"))
+        .arg("-C")
+        .arg(&cls_src)
+        .arg("META-INF/services")
         .status()
         .unwrap()
         .success());
@@ -592,6 +607,9 @@ fn aar_ingestion_preserves_manifest_res_assets_services_r8_rules_and_jni() {
 
     let mut out = ResolvedKotlinDeps::default();
     let digest = sha256_hex(&fs::read(&aar).unwrap());
+    let cached = dir.path().join("extracted").join(&digest);
+    fs::create_dir_all(&cached).unwrap();
+    fs::write(cached.join(".extracted-v2"), "ok").unwrap();
     ingest_artifact(
         &aar,
         "aar",
@@ -607,6 +625,15 @@ fn aar_ingestion_preserves_manifest_res_assets_services_r8_rules_and_jni() {
     assert!(art.res_dir.as_ref().is_some_and(|p| p.is_dir()));
     assert!(art.assets_dir.as_ref().is_some_and(|p| p.is_dir()));
     assert!(art.services_dir.as_ref().is_some_and(|p| p.is_dir()));
-    assert_eq!(art.proguard_files.len(), 2, "{:?}", art.proguard_files);
+    let descriptor = art.services_dir.as_ref().unwrap().join("dev.test.Spi");
+    assert_eq!(
+        fs::read_to_string(descriptor)
+            .unwrap()
+            .lines()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>(),
+        ["dev.test.SpiImpl # first", "dev.test.Other"]
+    );
+    assert_eq!(art.proguard_files, [cached.join("proguard.txt")]);
     assert_eq!(art.jni_libs["arm64-v8a"].len(), 1);
 }

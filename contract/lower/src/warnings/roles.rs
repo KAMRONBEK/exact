@@ -215,7 +215,10 @@ pub(super) fn keys(
         "option"
     };
     let on_native = choice
-        && matches!(host, Some("macos" | "ios" | "linux" | "windows"))
+        && matches!(
+            host,
+            Some("macos" | "ios" | "linux" | "windows" | "android")
+        )
         && !virtualized
         && !has(attrs, "aria-activedescendant");
     let takes = match host {

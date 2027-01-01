@@ -850,7 +850,7 @@ async function buildPage(argv, game, place) {
     assertContentExports({ ...game, name: `${game.name} check example ${example}` }, probeExports, development);
     if (!development) assertNoRefusalSentences(probes, markers);
     await writeFile(`${dist}/check/${probe}`, probes);
-    const test = instrumented ? instrument(baseSources['./host.mjs'], baseSources['./worker.mjs'], seed, html) : probing(prodSources['./host.mjs'], baseSources['./worker.mjs'], prodHtml, checkModule);
+    const test = instrumented ? instrument(baseSources['./host.mjs'], baseSources['./worker.mjs'], seed, html) : probing(prodSources['./host.mjs'], baseSources['./worker.mjs'], prodHtml, !development && checkModule);
     const checkProtocol = protocol({ ...messages, ...test.messages });
     const shared = ['schema.mjs', 'refusal.mjs', 'wire.mjs', 'record.mjs', ...(frameRate ? ['frames.mjs'] : []), ...(bridge ? ['worker-wire.mjs', 'bridge-read.mjs'] : []), ...(game.store ? ['store.mjs'] : []), ...(checkModule ? [checkModule.slice(2)] : [])];
     const checkSources = { ...prodSources, './check/host.mjs': test.host, './check/worker.mjs': test.worker, './check/protocol.mjs': checkProtocol, ...Object.fromEntries([...shared.map(name => [name, baseSources[`./${name}`]]), ...Object.entries(gated ? soundCheck(prodSources) : {}), ...(game.assets ? [['assets.mjs', pictureCheck(prodSources['./assets.mjs'])]] : [])].map(([name, code]) => [`./check/${name}`, code])) };

@@ -284,10 +284,9 @@ fn a_click_that_runs_an_action_counts_as_a_press() {
     );
 }
 
-#[test]
+#[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_an_action_waits_for_the_focus_that_the_desktop_gives() {
-    gtk4::init().unwrap();
     let context = glib::MainContext::default();
     for refused in [false, true] {
         let window = Window::new();

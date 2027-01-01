@@ -30,33 +30,19 @@ pub(super) fn stage_displays(
 pub(super) fn display_calls(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
-) -> std::collections::BTreeSet<String> {
-    let mut calls = std::collections::BTreeSet::new();
-    if !plan.modules.iter().any(|row| {
+) -> std::collections::BTreeMap<String, Result<(), String>> {
+    let mut calls = std::collections::BTreeMap::new();
+    let Some(capture) = plan.modules.iter().find(|row| {
         plan.str(row.package) == "local/screen-capture"
             && plan.str(row.declared) == "captureScreens"
-    }) {
+    }) else {
         return calls;
-    }
-    calls.insert("captureScreens".into());
-    // The plan keeps the declared name. Each source can import it under a different alias.
-    for (_, text) in map
-        .compiled_sources()
-        .filter(|(_, text)| text.contains("captureScreens"))
-    {
-        let Ok(file) = contract_syntax::parse(text) else {
-            continue;
-        };
-        for import in file
-            .uses
-            .iter()
-            .filter(|u| u.path == "local/screen-capture")
-        {
-            for name in &import.names {
-                if name.name == "captureScreens" {
-                    calls.extend(name.alias.iter().cloned());
-                }
-            }
+    };
+    let source = plan.str(plan.source(capture.source).name);
+    calls.insert("captureScreens".into(), Ok(()));
+    for (alias, call) in exact_session::test_driver::call_names(plan, map.module_aliases()) {
+        if !matches!(call, Ok(other) if other != source) {
+            calls.insert(alias.to_owned(), call.map(|_| ()));
         }
     }
     calls
@@ -103,8 +89,7 @@ pub(super) struct Frame {
     pub held: Option<usize>,
     /// Another number once the page has changed or has a message for the window about a field.
     pub version: u64,
-    /// Whether another process can read all of the window. If not, the window has written what it draws itself
-    /// into the file `picture` by the time that it is still.
+    /// False when the presenter supplies the crop under the native child windows.
     pub bitmap: bool,
     /// Physical pixels in a logical one.
     scale: (f32, f32),
@@ -283,6 +268,15 @@ struct Refusal {
 }
 
 impl Frame {
+    pub fn check_client(&self, width: u32, height: u32, crop: Crop) -> Result<(), Problem> {
+        if self.page.as_ref().map(|p| p.physical) != Some([width, height]) {
+            return Err(Problem::Incomplete(
+                "The window changed size during the screenshot.".into(),
+            ));
+        }
+        crop_rows(width as usize * height as usize, width as usize, crop).map(drop)
+    }
+
     pub fn delivery(&self, seen: Option<&State>) -> Result<usize, Problem> {
         if let Some(count) = self.delivered {
             return Ok(count);
@@ -568,10 +562,10 @@ pub(super) struct Crop {
     pub size: (usize, usize),
 }
 
-pub(super) enum Region {
-    Ready(Crop),
+pub(super) struct Region {
+    pub crop: Crop,
     /// A canvas in the crop has yet to show what it draws.
-    Drawing,
+    pub drawing: bool,
 }
 
 /// Find `rect`, measured from the top left of the target, in the window's pixels.
@@ -624,36 +618,56 @@ pub(super) fn region(
             "A canvas in the screenshot region of {id:?} has stopped drawing."
         )));
     }
-    if covered(Cover::Drawing) {
-        return Ok(Region::Drawing);
-    }
     // A fixed size lets the crop be compared after the target has moved.
     let pixels = |n: i64, scale: f32| (n as f64 * f64::from(scale)).round() as usize;
     let (sx, sy) = frame.scale;
-    Ok(Region::Ready(Crop {
+    let crop = Crop {
         at: (pixels(x, sx), pixels(y, sy)),
         size: (
             pixels(width.into(), sx).max(1),
             pixels(height.into(), sy).max(1),
         ),
-    }))
+    };
+    Ok(Region {
+        crop,
+        drawing: covered(Cover::Drawing),
+    })
 }
 
-/// Put what a window drew itself, as it wrote it, into the rows of the window, except where a child window
-/// `covers` a pixel.
+/// Only child windows can cover the presenter's picture. For pixels that
+/// depend on PrintWindow, black outside a monitor is indistinguishable from ink.
 pub(super) fn under(
-    window: &mut [u32],
-    width: usize,
-    drawn: &[u8],
-    covers: impl Fn(usize, usize) -> bool,
-) -> Result<(), String> {
-    let (of, pixels) = drawn.split_at_checked(4).unwrap_or_default();
-    if of != (width as u32).to_le_bytes() || pixels.len() != window.len() * 4 {
-        return Err("The picture has another size than the window.".into());
+    window: &mut [u8],
+    crop: Crop,
+    drawn: Option<&[u8]>,
+    child: impl Fn(usize, usize) -> bool,
+    monitors: &[Edges],
+) -> Result<(), Problem> {
+    let ((left, top), (width, height)) = (crop.at, crop.size);
+    if drawn.is_none()
+        && monitors.iter().any(|&[l, t, r, b]| {
+            l <= left as i32
+                && t <= top as i32
+                && (left + width) as i32 <= r
+                && (top + height) as i32 <= b
+        })
+    {
+        return Ok(());
     }
-    for (at, (to, pixel)) in window.iter_mut().zip(pixels.chunks_exact(4)).enumerate() {
-        if !covers(at % width, at / width) {
-            *to = u32::from_be_bytes([0, pixel[0], pixel[1], pixel[2]]);
+    for (i, pixel) in window.chunks_exact_mut(3).enumerate() {
+        let (x, y) = (left + i % width, top + i / width);
+        if let Some(rgb) = drawn.filter(|_| !child(x, y)) {
+            pixel.copy_from_slice(&rgb[3 * i..3 * i + 3]);
+            continue;
+        }
+        let (x, y) = (x as i32, y as i32);
+        if !monitors
+            .iter()
+            .any(|&[l, t, r, b]| l <= x && x < r && t <= y && y < b)
+        {
+            return Err(Problem::Incomplete(format!(
+                "Client pixel ({x}, {y}) is outside every monitor. Move the screenshot region or the native field onto a physical display."
+            )));
         }
     }
     Ok(())
@@ -712,9 +726,10 @@ pub(super) fn cut(window: &[u32], width: usize, crop: Crop) -> Result<Vec<u8>, P
 pub(super) struct Hold(PathBuf);
 
 impl Hold {
-    pub fn new(dir: &Path, request: usize) -> io::Result<Self> {
+    pub fn new(dir: &Path, request: usize, crop: Crop) -> io::Result<Self> {
         let file = dir.join(format!("hold-{request}"));
-        fs::write(&file, [])?;
+        let ((x, y), (w, h)) = (crop.at, crop.size);
+        fs::write(&file, serde_json::to_vec(&[x, y, w, h])?)?;
         Ok(Self(file))
     }
 
@@ -872,6 +887,15 @@ mod tests {
                 "texts":[],"changes":[[900,700,96],[1000,750,120]]
             });
         });
+        let crop = Crop {
+            at: (999, 749),
+            size: (1, 1),
+        };
+        assert!(f.check_client(1000, 750, crop).is_ok());
+        assert!(matches!(
+            f.check_client(800, 600, crop),
+            Err(Problem::Incomplete(_))
+        ));
         let why = missing(&f, "words");
         for fact in [
             "The page has no element with this testId.",
@@ -1056,8 +1080,8 @@ mod tests {
     /// The crop of a case, or `drawing`, or why there is none.
     fn read(frame: &Frame, rect: [u32; 4]) -> String {
         match region(frame, "meter", rect) {
-            Ok(Region::Ready(crop)) => format!("{:?} {:?}", crop.at, crop.size),
-            Ok(Region::Drawing) => "drawing".into(),
+            Ok(Region { drawing: true, .. }) => "drawing".into(),
+            Ok(Region { crop, .. }) => format!("{:?} {:?}", crop.at, crop.size),
             Err(Problem::Failed(why)) => format!("failed: {why}"),
             Err(Problem::Incomplete(why)) => format!("unknown: {why}"),
         }
@@ -1179,16 +1203,55 @@ mod tests {
     }
 
     #[test]
+    fn a_clipped_overlay_must_not_supply_black_pixels() {
+        // The client starts at desktop x = -720. Windows writes black on the left
+        // and the expected grey on the right, regardless of the destination fill.
+        let join = Crop {
+            at: (719, 218),
+            size: (2, 1),
+        };
+        let monitors = [[720, 0, 2640, 1080]];
+        let overlay = [113, 113, 113, 149, 149, 149];
+        let read = |child_x, drawn: Option<&[u8]>| {
+            printed(|_| {
+                let mut rgb = vec![0, 0, 0, 149, 149, 149];
+                under(&mut rgb, join, drawn, |x, _| x == child_x, &monitors)?;
+                Ok(rgb)
+            })
+        };
+        assert_eq!(read(720, Some(&overlay)).ok().unwrap(), overlay);
+        assert!(
+            matches!(read(719, Some(&overlay)), Err(Problem::Incomplete(why)) if why.contains("(719, 218)"))
+        );
+        assert!(matches!(read(720, None), Err(Problem::Incomplete(_))));
+    }
+
+    #[test]
     fn a_window_shows_its_child_windows_over_what_it_drew() {
-        let mut window = [7; 6];
-        let mut drawn = vec![3, 0, 0, 0];
-        drawn.extend((0..6).flat_map(|n| [0x10, 0x20, n, 255]));
-        assert!(under(&mut window, 2, &drawn, |_, _| false).is_err());
-        assert!(under(&mut window, 3, &[], |_, _| false).is_err());
-        assert_eq!(window, [7; 6]);
-        under(&mut window, 3, &drawn, |x, y| (x, y) == (2, 1)).unwrap();
-        let expected = [0x10_2000, 0x10_2001, 0x10_2002, 0x10_2003, 0x10_2004, 7];
-        assert_eq!(window, expected);
+        let crop = Crop {
+            at: (0, 0),
+            size: (3, 2),
+        };
+        let drawn: Vec<_> = (0..6).flat_map(|n| [0x10, 0x20, n]).collect();
+        let mut window = [7; 18];
+        let monitors = [[0, 0, 1, 2], [1, 0, 3, 2]];
+        under(
+            &mut window,
+            crop,
+            Some(&drawn),
+            |x, y| (x, y) == (2, 1),
+            &monitors,
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(window[..15], drawn[..15]);
+        assert_eq!(window[15..], [7; 3]);
+        assert!(under(&mut window, crop, None, |_, _| false, &monitors).is_ok());
+        let gap = [[0, 0, 1, 2], [2, 0, 3, 2]];
+        assert!(matches!(
+            under(&mut window, crop, None, |_, _| false, &gap),
+            Err(Problem::Incomplete(_))
+        ));
     }
 
     #[test]
@@ -1225,11 +1288,15 @@ mod tests {
     #[test]
     fn a_released_request_lets_the_window_go_on_while_the_next_one_holds() {
         let dir = tempfile::tempdir().unwrap();
-        let first = Hold::new(dir.path(), 1).unwrap();
+        let crop = Crop {
+            at: (719, 218),
+            size: (2, 1),
+        };
+        let first = Hold::new(dir.path(), 1, crop).unwrap();
         let file = first.0.clone();
-        assert!(file.exists());
+        assert_eq!(fs::read(&file).unwrap(), b"[719,218,2,1]");
         first.release().unwrap();
-        let next = Hold::new(dir.path(), 2).unwrap();
+        let next = Hold::new(dir.path(), 2, crop).unwrap();
         assert!(!file.exists() && next.0.exists());
     }
 

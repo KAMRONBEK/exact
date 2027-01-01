@@ -382,7 +382,7 @@ extension SessionView {
         entries: navChanged ? Array(entryNodes) : [],
         inert: inertRoots ?? [])
     #endif
-    #if APPEARANCE && SCROLL && VIEWPORT && NAV_CHROME
+    #if APPEARANCE && SCROLL && NAV_CHROME
       if !whole { addTitleFrames(revision, &geometry) }
     #endif
     if !whole { addTextBoxFrames(self, revision, &geometry) }

@@ -85,16 +85,17 @@ impl Line {
     }
 }
 
-/// Collects an outline as lines in device pixels, y down.
-struct Lines {
+/// Gives the straight parts of an outline in device pixels, y down.
+struct Parts<F> {
     scale: f64,
     right: f64,
     start: Point,
     at: Point,
-    out: Vec<Line>,
+    /// Takes where a part starts and ends. None starts another contour.
+    give: F,
 }
 
-impl Lines {
+impl<F: FnMut(Option<[Point; 2]>)> Parts<F> {
     fn point(&self, x: f32, y: f32) -> Point {
         [
             f64::from(x) * self.scale + self.right,
@@ -104,12 +105,13 @@ impl Lines {
 
     fn line(&mut self, to: Point) {
         let from = std::mem::replace(&mut self.at, to);
-        self.out.extend(Line::between(from, to));
+        (self.give)(Some([from, to]));
     }
 }
 
-impl OutlinePen for Lines {
+impl<F: FnMut(Option<[Point; 2]>)> OutlinePen for Parts<F> {
     fn move_to(&mut self, x: f32, y: f32) {
+        (self.give)(None);
         self.at = self.point(x, y);
         self.start = self.at;
     }
@@ -162,26 +164,45 @@ pub fn crossing(lines: &[Line], [top, bottom]: [f64; 2]) -> Option<[f64; 2]> {
 
 /// A glyph's outline, in pixels from its origin, down and to the right.
 pub fn lines(key: &GlyphKey) -> Option<Vec<Line>> {
+    let mut lines = vec![];
+    parts(key, |part| {
+        lines.extend(part.and_then(|[from, to]| Line::between(from, to)));
+    })?;
+    Some(lines)
+}
+
+/// The points of each of its contours, which are closed.
+pub fn contours(key: &GlyphKey) -> Option<Vec<Vec<Point>>> {
+    let mut contours: Vec<Vec<Point>> = vec![];
+    parts(key, |part| match (part, contours.last_mut()) {
+        (Some([from, to]), Some(points)) if from != to => points.push(from),
+        (None, _) => contours.push(vec![]),
+        _ => {}
+    })?;
+    Some(contours)
+}
+
+fn parts(key: &GlyphKey, give: impl FnMut(Option<[Point; 2]>)) -> Option<()> {
     let font = font(key.face.file());
     let size = f32::from_bits(key.size);
     let scale = f64::from(size) * f64::from(f32::from_bits(key.scale));
     let location = key.face.location(&font, size);
     let units = font.metrics(Size::unscaled(), &location).units_per_em;
-    let mut lines = Lines {
+    let mut parts = Parts {
         scale: scale / f64::from(units),
         right: f64::from(key.quarter) / 4.,
         start: [0.; 2],
         at: [0.; 2],
-        out: vec![],
+        give,
     };
     // This path style is the one that keeps the fractions of a varied outline.
     let settings =
         DrawSettings::unhinted(Size::unscaled(), &location).with_path_style(PathStyle::HarfBuzz);
     font.outline_glyphs()
         .get(GlyphId::from(key.glyph))?
-        .draw(settings, &mut lines)
+        .draw(settings, &mut parts)
         .ok()?;
-    Some(lines.out)
+    Some(())
 }
 
 /// The whole left, top, right and bottom edges of the pixels that outlines reach.

@@ -633,10 +633,12 @@ dependencies = [
 name = "exact-diag"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "sha2",
  "toml",
+ "windows-sys",
 ]
 
 [[package]]

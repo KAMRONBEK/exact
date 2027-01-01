@@ -1275,14 +1275,23 @@ fn report_ios_error(request: &Request, error: exact_apple_tool::Failure) {
 
 /// For an app that the target cannot run, give the findings of `exact check ios`. They name the
 /// line and the repair. The host knows only that it cannot run the app.
-fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
+fn ios_refusals(request: &Request, mut error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
+    use exact_apple_tool::Failure::{
+        Admission, DevelopmentHost, Environment, ResidentSwift, Usage,
+    };
     let app = &request.cwd;
+    // A second compile could miss a transient memory excess in the first.
+    if let Admission(found) | DevelopmentHost(found) = &mut error {
+        found.iter_mut().for_each(contract::budget::from_host);
+        if found.iter().any(|d| d.budget.is_some()) {
+            return std::mem::take(found);
+        }
+    }
     if let exact_apple_tool::Failure::Internal(log) = &error {
         if let Some(d) = crate::module_error(app, log, &request.argv) {
             return vec![d];
         }
     }
-    use exact_apple_tool::Failure::{DevelopmentHost, Environment, ResidentSwift, Usage};
     if matches!(error, Environment(_) | ResidentSwift { .. } | Usage(..)) {
         return vec![launch_refusal(app, error)];
     }

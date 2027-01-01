@@ -718,11 +718,12 @@ pub(crate) fn swift_checks() -> String {
   check(dpView.layer.animation(forKey: "exact.keyframe.1.opacity") == nil, "completed spec 1 opacity removed")
   check(dpView.layer.animation(forKey: "exact.keyframe.0.opacity") == nil, "overridden earlier spec 0 opacity must be removed so presentation layer keeps 0.9")
   let remainingScale = dpView.layer.animation(forKey: "exact.keyframe.0.transform.scale")
-  check(remainingScale != nil && remainingScale!.delegate != nil, "non-overridden earlier spec 0 scale track must keep running with delegate")
+  let slowClock = dpView.layer.animation(forKey: "exact.keyframe.0.clock")
+  check(remainingScale != nil && slowClock?.delegate != nil, "scale and its entry clock must keep running")
   let presOp = dpView.layer.presentation()?.opacity ?? dpView.layer.opacity
   check(abs(presOp - 0.9) < 0.02, "presentation opacity must match spec 1 committed 0.9 while spec 0 runs, got \(presOp)")
   // Spec 0 later finishes its non-overridden scale track -> commits scale=1.2 while preserving opacity=0.9!
-  remainingScale!.delegate!.animationDidStop!(remainingScale!, finished: true)
+  slowClock!.delegate!.animationDidStop!(slowClock!, finished: true)
   check(abs(dpView.alpha - 0.9) < 0.01, "after spec 0 finishes, opacity stays 0.9, got \(dpView.alpha)")
   check(abs(dpView.layer.transform.m11 - 1.2) < 0.01, "after spec 0 finishes, non-overridden scale commits 1.2, got \(dpView.layer.transform.m11)")
 

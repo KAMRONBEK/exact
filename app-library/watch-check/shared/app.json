@@ -1,0 +1,6 @@
+{
+  "app": { "id": "dev.exact.suite.shared", "name": "Shared" },
+  "packages": ["@exact/clipboard"],
+  "grants": ["clipboard.read"],
+  "watch": { "component": "App", "source": "watch.contract" }
+}

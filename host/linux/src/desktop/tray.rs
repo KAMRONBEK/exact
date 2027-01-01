@@ -259,25 +259,42 @@ impl Launches {
             match launches.claim(&name) {
                 Err(_) => break,
                 Ok(true) => return Ok(Some(Some(launches))),
-                Ok(false) if entry.explicit() => {
-                    return Err("Close the running Linux app before launching with --url.".into())
-                }
                 Ok(false) => {}
             }
-            let asked = match entry.at_login() {
-                true => launches.ping(&name),
-                false => launches.show(&name),
-            };
-            match asked {
-                Ok(()) => return Ok(None),
-                Err(e) if e.matches(gio::IOErrorEnum::TimedOut) => {
-                    return Err("This app is open already, but does not answer. Wait for its window, or end its process.".into());
-                }
-                // That copy has just ended, and the name is free.
-                Err(_) => {}
+            if launches.ask(&name, entry)? {
+                return Ok(None);
             }
         }
         Ok(Some(None))
+    }
+
+    /// Whether a copy runs and takes this launch, as [`Self::first`] lets it. If none runs, this
+    /// is one question to the bus, and the name stays free.
+    #[cfg(feature = "signed-updates")]
+    pub fn taken(entry: &LaunchUrl) -> Result<bool, String> {
+        let (Ok(launches), Some(name)) = (Self::listen(), Self::name()) else {
+            return Ok(false);
+        };
+        Ok(launches.owned(&name) && launches.ask(&name, entry)?)
+    }
+
+    /// Whether the copy with this name answered. It shows its window, unless the login started
+    /// this one. Otherwise that copy has just ended, and the name is free.
+    fn ask(&self, name: &str, entry: &LaunchUrl) -> Result<bool, String> {
+        let asked = match entry.at_login() || entry.explicit() {
+            true => self.ping(name),
+            false => self.show(name),
+        };
+        match asked {
+            Ok(()) if entry.explicit() => {
+                Err("Close the running Linux app before launching with --url.".into())
+            }
+            Ok(()) => Ok(true),
+            Err(e) if e.matches(gio::IOErrorEnum::TimedOut) => {
+                Err("This app is open already, but does not answer. Wait for its window, or end its process.".into())
+            }
+            Err(_) => Ok(false),
+        }
     }
 
     /// Answer before the name can be found. The window comes later.
@@ -329,6 +346,15 @@ impl Launches {
         let bus = "org.freedesktop.DBus";
         let reply = self.call(bus, "/org/freedesktop/DBus", (bus, "RequestName"), args)?;
         Ok(reply.child_value(0).get() == Some(1u32))
+    }
+
+    /// Whether a copy has this name.
+    #[cfg(feature = "signed-updates")]
+    fn owned(&self, name: &str) -> bool {
+        let bus = "org.freedesktop.DBus";
+        let method = (bus, "NameHasOwner");
+        let reply = self.call(bus, "/org/freedesktop/DBus", method, (name,).to_variant());
+        reply.is_ok_and(|reply| reply.child_value(0).get() == Some(true))
     }
 
     /// Whether the copy with this name still answers.

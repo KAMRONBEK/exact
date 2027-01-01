@@ -31,7 +31,7 @@ pub(crate) struct LocalCalls {
     #[cfg(exact_event_streams)]
     pub(crate) heard: VecDeque<crate::streams::Heard>,
     /// The mount that each pressed call stays with, as a node and its generation.
-    #[cfg(feature = "app-modules")]
+    #[cfg(all(feature = "app-modules", not(exact_no_module_calls)))]
     mounts: BTreeMap<u64, (u32, u32)>,
     pending: Vec<(u64, Vec<u8>)>,
     #[cfg(feature = "ibex-carrier")]
@@ -209,20 +209,34 @@ impl LocalCalls {
         args: &[u8],
         activation: u64,
     ) -> u64 {
-        let id = self.next();
-        let mut frame = id.to_le_bytes().to_vec();
-        frame.extend_from_slice(&activation.to_le_bytes());
-        for s in [package, name] {
-            frame.extend_from_slice(&(s.len() as u32).to_le_bytes());
-            frame.extend_from_slice(s.as_bytes());
-        }
-        frame.extend_from_slice(args);
+        let id = self.queue(package, name, args, activation);
         let kind = match (package, name) {
             ("exact/account", "exactAccount") => Kind::AccountRead,
             ("exact/account", _) => Kind::AccountChange,
             _ => Kind::Module,
         };
         self.active.insert(id, (cap, kind));
+        id
+    }
+
+    /// Whether calls wait for Kotlin. Any pump can take them from a session actor, and only
+    /// the host's drain passes them on.
+    #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Frame a call for Kotlin under a new ticket. The caller keeps what waits for the ticket.
+    pub(crate) fn queue(&mut self, package: &str, name: &str, args: &[u8], activation: u64) -> u64 {
+        let id = self.next();
+        let mut frame = Vec::with_capacity(24 + package.len() + name.len() + args.len());
+        frame.extend_from_slice(&id.to_le_bytes());
+        frame.extend_from_slice(&activation.to_le_bytes());
+        for s in [package, name] {
+            frame.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            frame.extend_from_slice(s.as_bytes());
+        }
+        frame.extend_from_slice(args);
         self.pending.push((id, frame));
         id
     }
@@ -338,7 +352,7 @@ impl Session {
             #[cfg(feature = "data-actor")]
             if _round == 0 {
                 if let Some(actor) = &mut self.data_actor {
-                    actor.drain(&mut self.engine);
+                    actor.drain(&mut self.engine, &mut self.local_calls);
                 }
             }
             #[cfg(exact_app_library)]
@@ -396,6 +410,7 @@ impl Session {
                     );
                     continue;
                 }
+                #[cfg(not(exact_no_module_calls))]
                 if let Some(row) = plan.module_named(&call.source) {
                     let package = plan.str(row.package);
                     if package.starts_with("local/") {
@@ -449,7 +464,7 @@ impl Session {
         #[cfg(feature = "data-actor")]
         if let Some(actor) = self.data_actor.as_mut().filter(|a| a.owns(&call.source)) {
             if let Some(app) = &self.ibex {
-                return actor.issue(&mut self.engine, app, call);
+                return actor.issue(&mut self.engine, app, call, activated);
             }
             let _ = self.engine.deliver(&call.capability, unavailable());
             return true;
@@ -521,7 +536,7 @@ impl Session {
 
     /// The nearest mount around a press that its own turn left in place. That turn can
     /// replace the button with a spinner.
-    #[cfg(feature = "app-modules")]
+    #[cfg(all(feature = "app-modules", not(exact_no_module_calls)))]
     fn surviving_mount(&self, at: exact_engine_api::ContentOwnerId) -> Option<(u32, u32)> {
         let around = |&(node, _): &(u32, u32)| {
             let parent = self.snapshot.parent(node)?;
@@ -671,14 +686,23 @@ impl Session {
                 .continuations
                 .retain(|ticket, _| calls.active.contains_key(ticket));
         }
+        #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
+        for id in self.data_actor.iter_mut().flat_map(|a| a.take_revoked()) {
+            bytes.extend_from_slice(&8u32.to_le_bytes());
+            bytes.extend_from_slice(&(-(id as i64)).to_le_bytes());
+        }
         for (id, frame) in calls.pending.drain(..) {
-            if calls.active.contains_key(&id) {
+            #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
+            let actor = (self.data_actor.as_mut()).is_some_and(|a| a.dispatch(&self.engine, id));
+            #[cfg(any(not(feature = "data-actor"), exact_no_actor_modules))]
+            let actor = false;
+            if actor || calls.active.contains_key(&id) {
                 bytes.extend_from_slice(&(frame.len() as u32).to_le_bytes());
                 bytes.extend_from_slice(&frame);
             }
         }
         // A second word says that the call lives but the screen that asked is gone.
-        #[cfg(feature = "app-modules")]
+        #[cfg(all(feature = "app-modules", not(exact_no_module_calls)))]
         calls.mounts.retain(|id, &mut (node, generation)| {
             let live = self.engine.node_generation(node) == Some(generation);
             if !live && calls.active.contains_key(id) {
@@ -744,7 +768,7 @@ impl Session {
     }
 
     /// Consume the ticket before delivering, including cancellation and decoding failures.
-    /// An empty reply clears the call without running a handler: its presenting screen is gone.
+    /// When the presenting screen is gone, retire a direct call or reject the actor's promise.
     pub fn complete_local_call(&mut self, id: u64, bytes: Option<Vec<u8>>, now_ms: u64) -> bool {
         self.answer_local_call(id, bytes.ok_or(None), now_ms)
     }
@@ -786,6 +810,19 @@ impl Session {
                 }
             }
             return true;
+        }
+        #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
+        if let Some(actor) = &mut self.data_actor {
+            self.engine.sync_auth_fence();
+            if actor.awaits(&self.engine, id) {
+                let result = match bytes {
+                    Ok(reply) if reply.is_empty() => {
+                        Err(failed(Some("targetGone the screen that asked has gone")))
+                    }
+                    other => other.map_err(failed),
+                };
+                return actor.complete(&mut self.engine, id, result);
+            }
         }
         let Entry::Occupied(entry) = self.local_calls.active.entry(id) else {
             return false;

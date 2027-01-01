@@ -618,6 +618,18 @@ pub(crate) fn stepper(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || exact_core_plan::needs_stepper(plan))
 }
 
+/// Whether the history of a module's view can take the Back of a native bar.
+pub(crate) fn widget_back(plan: &Plan, canvas: bool, resident: bool) -> bool {
+    !canvas
+        && (resident
+            || exact_core_plan::back_guards_required(plan) && uikit_navigation_chrome(plan))
+}
+
+/// Whether a bottom bar can reserve space in the scroll view of a module.
+pub(crate) fn bar_space(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
+    !canvas && (all_controls || exact_core_plan::bar_reaches_native_view(plan))
+}
+
 pub(crate) fn color_well(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || exact_core_plan::needs_color_well(plan))
 }

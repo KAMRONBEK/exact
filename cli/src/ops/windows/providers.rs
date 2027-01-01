@@ -654,6 +654,7 @@ pub(super) fn link(
         root: &source,
         lock: &lock,
         manifest: &manifest,
+        plan,
         builds: &builds.join("v1"),
         key: key(&source)?,
     };

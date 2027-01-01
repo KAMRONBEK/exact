@@ -52,6 +52,7 @@ fn chrome_nominates_lone_native_root_scroll_and_refuses_drop_seed() -> Result<()
         r.join("apple/native-views/NativeMount.swift"),
         r.join("apple/native-views/NativeViewHost.swift"),
         chrome_path.clone(),
+        r.join("apple/native-views/BarSpace.swift"),
         r.join("apple/tool/tests/navigation/NativeRootScrollProbe.swift"),
         r.join("apple/tool/tests/navigation/BarStandIns.swift"),
         r.join("apple/title/NoBackTitle.swift"),

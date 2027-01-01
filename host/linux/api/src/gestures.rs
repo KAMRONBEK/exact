@@ -3,6 +3,8 @@ use super::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Gesture {
     Drag,
+    Swipe,
+    Height,
     /// Recognizers that need every contact.
     Photo,
 }
@@ -57,8 +59,11 @@ fn pages_and_dismisses(clauses: &[exact_motion::gesture::GestureClause]) -> bool
 
 pub(super) fn gesture_kind(text: &str) -> Option<Gesture> {
     use exact_motion::gesture::{
-        parse_gesture_dsl, DslRelation, GestureClause, GestureProgram, GestureSpec, InputChannel,
-        ReleaseRule, ScrollPolicy, SequenceMode,
+        parse_gesture_dsl, DslRelation, GestureClause, GestureProgram, GestureSpec,
+        InputChannel::{PanX, PanY},
+        ReleaseRule::{CommitThreshold, SnapDetents},
+        ScrollPolicy::{BlockScroll, DirectionalLock, HandoffScroll},
+        SequenceMode,
     };
     let dsl = parse_gesture_dsl(text).ok()?;
     if pages_and_dismisses(&dsl.clauses) {
@@ -67,8 +72,8 @@ pub(super) fn gesture_kind(text: &str) -> Option<Gesture> {
     if dsl.relations == [DslRelation::Simultaneous(0, 1)] {
         return matches!(dsl.clauses.as_slice(), [
             GestureClause::Program(GestureProgram::TransformPair(pair)),
-            GestureClause::Recognizer { spec: GestureSpec::Tap { required_taps: 2, .. }, scroll: ScrollPolicy::DirectionalLock }
-        ] if pair.scroll == ScrollPolicy::BlockScroll).then_some(Gesture::Photo);
+            GestureClause::Recognizer { spec: GestureSpec::Tap { required_taps: 2, .. }, scroll: DirectionalLock }
+        ] if pair.scroll == BlockScroll).then_some(Gesture::Photo);
     }
     if matches!(
         dsl.relations.as_slice(),
@@ -79,16 +84,28 @@ pub(super) fn gesture_kind(text: &str) -> Option<Gesture> {
         }]
     ) {
         return matches!(dsl.clauses.as_slice(), [
-            GestureClause::Recognizer { spec: GestureSpec::LongPress {min_duration_s, ..}, scroll: ScrollPolicy::BlockScroll },
-            GestureClause::Recognizer { spec: GestureSpec::Pan { min_pointers: 1, max_pointers: 1, .. }, scroll: ScrollPolicy::DirectionalLock }
+            GestureClause::Recognizer { spec: GestureSpec::LongPress {min_duration_s, ..}, scroll: BlockScroll },
+            GestureClause::Recognizer { spec: GestureSpec::Pan { min_pointers: 1, max_pointers: 1, .. }, scroll: DirectionalLock }
         ] if *min_duration_s * 1000. <= f64::from(u32::MAX)).then_some(Gesture::Drag);
     }
-    matches!(dsl.clauses.as_slice(), [GestureClause::Program(GestureProgram::Single(single))]
-        if dsl.relations.is_empty()
-            && matches!((single.property, single.channel, single.scroll, &single.release),
-                (exact_motion::Property::Translate, InputChannel::PanX, ScrollPolicy::DirectionalLock, ReleaseRule::CommitThreshold { .. })
-                | (exact_motion::Property::Height, InputChannel::PanY, ScrollPolicy::BlockScroll, ReleaseRule::SnapDetents { .. })
-                | (exact_motion::Property::Translate, InputChannel::PanY, ScrollPolicy::HandoffScroll, ReleaseRule::SnapDetents { .. }))).then_some(Gesture::Drag)
+    let [GestureClause::Program(GestureProgram::Single(single))] = dsl.clauses.as_slice() else {
+        return None;
+    };
+    if !dsl.relations.is_empty() {
+        return None;
+    }
+    use exact_motion::Property::{Height, Translate};
+    match (
+        single.property,
+        single.channel,
+        single.scroll,
+        &single.release,
+    ) {
+        (Translate, PanX, DirectionalLock, CommitThreshold { .. }) => Some(Gesture::Swipe),
+        (Height, PanY, BlockScroll, SnapDetents { .. }) => Some(Gesture::Height),
+        (Translate, PanY, HandoffScroll, SnapDetents { .. }) => Some(Gesture::Drag),
+        _ => None,
+    }
 }
 
 pub(super) fn sheet_transitions(p: &Plan) -> Result<std::collections::BTreeSet<u32>, String> {

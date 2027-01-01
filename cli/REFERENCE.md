@@ -140,8 +140,8 @@ exact help: Print help for exact or for one verb.
 
 Usage: exact help [verb]
 
-Lists verbs, hosts and global flags. With a verb, describes it, as
-`exact <verb> --help` does.
+Lists verbs, hosts and global flags. Try `exact help keys renew`
+or `exact keys renew --help`.
 
 Hosts: none; it takes no host.
 Target: <verb>, optional. The verb to describe.
@@ -239,10 +239,9 @@ exact ops: Print the operation table and each operation's schemas.
 
 Usage: exact ops [verb]
 
-Prints every row of the operation table, or one verb's: its hosts, target,
-flags, side effects, progress, cancellation and refusals, with the JSON schema
-of its input and of the envelope it returns. With --json, the schemas are data
-for a tool to read.
+Lists each verb's hosts, target, flags, side effects, progress, cancellation,
+refusals and schemas for its input and result envelope. For one row as JSON,
+try `exact ops studio tick --json`.
 
 Hosts: none; it takes no host.
 Target: <verb>, optional. Print only this verb's row.
@@ -888,29 +887,29 @@ in a terminal.
 
 Hosts: none; it takes no host.
 Target: <action>, optional. Feedback subcommand (default status).
-Arguments:
-  --kind <string>  optional. Note kind: workaround | rough | win.
-  --area <string>  optional. Feature area or checkpoint stage.
-  --capability <string>  optional. Needed capability name.
-  --status <string>  optional. Status: provided|by-hand|missing or smooth|rough.
-  --code <string>  optional. Documented diagnostic code.
-  --seam <string>  optional. Cross-product seam: snapback6 | exact3 | ibex3.
-  --for <string>  optional. Blocking audit receipt id this note explains.
-  --cost-min <integer>  optional. Time cost in minutes.
-  --expected <string>  optional. What you expected.
-  --observed <string>  optional. What happened.
-  --workaround <string>  optional. What you did instead.
-  --detail <string>  optional. Optional multi-line narrative detail.
-  --summary <string>  optional. One factual summary line.
-  --receipt <string>  optional. Command id to attach to a note, or receipt id to acknowledge.
-  --reason <string>  optional. Factual reason for acknowledgement.
-  --label <string>  optional. Cohort project label.
-  --staged <string>  optional. Staged session id to send.
-  --repro-url <string>  optional. HTTPS fixture URL for this note or submission.
-  --repro-input <string>  optional. Sample input for this note, up to 4096 bytes. Redacted like detail.
-  --agent <string>  optional. Caller label (e.g. agent, human, ci).
-  --endpoint <string>  optional. Override collector endpoint URL.
-  --id <string>  optional. Diary id for delete.
+Optional arguments:
+  --kind <string>  Note kind: workaround | rough | win.
+  --area <string>  Feature area or checkpoint stage.
+  --capability <string>  Needed capability name.
+  --status <string>  Status: provided|by-hand|missing or smooth|rough.
+  --code <string>  Documented diagnostic code.
+  --seam <string>  Cross-product seam: snapback6 | exact3 | ibex3.
+  --for <string>  Blocking audit receipt id this note explains.
+  --cost-min <integer>  Time cost in minutes.
+  --expected <string>  What you expected.
+  --observed <string>  What happened.
+  --workaround <string>  What you did instead.
+  --detail <string>  Optional multi-line narrative detail.
+  --summary <string>  One factual summary line.
+  --receipt <string>  Command id to attach to a note, or receipt id to acknowledge.
+  --reason <string>  Factual reason for acknowledgement.
+  --label <string>  Cohort project label.
+  --staged <string>  Staged session id to send.
+  --repro-url <string>  HTTPS fixture URL for this note or submission.
+  --repro-input <string>  Sample input for this note, up to 4096 bytes. Redacted like detail.
+  --agent <string>  Caller label (e.g. agent, human, ci).
+  --endpoint <string>  Override collector endpoint URL.
+  --id <string>  Diary id for delete.
 Flags:
   --surface          Attach compiler-emitted identifier-free Tier 2 structural summary.
   --include-surface  With `always`, allow unattended Tier 2 structural summary.
@@ -1011,8 +1010,8 @@ app.json. A check reads no pack.
 
 Hosts: none; it takes no host.
 Target: none.
-Arguments:
-  --trust-root <path>  optional. Root trust file or enrolled directory for read-only --releases verification.
+Optional arguments:
+  --trust-root <path>  Root trust file or enrolled directory for read-only --releases verification.
 Flags:
   --check      Report the qualified pin without changing app.json.
   --releases   With --check, verify and list the releases of the signed catalog.
@@ -1196,7 +1195,7 @@ Its result, when it passes:
 ```text
 exact dev: Reload on save.
 
-Usage: exact dev [host] [--costs <string>] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
+Usage: exact dev [host] [--max-sites <string>] [--max-memory <string>] [--costs <string>] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
 
 w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
 Linux/Windows relaunch.
@@ -1204,17 +1203,19 @@ Sharing iOS and Mac? Name one.
 
 Hosts: web, ios, macos, android, linux, windows; optional (with none, serves web).
 Target: none.
-Arguments:
-  --costs <string>  optional. Component costs (JSONL).
-  --variant <string>  optional. One of `variants`.
-  --port <integer>  optional. Web port (0 auto).
-  --data-dir <string>  optional. Mac provider folder.
-  --preview <string>  optional. Mac or Simulator.
-  --sim <string>  optional. Simulator UDID or name.
-  --device <string>  optional. iPhone UDID.
-  --sign-identity <string>  optional. Signing fingerprint.
-  --provisioning-profile <string>  optional. App profile.
-  --bundle-id <string>  optional. iOS app ID.
+Optional arguments:
+  --max-sites <string>  Sites per expansion.
+  --max-memory <string>  Compiler memory, e.g. 8GiB.
+  --costs <string>  Component costs (JSONL).
+  --variant <string>  One of `variants`.
+  --port <integer>  Web port (0 auto).
+  --data-dir <string>  Mac provider folder.
+  --preview <string>  Mac or Simulator.
+  --sim <string>  Simulator UDID or name.
+  --device <string>  iPhone UDID.
+  --sign-identity <string>  Signing fingerprint.
+  --provisioning-profile <string>  App profile.
+  --bundle-id <string>  iOS app ID.
 Flags:
   --pick            Pick Simulator.
   --phone           iPhone over LAN.
@@ -1226,7 +1227,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
-Refusals: dev.no-app, dev.refused, build.module-error, and the parser's.
+Refusals: compile-budget, dev.no-app, dev.refused, build.module-error, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1456,13 +1457,13 @@ Preview with --strict. Check buffers with --stdin --stdin-as.
 
 Hosts: web, ios, macos, android, linux, windows, tvos; optional (with none, checks Contract and configured hosts).
 Target: <path>, optional. File or app folder (default app.contract).
-Arguments:
-  --variant <string>  optional. One of `variants`.
-  --sdk <string>  optional. iOS SDK for dataActor.
-  --profile <string>  optional. Distribution profile for dataActor.
-  --host-pack <string>  optional. Required host pack.
-  --jobs <integer>  optional. Web threads, up to 8 with the caller.
-  --stdin-as <string>  optional. Virtual path for relative imports.
+Optional arguments:
+  --variant <string>  One of `variants`.
+  --sdk <string>  iOS SDK for dataActor.
+  --profile <string>  Distribution profile for dataActor.
+  --host-pack <string>  Required host pack.
+  --jobs <integer>  Web threads, up to 8 with the caller.
+  --stdin-as <string>  Virtual path for relative imports.
 Flags:
   --release             Check release providers, streams and packaging. Compile app.ts for release.
   --unsigned            Unsigned device build.
@@ -1473,7 +1474,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
-Refusals: check.finding, check.warning, and the parser's.
+Refusals: compile-budget, check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1826,8 +1827,8 @@ Live checkpoints read "live". Switch clocks with exact close ios.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <url>, required. App URL, e.g. /notes/2.
-Arguments:
-  --target <string>  optional. Without a host, run as ios, macos, tvos, android, web, linux or windows.
+Optional arguments:
+  --target <string>  Without a host, run as ios, macos, tvos, android, web, linux or windows.
 Flags:
   --handle  Read the handle with exact wait.
   --live    Use device time on iOS Simulator. Disables clock, edits and replay.
@@ -1935,8 +1936,8 @@ Actions keep focus. macOS refuses --action.
 
 Hosts: web, ios, android, macos; or none, for the session's engine.
 Target: <test-id>, required. The first match.
-Arguments:
-  --action <string>  optional. The name a screen reader speaks.
+Optional arguments:
+  --action <string>  The name a screen reader speaks.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -2241,10 +2242,10 @@ Set the offset. With --drag-ms, XCTest drags opposite --by on live iOS.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, required. The scroll container test id.
-Arguments:
-  --to <string>  optional. start, end or px.
-  --by <string>  optional. Signed logical pixels.
-  --drag-ms <integer>  optional. Target drag duration.
+Optional arguments:
+  --to <string>  start, end or px.
+  --by <string>  Signed logical pixels.
+  --drag-ms <integer>  Target drag duration.
 Global flags: --json, --strict, --help.
 Side effects: device, spawns, writes-files.
 Progress: none. Cancellation: instant.
@@ -2878,8 +2879,8 @@ authored range, source revision and presented revision.
 
 Hosts: web; or none, for the session's engine.
 Target: <test-id-or-node>, optional. The mounted node's test id or node number.
-Arguments:
-  --point <string>  optional. Web viewport coordinates x,y in CSS pixels.
+Optional arguments:
+  --point <string>  Web viewport coordinates x,y in CSS pixels.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -3938,8 +3939,8 @@ make the edit again to restore it. Prints the changed lines.
 
 Hosts: web; or none, for the session's engine.
 Target: none.
-Arguments:
-  --expect <string>  optional. The edit id to undo, from the edit's answer.
+Optional arguments:
+  --expect <string>  The edit id to undo, from the edit's answer.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: instant.
@@ -4152,10 +4153,10 @@ Reports settlement, including any reply or commit refusal.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <ticket>, required. The request's ticket, from `exact requests`.
-Arguments:
-  --body <path>  optional. The response's body.
-  --status <integer>  optional. The response's status.
-  --failed <string>  optional. Why the request failed.
+Optional arguments:
+  --body <path>  The response's body.
+  --status <integer>  The response's status.
+  --failed <string>  Why the request failed.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -4271,9 +4272,9 @@ drag and deceleration intervals.
 
 Hosts: ios; or none, for the session's engine.
 Target: <checkpoint-or-span>, optional. Checkpoint or span name.
-Arguments:
-  --frames <string>  optional. start or stop on live iOS.
-  --scroll <string>  optional. Scroll test id to track from start.
+Optional arguments:
+  --frames <string>  start or stop on live iOS.
+  --scroll <string>  Scroll test id to track from start.
 Flags:
   --since  Print turns after the checkpoint.
 Global flags: --json, --strict, --help.
@@ -4444,8 +4445,8 @@ Read a causal record or a node’s style origin chain. `<host>/publication` read
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <subject>, required. A ticket, state path, test id, `node <n>`, `<host>/publication`, `<host>/platform` or `./output`.
-Arguments:
-  <property>  optional. A style property to explain on this node.
+Optional arguments:
+  <property>  A style property to explain on this node.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -4703,9 +4704,9 @@ Declare scenarios from a JSON file without launching them.
 
 Hosts: none; it takes no host.
 Target: <scenarios>, required. Scenarios.
-Arguments:
-  --live <integer>  optional. Live.
-  --refreshes <integer>  optional. Refreshes.
+Optional arguments:
+  --live <integer>  Live.
+  --refreshes <integer>  Refreshes.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: per-file.
@@ -4907,8 +4908,8 @@ Finish and start stale previews within the refresh bound.
 
 Hosts: none; it takes no host.
 Target: none.
-Arguments:
-  --wait <integer>  optional. Wait.
+Optional arguments:
+  --wait <integer>  Wait.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: per-file.
@@ -4985,12 +4986,13 @@ exact test: Run Contract tests in fresh sessions.
 
 Usage: exact test [host] [file]... [--target <string>]...
 
-iOS needs a Mac with Xcode.
+iOS needs a Mac with Xcode. Web runs Chromium sandboxed by default.
+Only for trusted tests in isolated CI, `CHROME_NO_SANDBOX=1` disables the sandbox.
 
 Hosts: web, ios, windows; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).
-Arguments:
-  --target <string>  optional. Hostless. Repeat for ios, macos, tvos, android, web, linux or windows.
+Optional arguments:
+  --target <string>  Hostless. Repeat for ios, macos, tvos, android, web, linux or windows.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -5162,11 +5164,11 @@ with `times == N` or `has header "name"`. Failures replay in fresh sessions.
 
 Hosts: none; it takes no host.
 Target: <folder>, optional. App folder (default .).
-Arguments:
-  --depth <integer>  optional. Max inputs after open (default 6).
-  --states <integer>  optional. Max states (default 400).
-  --merge <string>  optional. key (default), exact-state or path.
-  --target <string>  optional. Run as ios, macos, tvos, android, web, linux or windows.
+Optional arguments:
+  --depth <integer>  Max inputs after open (default 6).
+  --states <integer>  Max states (default 400).
+  --merge <string>  key (default), exact-state or path.
+  --target <string>  Run as ios, macos, tvos, android, web, linux or windows.
 Flags:
   --handle  Return a handle now. Get the verdict with exact wait.
 Global flags: --json, --strict, --help.
@@ -5423,7 +5425,7 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--public-source <string>]... [--max-sites <string>] [--max-memory <string>] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--request-server] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Stores need --release, --store-input, --expect and a fresh --out.
 Linux GTK 4 releases add an unsigned .deb (--version), Windows a zip.
@@ -5431,28 +5433,32 @@ Share IPA/APK with --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux, tvos; optional (with none, builds for the web).
 Target: none.
-Arguments:
-  --variant <string>  optional. Variant name.
-  --abis <string>  optional. Android ABIs, comma-separated.
-  --store-input <string>  optional. Play module or iOS archive.
-  --expect <string>  optional. Approved input.json SHA-256.
-  --profile <string>  optional. app-store, play, enterprise, app-drop or direct.
-  --sdk <string>  optional. iOS device or simulator (dataActor default). tvOS simulator.
-  --out <string>  optional. Output directory.
-  --host-pack <string>  optional. Trusted host pack.
-  --bundle-id <string>  optional. CFBundleIdentifier.
-  --version <string>  optional. Debian or CFBundleShortVersionString.
-  --build-number <string>  optional. Linux or CFBundleVersion.
-  --notary-key <string>  optional. Developer ID only. App Store Connect .p8 (EXACT_NOTARY_KEY).
-  --notary-key-id <string>  optional. EXACT_NOTARY_KEY_ID.
-  --notary-issuer <string>  optional. Issuer UUID (EXACT_NOTARY_ISSUER).
-  --notary-profile <string>  optional. Keychain profile.
-  --sign-identity <string>  optional. Mac identity or iOS certificate fingerprint.
-  --installer-identity <string>  optional. Mac App Store signer.
-  --extension-product <string>  optional. iOS bundleId=/path/Product.appex.
-  --provisioning-profile <string>  optional. One per provisioned bundle.
-  --device <string>  optional. iPhone UDID.
+Optional arguments:
+  --public-source <string>  Allow this app.ts read in --request-server. Repeat for each public source.
+  --max-sites <string>  Sites per expansion.
+  --max-memory <string>  Compiler memory, e.g. 8GiB.
+  --variant <string>  Variant name.
+  --abis <string>  Android ABIs, comma-separated.
+  --store-input <string>  Play module or iOS archive.
+  --expect <string>  Approved input.json SHA-256.
+  --profile <string>  app-store, play, enterprise, app-drop or direct.
+  --sdk <string>  iOS device or simulator (dataActor default). tvOS simulator.
+  --out <string>  Output directory.
+  --host-pack <string>  Trusted host pack.
+  --bundle-id <string>  CFBundleIdentifier.
+  --version <string>  Debian or CFBundleShortVersionString.
+  --build-number <string>  Linux or CFBundleVersion.
+  --notary-key <string>  Developer ID only. App Store Connect .p8 (EXACT_NOTARY_KEY).
+  --notary-key-id <string>  EXACT_NOTARY_KEY_ID.
+  --notary-issuer <string>  Issuer UUID (EXACT_NOTARY_ISSUER).
+  --notary-profile <string>  Keychain profile.
+  --sign-identity <string>  Mac identity or iOS certificate fingerprint.
+  --installer-identity <string>  Mac App Store signer.
+  --extension-product <string>  iOS bundleId=/path/Product.appex.
+  --provisioning-profile <string>  One per provisioned bundle.
+  --device <string>  iPhone UDID.
 Flags:
+  --request-server            Write a private request renderer beside the web release.
   --release                   Release.
   --plan                      Report blockers.
   --unsigned                  Unsigned .app.
@@ -5463,7 +5469,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
-Refusals: build.release-requires-catalogue-link, build.android-refused, build.module-error, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
+Refusals: compile-budget, build.release-requires-catalogue-link, build.android-refused, build.module-error, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -5687,6 +5693,22 @@ Its result, when it passes:
     "release": {
       "type": "boolean"
     },
+    "request_server": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "type": "object"
+    },
     "route_loading": {
       "type": "object"
     },
@@ -5887,14 +5909,14 @@ or --from-export with --eas to reuse an export.
 
 Hosts: ios, android; it needs one.
 Target: none.
-Arguments:
-  --store-input <string>  optional. Worker directory.
-  --eas <string>  optional. EAS Submit destination JSON.
-  --from-export <string>  optional. Signed export directory.
-  --expect <string>  optional. Approved SHA-256 of input.json or receipt.json.
-  --out <string>  optional. New output directory.
-  --version <string>  optional. Require this version.
-  --build-number <string>  optional. Require this build number.
+Optional arguments:
+  --store-input <string>  Worker directory.
+  --eas <string>  EAS Submit destination JSON.
+  --from-export <string>  Signed export directory.
+  --expect <string>  Approved SHA-256 of input.json or receipt.json.
+  --out <string>  New output directory.
+  --version <string>  Require this version.
+  --build-number <string>  Require this build number.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: events. Cancellation: per-file.
@@ -6128,20 +6150,20 @@ Use --against to check an iOS plan and its capabilities or sign a Mac update.
 
 Hosts: ios, macos; optional (with none, uses app.json or prepared files).
 Target: none.
-Arguments:
-  --against <string>  optional. iOS --check RECORD_SHA256:EXECUTABLE or Mac .app.
-  --keys <string>  optional. Release keys folder.
-  --sequence <integer>  optional. Next sequence.
-  --commit <string>  optional. Source revision.
-  --set <path>  optional. Release set JSON.
-  --ios-build <string>  optional. Prepared iOS update. Use RECORD_SHA256:EXECUTABLE.
-  --fleet-sha256 <string>  optional. Require the entire pinned fleet.
-  --profile <string>  optional. Policy check or direct for Mac.
-  --bootstrap <path>  optional. Binary delivery.json.
-  --recovery <path>  optional. Prior state, modules or update.json.
-  --candidate <path>  optional. New state, modules, manifest or update.json.
-  --expect <string>  optional. Digest from --check.
-  --out <string>  optional. Stage or local origin.
+Optional arguments:
+  --against <string>  iOS --check RECORD_SHA256:EXECUTABLE or Mac .app.
+  --keys <string>  Release keys folder.
+  --sequence <integer>  Next sequence.
+  --commit <string>  Source revision.
+  --set <path>  Release set JSON.
+  --ios-build <string>  Prepared iOS update. Use RECORD_SHA256:EXECUTABLE.
+  --fleet-sha256 <string>  Require the entire pinned fleet.
+  --profile <string>  Policy check or direct for Mac.
+  --bootstrap <path>  Binary delivery.json.
+  --recovery <path>  Prior state, modules or update.json.
+  --candidate <path>  New state, modules, manifest or update.json.
+  --expect <string>  Digest from --check.
+  --out <string>  Stage or local origin.
 Flags:
   --check    Check only.
   --publish  Publish a checked set.

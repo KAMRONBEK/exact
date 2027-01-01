@@ -535,6 +535,9 @@ pub(super) fn intercept_press(
 pub(in crate::desktop) struct Around {
     #[cfg(feature = "commands")]
     pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
+    /// One of them has a `pointerdowncapture` action.
+    #[cfg(feature = "commands")]
+    pub captures: bool,
     #[cfg(feature = "context-menus")]
     pub context: Option<Target>,
     /// From the innermost outward, each with whether its `hover` action takes a `PointerEvent`.
@@ -546,7 +549,7 @@ pub(in crate::desktop) struct Around {
 impl Around {
     pub(super) fn hears(&self) -> bool {
         #[cfg(feature = "commands")]
-        if self.pointer.is_some() {
+        if self.pointer.is_some() || self.captures {
             return true;
         }
         #[cfg(feature = "context-menus")]

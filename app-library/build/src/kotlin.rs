@@ -503,7 +503,6 @@ struct PreparedJvmInputs {
     compile_cp: String,
     extra_flags: Vec<String>,
     runtime_jars: Vec<PathBuf>,
-    proguard_files: Vec<PathBuf>,
     jni_libs: std::collections::BTreeMap<String, Vec<PathBuf>>,
     artifacts: Vec<kotlin_maven::StagedArtifact>,
     watch_files: Vec<PathBuf>,
@@ -571,7 +570,6 @@ fn prepare_kotlin_jvm_inputs(
                 &tools.jar,
                 &mut coro_dep,
             )?;
-            deps.proguard_files.extend(coro_dep.proguard_files);
             deps.artifacts.extend(coro_dep.artifacts);
             runtime_jars.push(tools.coroutines_jar.clone());
             tools.coroutines_jar.clone()
@@ -620,7 +618,6 @@ fn prepare_kotlin_jvm_inputs(
         compile_cp: cp_parts.join(CP_SEP),
         extra_flags,
         runtime_jars,
-        proguard_files: deps.proguard_files,
         jni_libs: deps.jni_libs,
         artifacts: deps.artifacts,
         watch_files: watch_set.into_iter().collect(),
@@ -842,13 +839,6 @@ impl Package<'_> {
             fs::copy(rjar, &dest).map_err(|e| format!("copy {}: {e}", rjar.display()))?;
             src_to_staged.insert(rjar.clone(), dest.clone());
             staged_jars.push(dest);
-        }
-        if !prepared.proguard_files.is_empty() {
-            fs::create_dir_all(&pg_dir).map_err(|e| format!("{}: {e}", pg_dir.display()))?;
-            for (i, pro) in prepared.proguard_files.iter().enumerate() {
-                let dest = pg_dir.join(format!("pg-{i:02}.pro"));
-                fs::copy(pro, &dest).map_err(|e| format!("copy {}: {e}", pro.display()))?;
-            }
         }
         for (abi, libs) in &prepared.jni_libs {
             let abi_dir = jni_dir.join(abi);

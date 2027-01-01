@@ -12,7 +12,7 @@ pub(super) const REPAIR: &str = match KNOWN {
     false => "Linux needs automatic menus with a button target and toggle or hide action",
 };
 
-pub(super) const REFUSAL: &str = "This Linux window shows menus and hints but no other popover. An app has no popover panels with live activities, server regions or a game, or with signed updates unless it has compiled app code such as `app.rs`. Show the content in the page, or give a list of actions `role=\"menu\"`.";
+pub(super) const REFUSAL: &str = "This Linux window shows menus and hints but no other popover. An app has no popover panels with live activities, server regions or a game, or with signed updates unless it has `dataActor` or compiled app code such as `app.rs`. Show the content in the page, or give a list of actions `role=\"menu\"`.";
 
 #[derive(PartialEq)]
 enum Kind {

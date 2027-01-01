@@ -169,15 +169,17 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     }
     if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
         assert_eq!(cfg!(exact_route_results), code.contains("+route-results"));
+        assert_eq!(cfg!(exact_resource_pages), code.contains("+resource-pages"));
         assert_eq!(cfg!(exact_send_keys), code.contains("+send-keys"));
         assert_eq!(cfg!(exact_code_shapes), code.contains("+code-shapes"));
     }
-    for bits in (0..524288u64).chain([
-        524288, 1048576, 1572864, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864,
-        134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296, 8589934592,
-    ]) {
+    for bits in (0..524288u64)
+        .chain((19..=34).map(|bit| 1u64 << bit))
+        .chain([1572864])
+    {
         let code = Archive {
             paged: bits & 1 != 0,
+            resource_pages: bits & (1 << 34) != 0,
             defaults: bits & 2 != 0,
             functions: bits & 4 != 0,
             live: bits & 8 != 0,

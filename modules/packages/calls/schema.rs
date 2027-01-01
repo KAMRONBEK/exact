@@ -1,6 +1,7 @@
 use super::*;
 
 pub const PACKAGE_ID: &str = "@exact/calls";
+pub const WATCHOS: (&str, &[&str]) = (PACKAGE_ID, &["callEvents"]);
 pub const PUSH: &str = "device.calls-push";
 
 pub fn schema() -> ModuleSchema {

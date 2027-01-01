@@ -260,7 +260,7 @@ struct Value<'a> {
     constant: Option<bool>,
     reads: Reads<'a>,
     // The truth value that requires this request to have settled.
-    tests: BTreeSet<(bool, &'a str, Span)>,
+    tests: BTreeSet<(bool, &'a str)>,
 }
 
 impl<'a> Value<'a> {
@@ -298,7 +298,7 @@ struct Kept<'a, 'b> {
     components: super::calls::Calls<'a>,
     lists: crate::repeats::Known<'b, Bindings<'a>, Reads<'a>>,
     calls: BTreeMap<(&'a str, Bindings<'a>, Reads<'a>), Reads<'a>>,
-    warned: BTreeSet<(String, u32)>,
+    warned: BTreeSet<(String, Span)>,
     out: &'b mut Vec<LowerError>,
 }
 
@@ -330,7 +330,7 @@ impl<'a> Kept<'a, '_> {
                     }
                     let yes = self.view(then, scope);
                     let no = self.view(otherwise, scope);
-                    self.condition(test, &yes, &no);
+                    self.condition(cond.span(), test, &yes, &no);
                     reads.extend(yes);
                     reads.extend(no);
                     continue;
@@ -368,7 +368,7 @@ impl<'a> Kept<'a, '_> {
                     let yes = self.view(&some.1, scope);
                     scope.locals.pop();
                     let no = self.view(none, scope);
-                    self.condition(test, &yes, &no);
+                    self.condition(subject.span(), test, &yes, &no);
                     reads.extend(yes);
                     reads.extend(no);
                     continue;
@@ -483,7 +483,7 @@ impl<'a> Kept<'a, '_> {
                 value.tests = value
                     .tests
                     .into_iter()
-                    .map(|(truth, n, s)| (!truth, n, s))
+                    .map(|(truth, n)| (!truth, n))
                     .collect();
             }
             Expr::Binary(op @ (BinOp::And | BinOp::Or), a, b, _) => {
@@ -497,10 +497,10 @@ impl<'a> Kept<'a, '_> {
                     );
                 }
             }
-            Expr::Call(f, args, span) if f == "pending" => {
+            Expr::Call(f, args, _) if f == "pending" => {
                 if let Some(Expr::Ident(n, _)) = args.first() {
                     if scope.values.contains_key(n.as_str()) {
-                        value.tests.insert((false, n, *span));
+                        value.tests.insert((false, n));
                     }
                 }
             }
@@ -515,21 +515,19 @@ impl<'a> Kept<'a, '_> {
                 // A result requires settlement only if every arm that can
                 // produce it requires settlement of the same resource.
                 for (arm, other) in [(&yes, &no), (&no, &yes)] {
-                    for &(truth, name, span) in &arm.tests {
-                        if other.constant == Some(!truth)
-                            || other.tests.iter().any(|&(t, n, _)| t == truth && n == name)
-                        {
-                            value.tests.insert((truth, name, span));
+                    for &(truth, name) in &arm.tests {
+                        if other.constant == Some(!truth) || other.tests.contains(&(truth, name)) {
+                            value.tests.insert((truth, name));
                         }
                     }
                 }
-                for &(branch, name, span) in &test.tests {
+                for &(branch, name) in &test.tests {
                     let other = if branch { &no } else { &yes };
                     if let Some(b) = other.constant {
-                        value.tests.insert((!b, name, span));
+                        value.tests.insert((!b, name));
                     }
                 }
-                self.condition(test, &yes.reads, &no.reads);
+                self.condition(cond.span(), test, &yes.reads, &no.reads);
                 value.reads.extend(yes.reads);
                 value.reads.extend(no.reads);
             }
@@ -560,8 +558,8 @@ impl<'a> Kept<'a, '_> {
         value
     }
 
-    fn condition(&mut self, test: Value<'a>, yes: &Reads<'a>, no: &Reads<'a>) {
-        for (truth, name, span) in test.tests {
+    fn condition(&mut self, span: Span, test: Value<'a>, yes: &Reads<'a>, no: &Reads<'a>) {
+        for (truth, name) in test.tests {
             let (shown, other) = if truth { (yes, no) } else { (no, yes) };
             if shown.contains(name) && !other.contains(name) {
                 self.warn(name, span);
@@ -614,7 +612,7 @@ impl<'a> Kept<'a, '_> {
 
     fn warn(&mut self, res: &str, span: Span) {
         let name = authored(res);
-        if self.warned.insert((name.to_owned(), span.line)) {
+        if self.warned.insert((name.to_owned(), span)) {
             self.out.push(LowerError {
                 id: "lower-keep-gated-by-pending",
                 message: format!(

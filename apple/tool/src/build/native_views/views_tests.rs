@@ -63,7 +63,12 @@ typealias SceneNativeEvent = ExactNativeAction
 }
 final class EditorModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
-    [Editor.tag: Editor.factory(measureAtWidth: { width, props in
+    [Editor.tag: Editor.factory(measureAtWidth: { width, props, context in
+      #if os(macOS)
+        precondition(context === NSAppearance.currentDrawing())
+      #else
+        precondition(context == UITraitCollection.current)
+      #endif
       precondition(props.lines.isEmpty && props.card == ExactId_Card(rawValue: "01"))
       switch width {
       case 1: return (.nan, nil)

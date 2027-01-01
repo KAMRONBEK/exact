@@ -194,16 +194,53 @@ pub(crate) fn table<'a>(plan: &'a Plan, row: &LocalesRow) -> BTreeMap<&'a str, &
     rows.map(|t| (plan.str(t.key), plan.str(t.text))).collect()
 }
 
-pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
+/// A preview reads the same file on first load and after a save. Cold inspection
+/// opens a standalone document without a server and needs its base texts inline.
+pub(crate) fn base_file(plan: &Plan, census: &Census) -> bool {
+    census.development
+        && census.dev_previews
+        && census.fragment.is_none()
+        && census.embed.is_none()
+        && !plan.texts.is_empty()
+        && loads(plan)
+        && !plan.places.is_some_and(|(map, _)| map.language_documents())
+}
+
+pub(crate) fn fetch_base(plan: &Plan) -> String {
+    let url = quote(&format!("/{DIR}/{}.json", plan.str(plan.locales[0].name)));
+    format!("fetch({url}).then(res=>{{if(!res.ok)throw Error(res.status);return res.json()}})")
+}
+
+pub(crate) const COLD_PREVIEW: &str = "if(globalThis.exactSessionCold){document.querySelector('style[data-exact-texts]').disabled=true;return;}";
+
+/// An inline preview waits here. A split shell loads the same table with its opening views.
+pub(crate) fn open_base(plan: &Plan) -> String {
+    format!(
+        concat!(
+            // The retry script looks at its preceding element. Keep the hiding style there
+            // until activation so it cannot mistake an earlier request script for a failed load.
+            "document.currentScript.replaceWith(document.querySelector('style[data-exact-texts]'));",
+            "{cold}let $baseTexts;for(let wait=250;;wait=Math.min(5000,wait*2)){{",
+            "try{{$baseTexts=await {read};break}}",
+            "catch(error){{console.error('Exact texts did not load',error);",
+            "await new Promise(resolve=>setTimeout(resolve,wait));if(!r.isConnected)return;}}}}"
+        ),
+        cold = COLD_PREVIEW,
+        read = fetch_base(plan)
+    )
+}
+
+pub(crate) fn assets(plan: &Plan, census: &Census, assets: &mut BTreeMap<String, Vec<u8>>) {
     if !files(plan) || plan.places.is_some_and(|(map, _)| map.language_documents()) {
         return;
     }
     let formats = (!crate::formats::used(plan).is_empty()).then(|| crate::formats::key(plan));
-    for row in plan.locales.iter().skip(1) {
+    let start = usize::from(!base_file(plan, census));
+    for (i, row) in plan.locales.iter().enumerate().skip(start) {
         let name = format!("{DIR}/{}.json", plan.str(row.name));
         let rows = table(plan, row).into_iter();
         let mut table: BTreeMap<_, Value> = rows.map(|(key, text)| (key, text.into())).collect();
-        if let Some(key) = &formats {
+        if let Some(key) = formats.as_ref().filter(|_| i != 0) {
             table.insert(key, crate::formats::record(plan, row).into());
         }
         assets.insert(name, serde_json::to_vec(&table).unwrap());
@@ -215,19 +252,29 @@ pub(crate) fn ask_whole(root: &str) -> String {
     format!("fetch('{root}{DIR}/'")
 }
 
-fn messages(plan: &Plan, form: Form, js: &mut String) {
+fn messages(plan: &Plan, census: &Census, form: Form, js: &mut String) {
     let base = &plan.locales[0];
     let escapes = plan
         .texts
         .iter()
         .any(|row| plan.str(row.text).contains('\\'));
     // JSON.parse preserves every catalog key, including "__proto__".
-    let rows = quote(&serde_json::to_string(&table(plan, base)).unwrap());
+    let rows = || quote(&serde_json::to_string(&table(plan, base)).unwrap());
     let name = quote(plan.str(base.name));
     // The files of the views lack no key.
-    js.push_str(&match form {
+    let lookup = match form {
         Form::Page => "function $t(l,k,a){const s=$texts[l][k];".into(),
-        Form::Whole => format!("const $baseTexts=JSON.parse({rows}),$texts={{[{name}]:$baseTexts}};function $t(l,k,a){{const t=$texts[l],s=Object.hasOwn(t,k)?t[k]:$baseTexts[k];"),
+        Form::Whole if base_file(plan, census) => {
+            if census.data_regions {
+                js.push_str("const $baseTexts=r.exactBase;delete r.exactBase;");
+            }
+            js.push_str(&format!("const $base={name},$texts={{[$base]:$baseTexts}};"));
+            concat!(
+                "document.querySelector('style[data-exact-texts]')?.remove();",
+                "function $t(l,k,a){const t=$texts[l],s=Object.hasOwn(t,k)?t[k]:$texts[$base][k];"
+            ).into()
+        }
+        Form::Whole => format!("const $baseTexts=JSON.parse({}),$texts={{[{name}]:$baseTexts}};function $t(l,k,a){{const t=$texts[l],s=Object.hasOwn(t,k)?t[k]:$baseTexts[k];",rows()),
         Form::Boot => format!(
             concat!(
                 "/*split-texts{{*/const $T=r.exactTexts;/*}}split-texts*/",
@@ -235,10 +282,11 @@ fn messages(plan: &Plan, form: Form, js: &mut String) {
                 "$texts=/*split-texts{{*/$T?$T.tables:/*}}split-texts*/{{[{name}]:$baseTexts}};",
                 "function $t(l,k,a){{const t=$texts[l],s=Object.hasOwn(t,k)?t[k]:$baseTexts[k];",
             ),
-            rows = rows,
+            rows = rows(),
             name = name,
         ),
-    });
+    };
+    js.push_str(&lookup);
     if plan.texts.iter().any(|row| {
         exact_plan::strings::placeholders(plan.str(row.text))
             .next()
@@ -375,7 +423,7 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         js.push_str(include_str!("locale.js"));
     }
     if slot.is_some() && !plan.texts.is_empty() {
-        messages(plan, form, &mut js);
+        messages(plan, census, form, &mut js);
     } else if slot.is_some() && files(plan) {
         let base = quote(plan.str(plan.locales[0].name));
         js.push_str(&format!("const $texts={{[{base}]:{{}}}};"));
@@ -480,6 +528,10 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         let mut active = slots(plan).map(|i| format!("s{i}===l")).collect::<Vec<_>>();
         if clock {
             active.push("$textsReady===l".into());
+        }
+        // Any table can fall back to the base for a missing message.
+        if base_file(plan, census) {
+            active.push("l===$base".into());
         }
         let active = active.join("||");
         js.push_str(&format!(r#"

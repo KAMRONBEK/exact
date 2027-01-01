@@ -41,7 +41,7 @@ impl Trail {
         tx: &Sender<Action>,
         mut contact: Contact,
     ) {
-        use ContactEdge::{Cancel, Down, Move, Over, Up};
+        use ContactEdge::{Cancel, Down, Early, Move, Over, Up};
         let to = contact.at.client;
         let from = self.last.replace(Some(to));
         let from = from.filter(|_| contact.edge != Down).unwrap_or(to);
@@ -53,6 +53,8 @@ impl Trail {
         let heard = match contact.edge {
             // The engine finds what a press is on, which its later events can keep.
             Down => hears.down || contact.aim.is_some(),
+            // The window tells it.
+            Early => false,
             Move | Over => hears.moves,
             Up => hears.up,
             Cancel => hears.cancel || hears.up,
@@ -478,6 +480,86 @@ fn hover(widget: &Widget, listener: Rc<Listener>, queue: Rc<native::crossing::Qu
         glib::Propagation::Proceed
     });
     widget.add_controller(events);
+}
+
+const SHOWS: &str = "exact-shows";
+
+/// Let a widget of a dialog name the element, which `content` places.
+pub(super) fn show(widget: &Widget, target: Target, content: &Widget) {
+    // SAFETY: `SHOWS` holds this pair written and read only on this GTK thread.
+    unsafe { widget.set_data(SHOWS, (target, content.downgrade())) }
+}
+
+/// The element at or around a widget, and the widget that places it.
+fn shown(hit: &Widget) -> Option<(Target, Widget)> {
+    std::iter::successors(Some(hit.clone()), WidgetExt::parent).find_map(|widget| {
+        // SAFETY: As in `show`. The value is copied before GTK can drop it.
+        let dialog = unsafe {
+            let shows = widget.data::<(Target, glib::WeakRef<Widget>)>(SHOWS);
+            shows.map(|shows| shows.as_ref().clone())
+        };
+        match dialog {
+            Some((target, content)) => Some((target, content.upgrade()?)),
+            None => Some((native::target(&widget)?, widget)),
+        }
+    })
+}
+
+/// Tell the engine of each press in the window of `widget` before a gesture of any element hears
+/// it. The engine finds the listeners, because GTK sends a disabled widget nothing and holds a
+/// fixed box outside the element that it is written in.
+pub(super) fn hear_early(
+    widget: &Widget,
+    queue: &Rc<native::crossing::Queue>,
+    tx: &Sender<Action>,
+) {
+    if queue.early.get() {
+        return;
+    }
+    let (queue, tx) = (queue.clone(), tx.clone());
+    let attach = move |widget: &Widget| {
+        let Some(root) = widget.root().filter(|_| !queue.early.replace(true)) else {
+            return;
+        };
+        let events = gtk4::EventControllerLegacy::new();
+        events.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let tx = tx.clone();
+        events.connect_event(move |events, event| {
+            if let Some((target, contact)) = events.widget().and_then(|root| early(&root, event)) {
+                let _ = tx.send(Action::Contact(target, Box::new(contact)));
+            }
+            glib::Propagation::Proceed
+        });
+        root.add_controller(events);
+    };
+    if widget.is_mapped() {
+        attach(widget);
+    } else {
+        widget.connect_map(attach);
+    }
+}
+
+fn early(root: &Widget, event: &gdk::Event) -> Option<(Target, Contact)> {
+    let begins = match event.downcast_ref::<gdk::ButtonEvent>() {
+        Some(button) => {
+            event.event_type() == gdk::EventType::ButtonPress
+                && button.button() == gdk::BUTTON_PRIMARY
+        }
+        None => {
+            event.event_type() == gdk::EventType::TouchBegin
+                && event
+                    .downcast_ref::<gdk::TouchEvent>()
+                    .is_some_and(|touch| touch.is_emulating_pointer())
+        }
+    };
+    if !begins {
+        return None;
+    }
+    let hit = gesture::pick(root, event, gtk4::PickFlags::INSENSITIVE)?;
+    let (target, widget) = shown(&hit)?;
+    let contact = forms::contact(&widget, event)?;
+    let edge = ContactEdge::Early;
+    Some((target, Contact { edge, ..contact }))
 }
 
 #[cfg(test)]

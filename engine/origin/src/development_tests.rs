@@ -53,6 +53,19 @@ pub(super) fn compiled_from(source: &str) -> (tempfile::TempDir, contract::Compi
 }
 
 #[test]
+fn only_a_reader_selected_for_resource_pages_opens_a_cursor_resource() {
+    let source = NOTES.replace(
+        "  state draft",
+        "  resource rows = read(c) pages c: string next p => some(p) limit 2 as shape string\n  state draft",
+    );
+    let (_dir, app) = compiled_from(&source);
+    let open = |links: CollectionLinks| links.decode(&app.envelope, Admission::Open);
+    assert!(open(CollectionLinks::FLAT).is_err());
+    let selected = CollectionLinks::for_admitted_plan(&app.plan);
+    assert_eq!(open(selected).unwrap().plan().resource_pages.len(), 1);
+}
+
+#[test]
 fn paged_collection_window_loads_the_new_slot_after_the_original_code() {
     let (_dir, app) = compiled();
     let opened = CollectionPlan::decode_flat(&app.envelope, Admission::Open).unwrap();

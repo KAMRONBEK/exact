@@ -14,7 +14,8 @@ pub(super) fn without_script(what: &str) -> String {
 
 /// The sources that share the client, after the refusal of an app whose window cannot keep it.
 pub(super) fn sources(root: &Path, plan: &exact_plan::Plan) -> Result<Vec<String>, String> {
-    let sources = contract::Manifest::read(root)?.data_actor();
+    let manifest = contract::Manifest::read(root)?;
+    let sources = manifest.data_actor();
     if sources.is_empty() {
         return Ok(sources);
     }
@@ -24,33 +25,33 @@ pub(super) fn sources(root: &Path, plan: &exact_plan::Plan) -> Result<Vec<String
     if api::services::sends(plan) {
         return Err(without_script("live activities"));
     }
-    let beside = if exact_static_web::rust_snapshot::package(root)
-        .map_err(|e| e.detail)?
-        .is_some()
-    {
-        "`rust.module`"
-    } else if api::documents::read(root, plan)?.is_some() {
-        "a document store"
-    } else if exact_core_plan::native_tables::plan_uses_transfers(plan) {
-        "drag and drop"
-    } else if !root.join("app.ts").is_file() {
+    if manifest.json.pointer("/rust/module").is_some() {
+        return Err(refusal("`rust.module`"));
+    }
+    if !root.join("app.ts").is_file() {
         return Err("`dataActor` in app.json shares the state of app.ts. Add app.ts, or remove `dataActor`.".into());
-    } else {
-        return Ok(sources);
-    };
-    Err(refusal(beside))
+    }
+    Ok(sources)
 }
 
 pub(super) fn compile(
     map: &contract::SourceMap,
     plan: &exact_plan::Plan,
     actor: &[String],
+    store: Option<&api::documents::Binding>,
     code: Option<&exact_library_build::DesktopAppCode>,
     release: bool,
 ) -> Result<Vec<u8>, String> {
-    let native = code.map_or(&[][..], |code| &code.owned);
+    let stored = store.map_or(&[][..], |store| &store.sources);
+    if let Some(name) = actor.iter().find(|name| stored.contains(name)) {
+        return Err(format!(
+            "`dataActor` in app.json names `{name}`, which the document store answers. Remove `{name}` from `dataActor`."
+        ));
+    }
+    let owned = code.map_or(&[][..], |code| &code.owned);
+    let native = &[stored, owned].concat();
     if let Some((name, code)) = code.and_then(|code| {
-        let name = actor.iter().find(|name| native.contains(name))?;
+        let name = actor.iter().find(|name| owned.contains(name))?;
         Some((name, code))
     }) {
         return Err(format!(

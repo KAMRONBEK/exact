@@ -282,6 +282,43 @@ pub(crate) fn arms<'a>(key: &str, locale: &str, text: &'a str) -> Arms<'a> {
     out
 }
 
+/// Changed table entries when the same checked calls and selector still apply (LLP 1060 §3).
+pub fn message_edits<'a>(
+    key: &str,
+    locale: &str,
+    before: &'a str,
+    after: &'a str,
+) -> Option<Vec<(String, &'a str, &'a str)>> {
+    let signature = |message: Message<'a>| {
+        let mut names = message.placeholders();
+        names.sort_unstable();
+        names.dedup();
+        let selector = match message {
+            Message::Simple(_) => None,
+            Message::Match {
+                selector, number, ..
+            } => Some((selector, number)),
+        };
+        (names, selector)
+    };
+    if signature(compile_message(before).ok()?) != signature(compile_message(after).ok()?) {
+        return None;
+    }
+    let old = arms(key, locale, before);
+    let new = arms(key, locale, after);
+    // The tests also name each selected arm. The remaining entry always has the original key.
+    if old.tests != new.tests {
+        return None;
+    }
+    Some(
+        old.texts
+            .into_iter()
+            .zip(new.texts)
+            .filter_map(|((key, from), (_, to))| (from != to).then_some((key, from, to)))
+            .collect(),
+    )
+}
+
 /// The value that a message chooses by: a local with the value, one with its absolute value for
 /// a plural, and whether it is a string already.
 pub(crate) struct Selector {

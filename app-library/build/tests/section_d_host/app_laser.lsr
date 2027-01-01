@@ -292,7 +292,7 @@ fn on_http(edit app: App, call: u64, tag: u64, ctx: u64, reply: HttpReply):
 
 fn on_main(handles: PlatformHandles, tag: u64, ctx: u64) -> u64:
 	assert tag != 2
-	return u64(handles.platform_kind) + handles.android_application + handles.android_activity + handles.java_vm + handles.class_loader + handles.ios_window_scene + handles.ios_window + handles.ios_view_controller + handles.macos_window + handles.windows_hwnd + handles.linux_gtk_window
+	return u64(handles.platform_kind) + handles.android_application + handles.android_activity + handles.java_vm + handles.class_loader + handles.ios_window_scene + handles.ios_window + handles.ios_view_controller + handles.macos_window + handles.windows_hwnd + handles.linux_gtk_window + handles.watchos_application + handles.watchos_device
 
 fn on_platform(edit app: App, call: u64, tag: u64, ctx: u64, result: u64, ok: bool):
 	if tag == 2:

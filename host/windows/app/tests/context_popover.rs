@@ -110,7 +110,7 @@ fn seeded_a_menu_stands_at_the_layout_pixel_under_the_pointer() {
             assert_eq!(menu.down, (at.1, Edge::Near));
             assert_eq!(menu.beside, None);
             // A press on the element closes the menu and still counts there.
-            assert_eq!((menu.opener.w, menu.opener.h), (0, 0));
+            assert_eq!(menu.buttons, []);
         }
     }
 }

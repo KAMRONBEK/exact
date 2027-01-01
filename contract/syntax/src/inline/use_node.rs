@@ -204,7 +204,7 @@ pub(super) fn inline_use(
     ctx.depth -= 1;
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
-    let mut body = finish_use(name, node.span(), &prepared.resources, body, ctx);
+    let mut body = finish_use(body, ctx);
     if let Some(call) = prepared.call {
         ctx.end_call(call, &body);
     }
@@ -228,20 +228,7 @@ pub(super) fn inline_use(
 }
 
 #[inline(never)]
-fn finish_use(
-    name: &str,
-    span: crate::Span,
-    resources: &subst::Resources,
-    mut body: Vec<Node>,
-    ctx: &mut Ctx<'_>,
-) -> Vec<Node> {
-    if let Some(resource) = resources.row_operation.as_ref().and_then(|op| op.get()) {
-        ctx.refuse(
-            "syntax-child-request-place",
-            format!("For outcome matching or refresh of `{resource}`, declare a list resource in the root. In `{name}`, read the row’s status with `pending`, `failed` or `failure`."),
-            span,
-        );
-    }
+fn finish_use(mut body: Vec<Node>, ctx: &mut Ctx<'_>) -> Vec<Node> {
     if let Some(visit) = ctx
         .route_entry
         .as_ref()
@@ -839,7 +826,6 @@ fn prepare_use<'a>(
                     span: r.span,
                 }),
                 gate: r_gate,
-                tests_idle: r.tests_idle,
                 shape: r.shape.clone(),
                 placeholder: r
                     .placeholder
@@ -894,7 +880,6 @@ fn prepare_use<'a>(
             action_bindings.push((r.name.clone(), action_lookup));
         }
     } else if let Some(row) = ctx.request_row(c).filter(|_| !data_resources.is_empty()) {
-        lifted_resources.row_operation = Some(Default::default());
         let capture = format!("@capture:{n}:row");
         captures.push((
             Param {

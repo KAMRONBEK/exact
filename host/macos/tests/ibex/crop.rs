@@ -189,3 +189,241 @@ fn ios() -> Result<()> {
     check(server);
     Ok(())
 }
+
+fn attachment_files(dir: &Path) -> Result<()> {
+    let module = dir.join("modules/outbox");
+    fs::create_dir_all(module.join("macos"))?;
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  requires fs.write\n  async inspectPhoto() -> number\n",
+    )?;
+    fs::write(
+        module.join("macos/Outbox.swift"),
+        r#"import ExactAppModules
+import ExactModules
+import Foundation
+
+final class OutboxModule: ExactModule {
+  func inspectPhoto(context: CallContext, args: LocalOutbox_InspectPhotoArgs) async throws -> Double {
+    let files = FileManager.default
+    let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                appropriateFor: nil, create: false)
+    let mail = support.appendingPathComponent(Bundle.main.bundleIdentifier!)
+      .appendingPathComponent("data/mail")
+    let folder = mail.appendingPathComponent("outbox")
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    let copy = folder.appendingPathComponent("part")
+    try files.copyItem(at: mail.appendingPathComponent("photo.jpg"), to: copy)
+    let size = try copy.resourceValues(forKeys: [.fileSizeKey]).fileSize
+    let input = try FileHandle(forReadingFrom: copy)
+    defer { try? input.close() }
+    try input.seek(toOffset: 1024)
+    guard let part = try input.read(upToCount: 64), part.count == 64 else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    try part.write(to: copy, options: .atomic)
+    try input.seek(toOffset: 1024)
+    guard try input.read(upToCount: 64) == part, try Data(contentsOf: copy) == part else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    try files.removeItem(at: folder)
+    return Double(size ?? 0)
+  }
+}
+"#,
+    )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "builds a Mac collection and transfers a photo over loopback"]
+fn collection_attachment() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut server = Server::new();
+    attachment_files(dir.path())?;
+    let id = format!("dev.exact.attachment-{}", std::process::id());
+    fs::write(
+        dir.path().join("app.json"),
+        serde_json::json!({
+            "app": {"id": id, "name": "Attachment"},
+            "packages": [PACKAGE_ID, "local/outbox"],
+            "grants": ["fs.write", "clipboard.write", "fs.read app:/data/mail"]
+        })
+        .to_string(),
+    )?;
+    fs::write(dir.path().join("app.contract"), r##"use inspectPhoto from "local/outbox"
+use resizeImage, ResizedImage from "VISION"
+
+type Message = {
+  id: string,
+  sent: number,
+}
+
+collection messages: Message key id origin:
+  order (sent desc)
+
+component App:
+  mutation downloaded as shape number then inspect
+  mutation measured as shape number then first
+  mutation progress as shape number then last
+  mutation complete as shape number then shrink
+  mutation small as shape ResizedImage
+  mutation done as shape number
+  action start:
+    send downloaded = download()
+  action inspect:
+    send measured = inspectPhoto()
+  action first:
+    if (measured ?? 0) == (downloaded ?? 0):
+      send progress = sendPart(0, 1024)
+  action last:
+    send complete = sendPart(progress ?? 0, downloaded ?? 0)
+  action shrink:
+    send small = resizeImage(image="app:/data/mail/photo.jpg", maxSide=80)
+  action copy:
+    copyImage("#photo")
+    send done = upload(small?.path ?? "")
+  task boot mount:
+    after(1, start)
+  view:
+    column:
+      list virtualized=true height=200 estimated-item-height=36:
+        for message in messages:
+          row height=36:
+            text message.id
+      if !pending(messages) && (downloaded ?? 0) > 0:
+        link href="/photo" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/photo.jpg"], names=["Photo.jpg"]):
+          image "app:/data/mail/photo.jpg" id="photo" alt="Photo" width=120 height=160
+        if (done ?? 0) == 200:
+          text "Sent" testId="sent"
+        if (small?.size ?? 0) > 0:
+          button "Copy" press=copy testId="copy"
+        text `${complete ?? progress ?? 0} of ${downloaded ?? 0}`
+"##.replace("VISION", PACKAGE_ID))?;
+    fs::write(dir.path().join("app.ts"), r#"import { fetch } from "exact:http";
+export const grants = "net.fetch ORIGIN\nfs.write app:/data/mail\nfs.read app:/data/mail\nfs.read app:/tmp/picked";
+const path = "app:/data/mail/photo.jpg";
+export function download(): number {
+  const reply = fetch("ORIGIN/photo", { exactBodyTo: path });
+  if (!reply.exactBodyTo) throw new Error("Download failed");
+  return reply.exactBodyTo.bytes;
+}
+export function sendPart(start: number, end: number): number {
+  const url = "ORIGIN/part/" + start;
+  const options = { method: "PUT", exactBodyFrom: { path, start, end } };
+  let reply = fetch(url, options);
+  if (reply.status === 503) reply = fetch(url, options);
+  if (reply.status !== 200) throw new Error("Upload failed");
+  return end;
+}
+export function upload(path: string): number {
+  return fetch("ORIGIN/preview", { method: "PUT", exactBodyFrom: path }).status;
+}
+"#.replace("ORIGIN", &server.origin))?;
+    let product = exact_macos::build_app(
+        dir.path(),
+        &exact_macos::MacosBuildOptions {
+            unsigned: true,
+            release: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let reads = product
+        .bundle
+        .join("Contents/Resources/ExactDragReads.json");
+    assert_eq!(
+        serde_json::from_slice::<Vec<String>>(&fs::read(reads)?)?,
+        ["app:/data/mail"]
+    );
+    let mut child = std::process::Command::new(product.executable)
+        .args(["--exact-exit-after-probe", "--exact-probe"])
+        .arg(dir.path().join("probe.json"))
+        .args([
+            "--exact-script",
+            "wait-for:copy:30000;press:copy;wait-for:sent:20000",
+        ])
+        .env("CFFIXED_USER_HOME", dir.path())
+        .env("TMPDIR", dir.path())
+        .args(["--exact-background", "--exact-origin-dir"])
+        .arg(dir.path().join("store"))
+        .spawn()?;
+    let mut paths = Vec::new();
+    for (status, data) in [
+        (200, SIDEWAYS),
+        (503, &[]),
+        (200, &[]),
+        (200, &[]),
+        (200, &[]),
+    ] {
+        let Some((path, mut socket)) = server.next_within(Duration::from_secs(20)) else {
+            break;
+        };
+        paths.push(path);
+        Server::answer(&mut socket, status, data);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(25);
+    while paths.len() == 5 && child.try_wait()?.is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if child.try_wait()?.is_none() {
+        child.kill()?;
+    }
+    let status = child.wait()?;
+    assert_eq!(
+        paths,
+        ["/photo", "/part/0", "/part/0", "/part/1024", "/preview"]
+    );
+    let probe: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join("probe.json"))?)?;
+    assert!(status.success(), "{status}: {probe}");
+    assert_eq!(probe["script"]["missed"], serde_json::json!([]), "{probe}");
+    assert_eq!(body(&server, 1), &SIDEWAYS[..1024]);
+    assert_eq!(body(&server, 2), &SIDEWAYS[..1024]);
+    assert_eq!(body(&server, 3), &SIDEWAYS[1024..]);
+    assert_eq!(jpeg(&body(&server, 4)).0, (60, 80));
+    Ok(())
+}
+
+#[test]
+fn collection_copy_needs_a_grant_and_local_storage() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let plan = contract::compile(
+        r##"component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    button "Copy" id="chart" press=copy
+"##,
+    )
+    .unwrap();
+    let check = |account| {
+        exact_macos::admit::check_macos_product(&plan, dir.path(), None, true, account, true, true)
+    };
+    let write = |grants: &[&str]| {
+        fs::write(
+            dir.path().join("app.json"),
+            serde_json::json!({
+                "app": {"id": "org.example.copy", "name": "Copy"},
+                "grants": grants
+            })
+            .to_string(),
+        )
+    };
+    write(&[])?;
+    let missing = check(false).unwrap_err();
+    assert!(
+        missing
+            .iter()
+            .any(|f| f.message.contains("clipboard.write")),
+        "{missing:?}"
+    );
+    write(&["clipboard.write"])?;
+    check(false).unwrap();
+    let account = check(true).unwrap_err();
+    assert!(
+        account.iter().any(|f| f.message.contains("Use copyImage")),
+        "{account:?}"
+    );
+    Ok(())
+}

@@ -48,7 +48,8 @@ final class GalleryModule: ExactModule {
     }
     try Task.checkCancellation()
     do {
-      try await PHPhotoLibrary.shared().performChanges {
+      // Photos runs this off the main actor.
+      try await PHPhotoLibrary.shared().performChanges { @Sendable in
         PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
       }
       return "saved"

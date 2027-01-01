@@ -138,6 +138,7 @@ pub(crate) fn field_kind(action: &FieldAction) -> EventKind {
         Hover(..) => EventKind::Hover,
         #[cfg(feature = "contact-input")]
         Contact(contact) => match contact.edge {
+            exact_engine_api::ContactEdge::Early => EventKind::Pointerdowncapture,
             exact_engine_api::ContactEdge::Down => EventKind::Pointerdown,
             exact_engine_api::ContactEdge::Move | exact_engine_api::ContactEdge::Over => {
                 EventKind::Pointermove

@@ -1,0 +1,5 @@
+component App:
+  resource report = probeProviders() as shape string
+  view:
+    column:
+      text report testId="providers"

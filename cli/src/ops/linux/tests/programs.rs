@@ -81,10 +81,8 @@ fn seeded_a_window_with_compiled_code_links_each_part_that_the_app_needs() {
             }
             let (names, _) = app_code_host(&app, &plan, signed).unwrap();
             let linked = closure(&host, &names);
-            // The window of an app with signed updates draws the `aside` in the page.
-            let drawn = |name: &str| signed && name == "custom-sidebar";
             for name in parts(&app, &plan).iter().map(feature).chain(*wanted) {
-                assert_eq!(linked.contains(name), !drawn(name), "{name}: {names:?}");
+                assert!(linked.contains(name), "{name}: {names:?}");
             }
             if wanted.is_none() {
                 let idle = ["custom-sidebar", "orientation", "popover-commands"];

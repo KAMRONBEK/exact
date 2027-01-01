@@ -529,6 +529,7 @@ pub(super) fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagno
         }
         error => vec![refused(error.to_string(), None)],
     };
+    found.iter_mut().for_each(contract::budget::from_host);
     explain_shapes(&request.cwd, "macos", &mut found);
     found
 }

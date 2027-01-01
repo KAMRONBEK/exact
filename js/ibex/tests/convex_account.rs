@@ -920,6 +920,8 @@ fn a_convex_resume_ends_with_a_sign_out_or_another_sign_in() {
             let signed_in = next == "signIn";
             assert_eq!(w.live().len(), usize::from(signed_in), "{before} {next}");
             assert_eq!(w.kept().is_some(), signed_in, "{before} {next}");
+            let revoked = w.http.heard.lock().unwrap().contains(&"sign-out".into());
+            assert_eq!(revoked, !signed_in, "{before} {next}");
             assert!(w.saw("Ok(Bool(false))"), "{before} {next}");
             for c in w.connections.values().filter(|c| !c.closed) {
                 assert_eq!(c.tokens(), [w.issued.last().unwrap()], "{before} {next}");
@@ -927,6 +929,61 @@ fn a_convex_resume_ends_with_a_sign_out_or_another_sign_in() {
             assert_eq!(w.actor.take_diagnostics(), []);
         }
     }
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_HTTP"]
+fn a_convex_resume_takes_an_empty_text_for_no_token() {
+    let mut w = World::of(App::Http);
+    let kept = ("convex.refresh".into(), String::new());
+    w.store.items.lock().unwrap().extend([kept]);
+    w.restart();
+    assert!(w.saw("Ok(Bool(false))"));
+    assert_eq!(w.http.exchanges(), 0);
+    assert_eq!(w.actor.take_diagnostics(), []);
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
+fn a_convex_sign_out_during_a_resume_ends_the_session() {
+    for answers in [true, false] {
+        let mut w = World::new();
+        w.sign_in();
+        w.network = Network::Down;
+        w.restart();
+        w.start("signOut", &[]);
+        assert_eq!(w.kept(), None, "{answers}");
+        if answers {
+            w.network = Network::Up;
+        }
+        w.advance(3000.);
+        assert_eq!(w.session_ended, answers);
+        assert!(w.live().is_empty(), "{answers}");
+        assert_eq!(w.actor.next_timer_ms(), None, "{answers}");
+        assert!(!w.saw(SIGNED_IN));
+        assert_eq!(w.actor.take_diagnostics(), []);
+    }
+}
+
+/// The device kept the token readable until the restore had read it.
+#[test]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
+fn a_convex_sign_out_during_a_resume_needs_no_second_read() {
+    let mut w = World::new();
+    w.sign_in();
+    w.network = Network::Down;
+    w.restart();
+    *w.store.unavailable.lock().unwrap() = true;
+    w.network = Network::Up;
+    w.start("signOut", &[]);
+    w.advance(3000.);
+    assert!(w.session_ended);
+    assert!(
+        w.saw("EUNAVAILABLE_LOCKED"),
+        "the device still has the token"
+    );
+    assert!(w.live().is_empty());
+    assert_eq!(w.actor.take_diagnostics(), []);
 }
 
 #[test]

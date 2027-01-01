@@ -506,6 +506,8 @@ impl Sources for Standard {
     }
     #[cfg(feature = "standard")]
     const TEXT_EXPORT: bool = true;
+    #[cfg(feature = "standard")]
+    const DROPS: bool = true;
 
     #[cfg(feature = "standard")]
     fn output_manifest(&self) -> Option<&str> {

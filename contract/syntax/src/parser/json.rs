@@ -9,6 +9,13 @@ const MAX_JSON_DEPTH: usize = 128;
 /// The longest reply that a test can write. A test of a full list needs all its rows.
 pub(super) const MAX_REPLY: usize = 8 << 20;
 
+#[derive(Clone, Copy)]
+enum Literal {
+    Json,
+    Expected,
+    Clock,
+}
+
 impl Parser<'_> {
     pub(super) fn fetch_filter(&mut self, word: &str) -> R<(String, Option<String>)> {
         let prefix = self.launch_str(word, "the URL prefix a fetch starts with")?;
@@ -296,14 +303,28 @@ impl Parser<'_> {
     /// brackets may span lines. `expected` keeps a number as written.
     pub(super) fn json_value(&mut self, expected: bool) -> R<String> {
         let mut out = String::new();
-        self.json_value_into(&mut out, expected, 0)?;
+        let kind = if expected {
+            Literal::Expected
+        } else {
+            Literal::Json
+        };
+        self.json_value_into(&mut out, kind, 0)?;
+        Ok(out)
+    }
+
+    pub(super) fn clock_literal(&mut self) -> R<String> {
+        let mut out = String::new();
+        self.json_value_into(&mut out, Literal::Clock, 0)?;
         Ok(out)
     }
 
     /// Append one JSON value to `out`, `depth` brackets inside the outermost.
-    fn json_value_into(&mut self, out: &mut String, expected: bool, depth: usize) -> R<()> {
+    fn json_value_into(&mut self, out: &mut String, kind: Literal, depth: usize) -> R<()> {
         let token = self.next();
         match token.kind {
+            TokenKind::Punct("{") if matches!(kind, Literal::Clock) => {
+                return Err(clock_expected(token.span));
+            }
             TokenKind::Punct(open @ ("{" | "[")) => {
                 if depth >= MAX_JSON_DEPTH {
                     return Err(SyntaxError {
@@ -331,19 +352,20 @@ impl Parser<'_> {
                         out.push(':');
                         self.skip_newlines();
                     }
-                    self.json_value_into(out, expected, depth + 1)?;
+                    self.json_value_into(out, kind, depth + 1)?;
                     self.skip_newlines();
                 }
                 out.push_str(close);
             }
             TokenKind::Str(s) => out.push_str(&json_string(&s)),
-            TokenKind::Number(_) if expected => out.push_str(self.number_spelling(token.span)),
+            TokenKind::Number(_) if matches!(kind, Literal::Expected) => out.push_str(self.number_spelling(token.span)),
             TokenKind::Number(n) => out.push_str(&format!("{n}")),
             TokenKind::Punct("-") if matches!(self.peek_kind(), TokenKind::Number(_)) => {
                 out.push('-');
-                self.json_value_into(out, expected, depth)?;
+                self.json_value_into(out, kind, depth)?;
             }
             TokenKind::Ident(w) if w == "true" || w == "false" || w == "null" => out.push_str(&w),
+            _ if matches!(kind, Literal::Clock) => return Err(clock_expected(token.span)),
             other => {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
@@ -356,6 +378,14 @@ impl Parser<'_> {
             }
         }
         Ok(())
+    }
+}
+
+fn clock_expected(span: Span) -> SyntaxError {
+    SyntaxError {
+        id: "syntax-expected-step",
+        message: "`clock until state` takes a string, a number, true, false or null, or a list of these values".into(),
+        span,
     }
 }
 

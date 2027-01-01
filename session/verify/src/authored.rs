@@ -10,7 +10,7 @@ use std::time::Instant;
 pub fn read(
     app: &Path,
     platform: Option<&'static str>,
-    plan: &exact_plan::Plan,
+    suite: &test_driver::SuitePlan,
 ) -> Result<Vec<TestDecl>, crate::Refusal> {
     use crate::Refusal;
     let file = Path::new("app.test.contract");
@@ -29,7 +29,7 @@ pub fn read(
             refused(error.to_string())
         }
     })?;
-    test_driver::check_calls(&tests, app, mode, Some(plan)).map_err(refused)?;
+    test_driver::check_calls(&tests, app, mode, suite.shared_plan()).map_err(refused)?;
     Ok(tests)
 }
 

@@ -481,6 +481,12 @@ reuses Settings and waits for the new release to become healthy.
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.
 
+A local collection drains committed clipboard writes from the engine of
+its window. Text and picture commands share their order. A picture
+identifies the mounted node and generation so the AppKit writer can
+discard a stale capture. The builder checks `clipboard.write` before
+linking the writer. Account windows refuse both commands.
+
 The Origin session has no field submit entry. Both `exact check macos` and
 `exact build macos` report each field's `submit` handler and suggest moving
 the action to a button's `press` handler.
@@ -684,7 +690,7 @@ release window and a virtualized list on the worker.
 
 4. **Layer-backed bitmap-free AppKit views + `Revision::replaces` recycling + responsive scrolling safety:**
    - **AppKit-safe layer model (Slice 1):** Every materialized node is a flipped (`isFlipped = true`), layer-backed `NSView` (`wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`). Non-custom uniform boxes (`Paint` with uniform background/border/continuous corner radius/opacity) override `wantsUpdateLayer -> true` and configure `layer.backgroundColor`, `layer.borderWidth`, `layer.borderColor`, `layer.cornerRadius`, `layer.cornerCurve = .continuous` (`.circular` where two continuous corners with a border do not fit on an edge, because Core Animation then draws straight lines outside the curve in an image), and `layer.maskedCorners` inside `CATransaction.setDisableActions(true)` without implementing `draw(_:)` (avoiding `CGContext` backing bitmaps on ordinary boxes while keeping native `NSView` subviews, z-ordering, hit-testing, and `NSAccessibility` 100% AppKit-compliant!). Per-side borders / uneven radii use `CAShapeLayer` or a dedicated `draw(_:)` subclass.
-   - Plans with dashed or dotted edges link the shared Apple stroke painter. A change to the pattern alone invalidates the retained border, including when the last patterned edge becomes solid. Fit the strokes to the current bounds and raster widths. In `border_patterns_on_appkit`, count ink transitions on all four sides of a rounded box and on a divider before and after it widens. A solid control has no gaps.
+   - Plans with dashed or dotted edges link the shared Apple stroke painter. A change to the pattern alone invalidates the retained border, including when the last patterned edge becomes solid. Fit the strokes to the current bounds and raster widths. When the window changes screens, update the backing scale of every edge and its wedge mask, including on solid borders. In `border_patterns_on_appkit`, count ink transitions on all four sides of a rounded box and on a divider before and after it widens. A solid control has no gaps.
    - Labels, images, videos and fields share the box renderer's border geometry. Use the full box for paint. For a visible stroke narrower than one device pixel, draw one pixel or half the available span, whichever is smaller. Preserve wider strokes. Keep the authored width until layout supplies bounds. Refit edges and corners on resize, window attachment and backing scale changes, including for shaped labels. Lay out label text and selectable paragraphs inside the padding and border. Clip glyphs and inline link targets to this content box. Painted labels without insets keep their centered placement. Keep uniform paint on the backing layer. Draw separate edges above the content, including after an image moves between its own view and a backdrop. A painted label can reuse its glyph bitmap when only the border or background color changes. The scroll action tests recolor a one-point underline and check that the same edge layer shows the new color over the same glyphs. Widen the label from 72 to 96 points and check that the edge follows it. Recycling detaches the edge. Adding or removing the paint can change glyph placement and still requires a fresh draw. Clear stale edges and masks before displaying different content. The list video exercise checks the bottom two device pixels at 2× on a playing and paused clip, a symbol and a label. It checks an unmarked row after scrolling and the first visible clip after remount.
    - A box or text view with a background transition reads the destination in `updateLayer()` after AppKit coalesces pending display work. Use the backing layer or its separate fill, including the shape layer for per-corner radii. Keep the initial paint immediate and reverse from the displayed color. Reuse clears the previous generation’s timing and fill history. A transform row can enable or cancel a background transition without changing the paint. Reconfigure the box or label whenever either the old or new policy includes the background.
    - **Dynamic macOS environment updates:** Handle `viewDidChangeBackingProperties()` (updating `contentsScale` on every view/shape/text layer across Retina/non-Retina displays) and `viewDidChangeEffectiveAppearance()` (re-resolving `CGColor` light/dark pairs and accent colours on Dark Mode switches without an engine turn!).
@@ -2628,7 +2634,9 @@ object or a live session on the worker.
 
 Each standalone window can put one `beforeunload` listener on a
 permanent root view. Close consults only that window's session. Quit reviews
-live sessions in creation order, including hidden windows. Approval advances
+the sessions live at the start of review in creation order, including hidden
+windows. Skip retired sessions and leave windows opened during a deferred
+review out of that attempt. Approval advances
 to the next session without closing a window. Cancellation ends the review.
 A second Quit cannot restart a pending review. While a window decides,
 ignore Close and `close()` in other windows. Dismiss sheets on all windows

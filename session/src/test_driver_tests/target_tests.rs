@@ -704,3 +704,103 @@ test "reply":
     // A browser lets a page open one for a moment after the press.
     assert_eq!(failed(&on(&dir, None, &["web"])), Vec::<String>::new());
 }
+
+#[test]
+fn a_tool_is_checked_only_on_a_target_that_runs_the_case() {
+    let tests = r#"test "mac" on macos:
+  call tool "macOnly" with {}
+test "shared":
+  expect text "impl" == "shared"
+"#;
+    let dir = app(tests, &[]);
+    for targets in [&[][..], &["web"]] {
+        let out = on(&dir, None, targets);
+        assert!(
+            out.text.ends_with("2 tests, 0 failed, 1 unknown"),
+            "{:?}",
+            out.findings
+        );
+        let rows = &out.result["tests"];
+        assert!(rows[0]["unknown"].as_str().unwrap().contains("macos"));
+        assert!(!rows[1]["inputs"].as_array().unwrap().is_empty());
+    }
+    let out = on(&dir, None, &["macos"]);
+    assert!(out.findings[0]
+        .message
+        .contains("no declared tool \"macOnly\""));
+}
+
+#[test]
+fn a_module_alias_must_name_one_call_across_the_app() {
+    let dir = Dir::fresh().unwrap();
+    let write = |path, text: &str| std::fs::write(dir.0.join(path), text).unwrap();
+    std::fs::create_dir_all(dir.0.join("modules/desk")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.desk","name":"Desk"},"packages":["local/desk"]}"#,
+    );
+    write(
+        "modules/desk/module.contract",
+        "module:\n  async captureScreens() -> bool\n  async releaseScreens() -> bool\n",
+    );
+    write(
+        "app.contract",
+        r#"use captureScreens as snap from "local/desk"
+use Clear from "./Clear.contract" by platform
+component App:
+  mutation taken as shape bool
+  action take:
+    send taken = snap()
+  view:
+    column:
+      button "Take" press=take testId="take"
+      Clear()
+"#,
+    );
+    let clear = r#"use releaseScreens as snap from "local/desk"
+component Clear:
+  mutation released as shape bool
+  action clear:
+    send released = snap()
+  view:
+    button "Clear" press=clear
+"#;
+    let case = r#"test "by alias":
+  answer call "snap" with true
+  tap "take"
+  expect sent snap times == 1
+"#;
+    write("Clear.windows.contract", clear);
+    write(
+        "Clear.contract",
+        &clear.replace("releaseScreens", "captureScreens"),
+    );
+    let windows = |steps: &str| {
+        write("app.test.contract", steps);
+        on(&dir, None, &["windows"])
+    };
+    let outcome = windows(case);
+    let why = &outcome.findings[0].message;
+    for word in [
+        "2:3",
+        "ambiguous",
+        "snap",
+        "captureScreens",
+        "releaseScreens",
+    ] {
+        assert!(why.contains(word), "{why}");
+    }
+    let sent = windows(&case.replacen("snap", "captureScreens", 1));
+    let why = &sent.findings[0].message;
+    assert!(why.contains("4:3") && why.contains("ambiguous"), "{why}");
+    let export = windows(&case.replace("snap", "captureScreens"));
+    assert_eq!(
+        export.text, "windows: 1 tests, 0 failed",
+        "{:?}",
+        export.findings
+    );
+
+    write("app.test.contract", case);
+    let shared = on(&dir, None, &[]);
+    assert_eq!(shared.text, "1 tests, 0 failed", "{:?}", shared.findings);
+}

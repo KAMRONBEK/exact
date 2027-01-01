@@ -253,8 +253,17 @@ fn main() {
         println!("cargo:rustc-cfg=exact_show_picker");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_names_issuers)");
-    if !no_std && (development || enabled("IOS_DEVELOPMENT") || enabled("CORE_DEVELOPMENT")) {
+    let names_issuers =
+        !no_std && (development || enabled("IOS_DEVELOPMENT") || enabled("CORE_DEVELOPMENT"));
+    if names_issuers {
         println!("cargo:rustc-cfg=exact_names_issuers");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_drawing_limits)");
+    if enabled("VECTORS")
+        && (!product || enabled("BOUND_PATH"))
+        && (names_issuers || enabled("NAMES_ISSUERS") || enabled("ANDROID_DIAGNOSTICS"))
+    {
+        println!("cargo:rustc-cfg=exact_drawing_limits");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_runs)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_markdown)");

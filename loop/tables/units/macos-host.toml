@@ -319,6 +319,7 @@ paths = [
     "apple/tool/tests/alerts/panel-commands.contract",
     "apple/tool/tests/companion",
     "apple/tool/tests/list/shelf.contract",
+    "apple/tool/tests/motion_ios/RepeatedEntries.swift",
     "game/fixtures/easel/assets/art/sign.png",
     "game/fixtures/easel/assets/art/tiles.png",
 ]

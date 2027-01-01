@@ -23,9 +23,6 @@ pub(super) fn setting(root: &Path, plan: &exact_plan::Plan) -> Result<Option<Set
         .json
         .pointer("/host/linux/updates")
         .filter(|_| stream);
-    if setting.is_some() && !manifest.data_actor().is_empty() {
-        return Err(actor::refusal("`host.linux.updates`"));
-    }
     if setting.is_some() && api::providers::reminders(plan) {
         return Err(
             "To use @exact/notifications on Linux, omit host.linux.updates from app.json.".into(),
@@ -130,6 +127,13 @@ impl Setting {
             };
             return Ok((app, Package { boot, bytes, live }));
         }
+        let actor = actor::sources(root, plan)?;
+        if !actor.is_empty() && matches!(self, Self::Live { .. }) {
+            return Err("Use mode nextLaunch in host.linux.updates with `dataActor`.".into());
+        }
+        if api::documents::read(root, plan)?.is_some() {
+            return Err("A Linux app with `host.linux.store` takes no signed updates. Remove `host.linux.store` or `host.linux.updates` from app.json.".into());
+        }
         let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan)?;
         let used_code = app_code.as_ref().filter(|c| c.used);
         if let Some(code) = used_code {
@@ -151,7 +155,10 @@ impl Setting {
             let manifest = contract::Manifest::read(root)?;
             let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
                 .with_services(code.service_names());
-            let app = if code.script_sources.is_empty() {
+            let mut app = if !actor.is_empty() {
+                let bytes = actor::compile(map, plan, &actor, None, Some(code), true)?;
+                api::app_code::describe_script(root, plan, false, meta, bytes)?
+            } else if code.script_sources.is_empty() {
                 api::app_code::describe(root, plan, false, meta)?
             } else {
                 let direct = stage::direct_surface(root, code.uses_direct)?;
@@ -165,6 +172,7 @@ impl Setting {
                 )?;
                 api::app_code::describe_script(root, plan, false, meta, bytes)?
             };
+            finish(map, plan, &mut app)?;
             let digest = exact_library_build::delivery_digest(root, plan, &manifest.json)?
                 .ok_or("Missing compiled app code digest for Linux updates.")?;
             let cap = format!("{}{digest}", exact_delivery::LINUX_APP_CODE);
@@ -194,7 +202,7 @@ impl Setting {
             package.validate_size()?;
             return Ok((app, package));
         }
-        if root.join("app.ts").exists()
+        if actor.is_empty() && root.join("app.ts").exists()
             || root.join("app.ibc").exists()
             || exact_static_web::rust_snapshot::package(root)
                 .map_err(|e| e.detail)?
@@ -205,6 +213,12 @@ impl Setting {
             );
         }
         let app = match &self {
+            Self::NextLaunch {} if !actor.is_empty() => {
+                let bytes = actor::compile(map, plan, &actor, None, None, true)?;
+                let mut app = api::script::prepared(root, plan, false, bytes, None)?;
+                finish(map, plan, &mut app)?;
+                app
+            }
             Self::NextLaunch {} => api::delivery::updated_product(root, plan, release)?,
             Self::Live { slots } => api::delivery::live_product(
                 root,
@@ -242,6 +256,19 @@ impl Setting {
         package.validate_size()?;
         Ok((app, package))
     }
+}
+
+/// Gives `app` what its manifest declares. An update carries one file, so it has no library of
+/// canvases.
+fn finish(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    app: &mut api::App,
+) -> Result<(), String> {
+    if app.surfaces.is_some() {
+        return Err(api::surfaces::REFUSAL.into());
+    }
+    declare(map, plan, false, app)
 }
 
 impl Package {

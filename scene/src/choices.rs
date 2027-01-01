@@ -32,13 +32,35 @@ pub fn starts(label: &str, typed: &str) -> bool {
     typed.chars().flat_map(char::to_lowercase).all(|c| chars.next() == Some(c))
 }
 
-fn state_of(scene: &Snapshot, id: u32) -> u32 {
-    scene.row::<Authored>(id).map_or(0, |(a, _)| a.state)
+/// The elements of a group: a scene, or the copy of one that a host's page holds.
+pub trait Outline {
+    fn parent(&self, id: u32) -> Option<u32>;
+    fn children(&self, id: u32) -> &[u32];
+    fn role(&self, id: u32) -> Option<Role>;
+    fn state(&self, id: u32) -> u32;
+}
+
+impl Outline for Snapshot {
+    fn parent(&self, id: u32) -> Option<u32> {
+        Snapshot::parent(self, id)
+    }
+
+    fn children(&self, id: u32) -> &[u32] {
+        self.item(id).map_or(&[], |item| &item.children)
+    }
+
+    fn role(&self, id: u32) -> Option<Role> {
+        Snapshot::role(self, id)
+    }
+
+    fn state(&self, id: u32) -> u32 {
+        self.row::<Authored>(id).map_or(0, |(a, _)| a.state)
+    }
 }
 
 /// A branch can contain the group or precede it. A divider between the branch
 /// and the group does not change their relationship.
-pub fn branch(scene: &Snapshot, root: u32, mut id: u32) -> Option<u32> {
+pub fn branch(scene: &impl Outline, root: u32, mut id: u32) -> Option<u32> {
     while let Some(container) = scene.parent(id) {
         if container == root {
             break;
@@ -47,13 +69,13 @@ pub fn branch(scene: &Snapshot, root: u32, mut id: u32) -> Option<u32> {
             Some(Role::Treeitem) => return Some(container),
             Some(Role::Group) => {
                 let row = scene.parent(container)?;
-                let siblings = &scene.item(row)?.children;
+                let siblings = scene.children(row);
                 let at = siblings.iter().position(|&child| child == container)?;
                 if let Some(&branch) =
                     siblings[..at].iter().rev().find(|&&s| scene.role(s) == Some(Role::Treeitem))
                 {
                     if siblings[..at].last() == Some(&branch)
-                        || state_of(scene, branch) & state::EXPANDED != 0
+                        || scene.state(branch) & state::EXPANDED != 0
                     {
                         return Some(branch);
                     }
@@ -70,7 +92,7 @@ struct Applied<'a>(&'a Snapshot, u32);
 
 impl Items for Applied<'_> {
     fn state(&self, id: u32) -> u32 {
-        state_of(self.0, id)
+        Outline::state(self.0, id)
     }
 
     fn branch(&self, id: u32) -> Option<u32> {

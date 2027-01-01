@@ -556,16 +556,6 @@ pub(crate) fn admit(
     turn_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
-    if let Some(name) = plan
-        .slots
-        .iter()
-        .find_map(|s| plan.str(s.name).strip_prefix("@collect:"))
-    {
-        return Err(unsupported(
-            format!("The web cannot collect `{name}` from mounted components for `beforeunload`."),
-            "Keep the pending state in the root and remove the collect and report sections.",
-        ));
-    }
     let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
     if !standalone && map.language_documents() {
         return Err(refusal(
@@ -869,7 +859,7 @@ mod hatch_plan_tests;
 mod labelled_by;
 
 #[test]
-fn mounted_reports_need_a_reader_before_publication() {
+fn mounted_reports_publish_for_beforeunload() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
     let source = r#"component App:
@@ -894,10 +884,5 @@ component Editor:
     .unwrap();
     std::fs::write(&entry, source).unwrap();
     let findings = check_source(&entry, source);
-    assert!(
-        findings
-            .iter()
-            .any(|d| d.message.contains("collect `saving`")),
-        "{findings:?}"
-    );
+    assert!(findings.is_empty(), "{findings:?}");
 }

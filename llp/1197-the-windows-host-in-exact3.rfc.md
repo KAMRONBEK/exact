@@ -139,7 +139,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   The shared display settles the handler and honors `preventDefault()`
   for that request. Keep clipboard and save operations available after
   a veto. An explicit `close()` from a button or key skips the handler.
-  Leave `close(id)` outside this window operation.
+  Leave `close(id)` outside this window operation. A program linked for
+  one plan selects the reader of mounted reports as on Linux (LLP 1231.000).
   Before exiting, compare each editor's native revision with the one
   the app saw for that field. Only the worker waits for this decision.
   A committed session end bypasses the handler and invalidates pending picker results.

@@ -91,6 +91,7 @@ fn seeded_dsl_parse_and_refusals() {
         "   ",
         "unknown-clause()",
         "swipe(up)",
+        "swipe(right, follow=y)",
         "swipe(right, resistance=0)",
         "swipe(right, knee=0%)",
         "swipe(right, knee=-25%)",

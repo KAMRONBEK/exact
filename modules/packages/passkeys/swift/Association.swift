@@ -10,6 +10,8 @@ extension ExactPasskeysModule {
         SecTaskCopyValueForEntitlement($0, name, nil)
       }
       return (value as? [String])?.contains { $0.hasPrefix("webcredentials:") } ?? false
+    #elseif os(watchOS)
+      return false
     #else
       return true
     #endif

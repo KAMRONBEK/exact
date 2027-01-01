@@ -5,8 +5,19 @@ private object MotionResultsNative {
 }
 
 /** What the player of a canvas plays on a box. [starting] is the row of keyframes that the box has yet to start. */
-private fun playerTracks(handle: Long, key: Long, now: Double, starting: String?): List<String> =
-    MotionResultsNative.tracks(handle, key, now, starting).lines().filter { it.isNotEmpty() }
+private fun playerTracks(handle: Long, key: Long, now: Double, starting: String?): List<String> {
+    val rows = MotionResultsNative.tracks(handle, key, now, starting).lines()
+    if (rows.none { it.startsWith('@') }) return rows.filter { it.isNotEmpty() }
+    // CSS pairs equal names from the end, including paused and endless entries.
+    val counts = HashMap<String, Int>()
+    return rows.asReversed().mapNotNull { row ->
+        if (!row.startsWith('@')) return@mapNotNull row.takeIf { it.isNotEmpty() }
+        val name = row.substringBefore(' ')
+        val rank = counts[name] ?: 0
+        counts[name] = rank + 1
+        if (row.endsWith(" inactive")) null else "@$rank $row"
+    }
+}
 
 /** The motions of a box that end by themselves or have ended, whether its own styles or a gesture's play them. */
 internal fun GestureController.motionTracks(id: Int): List<String> {

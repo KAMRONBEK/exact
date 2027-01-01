@@ -1,76 +1,7 @@
 use super::*;
 
-#[test]
-fn dev_server_reads_public_url_from_environment() {
-    const EXPECTED: &str = "EXACT_TEST_EXPECTED_PUBLIC_URL";
-    if let Ok(expected) = std::env::var(EXPECTED) {
-        let dir = tempfile::tempdir().unwrap();
-        let result = DevServer::bind(dir.path().into(), Some(0), false, false);
-        if expected.is_empty() {
-            assert!(result
-                .err()
-                .is_some_and(|e| e.contains("EXACT_DEV_PUBLIC_URL")));
-        } else {
-            assert_eq!(result.unwrap().url(), expected);
-        }
-        return;
-    }
-
-    let check = |value: &std::ffi::OsStr, expected: &str| {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("dev_server_reads_public_url_from_environment")
-            .env("EXACT_DEV_PUBLIC_URL", value)
-            .env(EXPECTED, expected)
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "{value:?}: {stdout}"
-        );
-    };
-    check(
-        "  https://localhost:8888/  ".as_ref(),
-        "https://localhost:8888/",
-    );
-    check("file:///tmp/index.html".as_ref(), "");
-    check("http://my_app.example/".as_ref(), "http://my_app.example/");
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        check(std::ffi::OsStr::from_bytes(b"\xff"), "");
-    }
-}
-
-#[test]
-fn dev_public_url_override_trims_and_falls_back_to_loopback() {
-    assert_eq!(
-        public_url_for(8444, None).unwrap(),
-        "http://127.0.0.1:8444/"
-    );
-    assert_eq!(
-        public_url_for(8444, Some("   ")).unwrap(),
-        "http://127.0.0.1:8444/"
-    );
-    assert_eq!(
-        public_url_for(8444, Some("  https://localhost:8888/a b  ")).unwrap(),
-        "https://localhost:8888/a%20b"
-    );
-}
-
-#[test]
-fn dev_public_url_refuses_non_web_targets() {
-    for value in [
-        "--help",
-        "file:///tmp/index.html",
-        "https://",
-        "http://localhost/\npath",
-    ] {
-        assert!(public_url_for(8444, Some(value))
-            .unwrap_err()
-            .contains("EXACT_DEV_PUBLIC_URL"));
-    }
-}
+#[path = "server_tests/addresses.rs"]
+mod addresses;
 
 #[test]
 fn dev_server_recovers_a_large_script_after_a_failed_build() {
@@ -132,6 +63,12 @@ fn dev_binds_loopback_by_default_and_checks_peers_on_the_wildcard_listener() {
 }
 
 #[test]
+fn lan_dev_chooses_an_ephemeral_port_on_loopback_before_the_wildcard_bind() {
+    assert_ne!(origins::checked_port(Ipv4Addr::UNSPECIFIED, 0).unwrap(), 0);
+    assert_eq!(origins::checked_port(Ipv4Addr::LOCALHOST, 0).unwrap(), 0);
+}
+
+#[test]
 fn lan_dev_accepts_an_implicit_port_only_for_http_port_80() {
     let ip = Ipv4Addr::new(192, 168, 1, 20);
     let mut bound = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 80));
@@ -155,6 +92,26 @@ fn serve_files(dir: &Path) -> DevServer {
 fn request(server: &DevServer, method: &str, path: &str, headers: &str) -> (u16, String, String) {
     let stream = TcpStream::connect(server.bound).unwrap();
     super::super::dev_tests::http_request(stream, method, path, headers)
+}
+
+#[test]
+fn dev_refuses_head_with_the_get_headers_and_no_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = serve_files(dir.path());
+    let oversized = "/".repeat(MAX_HEADER_LINE);
+    for (path, extra, status) in [
+        ("/", "Origin: https://other.example\r\n", 403),
+        ("/", "Bad header\r\n", 400),
+        (oversized.as_str(), "", 431),
+    ] {
+        let (code, headers, body) = request(&server, "GET", path, extra);
+        assert_eq!(code, status);
+        assert!(!body.is_empty());
+        assert_eq!(
+            request(&server, "HEAD", path, extra),
+            (code, headers, String::new())
+        );
+    }
 }
 
 #[test]
@@ -324,27 +281,6 @@ fn a_preview_loads_only_in_a_frame_of_the_same_host() {
             reply.starts_with(&format!("HTTP/1.1 {status} ")),
             "{site} {dest}: {reply}"
         );
-    }
-}
-
-#[test]
-fn a_public_preview_origin_differs_from_the_page() {
-    let page = "https://gallery.example/";
-    assert_eq!(preview_origin_for(page, Some(" ")), Ok(None));
-    let origin = preview_origin_for(page, Some(" https://stories.example/ ")).unwrap();
-    assert_eq!(origin.as_deref(), Some("https://stories.example"));
-    for value in [
-        page,
-        "https://stories.example/v1",
-        "https://stories.example/?theme=dark",
-        "https://stories.example/#story",
-        "https://name:secret@stories.example/",
-        "https://stories.exam\nple/",
-        "file:///stories",
-        "stories",
-    ] {
-        let why = preview_origin_for(page, Some(value)).unwrap_err();
-        assert!(why.contains("EXACT_DEV_PREVIEW_URL"), "{value}: {why}");
     }
 }
 
@@ -1232,140 +1168,8 @@ fn only_the_web_takes_a_release_preview() {
     }
 }
 
-#[test]
-fn only_a_word_edit_can_update_the_open_page() {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path().canonicalize().unwrap();
-    fs::write(
-        root.join("app.json"),
-        r#"{"app":{"id":"com.example.words","name":"Words"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        root.join("app.contract"),
-        include_str!("../../../../apps/web-fixture/texts/app.contract"),
-    )
-    .unwrap();
-    let strings = root.join("strings");
-    fs::create_dir(&strings).unwrap();
-    let en = r#"{"count":"{n} items","add":"Add"}"#;
-    let de = r#"{"count":"{n} Dinge","add":"Mehr"}"#;
-    fs::write(strings.join("en.json"), en).unwrap();
-    fs::write(strings.join("de.json"), de).unwrap();
-    let mut server = DevServer::bind(root, Some(0), false, false).unwrap();
-    let first = server.refresh();
-    assert!(first.passed, "{}", first.summary);
-    let mut save = |tag: &str, text: &str| {
-        let path = strings.join(format!("{tag}.json"));
-        if text.is_empty() {
-            fs::remove_file(&path).unwrap();
-        } else {
-            fs::write(&path, text).unwrap();
-        }
-        let old = server.state.active.lock().unwrap().revision.clone();
-        let outcome = server.publish(false, Some(&path), || false);
-        let version = request(
-            &server,
-            "GET",
-            &format!("/__exact_dev/version?{old}&texts"),
-            "",
-        )
-        .2;
-        (outcome, version)
-    };
-    let (updated, version) = save("de", &de.replace("Mehr", "Weiter"));
-    assert_eq!(version, format!("{} de", updated.revision));
-    for (tag, text, pass) in [
-        ("fr", de, true),
-        ("fr", "", true),
-        ("en", &en.replace("Add", "More"), true),
-        ("de", r#"{"count":"{n} Dinge"}"#, true),
-        ("de", r#"{"count":"{wrong} Dinge"}"#, false),
-        ("de", "{", false),
-        ("de", de, true),
-    ] {
-        let (result, version) = save(tag, text);
-        assert_eq!(result.passed, pass, "{}", result.summary);
-        assert_eq!(version, result.revision);
-    }
-}
-
-/// A page keeps its state through a save of a view that it has not loaded (LLP 1243.001 D6).
-#[test]
-fn a_saved_view_reaches_the_open_pages_without_a_reload() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app");
-    fs::create_dir(&app).unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"test.views","name":"Views"},"web_routes":{"client_shell":true}}"#,
-    )
-    .unwrap();
-    let (mut routes, mut views) = (String::new(), String::new());
-    for page in 1..8 {
-        routes += &format!("  page{page} \"/page{page}\" render=client\n");
-        views += &format!("      if top(nav).name == \"page{page}\":\n        column:\n");
-        for row in 0..12 {
-            views += &format!("          text `Page {page} row {row} ${{n + {row}}}`\n");
-        }
-    }
-    let source = format!(
-        "routes nav:\n  home \"/\" render=client\n{routes}\ncomponent App:\n  state n = 0\n  action visit(url: string):\n    nav = push(nav, url)\n  view:\n    main navigationKey=top(nav).id.toString() navigate=visit:\n      text `Total ${{n}}`\n{views}"
-    );
-    let save = |text: &str| fs::write(app.join("app.contract"), text).unwrap();
-    save(&source);
-    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
-    let ask = |server: &DevServer, revision: &str| {
-        let (status, _, body) =
-            request(server, "GET", &format!("/__exact_dev/views?{revision}"), "");
-        (status == 200).then(|| serde_json::from_str::<serde_json::Value>(&body).unwrap())
-    };
-    let first = server.rebuild();
-    assert!(first.passed, "{}", first.summary);
-    let shown = ask(&server, &first.revision).unwrap();
-
-    // Text, and an element that renumbers every later view.
-    let edited = source.replace("Page 3 row 1 ", "Page 3 edited ");
-    let added = edited.replace(
-        "          text `Page 3 row 2 ",
-        "          text \"Added\"\n          text `Page 3 row 2 ",
-    );
-    for text in [&edited, &added] {
-        save(text);
-        let next = server.refresh();
-        let answer = ask(&server, &first.revision).expect("the page takes the view");
-        assert_eq!(answer["revision"], next.revision.as_str());
-        assert_ne!(answer["paths"]["page3"], shown["paths"]["page3"]);
-        assert_eq!(answer["paths"]["page2"], shown["paths"]["page2"]);
-    }
-
-    // A start serves the last run's site before it has built, and learns the views from the build.
-    let mut active = ActiveState::default();
-    {
-        let shown = server.state.active.lock().unwrap();
-        active.revision.clone_from(&shown.revision);
-        active.retained.clone_from(&shown.retained);
-    }
-    let started = active.revision.clone();
-    *server.state.active.lock().unwrap() = Arc::new(active);
-    assert_eq!(server.refresh().revision, started);
-    save(&edited);
-    server.refresh();
-    assert!(ask(&server, &started).is_some());
-
-    save(&added.replace("Total ", "Sum "));
-    let shared = server.refresh();
-    assert_eq!(ask(&server, &first.revision), None);
-    let forced = server.rebuild();
-    assert_eq!(ask(&server, &shared.revision), None);
-
-    save("component App:");
-    assert!(!server.refresh().passed);
-    assert_eq!(ask(&server, &forced.revision), None);
-    save(&source);
-    assert!(server.refresh().passed);
-    assert_eq!(ask(&server, &forced.revision), None);
-}
+#[path = "server_edit_tests.rs"]
+mod edits;
 
 /// Seeds: without the check just before publication, `held` sees a new revision. With the
 /// translation of an unpublished build, the page keeps the word that was removed.
@@ -1496,26 +1300,4 @@ fn seeded_a_save_during_a_requested_build_is_a_save() {
     assert_ne!(revisions[0], revisions[1], "`r` reloads every page");
     assert_eq!(revisions[1], revisions[2]);
     assert_ne!(revisions[2], revisions[3]);
-}
-
-#[test]
-fn a_gallery_refuses_an_address_that_its_frame_policy_cannot_name() {
-    for (host, names) in [
-        ("my_app.example", "`_`"),
-        ("[::1]", "IPv6"),
-        ("[2001:db8::2]", "IPv6"),
-    ] {
-        let url = format!("http://{host}:8080/");
-        for (public, preview, name) in [
-            (Some(url.as_str()), None, "EXACT_DEV_PUBLIC_URL"),
-            (None, Some(url.as_str()), "EXACT_DEV_PREVIEW_URL"),
-        ] {
-            let why = origins::check_policy_hosts(public, preview).unwrap_err();
-            for part in [host, name, names] {
-                assert!(why.contains(part), "{why}");
-            }
-        }
-    }
-    let taken = ["http://127.0.0.1:8081/", "https://a-b.example.com/"];
-    origins::check_policy_hosts(Some(taken[0]), Some(taken[1])).unwrap();
 }

@@ -569,8 +569,15 @@ fn the_guides_examples_pass() {
     passes(keyed.path(), &block(rows, "contract-test"));
 
     let pages = rows.split_once("**Keep each page live.**").unwrap().1;
-    let paged = app(&block(pages, "contract"), &block(pages, "ts"), &module);
-    passes(paged.path(), &block(pages, "contract-test"));
+    let snapshot = pages
+        .split_once("**Save a snapshot in a device collection.**")
+        .unwrap()
+        .1;
+    let script = block(pages, "ts");
+    for example in [pages, snapshot] {
+        let paged = app(&block(example, "contract"), &script, &module);
+        passes(paged.path(), &block(example, "contract-test"));
+    }
 }
 
 #[test]

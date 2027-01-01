@@ -867,6 +867,11 @@ fn the_uniform_renderer_brings_linux_what_a_box_shows_beside_its_colours() {
     let label = r##"text "a" text-shadow="0 1px 2px #000000""##;
     assert_eq!(says("uniform", label), "");
     assert_ne!(says("platform", label), "");
+    let caption = r#"text "a" -webkit-text-stroke="6px light-dark(red, blue)""#;
+    assert_eq!(says("uniform", caption), "");
+    assert_ne!(says("platform", caption), "");
+    let chosen = format!("{caption} user-select=\"text\"");
+    assert!(says("uniform", &chosen).contains("standalone horizontal text label"));
     assert_eq!(says("uniform", r#"text "a" filter="blur(2px)""#), "");
 }
 

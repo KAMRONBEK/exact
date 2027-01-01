@@ -80,8 +80,9 @@ const APP_CODE_LIBRARY_RULES = [
   ['library-path', 'takes another file than the one that it has checked against the digest', code =>
     /let mut file = options\s*\.open\(path\)[\s\S]*?if hash\.finalize\(\)\[\.\.\] != expected \{\s*return Err\(/.test(code) &&
       /pub fn open_file\(\s*path: &Path,\s*expected: Option<\[u8; 32\]>,[^{]*\{\s*let file = expected\.map\(\|sha\| verify_file\(path, sha\)\)\.transpose\(\)\?;\s*let app = load_entry\(path\)\?;/.test(code) &&
-      code.includes('let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();') &&
-      code.includes('LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)') &&
+      /let absolute = std::path::absolute\(path\)[^;]*;\s*let wide: Vec<u16> = absolute\.as_os_str\(\)\.encode_wide\(\)\.chain\(\[0\]\)\.collect\(\);/.test(code) &&
+      // The search for its dependencies leaves out the working directory and PATH.
+      /LoadLibraryExW\(\s*wide\.as_ptr\(\),\s*ptr::null_mut\(\),\s*LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR \| LOAD_LIBRARY_SEARCH_SYSTEM32,\s*\)/.test(code) &&
       /let c_path =\s*CString::new\(path\.as_os_str\(\)[^;]*;[\s\S]*\bdlopen\(c_path\.as_ptr\(\), RTLD_NOW\)/.test(code)],
 ];
 

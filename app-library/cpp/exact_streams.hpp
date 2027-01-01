@@ -566,6 +566,8 @@ public:
     void *class_loader() const noexcept { return h_ ? h_->class_loader : nullptr; }
     void *windows_hwnd() const noexcept { return h_ ? h_->windows_hwnd : nullptr; }
     void *linux_gtk_window() const noexcept { return h_ ? h_->linux_gtk_window : nullptr; }
+    void *watchos_application() const noexcept { return h_ ? h_->watchos_application : nullptr; }
+    void *watchos_device() const noexcept { return h_ ? h_->watchos_device : nullptr; }
 };
 
 template <class Fn, class R> struct MainThreadAwaitable {

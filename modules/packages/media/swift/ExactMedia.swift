@@ -27,6 +27,10 @@ public struct ExactMediaSystemAudioSession: ExactMediaAudioSessionActivation {
   public func activate() throws {
     #if os(iOS)
       try activate(.recording)
+    #elseif os(watchOS)
+      let audio = AVAudioSession.sharedInstance()
+      try audio.setCategory(.record)
+      try audio.setActive(true)
     #endif
   }
 
@@ -50,6 +54,8 @@ public struct ExactMediaSystemAudioSession: ExactMediaAudioSessionActivation {
         current?.hold.end()
         current = nil
       }
+    #elseif os(watchOS)
+      try? AVAudioSession.sharedInstance().setActive(false)
     #endif
   }
 }
@@ -338,7 +344,7 @@ public final class ExactMediaSession: Sendable {
           throw ModuleCallError.declaredRefusal(reason: "The recording has no audio frames")
         }
         let duration = 1000 * Double(track.length) / track.processingFormat.sampleRate
-        #if os(iOS) || os(macOS)
+        #if os(iOS) || os(macOS) || os(watchOS)
           let lease: String? = path
         #else
           let lease: String? = nil
@@ -405,7 +411,13 @@ public final class ExactMediaSession: Sendable {
   func publish(_ file: URL, as path: String) throws {
     try lock.withLock { st in
       guard !st.destroyed, !Task.isCancelled else { throw CancellationError() }
-      st.tempFiles[path] = file
+      #if os(watchOS)
+        let url = tempDirectory.appendingPathComponent((path as NSString).lastPathComponent)
+        try FileManager.default.moveItem(at: file, to: url)
+        st.tempFiles[path] = url
+      #else
+        st.tempFiles[path] = file
+      #endif
     }
   }
 

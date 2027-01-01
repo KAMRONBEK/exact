@@ -354,11 +354,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            #[cfg(feature = "popover-show")]
             if prev
                 .popover
                 .as_ref()
-                .is_some_and(|p| [p.show, p.toggle] != shows_or_toggles(columns))
+                .is_some_and(|p| p.show != shows(columns))
             {
                 return true;
             }
@@ -804,7 +803,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_dispatch_at(slot, event, payload, args)
     }
 
-    fn companion_dispatch_at(
+    pub(super) fn companion_dispatch_at(
         &mut self,
         slot: exact_core::SlotId,
         event: EventKind,
@@ -1137,6 +1136,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             }
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointerdown => meta.pointer.down = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointerdowncapture => meta.pointer.captures = true,
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointermove => meta.pointer.moves = true,
                             #[cfg(feature = "pointer-events")]

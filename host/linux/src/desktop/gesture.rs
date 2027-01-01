@@ -57,8 +57,32 @@ impl Handoff {
 pub(super) struct Rest {
     origin: Cell<Origin>,
     held: Cell<Option<Held>>,
-    /// The last contact began a drag of the height.
-    resizes: Cell<bool>,
+    kind: api::Gesture,
+    returning: RefCell<Option<Return>>,
+    clock: Cell<Option<gtk4::TickCallbackId>>,
+}
+
+/// A released swipe on its way back. Its engine owns both coordinates.
+struct Return {
+    key: u64,
+    released: f64,
+    engine: Engine,
+    runtime: GestureRuntime,
+}
+
+impl Return {
+    /// Where the element is this many seconds after the release, until it rests.
+    fn at(&mut self, elapsed: f64, mut held: Held) -> Option<Held> {
+        let translate = exact_motion::Property::Translate;
+        self.engine.advance(self.released + elapsed).ok()?;
+        if !self.engine.is_active(self.key, translate) {
+            return None;
+        }
+        let at = self.engine.value(self.key, translate)?;
+        held.offset = [at.x as f32, at.y as f32];
+        held.swipe = self.runtime.swipe_percent(&self.engine, self.key, at.x);
+        Some(held)
+    }
 }
 
 /// Where a contact begins.
@@ -77,12 +101,20 @@ pub(super) struct Held {
     pub swipe: Option<f64>,
 }
 
+impl Drop for Rest {
+    fn drop(&mut self) {
+        self.stop_return();
+    }
+}
+
 impl Rest {
-    pub fn new(origin: Origin) -> Self {
+    pub fn new(origin: Origin, kind: api::Gesture) -> Self {
         Self {
             origin: Cell::new(origin),
             held: Cell::default(),
-            resizes: Cell::default(),
+            kind,
+            returning: RefCell::default(),
+            clock: Cell::default(),
         }
     }
 
@@ -95,19 +127,100 @@ impl Rest {
     /// so does another translation or scale. A swipe keeps its initial width.
     pub fn keeps(&self, began: &Origin) -> bool {
         let now = self.origin.get();
-        let height = |origin: &Origin| self.resizes.get().then(|| origin.pose.held().height);
         now.deliveries == began.deliveries
             && now.pose.rests_at(&began.pose)
-            && (now.pose.width() == began.pose.width()
-                || self.held.get().is_some_and(|h| h.swipe.is_some()))
-            && height(&now) == height(began)
+            && (self.kind == api::Gesture::Swipe || now.pose.width() == began.pose.width())
+            && (self.kind != api::Gesture::Height
+                || now.pose.held().height == began.pose.held().height)
     }
 
     /// Take the place that a frame gives the element.
     pub fn settle(&self, origin: Origin) {
         let before = self.origin.replace(origin);
         if !self.keeps(&before) {
+            self.stop_return();
             self.held.take();
+        }
+    }
+
+    fn stop_return(&self) -> bool {
+        if let Some(clock) = self.clock.take() {
+            clock.remove();
+        }
+        let returned = self.returning.take().is_some();
+        if returned {
+            self.held.take();
+        }
+        returned
+    }
+
+    /// Let a released swipe return by frames. Without animations, or if it has nowhere to go,
+    /// it rests at once and this is false.
+    pub fn release(
+        &self,
+        key: u64,
+        engine: Engine,
+        runtime: GestureRuntime,
+        animations: bool,
+    ) -> bool {
+        self.stop_return();
+        let returns = animations
+            && runtime.swipe_follows_y(key)
+            && engine.is_active(key, exact_motion::Property::Translate);
+        if returns {
+            self.returning.replace(Some(Return {
+                key,
+                released: engine.now(),
+                engine,
+                runtime,
+            }));
+        } else {
+            self.held.take();
+        }
+        returns
+    }
+
+    /// The place of a returning swipe this many seconds after its release. At the end, or when
+    /// animations go off, that is where the element rests.
+    pub fn frame(&self, elapsed: f64, animations: bool) -> Held {
+        let home = self.origin().pose.held();
+        let held = self
+            .returning
+            .borrow_mut()
+            .as_mut()
+            .filter(|_| animations)
+            .and_then(|returning| returning.at(elapsed, home));
+        if held.is_none() {
+            self.returning.take();
+        }
+        self.held.set(held);
+        held.unwrap_or(home)
+    }
+
+    pub fn returning(&self) -> bool {
+        self.returning.borrow().is_some()
+    }
+
+    /// End a return for a new press. The element and what follows it take this place.
+    pub fn interrupt(&self) -> Option<Held> {
+        self.stop_return().then(|| self.origin().pose.held())
+    }
+
+    pub fn catch(
+        &self,
+        parent: &Fixed,
+        widget: &Widget,
+        target: Target,
+        follow: Option<&motion::Dragged>,
+    ) {
+        let Some(home) = self.interrupt() else { return };
+        self.show(parent, widget);
+        if let Some(follow) = follow {
+            follow(
+                target,
+                home.offset.map(f64::from),
+                home.swipe.unwrap_or_default(),
+            );
         }
     }
 
@@ -196,6 +309,46 @@ impl Drag {
         self.follow(self.origin.pose.held());
     }
 
+    fn finish(&mut self, rest: &Rc<Rest>, parent: &Fixed, widget: &Widget) {
+        let target = self.target;
+        // The hit widget and the timer belong to the contact, so the frame callback keeps
+        // neither.
+        let engine = std::mem::take(&mut self.engine);
+        let runtime = std::mem::take(&mut self.runtime);
+        let animations = widget.settings().is_gtk_enable_animations();
+        if !rest.release(u64::from(target.node), engine, runtime, animations) {
+            self.restore(rest, parent, widget);
+            return;
+        }
+        let follow = self.follow.take();
+        let start = std::time::Instant::now();
+        let shown = Rc::downgrade(rest);
+        let clock = widget.add_tick_callback(move |widget, _| {
+            let Some(shown) = shown.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let parent = widget.parent().and_downcast::<Fixed>();
+            let animations = parent.is_some() && widget.settings().is_gtk_enable_animations();
+            let held = shown.frame(start.elapsed().as_secs_f64(), animations);
+            if let Some(parent) = parent {
+                shown.show(&parent, widget);
+                if let Some(follow) = &follow {
+                    follow(
+                        target,
+                        held.offset.map(f64::from),
+                        held.swipe.unwrap_or_default(),
+                    );
+                }
+            }
+            if shown.returning() {
+                return glib::ControlFlow::Continue;
+            }
+            shown.clock.take();
+            glib::ControlFlow::Break
+        });
+        rest.clock.set(Some(clock));
+    }
+
     /// Take the animations that name this drag where it is.
     fn follow(&self, held: Held) {
         if let Some(follow) = self.follow.as_ref().filter(|_| !self.resizes) {
@@ -258,12 +411,16 @@ impl Drag {
 
 /// The innermost widget of a window under an event.
 pub(super) fn hit(widget: &Widget, event: &gdk::Event) -> Option<Widget> {
+    pick(widget, event, gtk4::PickFlags::DEFAULT)
+}
+
+pub(super) fn pick(widget: &Widget, event: &gdk::Event, flags: gtk4::PickFlags) -> Option<Widget> {
     // Pick where GTK routed the event. Converting to the scaled child's
     // coordinates first can round a point on its edge outside the child.
     let native = widget.native()?;
     let (dx, dy) = native.surface_transform();
     let (x, y) = event.position()?;
-    native.pick(x - dx, y - dy, gtk4::PickFlags::DEFAULT)
+    native.pick(x - dx, y - dy, flags)
 }
 
 /// Whether a widget is a control that keeps its own press.
@@ -309,6 +466,14 @@ fn row(gesture: &GestureDrag) -> Option<(Fixed, Widget)> {
     Some((widget.parent()?.downcast().ok()?, widget))
 }
 
+/// The recognizers of an element. A swipe here returns on release, so `commit` moves nothing.
+pub(super) fn register(key: u64, spec: &str) -> Option<GestureRuntime> {
+    let mut runtime = GestureRuntime::new();
+    runtime.register_dsl(key, spec).ok()?;
+    runtime.return_swipes(key);
+    Some(runtime)
+}
+
 /// Names the gesture of an element that a held finger is for.
 pub(super) const HOLDS: &str = "exact-holds";
 
@@ -323,13 +488,13 @@ pub(super) fn attach(
     follow: Option<motion::Dragged>,
 ) -> Result<Rc<Rest>, String> {
     let pose = photo::Pose::from_control(c)?;
-    let rest = Rc::new(Rest::new(Origin { pose, deliveries }));
     let (kind, spec) = c
         .meta
         .dataset
         .as_deref()
         .and_then(api::gesture_spec)
         .ok_or("unsupported mounted gesture")?;
+    let rest = Rc::new(Rest::new(Origin { pose, deliveries }, kind));
     if c.kind != Kind::Box || !c.group {
         return Err("Linux gesture needs a container".into());
     }
@@ -361,7 +526,7 @@ pub(super) fn attach(
     let shown = rest.clone();
     let lift_tx = tx.clone();
     gesture.connect_drag_begin(move |g, x, y| {
-        let Some((_, widget)) = row(g) else {
+        let Some((parent, widget)) = row(g) else {
             return;
         };
         let Some(event) = g.current_event() else {
@@ -374,16 +539,15 @@ pub(super) fn attach(
         let Some(down) = sample(&event, Phase::Down, event.time()) else {
             return;
         };
-        let mut runtime = GestureRuntime::new();
-        let mut engine = Engine::new();
-        if runtime.register_dsl(key, &spec).is_err() {
+        let Some(mut runtime) = register(key, &spec) else {
             g.set_state(EventSequenceState::Denied);
             return;
-        }
+        };
+        let mut engine = Engine::new();
+        shown.catch(&parent, &widget, target, follow.as_ref());
         let origin = shown.origin();
         runtime.measure(key, origin.pose.width());
-        let resizes = runtime.has_height_program(key);
-        shown.resizes.set(resizes);
+        let resizes = kind == api::Gesture::Height;
         let (property, value) = if resizes {
             (
                 exact_motion::Property::Height,
@@ -519,7 +683,7 @@ pub(super) fn attach(
         drag.runtime.cancel_node(key, &mut drag.engine);
         if shown.keeps(&drag.origin) {
             if let Some((parent, widget)) = row(g) {
-                drag.restore(&shown, &parent, &widget);
+                drag.finish(&shown, &parent, &widget);
             }
         }
     });
@@ -534,30 +698,26 @@ pub(super) fn attach(
         let Some((parent, widget)) = row(g) else {
             return;
         };
-        // GTK moves the widget at its next layout, so a button in it still hears this release at the
-        // place where the drag shows it.
-        drag.restore(&shown, &parent, &widget);
-        let Some(event) = g.current_event() else {
-            return;
-        };
-        if !matches!(
-            event.event_type(),
-            gdk::EventType::ButtonRelease | gdk::EventType::TouchEnd
-        ) {
-            return;
-        }
-        let Some(mut up) = sample(&event, Phase::Up, drag.start_ms) else {
-            return;
-        };
-        up.time_s = up.time_s.max(drag.runtime.arena().now());
-        if let Some(transfer) = &drag.handoff {
-            up.y += transfer.offset - transfer.origin;
-        }
-        let Ok(events) = drag.runtime.step(up, &mut drag.engine) else {
-            return;
-        };
+        let events = g
+            .current_event()
+            .and_then(|event| {
+                if !matches!(
+                    event.event_type(),
+                    gdk::EventType::ButtonRelease | gdk::EventType::TouchEnd
+                ) {
+                    return None;
+                }
+                let mut up = sample(&event, Phase::Up, drag.start_ms)?;
+                up.time_s = up.time_s.max(drag.runtime.arena().now());
+                if let Some(transfer) = &drag.handoff {
+                    up.y += transfer.offset - transfer.origin;
+                }
+                drag.runtime.step(up, &mut drag.engine).ok()
+            })
+            .unwrap_or_else(|| drag.runtime.cancel_node(key, &mut drag.engine));
         let waited = drag.press == KneePress::Waits;
         drag.press.step(&events, &drag.runtime);
+        drag.finish(&shown, &parent, &widget);
         // The button hears this release next, unless its swipe claims it. A tap leaves it.
         if waited && drag.claims() {
             claim(g, &drag.hit);

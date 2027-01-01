@@ -339,9 +339,11 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
     func cancel() {
       guard continuation != nil, !cancelling else { return }
       cancelling = true
-      if #available(iOS 16, macOS 13, tvOS 18, *) {
-        controller.cancel()
-      }
+      #if !os(watchOS)
+        if #available(iOS 16, macOS 13, tvOS 18, *) {
+          controller.cancel()
+        }
+      #endif
     }
 
     // Only the delegate knows when the system has finished presenting.

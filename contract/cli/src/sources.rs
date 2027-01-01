@@ -77,6 +77,7 @@ pub(crate) struct Sources {
     pub(crate) imports: Vec<Import>,
     /// The plan keeps an event's declared name. Its import uses the program-unique name.
     pub(crate) event_names: Vec<(String, String)>,
+    pub(crate) module_aliases: Vec<(String, String)>,
     /// The name in each `members` header and its component's resolved name.
     pub(crate) member_owners: Vec<(Span, String)>,
     /// Every package a `use` reached, by each name it was reached by (one
@@ -854,6 +855,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 selected: None,
                 entry_names: HashMap::new(),
                 event_names: Vec::new(),
+                module_aliases: Vec::new(),
                 views: Default::default(),
                 #[cfg(test)]
                 declaration_opens: 0,
@@ -1279,6 +1281,12 @@ impl Loader<'_, '_> {
                 .map(|((_, local), target)| (local.clone(), target.clone()))
                 .collect();
             calls.sort();
+            self.sources.module_aliases.extend(
+                calls
+                    .iter()
+                    .filter(|(_, target)| modules.contains(target))
+                    .cloned(),
+            );
             unit.file.call_scopes.insert(index as u32, calls);
             rescope(&mut unit.file, scope).map_err(|e| vec![e.into()])?;
             // Refusals that are no `use` line's to fix, reported with the rest.

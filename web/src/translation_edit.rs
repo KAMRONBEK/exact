@@ -1,9 +1,6 @@
 //! A save that changes only words in an existing table (LLP 1243.001 D5).
 use crate::{assets, provenance::Provenance};
-use exact_plan::{
-    i18n::{compile_message, Message},
-    Plan,
-};
+use exact_plan::Plan;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -94,7 +91,6 @@ impl Edit {
             .plan
             .locales
             .iter()
-            .skip(1)
             .find(|row| self.plan.str(row.name) == tag)?;
         let source = format!("strings/{tag}.json");
         let file = format!("exact-texts/{tag}.json");
@@ -115,23 +111,16 @@ impl Edit {
             if prev == text {
                 continue;
             }
-            // The previous build checked these names against the base. A selector, a new
-            // placeholder or a different escape helper needs the compiler again.
-            let (Message::Simple(_), Message::Simple(_)) =
-                (compile_message(prev).ok()?, compile_message(text).ok()?)
-            else {
-                return None;
-            };
-            let names = |s: &str| {
-                exact_plan::strings::placeholders(s)
-                    .map(str::to_owned)
-                    .collect::<BTreeSet<_>>()
-            };
-            if names(prev) != names(text) || prev.contains('\\') != text.contains('\\') {
-                return None;
-            }
-            if let Ok(i) = rows.binary_search_by_key(&key.as_str(), |row| self.plan.str(row.key)) {
-                if scanned(prev)
+            for (key, prev, text) in contract_lower::message_edits(key, tag, prev, text)? {
+                let Ok(i) = rows.binary_search_by_key(&key.as_str(), |row| self.plan.str(row.key))
+                else {
+                    continue;
+                };
+                // A selector can also appear in an arm as the first substitution in the app.
+                let substitutes = |s: &str| exact_plan::strings::placeholders(s).next().is_some();
+                if substitutes(prev) != substitutes(text)
+                    || prev.contains('\\') != text.contains('\\')
+                    || scanned(prev)
                     || scanned(text)
                     || self.shared.contains(prev)
                     || !used.insert(text)
@@ -140,10 +129,11 @@ impl Edit {
                     return None;
                 }
                 replacements.push((rows[i].text.0 as usize, text));
-                *table.get_mut(key)? = text.clone().into();
+                *table.get_mut(&key)? = text.into();
             }
         }
         // The caller drops this cache on any failure, including a failed link.
+        let changed = !replacements.is_empty();
         for (id, text) in replacements {
             self.plan.strings.set(id, text);
         }
@@ -156,7 +146,12 @@ impl Edit {
         provenance.inputs_sha256 = format!("{:x}", hash.finalize());
         let mut stage = tempfile::tempdir_in(out.parent()?).ok()?;
         link(old, stage.path(), Path::new(""), Path::new(&file)).ok()?;
-        fs::write(stage.path().join(file), serde_json::to_vec(&table).ok()?).ok()?;
+        if changed {
+            fs::write(stage.path().join(file), serde_json::to_vec(&table).ok()?).ok()?;
+        } else {
+            // Only the provenance changes. The server recognizes an unchanged table by its link.
+            fs::hard_link(old.join(&file), stage.path().join(file)).ok()?;
+        }
         fs::write(
             stage.path().join("provenance.json"),
             serde_json::to_vec(&provenance).ok()?,

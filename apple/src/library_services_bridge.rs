@@ -238,6 +238,9 @@ unsafe extern "C" fn platform_invoke_trampoline(
         handles.ios_view_controller = h2.cast_mut();
     } else if kind == abi::platform_kind::MACOS {
         handles.macos_window = h0.cast_mut();
+    } else if kind == abi::platform_kind::WATCHOS {
+        handles.watchos_application = h0.cast_mut();
+        handles.watchos_device = h1.cast_mut();
     }
     let _ = h3;
     (*closure).run_with(&handles);

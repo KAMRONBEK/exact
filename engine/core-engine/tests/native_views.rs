@@ -904,6 +904,10 @@ fn measured_field(source: &str) -> CoreEngine {
 }
 
 #[cfg(exact_native_measure)]
+#[path = "native_views/destination.rs"]
+mod destination;
+
+#[cfg(exact_native_measure)]
 #[test]
 fn native_view_fits_the_offer_before_the_first_placement() {
     let mut engine = measured_field(
@@ -1423,19 +1427,18 @@ fn placeholder_choices_reach_one_native_field() {
     let choices = r#"["Search by title\nor author", "\n", "Search"]"#;
     std::fs::write(&path, app("input type=\"search\"", choices)).unwrap();
     let compile = |host| contract::CompileSession::for_target(Some(host)).compile_path(&path);
-    for host in ["ios", "android"] {
+    for host in ["ios", "macos", "android"] {
         let plan = compile(host).unwrap();
         let (_, scene, nodes) = mount(plan, &["q"]);
         let (row, words) = scene.row::<exact_scene::FieldHints>(nodes[0]).unwrap();
         assert_eq!(words, "Search by title or author\n \nSearch");
         assert_ne!(row.editor_events & (1 << 17), 0);
     }
-    for host in ["macos", "linux", "windows", "tvos", "watchos"] {
-        let error = compile(host).err().unwrap();
-        assert!(
-            error.message.contains("one placeholder string"),
-            "{host}: {error:?}"
-        );
+    for host in ["linux", "windows", "tvos", "watchos"] {
+        let (_, scene, nodes) = mount(compile(host).unwrap(), &["q"]);
+        let (row, words) = scene.row::<exact_scene::FieldHints>(nodes[0]).unwrap();
+        assert_eq!(words, "Search");
+        assert_eq!(row.editor_events & (1 << 17), 0);
     }
     for (tag, hints) in [
         ("textarea", choices),

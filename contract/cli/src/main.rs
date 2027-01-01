@@ -55,7 +55,7 @@ fn usage() -> String {
     format!("usage:
   {build}
   {preflight}
-  contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--costs <file>] [--stdin] [--stdin-as <path>]
+  contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--costs <file>] [--max-sites <n>] [--max-memory <size>] [--stdin] [--stdin-as <path>]
   contract migrate <file.contract>
   contract symbols <file.contract> [--stdin] [--editor] [--name <exact-name>]
   contract sources <file.contract>
@@ -74,6 +74,7 @@ fn usage() -> String {
 }
 
 fn main() -> ExitCode {
+    contract::budget::clear_inherited();
     contract::stack::with_compiler_stack(run)
 }
 
@@ -857,15 +858,16 @@ fn lean(args: &[String]) -> ExitCode {
     }
 }
 
-/// `contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--costs <file>] [--stdin] [--stdin-as <path>]` (`LLP 1223.003` D2).
+/// `contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--costs <file>] [--max-sites <n>] [--max-memory <size>] [--stdin] [--stdin-as <path>]` (`LLP 1223.003` D2).
 fn check_cmd(args: &[String]) -> ExitCode {
     const USAGE: &str =
-        "usage: contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--costs <file>] [--stdin] [--stdin-as <path>]";
+        "usage: contract check <file.contract> [--json [--action-signatures]] [--fix] [--progress] [--costs <file>] [--max-sites <n>] [--max-memory <size>] [--stdin] [--stdin-as <path>]";
     let mut input: Option<String> = None;
     let mut json_mode = false;
     let mut fix_mode = false;
     let mut signatures = false;
     let mut costs = None;
+    let mut limits = contract::budget::Limits::default();
     let mut stdin_mode = false;
     let mut stdin_as: Option<String> = None;
     let mut it = args.iter();
@@ -879,6 +881,12 @@ fn check_cmd(args: &[String]) -> ExitCode {
             "--fix" => fix_mode = true,
             "--action-signatures" => signatures = true,
             "--progress" => contract_syntax::progress::ask(),
+            "--max-sites" | "--max-memory" => {
+                if let Err(why) = limits.set(&a[2..], it.next().map_or("", String::as_str)) {
+                    eprintln!("contract check: {a} needs {why}");
+                    return ExitCode::from(2);
+                }
+            }
             "--costs" if costs.is_none() => {
                 let Some(path) = it.next().filter(|s| !s.is_empty() && !s.starts_with('-')) else {
                     eprintln!("{USAGE}");
@@ -910,6 +918,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
     if let Some(path) = costs {
         contract::request_costs(path);
     }
+    limits.request();
     let mut suggestion = None;
     let mut check = |path: &std::path::Path, source: Option<&str>| {
         if signatures {
