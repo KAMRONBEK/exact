@@ -369,7 +369,15 @@ const forms = [
     'width=(90 + i * 37 % 5 * 30) flex-shrink=0 height="100%" scroll-snap-align="start"', 'estimated-item-width=150', 0, 0, 1],
 ];
 
-// The browser scrolls as after a fling: it knows only the distance, and the script not even that.
+// Bypass the list's methods so it cannot put marks at the destination before a fling.
+// WebKit passes snap points on a smooth scrollBy even with every item present.
+function glide(node, [down, by]) {
+  const at = down ? 'scrollTop' : 'scrollLeft', from = node[at];
+  const ended = new Promise(done => node.addEventListener('scrollend', () => done(node[at] - from), {once: true}));
+  Element.prototype.scrollTo.call(node, {[down ? 'top' : 'left']: from + by, behavior: 'smooth'});
+  return ended;
+}
+
 for (const [name, down, list, item, estimate, part, place, off, inner = ''] of forms) {
   const column = (id, asked, prefix) => `      list ${asked} testId="${id}" listStyle="none" ${list}:
         for i in range(1000) key=i:
@@ -385,12 +393,7 @@ ${column('strip', `virtualized=true ${estimate}`, 'item')}${column('whole', 'vir
       page.setDefaultTimeout(30000);
       await rest(page, down);
       for (const by of [300, 5200, 7000, -1300, -6500, 7900, -7000]) {
-        await page.evaluate(([by, side]) => Promise.all(['strip', 'whole'].map(id => {
-          const node = document.querySelector(`[data-testid=${id}]`), ended = new Promise(done => node.addEventListener('scrollend', done, {once: true}));
-          // The list's own `scrollBy` would first put positions at the destination.
-          Element.prototype.scrollBy.call(node, {[side]: by, behavior: 'smooth'});
-          return ended;
-        })), [by, down ? 'top' : 'left']);
+        await Promise.all(['strip', 'whole'].map(id => page.getByTestId(id).evaluate(glide, [down, by])));
         const [seen, whole] = [await rest(page, down), await rest(page, down, 'whole')];
         expect(Object.keys(seen.items).length, `${by}`).toBeLessThan(20);
         const resting = ({items}) => Number(Object.entries(items)
@@ -460,11 +463,31 @@ for (const [name, item, estimate] of [['pages', 'height="100%"', ''], ['posts', 
   }, [], {}, engine);
 
 const upright = 'height=400 scroll-snap-type="y mandatory"';
+const across = 'height=96 display="flex" gap=8 scroll-snap-type="x mandatory"';
+for (const [name, down, list, item] of [
+  ['feed', true, upright, 'height="100%"'],
+  ['strip', false, across, 'width="100%" height="100%"'],
+])
+  published(`one wheel step in a ${name} stops at the next page`, `snap-wheel-step-${name}`, `component App:
+  view:
+    column width=390:
+      list virtualized=true testId="strip" listStyle="none" ${list}:
+        for i in range(1000) key=i:
+          view ${item} scroll-snap-align="start" testId=\`item-\${i}\`:
+            text \`\${i}\`
+`, '/', async page => {
+    rests(await rest(page, down), 0, 'start');
+    await page.getByTestId('strip').hover({position: {x: 200, y: 48}});
+    await page.mouse.wheel(down ? 0 : 300, down ? 300 : 0);
+    await page.waitForFunction(at => document.querySelector('[data-testid=strip]')[at] > 0, down ? 'scrollTop' : 'scrollLeft');
+    rests(await rest(page, down), 1, 'wheel');
+  }, [], {}, engine);
+
 for (const [name, down, list, item, size] of [
   ['feed of pages', true, upright, 'height="100%"', 400],
   ['feed of posts', true, `estimated-item-height=140 ${upright}`, varied, 400],
-  ['strip', false, 'height=96 display="flex" gap=8 scroll-snap-type="x mandatory"', 'width=120', 390],
-  ['strip of pages', false, 'height=96 display="flex" gap=8 scroll-snap-type="x mandatory"', 'width="100%"', 390],
+  ['strip', false, across, 'width=120', 390],
+  ['strip of pages', false, across, 'width="100%"', 390],
 ])
   published(`a ${name} opens at its end and stays there`, `snap-end-${name.replaceAll(' ', '-')}`, `component App:
   state count = 1000
@@ -484,12 +507,7 @@ for (const [name, down, list, item, size] of [
     near(seen.items[1000]?.[1], size, 'new item');
     expect(Object.keys(seen.items).length).toBeLessThan(20);
     // A reader who leaves the end scrolls as in any other list.
-    const moved = await page.getByTestId('strip').evaluate(async (node, down) => {
-      const at = down ? 'scrollTop' : 'scrollLeft', from = node[at];
-      const ended = new Promise(done => node.addEventListener('scrollend', () => done(node[at] - from), {once: true}));
-      Element.prototype.scrollBy.call(node, {[down ? 'top' : 'left']: -5200, behavior: 'smooth'});
-      return ended;
-    }, down);
+    const moved = await page.getByTestId('strip').evaluate(glide, [down, -5200]);
     expect(Math.abs(moved + 5200), `moved by ${moved}`).toBeLessThanOrEqual(size);
     const away = await rest(page, down);
     expect(Object.values(away.items).some(([, to]) => Math.abs(to - size) <= 1), 'at rest on an item').toBe(true);

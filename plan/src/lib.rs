@@ -569,6 +569,70 @@ impl Plan {
         Ok(())
     }
 
+    // Header references and rows have passed validation. With only TEXT_ROOT_TABLES,
+    // no slot, route, activity, resource or other optional row can be present.
+    fn validate_text_root_semantics(&self) -> Result<(), PlanError> {
+        self.validate_snapshot_header(false)?;
+        self.validate_stacks()?;
+        self.validate_site_depth()?;
+        self.validate_acyclic_types()
+    }
+
+    fn validate_snapshot_header(&self, activity: bool) -> Result<(), PlanError> {
+        if self.snapshot_entry.is_empty() {
+            if self.snapshot_refresh.is_some() || activity {
+                return Err(PlanError::WrongEntry);
+            }
+        } else if self.snapshot_refresh.is_some() == activity {
+            return Err(PlanError::WrongEntry);
+        }
+        Ok(())
+    }
+
+    fn validate_stacks(&self) -> Result<(), PlanError> {
+        // The last three family ids select the system title, section header and section footer.
+        if self.stacks.len() > usize::from(u16::MAX) - 2 {
+            return Err(PlanError::TooManyStacks(self.stacks.len()));
+        }
+        for (i, stack) in self.stacks.iter().enumerate() {
+            if !(1..=64).contains(&stack.members.len) {
+                return Err(PlanError::StackMembers {
+                    stack: i as u32,
+                    members: stack.members.len,
+                });
+            }
+        }
+        for (i, member) in self.stack_members.iter().enumerate() {
+            let valid = match member.kind {
+                StackMemberKind::Family => member.family.is_some(),
+                _ => member.family.is_none(),
+            };
+            if !valid {
+                return Err(PlanError::StackMember { member: i as u32 });
+            }
+        }
+        let builtins = [
+            StackMemberKind::SystemUi,
+            StackMemberKind::UiSansSerif,
+            StackMemberKind::SansSerif,
+            StackMemberKind::UiSerif,
+            StackMemberKind::Serif,
+            StackMemberKind::UiMonospace,
+            StackMemberKind::Monospace,
+            StackMemberKind::UiRounded,
+        ];
+        if self.stacks.len() < builtins.len()
+            || builtins.iter().enumerate().any(|(i, kind)| {
+                let stack = &self.stacks[i];
+                let member = &self.stack_members[stack.members.start as usize];
+                member.kind != *kind || member.family.is_some()
+            })
+        {
+            return Err(PlanError::GenericStacks);
+        }
+        Ok(())
+    }
+
     fn validate_base_semantics_in(
         &self,
         code: &mut code_pool::CodeReader<'_>,
@@ -581,13 +645,7 @@ impl Plan {
         self.validate_page_target()?;
         self.validate_sheet_routes()?;
         let activity = !self.activity_slots.is_empty();
-        if self.snapshot_entry.is_empty() {
-            if self.snapshot_refresh.is_some() || activity {
-                return Err(PlanError::WrongEntry);
-            }
-        } else if self.snapshot_refresh.is_some() == activity {
-            return Err(PlanError::WrongEntry);
-        }
+        self.validate_snapshot_header(activity)?;
         if activity {
             if self.activity_slots.len() != ACTIVITY_PLACEMENTS.len() {
                 return Err(PlanError::WrongEntry);
@@ -858,46 +916,7 @@ impl Plan {
                 coordinates.push(coordinate);
             }
         }
-        // The last three family ids select the system title, section header and section footer.
-        if self.stacks.len() > usize::from(u16::MAX) - 2 {
-            return Err(PlanError::TooManyStacks(self.stacks.len()));
-        }
-        for (i, stack) in self.stacks.iter().enumerate() {
-            if !(1..=64).contains(&stack.members.len) {
-                return Err(PlanError::StackMembers {
-                    stack: i as u32,
-                    members: stack.members.len,
-                });
-            }
-        }
-        for (i, member) in self.stack_members.iter().enumerate() {
-            let valid = match member.kind {
-                StackMemberKind::Family => member.family.is_some(),
-                _ => member.family.is_none(),
-            };
-            if !valid {
-                return Err(PlanError::StackMember { member: i as u32 });
-            }
-        }
-        let builtins = [
-            StackMemberKind::SystemUi,
-            StackMemberKind::UiSansSerif,
-            StackMemberKind::SansSerif,
-            StackMemberKind::UiSerif,
-            StackMemberKind::Serif,
-            StackMemberKind::UiMonospace,
-            StackMemberKind::Monospace,
-            StackMemberKind::UiRounded,
-        ];
-        if self.stacks.len() < builtins.len()
-            || builtins.iter().enumerate().any(|(i, kind)| {
-                let stack = &self.stacks[i];
-                let member = &self.stack_members[stack.members.start as usize];
-                member.kind != *kind || member.family.is_some()
-            })
-        {
-            return Err(PlanError::GenericStacks);
-        }
+        self.validate_stacks()?;
         // @ref LLP 1121 D8 — looks by node, then state, one a state a node
         // (hosts binary-search by node).
         if let Some(i) = self

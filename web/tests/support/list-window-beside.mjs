@@ -57,8 +57,9 @@ export function registerListsBesidePages({ cli, root, frames, browser }) {
         await frames(page);
         return list.evaluate(port => {
           const edge = port.getBoundingClientRect().top;
-          const row = [...port.querySelectorAll('[data-testid=letter]')].find(row => row.getBoundingClientRect().bottom > edge + 1);
-          return { width: port.clientWidth, row: parseInt(row.textContent), inset: Math.round(edge - row.getBoundingClientRect().top) };
+          const row = [...port.querySelectorAll('[data-testid=letter]')].find(row => row.getBoundingClientRect().bottom > edge);
+          const { top, height } = row.getBoundingClientRect();
+          return { width: port.clientWidth, row: parseInt(row.textContent), inset: Math.round(edge - top), height };
         });
       };
       const resize = (width, height = 700) => page.setViewportSize({ width, height });
@@ -94,10 +95,13 @@ export function registerListsBesidePages({ cli, root, frames, browser }) {
       await page.reload();
       const reloaded = await place();
       expect(reloaded.row).toBeGreaterThan(200);
+      let within = reloaded.inset;
       for (const width of [690, 500]) {
         await resize(width);
-        const now = await place();
-        expect(now, `the reloaded list is ${width} wide`).toEqual({ ...reloaded, width });
+        const { height, ...now } = await place();
+        // A shorter row keeps its last pixel visible when the old inset no longer fits.
+        within = Math.min(within, height - 1);
+        expect(now, `the reloaded list is ${width} wide`).toEqual({ width, row: reloaded.row, inset: within });
       }
       expect(errors).toEqual([]);
     } finally {

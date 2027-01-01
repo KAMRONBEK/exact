@@ -492,7 +492,8 @@ impl TurnLog {
             .unwrap_or_default()
             .to_vec();
         #[cfg(not(exact_core_no_std))]
-        if self.frames.is_some() {
+        // A fixed text plan has neither slots nor resources to write.
+        if !cfg!(exact_text_root) && self.frames.is_some() {
             return self.with_held(_plan, kept);
         }
         kept

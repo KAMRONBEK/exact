@@ -15,8 +15,8 @@ use std::{fs, path::PathBuf, time::Instant};
 
 const CHECKED_ROUTER: &str = "exact_core_engine::routing::checked";
 const FORMATTING: &str = "exact_core_eval::format";
-/// Hello needs no pictures, motion or component calls, even with delivery.
-const REFUSED: [&str; 12] = [
+/// Both Hello products link only the fixed text session.
+const REFUSED: [&str; 14] = [
     "gimli::",
     "exact_core_plan::kinds::",
     "exact_core_plan::inspection::selected::",
@@ -29,6 +29,8 @@ const REFUSED: [&str; 12] = [
     "exact_core_plan::mounts::",
     "exact_core_plan::regions::",
     "exact_core::style_ir::tokens::",
+    "exact_plan::generated::Plan>::validate_base_semantics_in",
+    "exact_core::scene_names::NodeNumbers>::remember_offsets",
 ];
 /// Delivery parses the signed bootstrap.
 const PLAIN_ONLY: [&str; 1] = ["serde_json::"];

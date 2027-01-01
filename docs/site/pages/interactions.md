@@ -1861,13 +1861,19 @@ component Shelf:
 
 On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. Put `scroll-snap-align` on the item itself. A page that is `100%` wide takes no margin, and with horizontal padding or a border it also needs `box-sizing="border-box"`, which counts them in its width. Use `gap` for the space between pages.
 
+A flick stops at the next page because each page has `scroll-snap-stop="always"`. To jump straight to a page, pass its key to `scrollIntoView`. The last page here has key 1999.
+
 ```contract
 component Pages:
+  action last:
+    scrollIntoView("pages", 1999, inline="start")
   view:
-    list id="pages" virtualized=true height=320 display="flex" gap=8 scroll-snap-type="x mandatory":
-      for i in range(2000) key=i:
-        view width="100%" height="100%" scroll-snap-align="start" scroll-snap-stop="always":
-          text `Page ${i + 1}`
+    column:
+      button "Last page" press=last
+      list id="pages" virtualized=true height=320 display="flex" gap=8 scroll-snap-type="x mandatory":
+        for i in range(2000) key=i:
+          view width="100%" height="100%" scroll-snap-align="start" scroll-snap-stop="always":
+            text `Page ${i + 1}`
 ```
 
 A vertical list on the web snaps in the same way. In this feed, each post is as tall as the list:

@@ -1030,7 +1030,10 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     let _ = writeln!(w, "        self.validate_rows_in::<ADMITTED>(code)?;");
     let _ = writeln!(
         w,
-        "        self.validate_base_semantics_in(code, defer_catalogs)?;"
+        "        if ADMITTED == crate::input::TEXT_ROOT_TABLES {{
+            return self.validate_text_root_semantics();
+        }}
+        self.validate_base_semantics_in(code, defer_catalogs)?;"
     );
     let _ = writeln!(
         w,

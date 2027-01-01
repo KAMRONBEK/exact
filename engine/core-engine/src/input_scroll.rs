@@ -704,7 +704,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         );
         #[cfg(exact_engine_development)]
         let scrolls = scrolls || self.test_scrolls(node);
-        if !scrolls {
+        if cfg!(exact_text_root) || !scrolls {
             return Err(Verdict::AppRefused);
         }
         if self.covers(id, node) {

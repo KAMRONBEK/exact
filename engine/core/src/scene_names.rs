@@ -465,6 +465,10 @@ impl NodeNumbers {
         if id.generation == 0 {
             return Ok(id.slot + 1);
         }
+        // A fixed text root cannot be removed, so its slot is never reused.
+        if cfg!(exact_text_root) {
+            return Err(CoreFault::InvalidPlan);
+        }
         if let Some(existing) = self.existing(id)? {
             return Ok(existing);
         }
@@ -666,7 +670,9 @@ impl NodeNumbers {
         navigation: bool,
     ) -> impl Iterator<Item = Result<HostRow, CoreFault>> + 'a {
         use crate::scene_delta::StringProperty;
-        self.prune_unmounted(reader);
+        if !cfg!(exact_text_root) {
+            self.prune_unmounted(reader);
+        }
         let mut outlets = Vec::new();
         reader.map_preorder(roots, move |row, child_ids| {
             let node = self.record(row.id, row.number)?;

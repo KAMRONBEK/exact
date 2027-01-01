@@ -319,15 +319,28 @@ published('the arrow keys move a strip from the right by whole steps', 'leftward
   try {
     const own = await context.newPage();
     await own.goto(page.url());
-    await rest(own);
-    const run = async (key, times) => {
-      for (let i = 0; i < times; i++) await own.keyboard.down(key);
+    let {at} = await rest(own);
+    const run = async times => {
+      for (let i = 0; i < times; i++) {
+        if (engine === 'webkit') await own.getByTestId('strip').evaluate(node => {
+          node.step = new Promise(done => node.addEventListener('scrollend', () => done(node.scrollLeft), {once: true}));
+        });
+        await own.keyboard.down('ArrowLeft');
+        // WebKit scrolls continuously until keyup. Release as soon as each step begins.
+        if (engine === 'webkit') {
+          await own.waitForFunction(x => document.querySelector('[data-testid=strip]').scrollLeft < x, at);
+          await own.keyboard.up('ArrowLeft');
+          at = await own.getByTestId('strip').evaluate(node => node.step);
+        }
+      }
+      if (engine === 'webkit') return at;
+      await own.keyboard.up('ArrowLeft');
       return (await rest(own)).at;
     };
     await own.getByTestId('strip').evaluate(node => { node.tabIndex = 0; node.focus(); });
-    const step = await run('ArrowLeft', 1);
+    const step = await run(1);
     expect(step).toBeLessThan(0);
-    near(await run('ArrowLeft', 60), 61 * step, 'sixty more');
+    near(await run(60), 61 * step, 'sixty more');
   } finally {
     await context.close();
   }

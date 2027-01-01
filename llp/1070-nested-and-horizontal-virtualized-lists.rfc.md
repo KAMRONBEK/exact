@@ -195,6 +195,13 @@ A mark belongs to the key of its item. The browser stays on the mark when the it
 is built or removed, and follows it when a resize or an insertion moves it.
 `scrollsnapchange` names the item, not the mark.
 
+When the index knows the size of every item, the rail uses `contain: size layout`
+so inserting an item during a wheel step does not make WebKit snap twice.
+A measured rail lets its last items extend the scroll range as they grow.
+The marks sit outside the rail so the browser can still choose a destination
+past the mounted items. A keyed reveal keeps a mark on the destination item
+even when it lies outside the current bands.
+
 The items of a list are exact if they all have the same length along it:
 
 - a number of points
@@ -217,9 +224,11 @@ scroll on its items while that happens:
   during a scroll moves the content instead (`windowSlip`), and one write at rest
   returns it to its place.
 - The browser chose the end from the estimates and stops there, which can be between
-  two items by then. At `scrollend` the window asks for that same offset again, and
-  the browser moves on to the nearest item (`windowSettle`). It asks once for each
-  offset, because Firefox answers with another `scrollend`.
+  two items by then. At `scrollend` the window asks the browser to snap again
+  (`windowSettle`). It requests a point a quarter of a device pixel before the
+  stop because WebKit ignores a request for the current offset. The window
+  treats positions within one CSS pixel as the same stop because Firefox
+  answers with another `scrollend`.
 
 Unless `scroll-snap-stop="always"` ends it sooner, a fling ends within half an
 estimated item of its natural end, plus the error of the estimates of any items that

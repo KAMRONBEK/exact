@@ -7,11 +7,17 @@ function windowMarks(state,offset){
   const reach=8000,block=Math.floor(Math.max(0,offset)/reach),index=y=>rowAt(Math.max(0,y));
   const spans=[[index((block-1)*reach),index((block+2)*reach)+1],[0,1],[count-1,count]];
   if(to!==undefined)spans.push([index(to-port.clientHeight)-1,index(to+2*port.clientHeight)+1]);
-  const drawn=[pitch/*across{*/,state.gap/*}else{*//*}across*/,inset,...spans].join();
+  /*goals{*/// A strip can call scrollIntoView on a mounted item outside all three bands.
+  const goal=state.keys.get(state.goal);
+  if(goal!==undefined)spans.push([goal,goal+1]);
+  /*}else{*//*}goals*/const drawn=[pitch/*across{*/,state.gap/*}else{*//*}across*/,inset,...spans].join();
   if(state.marked===rows&&state.drawn===drawn)return;
   state.marked=rows;
   state.drawn=drawn;
   if(!marks.isConnected){
+    // In WebKit, inserting a slot during a wheel step can snap the port twice.
+    // A measured rail still needs to move its end when the last items grow.
+    if(state.exact)state.rail.style.contain='size layout';
     marks.ariaHidden='true';
     node.append(marks);
   }

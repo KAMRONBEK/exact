@@ -844,16 +844,24 @@ component App:
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
       await page.route('**/sound.wav',play);
-      // The browser takes an evaluation for an act of a person, and lets `autoplay` start after one.
-      await page.addInitScript(()=>document.addEventListener('canplaythrough',()=>console.log('blocked'),{capture:true,once:true}));
-      const blocked=start==='muted'||page.waitForEvent('console',message=>message.text()==='blocked');
+      // A locator can activate Firefox before the pointer reaches the player.
+      // Get the target from the page and make the click its first activation.
+      await page.addInitScript(()=>document.addEventListener('canplaythrough',({target})=>{
+        const {x,y,width,height}=target.getBoundingClientRect();
+        target.addEventListener('click',async()=>{
+          const paused=target.paused;
+          await target.play();
+          console.log(paused?'played':'already playing');
+        },{once:true});
+        console.log('player '+JSON.stringify([x+width/2,y+height/2]));
+      },{capture:true,once:true}));
+      const ready=page.waitForEvent('console',m=>m.text().startsWith('player '));
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
-      await blocked;
       const video=page.getByTestId('player'),heard=page.getByTestId('heard');
-      // Someone who starts a player points at it. `play` is reported before the promise settles.
-      await video.hover();
-      await video.evaluate(n=>n.play());
+      const played=page.waitForEvent('console',m=>['played','already playing'].includes(m.text()));
+      await page.mouse.click(...JSON.parse((await ready).text().slice('player '.length)));
+      expect((await played).text()).toBe('played');
       if(away)await page.evaluate(()=>scrollTo(0,2000));
       origin.release();
       await heard.filter({hasText:'play;'}).waitFor();

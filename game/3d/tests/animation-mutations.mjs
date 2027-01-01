@@ -201,7 +201,7 @@ const cases = [
   ['morph-every-mesh', ['morphs', 'a_name_sets_its_target_on_every_mesh', false],
     [morph, '&named[..named.partition_point(|n| n.0 == name)]', '&named[..named.partition_point(|n| n.0 == name).min(1)]']],
   ['morph-rows', ['morphs', 'a_models_rows_are_counted_without_the_weights_of_another', false],
-    [source, 'rows + self.turns.own_rows() > self.stride', 'rows + own > self.stride']],
+    [source, 'rows + self.turns.own_rows() > self.stride', 'rows > self.stride']],
   ['morph-value', ['morphs', 'faults_name_their_cause_and_leave_the_other_targets_set', false],
     [morph, 'named.iter().filter(|_| value.is_finite())', 'named.iter()']],
   ['morph-still', ['morphs', 'a_moving_head_with_52_targets_writes_only_its_weights', true],

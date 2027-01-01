@@ -19,13 +19,13 @@ function windowSlip(state,offset,actual,placing){
 function windowSettle(state){
   const {port}=state,y=port.scrollTop;
   // Firefox ends this request with an event of its own, also when the list stays where it is.
-  if(state.pressed||state.glide||y===state.asked)return;
+  if(state.pressed||state.glide||Math.abs(y-state.asked)<=1)return;
   state.asked=y;
   // A scroll starts within these frames, or the list is at an item.
   state.calm=3;
-  // WebKit ignores a request for the offset that the list has, but not two that end there.
-  port.scrollTo({top:y-1,behavior:'smooth'});
-  port.scrollTo({top:y,behavior:'smooth'});
+  // WebKit ignores a request for the current offset. Stay within half a device
+  // pixel so a browser that rounds to the nearest pixel can keep the same one.
+  port.scrollTo({top:y-.25/devicePixelRatio,behavior:'smooth'});
 }
 // Rows taller than their estimate move the end that the End key goes to. The rows that come into
 // view there are measured before the key is done.
