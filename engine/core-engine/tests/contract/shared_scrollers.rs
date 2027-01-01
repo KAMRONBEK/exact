@@ -948,3 +948,82 @@ fn differing_window_eligibility_preserves_the_mounted_rows() {
         assert_eq!(ours, theirs, "{option}");
     }
 }
+
+#[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+#[test]
+fn a_shared_popover_uses_the_pressed_controls_source() {
+    use exact_engine_api::{DialogAction, DialogCommands};
+    let source = r##"component App:
+  view:
+    column:
+      Wrapper(value="one")
+      Wrapper(value="two")
+      column id="menu-one" popover="manual" testId="one":
+        text "First"
+      column id="menu-two" popover="manual" testId="two":
+        text "Second"
+component Wrapper(value: string):
+  view:
+    row:
+      Item(name=value)
+component Item(name: string):
+  state count = 0
+  derive panel = `menu-${name}`
+  action open:
+    count = count + 1
+    showPopover(panel, source=`source-${name}`)
+  action close:
+    hidePopover(panel)
+  view:
+    column gap=8:
+      text `${name} ${count}` color="#123456"
+      button "Open" id=`source-${name}` testId=`open-${name}` press=open appearance="none"
+      button "Close" testId=`close-${name}` press=close appearance="none"
+"##;
+    let (calls, rest) = source.split_once("      column id=").unwrap();
+    let (_, body) = rest.split_once("component Wrapper").unwrap();
+    let inside = format!("{calls}component Wrapper{body}      column id=`menu-${{name}}` popover=\"manual\" testId=name:\n        text name\n");
+    for source in [source, &inside] {
+        let [shared, copied] = both_forms(source);
+        assert_eq!(shared.component_defs.len(), 2);
+        assert!(copied.component_defs.is_empty());
+        let [one, many] = [shared, copied].map(|plan| {
+            let host = host(VIEWPORT);
+            let links = exact_core_link::dynamic(host.column);
+            let mut engine = exact_core_engine::CoreEngine::selected(plan, 1, host, links).unwrap();
+            assert!(engine.select_dialog_commands().unwrap());
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            present(&mut engine, &mut scene);
+            let mut states = vec![shown(&scene)];
+            let mut open = Vec::new();
+            for (button, name) in [
+                ("open", "two"),
+                ("open", "one"),
+                ("close", "two"),
+                ("close", "one"),
+            ] {
+                let node = find(&mut engine, &format!("{button}-{name}")).unwrap();
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                let frame = received(&mut engine, &mut scene);
+                states.push(shown(&scene));
+                let commands = engine.acknowledge_dialogs(frame).unwrap();
+                assert_eq!(commands.len(), 1);
+                let target = find(&mut engine, name).unwrap();
+                assert_eq!(commands[0].target, target);
+                if button == "open" {
+                    assert_eq!(commands[0].action, DialogAction::Show);
+                    assert_eq!(commands[0].popover.unwrap().source.unwrap().0, node);
+                    open.push(target);
+                } else {
+                    assert_eq!(commands[0].action, DialogAction::Hide);
+                    open.retain(|&id| id != target);
+                }
+                engine.set_presented_dialogs(&open);
+            }
+            states
+        });
+        assert_eq!(one, many);
+    }
+}

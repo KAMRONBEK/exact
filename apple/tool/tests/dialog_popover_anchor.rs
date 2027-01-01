@@ -1080,6 +1080,23 @@ extension DialogHost {
         d.close(3)
         guard await require("sheet dismiss", { root.presentedViewController == nil && !d.moving })
         else { return }
+
+        // Two panels share a page. The first presents the second, but its bounds do not clip the page.
+        let second = UIButton(frame: CGRect(x: 120, y: host.bounds.height - 180, width: 120, height: 32))
+        host.addSubview(second)
+        host.views[52] = second
+        host.snapshot?.all.append(5)
+        host.snapshot?.dialogs[5] = ExactSceneDialog(node: 5, kind: 3, commanded: 1, closedby: 1)
+        d.refresh(replaced: [], animated: false)
+        d.show(2, invoker: 50, animated: false)
+        guard await require("first panel", { d.stands(2) && !d.moving }) else { return }
+        d.show(5, invoker: 52, animated: false)
+        guard await require("second panel", { d.stands(5) && !d.moving }),
+              let upper = d.controllers[5] else { return }
+        let frame = upper.view.convert(upper.view.bounds, to: host)
+        let gap = second.frame.minY - frame.maxY
+        check(d.stands(2) && upper.popoverPresentationController?.sourceItem === second
+              && (0...30).contains(gap), "stacked panel left its page button: \(frame) vs \(second.frame)")
         writeState("done")
       }
     }
@@ -1163,6 +1180,11 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
         .replace("      placePopover(popover, anchor, container)", "");
     let stale_rect_seed = dialogs_src.replacen("      popover.sourceRect = .null\n", "", 1);
     let seeds = vec![
+        (
+            "stacked-anchor",
+            dialogs_src.replace("container: onPage ?", "container: false && onPage ?"),
+            "stacked panel left its page button",
+        ),
         (
             "compact-rect",
             dialogs_src.replace(" && !hasSourceRect(controller.presentedViewController)", ""),

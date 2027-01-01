@@ -1303,7 +1303,7 @@ pub(crate) fn attribute_at(
     let shared = !plan.component_defs.is_empty() && !plan.facts.mounted_refs;
     let mut reference = |target, name: &str| -> Result<String, String> {
         let resolved = target_id(target, name)?;
-        if shared {
+        if shared || !plan.facts.mounted_refs && resolved != name {
             ids.references.push((resolved.clone(), source, id));
         }
         Ok(idref::field::published(plan, target, &resolved))
@@ -1371,7 +1371,7 @@ pub(crate) fn attribute_at(
             }
         };
         let attr = html_attribute("id", &idref::field::published(plan, site, &name));
-        ids.declare(plan, name, source, id);
+        ids.declare(plan, name, node.id, id);
         return Ok(attr);
     }
     if id == PropId::AccessibilityLabel

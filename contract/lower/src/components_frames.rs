@@ -47,7 +47,6 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "historyswipe",
     "listStyle",
     "navigate",
-    "popover",
     crate::grouped::REQUIRES,
     "surface",
     "swipeLeading",
@@ -75,6 +74,9 @@ fn status(a: &Attr) -> bool {
 }
 
 fn framed_placed(a: &Attr) -> bool {
+    if a.name == "popover" {
+        return !matches!(&a.value, Expr::Str(mode, _) if mode == "manual");
+    }
     if a.name == "role" {
         return !status(a)
             && !style_results(&a.value)
@@ -247,14 +249,7 @@ pub(crate) fn framed_candidate<'a>(
             a.effects()
                 .iter()
                 .all(|e| c.states.iter().any(|s| s.name == e.target))
-                && framed_statements(
-                    &a.body,
-                    c,
-                    &action_props,
-                    is_tied,
-                    options.web_target,
-                    popover,
-                )
+                && framed_statements(&a.body, c, &action_props, is_tied, popover)
         });
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
@@ -469,6 +464,24 @@ pub(crate) fn plain_scroller(attrs: &[Attr]) -> bool {
     })
 }
 
+/// For two web calls the factory for a manual panel or its controls costs more than the copies.
+pub(crate) fn panel_parts(file: &contract_syntax::File) -> BTreeSet<&str> {
+    crate::components_admit_sites::holding(&file.components, |c| {
+        c.actions.iter().any(|a| {
+            contract_syntax::inline::any_command(&a.body, &|name, _| {
+                matches!(name, "showPopover" | "hidePopover")
+            })
+        }) || Node::walk(&c.view).any(|n| {
+            crate::components_admit_sites::attrs_of(n).any(|a| match a.name.as_str() {
+                "popover" => matches!(&a.value, Expr::Str(v, _) if v == "manual"),
+                "popovertarget" => true,
+                "command" => matches!(&a.value, Expr::Str(v, _) if v.ends_with("-popover")),
+                _ => false,
+            })
+        })
+    })
+}
+
 /// The calls that a shared body needs, where `nested` tells that another shared body calls it.
 /// An `if` at the root adds a region to the body, and an app that shares nothing else links the
 /// engine's component code for it, so a few small calls do not repay it.
@@ -536,23 +549,9 @@ fn framed_statements(
     c: &Component,
     action_props: &BTreeMap<&str, usize>,
     is_tied: bool,
-    web: bool,
     popover: bool,
 ) -> bool {
-    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied, web, popover);
-    // UIKit can read a literal or a direct prop at each call. Expansion can also
-    // fold a local derive or a template into a literal target or source.
-    let panel_id = |arg: &Expr| {
-        let value = match arg {
-            Expr::NamedArg(_, value, _) => value.as_ref(),
-            value => value,
-        };
-        match value {
-            Expr::Str(..) => true,
-            Expr::Ident(id, _) => component_inputs(c).any(|p| p.name == *id),
-            _ => false,
-        }
-    };
+    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied, popover);
     let authored_bare = |name: &str| {
         component_inputs(c)
             .find(|p| p.name == name)
@@ -566,9 +565,7 @@ fn framed_statements(
             "preventDefault" | "stopPropagation" => !popover && args.is_empty(),
             "copyText" => !popover && args.len() == 1,
             "showPopover" | "hidePopover" => {
-                !popover
-                    && (args.len() == 1 || name == "showPopover" && args.len() == 2)
-                    && (web || args.iter().all(panel_id))
+                !popover && (args.len() == 1 || name == "showPopover" && args.len() == 2)
             }
             // A keyed seek needs the expanded list, and a completion needs its owning action.
             "scrollIntoView" => {

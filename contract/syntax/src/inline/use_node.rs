@@ -976,9 +976,21 @@ fn prepare_use<'a>(
     };
     let mut actions = Vec::with_capacity(c.actions.len());
     if let Some(mut scope) = action_data {
-        for (p, _, source) in &captures {
+        // A copied action has no frame from which UIKit can prove the IDs.
+        // A literal prop is independent of the handler's position.
+        let panel = c.actions.iter().any(|a| {
+            super::any_command(&a.body, &|name, _| {
+                matches!(name, "showPopover" | "hidePopover")
+            })
+        });
+        for (p, value, source) in &captures {
             if !source.is_empty() {
-                scope.insert(source.clone(), Expr::Ident(p.name.clone(), p.span));
+                let input = if panel && matches!(value, Expr::Str(..)) {
+                    value.clone()
+                } else {
+                    Expr::Ident(p.name.clone(), p.span)
+                };
+                scope.insert(source.clone(), input);
             }
         }
         for st in &c.states {

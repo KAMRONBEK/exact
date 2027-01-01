@@ -50,9 +50,16 @@ pub fn single_constant_word(plan: &Plan, binding: &BindingsRow) -> Option<String
 }
 
 pub fn node_scope(plan: &Plan, node: NodesId) -> Option<TargetScope> {
+    scope_from(plan, node, Some(node), None)
+}
+
+fn scope_from(
+    plan: &Plan,
+    mut top: NodesId,
+    mut parent: Option<NodesId>,
+    mut arm: Option<ArmsId>,
+) -> Option<TargetScope> {
     let mut arms = Vec::new();
-    let mut top = node;
-    let (mut parent, mut arm) = (Some(node), None);
     // Each step discards one node or arm. A valid chain cannot be longer than the plan.
     for _ in 0..=plan.nodes.len() + plan.arms.len() {
         if let Some(n) = parent.take() {
@@ -1238,118 +1245,9 @@ pub fn plain_editor(plan: &Plan, node: &NodesRow) -> bool {
 
 /// The engine resolves ordinary invocations by id. A repeated route or a
 /// second matching name needs the visit-aware menu resolver instead.
-fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
-    use exact_core_plan::native_tables::{uikit_panel_mode, uikit_panel_role};
-    use PropId::*;
-    let commands = panel_commands(plan, false)?;
-    let mut names = BTreeMap::new();
-    let mut open_ids = Vec::new();
-    let mut panels = BTreeMap::new();
-    let mut buttons = Vec::new();
-    for (index, node) in plan.nodes.iter().enumerate() {
-        let id = NodesId(index as u32);
-        let prop = |key| last_prop(plan, &node, key);
-        if let Some(binding) = prop(Id) {
-            if !closed_string_words(plan, &binding, |word| {
-                names
-                    .entry(word.to_owned())
-                    .or_insert_with(BTreeSet::new)
-                    .insert(id);
-            }) {
-                open_ids.push(open_id_pattern(plan, &binding));
-            } else if prop(Popover)
-                .is_some_and(|mode| all_closed_words(plan, &mode, uikit_panel_mode))
-                && prop(AccessibilityRole)
-                    .is_none_or(|role| all_closed_words(plan, &role, uikit_panel_role))
-                && prop(Popovertarget).is_none()
-            {
-                if let Some((name, (root, _))) = single_constant_word(plan, &binding)
-                    .zip(node_scope(plan, id))
-                    .filter(|(_, (_, arms))| arms.is_empty())
-                {
-                    panels.insert(name, (id, root));
-                }
-            }
-        }
-        // A custom button lowers to a pressable.
-        let button = is_button(plan, &node) || node.node_type == NodeType::Pressable as u8;
-        if prop(ContextPopover).is_some() || prop(Popover).is_some() || prop(Href).is_some() {
-            continue;
-        }
-        let action = prop(Popovertargetaction);
-        let add = |buttons: &mut Vec<_>, key, opens| {
-            if let Some(target) = prop(key).and_then(|b| single_constant_word(plan, &b)) {
-                buttons.push((id, target, opens));
-            }
-        };
-        if let Some(command) = prop(Command) {
-            if button
-                && prop(Popovertarget).is_none()
-                && action.is_none()
-                && all_closed_words(plan, &command, is_popover_command)
-            {
-                let opens =
-                    all_closed_words(plan, &command, |s| !s.eq_ignore_ascii_case("hide-popover"));
-                add(&mut buttons, Commandfor, opens);
-            }
-        } else if button
-            && prop(Commandfor).is_none()
-            && action.is_none_or(|a| {
-                all_closed_words(plan, &a, |v| matches!(v, "hide" | "show" | "toggle"))
-            })
-        {
-            let opens = action.is_none_or(|a| all_closed_words(plan, &a, |v| v != "hide"));
-            add(&mut buttons, Popovertarget, opens);
-        }
-    }
-    let mut accepted = BTreeSet::new();
-    let open_shadows = |name: &str| open_ids.iter().any(|pat| pattern_may_match(pat, name));
-    let unique_panel = |name: &str| {
-        panels
-            .get(name)
-            .filter(|_| names[name].len() == 1 && !open_shadows(name))
-    };
-    for command in commands {
-        let &(panel, owner) = unique_panel(command.target)?;
-        if let Some(source) = command.source {
-            let sites = names.get(source)?;
-            let id = *sites.first()?;
-            let binding = last_prop(plan, &plan.node(id), Id)?;
-            let (root, arms) = node_scope(plan, id)?;
-            if command.range && !plain_editor(plan, &plan.node(id))
-                || sites.len() != 1
-                || open_shadows(source)
-                || panel == id
-                || root != owner
-                || !arms.is_empty()
-                || single_constant_word(plan, &binding).as_deref() != Some(source)
-            {
-                return None;
-            }
-        }
-        if command.opens {
-            accepted.insert(panel);
-        }
-    }
-    let mut controls = Vec::new();
-    for (id, target, opens) in buttons {
-        let Some(&(panel, owner)) = unique_panel(&target) else {
-            continue;
-        };
-        if node_scope(plan, id).is_some_and(|(root, _)| root == owner) {
-            if opens {
-                accepted.insert(panel);
-            }
-            controls.push((id, panel));
-        }
-    }
-    for (button, panel) in controls {
-        if accepted.contains(&panel) {
-            accepted.insert(button);
-        }
-    }
-    Some(accepted)
-}
+#[path = "stamp/src/panels.rs"]
+mod panels;
+use panels::panel_nodes;
 
 #[derive(Default)]
 pub struct Admission {

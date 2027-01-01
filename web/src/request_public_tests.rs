@@ -1314,3 +1314,29 @@ fn check_answered_markup(app: &Path) {
     assert_eq!(answer.status, 200, "{:?}", answer.refusal);
     assert_eq!(answer.html, expected.html);
 }
+
+#[test]
+fn request_markup_keeps_the_row_targets_of_the_published_script() {
+    let source = edit(&[
+        (
+            "  action again:",
+            r#"  action edit:
+    focus("entry")
+    showPopover("tip", source="anchor")
+  action again:"#,
+        ),
+        (
+            "        SaveButton()",
+            r#"        for key in ["a", "b"] key=key:
+          button key id="anchor" press=edit
+          input id="entry" aria-label="Entry"
+          column id="tip" popover="manual":
+            text key"#,
+        ),
+    ]);
+    let page = ask(&server(&source), LIMITS, |_| Ok(json!({"title":"Lamp"})));
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    for name in ["entry", "anchor", "tip"] {
+        assert_eq!(page.html.matches(&format!(r#"id="{name}@"#)).count(), 2);
+    }
+}

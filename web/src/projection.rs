@@ -496,7 +496,7 @@ pub(crate) fn project_plan<'p>(
         if context.census.request_placement {
             place_before_pause(&mut page, context.pending_offsets);
         }
-        context.ids.check(runner, context.census);
+        context.ids.check(plan, runner, context.census);
         return Ok(page);
     }
     if live
@@ -767,7 +767,7 @@ pub(crate) fn project_plan<'p>(
         page.split_style = split::style_for(plan, context.census.embed.is_some());
     }
     if context.census.refusals.is_empty() {
-        context.ids.check(runner, context.census);
+        context.ids.check(plan, runner, context.census);
     }
     Ok(page)
 }

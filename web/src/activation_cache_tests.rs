@@ -468,3 +468,23 @@ fn a_check_keeps_a_bounded_amount_of_script() {
         "a cleared cache has its whole limit"
     );
 }
+
+#[test]
+fn cached_pages_keep_the_targets_of_row_commands() {
+    let source = r#"routes nav:
+  home "/" render=build
+  doc "/docs/:slug" render=build pages=["a", "b", "c"]
+component App:
+  action edit:
+    focus("entry")
+  view:
+    column:
+      for item in ["first", "second"] key=item:
+        button item press=edit
+        input id="entry" aria-label="Entry"
+"#;
+    let (uncached, _) = publish(source, false, 1, false);
+    let (cached, census) = publish(source, false, 1, true);
+    assert!(census.activation_cache.as_ref().unwrap().lock().hits >= 2);
+    assert_eq!(cached.files, uncached.files);
+}

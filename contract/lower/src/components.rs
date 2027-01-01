@@ -1051,6 +1051,10 @@ impl<'a> Lowerer<'a> {
             }
             action_bindings.push((target, curried_codes));
         }
+        // Calls in the fill get later plan IDs. Keep source locations in that same order.
+        if let Some(sites) = self.sites.as_mut().filter(|sites| sites.capture_uses) {
+            sites.component_uses.push((span, use_id));
+        }
         let slot_arm = if !children.is_empty() {
             let unit = self.b.constant(&Value::Unit);
             let fill_arm = self
@@ -1117,9 +1121,6 @@ impl<'a> Lowerer<'a> {
                 .map(|(t, c)| (*t, c.as_slice()))
                 .collect();
             self.b.component_use_frame(use_id, &action_refs, slot_arm);
-        }
-        if let Some(sites) = self.sites.as_mut().filter(|sites| sites.capture_uses) {
-            sites.component_uses.push((span, use_id));
         }
         Ok(())
     }

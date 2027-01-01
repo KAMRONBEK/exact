@@ -438,3 +438,102 @@ component Item(label: string):
         }
     }
 }
+
+#[test]
+fn panel_controls_and_sources_resolve_at_each_call() {
+    let page = r#"component App:
+  view:
+    column:
+      Wrap(value="one")
+      Wrap(value="two")
+      column id="menu-one" popover="manual":
+        text "First"
+      column id="menu-two" popover="manual":
+        text "Second"
+component Wrap(value: string):
+  view:
+    row:
+      Item(name=value)
+component Item(name: string):
+  derive panel = `menu-${name}`
+  action go:
+    focus(name)
+  view:
+    column:
+      button "Go" press=go appearance="none"
+      button "Open" id=`source-${name}` popovertarget=`menu-${name}` appearance="none"
+"#;
+    let command = page
+        .replace(
+            "focus(name)",
+            "showPopover(panel, source=`source-${name}`)\n    hidePopover(panel)",
+        )
+        .replace("popovertarget=`menu-${name}`", "press=go");
+    let slot = page
+        .split_once("component Wrap")
+        .unwrap()
+        .0
+        .replace(
+            "Wrap(value=\"one\")",
+            "Box():\n        button \"One\" popovertarget=\"menu-one\" appearance=\"none\"",
+        )
+        .replace(
+            "Wrap(value=\"two\")",
+            "Box():\n        button \"Two\" popovertarget=\"menu-two\" appearance=\"none\"",
+        )
+        + "component Box:\n  slot\n  view:\n    scroll height=90:\n      children\n";
+    for source in [
+        page.to_owned(),
+        page.replace("popovertarget=", "command=\"show-popover\" commandfor="),
+        slot,
+        command.clone(),
+    ] {
+        for shared in [false, true] {
+            let plan = if shared {
+                contract::compile(&source)
+            } else {
+                contract::compile_inline(&source)
+            }
+            .unwrap();
+            let found = inspect(&plan, |_, _| false);
+            assert!(
+                found.message().is_none(),
+                "shared={shared}, refused={:?}, invalid={}\n{source}",
+                found.refused,
+                found.invalid_command
+            );
+            if shared {
+                assert!(!plan.component_uses.is_empty());
+            }
+        }
+    }
+    let missing = r#"component App:
+  view:
+    column:
+      button "Open" popovertarget="menu-one" appearance="none"
+      Panel(name="one")
+      Panel(name="two")
+      Panel(name="three")
+component Panel(name: string):
+  view:
+    column id=`menu-${name}` popover="manual":
+      text name
+"#;
+    let shared = contract::compile(missing).unwrap();
+    assert_eq!(shared.component_uses.len(), 3);
+    assert!(!has_panel(&shared));
+    for plan in [shared, contract::compile_inline(missing).unwrap()] {
+        assert!(inspect(&plan, |_, _| false).message().is_some());
+    }
+    for invalid in [
+        command.replace("source=`source-", "source=`missing-"),
+        command.replace("id=`source-${name}`", "id=\"source-one\""),
+        command.replace("value=\"two\"", "value=\"one\""),
+    ] {
+        let plan = contract::compile(&invalid).unwrap();
+        assert!(
+            inspect(&plan, |_, _| false).message().is_some(),
+            "{invalid}"
+        );
+    }
+}
