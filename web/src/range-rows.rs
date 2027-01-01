@@ -272,7 +272,7 @@ pub(crate) fn viewport_text(plan: &Plan, id: usize) -> bool {
         && matches!(eligible(plan, id), Some((_, Rows::Text(_))))
 }
 
-pub(super) fn passive_views(plan: &Plan, id: usize) -> bool {
+pub(crate) fn passive_views(plan: &Plan, id: usize) -> bool {
     plan.regions.len() == 1 && matches!(eligible(plan, id), Some((_, Rows::Views(_))))
 }
 

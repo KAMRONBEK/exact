@@ -339,6 +339,11 @@ fn seeded_passive_range_tracks_both_count_and_style() {
 "#;
     let page = crate::expr_tests::build(source).unwrap();
     assert!(!page.contains("function each("));
+    let empty = source.replace("count = 2", "count = 0");
+    let release = crate::expr_tests::build(&empty).unwrap();
+    let (head, script) = release.split_once("</head>").unwrap();
+    assert!(head.contains("position:absolute;"));
+    assert!(!script.contains("position:absolute;"));
     for other in [
         source.replace("key=i", "key=i % 2"),
         format!("{}:\n            text \"Child\"\n", source.trim_end()),
@@ -357,7 +362,10 @@ function check(count, tick) {
   assert.equal(field.children.length, count);
   assert.equal(field.firstElementChild, first);
   field.children.forEach((child, i) => {
-    assert.ok(child.getAttribute('style').includes('left:' + (10 * i + tick) + 'px'));
+    assert.ok(child.getAttribute('class'));
+    const inline = child.getAttribute('style');
+    assert.ok(!inline.includes('position:'));
+    assert.ok(inline.includes('left:' + (10 * i + tick) + 'px'));
   });
 }
 check(2, 0);
