@@ -183,3 +183,21 @@ fn a_test_wheels_back_toward_the_start() {
     let e = contract::tests("test \"t\"\n  tap \"a\" wheel 0 10 fling\n").unwrap_err();
     assert_eq!(e.id, "syntax-expected-newline");
 }
+
+#[test]
+fn a_context_menu_step_takes_a_point_or_the_keyboard() {
+    let src = "test \"menu\"\n  tap \"card\" contextmenu at 4 -2\n  tap \"card\" contextmenu keyboard expect refusal\n";
+    let tests = contract::tests(src).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    assert_eq!(
+        json[0]["steps"],
+        serde_json::json!([
+            {"op": "tap", "target": "card", "form": "contextmenu", "at": [4, -2], "line": 2},
+            {"op": "tap", "target": "card", "form": "contextmenu", "keyboard": true, "expectRefusal": true, "line": 3},
+        ])
+    );
+    for bad in ["at 4", "at", "keyboard at 4 2", "touch"] {
+        let src = format!("test \"menu\"\n  tap \"card\" contextmenu {bad}\n");
+        assert!(contract::tests(&src).is_err(), "{bad}");
+    }
+}

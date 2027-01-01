@@ -158,6 +158,13 @@ pub enum Op {
         node: u32,
         by: [f64; 2],
     },
+    /// Whether a person can ask for the menu of this node there, before and after the test has
+    /// `scrolled` to the node.
+    TestMenu {
+        node: u32,
+        at: exact_engine_api::MenuAt,
+        scrolled: bool,
+    },
     /// The generation of a mounted view that listens for this event.
     TestViewMount {
         node: u32,
@@ -473,6 +480,8 @@ pub enum Answer {
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
     TestPointerMount(Option<u32>),
+    /// `false` if the input itself refuses the node, so that the test does not scroll to it.
+    TestMenu(Result<bool, Unmeasured>),
     TestScrollBlocked {
         node: u32,
         role: String,

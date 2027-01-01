@@ -8,7 +8,7 @@ use crate::api::{Refused, Requested, Settled, Stated, Then, Why, Written};
 use crate::state::MountKey;
 use crate::{Provenance, Resolved};
 use exact_core_engine::{Declaration, Detail};
-use exact_engine_api::{Cause, Event, Mounted, Question, Reply, Turn, Verdict};
+use exact_engine_api::{Cause, Event, MenuAt, Mounted, Question, Reply, Turn, Verdict};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// What `why` answers today, for a refusal to name.
@@ -249,8 +249,13 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::KeyboardHeight { points }) => Input::KeyboardHeight {
                 points: points.map(|height| height.to_string()),
             },
-            Cause::Event(Event::ContextMenu { node }) => Input::ContextMenu {
+            Cause::Event(Event::ContextMenu { node, at }) => Input::ContextMenu {
                 target: label(*node),
+                place: match at {
+                    MenuAt::Middle => None,
+                    MenuAt::Point([x, y]) => Some(format!("at {x} {y}")),
+                    MenuAt::Keyboard => Some("keyboard".into()),
+                },
             },
             Cause::Event(Event::Touch(t)) => Input::Other {
                 kind: format!("touch {:?} {} {:?}", t.phase, label(t.node), t.offset),
@@ -267,7 +272,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::Pan { node, by }) => Input::Other {
                 kind: format!("drag {} {by:?}", label(*node)),
             },
-            Cause::Event(Event::Reveal { node }) => Input::Reveal {
+            Cause::Event(Event::Reveal { node, .. }) => Input::Reveal {
                 target: label(*node),
             },
             Cause::Event(Event::Key { node, key }) => Input::Key {

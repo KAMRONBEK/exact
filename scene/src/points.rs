@@ -226,11 +226,20 @@ impl Points {
     /// of that box. The inner `None` is a point outside the page, and the outer one a `node` that is
     /// not among the boxes.
     pub fn over(&self, node: u32, [x, y]: [f64; 2]) -> Option<Option<u32>> {
-        let area = self.0.iter().find(|area| area.node == node)?;
-        let mut corner = area.placement;
+        Some(self.hit(self.placed(node, [x, y])?))
+    }
+
+    /// The first box under a point of the window.
+    pub fn hit(&self, point: [f64; 2]) -> Option<u32> {
+        let first = self.under(point).last().copied();
+        first.map(|at| self.0[at].node)
+    }
+
+    /// Where a point of the border box of `node` is in the window.
+    pub fn placed(&self, node: u32, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+        let mut corner = self.0.iter().find(|area| area.node == node)?.placement;
         corner.shift(x, y);
-        let first = self.under(corner.origin).last().copied();
-        Some(first.map(|at| self.0[at].node))
+        Some(corner.origin)
     }
 
     /// The `id` at or around the first box under the point.

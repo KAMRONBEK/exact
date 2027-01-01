@@ -2,7 +2,7 @@
 use super::{ask_clock, clock, Action, Browser, Clock, Move, Problem, Remembered, Requests};
 use crate::hosts::journal::TestJournal;
 use crate::test_driver::fixture;
-use contract_syntax::{DragLeg, DragOffer, DuringOp, Span, Step, TapForm};
+use contract_syntax::{DragLeg, DragOffer, DuringOp, MenuFrom, Span, Step, TapForm};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -106,7 +106,14 @@ pub(super) fn read<'a>(step: &'a Step, root: &Path) -> Option<Result<Gesture<'a>
         TapForm::PressAt(x, y) => ("press", json!({"at":[x, y]})),
         TapForm::Hover => ("hover", json!({})),
         TapForm::Dblclick => ("dblclick", json!({})),
-        TapForm::Contextmenu => ("contextmenu", json!({})),
+        TapForm::Contextmenu(from) => (
+            "contextmenu",
+            match from {
+                MenuFrom::Middle => json!({}),
+                MenuFrom::Point(x, y) => json!({"at":[x, y]}),
+                MenuFrom::Keyboard => json!({"key":"ContextMenu"}),
+            },
+        ),
         TapForm::Wheel { dx, dy } => ("wheel", json!({"by":[dx, dy]})),
         TapForm::Action(name) => ("action", json!({ "name": name })),
         TapForm::Into(key) => ("into", json!({ "key": key })),

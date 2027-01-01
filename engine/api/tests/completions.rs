@@ -87,8 +87,8 @@ fn closed_input(event: exact_engine_api::Event) {
             let _ = (node, key);
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-        Event::Reveal { node } => {
-            let _ = node;
+        Event::Reveal { node, to } => {
+            let _ = (node, to);
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         Event::Pan { node, by } => {
@@ -105,8 +105,11 @@ fn closed_input(event: exact_engine_api::Event) {
         Event::KeyboardHeight { points } => {
             let _ = points;
         }
-        Event::Press { node } | Event::ContextMenu { node } | Event::Enter { node } => {
+        Event::Press { node } | Event::Enter { node } => {
             let _ = node;
+        }
+        Event::ContextMenu { node, at } => {
+            let _ = (node, at);
         }
         Event::Text { node, text } | Event::Paste { node, text } => {
             let _ = (node, text);

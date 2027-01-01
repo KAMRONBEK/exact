@@ -636,7 +636,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         .and_then(|()| self.test_matches(&path, &comparison)),
                 ));
             }
-            Op::TestBurst | Op::TestPointerMount { .. } | Op::TestDismissBrowser
+            Op::TestBurst
+            | Op::TestPointerMount { .. }
+            | Op::TestMenu { .. }
+            | Op::TestDismissBrowser
                 if self.require_test().is_err() =>
             {
                 return Ok(Answer::Verdict(Verdict::AppRefused));
@@ -656,6 +659,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     Ok(mount) => Answer::TestPointerMount(mount),
                     Err(verdict) => Answer::Verdict(verdict),
                 });
+            }
+            Op::TestMenu { node, at, scrolled } => {
+                return Ok(Answer::TestMenu(self.menu_reach(node, at, scrolled)));
             }
             Op::TestViewMount { node, event } => {
                 return Ok(Answer::TestViewMount(self.require_test().and_then(|()| {

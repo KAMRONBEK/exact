@@ -20,8 +20,8 @@ pub enum TapForm {
     Hover,
     /// `dblclick`: two presses, the second a double click.
     Dblclick,
-    /// `contextmenu`: a secondary press.
-    Contextmenu,
+    /// `contextmenu [at x y | keyboard]`: asks for the element's menu.
+    Contextmenu(MenuFrom),
     /// `action "name"`: an action that the element offers to assistive technology, by the name a
     /// screen reader speaks (LLP 1114.008). The focus stays where it was.
     Action(String),
@@ -60,6 +60,17 @@ pub enum TapForm {
         /// `seekTime` (required there).
         seconds: Option<f64>,
     },
+}
+
+/// How a `contextmenu` step asks for a menu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MenuFrom {
+    /// A secondary click in the middle of the element.
+    Middle,
+    /// A secondary click at a point measured from the element's top left.
+    Point(f64, f64),
+    /// The menu key, after the focus moves to the element.
+    Keyboard,
 }
 
 /// Representations requested by an authored target interaction.

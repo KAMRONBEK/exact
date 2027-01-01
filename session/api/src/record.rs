@@ -82,6 +82,9 @@ pub enum Input {
     },
     ContextMenu {
         target: String,
+        /// `at <x> <y>` or `keyboard`, and nothing for the middle.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<String>,
     },
     KeyboardHeight {
         points: Option<String>,
@@ -230,7 +233,10 @@ impl Display for Input {
                 };
                 write!(f, "pick {target}{end}")
             }
-            Input::ContextMenu { target } => write!(f, "contextmenu {target}"),
+            Input::ContextMenu { target, place } => {
+                write!(f, "contextmenu {target}")?;
+                place.iter().try_for_each(|place| write!(f, " {place}"))
+            }
             Input::Press { target } => write!(f, "press {target}"),
             Input::Type { target, text } => write!(f, "type {target} {}", quoted(text)),
             Input::Paste { target, text } => write!(f, "type {target} paste {}", quoted(text)),

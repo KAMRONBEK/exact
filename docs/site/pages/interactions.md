@@ -1002,7 +1002,7 @@ component App:
           button "Delete" press=choose("Delete")
 ```
 
-The outer column fills the window, so `clientX` and `clientY` also count from its corner. Right-click the sketch. The two buttons appear at the pointer, and a press beside them closes them. The numbers of the record say how the menu was asked for:
+The outer column fills the window, so `clientX` and `clientY` also count from its corner. Right-click the sketch. The two buttons appear at the pointer, and a press beside them closes them. The numbers of the record say how the menu was asked for, and [a test can ask in the same ways](testing.md#test-a-context-menu):
 
 | Asked with | `button` | `pointerType` | Place |
 |---|---|---|---|

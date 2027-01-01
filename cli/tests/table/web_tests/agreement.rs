@@ -350,3 +350,186 @@ test "dialog":
 "#;
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
+
+/// A browser is asked with a real right click or a real key, so what it reports is what the
+/// hostless driver must report.
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn a_context_menu_says_where_and_how_it_was_asked_for() {
+    let app = r#"component App:
+  state place = ""
+  state button = ""
+  state device = ""
+  state held = ""
+  state more = ""
+  state said = ""
+  action ask(name: string, e: PointerEvent):
+    said = `${name} ${e.target}`
+    place = `${e.offsetX},${e.offsetY} ${e.clientX},${e.clientY}`
+    button = `${e.button} ${e.buttons} ${e.pressure}`
+    device = `${e.pointerType} ${e.pointerId} ${e.isPrimary} ${e.width}x${e.height}`
+    held = `${e.shiftKey} ${e.ctrlKey} ${e.altKey} ${e.metaKey} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")} ${e.getModifierState("ScrollLock")}`
+    more = `${e.movementX},${e.movementY} ${e.samples.length} ${e.characterRange?.start ?? -1}`
+  view:
+    column width=400 height=600 flex-shrink=0:
+      box height=20 flex-shrink=0
+      button "Edge" id="edge" testId="edge" position="absolute" left=-40 top=0 width=100 height=20 appearance="none" contextmenu=ask("edge")
+      box id="card" testId="card" position="relative" width=101 height=60 flex-shrink=0 border-width=3 border-style="solid" border-color="black" contextmenu=ask("card"):
+        box id="chip" position="absolute" left=10 top=5 width=20 height=10
+        box id="own" position="absolute" left=60 top=5 width=20 height=10 contextmenu=ask("own")
+      scroll testId="port" width=200 height=60 flex-shrink=0:
+        column flex-shrink=0:
+          box height=30 flex-shrink=0
+          button "Half" id="half" testId="half" width=100 height=40 flex-shrink=0 appearance="none" contextmenu=ask("half")
+          box height=300 flex-shrink=0
+          box id="row" testId="row" width=100 height=40 flex-shrink=0 contextmenu=ask("row")
+          button "Far" id="far" testId="far" width=100 height=40 flex-shrink=0 appearance="none" contextmenu=ask("far")
+          box height=300 flex-shrink=0
+      box id="bar" testId="bar" width=200 height=50 flex-shrink=0 contextmenu=ask("bar"):
+        button "Off" id="off" disabled=true width=80 height=30 appearance="none"
+      box id="big" testId="big" width=100 height=20 margin-top=40 flex-shrink=0 transform="scale(2)" contextmenu=ask("big")
+"#;
+    let suite = r#"test "the middle":
+  tap "card" contextmenu
+  expect state said == "card card"
+  expect state place == "50,30 53,53"
+  expect state button == "2 2 0"
+  expect state device == "mouse 1 false 1x1"
+  expect state held == "false false false false false false false"
+  expect state more == "0,0 0 -1"
+  expect state place == "0,0 0,0" // wrong
+test "a place":
+  tap "card" contextmenu at 15 10
+  expect state said == "card chip"
+  expect state place == "12,7 15,30"
+  tap "card" contextmenu at 65 10
+  expect state said == "own own"
+  expect state place == "2,2 65,30"
+  tap "bar" contextmenu at 10 10
+  expect state said == "bar off"
+  tap "card" contextmenu at 150 10 // wrong
+test "a scaled box":
+  tap "big" contextmenu
+  expect state place == "100,20 50,246"
+test "a scrolled box":
+  tap "row" contextmenu
+  expect state said == "row row"
+  expect state place == "50,20 50,116"
+  tap "row" contextmenu at 30 5
+  expect state place == "30,5 30,101"
+  expect state button == "2 2 0"
+  tap "half" contextmenu at 5 5 // wrong
+test "a key":
+  tap "far" contextmenu keyboard
+  expect state said == "far far"
+  expect state place == "50,20 50,116"
+  expect state button == "-1 0 0"
+  expect state device == "mouse 1 false 1x1"
+  expect state held == "false false false false false false false"
+  expect state more == "0,0 0 -1"
+  expect focused "far"
+test "a key for an element that shows in part":
+  tap "edge" contextmenu keyboard
+  expect state place == "70,10 30,10"
+  tap "half" contextmenu keyboard
+  expect state place == "50,20 50,126"
+  tap "card" contextmenu keyboard // wrong
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}
+
+/// A menu step that says nothing of the place still reaches what a person would reach, and a step
+/// that expects a refusal keeps to the same rules.
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn a_context_menu_step_reaches_what_a_person_would() {
+    let app = r#"component App:
+  state log = ""
+  state top = 0
+  state popover = ""
+  action ask(name: string, e: PointerEvent):
+    log = `${name} ${e.clientY}`
+  action note(name: string):
+    log = name
+  action scrolled(left: number, to: number):
+    top = to
+  action turned(e: ToggleEvent):
+    popover = e.newState
+  action go(id: string):
+    focus(id)
+  view:
+    column width=300 height=700 flex-shrink=0:
+      scroll testId="port" width=200 height=60 flex-shrink=0 scroll=scrolled:
+        column flex-shrink=0:
+          box height=200 flex-shrink=0
+          box testId="outer" width=100 height=40 flex-shrink=0 contextmenu=note("outer"):
+            box width=100 height=40 contextmenu=ask("inner")
+          box height=200 flex-shrink=0
+          button "Off" testId="off" disabled=true width=100 height=40 flex-shrink=0 contextmenu=ask("off")
+          button "Aria" testId="aria" aria-disabled=true width=100 height=40 flex-shrink=0 contextmenu=ask("aria")
+          box height=200 flex-shrink=0
+          box testId="tall" width=100 height=300 flex-shrink=0 contextmenu=ask("tall"):
+            button "Hidden" id="hidden" width=50 height=20 appearance="none"
+            box height=85
+            button "Cut" id="cut" width=50 height=30 appearance="none"
+      box position="relative" width=200 height=40 flex-shrink=0:
+        box testId="under" width=200 height=40 contextmenu=note("under")
+        box position="absolute" left=0 top=0 width=200 height=40
+      button "Open" testId="open" popovertarget="pop" width=100 height=40 flex-shrink=0
+      box testId="card" width=100 height=40 flex-shrink=0 contextmenu=note("card"):
+        box id="pop" popover="auto" margin=0 left=0 top=0 width=90 height=90 border-width=0 padding=0 toggle=turned:
+          button "Deep" width=80 height=80 contextmenu=note("deep")
+      box testId="veil" width=100 height=40 flex-shrink=0 visibility="hidden" contextmenu=note("veil"):
+        button "Lit" id="lit" visibility="visible" width=100 height=40 appearance="none"
+      scroll width=200 height=60 flex-shrink=0 scroll=scrolled:
+        column flex-shrink=0:
+          box height=35 flex-shrink=0
+          box testId="half" height=40 width=100 flex-shrink=0 contextmenu=ask("half"):
+            button "Shown" id="shown" width=50 height=20 appearance="none"
+      button "To shown" testId="to-shown" press=go("shown") height=20
+      button "To hidden" testId="to-hidden" press=go("hidden") height=20
+      button "To cut" testId="to-cut" press=go("cut") height=20
+      button "To lit" testId="to-lit" press=go("lit") height=20
+"#;
+    let suite = r#"test "a child out of view":
+  tap "outer" contextmenu
+  expect state log == "inner 30"
+test "under another element":
+  tap "under" contextmenu // wrong
+test "beside the element":
+  tap "card" contextmenu at 150 10 expect refusal // wrong
+test "an element that no key reaches":
+  tap "card" contextmenu keyboard expect refusal
+  expect state log == ""
+test "a disabled control":
+  tap "off" contextmenu expect refusal
+  tap "off" contextmenu keyboard expect refusal
+  tap "aria" contextmenu keyboard expect refusal
+  expect state top == 0
+  expect state log == ""
+  tap "aria" contextmenu keyboard // wrong
+test "a key for the focus inside":
+  tap "to-shown"
+  tap "half" contextmenu keyboard
+  expect state top == 0
+  tap "to-hidden"
+  tap "tall" contextmenu keyboard
+  expect state top == 700
+  expect state log == "tall 30"
+  tap "to-cut"
+  tap "tall" contextmenu keyboard
+  expect state top == 825
+  expect state log == "tall 15"
+test "a hidden element with a control that shows":
+  tap "to-lit"
+  tap "veil" contextmenu keyboard expect refusal
+  expect state log == ""
+  tap "veil" contextmenu keyboard // wrong
+test "inside an open popover":
+  tap "open"
+  tap "card" contextmenu at 50 -100
+  expect state log == "deep"
+  expect state popover == "open"
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}

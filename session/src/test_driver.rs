@@ -4,7 +4,7 @@ use crate::client::Client;
 use crate::startup::AppPlan;
 use crate::test_faults::Faults;
 use crate::{Carrying, Hosts, Started};
-use contract_syntax::{MidiStep, Span, Step, TapForm, TestDecl};
+use contract_syntax::{MenuFrom, MidiStep, Span, Step, TapForm, TestDecl};
 use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
@@ -44,6 +44,7 @@ pub(crate) mod launch;
 pub(crate) mod layout;
 pub use launch::{stored, Settings};
 mod lines;
+mod menu;
 mod midi;
 mod request;
 pub(crate) mod secrets;
@@ -553,7 +554,7 @@ fn tap_requirement(form: &TapForm, modifiers: &str) -> Option<&'static str> {
         return Some("a modified press");
     }
     Some(match form {
-        TapForm::Press | TapForm::Contextmenu | TapForm::Action(_) => return None,
+        TapForm::Press | TapForm::Contextmenu(_) | TapForm::Action(_) => return None,
         TapForm::PressAt(..) => "a press at a point",
         TapForm::Hover => "pointer hover",
         TapForm::Dblclick => "a double click",
@@ -866,9 +867,12 @@ fn drive(
             modifiers,
             ..
         } if tap_requirement(form, modifiers).is_none() => {
-            if *form == TapForm::Contextmenu {
+            if let TapForm::Contextmenu(from) = form {
                 let node = require(target, "context target")?;
-                Event::ContextMenu { node }
+                Event::ContextMenu {
+                    node,
+                    at: menu::at(from),
+                }
             } else {
                 let node = match find(client, target)? {
                     Some(node) => node,

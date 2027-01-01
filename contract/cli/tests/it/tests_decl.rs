@@ -1,7 +1,7 @@
 //! LLP 1017 P7: `test` blocks parse to the agent's steps and print as JSON
 //! the driver reads (`scripts/agent.mjs --test`).
 
-use contract_syntax::{Expr, Step, TapForm};
+use contract_syntax::{Expr, MenuFrom, Step, TapForm};
 
 #[test]
 fn socket_answers_keep_the_deployment_and_the_close_code_in_json() {
@@ -491,7 +491,7 @@ fn a_test_double_clicks_scrolls_a_list_appends_reloads_and_reads_a_field() {
     assert!(matches!(
         &t.steps[1],
         Step::Tap {
-            form: TapForm::Contextmenu,
+            form: TapForm::Contextmenu(MenuFrom::Middle),
             ..
         }
     ));
@@ -1260,7 +1260,7 @@ fn tap_and_type_expect_refusal_parse_and_emit_json() {
         &steps[3],
         Step::TapRefusal {
             target,
-            form: TapForm::Contextmenu,
+            form: TapForm::Contextmenu(MenuFrom::Middle),
             ..
         } if target == "menu"
     ));

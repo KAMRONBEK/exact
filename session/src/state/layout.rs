@@ -1,5 +1,7 @@
 use super::*;
 use crate::api::Unmeasured;
+use exact_core_engine::MenuMiss;
+use exact_engine_api::MenuAt;
 use exact_scene::Snapshot;
 
 impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
@@ -51,6 +53,28 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
         }
         self.measured(nodes, measures).map_err(Unmeasured::Absent)
+    }
+
+    pub(super) fn menu_reach(
+        &self,
+        node: u32,
+        at: MenuAt,
+        scrolled: bool,
+    ) -> Result<bool, Unmeasured> {
+        let absent = |why: &str| Err(Unmeasured::Absent(why.into()));
+        match self.engine.read_engine().menu_reach(node, at, scrolled) {
+            Ok(takes) => Ok(takes),
+            Err(MenuMiss::Unfocusable) => {
+                absent("the element cannot have the focus. Name a control, or give it `tabindex=0`")
+            }
+            Err(MenuMiss::Covered) => absent("the point is not on a visible part of the element"),
+            Err(MenuMiss::Outside) => Err(Unmeasured::Unknown(
+                "the point is outside the window, and only a browser scrolls the page. Use `exact test web`".into(),
+            )),
+            Err(MenuMiss::Unmeasured(why)) => {
+                Err(Unmeasured::Unknown(format!("{why}. Use `exact test web`")))
+            }
+        }
     }
 
     fn measured(

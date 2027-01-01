@@ -2,7 +2,7 @@
 
 const bits={Alt:1,Control:2,Meta:4,Shift:8};
 const codes={Backspace:8,Tab:9,Enter:13,Shift:16,Control:17,Alt:18,Escape:27,PageUp:33,PageDown:34,End:35,Home:36,
-  ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,Insert:45,Delete:46,Meta:91};
+  ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,Insert:45,Delete:46,Meta:91,ContextMenu:93};
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // The physical key of a US keyboard for a DOM key name, or `undefined`.
 function physical(key){
@@ -105,12 +105,18 @@ function spread(host,watch,{target,scale},{x,y}){
   return {along,from,to};
 }
 // Keys go to the element with the focus. Without one, the page's `main` hears them.
-function focused(host,watch,{target,phase}){
-  const node=host.node(target),at=document.activeElement;
+// A step that asks for a menu focuses the element itself, as Tab would.
+function focused(host,watch,{form,target,phase}){
+  const node=host.node(target),menu=form==='contextmenu';
   if(!node)return {reason:'use a mounted test id',missing:true};
+  if(menu&&getComputedStyle(node).visibility!=='visible')return {reason:'reveal the element first'};
+  if(menu&&(node.matches(':disabled')||node.closest('[aria-disabled="true"]')))return {reason:'the control is disabled'};
+  if(menu&&!node.contains(document.activeElement))node.focus({focusVisible:true});
+  const at=document.activeElement;
+  if(menu&&!node.contains(at))return {reason:'the element cannot have the focus. Name a control, or give it `tabindex=0`'};
   if(phase!=='up'&&!node.contains(at)&&!(at===document.body&&node.localName==='main'))
     return {reason:'the element does not have the focus. Press it first'};
-  watch(phase==='up'?'keyup':'keydown',()=>true);
+  watch(menu?form:phase==='up'?'keyup':'keydown',()=>true);
   return {};
 }
 function select(host,watch,target){
@@ -335,16 +341,21 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
       return;
     }
     if(form!=='dragenter'&&form!=='drop')await withdraw();
-    if(form==='key'){
+    const menu=form==='contextmenu'&&step.key;
+    if(form==='key'||menu){
+      if(menu&&process.platform==='darwin')fail('a browser on a Mac opens no context menu from the keyboard. Use `exact test`, or Linux or Windows');
+      if(menu)await reach(form,target);
       if(!physical(step.key))fail('use a DOM key name, such as "Escape", "ArrowLeft" or "j"');
       const {reason,missing}=await page(focused,step);
+      if(reason&&refused&&!missing)return;
       if(reason)fail(reason,missing);
       if(step.phase!=='up')await send(step.key,true);
       if(step.phase!=='down')await send(step.key,false);
       await observe('gesture');
       const {received,refusal}=await evaluate('exactGesture()');
-      if(!received)fail('the browser sent no key event');
-      if(refusal)fail('the app refused the input: '+refusal);
+      if(!received)fail('the browser sent no '+(menu?'`contextmenu`':'key event'));
+      if(refused&&!refusal)fail('the app accepted the input');
+      if(refusal&&!refused)fail('the app refused the input: '+refusal);
       return;
     }
     if(form==='history'){

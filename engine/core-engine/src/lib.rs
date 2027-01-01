@@ -87,7 +87,7 @@ pub use clock_arm::{ParkedInput, PostedInputs};
 pub use data::events::{StreamCommand, StreamInput, StreamTurn};
 #[cfg(exact_engine_development)]
 pub use development::{
-    Compiled, Declaration, Detail, Exclusion, Hit, Place, SelectionMount, SourceSites,
+    Compiled, Declaration, Detail, Exclusion, Hit, MenuMiss, Place, SelectionMount, SourceSites,
 };
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{

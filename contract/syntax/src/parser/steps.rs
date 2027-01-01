@@ -370,6 +370,22 @@ impl Parser<'_> {
         Ok((width, height))
     }
 
+    /// How a `contextmenu` step asks: `at x y`, `keyboard`, or in the middle.
+    fn menu_from(&mut self) -> R<MenuFrom> {
+        if self.at_ident("keyboard") {
+            self.next();
+            return Ok(MenuFrom::Keyboard);
+        }
+        if !self.at_ident("at") {
+            return Ok(MenuFrom::Middle);
+        }
+        self.next();
+        Ok(MenuFrom::Point(
+            self.step_number("the click's x in the target box")?,
+            self.step_number("the click's y in the target box")?,
+        ))
+    }
+
     /// A step's number, a leading `-` included (a drag's offsets).
     pub(super) fn step_number(&mut self, what: &str) -> R<f64> {
         let negative = self.eat_punct("-");
@@ -522,7 +538,7 @@ impl Parser<'_> {
                         match w.as_ref() {
                             "hover" => TapForm::Hover,
                             "dblclick" => TapForm::Dblclick,
-                            "contextmenu" => TapForm::Contextmenu,
+                            "contextmenu" => TapForm::Contextmenu(self.menu_from()?),
                             "pinch" => {
                                 // `tap "id" pinch <scale> [at x y]` (stocks: the agent op, refused as a newline).
                                 let scale = self.step_number("the pinch's scale, a number greater than 0")?;

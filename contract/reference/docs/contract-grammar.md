@@ -875,6 +875,18 @@ A check that names a box not yet remembered in its test is a syntax error. The t
 `remember layout` if the node has no box or is already covered. This works in `exact test`,
 `exact test web` and `exact verify`.
 
+### Ask for a context menu
+
+`tap "<id>" contextmenu` right-clicks the middle of a node. Add `at X Y` for a point from its top
+left, or `keyboard` to focus the node and press the menu key. The closest `contextmenu` action gets
+the same `PointerEvent` in `exact test` and `exact test web`. Each form can end with `expect refusal`.
+
+```contract-test
+test "the menu opens at the pointer":
+  tap "card" contextmenu at 30 20
+  expect layout "menu" left == layout "card" left + 30
+```
+
 ### Steps that need a host
 
 Use `exact test web` or [`exact test windows`](../../../docs/site/pages/testing.md) to compare two

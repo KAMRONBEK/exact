@@ -23,7 +23,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         node: u32,
         request: &exact_engine_api::MenuRequest,
     ) -> Option<Value> {
-        use exact_engine_api::PointerType;
         let (session, _) = self.mounted_node(node)?;
         let at = request.at;
         let offset = Self::release_offset(&self.view, session, node, at);
@@ -33,14 +32,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Some(focus) => self.view.numbers.resolve(&session.reader(), focus),
             None => self.under(node, aim()),
         };
+        Some(self.menu_event(request, offset, target))
+    }
+
+    /// The record of `request`, at `offset` in the padding box of the element that hears it.
+    #[cfg(any(exact_engine_development, feature = "pointer-events"))]
+    pub(crate) fn menu_event(
+        &self,
+        request: &exact_engine_api::MenuRequest,
+        offset: [f64; 2],
+        target: impl Fn() -> Option<SlotId>,
+    ) -> Value {
+        use exact_engine_api::PointerType;
+        let session = self.session.as_ref().expect("mounted target");
+        let at = request.at;
         let held = request.focus.is_some() || request.pointer == PointerType::Touch;
         // A menu has no primary pointer (https://www.w3.org/TR/pointerevents3/#the-primary-pointer).
         let facts = self.plan.optional_fields("PointerEvent");
         let facts = facts.map(|field| match field {
             "isPrimary" => Value::Bool(false),
-            field => session.pointer_field(field, target, [0.; 2], at.modifiers),
+            "characterRange" => Value::NONE,
+            "samples" => Value::list(Vec::new()),
+            field => session.pointer_field(field, &target, [0.; 2], at.modifiers),
         });
-        Some(pointer_record(
+        pointer_record(
             (["mouse", "touch", "pen"][request.pointer as usize], 1.),
             offset,
             at.client.map(f64::from),
@@ -49,7 +64,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             0.,
             at.modifiers,
             facts.collect::<Vec<_>>(),
-        ))
+        )
     }
 
     #[cfg(any(feature = "contact-input", feature = "windows-cursor"))]

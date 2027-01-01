@@ -259,6 +259,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Why an authored test cannot measure `node`, when a construct that it ignores, or a
     /// style with a value that it cannot read, can move the box.
     pub fn unmeasured(&self, node: u32) -> Option<String> {
+        self.unmeasured_place(node, false)
+    }
+
+    /// The same for a place in the node. With `inside`, the content of the node counts too.
+    pub(super) fn unmeasured_place(&self, node: u32, inside: bool) -> Option<String> {
         let dev = self.inspect.dev.as_ref().filter(|dev| dev.authored)?;
         let session = self.session.as_ref()?;
         let (core, reader) = (session.core(), session.reader());
@@ -297,7 +302,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let reaches = |id: SlotId| {
             let parent = reader.get(id).and_then(|row| row.layout?.parent);
             let edge = parent.and_then(|parent| reader.ancestor(parent, bounds));
-            edge.is_none_or(|edge| edge != measured && above.contains(&edge))
+            edge.is_none_or(|edge| (inside || edge != measured) && above.contains(&edge))
         };
         let rows = reader.preorder(&self.view.sites.roots).flatten();
         let mounted: Vec<_> = rows

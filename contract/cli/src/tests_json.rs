@@ -1,7 +1,8 @@
 //! The tests as JSON for the driver (LLP 1012).
 
 use contract_syntax::{
-    DuringOp, Expr, FetchCheck, LayoutBox, LayoutOperand, SocketAnswer, Step, TapForm, TestDecl,
+    DuringOp, Expr, FetchCheck, LayoutBox, LayoutOperand, MenuFrom, SocketAnswer, Step, TapForm,
+    TestDecl,
 };
 
 /// A JSON string.
@@ -150,7 +151,14 @@ fn step_json(step: &Step, s: &mut String) {
                 TapForm::PressAt(x, y) => s.push_str(&format!("\"press\",\"at\":[{x},{y}]")),
                 TapForm::Hover => s.push_str("\"hover\""),
                 TapForm::Dblclick => s.push_str("\"dblclick\""),
-                TapForm::Contextmenu => s.push_str("\"contextmenu\""),
+                TapForm::Contextmenu(from) => {
+                    s.push_str("\"contextmenu\"");
+                    match from {
+                        MenuFrom::Middle => {}
+                        MenuFrom::Point(x, y) => s.push_str(&format!(",\"at\":[{x},{y}]")),
+                        MenuFrom::Keyboard => s.push_str(",\"keyboard\":true"),
+                    }
+                }
                 TapForm::History(delta) => s.push_str(&format!("\"history\",\"history\":{delta}")),
                 TapForm::Action(name) => {
                     s.push_str("\"action\",\"name\":");

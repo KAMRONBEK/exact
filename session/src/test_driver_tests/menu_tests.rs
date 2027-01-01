@@ -1,5 +1,5 @@
 use super::*;
-use exact_engine_api::Engine;
+use exact_engine_api::{Engine, MenuAt};
 
 const PICKER: &str = r#"component App:
   state value = ""
@@ -497,7 +497,191 @@ fn a_context_gesture_needs_a_reachable_invoker_and_an_unambiguous_menu() {
         }) else {
             panic!("missing invoker")
         };
-        assert_eq!(engine.post(Event::ContextMenu { node }), Verdict::Queued);
+        let at = MenuAt::Middle;
+        assert_eq!(
+            engine.post(Event::ContextMenu { node, at }),
+            Verdict::Queued
+        );
         assert_eq!(engine.run(), want, "{modifier}");
+    }
+}
+
+/// The element that the place falls on is asked, and the closest action and menu answer. An action
+/// that takes no event needs no place in the window.
+#[test]
+fn a_context_gesture_asks_what_is_at_its_place() {
+    check(
+        r#"component App:
+  state log = ""
+  action ask(name: string, e: PointerEvent):
+    log = `${name} ${e.target} ${e.offsetX},${e.offsetY}`
+  action note(name: string):
+    log = name
+  view:
+    column width=300 height=2000 flex-shrink=0:
+      box id="card" testId="card" width=100 height=40 flex-shrink=0 contextmenu=ask("card") contextPopover="menu":
+        box id="chip" testId="chip" width=40 height=40
+      box testId="off" width=100 height=40 flex-shrink=0 contextmenu=note("around"):
+        button "Off" disabled=true width=40 height=40
+      box height=1500 flex-shrink=0
+      box testId="low" height=40 flex-shrink=0 contextmenu=note("low"):
+        box height=40 contextmenu=note("in low")
+      column id="menu" role="menu" popover="auto":
+        button "Pick" press=note("picked") popovertarget="menu" popovertargetaction="hide" testId="pick"
+"#,
+        r#"test "the closest one":
+  tap "chip" contextmenu
+  expect state log == "card chip 20,20"
+  tap "pick"
+  expect state log == "picked"
+  tap "card" contextmenu at 70 5
+  expect state log == "card card 70,5"
+  tap "off" contextmenu at 10 10
+  expect state log == "around"
+  tap "low" contextmenu
+  expect state log == "in low"
+"#,
+    );
+}
+
+#[test]
+fn a_context_gesture_says_why_it_has_no_place() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  action ask(e: PointerEvent):
+    preventDefault()
+  view:
+    column width=300 height=2000 flex-shrink=0:
+      button "Card" testId="card" width=100 height=40 contextmenu=ask
+      box testId="box" height=20 flex-shrink=0 contextmenu=ask
+      box height=1500 flex-shrink=0
+      box testId="low" height=40 flex-shrink=0 contextmenu=ask
+"#,
+    )
+    .unwrap();
+    let mode = CompileMode::Authored;
+    for (step, failed, says) in [
+        (
+            "tap \"card\" contextmenu at 200 5",
+            true,
+            "not on a visible part",
+        ),
+        (
+            "tap \"box\" contextmenu keyboard",
+            true,
+            "cannot have the focus",
+        ),
+        (
+            "tap \"low\" contextmenu",
+            false,
+            "only a browser scrolls the page",
+        ),
+    ] {
+        let test = parse(&dir.0, &format!("test \"t\"\n  {step}\n"), mode).unwrap();
+        run(
+            &dir.0,
+            crate::built_carrier(),
+            &test[0],
+            mode,
+            |_, result| {
+                let said = match failed {
+                    true => &result.assertions[0].1,
+                    false => &result.unknown.as_ref().expect("no answer").1,
+                };
+                assert!(said.contains(says), "{step}: {said}");
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+}
+
+/// The turn names the action of the control inside that has the focus.
+#[test]
+fn a_menu_key_is_recorded_with_the_action_that_it_runs() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state log = ""
+  action around():
+    log = "around"
+  action inside():
+    log = "inside"
+  view:
+    box testId="card" contextmenu=around:
+      button "Chip" testId="chip" contextmenu=inside
+"#,
+    )
+    .unwrap();
+    let mode = CompileMode::Authored;
+    let steps = "test \"key\"\n  tap \"chip\" contextmenu keyboard\n  tap \"card\" contextmenu keyboard\n  expect state log == \"inside\"\n";
+    let test = parse(&dir.0, steps, mode).unwrap();
+    run(
+        &dir.0,
+        crate::built_carrier(),
+        &test[0],
+        mode,
+        |client, result| {
+            assert!(result.failures.is_empty(), "{result:?}");
+            let Answer::Record(turns) = call(client, Op::Record(Range::Since(None)))? else {
+                panic!("missing journal")
+            };
+            let turn = turns
+                .iter()
+                .find(|t| t.input.to_string() == "contextmenu card keyboard")
+                .unwrap();
+            assert!(turn.handler.to_string().contains("inside"), "{turn}");
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
+/// An ignored style can move the child that a click in the element lands on, also where the element
+/// itself keeps its place.
+#[test]
+fn a_menu_on_content_that_an_ignored_style_moves_is_unknown() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state log = ""
+  action ask(e: PointerEvent):
+    log = e.pointerType
+  action note(name: string):
+    log = name
+  view:
+    column width=300 height=600 align-items="flex-start":
+      column testId="asks" width=200 height=160 overflow="hidden" contextmenu=ask:
+        textarea value="long" aria-label="Note" field-sizing="content" flex-shrink=0
+      column testId="notes" width=200 height=100 overflow="hidden" contextmenu=note("notes"):
+        textarea value="long" aria-label="Note" field-sizing="content" flex-shrink=0
+        button "Chip" width=200 height=80 flex-shrink=0 contextmenu=note("chip")
+      column testId="plain" width=200 height=100 overflow="hidden" contextmenu=note("plain"):
+        textarea value="long" aria-label="Note" field-sizing="content" flex-shrink=0
+"#,
+    )
+    .unwrap();
+    let mode = CompileMode::Authored;
+    for (target, sure) in [("asks", false), ("notes", false), ("plain", true)] {
+        let source = format!("test \"t\"\n  tap \"{target}\" contextmenu\n");
+        let test = parse(&dir.0, &source, mode).unwrap();
+        run(
+            &dir.0,
+            crate::built_carrier(),
+            &test[0],
+            mode,
+            |_, result| {
+                assert!(result.failures.is_empty(), "{target}: {result:?}");
+                let said = result.unknown.as_ref().map(|(_, why)| why);
+                let found = said.is_none_or(|why| why.contains("`field-sizing`"));
+                assert!(said.is_none() == sure && found, "{target}: {said:?}");
+                Ok(())
+            },
+        )
+        .unwrap();
     }
 }

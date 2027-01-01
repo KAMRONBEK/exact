@@ -254,7 +254,10 @@ pub(super) fn run_lines(
                     take_requests(client, Some(faults))?;
                 }
                 let op = match step {
-                    Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
+                    Step::Scroll { .. } => Op::Input(Event::Reveal {
+                        node,
+                        to: exact_engine_api::RevealTo::Nearest,
+                    }),
                     Step::Drag { dx, dy, .. } => Op::TestPointerMount {
                         node,
                         by: [*dx, *dy],
@@ -476,14 +479,28 @@ pub(super) fn run_lines(
             | Step::ReleaseCall { .. } => {
                 fetch::defer(client, step, faults)?;
             }
-            _ => input::run(
-                client,
-                step,
-                Some((app.fixtures, &mut *result)),
-                Some(faults),
-                has_request_assertions,
-                |target| missing_hint(target, &known_ids),
-            )?,
+            _ => {
+                match menu::reach(client, step)? {
+                    Ok(()) => {}
+                    Err(Unmeasured::Unknown(why)) => {
+                        let span = step.span();
+                        result.unknown = Some((span, format!("line {}: {why}", span.line)));
+                        break;
+                    }
+                    Err(Unmeasured::Absent(why)) => {
+                        fail(why);
+                        break;
+                    }
+                }
+                input::run(
+                    client,
+                    step,
+                    Some((app.fixtures, &mut *result)),
+                    Some(faults),
+                    has_request_assertions,
+                    |target| missing_hint(target, &known_ids),
+                )?
+            }
         }
     }
     Ok(())

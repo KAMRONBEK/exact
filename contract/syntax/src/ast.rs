@@ -1,7 +1,7 @@
 //! The abstract syntax tree.
 pub use crate::colours::{ColorProfileDecl, DesignSource, ThemeDecl};
 use crate::parser::SyntaxError;
-pub use crate::tap::{DragOffer, TapForm};
+pub use crate::tap::{DragOffer, MenuFrom, TapForm};
 pub use crate::test_steps::{
     DragLeg, DuringOp, FetchAssertion, FetchCheck, LayoutBox, LayoutOperand, StateComparison, Step,
     TestDecl,

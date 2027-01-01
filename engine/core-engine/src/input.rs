@@ -567,7 +567,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             Event::Key { node, key } => self.authored_key(*node, key, writes),
             #[cfg(exact_engine_development)]
-            Event::Reveal { node } => self.authored_reveal(*node, writes),
+            Event::Reveal { node, to } => self.authored_reveal(*node, *to, writes),
             #[cfg(exact_engine_development)]
             Event::Pan { node, by } => self.authored_pan(*node, *by, writes),
             #[cfg(exact_engine_development)]
@@ -608,7 +608,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | Event::Text { node, .. }
             | Event::Enter { node }
             | Event::Paste { node, .. }
-            | Event::ContextMenu { node } => {
+            | Event::ContextMenu { node, .. } => {
                 let session = self.session.as_ref().expect("mounted target");
                 let reader = session.reader();
                 let Some(id) = self.view.numbers.resolve(&reader, *node) else {

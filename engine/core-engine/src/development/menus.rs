@@ -35,6 +35,12 @@ fn nonempty(value: Option<&Value>) -> Option<&Text> {
     }
 }
 
+/// Whether an element opens a menu for a secondary click.
+pub(super) fn names_menu(props: &Properties) -> bool {
+    let columns = props.carried();
+    columns.is_some_and(|set| nonempty(set.get(PropId::ContextPopover as u16)).is_some())
+}
+
 // An authored id can repeat in another visit or behind the active dialog.
 struct Surface<'a> {
     reader: &'a ReaderProjection,
@@ -176,6 +182,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Surface::at(reader, id, self.top_modal())
     }
 
+    /// The menu that a secondary click on `id` opens.
+    pub(super) fn context_root(&self, reader: &ReaderProjection, id: SlotId) -> Option<TextNode> {
+        let columns = reader.get(id)?.properties.carried()?;
+        let name = nonempty(columns.get(PropId::ContextPopover as u16))?;
+        let menu = |row: &TextNode| auto_menu(&row.properties);
+        self.surface(reader, id).target(name, menu)
+    }
+
     /// Names and focus both require a displayed node on the open dialog or page.
     pub(super) fn shown_mount(
         &self,
@@ -227,7 +241,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Open or close a popover and send each `toggle` that follows. An automatic popover
     /// first closes every other one that contains neither it nor its invoker.
-    fn show_popover(
+    pub(super) fn show_popover(
         &mut self,
         root: &TextNode,
         invoker: Option<SlotId>,
@@ -258,7 +272,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Close the open popovers that hold none of these nodes, except `keep` and manual ones.
-    fn close_popovers(&mut self, inside: &[Option<SlotId>], keep: Mount) -> Vec<(Mount, bool)> {
+    pub(super) fn close_popovers(
+        &mut self,
+        inside: &[Option<SlotId>],
+        keep: Mount,
+    ) -> Vec<(Mount, bool)> {
         let session = self.session.as_ref().expect("open test");
         let reader = session.reader();
         let contains = |mount: &Mount| {
@@ -288,7 +306,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         closed
     }
 
-    fn send_toggles(&mut self, changed: Vec<(Mount, bool)>, writes: &mut Vec<Write>) -> Verdict {
+    pub(super) fn send_toggles(
+        &mut self,
+        changed: Vec<(Mount, bool)>,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
         for ((id, generation), open) in changed {
             let session = self.session.as_ref().expect("open test");
             let mounted = session.reader().get(id).map(|row| row.mount_generation);
@@ -438,8 +460,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             return Some(self.deliver_action(id, EventKind::Submit, None, writes));
         }
-        let context = matches!(event, Event::ContextMenu { .. });
-        if !context && self.authored_kind(id, EventKind::Press) == EventKind::Focus {
+        let menu = match *event {
+            Event::ContextMenu { at, .. } => Some(at),
+            _ => None,
+        };
+        if menu.is_none() && self.authored_kind(id, EventKind::Press) == EventKind::Focus {
             return Some(match self.focus_mount(id) {
                 Some(target) => self.transfer_focus(Some(target), writes),
                 None => Verdict::Dropped,
@@ -454,6 +479,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if place.is_some_and(|place| self.visible_mount(place).is_none()) {
             return Some(Verdict::Dropped);
         }
+        if let Some(at) = menu {
+            return self.authored_menu(id, at, writes);
+        }
         if matches!(event, Event::Press { .. }) {
             if let Some(verdict) = self.deliver_view_message(id, EventKind::Press, None, writes) {
                 return Some(verdict);
@@ -463,40 +491,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let reader = session.reader();
         let button = reader.get(id)?;
         let columns = button.properties.carried();
-        if context {
-            let target = columns
-                .as_ref()
-                .and_then(|set| nonempty(set.get(PropId::ContextPopover as u16)));
-            let menu = match target {
-                Some(name) => {
-                    let menu = |row: &TextNode| auto_menu(&row.properties);
-                    let root = self.surface(&reader, id).target(name, menu)?;
-                    if self.slot_inert(&reader, root.id) {
-                        return Some(Verdict::Dropped);
-                    }
-                    Some(root)
-                }
-                None => None,
-            };
-            let kind = EventKind::Contextmenu;
-            if session.handler(id, kind).is_some() {
-                let verdict = self.deliver_action(id, kind, None, writes);
-                if verdict != Verdict::Accepted {
-                    return Some(verdict);
-                }
-            } else if menu.is_none() {
-                return Some(Verdict::CommitRefused);
-            }
-            let dev = self.inspect.dev.as_mut().expect("authored test");
-            dev.tracks_context = true;
-            return Some(match menu {
-                Some(root) => self.show_popover(&root, Some(id), true, writes),
-                None => {
-                    let closed = self.close_popovers(&[Some(id)], (id, u32::MAX));
-                    self.send_toggles(closed, writes)
-                }
-            });
-        }
         let set = columns.as_ref()?;
         let from = self.surface(&reader, id);
         if let Some(name) = nonempty(set.get(PropId::Commandfor as u16)) {
