@@ -749,9 +749,10 @@ fn breaks_at_own_height(tree: &dyn LayoutTree, info: &NodeInfo<'_>) -> bool {
 }
 
 /// Whether [`breaks_at_own_height`] holds for a wrapping column in the flow of `node`, itself
-/// included, or one has a box around it that is `capped` at a maximum height, or a maximum of its
-/// own and is `in_row`: the row can shrink it, so that its line breaks under that maximum. A box
-/// with more than 64 candidates counts as one that holds it.
+/// included, or one has a percentage height or is in a box that has, or a box around it is `capped`
+/// at a maximum height, or it has a maximum of its own and is `in_row`: the row can shrink it, so
+/// that its line breaks under that maximum. A box with more than 64 candidates counts as one that
+/// holds it.
 fn finds_breaking_column(
     tree: &dyn LayoutTree,
     node: NodeKey,
@@ -766,6 +767,7 @@ fn finds_breaking_column(
         return false;
     }
     let own = !s.max_size[1].is_auto();
+    capped |= s.size[1].reads_basis(tree.calc_table());
     if *left == 0
         || wraps_as_column(s) && (capped || in_row && own || breaks_at_own_height(tree, &info))
     {

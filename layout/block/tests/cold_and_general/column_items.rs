@@ -423,6 +423,50 @@ fn a_growing_item_that_gets_lower_breaks_a_wrapping_column() {
     }
 }
 
+/// The basis of an item stands in for its `height: 50%`, which breaks a wrapping column all the same
+/// while its width is found: 40px and 20px, as in Chromium. Firefox keeps the 40px of one line.
+#[test]
+fn a_height_that_a_basis_replaces_breaks_a_wrapping_column() {
+    for direction in [None, Some(FlexDirection::Row)] {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        let mut centered = column.clone();
+        centered.align_self = AlignSelf::Center;
+        let mut item = column.clone();
+        item.min_size[1] = px(0.);
+        item.size[1] = LengthValue::Percent(0.5);
+        (item.flex_basis, item.flex_grow) = (LengthValue::Percent(0.), 1.);
+        let sized = |width, height| {
+            let mut s = style(Display::Block);
+            s.size = [px(width), px(height)];
+            node(s, vec![])
+        };
+        let boxes = vec![sized(40., 16.), sized(20., 20.)];
+        let mut wrapping = column.clone();
+        wrapping.flex_wrap = FlexWrap::Wrap;
+        let mut expected = vec![
+            [0., 0., 320., 400.],
+            [0., 0., 320., 36.],
+            [130., 0., 60., 36.],
+            [0., 0., 60., 36.],
+            [0., 0., 40., 16.],
+            [0., 16., 20., 20.],
+        ];
+        let item = if let Some(direction) = direction {
+            item.flex_direction = direction;
+            expected.insert(4, [0., 0., 40., 36.]);
+            node(item, vec![node(wrapping, boxes)])
+        } else {
+            item.flex_wrap = FlexWrap::Wrap;
+            node(item, boxes)
+        };
+        let mut root = column.clone();
+        root.size[1] = px(400.);
+        let column = node(column, vec![node(centered, vec![item])]);
+        assert_boxes(node(root, vec![column]), &expected);
+    }
+}
+
 /// A column asks its items for the width of their content, and a grid's own limits still hold
 /// there. With 8px of height the grid has a line of its own beside that of the 200px box.
 #[test]

@@ -911,3 +911,44 @@ fn an_edit_ends_in_a_column_that_had_its_width_or_cannot_wrap() {
         &[Edit::Text(3, 1), Edit::Text(3, UNEVEN[0])],
     );
 }
+
+/// The basis of an item stands in for its `height: 50%`. The item, or the column in it, begins to
+/// break its lines at that height, and ends to.
+#[test]
+fn a_column_begins_to_wrap_at_a_height_that_a_basis_replaces() {
+    let centered = BoxStyle {
+        align_self: AlignSelf::Center,
+        ..column()
+    };
+    let item = BoxStyle {
+        size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        min_size: [LengthValue::Auto, px(0.)],
+        flex_basis: LengthValue::Percent(0.),
+        flex_grow: 1.,
+        ..column()
+    };
+    let wraps = |s: &BoxStyle| BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..s.clone()
+    };
+    let sized = |width, height| node(super::sized(px(width), px(height)), vec![]);
+    let boxes = vec![sized(40., 16.), sized(20., 20.)];
+    let high = BoxStyle {
+        size: [LengthValue::Auto, px(400.)],
+        ..column()
+    };
+    let around = |item| {
+        let centered = node(centered.clone(), vec![item]);
+        node(high.clone(), vec![node(column(), vec![centered])])
+    };
+    let own = around(node(item.clone(), boxes.clone()));
+    let edits = [wraps(&item), item.clone(), wraps(&item)];
+    assert_fresh(own, &edits.map(|s| Edit::Style(3, s)));
+    let row = BoxStyle {
+        flex_direction: FlexDirection::Row,
+        ..item
+    };
+    let inside = around(node(row, vec![node(column(), boxes)]));
+    let edits = [wraps(&column()), column(), wraps(&column())];
+    assert_fresh(inside, &edits.map(|s| Edit::Style(4, s)));
+}
