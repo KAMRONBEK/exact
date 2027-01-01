@@ -324,6 +324,8 @@ async fn use_a_chart(leftward: bool) {
         }
     };
     at_edge("Week 9").await;
+    // GTK places the row before it paints the frame.
+    hand.eventually(|_| !frames.borrow().is_empty()).await;
     assert_eq!(frames.borrow()[0][edge], 0.);
     // Later content leaves the reader in place.
     press(&hand, "More");

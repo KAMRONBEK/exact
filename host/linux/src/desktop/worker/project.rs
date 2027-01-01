@@ -356,7 +356,7 @@ pub(super) fn project<const MOTION: bool>(
                         node,
                         generation: item.node.generation,
                     },
-                    dark: palette.dark,
+                    palette,
                     opacity: meta.opacity,
                     motion: motion.transpose().unwrap_or_else(|why| {
                         unread.get_or_insert(why);

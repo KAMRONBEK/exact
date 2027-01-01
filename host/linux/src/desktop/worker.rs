@@ -136,7 +136,7 @@ pub(super) struct Inner {
 
 pub(super) struct Modal {
     pub target: Target,
-    pub dark: bool,
+    pub palette: paint::Palette,
     pub opacity: f32,
     pub motion: Option<Box<motion::Motion>>,
     pub veil: Option<u32>,
@@ -895,6 +895,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     back: (dialog.is_some() || surface.nav.back).then_some(active),
                     dialog,
                     palette,
+                    pin: appearance::pinned(surface.engine.app_scheme()),
                     edit,
                     receipt,
                     blur: host.blur(),

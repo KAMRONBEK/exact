@@ -126,7 +126,7 @@ pub fn draw_static(
     width: f64,
     height: f64,
 ) -> Result<(), cairo::Error> {
-    let dark = area.settings().is_gtk_application_prefer_dark_theme();
+    let dark = super::appearance::draws_dark(area);
     cr.save()?;
     Graphic::symbol(record, None, (0, 0)).draw(cr, width, height, dark, area.color())?;
     cr.restore()

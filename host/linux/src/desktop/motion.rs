@@ -1264,7 +1264,7 @@ impl Play for Rc<Player> {
             opacity: Look::opacity(dialog.opacity),
             ink: None,
             styled: [None; 2],
-            dark: dialog.dark,
+            dark: dialog.palette.dark,
             unread: false,
             shell: None,
             drawn: false,

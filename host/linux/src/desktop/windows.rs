@@ -425,6 +425,7 @@ where
             })
         })
     };
+    let theme = Rc::<appearance::Theme>::default();
     let (updates, mut events) = unbounded();
     if dev {
         let tx = updates.clone();
@@ -472,6 +473,7 @@ where
                     commands: Some(commands::Policy::read(&plan)),
                     slider: exact_core_plan::needs_slider(&plan),
                     dev: dev && id == 1,
+                    theme: theme.clone(),
                     before_unload: entry.asks.clone(),
                     hint_delays: app.hint_delays,
                     ..Options::of(&plan)

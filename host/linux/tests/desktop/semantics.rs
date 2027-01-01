@@ -1235,6 +1235,7 @@ pub(in crate::desktop) fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "custom-sidebar")]
         sidebar: None,
         card: Rc::new(native::DialogSlot::new(&root)),
+        page_ink: Default::default(),
         card_background: Default::default(),
         veil: Default::default(),
         mounts: Default::default(),

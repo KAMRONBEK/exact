@@ -56,6 +56,7 @@ struct Options {
     #[cfg(feature = "surfaces")]
     surfaces: surface::App,
     dev: bool,
+    theme: Rc<appearance::Theme>,
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
     gesture: Option<gesture::Attach>,

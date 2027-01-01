@@ -33,6 +33,8 @@ fn system(interface: &gio::Settings) -> System {
     let named = has("accent-color").then(|| interface.string("accent-color"));
     System {
         dark: interface.string("color-scheme") == "prefer-dark",
+        // This window paints every control itself.
+        toolkit: None,
         accent: named.and_then(|name| appearance::accent(&name)),
         reduced: has("enable-animations") && !interface.boolean("enable-animations"),
         pointers: 0,

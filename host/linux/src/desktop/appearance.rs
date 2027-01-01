@@ -2,11 +2,17 @@
 use super::{language::Hours, worker::Action, Sender};
 use crate::{host::WindowFacts, paint::Palette};
 use exact_plan::pointers::{FINGER, MOUSE};
-use gtk4::{gdk, gio, glib, prelude::*, Settings, Window};
+use gtk4::{gdk, gio, glib, prelude::*, Settings, Widget, Window};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct System {
     pub dark: bool,
+    /// What GTK draws now, where it is not what this window asked for: dark or light.
+    pub toolkit: Option<bool>,
     pub accent: Option<u32>,
     /// The person turned the desktop's animations off.
     pub reduced: bool,
@@ -50,21 +56,40 @@ impl Seen {
     }
 }
 
+/// The choice that `setScheme` made, if it is not the system's: dark or light.
+pub(super) fn pinned(preference: u8) -> Option<bool> {
+    match preference {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
 pub(super) fn resolve(preference: u8, system: System) -> Palette {
-    let dark = match preference {
-        1 => false,
-        2 => true,
-        _ => system.dark,
-    };
+    let dark = pinned(preference).unwrap_or(system.dark);
     Palette {
         dark,
-        styled: dark || preference == 1,
+        toolkit: system.toolkit.unwrap_or(dark),
+        // Another window can have given GTK the other look.
+        styled: dark || preference == 1 || system.toolkit.is_some(),
         default_accent: system.accent.map(|c| [c; 2]),
         ..Default::default()
     }
 }
 
 impl Palette {
+    /// GTK draws the other scheme here.
+    pub(super) fn apart(&self) -> bool {
+        self.dark != self.toolkit
+    }
+
+    /// The ground and the ink of a surface that GTK would draw in the other scheme.
+    pub(super) fn surface(&self) -> Option<String> {
+        let (ground, ink) = (self.canvas(), self.canvas_text());
+        self.apart()
+            .then(|| format!("background: #{ground:08x}; color: #{ink:08x};"))
+    }
+
     pub(super) fn use_design(
         &mut self,
         plan: &exact_plan::Plan,
@@ -118,19 +143,79 @@ fn chosen_accent(desktop: &gio::Settings) -> Option<u32> {
     accent(desktop.user_value(key)?.str()?)
 }
 
-fn dark(gtk: &Settings, desktop: Option<&gio::Settings>) -> bool {
-    if let Some(settings) = desktop {
-        match settings.string("color-scheme").as_str() {
-            "prefer-dark" => return true,
-            "prefer-light" => return false,
-            _ => {}
+/// Whether the theme of `widget` has light letters on a dark ground. Its name need not say so, and
+/// `GTK_THEME` replaces it without a word in the settings.
+#[allow(deprecated)]
+pub(super) fn draws_dark(widget: &impl IsA<Widget>) -> bool {
+    let style = widget.style_context();
+    let named = |names: [&str; 2]| names.into_iter().find_map(|name| style.lookup_color(name));
+    let light = |c: gdk::RGBA| 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue();
+    let ink = named(["theme_fg_color", "window_fg_color"]).unwrap_or_else(|| widget.color());
+    light(ink) > named(["theme_bg_color", "window_bg_color"]).map_or(0.5, light)
+}
+
+/// The theme of GTK, which is one for all windows of an app.
+///
+/// A theme can have a light and a dark look, or only one of them. So ask for a look, and then read
+/// the one that GTK draws.
+#[derive(Default)]
+pub(super) struct Theme {
+    /// The look that GTK's settings preferred before a window asked for one.
+    own: Cell<Option<bool>>,
+    /// The choices of the open windows, in the order in which they were made.
+    pins: RefCell<Vec<(*const Ear, bool)>>,
+    /// The look that was last asked for. GTK's setting has another value only when somebody else
+    /// wrote it.
+    asked: Cell<Option<bool>>,
+    /// The preference and the theme's name, and whether that theme is dark without a pin.
+    known: RefCell<Option<((bool, Option<glib::GString>), bool)>>,
+}
+
+impl Theme {
+    fn ask(&self, gtk: &Settings, dark: bool) {
+        self.asked.set(Some(dark));
+        if gtk.is_gtk_application_prefer_dark_theme() != dark {
+            gtk.set_gtk_application_prefer_dark_theme(dark);
         }
     }
-    gtk.is_gtk_application_prefer_dark_theme()
-        || gtk.gtk_theme_name().is_some_and(|name| {
-            let theme = name.to_ascii_lowercase();
-            theme.ends_with("-dark") || theme.ends_with(":dark")
-        })
+
+    /// Whether the system is dark. GTK then draws the look that the app chose, if its theme can.
+    fn read(&self, window: &Window, desktop: Option<&gio::Settings>) -> bool {
+        let gtk = window.settings();
+        let own = self.own.get();
+        let own = own.unwrap_or_else(|| gtk.is_gtk_application_prefer_dark_theme());
+        self.own.set(Some(own));
+        let scheme = desktop.map(|settings| settings.string("color-scheme"));
+        let preferred = match scheme.as_deref() {
+            Some("prefer-dark") => true,
+            Some("prefer-light") => false,
+            _ => own,
+        };
+        let now = (preferred, gtk.gtk_theme_name());
+        let known = self
+            .known
+            .borrow()
+            .as_ref()
+            .and_then(|(at, dark)| (*at == now).then_some(*dark));
+        let dark = known.unwrap_or_else(|| {
+            self.ask(&gtk, preferred);
+            draws_dark(window)
+        });
+        self.known.replace(Some((now, dark)));
+        self.settle(&gtk, preferred);
+        dark
+    }
+
+    fn settle(&self, gtk: &Settings, preferred: bool) {
+        let last = self.pins.borrow().last().map(|(_, dark)| *dark);
+        self.ask(gtk, last.unwrap_or(preferred));
+    }
+
+    fn choose(&self, window: *const Ear, dark: Option<bool>) {
+        let mut pins = self.pins.borrow_mut();
+        pins.retain(|(other, _)| *other != window);
+        pins.extend(dark.map(|dark| (window, dark)));
+    }
 }
 
 /// What each device adds to the pointers at hand. X always has a pointer of its own for tests,
@@ -154,17 +239,47 @@ fn at_hand(window: &Window) -> u32 {
     }))
 }
 
+/// What a window reads its [`System`] from, and the last one that its app heard.
+struct Ear {
+    window: glib::WeakRef<Window>,
+    desktop: Option<gio::Settings>,
+    theme: Rc<Theme>,
+    pin: Cell<Option<bool>>,
+    heard: Cell<System>,
+    send: Sender<Action>,
+}
+
+impl Ear {
+    fn hear(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let system = read(&window, self.desktop.as_ref(), &self.theme, self.pin.get());
+        if self.heard.replace(system) != system {
+            let _ = self.send.send(Action::Appearance(system));
+        }
+    }
+}
+
 pub(super) struct Watch {
+    ear: Rc<Ear>,
     gtk: Settings,
     seat: Option<(gdk::Seat, [glib::SignalHandlerId; 2])>,
     signals: Option<[glib::SignalHandlerId; 3]>,
-    desktop: Option<(gio::Settings, glib::SignalHandlerId)>,
+    desktop: Option<glib::SignalHandlerId>,
 }
 
 #[allow(deprecated)]
-fn read(window: &Window, desktop: Option<&gio::Settings>) -> System {
+fn read(
+    window: &Window,
+    desktop: Option<&gio::Settings>,
+    theme: &Theme,
+    pin: Option<bool>,
+) -> System {
+    let dark = theme.read(window, desktop);
+    let drawn = draws_dark(window);
     let context = window.style_context();
-    let theme = || {
+    let selected = || {
         let c = context
             .lookup_color("accent_bg_color")
             .or_else(|| context.lookup_color("theme_selected_bg_color"))?;
@@ -172,70 +287,94 @@ fn read(window: &Window, desktop: Option<&gio::Settings>) -> System {
         Some(u32::from_be_bytes(rgba.map(|v| (v * 255.).round() as u8)))
     };
     System {
-        dark: dark(&window.settings(), desktop),
-        accent: desktop.and_then(chosen_accent).or_else(theme),
+        dark,
+        toolkit: (drawn != pin.unwrap_or(dark)).then_some(drawn),
+        accent: desktop.and_then(chosen_accent).or_else(selected),
         reduced: !window.settings().is_gtk_enable_animations(),
         pointers: at_hand(window),
         hours: desktop.and_then(hours),
     }
 }
 
-pub(super) fn current(window: &Window) -> System {
-    read(window, desktop().as_ref())
+pub(super) fn current(window: &Window, theme: &Theme) -> System {
+    read(window, desktop().as_ref(), theme, None)
 }
 
 impl Watch {
-    pub fn start(window: &Window, send: &Sender<Action>, initial: System) -> Self {
+    pub fn start(
+        window: &Window,
+        send: &Sender<Action>,
+        theme: &Rc<Theme>,
+        initial: System,
+    ) -> Self {
         let gtk = window.settings();
-        let desktop = desktop();
-        let changed = {
-            let tx = send.clone();
-            let weak = window.downgrade();
-            move |os: Option<&gio::Settings>| {
-                if let Some(window) = weak.upgrade() {
-                    let _ = tx.send(Action::Appearance(read(&window, os)));
-                }
-            }
+        let ear = Rc::new(Ear {
+            window: window.downgrade(),
+            desktop: desktop(),
+            theme: theme.clone(),
+            pin: Cell::default(),
+            heard: Cell::new(initial),
+            send: send.clone(),
+        });
+        let hear = {
+            let ear = ear.clone();
+            move |_: &Settings| ear.hear()
         };
-        let update = {
-            let changed = changed.clone();
-            let os = desktop.clone();
-            move |_: &Settings| changed(os.as_ref())
+        let later = {
+            let ear = ear.clone();
+            move || {
+                let ear = ear.clone();
+                glib::idle_add_local_once(move || ear.hear());
+            }
         };
         let seat = gtk4::prelude::WidgetExt::display(window)
             .default_seat()
             .map(|seat| {
-                let changed = changed.clone();
-                let os = desktop.clone();
+                let later = later.clone();
                 // A seat may still list a device while it says that it left.
-                let later = move |_: &gdk::Seat, _: &gdk::Device| {
-                    let (changed, os) = (changed.clone(), os.clone());
-                    glib::idle_add_local_once(move || changed(os.as_ref()));
-                };
-                let added = seat.connect_device_added(later.clone());
-                let removed = seat.connect_device_removed(later);
+                let moved = move |_: &gdk::Seat, _: &gdk::Device| later();
+                let added = seat.connect_device_added(moved.clone());
+                let removed = seat.connect_device_removed(moved);
                 (seat, [added, removed])
             });
-        let theme = gtk.connect_gtk_theme_name_notify(update.clone());
-        let moves = gtk.connect_gtk_enable_animations_notify(update.clone());
-        let prefer = gtk.connect_gtk_application_prefer_dark_theme_notify(update);
-        let desktop = desktop.map(|os| {
-            let id = os.connect_changed(None, move |os, key| {
-                if matches!(key, "color-scheme" | "accent-color" | "clock-format") {
-                    changed(Some(os));
+        let named = gtk.connect_gtk_theme_name_notify(hear.clone());
+        let moves = gtk.connect_gtk_enable_animations_notify(hear);
+        let prefer = {
+            let ear = ear.clone();
+            gtk.connect_gtk_application_prefer_dark_theme_notify(move |gtk| {
+                // One window asks, and the others see what came of it. GObject runs a handler again
+                // when it writes the setting, so the value tells who wrote it.
+                let now = Some(gtk.is_gtk_application_prefer_dark_theme());
+                if ear.theme.asked.get() == now {
+                    return later();
                 }
-            });
-            (os, id)
+                ear.theme.own.set(now);
+                ear.hear();
+            })
+        };
+        let desktop = ear.desktop.as_ref().map(|os| {
+            let ear = Rc::downgrade(&ear);
+            os.connect_changed(None, move |_, key| {
+                if matches!(key, "color-scheme" | "accent-color" | "clock-format") {
+                    ear.upgrade().inspect(|ear| ear.hear());
+                }
+            })
         });
-        let now = read(window, desktop.as_ref().map(|(os, _)| os));
-        if now != initial {
-            let _ = send.send(Action::Appearance(now));
-        }
+        ear.hear();
         Self {
+            ear,
             gtk,
             seat,
-            signals: Some([theme, moves, prefer]),
+            signals: Some([named, moves, prefer]),
             desktop,
+        }
+    }
+
+    /// Give GTK the look that the app chose for the frame that shows next.
+    pub fn pin(&self, dark: Option<bool>) {
+        if self.ear.pin.replace(dark) != dark {
+            self.ear.theme.choose(Rc::as_ptr(&self.ear), dark);
+            self.ear.hear();
         }
     }
 }
@@ -252,11 +391,29 @@ impl Drop for Watch {
                 seat.disconnect(id);
             }
         }
-        if let Some((os, id)) = self.desktop.take() {
+        if let (Some(os), Some(id)) = (&self.ear.desktop, self.desktop.take()) {
             os.disconnect(id);
+        }
+        // The windows that stay open get back the look that they chose.
+        if self.ear.pin.get().is_some() {
+            let theme = &self.ear.theme;
+            theme.choose(Rc::as_ptr(&self.ear), None);
+            let preferred = theme.known.borrow().as_ref().map(|((dark, _), _)| *dark);
+            if let Some(preferred) = preferred {
+                theme.settle(&self.gtk, preferred);
+            }
         }
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "canvas-trial",
+    feature = "commands",
+    feature = "origin"
+))]
+#[path = "theme_tests.rs"]
+mod theme_tests;
 
 #[cfg(test)]
 mod tests {
@@ -290,10 +447,11 @@ mod tests {
         super::super::language::tests::at_a_desk(name, || {
             let window = Window::new();
             let interface = desktop().unwrap();
-            let theme = current(&window).accent;
+            let gtk = Rc::<Theme>::default();
+            let theme = current(&window, &gtk).accent;
             assert!(theme.is_some());
             let (input, heard) = std::sync::mpsc::channel();
-            let _watch = Watch::start(&window, &input, current(&window));
+            let _watch = Watch::start(&window, &input, &gtk, current(&window, &gtk));
             for name in ["red", "blue"] {
                 interface.set_string("accent-color", name).unwrap();
                 while glib::MainContext::default().iteration(false) {}
@@ -303,7 +461,7 @@ mod tests {
                 assert_eq!(system.accent, accent(name));
             }
             interface.reset("accent-color");
-            assert_eq!(current(&window).accent, theme);
+            assert_eq!(current(&window, &gtk).accent, theme);
         });
     }
 
@@ -315,15 +473,16 @@ mod tests {
         super::super::language::tests::at_a_desk(name, || {
             let window = Window::new();
             let interface = desktop().unwrap();
-            assert_eq!(current(&window).hours, None);
+            let gtk = Rc::<Theme>::default();
+            assert_eq!(current(&window, &gtk).hours, None);
             let (input, heard) = std::sync::mpsc::channel();
-            let _watch = Watch::start(&window, &input, current(&window));
+            let _watch = Watch::start(&window, &input, &gtk, current(&window, &gtk));
             for (clock, hours) in [("24h", Hours::TwentyFour), ("12h", Hours::Twelve)] {
                 interface.set_string("clock-format", clock).unwrap();
                 while glib::MainContext::default().iteration(false) {}
                 let last = heard.try_iter().last();
                 assert!(matches!(last, Some(Action::Appearance(s)) if s.hours == Some(hours)));
-                assert_eq!(current(&window).hours, Some(hours));
+                assert_eq!(current(&window, &gtk).hours, Some(hours));
             }
         });
     }

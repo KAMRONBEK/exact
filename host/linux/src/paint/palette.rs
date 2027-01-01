@@ -60,6 +60,9 @@ pub enum Tone {
 pub struct Palette {
     pub dark: bool,
     pub(crate) styled: bool,
+    /// The toolkit draws its own surfaces dark.
+    #[cfg(feature = "desktop")]
+    pub(crate) toolkit: bool,
     /// The app has a window of the desktop, not the basic panel.
     pub(crate) window: bool,
     pub(crate) accent: Option<[u32; 2]>,

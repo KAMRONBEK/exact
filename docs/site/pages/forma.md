@@ -199,6 +199,8 @@ component App:
 
 `light-dark(light, dark)` gives a colour for each scheme. The app follows the system's scheme until an action calls `setScheme("light")`, `setScheme("dark")` or `setScheme("system")`. On the web, `setScheme` needs `app.id` in `app.json` to name its scheme cookie. `color-scheme="dark"` on an element draws that subtree in dark, whatever the app's scheme. On iOS, the outer element of a screen also gives its scheme to the native navigation bar and toolbar of that screen, pushed or in a sheet.
 
+On Linux, the system's scheme is that of the GTK theme that a person uses. A theme with a light and a dark look follows the desktop's preference, and `setScheme` changes the look of GTK's own controls too. Some themes have only one look, and so has a theme that `GTK_THEME` names, such as `Adwaita:dark`. If your app then asks for the other scheme, its page, text, fields, buttons, panels, menus, dialogs and sidebar change. Checkboxes, sliders, lists, the title bar and buttons with a prominent `buttonStyle` keep the theme's look.
+
 ## App modes
 
 An app can offer its own modes, such as a dim and a black dark theme. `axes` declares each mode's values, and the first value is the default. `under scheme=dark` limits an axis to the dark scheme. A `when` line under a token gives its value in a mode.

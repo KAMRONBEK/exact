@@ -52,6 +52,26 @@ impl Background {
     }
 }
 
+/// The ground of a panel, a menu or a header that stays in view. It is GTK's, unless GTK draws the
+/// other scheme.
+pub(super) fn push_surface(css: &mut String, c: &Control) {
+    let panel = || c.meta.popover.as_ref()?.panel.as_ref();
+    let panel = cfg!(feature = "context-menus") && panel().is_some_and(|p| p.default_surface);
+    let menu = c.role == Role::Menu;
+    if panel {
+        css.push_str("border-radius: 8px;");
+    }
+    if panel || menu {
+        css.push_str(
+            "background-color: @theme_bg_color; box-shadow: 0 4px 12px #0003, 0 0 0 1px #0002;",
+        );
+    }
+    let own = c.palette.surface();
+    if let Some(own) = own.filter(|_| panel || menu || c.sticky.is_some()) {
+        css.push_str(&own);
+    }
+}
+
 pub(super) fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
     write!(css, "background: #{rgba:08x};").unwrap();
     if kind == Kind::Pressable {

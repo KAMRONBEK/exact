@@ -83,6 +83,8 @@ pub(in super::super) struct Frame {
     pub back: Option<u64>,
     #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
     pub palette: paint::Palette,
+    /// The scheme that the app chose for itself: dark or light.
+    pub pin: Option<bool>,
     pub edit: u64,
     pub receipt: Receipt,
     pub parts: HashMap<u32, exact_core_engine::ReorderPart>,

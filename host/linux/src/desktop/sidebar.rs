@@ -12,6 +12,7 @@ pub(super) struct SidebarPane {
     pub scroll: gtk4::ScrolledWindow,
     pub ground: Ground,
     pub fixed: Fixed,
+    pub face: RefCell<native::Background>,
 }
 
 impl SidebarPane {
@@ -59,6 +60,7 @@ impl SidebarPane {
             scroll,
             ground,
             fixed,
+            face: Default::default(),
         }
     }
 }
