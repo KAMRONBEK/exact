@@ -101,9 +101,7 @@ pub(crate) fn script_streams(plan: &Plan) -> bool {
     module.local_imports
         && !names.is_empty()
         && plan.resources.iter().enumerate().any(|(i, row)| {
-            row.each.is_empty()
-                && plan.pagination(ResourcesId(i as u32)).is_none()
-                && names.contains(plan.str(row.source))
+            plan.pagination(ResourcesId(i as u32)).is_none() && names.contains(plan.str(row.source))
         })
 }
 

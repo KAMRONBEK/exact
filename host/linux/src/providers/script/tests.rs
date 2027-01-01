@@ -470,28 +470,23 @@ export function __exactLocalPump() {
     assert_eq!(next(&d), "closed");
 }
 
-/// The function goes on only when the page has its last value, and stops with its resource.
-#[test]
-fn a_page_shows_each_value_while_app_ts_reads_a_stream() {
-    const MODULE: &str = "module:\n  stream counts(room: string): number lossless(8)\n";
-    const PAGE: &str = r#"component App:
-  state room = "birds"
-  resource total = totals(room) as shape number else empty()
-  action move:
-    room = "trees"
-  view:
-    column:
-      button "Move" press=move testId="move"
-      text `${total}` testId="total"
-      text (failed(total) ? "failed" : "well") testId="state"
-"#;
-    const IMPORT: &str = r#"import { counts } from "local/meter";
+/// A page whose `totals(room)` yields the sum of what `counts` of `local/meter` sends.
+struct Totals {
+    host: crate::Host<Services, ()>,
+    streams: mpsc::Receiver<(String, Sender<Json>)>,
+    ready: mpsc::Receiver<()>,
+}
+
+impl Totals {
+    fn open(page: &str) -> Self {
+        const MODULE: &str = "module:\n  stream counts(room: string): number lossless(8)\n";
+        const IMPORT: &str = r#"import { counts } from "local/meter";
 export async function* totals(room: string) {
   let total = 0;
   for await (const count of counts({ room })) yield total += count;
 }
 "#;
-    const BUNDLE: &str = r#"
+        const BUNDLE: &str = r#"
 const pending = new Map();
 function ask(op, text) {
     let id;
@@ -517,68 +512,101 @@ export function __exactLocalPump() {
     return true;
 }
 "#;
-    struct Counts(mpsc::Sender<(String, Sender<Json>)>);
-    impl Service for Counts {
-        fn invoke(&mut self, ctx: &Context, _: &str, args: &Fields) -> Result<Json, String> {
-            let room = args["room"].as_str().unwrap().to_owned();
-            self.0.send((room, ctx.sender()?)).unwrap();
-            Ok(Json::Null)
+        struct Counts(mpsc::Sender<(String, Sender<Json>)>);
+        impl Service for Counts {
+            fn invoke(&mut self, ctx: &Context, _: &str, args: &Fields) -> Result<Json, String> {
+                let room = args["room"].as_str().unwrap().to_owned();
+                self.0.send((room, ctx.sender()?)).unwrap();
+                Ok(Json::Null)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+        for (file, text) in [
+            ("modules/meter/linux/lib.rs", "// boundary double"),
+            ("modules/meter/module.contract", MODULE),
+            (
+                "app.json",
+                r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
+            ),
+            ("app.contract", page),
+            ("app.ts", IMPORT),
+        ] {
+            fs::write(root.join(file), text).unwrap();
+        }
+        let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+        let (opened, streams) = mpsc::channel();
+        let package = Package {
+            schema: local::load(root, "local/meter", Target::Linux).unwrap(),
+            open: Box::new(move || Box::new(Counts(opened))),
+            library: None,
+        };
+        let grants = SessionGrants::default();
+        let mut services =
+            Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+        let module = exact_js_ibex_compile::compile_module("app.ts", BUNDLE).unwrap();
+        services.run_script(&plan, module.bytes).unwrap();
+        let mut host = crate::Host::boot(plan, "/", services, (), (480, 360)).unwrap();
+        let (notify, ready) = mpsc::channel();
+        host.wake_with(Box::new(move || {
+            let _ = notify.send(());
+        }));
+        host.frame().unwrap();
+        Self {
+            host,
+            streams,
+            ready,
         }
     }
 
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
-    for (file, text) in [
-        ("modules/meter/linux/lib.rs", "// boundary double"),
-        ("modules/meter/module.contract", MODULE),
-        (
-            "app.json",
-            r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
-        ),
-        ("app.contract", PAGE),
-        ("app.ts", IMPORT),
-    ] {
-        fs::write(root.join(file), text).unwrap();
-    }
-    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
-    let (opened, streams) = mpsc::channel();
-    let package = Package {
-        schema: local::load(root, "local/meter", Target::Linux).unwrap(),
-        open: Box::new(move || Box::new(Counts(opened))),
-        library: None,
-    };
-    let grants = SessionGrants::default();
-    let mut services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
-    let module = exact_js_ibex_compile::compile_module("app.ts", BUNDLE).unwrap();
-    services.run_script(&plan, module.bytes).unwrap();
-    let mut host = crate::Host::<Services, ()>::boot(plan, "/", services, (), (480, 360)).unwrap();
-    let (notify, ready) = mpsc::channel();
-    host.wake_with(Box::new(move || {
-        let _ = notify.send(());
-    }));
-    host.frame().unwrap();
-    let until = |host: &mut crate::Host<Services, ()>, name: &str, shown: &str| {
+    fn until(&mut self, name: &str, shown: &str) {
+        let host = &mut self.host;
         host.settle().unwrap();
         host.frame().unwrap();
         while host.text(name).as_deref() != Some(shown) {
-            let woken = ready.recv_timeout(LIMIT);
+            let woken = self.ready.recv_timeout(LIMIT);
             woken.unwrap_or_else(|_| panic!("{name}: {:?}, not {shown}", host.text(name)));
             host.settle().unwrap();
             host.frame().unwrap();
         }
-    };
-    let next = || streams.recv_timeout(LIMIT).unwrap();
+    }
 
-    let (room, birds) = next();
+    fn press(&mut self, name: &str) {
+        self.host.press(self.host.find(name).unwrap()).unwrap();
+        self.host.settle().unwrap();
+    }
+
+    fn next(&self) -> (String, Sender<Json>) {
+        self.streams.recv_timeout(LIMIT).unwrap()
+    }
+}
+
+/// The function goes on only when the page has its last value, and stops with its resource.
+#[test]
+fn a_page_shows_each_value_while_app_ts_reads_a_stream() {
+    let mut page = Totals::open(
+        r#"component App:
+  state room = "birds"
+  resource total = totals(room) as shape number else empty()
+  action move:
+    room = "trees"
+  view:
+    column:
+      button "Move" press=move testId="move"
+      text `${total}` testId="total"
+      text (failed(total) ? "failed" : "well") testId="state"
+"#,
+    );
+    let (room, birds) = page.next();
     assert_eq!(room, "birds");
     for (count, total) in [(3, "3"), (4, "7"), (5, "12")] {
         birds.send(count.into()).unwrap();
-        until(&mut host, "total", total);
+        page.until("total", total);
     }
-    host.press(host.find("move").unwrap()).unwrap();
-    host.settle().unwrap();
-    let (room, trees) = next();
+    page.press("move");
+    let (room, trees) = page.next();
     assert_eq!(room, "trees");
     let (told, closed) = mpsc::channel();
     birds.on_close(move || told.send(()).unwrap());
@@ -590,11 +618,96 @@ export function __exactLocalPump() {
         }
         trees
     });
-    until(&mut host, "total", "20");
+    page.until("total", "20");
     let trees = sending.join().unwrap();
-    assert_eq!(host.text("state").as_deref(), Some("well"));
+    assert_eq!(page.host.text("state").as_deref(), Some("well"));
     trees.send((-1).into()).unwrap();
-    until(&mut host, "state", "failed");
+    page.until("state", "failed");
+}
+
+#[test]
+fn each_key_and_each_screen_reads_a_stream_of_its_own() {
+    let mut page = Totals::open(
+        r#"routes nav:
+  home "/" Home
+  room "/room" Room
+  notfound Home
+component App:
+  state rooms = ["a", "b", "c"]
+  resource all = totals(room) for room in rooms key=room as shape number
+  action drop:
+    rooms = ["c", "a"]
+  action open:
+    nav = push(nav, path("room"))
+  action leave:
+    nav = back(nav)
+  action restart:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      button "Drop" press=drop testId="drop"
+      button "Open" press=open testId="open"
+      button "Leave" press=leave testId="leave"
+      button "Restart" press=restart testId="restart"
+      text `${all.map(n => `${n}`).join(" ")} ${pending(all)}` testId="all"
+      outlet
+component Home:
+  view:
+    text "Home"
+component Room:
+  resource mine = totals("d") as shape number else empty()
+  view:
+    text `${mine} ${pending(mine)}` testId="mine"
+"#,
+    );
+    let (told, closed) = mpsc::channel();
+    let open = |page: &Totals, expected: &[&str]| -> Vec<Sender<Json>> {
+        let opened = expected.iter().map(|expected| {
+            let (room, sender) = page.next();
+            assert_eq!(room, *expected);
+            let told = told.clone();
+            sender.on_close(move || told.send(room.clone()).unwrap());
+            sender
+        });
+        opened.collect()
+    };
+    let ended = |rooms: usize| {
+        let mut ended: Vec<_> = (0..rooms)
+            .map(|_| closed.recv_timeout(LIMIT).unwrap())
+            .collect();
+        ended.sort();
+        ended.concat()
+    };
+    let first = open(&page, &["a", "b", "c"]);
+    for (room, count, shown) in [
+        (2, 1, "0 0 1 true"),
+        (0, 2, "2 0 1 true"),
+        (1, 3, "2 3 1 false"),
+        (1, 4, "2 7 1 false"),
+    ] {
+        first[room].send(count.into()).unwrap();
+        page.until("all", shown);
+    }
+    page.press("drop");
+    assert_eq!(ended(1), "b");
+    first[0].send(5.into()).unwrap();
+    page.until("all", "1 7 false");
+
+    // The screen leaves while its first value is pending.
+    page.press("open");
+    let _screen = open(&page, &["d"]);
+    page.until("mine", "0 true");
+    page.press("leave");
+    assert_eq!(ended(1), "d");
+
+    page.press("restart");
+    assert_eq!(ended(2), "ac");
+    let again = open(&page, &["c", "a"]);
+    page.until("all", "0 0 true");
+    again[1].send(8.into()).unwrap();
+    again[0].send(9.into()).unwrap();
+    page.until("all", "9 8 false");
+    assert!(closed.try_recv().is_err(), "a reader ended twice");
 }
 
 #[cfg(feature = "reminder-clicks")]

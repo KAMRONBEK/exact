@@ -47,15 +47,19 @@ function copyText(text) { return text; }
 export { collect, copyText, __exactLocalPump };"#;
 
 fn boot(collect: &str, worker: bool) -> Session {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/native-calls-demo/app.contract");
     let contract = if worker {
         PLAN.replace("press=stop", "press=start")
             .replace("live = true", "live = false")
     } else {
         PLAN.to_owned()
     };
-    let plan = contract::compile_path_source(&path, &contract).unwrap();
+    boot_page(&contract, collect, worker)
+}
+
+fn boot_page(contract: &str, collect: &str, worker: bool) -> Session {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let plan = contract::compile_path_source(&path, contract).unwrap();
     let import = if worker {
         "import { fetch } from \"exact:http\";"
     } else {
@@ -279,4 +283,52 @@ fn retiring_a_resource_at_a_yield_or_an_await_runs_finally_once() {
         assert!(session.take_local_calls().is_empty());
         assert_eq!(console(), ["[log] closed"]);
     }
+}
+
+#[test]
+fn each_key_of_a_resource_keeps_its_own_reader() {
+    let keyed = PLAN
+        .replace("state live = true", "state keys = [\"a\", \"b\"]")
+        .replace(
+            "collect() when live as shape string else empty()",
+            "collect(key) for key in keys key=key as shape string",
+        )
+        .replace("copyText(item)", "copyText(item.join(\" \"))")
+        .replace("live = false", "keys = [\"b\"]")
+        .replace("send saved = collect()", "send saved = copyText(\"\")");
+    let mut session = boot_page(
+        &keyed,
+        "async function* collect(key) { for await (const value of samples()) yield key + value; }",
+        false,
+    );
+    // The frames of both calls follow each other.
+    let frames = |session: &mut Session| {
+        let bytes = session.take_local_calls();
+        let (mut rest, mut ids) = (bytes.as_slice(), Vec::new());
+        while let Some((length, tail)) = rest.split_first_chunk() {
+            let (frame, tail) = tail.split_at(u32::from_le_bytes(*length) as usize);
+            ids.push(i64::from_le_bytes(frame[..8].try_into().unwrap()));
+            rest = tail;
+        }
+        ids
+    };
+    let opened = frames(&mut session);
+    let [a, b] = opened[..] else {
+        panic!("{opened:?}")
+    };
+    let mut publish = |session: &mut Session, id: i64, value: &str| {
+        let value = Value::from(value).to_bytes();
+        session.publish_local_sample(id as u64, 1, &value, 1)
+    };
+    assert_eq!(publish(&mut session, b, "1"), Some(Verdict::Accepted));
+    session.take_and_acknowledge_delta().unwrap();
+    shown(&session, "Echo:  b1");
+    assert_eq!(publish(&mut session, a, "2"), Some(Verdict::Accepted));
+    session.take_and_acknowledge_delta().unwrap();
+    shown(&session, "Echo: a2 b1");
+    frames(&mut session);
+    press(&mut session);
+    session.take_and_acknowledge_delta().unwrap();
+    shown(&session, "Echo: b1");
+    assert_eq!(frames(&mut session), [-a]);
 }

@@ -789,16 +789,9 @@ impl crate::Manifest {
 }
 
 /// The sources whose resources can show each value of an async iterator while `app.ts` reads a
-/// module's stream. iOS, macOS, Android, Linux, Windows and the web keep one iterator for each resource and
-/// none for a row.
+/// module's stream.
 pub(crate) fn declare_stream_reads(plan: &Plan, text: &mut String) {
-    let row = |name: &str| {
-        let mut rows = plan.resources.iter().filter(|r| r.each.len != 0);
-        rows.any(|r| plan.str(r.source) == name)
-    };
-    let sources = exact_core_plan::app_sources(plan);
-    let sources = sources.into_iter().filter(|name| !row(name)).collect();
-    declare_reads(sources, plan, text);
+    declare_reads(exact_core_plan::app_sources(plan), plan, text);
 }
 
 /// A source used for a send or a page must always return one result.

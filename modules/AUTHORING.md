@@ -4836,8 +4836,9 @@ to run `finally` at a `yield` or while awaiting a module reply. Keep that cleanu
 synchronous. Use `sender.on_close` in the Rust provider to unsubscribe. A
 `lossless(8)` sender can queue eight more packets while the loop holds one.
 
-Only a resource without `for` or `pages` can take the values, outside the
-screens of an `outlet`. A function that an action calls with `send` answers once.
+A resource with `pages` and a function that an action calls with `send` take one
+answer. Everywhere else, each resource has an iterator of its own. See
+[a list whose rows each follow a stream](#follow-a-stream-in-each-row).
 
 In `exact test`, give the loop its packets with
 [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
@@ -4854,6 +4855,54 @@ test "Three packets":
   clock +100
   expect tree has "down"
   expect sent packets.0.room == "birds"
+```
+
+### Follow a stream in each row
+
+A resource in a row’s component, in the screen of an `outlet` or declared with
+`for` calls the function once for each row, screen or key. With `received` from
+above, this list counts the bytes of each room:
+
+```contract
+component App:
+  state rooms = ["birds", "trees"]
+  action leave(room: string):
+    rooms = rooms.filter(r => r != room)
+  view:
+    column:
+      for room in rooms key=room:
+        Room(room)
+        button `Leave ${room}` press=leave(room) testId=`leave-${room}`
+
+component Room:
+  props:
+    room: string
+  resource size = received(room) as shape number else empty()
+  view:
+    text `${room}: ${size}` testId=`size-${room}`
+```
+
+A new value changes only its own row. A row that stays in the list keeps its
+iterator, and one that leaves ends its own. To read the values in the page
+itself, declare
+`resource sizes = received(room) for room in rooms key=room as shape number`.
+`refresh sizes` then starts every iterator again.
+
+A screen keeps its iterator while another one covers it, and ends it when it
+leaves the navigation stack. A navigation reset clears the values and starts the
+iterators of the resources that stay.
+
+In a test, each row opens the stream and gets the same events:
+
+```contract-test
+test "A row that leaves ends its stream":
+  answer events "packets" with [at 0 {"room":"any","body":"AAEC"}, at 100 {"room":"any","body":"Aw=="}]
+  expect text "size-birds" == "birds: 3"
+  expect text "size-trees" == "trees: 3"
+  tap "leave-birds"
+  clock +100
+  expect text "size-trees" == "trees: 4"
+  expect sent packets times == 2
 ```
 
 ### Approve Android library declarations

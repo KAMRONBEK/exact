@@ -297,7 +297,7 @@ fn diagnostic<'a>(
                     || message.contains("AsyncGenerator<")
             }) {
                 messages.push(format!(
-                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages can return an async iterator. On iOS, macOS, Android, Linux, Windows and the web, an app.ts that reads a module's stream can also yield values for resources without `pages` or `for`. Yield its declared shape or return one result."
+                    "Check `{name}`. An async iterator needs a source in dataActor or an app.ts that reads a module's stream, and every caller must be a resource without `pages`. Yield its declared shape or return one result."
                 ));
             }
             let (line, col) = export_position(source, name.map(String::as_str));

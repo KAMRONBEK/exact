@@ -11,7 +11,10 @@ fn failures(app: &Path, suite: &str) -> Option<Vec<Vec<String>>> {
         return None;
     }
     let tests = out.result["tests"].as_array().unwrap();
-    let words = |test: &serde_json::Value| serde_json::from_value(test["failures"].clone());
+    let words = |test: &serde_json::Value| {
+        assert!(test["unknown"].is_null(), "{:?}", out.findings);
+        serde_json::from_value(test["failures"].clone())
+    };
     let failed: Vec<_> = tests.iter().map(|test| words(test).unwrap()).collect();
     assert_eq!(
         failed.len(),
@@ -163,7 +166,7 @@ test "A function that answers once":
 }
 
 #[test]
-fn the_guides_example_shows_three_packets() {
+fn the_guides_examples_pass() {
     let guide = include_str!("../../../modules/AUTHORING.md");
     let section = |heading: &str| guide.split_once(&format!("### {heading}\n")).unwrap().1;
     let block = |text: &str, language: &str| {
@@ -177,6 +180,10 @@ fn the_guides_example_shows_three_packets() {
         &block(section("Read a stream in `app.ts`"), "text"),
     );
     passes(dir.path(), &block(example, "contract-test"));
+
+    let rows = section("Follow a stream in each row");
+    fs::write(dir.path().join("app.contract"), block(rows, "contract")).unwrap();
+    passes(dir.path(), &block(rows, "contract-test"));
 }
 
 #[test]
@@ -211,9 +218,215 @@ test "a generator without a wait":
     }
 }
 
+/// Yields the packets of its own room from a stream that carries those of every room.
+const ROOM: &str = r#"import { packets } from "local/link";
+
+export async function* heard(room: string) {
+  let count = 0;
+  for await (const packet of packets({ room })) {
+    if (packet.room === room) yield `${room}${packet.body[0]}/${++count}`;
+  }
+}
+"#;
+
+#[test]
+fn each_key_follows_its_own_iterator() {
+    let page = r#"routes nav:
+  home "/"
+component App:
+  state rooms = ["a", "b", "c"]
+  resource last = heard(room) for room in rooms key=room as shape string
+  action drop:
+    rooms = ["c", "a"]
+  action back:
+    rooms = ["c", "a", "b"]
+  action again:
+    refresh last
+  action restart:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text `${last.join(" ")} ${pending(last)} ${failed(last)} ${current(last)}` testId="last"
+      button "Drop" press=drop testId="drop"
+      button "Back" press=back testId="back"
+      button "Again" press=again testId="again"
+      button "Restart" press=restart testId="restart"
+"#;
+    let dir = app(page, ROOM, MODULE);
+    passes(
+        dir.path(),
+        r#"answer events "packets" with [at 10 {"room":"c","body":"AQ=="}, at 20 {"room":"a","body":"AQ=="}, at 30 {"room":"b","body":"AQ=="}, at 40 {"room":"b","body":"Ag=="}, at 50 {"room":"c","body":"Ag=="}, at 60 {"room":"a","body":"Ag=="}]
+test "a value replaces that of its key alone":
+  expect text "last" == "   true false false"
+  clock +10
+  expect text "last" == "  c1/1 true false false"
+  clock +20
+  expect text "last" == "a1/1 b1/1 c1/1 false false true"
+  clock +10
+  expect text "last" == "a1/1 b2/2 c1/1 false false true"
+  clock +20
+  expect text "last" == "a2/2 b2/2 c2/2 false false true"
+  expect sent packets times == 3
+  expect no failures
+test "a key that leaves the list ends its iterator":
+  clock +30
+  tap "drop"
+  expect text "last" == "c1/1 a1/1 false false true"
+  clock +30
+  expect text "last" == "c2/2 a2/2 false false true"
+  tap "back"
+  expect text "last" == "c2/2 a2/2  true false false"
+  clock +40
+  expect text "last" == "c2/2 a2/2 b2/2 false false true"
+  expect sent packets times == 4
+  expect no failures
+test "a failed stream leaves the other keys alone":
+  clock +30
+  tap "drop"
+  answer events "packets" with [at 5 {"room":"b","body":"Bw=="}] error at 6
+  tap "back"
+  clock +5
+  expect text "last" == "c1/1 a1/1 b7/1 false false true"
+  clock +1
+  expect text "last" == "c1/1 a1/1 b7/1 false true false"
+  clock +24
+  expect text "last" == "c2/2 a2/2 b7/1 false true false"
+  expect no failures
+test "a refresh starts every iterator again":
+  clock +45
+  expect text "last" == "a1/1 b2/2 c1/1 false false true"
+  tap "again"
+  expect sent packets times == 6
+  clock +40
+  expect text "last" == "a1/1 b2/2 c1/1 false false true"
+  clock +20
+  expect text "last" == "a2/2 b2/2 c2/2 false false true"
+test "a reset forgets every value and starts again":
+  clock +45
+  tap "restart"
+  expect text "last" == "   true false false"
+  clock +30
+  expect text "last" == "a1/1 b1/1 c1/1 false false true"
+  expect sent packets times == 6
+  expect no failures
+"#,
+    );
+}
+
+#[test]
+fn each_row_component_follows_its_own_iterator() {
+    let page = r#"component App:
+  state rooms = ["a", "b"]
+  action drop:
+    rooms = ["b"]
+  view:
+    column:
+      button "Drop" press=drop testId="drop"
+      for room in rooms key=room:
+        Room(room)
+component Room:
+  props:
+    room: string
+  resource last = heard(room) as shape string else empty()
+  view:
+    text last testId=`room-${room}`
+"#;
+    passes(
+        app(page, ROOM, MODULE).path(),
+        r#"test "rows":
+  answer events "packets" with [at 10 {"room":"b","body":"AQ=="}, at 20 {"room":"a","body":"AQ=="}, at 30 {"room":"b","body":"Ag=="}]
+  clock +10
+  expect text "room-a" == ""
+  expect text "room-b" == "b1/1"
+  clock +10
+  expect text "room-a" == "a1/1"
+  tap "drop"
+  clock +10
+  expect text "room-b" == "b2/2"
+  expect sent packets times == 2
+  expect no failures
+"#,
+    );
+}
+
+#[test]
+fn each_screen_follows_its_own_iterator() {
+    let page = r#"routes nav:
+  home "/" Home
+  room "/room/:name" Room
+  notfound Home
+component App:
+  action open(name: string):
+    nav = push(nav, path("room", name))
+  action leave:
+    nav = back(nav)
+  view:
+    column:
+      button "A" press=open("a") testId="a"
+      button "B" press=open("b") testId="b"
+      button "Back" press=leave testId="back"
+      outlet
+component Home:
+  view:
+    text "Home"
+component Room:
+  props:
+    name: string
+  resource last = heard(name) as shape string else empty()
+  view:
+    text `${last} ${pending(last)}` testId="room"
+"#;
+    passes(
+        app(page, ROOM, MODULE).path(),
+        r#"answer events "packets" with [at 10 {"room":"a","body":"AQ=="}, at 20 {"room":"b","body":"AQ=="}, at 30 {"room":"a","body":"Ag=="}]
+test "a covered screen goes on":
+  tap "a"
+  expect text "room" == " true"
+  clock +10
+  expect text "room" == "a1/1 false"
+  tap "b"
+  expect text "room" == " true"
+  clock +20
+  expect text "room" == "b1/1 false"
+  tap "back"
+  expect text "room" == "a2/2 false"
+  expect sent packets times == 2
+  expect no failures
+test "a screen that is left before its first value":
+  tap "b"
+  tap "back"
+  clock +100
+  tap "b"
+  expect text "room" == " true"
+  clock +20
+  expect text "room" == "b1/1 false"
+  expect sent packets times == 2
+  expect no failures
+"#,
+    );
+}
+
 /// TypeScript refuses an iterator where the page could show no more than one answer.
 #[test]
-fn only_a_resource_of_the_page_takes_the_values_of_a_function() {
+fn only_a_resource_without_pages_takes_the_values_of_a_function() {
+    let paged = "type Page = { rows: number[], next: string? }
+component App:
+  resource size = received(cursor)
+    pages cursor: string
+    next page => page.next
+    limit 3
+    as shape Page
+  view:
+    text `${size.length}`
+";
+    let pages = "export async function* received(cursor: string | null) {
+  yield { rows: [1], next: null };
+}
+export async function size(): Promise<number> {
+  for await (const { body } of packets({ room: \"birds\" })) return body.length;
+  return 0;
+}
+";
     let row = "component App:
   state rooms = [\"birds\", \"trees\"]
   view:
@@ -248,8 +461,13 @@ export async function* received(room: string) {
     for (page, script, accepted) in [
         (once, reads, true),
         (once, alone, false),
-        (row, reads, false),
+        (row, reads, true),
         (sent, reads, false),
+        (
+            paged,
+            &format!("import {{ packets }} from \"local/link\";\n{pages}"),
+            false,
+        ),
     ] {
         let dir = app(page, script, MODULE);
         let out = exact_cli::run(&["check".into(), "linux".into()], dir.path());
