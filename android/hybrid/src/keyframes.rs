@@ -144,6 +144,17 @@ pub(crate) struct Follow {
     pub range: [f64; 2],
 }
 
+/// The canvas prefixes a timed list with its session start and current age in milliseconds.
+#[cfg(any(test, exact_android_animation_start))]
+pub(crate) fn split_start(wire: &str) -> Option<(Option<(i32, i32)>, &str)> {
+    let Some(row) = wire.strip_prefix('@') else {
+        return Some((None, wire));
+    };
+    let (start, rest) = row.split_once(':')?;
+    let (age, wire) = rest.split_once(':')?;
+    Some((Some((start.parse().ok()?, age.parse().ok()?)), wire))
+}
+
 #[cfg(any(test, exact_android_keyframes))]
 impl crate::gestures::HybridGestureSession {
     /// Play the entry list of an `EXKA` row, or stop at an empty one. An animation that was already
@@ -152,16 +163,7 @@ impl crate::gestures::HybridGestureSession {
     /// list follows a drag, or `None` for a wire or a list that is not valid.
     pub fn play_keyframes(&mut self, node: u64, wire: &str, now: f64, still: bool) -> Option<bool> {
         #[cfg(any(test, exact_android_animation_start))]
-        let (start, wire) = if let Some(row) = wire.strip_prefix('@') {
-            let (start, rest) = row.split_once(':')?;
-            let (age, wire) = rest.split_once(':')?;
-            (
-                Some((start.parse::<i32>().ok()?, age.parse::<i32>().ok()?)),
-                wire,
-            )
-        } else {
-            (None, wire)
-        };
+        let (start, wire) = split_start(wire)?;
         let motion = if wire.is_empty() {
             None
         } else {

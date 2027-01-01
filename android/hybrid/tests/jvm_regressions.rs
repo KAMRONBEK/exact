@@ -676,6 +676,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(format!("-Xfriend-paths={}", stub_classes.display()))
             .arg(root.join("android/hybrid/app/src/main/java/exact/android/GestureController.kt"))
             .arg(root.join("android/hybrid/app/src/main/java/exact/android/GestureStyles.kt"))
+            .arg(host.join("motion/MotionTracks.kt"))
             .arg("-d")
             .arg(&controller_classes),
         "kotlinc GestureController with stubs",
@@ -685,6 +686,10 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     assert!(!controller
         .windows(b"motionTracks".len())
         .any(|w| w == b"motionTracks"));
+    // Nor does D8 get AnimationStartStubKt when no animation has an explicit start.
+    let tracks = fs::read(controller_classes.join("exact/android/MotionTracksKt.class")).unwrap();
+    let start = b"AnimationStartStubKt";
+    assert!(!tracks.windows(start.len()).any(|w| w == start));
     // The length before the name tells a class reference from the source map of an inlined call.
     let stub = b"\0\x1fexact/android/TileReorderStubKt";
     assert!(!controller.windows(stub.len()).any(|w| w == stub));
@@ -939,6 +944,22 @@ object PlainStubParityTest {
     }
     let image_classes = stage.0.join("image-classes");
     let java = root.join("android/hybrid/app/src/main/java/exact/android");
+    // An app that awaits only a layout change or an exit links no gesture controller.
+    let results_classes = stage.0.join("results-classes");
+    let mut results_kt = stub_kt.clone();
+    results_kt.retain(|p| !p.ends_with("MotionResultsStub.kt"));
+    for source in ["MotionResults.kt", "MotionTracksStub.kt"] {
+        results_kt.push(java.join("motion").join(source));
+    }
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&stub_cp)
+            .args(&results_kt)
+            .arg("-d")
+            .arg(&results_classes),
+        "kotlinc motion results without a gesture controller",
+    );
     let keys_classes = stage.0.join("keys-classes");
     let mut keys_kt = stub_kt.clone();
     keys_kt.retain(|p| !p.ends_with("KeySurfaceStub.kt") && !p.ends_with("FocusStopsStub.kt"));
