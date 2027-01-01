@@ -38,6 +38,8 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
+`exact check` checks computed values even in styles no element uses. In `width=w`, `w` must be a style parameter. An expression such as `width=(w + GAP)` can also read a file-level `data` value. To use a component's state or prop, pass it as an argument. Reading it directly in the style gives `type-unknown-name`.
+
 ### Leave a property to the class
 
 Pass a `number?` or `string?` to a CSS property that takes that kind of value. With `some(64)`, the card below is 64 pixels wide. With `none`, the class supplies its width of 120 pixels. If neither a class nor an earlier declaration sets the property, the element keeps its usual value.

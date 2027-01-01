@@ -570,6 +570,33 @@ component Meter(onEnd: action(Sample)):
 }
 
 #[test]
+fn a_style_with_parameters_keeps_the_handler_of_a_local_view_event() {
+    let app = meters();
+    let source = r#"use meter-view from "local/one"
+style meter(size: number):
+  changed=pick(3)  height=(size * 2)
+component App:
+  state last = ""
+  action pick(x: number, value: string):
+    last = "{x} {value}"
+  view:
+    column:
+      meter-view label="A" style=meter(30)
+      text last
+"#;
+    let plan = contract::compile_path_source(&app.0.join("app.contract"), source).unwrap();
+    let events: Vec<_> = (plan.handlers.iter())
+        .filter_map(|h| plan.view_event_name(h))
+        .collect();
+    assert_eq!(events, ["changed"]);
+
+    let invalid = format!("{source}style unused(k: number):\n  changed=(bad + k)\n");
+    let error = contract::compile_path_source(&app.0.join("app.contract"), &invalid).unwrap_err();
+    assert_eq!(error.id, "type-unknown-name");
+    assert!(error.message.contains("`bad`"));
+}
+
+#[test]
 fn local_imports_require_roster_and_real_interface_despite_installed_namesake() {
     let app = meters();
     let shadow = app.0.join("node_modules/local");

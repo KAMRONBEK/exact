@@ -21,14 +21,29 @@ pub(super) fn omitted_style_rows(
         .map(move |row| (row, attr.span, name.clone()))
 }
 
+/// Whether an element reads an attribute of this name without the attribute table.
+fn element_only(name: &str) -> bool {
+    matches!(name, "a11y-merge" | "delete" | "slot" | "window")
+        || crate::vocab::compile_attr(name).is_some()
+        || crate::dataset::paint_part(name)
+        || crate::dataset::authored("", name)
+}
+
 impl Lowerer<'_> {
-    /// Validate and index every non-parameterized `style` declaration in `file`.
+    /// Validate every `style` declaration in `file`, and index those without parameters.
+    /// The element that applies a style with parameters takes any attribute that it has, so
+    /// only a name that no element has is refused there. A native view can have any name, so a
+    /// file that places one leaves the names to its elements.
     pub(crate) fn declare_styles(&mut self, file: &contract_syntax::File) {
+        let native = !crate::native::module_tags(file).is_empty();
+        let mut declared = std::collections::BTreeSet::new();
         for s in &file.styles {
-            if !s.params.is_empty() {
-                continue;
-            }
-            for a in &s.attrs {
+            let computed = !s.params.is_empty();
+            let media: Vec<_> = s.unapplied_media().collect();
+            for a in s.attrs.iter().chain(&media) {
+                if computed && element_only(&a.name) {
+                    continue;
+                }
                 if a.name == crate::dataset::HINT_SIZE {
                     self.check_hint_size(a, false);
                     continue;
@@ -64,6 +79,7 @@ impl Lowerer<'_> {
                     // A list's projection, chosen when the view compiles from its class's rows
                     // with its own; `grouped::style` keeps it to a `list` after the expansion.
                     Some(tags::AttrTarget::Prop(exact_kernel_style::PropId::ListStyle)) => {}
+                    Some(_) if computed => {}
                     Some(_) => self.errors.push(LowerError {
                         id: "lower-style-attr",
                         message: format!(
@@ -72,6 +88,7 @@ impl Lowerer<'_> {
                         ),
                         span: a.span,
                     }),
+                    None if computed && native => {}
                     None => {
                         let hint = hidden_press_opacity
                             .then(|| {
@@ -103,6 +120,16 @@ impl Lowerer<'_> {
                     }
                 }
             }
+            if !declared.insert(&s.name) {
+                self.errors.push(LowerError {
+                    id: "lower-style-duplicate",
+                    message: format!("`style {}` is declared twice", s.name),
+                    span: s.span,
+                });
+            }
+            if computed {
+                continue;
+            }
             let capture = self
                 .sites
                 .as_ref()
@@ -113,13 +140,7 @@ impl Lowerer<'_> {
             } else {
                 self.omitted_styles.insert(s.name.clone(), omitted);
             }
-            if self.styles.insert(s.name.clone(), kept).is_some() {
-                self.errors.push(LowerError {
-                    id: "lower-style-duplicate",
-                    message: format!("`style {}` is declared twice", s.name),
-                    span: s.span,
-                });
-            }
+            self.styles.insert(s.name.clone(), kept);
         }
     }
 

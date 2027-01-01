@@ -81,6 +81,7 @@ pub use sink::TypeError;
 pub(crate) use sink::{err, err_dependent, err_for_type, Sink};
 mod slots;
 mod static_data;
+mod styles;
 mod surface_arguments;
 use surface_arguments::SurfaceArguments;
 mod tagged_enums;
@@ -291,8 +292,9 @@ pub struct Shapes {
     shadows_array: bool,
     collections: Option<Box<collections::Collections>>,
     /// Declarations refused without stopping the check: each field of an origin
-    /// collection's row the origin cannot hold. A full check reports them with its own;
-    /// a reader of the declarations alone reports them as its refusals.
+    /// collection's row the origin cannot hold, and what a style gets wrong. A full check
+    /// reports them with its own; a reader of the declarations alone reports them as its
+    /// refusals.
     pub refused: Vec<TypeError>,
 }
 
@@ -1009,6 +1011,8 @@ pub fn check_declarations(
         }
     }
     checks::check_function_cycles(file)?;
+    let refused = styles::check(file, &shapes);
+    shapes.refused.extend(refused);
     Ok(shapes)
 }
 

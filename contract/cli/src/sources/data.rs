@@ -281,6 +281,16 @@ impl Loader<'_, '_> {
                     Span::default(),
                 )]);
             }
+            // Dependency tags are global. On a package view the box keeps its built-in
+            // handlers even when the interface declares an event with the same name.
+            if tags.contains(&tag) && !view.declared.events.is_empty() {
+                let mut events = view.declared.events.clone();
+                let host = |name: &String| contract_types::HANDLERS.contains(&name.as_str());
+                if events.keys().any(host) {
+                    std::sync::Arc::make_mut(&mut events).retain(|name, _| !host(name));
+                }
+                self.units[0].file.view_events.insert(tag.clone(), events);
+            }
             self.sources.views.insert(tag, view);
         }
         let packages: BTreeSet<_> = self
