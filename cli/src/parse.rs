@@ -139,7 +139,7 @@ pub fn refusal(id: Id, message: String, range: Range) -> Diagnostic {
 
 pub fn help_fix(verb: Option<&str>) -> Fix {
     let mut argv = vec!["exact", "help"];
-    argv.extend(verb);
+    argv.extend(verb.into_iter().flat_map(|v| v.split(' ')));
     let title = match verb {
         Some(v) => format!("See what `{v}` takes"),
         None => "List the verbs".to_string(),
@@ -217,14 +217,34 @@ pub(crate) fn suggest(
 pub fn unknown_verb(grammar: &Grammar, line: &CommandLine, i: usize) -> Diagnostic {
     let word = &line.argv[i];
     let names = grammar.ops.iter().map(|o| o.verb);
-    let d = refusal(
-        ids::CLI_UNKNOWN_VERB,
-        format!("`{word}` is not a verb"),
-        line.token(i),
-    )
-    .expected(one_of("", names.clone()))
-    .actual(format!("`{word}`"));
+    let d = verb_refusal(word, line.token(i));
+    if let Some((first, _)) = word.split_once(' ') {
+        if let Some(choices) = subcommands(grammar, first) {
+            return d.expected(choices).fix(help_fix(None));
+        }
+    }
+    let d = d.expected(one_of("", names.clone()));
     suggest(d, line, i, nearest(word, names)).fix(help_fix(None))
+}
+
+fn verb_refusal(name: &str, range: Range) -> Diagnostic {
+    refusal(
+        ids::CLI_UNKNOWN_VERB,
+        format!("`{name}` is not a verb"),
+        range,
+    )
+    .actual(format!("`{name}`"))
+}
+
+fn subcommands(grammar: &Grammar, first: &str) -> Option<String> {
+    let mut choices = grammar
+        .ops
+        .iter()
+        .map(|o| o.verb)
+        .filter(|v| v.split_once(' ').is_some_and(|(name, _)| name == first))
+        .peekable();
+    choices.peek()?;
+    Some(one_of("", choices))
 }
 
 /// The row a command line names, as `parse` reads it: the longest declared verb,
@@ -240,17 +260,22 @@ fn dashed(a: &str) -> bool {
 /// Longest declared verb, including table-declared subcommands.
 fn operation(grammar: &Grammar, args: &[String]) -> Option<(usize, &'static OpSpec)> {
     let at = args.iter().position(|a| !dashed(a))?;
-    let op = grammar
+    let op = longest_verb(grammar, args[at..].iter().map(String::as_str))?;
+    Some((at, op))
+}
+
+fn longest_verb<'a>(
+    grammar: &Grammar,
+    words: impl Iterator<Item = &'a str> + Clone,
+) -> Option<&'static OpSpec> {
+    grammar
         .ops
         .iter()
         .filter(|op| {
-            op.verb
-                .split(' ')
-                .enumerate()
-                .all(|(n, w)| args.get(at + n).is_some_and(|a| a == w))
+            let mut words = words.clone();
+            op.verb.split(' ').all(|word| words.next() == Some(word))
         })
-        .max_by_key(|op| op.verb.len())?;
-    Some((at, op))
+        .max_by_key(|op| op.verb.len())
 }
 
 type ValueToken<'a> = (usize, usize, &'static ArgSpec, Option<&'a str>);
@@ -478,6 +503,25 @@ pub fn parse(
         errors.push(d);
     }
     let target = op.target.as_ref().and_then(|spec| {
+        if spec.name == "verb" && rest.len() > 1 {
+            let words = rest.iter().map(|&i| args[i].as_str());
+            if let Some(row) = longest_verb(grammar, words).filter(|o| o.verb.contains(' ')) {
+                rest = &rest[row.verb.split(' ').count()..];
+                return Some(row.verb.to_owned());
+            }
+            let first = &args[rest[0]];
+            if let Some(choices) = subcommands(grammar, first) {
+                let name = format!("{first} {}", args[rest[1]]);
+                let range = line().span(rest[0] + 1, rest[1] + 1);
+                errors.push(
+                    verb_refusal(&name, range)
+                        .expected(choices)
+                        .fix(help_fix(None)),
+                );
+                rest = &[];
+                return None;
+            }
+        }
         let target = rest.split_off_first().map(|&at| args[at].clone());
         if target.is_none() && spec.required && required {
             errors.push(missing(op, line(), format_args!("<{}>", spec.name)));

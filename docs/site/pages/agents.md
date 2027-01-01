@@ -325,7 +325,7 @@ curl -fsSL -H 'Accept: text/markdown' https://exact.expo.dev/docs/start
 
 ## Terminal lookups
 
-After [installing the CLI](start.md#install-exact), run `exact help` to list its commands. Use `exact help build` to inspect build options, `exact ops build --json` for schemas and `exact explain` followed by a diagnostic ID to look up an error.
+After [installing the CLI](start.md#install-exact), run `exact help` to list its commands. Use `exact help build` to inspect build options, `exact ops build --json` for schemas and `exact explain` followed by a diagnostic ID to look up an error. Two-word verbs need no quotes. Try `exact help keys renew` or `exact ops studio tick --json`.
 
 ## Feedback
 

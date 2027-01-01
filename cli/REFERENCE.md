@@ -140,8 +140,8 @@ exact help: Print help for exact or for one verb.
 
 Usage: exact help [verb]
 
-Lists verbs, hosts and global flags. With a verb, describes it, as
-`exact <verb> --help` does.
+Lists verbs, hosts and global flags. Try `exact help keys renew`
+or `exact keys renew --help`.
 
 Hosts: none; it takes no host.
 Target: <verb>, optional. The verb to describe.
@@ -239,10 +239,9 @@ exact ops: Print the operation table and each operation's schemas.
 
 Usage: exact ops [verb]
 
-Prints every row of the operation table, or one verb's: its hosts, target,
-flags, side effects, progress, cancellation and refusals, with the JSON schema
-of its input and of the envelope it returns. With --json, the schemas are data
-for a tool to read.
+Lists each verb's hosts, target, flags, side effects, progress, cancellation,
+refusals and schemas for its input and result envelope. For one row as JSON,
+try `exact ops studio tick --json`.
 
 Hosts: none; it takes no host.
 Target: <verb>, optional. Print only this verb's row.
@@ -4987,7 +4986,8 @@ exact test: Run Contract tests in fresh sessions.
 
 Usage: exact test [host] [file]... [--target <string>]...
 
-iOS needs a Mac with Xcode.
+iOS needs a Mac with Xcode. Web runs Chromium sandboxed by default.
+Only for trusted tests in isolated CI, `CHROME_NO_SANDBOX=1` disables the sandbox.
 
 Hosts: web, ios, windows; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).

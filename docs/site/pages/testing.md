@@ -1471,6 +1471,8 @@ Any other step or form of `tap`, `type` or drag makes the test `unknown`, and th
 
 On macOS or Linux, run `exact test web screen.test.contract` beside `app.contract` and `app.json` to test the web development build in Chrome or Chromium. Make sure Bun 1.2 or later is on your path and set `CHROME` to the browser executable. Omit the file to run `app.test.contract`, or name several files or a folder. Plain `exact test FILE` stays hostless. To name a directory called `web`, write `exact test ./web`.
 
+Chromium runs with its sandbox on by default. If your CI host cannot provide a browser sandbox, run `CHROME_NO_SANDBOX=1 exact test web screen.test.contract` only in an isolated environment with trusted code and content. Exact warns on standard error before starting the browser. Leave the variable unset or set it to `0` to keep the sandbox on.
+
 Use `exact test --target web screen.test.contract` to select the web branch in the shared engine. Use `exact test web screen.test.contract` to check browser input, such as Tab moving focus out of a radio group.
 
 Exact publishes the app once for all of its files. Each test opens in a fresh browser context with its own history and storage. Interactive sessions stay open. An unqualified test and a test that lists `web` both run in the browser.

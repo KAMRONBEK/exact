@@ -217,3 +217,60 @@ fn an_error_of_one_place_is_reported_once() {
         assert_eq!(lines, [4, 5], "{command}: {:#?}", out.findings);
     }
 }
+
+#[test]
+#[ignore = "starts the web helper with Bun"]
+fn browser_sandbox_requires_explicit_consent() {
+    use std::os::unix::fs::PermissionsExt;
+    let app = super::Scratch::new(&[
+        ("app.json", MANIFEST),
+        (
+            "app.contract",
+            b"component App:\n  view:\n    text \"Hi\" testId=\"hi\"\n",
+        ),
+        (
+            "app.test.contract",
+            b"test \"read\"\n  expect text \"hi\" == \"Hi\"\n",
+        ),
+        (
+            "chrome",
+            b"#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\n",
+        ),
+    ]);
+    let chrome = app.0.join("chrome");
+    std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o700)).unwrap();
+    for setting in [None, Some("0"), Some("1"), Some("yes")] {
+        let capture = app.0.join(setting.unwrap_or("default"));
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_exact"));
+        command
+            .current_dir(&app.0)
+            .args(["test", "web", "--json"])
+            .env("CHROME", &chrome)
+            .env("CAPTURE", &capture)
+            .env_remove("CHROME_NO_SANDBOX");
+        if let Some(value) = setting {
+            command.env("CHROME_NO_SANDBOX", value);
+        }
+        let out = command.output().unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        if setting == Some("yes") {
+            assert!(!capture.exists());
+            assert!(result["result"]["tests"][0]["unknown"]
+                .as_str()
+                .unwrap()
+                .contains("CHROME_NO_SANDBOX"));
+            continue;
+        }
+        let args = std::fs::read_to_string(capture).unwrap_or_else(|_| panic!("{result}"));
+        let disabled = setting == Some("1");
+        assert_eq!(
+            args.lines().any(|s| s == "--no-sandbox"),
+            disabled,
+            "{args}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).contains("CHROME_NO_SANDBOX=1"),
+            disabled
+        );
+    }
+}

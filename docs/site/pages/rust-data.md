@@ -126,6 +126,16 @@ Linux reads the saved file, and stops with `Rust snapshot failed` when it is mis
 
 iOS, macOS, Android and Windows apps, and `exact test` without a host, do not answer from the saved file or from this crate. To answer from Rust there, use [`app.rs`](rust.md) or [live queries](#live-queries).
 
+Run `exact check ios` in the reader app above. It warns that iOS ignores `rust/answers.json` and names the unanswered `articles` call. To use TypeScript, remove the fixed crate and its `rust` entry in `app.json`, then export `articles` from [`app.ts`](typescript.md).
+
+```ts
+export function articles() {
+  return [{ id: 1, title: "A morning walk" }]
+}
+```
+
+Run `exact check ios --release` to confirm that the app now answers the call.
+
 ### Limits
 
 - The crate is one file, `rust/src/lib.rs`, that uses only the standard library and the two Exact crates. It cannot read a file, the clock or the network.
