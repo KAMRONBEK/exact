@@ -1,5 +1,6 @@
 //! The routing tables of a plan: built once, shared by the threads that project its documents.
 use super::*;
+use std::sync::PoisonError;
 
 /// The arm that a route selects in each region, if a route is selected.
 #[derive(Default)]
@@ -215,6 +216,21 @@ impl Plan<'_> {
         self.facts
             .route_index_work
             .set(self.facts.route_index_work.get() + 1);
+    }
+
+    /// The canonical form of an address in the app. Finding it checks every route, and each page can
+    /// draw the same links.
+    pub(crate) fn canonical_address(&self, raw: &str) -> Result<String, String> {
+        let known = || {
+            let table = self.row_places().addresses.lock();
+            table.unwrap_or_else(PoisonError::into_inner)
+        };
+        if let Some(address) = known().get(raw) {
+            return address.clone();
+        }
+        let address = exact_core_route::canonical_url(self, Some(raw)).map_err(|e| e.to_string());
+        known().insert(raw.to_owned(), address.clone());
+        address
     }
 
     pub(crate) fn route_index(&self) -> &exact_route::PatternIndex {

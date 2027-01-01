@@ -338,7 +338,9 @@ fn possible_id(plan: &Plan, site: usize, name: &str) -> bool {
         return matches_edges(name, prefix, suffix);
     }
     let key = (site, plan.facts.derive_cache.get());
-    ids.choices
+    plan.facts
+        .id_lookups
+        .choices
         .borrow_mut()
         .entry(key)
         .or_insert_with(|| row_choices(plan, site))
@@ -352,7 +354,7 @@ fn existing_target(
 ) -> Result<usize, String> {
     let ids = declarations(plan);
     // Candidate names depend on the declarations. Visibility depends on the caller.
-    let mut cache = ids.candidates.borrow_mut();
+    let mut cache = plan.facts.id_lookups.candidates.borrow_mut();
     let candidates = cache.entry(name.to_owned()).or_insert_with(|| {
         let mut sites = ids.constants.get(name).cloned().unwrap_or_default();
         // A row key used as its own ID looks unconstrained after lowering.
@@ -476,10 +478,17 @@ struct KeyedId {
     fixed: std::cell::OnceCell<Option<BTreeSet<String>>>,
 }
 
+/// What the references of one page found. Finding it can select helpers for the page's script, so
+/// each page looks for itself.
 #[derive(Default)]
-pub(crate) struct Declarations {
+pub(crate) struct Lookups {
     choices: std::cell::RefCell<BTreeMap<(usize, bool), BTreeSet<String>>>,
     candidates: std::cell::RefCell<BTreeMap<String, Vec<usize>>>,
+}
+
+/// The ids that the plan declares. They read the plan alone, so its pages share them.
+#[derive(Default)]
+pub(crate) struct Declarations {
     keyed: BTreeMap<usize, KeyedId>,
     dynamic: Vec<usize>,
     row_ids: usize,
@@ -1324,7 +1333,8 @@ fn computed_ids_keep_all_choices_or_none_for_each_derive_mode() {
         assert!(!possible_id(&plan, open, "partial"));
         assert!(possible_id(&plan, row, "row-0-label"));
         assert!(!possible_id(&plan, row, "row-0"));
-        assert_eq!(ids.choices.borrow().len(), if cached { 4 } else { 2 });
+        let choices = plan.facts.id_lookups.choices.borrow();
+        assert_eq!(choices.len(), if cached { 4 } else { 2 });
     }
 }
 

@@ -23,6 +23,7 @@ use exact_kernel_style::PropId;
 use exact_plan::RoutesRow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Default)]
 struct Mouse {
@@ -698,9 +699,21 @@ pub(crate) fn holds_view(module: &[u8]) -> bool {
     module.windows(export.len()).any(|at| at == export)
 }
 
-fn activation_body<'a>(html: &'a [u8], range: Range<usize>, file: &str) -> Result<&'a str, String> {
-    html.get(range)
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+/// The place of each document's script in the document, and the scripts that stand outside it.
+pub(crate) type Scripts<'a> = (
+    &'a BTreeMap<String, Range<usize>>,
+    &'a crate::route_documents::Modules,
+);
+
+fn activation_body<'a>(
+    html: &'a [u8],
+    range: Range<usize>,
+    outside: Option<&'a Arc<String>>,
+    file: &str,
+) -> Result<&'a str, String> {
+    let inside = || std::str::from_utf8(html.get(range)?).ok();
+    (outside.map(|script| script.as_str()))
+        .or_else(inside)
         .and_then(|activation| activation.strip_prefix(crate::expr::SCRIPT_START))
         .and_then(|rest| rest.strip_suffix(SCRIPT_END))
         .ok_or_else(|| format!("Expected one emitted script for the activation in {file}"))
@@ -784,7 +797,7 @@ fn select_parts<'a>(
 pub(crate) fn split(
     plan: &Plan,
     documents: &[(String, String)],
-    activations: &BTreeMap<String, Range<usize>>,
+    (activations, outside): Scripts<'_>,
     files: &mut Files,
     census: &mut Census,
     import_map: &mut crate::chunk_api::ImportMap,
@@ -799,6 +812,7 @@ pub(crate) fn split(
         .map(|i| format!("{START}{i}"))
         .collect();
     let mut starts = BTreeMap::new();
+    let mut read: Vec<(&Arc<String>, &str)> = Vec::new();
     for (url, file) in documents {
         let Some(range) = activations.get(file) else {
             continue;
@@ -808,13 +822,21 @@ pub(crate) fn split(
             .or(fallback)
             .ok_or_else(|| format!("{file} serves no route"))?;
         let route = plan.str(plan.routes[index].name);
+        let script = outside.get(file);
+        let known = script.and_then(|script| read.iter().find(|(s, _)| Arc::ptr_eq(s, script)));
+        if let Some((_, key)) = known {
+            starts.insert(file.as_str(), *key);
+            placed.push((file.clone(), index, range.clone()));
+            continue;
+        }
         let html = files.get(file).ok_or("Missing data split document")?;
-        let module = route_module(activation_body(html, range.clone(), file)?, census);
+        let module = route_module(activation_body(html, range.clone(), script, file)?, census);
         let key = if shell {
             let mut known = routes.iter();
             let same = known.find(|(_, row)| row.0.as_ref() == Some(&module));
             let key = same.map_or(names[routes.len()].as_str(), |(key, _)| *key);
             starts.insert(file.as_str(), key);
+            read.extend(script.map(|script| (script, key)));
             key
         } else {
             route
@@ -1054,7 +1076,7 @@ pub(crate) fn split(
             // Give the inline activation the same root as the module.
             let mut parts = crate::media::parts(cold.media, true, cold.early.sources).to_vec();
             parts.extend(view_texts::parts(false));
-            let body = activation_body(html, range.clone(), &file)?;
+            let body = activation_body(html, range.clone(), outside.get(&file), &file)?;
             let (start, open) = if texts.is_some() {
                 ("<script>(async()=>{", crate::texts::open(plan, census)?)
             } else {

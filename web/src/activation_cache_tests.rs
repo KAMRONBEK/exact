@@ -460,12 +460,71 @@ fn a_check_keeps_a_bounded_amount_of_script() {
     drop(again);
 
     cache.clear_entries();
-    let (order, bytes) = cache.lock().bounded.clone().unwrap();
-    assert_eq!((order.len(), bytes), (0, 0));
+    let bounded = cache.lock().bounded.clone().unwrap();
+    assert_eq!((bounded.order.len(), bounded.bytes), (0, 0));
     (0..2).for_each(keep);
     assert!(
         cache.output(key(0)).is_ok(),
         "a cleared cache has its whole limit"
+    );
+}
+
+/// A check prints scripts alone until one is finished. Then as many are printed at once as the limit
+/// holds of the longest one.
+#[test]
+fn a_check_prints_a_bounded_amount_of_script_at_once() {
+    let compiled = contract::compile(&guide(1)).unwrap();
+    let plan = Plan::new(&compiled);
+    let key = |n: usize| {
+        let mut key = ActivationCache::key(&plan, &mut Page::default(), &mut Census::default());
+        key.fragment_mode = Some(n.to_string());
+        key
+    };
+    for (length, together) in [(CHECK_BYTES / 2 + 1, 1), (CHECK_BYTES / 3, 3), (0, 9)] {
+        let cache = SharedActivationCache::for_check();
+        let mut first = cache.output(key(0)).err().expect("a script to print");
+        assert!(!cache.lock().can_print());
+        first.output = Some(ActivationOutput {
+            activation: Arc::new("x".repeat(length)),
+            ..Default::default()
+        });
+        drop(first);
+        let mut claims = Vec::new();
+        while cache.lock().can_print() && claims.len() < 9 {
+            claims.push(cache.output(key(claims.len() + 1)).err().unwrap());
+        }
+        assert_eq!(claims.len(), together, "{length} bytes");
+    }
+    let refused = SharedActivationCache::for_check();
+    drop(refused.output(key(0)).err());
+    let _one = refused.output(key(1)).err().unwrap();
+    assert!(
+        !refused.lock().can_print(),
+        "a refused script does not tell how long the others are"
+    );
+}
+
+#[test]
+fn a_repeated_script_adds_its_records_to_those_of_the_page() {
+    let records = |rows: &[(&str, &'static str)]| {
+        let mut census = Census::default();
+        for (key, class) in rows {
+            census.record((*key).to_owned(), class);
+        }
+        census.emitted
+    };
+    let page = [("binding 1:1", "markup"), ("binding 3:1", "markup")];
+    let script = [
+        ("binding 0:1", "script"),
+        ("binding 2:1", "script"),
+        ("binding 3:1", "script"),
+        ("binding 4:1", "script"),
+    ];
+    let mut together = records(&page);
+    include(&mut together, &records(&script));
+    assert_eq!(together, records(&[&page[..], &script[..]].concat()));
+    assert!(
+        together["binding 3:1"].contains("markup") && together["binding 3:1"].contains("script")
     );
 }
 

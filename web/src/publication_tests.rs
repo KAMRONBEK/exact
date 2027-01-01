@@ -431,18 +431,27 @@ fn a_tab_script_leaves_the_boxes_that_a_split_page_adopts() {
     assert!(script.ends_with("document.currentScript.remove();"));
 }
 
-#[test]
-fn development_documents_share_the_inspector_and_activation() {
+fn check_development_documents_share_scripts(field: bool) {
     let mut source = String::from(
-        "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n  notfound render=build\n\
-         component App:\n  view:\n    column:\n      text top(nav).url\n",
+        "routes nav:\n  tab home \"/\" render=build\n  about \"/about\" render=build\n  notfound render=build\n\
+         component App:\n",
     );
+    if field {
+        source.push_str("  state draft = \"\"\n  action write(next: string):\n    draft = next\n");
+    }
+    source.push_str("  view:\n    column:\n      text top(nav).url\n");
+    if field {
+        source.push_str(
+            "      textarea aria-label=\"Draft\" markup=\"markdown\" value=draft input=write\n",
+        );
+    }
     let (_temp, small) = crate::regressions_tests::fixture(&source);
     let inline = crate::prepare(&small).unwrap();
     for file in ["index.html", "about/index.html", "404.html"] {
         let html = std::str::from_utf8(&inline.files[file]).unwrap();
-        assert!(html.contains("r.sessionHost="));
-        assert!(!html.contains(r#"src="/regions/"#));
+        // The script of a Markdown field is always long enough to share.
+        assert_eq!(html.contains("r.sessionHost="), !field);
+        assert_eq!(html.contains(r#"src="/regions/"#), field);
     }
 
     source.push_str(&"      text \"Row\"\n".repeat(1024));
@@ -456,7 +465,7 @@ fn development_documents_share_the_inspector_and_activation() {
             .count()
     };
     let rows = census.sites.len();
-    assert_eq!(rows, 1026);
+    assert_eq!(rows, 1026 + usize::from(field));
     assert_eq!(site.files.values().map(|b| copies(b)).sum::<usize>(), rows);
     let (path, script) = site.files.iter().find(|(_, b)| copies(b) == rows).unwrap();
     assert_eq!(
@@ -486,6 +495,16 @@ fn development_documents_share_the_inspector_and_activation() {
             .unwrap();
         assert!(recovery.contains("<script data-exact-retry src="));
     }
+}
+
+#[test]
+fn development_documents_share_the_inspector_and_activation() {
+    check_development_documents_share_scripts(false);
+}
+
+#[test]
+fn development_documents_with_a_markdown_field_share_the_inspector_and_activation() {
+    check_development_documents_share_scripts(true);
 }
 
 #[test]

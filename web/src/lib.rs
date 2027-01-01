@@ -1069,6 +1069,7 @@ fn prepare_inner(
         elements,
         region_links,
         mut activations,
+        mut modules,
         region_scripts,
         long_list_hints,
         tx_docs,
@@ -1090,6 +1091,7 @@ fn prepare_inner(
         without_drawing.as_ref(),
         &mut files,
         &mut activations,
+        &mut modules,
     )?;
     if let Some(readers) = &plan.facts.replies.files {
         let readers = readers.lock().unwrap();
@@ -1136,7 +1138,7 @@ fn prepare_inner(
             &region_links,
             &region_scripts,
             &tx_docs,
-            &activations,
+            (&activations, &modules),
             &plan.facts.tab_keys,
             &mut tabs_by_document,
             &mut document_files,
@@ -1145,6 +1147,7 @@ fn prepare_inner(
             &mut import_map,
         )?
     };
+    drop(modules);
     regions.end(|| {
         [
             ("files", files.len()),
@@ -1416,7 +1419,9 @@ fn prepare_inner(
         regions: census.regions.clone(),
         reader_policies,
         statuses: document_statuses,
-        closure: json!(census.emitted),
+        closure: (census.emitted.iter())
+            .map(|(key, classes)| (&**key, json!(classes)))
+            .collect(),
         control_needs,
         static_route_reasons,
         route_loading,

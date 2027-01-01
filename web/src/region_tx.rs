@@ -97,7 +97,7 @@ impl TxDoc {
         region_links: &BTreeMap<String, Vec<String>>,
         region_scripts: &BTreeMap<String, regions::Document>,
         tx_docs: &[Self],
-        data_activations: &BTreeMap<String, std::ops::Range<usize>>,
+        data_scripts: regions::data_split::Scripts<'_>,
         all_tabs: &crate::tab_keys::Selection,
         tabs_by_document: &mut BTreeMap<String, tab_keys::Script>,
         document_files: &mut BTreeSet<String>,
@@ -131,15 +131,9 @@ impl TxDoc {
                 .map_err(err("Restore the transactional region split boundary"))?;
         }
         if census.data_regions {
-            split = regions::data_split::split(
-                plan,
-                routes,
-                data_activations,
-                files,
-                census,
-                import_map,
-            )
-            .map_err(err("Restore the data split boundary"))?;
+            split =
+                regions::data_split::split(plan, routes, data_scripts, files, census, import_map)
+                    .map_err(err("Restore the data split boundary"))?;
         }
         Ok(split)
     }
@@ -449,7 +443,7 @@ fn split_tx(
         .enumerate()
         .filter(|(idx, node)| {
             crate::census::sites(exact_plan::NodesId(*idx as u32), node)
-                .any(|key| !census.emitted.contains_key(&key))
+                .any(|key| !census.emitted.contains_key(key.as_str()))
         })
         .collect();
     for (route_row, sample) in plan.routes.iter().zip(samples) {

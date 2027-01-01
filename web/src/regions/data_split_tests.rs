@@ -30,7 +30,7 @@ use fixtures::{IMPORTED, SINGLE, STACK};
 #[test]
 fn the_activation_range_must_include_both_script_boundaries() {
     let html = format!("{}'é'{}", crate::expr::SCRIPT_START, super::SCRIPT_END);
-    let read = |range| super::activation_body(html.as_bytes(), range, "index.html");
+    let read = |range| super::activation_body(html.as_bytes(), range, None, "index.html");
     assert_eq!(read(0..html.len()).unwrap(), "'é'");
     for range in [1..html.len(), 0..html.len() - 1, 0..html.len() + 1] {
         assert!(read(range).unwrap_err().contains("index.html"));

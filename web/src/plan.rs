@@ -18,7 +18,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Deref,
     rc::Rc,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 mod handlers;
@@ -218,6 +218,7 @@ struct Places {
     /// The arms that no loop repeats.
     single_arms: OnceLock<Vec<bool>>,
     keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
+    addresses: Mutex<HashMap<String, Result<String, String>>>,
 }
 
 #[derive(Default)]
@@ -308,7 +309,8 @@ pub(crate) struct Facts {
     pub(crate) web_tools: OnceCell<Result<crate::webmcp::Offered, String>>,
     pub(crate) development: bool,
     pub(crate) test_hooks: bool,
-    pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
+    pub(crate) id_declarations: Rc<OnceCell<crate::projection::props::idref::Declarations>>,
+    pub(crate) id_lookups: crate::projection::props::idref::Lookups,
     pub(crate) svg_definitions: OnceCell<crate::svg_refs::Definitions>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
     pub(crate) argument_proofs: Cell<Option<Box<Facts>>>,
@@ -1040,6 +1042,9 @@ impl<'p> Plan<'p> {
         // These read the plan alone, never what a route selects from it or publishes without.
         out.facts.effects.clone_from(&source.facts.effects);
         out.facts.indexed.clone_from(&source.facts.indexed);
+        out.facts
+            .id_declarations
+            .clone_from(&source.facts.id_declarations);
         out.facts
             .artwork_guarded
             .clone_from(&source.facts.artwork_guarded);

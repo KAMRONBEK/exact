@@ -163,16 +163,39 @@ const SCREENS: usize = 48;
 const CONTROLS: usize = 8;
 const OMITTED_TEXTS: usize = 12;
 
+/// What the app has beside its screens.
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Plain,
+    /// A page with a Markdown field, whose live reader gives every page a policy of its own.
+    Editor,
+    /// A client shell in which each screen has a title, and so a document.
+    Shell,
+}
+
 /// Routed screens of buttons. With `omitted`, each button has a second branch that its literal
 /// argument decides, so the plan before pruning is about five times the published one.
-fn screens(omitted: bool) -> String {
+fn screens(kind: Kind, omitted: bool) -> String {
     let mut source = String::from("routes nav:\n  home \"/\" Home\n");
     for i in 0..SCREENS {
         writeln!(source, "  screen{i} \"/screen/{i}\" Screen{i}").unwrap();
     }
-    source.push_str(
-        "\ncomponent App:\n  view:\n    main:\n      outlet\n\ncomponent Home:\n  view:\n    link \"Start\" href=\"/screen/0\"\n",
-    );
+    source.push_str("\ncomponent App:\n  view:\n    main:\n      outlet\n\ncomponent Home:\n");
+    let editor = matches!(kind, Kind::Editor);
+    if editor {
+        source.push_str(
+            "  state draft = \"# Title\"\n  action write(next: string):\n    draft = next\n",
+        );
+    }
+    source.push_str("  view:\n    column:\n");
+    if editor {
+        source.push_str(
+            "      textarea aria-label=\"Draft\" markup=\"markdown\" value=draft input=write\n",
+        );
+    }
+    for i in 0..SCREENS {
+        writeln!(source, "      link \"Screen {i}\" href=\"/screen/{i}\"").unwrap();
+    }
     source.push_str(
         r#"
 component Control(label: string, loading: bool, pressIt: action):
@@ -199,7 +222,7 @@ component Control(label: string, loading: bool, pressIt: action):
     for i in 0..SCREENS {
         write!(
             source,
-            "\ncomponent Screen{i}:\n  state count = 0\n  action choose:\n    count = count + 1\n  view:\n    column:\n      text `Screen {i}: ${{count}}`\n"
+            "\ncomponent Screen{i}:\n  state count = 0\n  action choose:\n    count = count + 1\n  view:\n    column:\n      head title=\"Screen {i}\"\n      text `Screen {i}: ${{count}}`\n"
         )
         .unwrap();
         for j in 0..CONTROLS {
@@ -216,20 +239,19 @@ component Control(label: string, loading: bool, pressIt: action):
 /// The check of the branches that a literal argument omits projects a larger plan than the one
 /// that is published, but keeps none of its pages. Only the plan and what the running workers know
 /// about it may grow with the omitted nodes.
-#[test]
-fn checking_omitted_branches_keeps_no_pages() {
+fn check_keeps_no_pages(kind: Kind) {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let grown = [true, false].map(|development| {
         let peak = |omitted| {
             let dir = tempfile::tempdir().unwrap();
             let app = dir.path().join("app");
             fs::create_dir(&app).unwrap();
-            fs::write(app.join("app.contract"), screens(omitted)).unwrap();
-            fs::write(
-                app.join("app.json"),
-                r#"{"app":{"id":"test.omitted","name":"Omitted"}}"#,
-            )
-            .unwrap();
+            fs::write(app.join("app.contract"), screens(kind, omitted)).unwrap();
+            let shell = matches!(kind, Kind::Shell);
+            let manifest = format!(
+                r#"{{"app":{{"id":"test.omitted","name":"Omitted"}},"web_routes":{{"client_shell":{shell}}}}}"#
+            );
+            fs::write(app.join("app.json"), manifest).unwrap();
             let request = Build {
                 app,
                 out: dir.path().join("site"),
@@ -239,15 +261,33 @@ fn checking_omitted_branches_keeps_no_pages() {
             let base = LIVE.load(Relaxed);
             PEAK.store(base, Relaxed);
             let result = exact_static_web::build(&request);
+            let peak = PEAK.load(Relaxed) - base;
             assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-            PEAK.load(Relaxed) - base
+            let pages = (result.artifacts.iter()).filter(|a| a.path.ends_with(".html"));
+            assert!(pages.count() > SCREENS, "each screen has a document");
+            peak
         };
         let [published, checked] = [false, true].map(peak);
-        eprintln!("development {development}: {published} published, {checked} with the check");
+        eprintln!("{kind:?}, development {development}: {published} published, {checked} with the check");
         checked.saturating_sub(published) / (SCREENS * CONTROLS * OMITTED_TEXTS)
     });
     assert!(
         grown.iter().all(|&bytes| bytes <= 7_000),
-        "{grown:?} bytes for each omitted text, in development and in release"
+        "{kind:?}: {grown:?} bytes for each omitted text, in development and in release"
     );
+}
+
+#[test]
+fn checking_omitted_branches_keeps_no_pages() {
+    check_keeps_no_pages(Kind::Plain);
+}
+
+#[test]
+fn checking_an_app_with_a_markdown_field_keeps_no_pages() {
+    check_keeps_no_pages(Kind::Editor);
+}
+
+#[test]
+fn checking_a_client_shell_keeps_no_pages() {
+    check_keeps_no_pages(Kind::Shell);
 }
