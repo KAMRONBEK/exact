@@ -431,7 +431,7 @@ fn run_on(
     if lines.len() > 1 {
         lose_only_its_tests(&rows, &mut findings);
     }
-    let text = summary(&lines, &all) + &adapters(&rows);
+    let text = summary(&lines, &all) + &adapters(&rows) + &consoles(&rows);
     (rows, text, findings)
 }
 
@@ -445,6 +445,23 @@ fn adapters(rows: &[Value]) -> String {
         .collect();
     let lines = named.iter().map(|name| format!("\nCanvas adapter: {name}"));
     lines.collect()
+}
+
+/// What `app.ts` wrote to its console in each test that did not pass.
+fn consoles(rows: &[Value]) -> String {
+    let mut text = String::new();
+    for row in rows {
+        let Some(lines) = row["console"].as_array() else {
+            continue;
+        };
+        let file = row["file"].as_str().unwrap_or_default();
+        text.push_str(&format!("\nConsole of {} in {file}:", row["name"]));
+        for line in lines.iter().filter_map(Value::as_str) {
+            text.push_str("\n  ");
+            text.push_str(&line.replace('\n', "\n    "));
+        }
+    }
+    text
 }
 
 /// A refusal says that nothing ran, but another file or platform did.
@@ -601,6 +618,9 @@ fn report(
         }
         if let Some(file) = result.stderr {
             row["stderr"] = json!(file);
+        }
+        if !result.console.is_empty() {
+            row["console"] = json!(result.console);
         }
         if !result.held_sends.is_empty() {
             row["held_sends"] = json!(result.held_sends);
