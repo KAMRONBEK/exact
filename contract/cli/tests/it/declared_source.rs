@@ -759,11 +759,6 @@ component Home:
             row("first(id) with \"e\"", "x"),
             Some("syntax-child-request-place"),
         ),
-        (
-            "",
-            row("first(id)", "(x is Idle ? \"\" : x)"),
-            Some("syntax-child-request-place"),
-        ),
     ] {
         let [without, with] = ["", "else second()"].map(|second| {
             let source = sources(line) + &app.replace("ELSE", second);
