@@ -28,7 +28,8 @@ afterAll(async () => {
 });
 
 async function serve(site) {
-  const table = await Bun.file(join(site, 'routes.json')).json();
+  const routes = Bun.file(join(site, 'routes.json'));
+  const table = await routes.exists() ? await routes.json() : null;
   return Bun.serve({
     hostname: '127.0.0.1', port: 0,
     fetch(request) {
@@ -36,7 +37,7 @@ async function serve(site) {
       if (path.startsWith('/regions/') || path.endsWith('.js')) {
         return new Response(Bun.file(join(site, path)));
       }
-      const row = documentFor(table, path);
+      const row = table ? documentFor(table, path) : { document: join(path, 'index.html') };
       return new Response(Bun.file(join(site, row.document)), {
         status: row.status ?? 200, headers: { 'Content-Type': 'text/html' },
       });
@@ -104,3 +105,36 @@ test('a mode token traces when the first authored site is omitted', async () => 
     }
   }
 });
+
+for (const kind of ['routed', 'local']) {
+  for (const mode of ['release', 'development']) {
+    for (const links of [15, 30, 200]) {
+      test(`a ${kind} ${mode} page shows both sides of a condition over ${links} derived values`, async () => {
+        const server = await serve(join(root, 'conditions', kind, mode, `${links}`));
+        const page = await browser.newPage();
+        const shown = '[data-testid="text"]:not([inert] *,[hidden] *)';
+        const check = async (width, rows, text, color) => {
+          await page.locator(shown, { hasText: text }).waitFor();
+          const visible = id => page.locator(`[data-testid="${id}"]:not([inert] *,[hidden] *)`);
+          const widths = id => visible(id).evaluateAll(
+            all => all.map(one => one.getBoundingClientRect().width));
+          for (const id of ['width', 'fixed', 'compared', 'optional']) {
+            expect(await widths(id), id).toEqual([width]);
+          }
+          expect(await widths('row')).toEqual(rows);
+          expect(await visible('branch').count()).toBe(width === 120 ? 1 : 0);
+          expect(await visible('text').evaluate(one => getComputedStyle(one).color)).toBe(color);
+        };
+        try {
+          await page.goto(new URL('/', server.url).href);
+          await check(80, [80, 80], 'no', 'rgb(0, 0, 255)');
+          await page.getByTestId('go').click();
+          await check(120, [120, 120], 'yes', 'rgb(255, 0, 0)');
+        } finally {
+          await page.close();
+          server.stop(true);
+        }
+      });
+    }
+  }
+}

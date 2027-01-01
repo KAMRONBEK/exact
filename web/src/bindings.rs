@@ -189,13 +189,24 @@ pub(crate) const RUNTIME: &str = include_str!("bindings.js");
 // Evaluate a binding proved independent of page inputs. Some plans keep derives
 // in settled slots, so their pure bodies are pulled from the same VM on demand.
 pub(crate) fn constant_value(plan: &Plan, code: Code) -> Option<exact_plan::Value> {
+    constant_among(plan, code, &mut BTreeMap::new())
+}
+
+/// [`constant_value`], where `values` holds the derives already evaluated.
+pub(crate) fn constant_among(
+    plan: &Plan,
+    code: Code,
+    values: &mut BTreeMap<u32, exact_plan::Value>,
+) -> Option<exact_plan::Value> {
     let steps = exact_core_eval::lower(plan.code(code)).ok()?;
     let mut scope = ConstantScope {
         plan: Some(plan),
-        lazy_derives: Some((0, BTreeMap::new())),
+        lazy_derives: Some((0, std::mem::take(values))),
         ..Default::default()
     };
-    exact_core_eval::run(&steps, plan, &mut scope).ok()
+    let value = exact_core_eval::run(&steps, plan, &mut scope).ok();
+    *values = scope.lazy_derives.take()?.1;
+    value
 }
 
 pub(crate) fn attribute_steps(plan: &Plan, attrs: &mut String, guard: &str, sdui: bool) {

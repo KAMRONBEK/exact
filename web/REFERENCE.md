@@ -1796,6 +1796,35 @@ them into a calculation. Shared Boolean tests keep the same value throughout
 the interpolation. With K distinct tests, at most 2^K alternatives reach the
 length grammar, and each distinct reachable string is checked once.
 
+A style can read a long chain of derived values. The build evaluates each of
+them once, however many others read it:
+
+```contract
+routes nav:
+  home "/" render=build
+  shop "/shop" render=build
+
+component App:
+  derive shop = top(nav).name == "shop"
+  derive unit = shop ? 1 : 0
+  derive pair = unit + unit
+  derive total = pair + pair
+  view:
+    column:
+      a href=(shop ? "/" : "/shop"):
+        text (shop ? "Home" : "Shop")
+      view width=(total > 0 ? 120 : 80) height=10
+```
+
+A component that the page shares between its calls is an exception: its script
+repeats the whole chain at each read. Work out a long chain in the parent and
+pass the result as a prop.
+
+What counts is how many different results the tests can combine to. If a
+style has too many, `web.static-required` names the derived value that holds
+them: `` `label` has more combinations of alternatives than the build can
+check``. Read fewer conditions in it, or choose between fewer literals.
+
 A string field of a live record has no finite alternatives. The publisher
 follows it through a derive, an option, nested list rows and list
 operations such as `filter`, `slice`, `map`, `concat`, `flat`, `sortBy`,

@@ -174,8 +174,9 @@ fn baked_guard_browser_publications() {
     let temp = tempfile::tempdir().unwrap();
     let out = std::env::var_os("EXACT_ARRANGEMENT_OUT")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| temp.path().to_owned())
-        .join("guards");
+        .unwrap_or_else(|| temp.path().to_owned());
+    crate::derive_chain_tests::publish_conditions(&out.join("conditions"));
+    let out = out.join("guards");
     for (mode, development) in [("release", false), ("development", true)] {
         let app = temp.path().join(mode);
         let (mut plan, map) = baked_guard_fixture(&app, development);

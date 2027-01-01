@@ -779,7 +779,7 @@ fn a_string_template_with_many_flags_exceeds_the_work_budget() {
         holes(6),
     );
     let (_temp, request) = fixture(&source);
-    refused(&request, "expression probe exceeded its work budget");
+    refused(&request, "`left` with `right` has more combinations");
 }
 
 fn nested_cards(baked: bool, second: &str) -> String {

@@ -4,7 +4,7 @@
 //! emit `dN(...)` calls without recursively unfolding the derive's entire DAG,
 //! while value-position derives unfold on demand to prove finite literal alternatives.
 
-use super::{capture_thunk, entry, known, lower_checked, Checked, Entry, Scope};
+use super::{alternatives, capture_thunk, entry, known, lower_checked, Checked, Entry, Scope};
 use crate::plan::Plan;
 use crate::projection::styles::{disposition, Disposition, Printer};
 use exact_plan::bytecode::{instructions, Instruction};
@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 #[derive(Default)]
 pub(crate) struct StyleFacts {
     const_derives: OnceCell<Vec<Cell<Option<bool>>>>,
+    const_values: RefCell<BTreeMap<u32, Value>>,
     subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
     /// The strings that the calls of a shared component pass for each prop.
     passed: RefCell<HashMap<u32, Option<Value>>>,
@@ -41,6 +42,9 @@ pub(super) enum StyleType {
     // A selection from a proven empty list has no possible payload.
     Absent,
 }
+
+/// What the derives of one probe hold, by derive and the depth of its owner.
+pub(super) type Unfolded = RefCell<HashMap<(u32, u32), Entry>>;
 
 fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
     while let Some(inner) = plan.type_(ty).elem {
@@ -193,7 +197,7 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     // Read the subject in its outer scope. Its helpers belong only to the
     // real emission, and repeated reads of an outer row share this probe.
     let probe = plan.style_probe();
-    let mut outer = scope.clone().probe();
+    let mut outer = scope.clone().probe().unprinted();
     outer.shift += depth as u32 + 1;
     outer.range_reads = None;
     let code = plan.region(region).subject;
@@ -280,6 +284,9 @@ impl Template {
         value
     }
 
+    /// No length has more slots than this. A chain of derives can double them at each link.
+    const SLOTS: usize = 1024;
+
     pub(super) fn join(left: &Entry, right: &Entry) -> Option<Box<Self>> {
         let part = |e: &Entry| {
             if let Some(template) = &e.template {
@@ -299,7 +306,7 @@ impl Template {
         result.shape.push_str(&next.shape);
         result.slots.extend(next.slots);
         result.untyped |= next.untyped;
-        Some(result)
+        (result.slots.len() <= Self::SLOTS).then_some(result)
     }
 
     fn percent_share(&self) -> Option<(u32, &str)> {
@@ -647,6 +654,62 @@ fn is_const_derive(plan: &Plan, id: usize) -> bool {
     is_const
 }
 
+/// Say in the refusal which derives hold the alternatives that used up the budget.
+pub(super) fn name_derives(plan: &Plan, ids: impl IntoIterator<Item = u32>, why: String) -> String {
+    if why != alternatives::EXHAUSTED {
+        return why;
+    }
+    let mut names = Vec::new();
+    for id in ids {
+        // The compiler adds `#n` to the name in a copy of a component.
+        let name = plan.str(plan.derives[id as usize].name);
+        let name = name.split('#').next().unwrap();
+        let name = name.strip_prefix("@argument:").unwrap_or(name);
+        let name = format!("`{name}`");
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        return why;
+    }
+    why.replacen("this expression", &names.join(" with "), 1)
+}
+
+fn name_reads(plan: &Plan, code: Code, why: String) -> String {
+    let reads = instructions(plan.code(code)).flatten();
+    let reads = reads.filter(|op| op.op == Opcode::LoadDerive);
+    name_derives(plan, reads.map(|op| op.args[0] as u32), why)
+}
+
+/// The scalar that a constant derive always has. Its body can repeat a long chain of others.
+fn constant_scalar(plan: &Plan, id: u32) -> Option<Entry> {
+    fn evaluate(plan: &Plan, id: u32, values: &mut BTreeMap<u32, Value>) -> Option<()> {
+        let body = plan.derives[id as usize].body;
+        for op in instructions(plan.code(body)).flatten() {
+            let read = op.args[0] as u32;
+            if op.op == Opcode::LoadDerive && !values.contains_key(&read) {
+                evaluate(plan, read, values)?;
+            }
+        }
+        let value = crate::bindings::constant_among(plan, body, values)?;
+        values.insert(id, value);
+        Some(())
+    }
+    use TypeKind::{Bool, Number, String};
+    if !matches!(
+        plan.type_(plan.derives[id as usize].ty).kind,
+        Bool | Number | String
+    ) {
+        return None;
+    }
+    let values = &mut *plan.facts.styles.const_values.borrow_mut();
+    if !values.contains_key(&id) {
+        evaluate(plan, id, values)?;
+    }
+    known(values.get(&id)?.clone())
+}
+
 /// Read a derive's evidence without inlining its JavaScript.
 pub(super) fn unfold(
     plan: &Plan,
@@ -655,9 +718,7 @@ pub(super) fn unfold(
     traps: &mut bool,
 ) -> Checked<()> {
     if let Some((id, owner)) = value.lazy_derive {
-        let scope = scope.owner(plan, owner)?;
-        let body = plan.derives[id as usize].body;
-        let mut expanded = lower_checked(plan, body, &scope, None, traps, None)?;
+        let mut expanded = evidence(plan, id, owner, scope, traps)?;
         expanded.js = std::mem::take(&mut value.js);
         expanded.const_literal = value.const_literal;
         expanded
@@ -667,6 +728,29 @@ pub(super) fn unfold(
         *value = expanded;
     }
     Ok(())
+}
+
+/// The lowered body of a derive that this probe has read as a call. Every reader shares it.
+fn evidence(
+    plan: &Plan,
+    id: u32,
+    owner: Option<exact_plan::ArmsId>,
+    scope: &Scope,
+    traps: &mut bool,
+) -> Checked<Entry> {
+    let scope = scope.owner(plan, owner)?;
+    let key = (id, scope.shift());
+    let cache = scope.unfolded.as_ref();
+    if let Some(known) = cache.and_then(|c| c.borrow().get(&key).cloned()) {
+        return Ok(known);
+    }
+    let body = plan.derives[id as usize].body;
+    let value = lower_checked(plan, body, &scope, None, traps, None)
+        .map_err(|why| name_derives(plan, [id], why))?;
+    if let Some(cache) = cache {
+        cache.borrow_mut().insert(key, value.clone());
+    }
+    Ok(value)
 }
 
 /// A style can share the outer test, but each arm still supplies its own CSS.
@@ -696,7 +780,6 @@ pub(crate) fn finite_lower(
         scope: &'a Scope,
         traps: &'a mut bool,
         choice: Option<&'a mut Option<Box<StyleChoice>>>,
-        unfolded_cache: HashMap<(u32, u32), Entry>,
     }
 
     // Literal sharing marks are removed before publication.
@@ -793,17 +876,8 @@ pub(crate) fn finite_lower(
                 value.js
             ))
         } else if let Some((id, owner)) = value.lazy_derive {
-            let owner_scope = cx.scope.owner(cx.plan, owner)?;
-            let cache_key = (id, owner_scope.shift());
-            let unfolded = if let Some(cached) = cx.unfolded_cache.get(&cache_key) {
-                cached.clone()
-            } else {
-                let d = &cx.plan.derives[id as usize];
-                let mut u = lower_checked(cx.plan, d.body, &owner_scope, None, cx.traps, None)?;
-                u.option = value.option;
-                cx.unfolded_cache.insert(cache_key, u.clone());
-                u
-            };
+            let mut unfolded = evidence(cx.plan, id, owner, cx.scope, cx.traps)?;
+            unfolded.option = value.option;
             visit(&unfolded, dimension, path, cx, map)
         } else if let Some(slot) = value.slot.filter(|_| cx.scope.validate_only) {
             // No CSS is emitted, so a mutable slot needs only a check of its possible strings.
@@ -893,16 +967,16 @@ pub(crate) fn finite_lower(
     scope.lazy_conditions = use_lazy;
     scope.pending_derives = (use_lazy && plan.facts.derive_cache.get()).then(Default::default);
     let mut traps = false;
-    let value = lower_checked(plan, code, &scope, None, &mut traps, None)?;
+    let value = lower_checked(plan, code, &scope, None, &mut traps, None)
+        .map_err(|why| name_reads(plan, code, why))?;
     let mut cx = VisitCx {
         plan,
         code,
         scope: &scope,
         traps: &mut traps,
         choice,
-        unfolded_cache: HashMap::new(),
     };
-    let js = if scope.string_choices {
+    let printed = if scope.string_choices {
         let mut checked = BTreeMap::<String, String>::new();
         visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
             let Some(text) = value.as_str() else {
@@ -914,10 +988,11 @@ pub(crate) fn finite_lower(
             let css = map(value)?;
             checked.insert(text.into(), css.clone());
             Ok(css)
-        })?
+        })
     } else {
-        visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?
+        visit(&value, false, &mut BTreeMap::new(), &mut cx, map)
     };
+    let js = printed.map_err(|why| name_reads(plan, code, why))?;
     if let Some(pending) = scope.pending_derives {
         crate::derive::flush_pending_in_js(plan, &pending, &js)?;
     }
@@ -973,7 +1048,7 @@ pub(super) fn lazy_derive_entry(
         return Ok(None);
     }
     if (scope.string_choices || scope.finite_items) && is_const_derive(plan, id as usize) {
-        return Ok(None);
+        return Ok(constant_scalar(plan, id));
     }
     let d = &plan.derives[id as usize];
     // A direct Boolean alias retains the condition identity of its source.

@@ -8,11 +8,12 @@ const LIMIT: u8 = 64;
 
 // Charge each copy before a nested choice can double the text again.
 pub(super) const BUDGET: usize = 16 << 20;
-const EXHAUSTED: &str = "expression probe exceeded its work budget";
+pub(super) const EXHAUSTED: &str = "this expression has more combinations of alternatives than the build can check; read fewer conditions, or choose between fewer literal values";
 
 impl Scope {
     pub(super) fn probe(mut self) -> Self {
-        self.inline = None;
+        self.inline = Some(Default::default());
+        self.unfolded = Some(Default::default());
         self.alternatives = true;
         self.budget.get_or_insert_default();
         if self.finite_items || self.proof_kind.is_some() {

@@ -35,7 +35,7 @@ pub(crate) fn open_press_number(
     {
         return false;
     }
-    let mut scope = Scope::at_arm(plan, arm);
+    let mut scope = Scope::at_arm(plan, arm).unprinted();
     scope.string_choices = true;
     scope.optional_style = true;
     crate::expr::finite(plan, b.expr, &scope, &mut |_| Ok(String::new())).is_err()
@@ -171,7 +171,7 @@ pub(crate) fn static_route_lengths(plan: &Plan, node: &exact_plan::NodesRow, cen
         {
             continue;
         }
-        let mut scope = Scope::at_arm(plan, node.arm);
+        let mut scope = Scope::at_arm(plan, node.arm).unprinted();
         scope.string_choices = true;
         scope.optional_style = true;
         scope.numeric_style = StyleId::from_bit(b.id.into());

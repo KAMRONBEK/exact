@@ -143,7 +143,7 @@ pub(super) fn lower_ops(
     // recursively lowering the body of an uncached derive.
     let mut remaining = ops.iter().enumerate().peekable();
     'ops: while let Some((at, i)) = remaining.next() {
-        scope.spend(stack.last().map_or(0, |e| e.js.len()))?;
+        scope.spend(stack.last().map_or(0, Entry::longest))?;
         let mut consumed = None;
         let mut close_branches = || -> Checked<()> {
             loop {
@@ -365,6 +365,9 @@ pub(super) fn lower_ops(
         if let Some(last) = consumed {
             while remaining.next_if(|(_, op)| op.pc <= last).is_some() {}
             continue;
+        }
+        if stack.last().is_some_and(|value| scope.shortens(value)) {
+            scope.shorten(stack.last_mut().unwrap());
         }
         // An inline wrapper can start at the same instruction as its first call.
         while let Some(shared) = fns::Call::at(plan, &mut calls, i.pc) {

@@ -129,7 +129,7 @@ pub(crate) fn navigation_hints(
     let result = lower_checked(
         plan,
         code,
-        &Scope::default().probe(),
+        &Scope::default().probe().unprinted(),
         Some(&mut errors),
         &mut false,
         Some(&mut navigation),

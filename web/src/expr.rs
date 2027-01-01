@@ -105,6 +105,7 @@ pub(crate) struct Scope {
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
     inline: Option<std::rc::Rc<printer::Inline>>,
+    unfolded: Option<std::rc::Rc<finite_eval::Unfolded>>,
     pub(crate) pending_derives: Option<crate::derive::Pending>,
     /// Compiler-owned callee capture used during single-pass derive lowering.
     pub(crate) derive_callees: Option<crate::derive::CalleeMap>,
@@ -137,6 +138,7 @@ pub(crate) struct Scope {
     pub(crate) lazy_conditions: bool,
     pub(crate) string_choices: bool,
     pub(crate) validate_only: bool,
+    unprinted: bool,
     pub(crate) optional_style: bool,
     pub(crate) finite_items: bool,
     credential_alternatives: Option<fn(&str) -> bool>,
@@ -253,6 +255,11 @@ impl Entry {
 
     fn condition_identity(&self) -> &str {
         self.condition_key.as_deref().unwrap_or(&self.js)
+    }
+
+    /// The bytes of its script or of its key, which can grow without the script.
+    fn longest(&self) -> usize {
+        self.js.len().max(self.condition_identity().len())
     }
 
     fn condition(&self) -> Condition {
