@@ -177,3 +177,31 @@ pub(super) fn check(size: u32) {
         }
     }
 }
+
+#[test]
+fn rekey_at_a_chunk_edge_marks_it_for_refit_and_moves_only_when_crossing() {
+    let mut r = Renderer::new(Default::default(), 1, 1);
+    r.add(BatchOfBoxes::default());
+    let store = &mut r.slots[0].store;
+    let poses = &mut r.poses.instances;
+    for i in 0..CHUNK + 2 {
+        store.set(key(i), &Draw::new(2 * u64::from(i)), poses, false);
+    }
+    let boxes = &mut store.spatial_mut().unwrap().boxes;
+    for id in boxes.drain() {
+        boxes.clean(id);
+    }
+    let last = CHUNK - 1;
+    let edge = 2 * u64::from(CHUNK);
+    let marked = store.set(key(last), &Draw::new(edge - 1), poses, false);
+    assert_eq!(marked, crate::records::RECORD_BYTES as u64);
+    let boxes = &mut store.spatial_mut().unwrap().boxes;
+    assert_eq!(boxes.drain(), [0]);
+    boxes.clean(0);
+
+    store.set(key(last), &Draw::new(edge + 1), poses, false);
+    assert!(store
+        .drawn(None)
+        .map(|(_, row)| row.pose)
+        .eq((0..last).chain([CHUNK, last, CHUNK + 1])));
+}

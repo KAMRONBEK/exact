@@ -207,3 +207,41 @@ fn occupied_prefixes_follow_the_scope_bound_and_record_revision() {
     store.remove(&key(None, 7), &mut poses, false).unwrap();
     assert!(cache.read(&store, None, sky - 1).eq(0..4));
 }
+
+#[test]
+fn a_draw_can_change_payload_and_tie_its_neighbour_without_rewriting_order() {
+    use super::{Draw, Instances, ScopeKey, Store, RECORD_BYTES};
+    use exact_game_core::{Entity, Owner};
+
+    let mut store = Store::new(4);
+    let mut poses = Instances::default();
+    let key = |index| {
+        (
+            None,
+            Owner::Entity(Entity {
+                index,
+                generation: 0,
+            }),
+            0,
+        )
+    };
+    let (old, _) = store.payloads.take(&[1; 4], 0, 0);
+    let (new, _) = store.payloads.take(&[2; 4], 0, 0);
+    store.set(key(0), &Draw::new(0).payload(old), &mut poses, false);
+    store.set(key(1), &Draw::new(2), &mut poses, false);
+    store.order.drain(|_, _| {});
+
+    let marked = store.set(key(0), &Draw::new(2).payload(new), &mut poses, false);
+    assert_eq!(marked, RECORD_BYTES as u64);
+    store.order.drain(|_, _| panic!("unchanged draw order"));
+    assert_eq!(store.spans(None, &(2..3)), [(0, 2)]);
+    assert_eq!(store.payloads.named(old).unwrap().get(ScopeKey(None)), None);
+    assert_eq!(
+        store.payloads.named(new).unwrap().get(ScopeKey(None)),
+        Some(&1)
+    );
+    assert_eq!(store.records.get(0), store.get(&key(0)).unwrap().encode());
+
+    let seeded = store.set(key(0), &Draw::new(1).payload(new), &mut poses, true);
+    assert!(seeded > RECORD_BYTES as u64);
+}

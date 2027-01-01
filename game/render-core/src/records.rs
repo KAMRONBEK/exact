@@ -620,13 +620,13 @@ impl Store {
             .lists
             .get_mut(sk)
             .expect("the scope list just inserted");
-        let (index, pose, placed, next) = match was {
+        let (index, pose, next) = match was {
             Some((index, record)) => {
-                let placed = record.sort == draw.sort;
-                if !placed {
+                if record.sort != draw.sort {
                     let entry = entry(record.sort, &key, index, self.tie_by_slot);
-                    marked += list.remove(
+                    marked += list.rekey(
                         entry,
+                        draw.sort,
                         &mut self.chunks,
                         &mut Edits::<SPATIAL>::new(&mut self.seams),
                         &mut self.order,
@@ -634,7 +634,7 @@ impl Store {
                     );
                 }
                 let next = self.rows[index as usize].as_ref().map_or(NONE, |r| r.next);
-                (index, record.pose, placed, next)
+                (index, record.pose, next)
             }
             None => {
                 let index = self.free.pop_first().unwrap_or(self.rows.len() as u32);
@@ -650,7 +650,7 @@ impl Store {
                 }
                 let at = (chained, index);
                 let next = Self::link(&mut self.keys, &mut self.by_entity, &key, at);
-                (index, pose, false, next)
+                (index, pose, next)
             }
         };
         let told = self.track_poses;
@@ -677,7 +677,7 @@ impl Store {
             count: draw.count,
         };
         marked += self.records.set(index, &record.encode());
-        if !placed {
+        if was.is_none() {
             let entry = entry(draw.sort, &key, index, self.tie_by_slot);
             marked += list.insert(
                 entry,
