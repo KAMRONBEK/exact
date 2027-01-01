@@ -1828,25 +1828,32 @@ component App:
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
-On the web, in Linux and Windows apps, in standalone iOS, macOS and Android apps and in `exact test`, a list can scroll sideways and build only the cards near the visible area. Set `display="flex"` and give the list a height in points. Use the same number for the card width and `estimated-item-width` so the list can place cards it hasn't measured yet.
+On the web, in Linux and Windows apps, in standalone iOS, macOS and Android apps and in `exact test`, a list can scroll sideways and build only the cards near the visible area. Set `display="flex"` and give the list a height in points. Include the card’s horizontal margins in `estimated-item-width` so the list can place cards it hasn't measured yet.
 
 ```contract
 component App:
   state w = 100
+  action jump:
+    scrollIntoView("shelf", 40, inline="start", behavior="instant")
   action wider:
     w = 150
   view:
     column width=390:
+      button "Jump" press=jump
       button "Wider" press=wider
-      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 estimated-item-width=w overflow-x="scroll" overflow-y="hidden":
+      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding-left=20 estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
         for i in range(2000) key=i:
-          view width=w flex-shrink=0:
+          view width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
             text `Card ${i}`
 ```
 
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
-`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the edge where the strip starts. `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
+Press **Jump** in a left-to-right strip. Card 40 starts 25 points from the left edge. The list keeps 20 points clear and the card asks for 5 more. The 6-point margin affects the spacing between cards but adds nothing to those 25 points. For a vertical list, use `block="start"`, `scroll-padding-top` and `scroll-margin-top`.
+
+In `exact test`, a jump to the start still aligns the wrapper around the item. In this example the card starts 6 points from the left edge there.
+
+`scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
 On iOS, macOS, Android, Linux and Windows, use `estimated-item-width="fit(3)"` to fit three equal cards across the list. Give each card `width="100%"` to fill its share. Each key reserves a slot even if its content is narrower or has `display="none"`. Remove the key from the collection to close the space. The list subtracts its padding and the two gaps before dividing the remaining width. With a 10-point gap, a content width of 320 gives each card 100 points. At 380 each card gets 120 points. The list updates the widths of offscreen cards too, keeping the first visible key in view. On macOS, use `overflow-y="hidden"` to keep scrolling horizontal. A scrollbar that takes up space below the cards reduces their available height and leaves their width unchanged.
 

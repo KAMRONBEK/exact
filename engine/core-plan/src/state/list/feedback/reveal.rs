@@ -31,8 +31,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// The scroll padding of a list, or the scroll margin of a target in it, at the edge where
     /// the list starts and at its end.
     pub(super) fn clearance(&self, list: SlotId, target: Option<SlotId>) -> [f64; 2] {
-        let id = target.map_or(list, |target| self.margin_owner(target));
-        let [above, right, below, left] = scroll_edges(&self.core, id, target.is_some());
+        let [above, right, below, left] = match target {
+            Some(target) => self.reveal_margin(target),
+            None => scroll_edges(&self.core, list, false),
+        };
         let edges = if !self.lists_across(list) {
             [above, below]
         } else if self.strip_leftward(list) {
@@ -43,14 +45,25 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         edges.map(|edge| f64::from(edge) / 64.)
     }
 
-    /// The element whose scroll margin a reveal of `target` keeps clear. A key names the box that a
-    /// windowed list puts around a row, and the app styles the row inside it.
-    pub fn margin_owner(&self, target: SlotId) -> SlotId {
-        let parent = self.core.layout_output(target).and_then(|l| l.parent);
-        let row = parent
+    /// Physical scroll margins in 1/64 points relative to the box the host reveals.
+    /// A key names a wrapper. Move its edges to the item's border box before
+    /// expanding them by the item's scroll margins.
+    pub fn reveal_margin(&self, target: SlotId) -> [i32; 4] {
+        let wrapper = self.core.layout_output(target);
+        let item = wrapper
+            .and_then(|layout| layout.parent)
             .filter(|&list| self.list(list).is_some())
             .and_then(|_| self.core.reader().child_order(target).get(0));
-        row.unwrap_or(target)
+        let Some((outer, item)) = wrapper.zip(item) else {
+            return scroll_edges(&self.core, target, true);
+        };
+        let margins = scroll_edges(&self.core, item, true);
+        let Some([x, y, w, h]) = self.core.reader_frame(item) else {
+            return margins;
+        };
+        let [_, _, width, height, _] = outer.points();
+        let inset = [y, width - x - w, height - y - h, x];
+        core::array::from_fn(|i| margins[i].saturating_sub((inset[i] * 64.) as i32))
     }
 
     /// Where a list's clip stands. AppKit can move between reports. Use the prepared row

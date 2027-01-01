@@ -65,7 +65,7 @@ pub(crate) struct Window {
     patch_items: bool,
     /// A command can scroll smoothly to a row across rows of unknown height.
     glides: bool,
-    /// A command can build an item before the strip scrolls to it.
+    /// A command can build an item before the list scrolls to it.
     goals: bool,
     fragment_children: bool,
     pub edge_margin: bool,
@@ -607,7 +607,7 @@ fn admit(
         glides: fixed.is_none()
             && (crate::commands::selected(plan).smooth_seek
                 || crate::commands::selected(plan).seek && scrolls_smoothly(plan)),
-        goals: across && crate::commands::selected(plan).seek,
+        goals: crate::commands::selected(plan).seek,
         padded,
         keep,
         estimate,

@@ -359,3 +359,42 @@ published('a strip from the right reaches its end in a browser without scrollend
   const seen = await rest(page);
   near(seen.items[999]?.[1], 390, 'last');
 }, [], {}, engine);
+
+// Physical distances from the left or top of a 300 point port, shared with the engine.
+const cases = await Bun.file(new URL('../../engine/core-plan/src/state/list/reveal.csv', import.meta.url)).text();
+for (const line of cases.trim().split('\n').slice(1)) {
+  const [axis, dir, m, n, a, b, p, q, ...expected] = line.split(',');
+  const [flow, near, far, size, align] = axis === 'x'
+    ? ['display="flex"', 'left', 'right', 'width', 'inline']
+    : ['', 'top', 'bottom', 'height', 'block'];
+  const edges = ['nearest', 'start', 'center', 'end'];
+  published(`keyed reveals match the item border box ${axis} ${dir}`, `box-${axis}-${dir}`,
+    `component App:
+${edges.map(edge => `  action ${edge}:
+    scrollIntoView("feed", 700, ${align}="${edge}", behavior="instant")`).join('\n')}
+  view:
+    column width=300:
+      list id="feed" testId="feed" direction="${dir}" virtualized=true listStyle="none" ${flow} width=300 height=300 estimated-item-${size}=108 scroll-padding-${near}=${p} scroll-padding-${far}=${q}:
+        for i in range(1000) key=i:
+          view width=100 height=100 margin-${near}=${m} margin-${far}=${n} scroll-margin-${near}=${a} scroll-margin-${far}=${b} testId=\`row-\${i}\`
+${edges.map(edge => `      button "${edge}" press=${edge}`).join('\n')}
+`, '/', async page => {
+      expect(await page.getByTestId('row-700').count()).toBe(0);
+      const seen = [], native = [];
+      for (const edge of edges) {
+        await press(page, edge);
+        const [actual, oracle] = await page.getByTestId('row-700').evaluate((row, {near, align, edge}) => {
+          const list = document.querySelector('[data-testid=feed]');
+          const distance = () => row.getBoundingClientRect()[near] - list.getBoundingClientRect()[near];
+          const actual = distance();
+          if (edge === 'nearest') list.scrollTo(0, 0);
+          row.scrollIntoView({[align]: edge, behavior: 'instant'});
+          return [actual, distance()];
+        }, {near, align, edge});
+        seen.push(actual);
+        native.push(oracle);
+      }
+      expect(native).toEqual(expected.map(Number));
+      expect(seen).toEqual(native);
+    });
+}

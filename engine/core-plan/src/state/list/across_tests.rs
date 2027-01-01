@@ -512,3 +512,55 @@ fn a_reveal_in_a_wide_card_counts_from_the_start_of_the_card() {
         assert_eq!(s.window_position(id).unwrap().0, 0., "{direction}");
     }
 }
+
+#[test]
+fn keyed_reveals_match_the_item_border_box() {
+    for case in include_str!("reveal.csv").lines().skip(1) {
+        let fields: Vec<_> = case.split(',').collect();
+        let [axis, dir, m, n, a, b, p, q, expected @ ..] = fields.as_slice() else {
+            unreachable!()
+        };
+        let (flow, near, far, size, d) = if *axis == "x" {
+            ("display=\"flex\"", "left", "right", "width", 0)
+        } else {
+            ("", "top", "bottom", "height", 1)
+        };
+        let source = format!(
+            r#"component App:
+  view:
+    column width=300:
+      list id="feed" testId="feed" direction="{dir}" virtualized=true listStyle="none" {flow} width=300 height=300 estimated-item-{size}=108 scroll-padding-{near}={p} scroll-padding-{far}={q}:
+        for i in range(1000) key=i:
+          view width=100 height=100 margin-{near}={m} margin-{far}={n} scroll-margin-{near}={a} scroll-margin-{far}={b}
+"#
+        );
+        let (plan, mut links) = admit(&source);
+        links.native = Some(&crate::native_tables::NativeTables::APPKIT_TEST);
+        let space = Constraints::new(390 * 64, 800 * 64);
+        let mut s = crate::boot_selected(&plan, 1, space, "/", 0., links).unwrap();
+        let id = s.target("feed").unwrap();
+        let key = Value::Number(700.);
+        let mut seen = Vec::new();
+        for edge in ["nearest", "start", "center", "end"] {
+            settle(&mut s, id, 0.);
+            let (row, _) = s
+                .reveal_row("feed", &key, [edge; 2], None, None, false)
+                .unwrap()
+                .unwrap();
+            let at = s.window_position(id).unwrap().0;
+            let outer = s.core.reader_frame(row).unwrap();
+            let inner = s
+                .core
+                .reader_frame(s.core.reader().child_order(row).get(0).unwrap())
+                .unwrap();
+            let x = f64::from(outer[d] + inner[d]);
+            let offset = if s.strip_leftward(id) {
+                s.window_position(id).unwrap().1 - at
+            } else {
+                at
+            };
+            seen.push((x - offset).to_string());
+        }
+        assert_eq!(seen, expected, "{case}");
+    }
+}

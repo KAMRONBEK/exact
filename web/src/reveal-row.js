@@ -16,16 +16,33 @@ function seek([id,item,block,inline,behavior,,offset],key){
     }
     const i=state.next.findIndex(row=>match(row.key));
     if(i<0)return/*development{*/ console.warn(`scrollIntoView: the list ${id} has no row ${expected}.`)/*}else{*//*}development*/;
+    // Build the item before the jump, even when its wrapper has a known size.
+    const goal=state.goal=state.next[i].key;
     /*across{*/
-    // The item of a strip is built before anything moves, and tells what its own `scrollIntoView` keeps clear.
-    const goal=state.next[i].key,asked={block:block??'start',inline:inline??'nearest',behavior:offset?'instant':behavior??'auto'};
-    if(state.across){state.goal=goal;block=asked.inline;behavior=asked.behavior;}
+    const asked={block:block??'start',inline:inline??'nearest',behavior:offset?'instant':behavior??'auto'};
+    if(state.across){block=asked.inline;behavior=asked.behavior;}
     /*}else{*//*}across*/windowBand(node,state);
     const {port,rail,offsetAt}=state;
     // An offset counts from the row itself. Any other reveal keeps the scroll padding clear.
-    const edges=at=>{
-      const {scrollPaddingTop,scrollPaddingBottom}=offset==null?getComputedStyle(port):{};
-      return [offsetAt(at)-(parseFloat(scrollPaddingTop)||0),offsetAt(at+1)+(parseFloat(scrollPaddingBottom)||0)-port.clientHeight];
+    /*results{*/// A large scroll margin can leave the item outside the band even on arrival.
+    let before=0,after=0;
+    /*}else{*//*}results*/const edges=at=>{
+      if(offset!=null)return [offsetAt(at),offsetAt(at+1)-port.clientHeight];
+      const outer=getComputedStyle(port),row=state.slots.get(at)?.firstElementChild;
+      const px=value=>parseFloat(value)||0;
+      let start=offsetAt(at),end=offsetAt(at+1);
+      if(row){
+        const box=row.getBoundingClientRect(),top=rail.getBoundingClientRect().top,own=getComputedStyle(row);
+        const first=box.top-top-px(own.scrollMarginTop),last=box.bottom-top+px(own.scrollMarginBottom);
+        /*results{*/before=first-start;
+        after=last-end;/*}else{*//*}results*/
+        start=first;
+        end=last;
+      }/*results{*/else{
+        start+=before;
+        end+=after;
+      }/*}else{*//*}results*/
+      return [start-px(outer.scrollPaddingTop),end+px(outer.scrollPaddingBottom)-port.clientHeight];
     };
 /*across{*/    const built=()=>state.across&&state.slots.get(state.keys.get(goal))?.firstElementChild;
     const sides=at=>{
@@ -43,9 +60,8 @@ function seek([id,item,block,inline,behavior,,offset],key){
       const above=y<Math.min(start,end);
       if(block==='nearest'&&(above||y>Math.max(start,end)))block=above===start<end?'start':'end';
     };/*results{*/
-    const target=state.next[i].key;
     beginReveal(()=>{
-      const at=state.keys.get(target)??-1;
+      const at=state.keys.get(goal)??-1;
       if(at<0||!revealShown(node))return null;/*across{*/
       if(state.across){
         const shown=built(),aims=shown?revealAims(shown,asked.block,asked.inline,offset):[[port,offsetAt(at),0]];
@@ -145,8 +161,8 @@ function seek([id,item,block,inline,behavior,,offset],key){
       const x=port.scrollLeft;
       built()?.scrollIntoView(asked);
       if(offset)port.scrollTo({left:x,behavior:'instant'});
-      state.goal=undefined;
-      windowBand(node,state);
     }/*}else{*//*}across*/
+    state.goal=undefined;
+    windowBand(node,state);
   });
 }

@@ -1091,12 +1091,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if !margin && rtl.is_none() {
                 rtl = Some(layout.direction() == exact_core_plan::Direction::Rtl);
             }
-            let owner = if margin {
-                session.margin_owner(slot)
+            let edges = if margin {
+                session.reveal_margin(slot)
             } else {
-                slot
+                exact_core_plan::native_tables::scroll_edges(core, slot, false)
             };
-            let edges = exact_core_plan::native_tables::scroll_edges(core, owner, margin);
             if edges != [0; 4] {
                 if let Some(node) = self.view.numbers.held(slot).or_else(|| reader.number(slot)) {
                     self.window

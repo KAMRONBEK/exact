@@ -60,7 +60,7 @@ fn timed_list_reveal_publishes_its_row_before_the_host_command() {
   view
     list id="threads" testId="rows" listStyle="none" virtualized=true estimated-item-height=36 width=320 height=180 scroll-padding-top=72 scroll-padding-bottom=72
       for i in range(200) key=i
-        view height=36 scroll-margin-top=4 testId=`thread-${i}`
+        view height=30 margin-top=6 scroll-margin-top=5 testId=`thread-${i}`
           text `Subject ${i}`
 "#).unwrap();
     let mut host = grid_engine(&plan, 7, 180.);
@@ -93,7 +93,7 @@ fn timed_list_reveal_publishes_its_row_before_the_host_command() {
     assert_eq!(host.acknowledge(ack), Verdict::Accepted);
     let commands = host.take_acknowledged_host_commands(ack);
     // The margin is on the row inside the box that the list puts around it.
-    let [HostCommand::RevealInsets(row, [256, 0, 0, 0]), HostCommand::RevealInsets(list, [4608, 0, 4608, 0]), HostCommand::Reveal(
+    let [HostCommand::RevealInsets(row, [-64, 0, 0, 0]), HostCommand::RevealInsets(list, [4608, 0, 4608, 0]), HostCommand::Reveal(
         id,
         RevealPosition::Align {
             block: 1,

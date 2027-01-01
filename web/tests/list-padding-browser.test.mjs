@@ -15,7 +15,7 @@ ${cases.map(([block], i) => `  action to${block}:
     column width=300:
       list id="rows" testId="rows" virtualized=true listStyle="none" height=200 scroll-padding-top=30 scroll-padding-bottom=10 ${row}:
         for n in range(1000) key=n:
-          text \`Row \${n}\` testId=\`row-\${n}\` height=40
+          text \`Row \${n}\` testId=\`row-\${n}\` height=40 ${behavior === 'smooth' ? 'scroll-margin-top=5 scroll-margin-bottom=3' : ''}
 ${[...cases.map(([block]) => 'to' + block), 'offset'].map(name => `      button "${name}" press=${name}\n`).join('')}`;
 
 const place = (page, row) => page.evaluate(row => {
@@ -28,14 +28,15 @@ for (const [kind, row, behavior] of [['fixed rows', 'estimated-item-height=40', 
   published(`a keyed reveal keeps scroll-padding clear: ${kind}`, `padding-${kind.replaceAll(' ', '-')}`, page(row, behavior), '/', async page => {
     for (const [i, [block, top]] of cases.entries()) {
       await page.getByRole('button', {name: `to${block}`}).click();
+      const wanted = behavior === 'smooth' ? [35, 147, 91, 147][i] : top;
       let at, last;
       // A smooth scroll passes near the place before it rests there.
-      for (let tries = 0; tries < 60 && !(at === last && Math.abs(at - top) < 1); tries++) {
+      for (let tries = 0; tries < 60 && !(at === last && Math.abs(at - wanted) < 1); tries++) {
         await page.waitForTimeout(50);
         last = at;
         at = await place(page, 300 + i * 150);
       }
-      expect(Math.round(at), block).toBe(top);
+      expect(Math.round(at), block).toBe(wanted);
     }
     // An offset counts from the row itself.
     await page.getByRole('button', {name: 'offset'}).click();
@@ -58,6 +59,66 @@ const checkRow = async (page, id, top) => {
   }, [id, top]);
   expect(actual, id).toBe(top);
 };
+
+published('an instant jump measures taller rows before aligning the bottom margin', 'measured-end',
+  `component App:
+  action jump:
+    scrollIntoView("rows", 700, block="end", behavior="instant")
+  view:
+    column width=300:
+      list id="rows" testId="rows" virtualized=true listStyle="none" height=200 estimated-item-height=20:
+        for i in range(1000) key=i:
+          view testId=\`row-\${i}\` height=80 margin-bottom=6 scroll-margin-bottom=9
+      button "Jump" press=jump
+`, '/', async page => {
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await checkRow(page, 'row-700', 111);
+  });
+
+published('a smooth jump can arrive with the row beyond the mounted band', 'fixed-result',
+  `component App:
+  state result = "waiting"
+  action done(status: string):
+    result = status
+  action jump:
+    scrollIntoView("rows", 700, block="start", behavior="smooth", then=done)
+  view:
+    column width=300:
+      list id="rows" testId="rows" virtualized=true listStyle="none" height=200 estimated-item-height=40:
+        for i in range(1000) key=i:
+          view testId=\`row-\${i}\` height=40 scroll-margin-top=1000
+      button "Jump" press=jump
+      text result testId="result"
+`, '/', async page => {
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent !== 'waiting');
+    expect(await page.getByTestId('rows').evaluate(list => list.scrollTop)).toBe(27000);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+  });
+
+published('a smooth reveal keeps a distant measured row mounted', 'measured-goal',
+  `component App:
+  action jump:
+    scrollIntoView("rows", 700, block="start", behavior="smooth")
+  view:
+    column width=300:
+      list id="rows" testId="rows" virtualized=true listStyle="none" height=200 scroll-padding-top=20 estimated-item-height=48:
+        for i in range(1000) key=i:
+          view testId=\`row-\${i}\` height=42 margin-top=6 scroll-margin-top=5
+      button "Jump" press=jump
+`, '/', async page => {
+    expect(await page.getByTestId('row-700').count()).toBe(0);
+    const mounted = await page.getByRole('button', {name: 'Jump'}).evaluate(async button => {
+      const list = document.querySelector('[data-testid=rows]');
+      const moved = new Promise(resolve => list.addEventListener('scroll', resolve, {once: true}));
+      button.click();
+      await moved;
+      await new Promise(requestAnimationFrame);
+      return !!list.querySelector('[data-testid=row-700]');
+    });
+    expect(mounted).toBe(true);
+    await checkRow(page, 'row-700', 25);
+  });
 
 published('a remounted list restores a measured row or its surviving neighbor', 'restore-row',
   `use RestoringList, RestoringRow from "exact:lists"
