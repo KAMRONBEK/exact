@@ -9,7 +9,7 @@ use crate::common;
 
 use common::{block, px, space};
 use exact_layout::*;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU8};
 
 fn registry() -> SolverRegistry {
     let mut registry = common::registry();
@@ -784,6 +784,31 @@ fn a_forced_break_reads_the_following_margin_beyond_the_column_end() {
 }
 
 #[test]
+fn a_paragraph_keeps_its_lines_when_the_box_before_its_column_is_lifted() {
+    edited_equals_fresh(
+        || {
+            let (mut tree, root) = sequential(65.);
+            let first = tree.insert(Some(root), contained(50.));
+            let mut style = block();
+            set_break(&mut style, 0, ColumnBreak::Force);
+            let words = tree.insert(Some(root), style);
+            let limit = |n| LineCount(NonZeroU8::new(n).unwrap());
+            let text = TextStyle {
+                white_space: WhiteSpace::PreWrap,
+                line_height: Some(px(20)),
+                orphans: limit(1),
+                widows: limit(4),
+                ..Default::default()
+            };
+            tree.set_text_style(words, text);
+            tree.set_text(words, ["xx"; 5].join("\n"));
+            (tree, root, first)
+        },
+        |tree, first| restyle(tree, first, |s| s.margin[0] = LengthValue::Px(-50.)),
+    );
+}
+
+#[test]
 fn a_new_sibling_changes_the_resume_offset_of_an_empty_continuation() {
     edited_equals_fresh(
         || {
@@ -1245,4 +1270,102 @@ fn a_child_is_whole_again_without_a_column_count() {
 #[test]
 fn a_child_is_whole_again_without_a_column_width() {
     switch_columns(|style| style.column_style_mut().width = Some(px(150)));
+}
+
+/// Two words stand beside each other in a column, then below each other, where a break between the
+/// columns would divide them: the box with columns is refused after its content was laid out. The
+/// turn is undone, and no cache keeps the content's layout: the next turn checks that.
+#[test]
+fn a_refused_turn_leaves_no_layout_of_the_content_of_columns() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, block());
+    let mut style = block();
+    set_count(&mut style, 2, ColumnFill::Balance);
+    let columns = tree.insert(Some(root), style);
+    let flex = BoxStyle {
+        display: Display::Flex,
+        ..block()
+    };
+    let words = tree.insert(Some(columns), flex);
+    tree.set_text(words, "aaaa aaaa".into());
+    let one = LineCount(NonZeroU8::new(1).unwrap());
+    let text = TextStyle {
+        orphans: one,
+        widows: one,
+        ..Default::default()
+    };
+    tree.set_text_style(words, text);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    job.set_shaper(Some(Box::new(DeterministicShaper::default())));
+    let layout = |job: &mut LayoutSession, width| {
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, space(width), Solver::Block)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        let answer = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
+        answer.map(|_| ())
+    };
+    job.begin_txn();
+    layout(&mut job, 320).unwrap();
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    job.settle();
+    job.begin_txn();
+    let reason = "anonymous flex paragraph across a column break";
+    let refused = LayoutRefusal::UnsupportedFragmentation(reason);
+    assert_eq!(layout(&mut job, 200), Err(refused));
+    while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+    job.begin_txn();
+    layout(&mut job, 320).unwrap();
+}
+
+/// A box that was positioned is laid out again alone, with the questions that its record holds. Where the
+/// edit takes its columns away, another solver answers. Two columns of 12 px and their gap are as
+/// wide as 20 px at a ratio of 2: the answer on its widths holds, and its layout is asked next.
+#[test]
+fn a_box_whose_columns_go_is_asked_as_what_it_is_now() {
+    let page = |style: BoxStyle| {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, block());
+        let parent = tree.insert(Some(root), block());
+        let columns = tree.insert(Some(parent), style);
+        let mut child = block();
+        child.margin = [LengthValue::Px(6.); 4];
+        tree.insert(Some(columns), child);
+        let job = LayoutReleases::default().into_job(1, 1, tree, registry());
+        (job, root, columns)
+    };
+    let turn = |job: &mut LayoutSession, root, edit: Option<(NodeKey, BoxStyle)>| {
+        job.begin_txn();
+        if let Some((key, style)) = edit {
+            job.txn_set_style(key, style);
+        }
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, space(320), Solver::Block)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        slices
+            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+        drop(task);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let id = job.accepted_fragment(root).unwrap();
+        let fragments = canonicalize_fragment_tree(job.arena(), id).fragments;
+        let boxes = fragments.into_iter().map(|f| (f.node, f.size, f.children));
+        boxes.collect::<Vec<_>>()
+    };
+    let mut plain = block();
+    plain.size[1] = LengthValue::Px(20.);
+    plain.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    let flex = BoxStyle {
+        display: Display::Flex,
+        ..plain.clone()
+    };
+    let mut with_columns = block();
+    with_columns.position = Position::Absolute;
+    set_count(&mut with_columns, 2, ColumnFill::Balance);
+    for style in [plain, flex] {
+        let (mut job, root, columns) = page(with_columns.clone());
+        turn(&mut job, root, None);
+        let edited = turn(&mut job, root, Some((columns, style.clone())));
+        let (mut fresh, root, _) = page(style);
+        assert_eq!(edited, turn(&mut fresh, root, None));
+    }
 }

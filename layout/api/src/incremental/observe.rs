@@ -1140,7 +1140,14 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         node_run: Option<u64>,
         reads: Reads,
     ) {
-        if node.is_anonymous_text() || caller.is_some_and(|c| c.node == node) {
+        if node.is_anonymous_text() {
+            return;
+        }
+        if caller.is_some_and(|c| c.node == node) {
+            // A box with columns asks for the layout of its own content. No record names it.
+            if matches!(kind, CacheInput::Box(..)) {
+                self.state.txn.note_cached(node);
+            }
             return;
         }
         #[cfg(debug_assertions)]

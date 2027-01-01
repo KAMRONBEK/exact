@@ -11,6 +11,7 @@ use super::RowKind;
 use constrained::Band;
 pub(super) use constrained::ConstrainedBlock;
 mod margins;
+mod paragraph;
 mod pieces;
 mod resume;
 mod scope;
@@ -38,9 +39,10 @@ fn point(x: U, y: U) -> LayoutPoint {
 /// Break appeal, best last: a column breaks at the latest possible point of
 /// the best appeal whose content before it fits.
 const LAST_RESORT: u8 = 0;
-const VIOLATES_AVOID: u8 = 1;
-const VIOLATES_LINES: u8 = 2;
-const PERFECT: u8 = 3;
+const VIOLATES_AVOID_AND_WIDOWS: u8 = 1;
+const VIOLATES_AVOID: u8 = 2;
+const VIOLATES_LINES: u8 = 3;
+const PERFECT: u8 = 4;
 
 /// Where a column resumes: its ordinal, the block offset in the unbroken
 /// content where it starts, and the next ordinal of each box the previous
@@ -390,6 +392,8 @@ struct Cutter<'a, 'b> {
     used: U,
     start: U,
     end: U,
+    /// Whether another column stands before this one.
+    later: bool,
     candidates: Vec<Candidate>,
     /// The forced break on the last in-flow path can carry end padding
     /// through enclosing blocks. Floats preserve it. The next in-flow
@@ -554,6 +558,7 @@ impl<'a, 'b> Cutter<'a, 'b> {
             ctx,
             start,
             end,
+            later: start > Z || resume.is_some_and(|r| r.column > 0),
             done: false,
             tallest: Z,
             balance_limits: None,
@@ -737,85 +742,6 @@ impl<'a, 'b> Cutter<'a, 'b> {
         let result = self.scan_box(frag, top, avoid, attached, tail, limit);
         self.depth -= 1;
         result
-    }
-
-    fn scan_lines(
-        &mut self,
-        frag: &Fragment,
-        lines: LinesId,
-        top: U,
-        avoid: bool,
-    ) -> Result<(), LayoutRefusal> {
-        let ctx = self.ctx;
-        // An inline placeholder can leave a zero-height line and a
-        // positioned child on its containing block. Only the line
-        // participates in the cut.
-        let records = ctx.arena.lines(lines);
-        let empty = frag.size.height == Z
-            && records
-                .iter()
-                .all(|line| line.height == Z && line.glyphs.is_empty());
-        for c in frag.children.iter() {
-            let node = ctx.arena.borrow(c.fragment).node;
-            let style = ctx.tree.style(node);
-            if empty && positioned(style) {
-                self.check(node, frag)?;
-            } else if !is_inline(style) {
-                return Err(refuse("lines beside a block across columns"));
-            }
-        }
-        let text = ctx.tree.text_style(frag.node);
-        let [orphans, widows] = [text.orphans, text.widows].map(|n| usize::from(n.0.get()));
-        let boxes = line_output::line_boxes(&records);
-        self.tallest = boxes.iter().fold(self.tallest, |t, &(_, h)| t.max(h));
-        if let Some(&(first_top, first_height)) = boxes.first() {
-            self.tallest = self.tallest.max(first_top + first_height);
-        }
-        // A paragraph too short to keep `orphans` lines before a break
-        // and `widows` after it keeps `orphans`: a break with as many
-        // before it is no violation, as the pinned browser balances.
-        let unsatisfiable = boxes.len() < orphans + widows;
-        let first = boxes.partition_point(|&(y, _)| top + y < self.start);
-        let content_top = top + frag.border.top + frag.padding.top;
-        for j in first..boxes.len() {
-            let (before, after) = (j - first, boxes.len() - j);
-            // Before the first line the content before the break is the
-            // box's own block-start edge.
-            let fit = match j.checked_sub(1) {
-                Some(previous) => top + boxes[previous].0 + boxes[previous].1,
-                None => content_top,
-            };
-            let appeal = if j == 0 {
-                LAST_RESORT
-            } else if avoid {
-                VIOLATES_AVOID
-            } else if before < orphans || (after < widows && !unsatisfiable) {
-                VIOLATES_LINES
-            } else {
-                PERFECT
-            };
-            let at = Break {
-                owner: frag.node,
-                ordinal: j as u32,
-                forced: false,
-            };
-            self.push(
-                Candidate {
-                    whole_end: None,
-                    pos: top + boxes[j].0,
-                    fit,
-                    appeal,
-                    forced: false,
-                    at,
-                },
-                false,
-            );
-            if self.done {
-                return Ok(());
-            }
-        }
-        let last = boxes.last().map_or(content_top, |&(y, h)| top + y + h);
-        self.block_end(frag, top, last, avoid)
     }
 
     fn first_box(&mut self, child: &Fragment, index: usize, top: U, child_top: U) {
@@ -1401,7 +1327,9 @@ pub fn column_in(
     let chosen = cutter.choose(content_end);
     // Balancing stretches past a broken break-avoidance rule, not past a
     // line rule, as the pinned browser does.
-    let mut violates = chosen.is_some_and(|(_, c)| !c.forced && c.appeal == VIOLATES_AVOID);
+    let mut violates = chosen.is_some_and(|(_, c)| {
+        !c.forced && matches!(c.appeal, VIOLATES_AVOID_AND_WIDOWS | VIOLATES_AVOID)
+    });
     // How much taller the column had to be to reach the next point no worse
     // than the chosen one (or the next perfect point when avoiding a break
     // rule violation), or the content's end.

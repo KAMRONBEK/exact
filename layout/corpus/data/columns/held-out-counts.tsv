@@ -1,23 +1,23 @@
 # family	matched	differs	refused	trapped	unpublished	recoverable
-columns	360	28	112	0	0	0
-all	360	28	112	0	0	0
+columns	367	21	112	0	0	0
+all	367	21	112	0	0	0
 # differing documents that also hold an unpublished inline box	0
 # variety	documents	layout shapes	topologies
 columns	500	307	279
 # stratum	matched	differs	refused	trapped	unpublished	recoverable
 one visible box	0	0	0	0	0	0
 an authored zero width or height	0	0	0	0	0	0
-an empty leaf box	359	28	112	0	0	0
+an empty leaf box	366	21	112	0	0	0
 text at line-height: normal	0	0	0	0	0	0
-a percentage that is not a binary fraction	87	6	43	0	0	0
-right-to-left	197	9	58	0	0	0
+a percentage that is not a binary fraction	88	5	43	0	0	0
+right-to-left	200	6	58	0	0	0
 a reversed flex axis	0	0	0	0	0	0
 # scenario	matched	differs	refused	trapped	unpublished	recoverable
 fixed-blocks	100	0	0	0	0	0
 balanced-blocks	100	0	0	0	0	0
-text-and-breaks	71	6	23	0	0	0
-mixed-content	58	11	31	0	0	0
-nested-contexts	31	11	58	0	0	0
+text-and-breaks	73	4	23	0	0	0
+mixed-content	61	8	31	0	0	0
+nested-contexts	33	9	58	0	0	0
 # refusal reason	count
 UnsupportedFragmentation("a cloned box decoration across a column boundary")	36
 UnsupportedFragmentation("a float across a column boundary")	13
@@ -48,8 +48,7 @@ UnsupportedFragmentation("side-by-side flex or grid items across a column bounda
 14600	14602
 14605	14606
 14610	14611
-14615	14617
-14619	14623
+14615	14623
 14625	14628
 14630	14631
 14635	14636
@@ -63,8 +62,7 @@ UnsupportedFragmentation("side-by-side flex or grid items across a column bounda
 14670	14673
 14675	14677
 14680	14683
-14685	14686
-14688	14688
+14685	14688
 14690	14691
 14693	14693
 14695	14696
@@ -80,8 +78,7 @@ UnsupportedFragmentation("side-by-side flex or grid items across a column bounda
 14758	14758
 14760	14762
 14764	14767
-14769	14772
-14774	14778
+14769	14778
 14780	14782
 14785	14787
 14790	14791
@@ -90,16 +87,15 @@ UnsupportedFragmentation("side-by-side flex or grid items across a column bounda
 14800	14803
 14805	14812
 14815	14817
-14820	14821
+14820	14822
 14824	14827
 14830	14831
 14834	14836
 14838	14838
 14840	14847
 14849	14852
-14855	14858
-14860	14861
-14864	14866
+14855	14861
+14863	14866
 14869	14873
 14875	14878
 14880	14883
@@ -117,8 +113,7 @@ UnsupportedFragmentation("side-by-side flex or grid items across a column bounda
 14945	14947
 14950	14952
 14955	14956
-14958	14958
-14960	14961
+14958	14961
 14963	14963
 14965	14966
 14968	14972

@@ -868,13 +868,7 @@ fn column_cuts_refuse_unrepresentable_continuations() {
             "baseline",
             Some("leading margin and populated monolithic box across a column end"),
         ),
-        (
-            "multicol",
-            0x54,
-            7,
-            "baseline",
-            Some("line break within a paragraph of independent block size"),
-        ),
+        ("multicol", 0x54, 7, "baseline", None),
         ("multicol", 0x47, 23, "baseline", None),
         (
             "panes",
@@ -1030,7 +1024,13 @@ fn a_single_column_flex_paragraph_splits_on_a_line_at_the_track_edge() {
         assert_eq!(lines.len(), 2);
         assert_eq!((lines[0][3], lines[1][3]), (48., 24.));
     });
+    // The pinned browser keeps the two lines of `orphans` in the first column.
     super::generated::walk_to("multicol", 0x1bd, 40, false, 9, |case| {
+        let answer = super::engine::solved(case).expect("whole lines in the first column");
+        let heights: Vec<_> = answer.pieces[&8].iter().map(|piece| piece[3]).collect();
+        assert_eq!(heights, [48., 24.]);
+    });
+    super::generated::walk_to("multicol", 0x118, 40, false, 3, |case| {
         assert!(
             matches!(super::engine::solved(case), Err(Outcome::Unsupported(reason))
             if reason == "anonymous flex paragraph across a column break")

@@ -543,7 +543,11 @@ impl LayoutJob {
                 });
                 let mut updated = HeldAnswers::new(&self.state.arena, &obs.questions, &mut answers);
                 for ans in updated.answers.iter_mut() {
-                    let solver = ans.solver();
+                    let mut solver = ans.solver();
+                    // The edit can have taken the columns away that answered last.
+                    if solver == Solver::Columns && !self.tree.style(node).establishes_columns() {
+                        solver = self.tree.style(node).display.child_solver();
+                    }
                     let qkind = match *ans {
                         ObservedEntry::Box(CacheKind::Layout, ..) => {
                             QuestionKind::Layout(ans.space(&self.state.arena).unwrap())

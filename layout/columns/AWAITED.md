@@ -30,24 +30,25 @@ has not fitted after 64 candidate heights retain named refusals.
 
 ## Differing, by cause
 
-Development differs in 20 documents, each reduced by the pinned browser
+Development differs in 14 documents, each reduced by the pinned browser
 to one minimal document in `layout/corpus/data/columns/development-clusters.tsv`
 (its control: the document, the browser's frames and the engine's). Held-out
-differs in 29. Every one is in a class the solver implements:
+differs in 21. Every one is in a class the solver implements:
 
-- **Which line break the browser takes, and when balancing grows past it**
-  (orphans and widows, `break-inside: avoid` on a paragraph, a paragraph
-  that crosses a column end at line height): 14372, 14347, 14472, 14242,
-  14217, 14302, 14112, 14077, 14309, 14493. Balancing grows past a broken
-  break-avoidance rule and not past a line rule, which matches the balanced
-  controls; these documents show the browser growing past a line rule in
-  some rows and taking a different violating break in others.
+- **A break that a box avoids, beside a paragraph**: 14309, 14302, 14347.
+  The solver breaks the paragraph one line earlier and keeps the next box
+  with that line, as CSS Fragmentation 3 §4.4 asks: it gives up `orphans` and
+  `widows` before `avoid`. The browser does so only in the paragraph's first
+  column. Inside a box with `break-inside: avoid` the solver breaks after
+  fewer lines than `orphans`, where the browser breaks before the paragraph.
+- **How high balanced columns grow** for a paragraph with fewer lines than
+  `orphans` and `widows` together, after another box: 14372.
 - **Floats beside a break or under right-to-left placement** (a float the
-  break leaves in the column, in-flow content beside it): 14298, 14468,
-  14484, 14228, 14178, 14054, 14249.
+  break leaves in the column, in-flow content beside it): 14468,
+  14484, 14228, 14178, 14054, 14249, 14058, 14194.
 - **Zero-height containers and their rows** (a 1 px column against a box
   that does not fit, a spanner in a zero-height container, a nested
-  one-column container in a scroller): 14223, 14108, 14134.
+  one-column container in a scroller): 14108, 14134.
 
 ## Source lines over the ceiling
 

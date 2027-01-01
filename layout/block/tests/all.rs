@@ -9,6 +9,7 @@ mod block_and_ifc;
 mod cold_and_general;
 mod column_edits;
 mod column_fresh;
+mod column_lines;
 mod column_work;
 mod deferred_minimum;
 mod edited_and_fresh;
