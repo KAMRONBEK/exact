@@ -15,6 +15,9 @@ type Requests = BTreeMap<String, String>;
 struct OutcomeCtx {
     /// The first request of each resource with a second source (`fallback`).
     requests: Requests,
+    component: String,
+    inputs: BTreeSet<String>,
+    statuses: BTreeMap<String, crate::Param>,
     res_gates: BTreeMap<String, Option<Expr>>,
     /// Resources whose declared record shape defines a field named `"ok"` or `"err"`.
     /// Field access (`r.ok`, `r.err`) on those resources reads the record field rather than
@@ -25,6 +28,29 @@ struct OutcomeCtx {
     shadowed: BTreeSet<String>,
     used_gates: BTreeSet<String>,
     idle_tests: BTreeSet<String>,
+}
+
+pub(super) fn reads_input_status(c: &Component) -> bool {
+    if c.props.is_empty() && c.injects.is_empty() {
+        return false;
+    }
+    let reads = |e: &Expr| {
+        e.walk()
+            .any(|e| matches!(e, Expr::Call(name, _, _) if STATUS_CALLS.contains(&name.as_str())))
+    };
+    fn in_body(body: &[Stmt], reads: fn(&Expr) -> bool) -> bool {
+        body.iter()
+            .any(|s| s.exprs().any(reads) || s.blocks().iter().any(|block| in_body(block, reads)))
+    }
+    Node::walk(&c.view).flat_map(Node::exprs).any(reads)
+        || c.bindings().any(|b| reads(&b.expr))
+        || c.actions
+            .iter()
+            .any(|a| in_body(&a.body, reads) || a.requires.iter().any(|r| reads(&r.expr)))
+        || !c.requires.is_empty()
+        || !c.properties.is_empty()
+        || !c.tasks.is_empty()
+        || !c.sequences.is_empty()
 }
 
 /// Hoist gated resource `when cond` into the declaring component's `derives` (`__gate_<r>`)
@@ -63,9 +89,15 @@ pub(super) fn rewrite_component_outcomes(
         })
         .collect();
     let muts: BTreeSet<String> = c.mutations.iter().map(|m| m.name.clone()).collect();
-    if res_gates.is_empty() && muts.is_empty() {
+    if res_gates.is_empty() && muts.is_empty() && !reads_input_status(c) {
         return;
     }
+    let inputs = c
+        .props
+        .iter()
+        .chain(&c.injects)
+        .map(|p| p.name.clone())
+        .collect();
 
     let operation_declared = operation_declared
         || c.props
@@ -78,6 +110,9 @@ pub(super) fn rewrite_component_outcomes(
         || c.actions.iter().any(|a| a.name == "operation");
     let mut ctx = OutcomeCtx {
         requests: requests.clone(),
+        component: c.name.clone(),
+        inputs,
+        statuses: BTreeMap::new(),
         res_gates,
         res_shape_fields,
         muts,
@@ -169,6 +204,7 @@ pub(super) fn rewrite_component_outcomes(
         }
     }
     rewrite_outcome_nodes(&mut c.view, &mut ctx);
+    c.injects.extend(ctx.statuses.into_values());
 
     // Only hoist `when cond` into `derive __gate_<r>` for gated resources actually observed
     // by `Outcome` constructs (`P9`: zero extra bytes or unconditional boot eval otherwise).
@@ -388,7 +424,19 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                 ctx.shadowed.remove(&p);
             }
         }
-        Expr::Call(call, args, _) if STATUS_CALLS.contains(&call.as_str()) => {
+        Expr::Call(call, args, span) if STATUS_CALLS.contains(&call.as_str()) => {
+            if let [Expr::Ident(input, at)] = args.as_slice() {
+                if ctx.inputs.contains(input)
+                    && !ctx.shadowed.contains(input)
+                    && matches!(call.as_str(), "pending" | "failed" | "failure" | "current")
+                {
+                    let status =
+                        crate::inline::status::parameter(&ctx.component, input, call, *span);
+                    *e = Expr::Ident(status.name.clone(), *at);
+                    ctx.statuses.entry(status.name.clone()).or_insert(status);
+                    return;
+                }
+            }
             if let [Expr::Ident(target, _), ..] = args.as_mut_slice() {
                 ctx.name_request(target);
             }

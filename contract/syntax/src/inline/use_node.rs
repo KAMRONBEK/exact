@@ -14,77 +14,9 @@ use refusals::{refuse_missing_injects, refuse_missing_props, refuse_recursion};
 pub(super) use shared_reads::Reader;
 use shared_reads::{computed, share_instance_props, shared_props};
 
-#[derive(Clone)]
-pub(super) struct Provided {
-    name: String,
-    value: Expr,
-    origin: Origin,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Origin {
-    View,
-    Slot(usize),
-    Fallback,
-}
-
-impl Provided {
-    /// Lets the components on a visit ask whether it is on screen.
-    pub(super) fn visit_visible(visit: &super::RouteVisit, span: crate::Span) -> Self {
-        Self {
-            name: visit_visible::VISIT_VISIBLE_INPUT.into(),
-            value: visit_visible::provided(visit, span),
-            origin: Origin::View,
-        }
-    }
-
-    fn new(b: &Binding, subst: &mut Subst<'_, Expr>, origin: Origin) -> Self {
-        Self {
-            name: b.name.clone(),
-            value: subst_expr(&b.expr, subst),
-            origin,
-        }
-    }
-}
-
-pub(super) fn root_providers(ctx: &mut Ctx<'_>, subst: &mut Subst<'_, Expr>, app_root: bool) {
-    for b in &ctx.file.components[0].provides {
-        let origin = if app_root && ctx.file.is_preview_fallback(b) {
-            Origin::Fallback
-        } else {
-            Origin::View
-        };
-        ctx.provides.push(Provided::new(b, subst, origin));
-    }
-}
-
-/// Inline uses substitute these values. Shared uses pass them as arguments.
-pub(super) fn bind_injects<'a>(
-    c: &'a Component,
-    span: crate::Span,
-    ctx: &mut Ctx<'a>,
-    typed: bool,
-    mut bind: impl FnMut(String, Expr),
-) {
-    let mut missing = Vec::new();
-    for (index, p) in c.injects.iter().enumerate() {
-        let action = p.ty.as_ref().is_some_and(is_action);
-        let provided = ctx
-            .provides
-            .iter()
-            .rev()
-            .find(|b| b.name == p.name && (action || b.origin != Origin::Fallback));
-        let supplied = provided.map(|b| b.value.clone());
-        let value = input_value(ctx, c, p, supplied, typed).unwrap_or_else(|| {
-            missing.push(index);
-            absent(span)
-        });
-        bind(p.name.clone(), value);
-    }
-    if !missing.is_empty() {
-        refuse_missing_injects(c, span, ctx, missing);
-    }
-}
+mod providers;
+use providers::Origin;
+pub(super) use providers::{bind_injects, root_providers, Provided};
 
 /// A default and its override both stand for a read of the declared input.
 /// Resolve a default in file scope and a supplied value in the caller's scope.
@@ -297,7 +229,7 @@ fn finish_use(
     if let Some(resource) = resources.row_operation.as_ref().and_then(|op| op.get()) {
         ctx.refuse(
             "syntax-child-request-place",
-            format!("Status and refresh for `{resource}` would cover every row. Read its value in `{name}`, or declare a list resource in the root for shared status and refresh."),
+            format!("For outcome matching or refresh of `{resource}`, declare a list resource in the root. In `{name}`, read the row’s status with `pending`, `failed` or `failure`."),
             span,
         );
     }
@@ -517,9 +449,17 @@ fn prepare_use<'a>(
         let value = input_value(ctx, c, p, supplied, typed).unwrap_or_else(|| absent(*span));
         child_subst.insert(p.name.clone(), value);
     }
-    bind_injects(c, *span, ctx, typed_props, |name, value| {
-        child_subst.insert(name, value);
-    });
+    let mut inputs = status::inputs(args, subst);
+    bind_injects(
+        c,
+        *span,
+        ctx,
+        typed_props,
+        inputs.as_deref_mut(),
+        |name, value| {
+            child_subst.insert(name, value);
+        },
+    );
     // The child's own `state`, `derive`, and `action` (LLP 1017 P4c):
     // renamed apart with this use's number and lifted into the
     // root — a derive as an expression substituted at each read.
@@ -692,7 +632,10 @@ fn prepare_use<'a>(
     // each non-device resource into a root `each` resource keyed by `@rv.id`
     // over the route's active visits, so concurrent visits own independent
     // request lifecycles and cross-entity `replace`/Back retire them cleanly.
-    let mut lifted_resources = subst::Resources::default();
+    let mut lifted_resources = subst::Resources {
+        inputs,
+        ..Default::default()
+    };
     let mut action_bindings: Vec<(String, Expr)> = Vec::new();
     let mut action_visits = BTreeMap::new();
     let data_resources: Vec<&ResourceDecl> = c
@@ -927,7 +870,21 @@ fn prepare_use<'a>(
         }
     } else if let Some(row) = ctx.request_row(c).filter(|_| !data_resources.is_empty()) {
         lifted_resources.row_operation = Some(Default::default());
+        let capture = format!("@capture:{n}:row");
+        captures.push((
+            Param {
+                name: capture.clone(),
+                ty: None,
+                span: *span,
+            },
+            row.key.clone(),
+            String::new(),
+        ));
         for r in &data_resources {
+            lifted_resources
+                .visits
+                .insert(r.name.clone(), row.key.clone());
+            action_visits.insert(r.name.clone(), Expr::Ident(capture.clone(), r.span));
             let fallback = super::routes::zero_expr_for_type(&r.shape, None, file, r.span);
             let answer = row.answer(&owned[&r.name], &r.shape, fallback, r.span);
             child_subst.insert(r.name.clone(), answer.clone());
@@ -942,6 +899,7 @@ fn prepare_use<'a>(
             ));
         }
     }
+    status::owned(&mut lifted_resources, c, false);
     let shared = shared_props(c, &child_subst, ctx);
     let shared_refs = shared.iter().map(String::as_str).collect();
     let mut charged: BTreeSet<_> = shared

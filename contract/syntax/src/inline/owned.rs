@@ -24,7 +24,10 @@ use crate::ast::{BinOp, ResourceEach};
 
 #[derive(Clone)]
 pub(super) struct Row {
+    /// For the root, whose reads stand outside the view's `let`s.
     each: ResourceEach,
+    /// For a read in the row.
+    pub(super) key: Expr,
     index: Option<String>,
 }
 
@@ -95,6 +98,7 @@ pub(super) fn inline_each(
                 key: Some(with_lets(key.clone(), &ctx.lets)),
                 span: *span,
             },
+            key: key.clone(),
             index: index.clone(),
         }));
     }
@@ -886,9 +890,7 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
         } else {
             "Remove the test. A read without `when` is never idle."
         };
-        return Some(format!(
-            "Row resource `{name}` exposes only its value, so `{name} is Idle` is unavailable. {remedy}"
-        ));
+        return Some(format!("A row cannot test `{name} is Idle`. {remedy}"));
     }
     if r.keep
         || r.pages.is_some()

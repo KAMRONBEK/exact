@@ -46,6 +46,9 @@ mod repeats_tests;
 pub mod routes;
 #[cfg(test)]
 mod routes_tests;
+pub(crate) mod status;
+#[cfg(test)]
+mod status_tests;
 mod subst;
 #[cfg(test)]
 mod tests;
@@ -63,6 +66,7 @@ pub(crate) use rename::map_attr_value;
 use rename::map_positional;
 pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
+pub use status::status_input;
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 pub use vnext::{guard_name, is_popover};
@@ -85,36 +89,8 @@ pub fn lifted(name: &str, n: u32) -> String {
     format!("{name}#{n}")
 }
 
-/// The sources a child may read itself: the device's facts, which hold no
-/// app data and open no request, the same for every instance.
-pub const DEVICE_FACTS: &[&str] = &["exactViewport", "exactPage", "exactTime"];
-
-/// Whether `r` reads a device fact, gated or not, as a child may declare.
-pub fn device_fact(r: &ResourceDecl) -> bool {
-    // A literal element id names the same mounted box in every use.
-    let shared = (DEVICE_FACTS.contains(&r.source.as_str()) && r.args.is_empty())
-        || match r.args.as_slice() {
-            [Expr::Str(..)] => matches!(r.source.as_str(), "exactGeometry" | "exactNativeChain"),
-            [Expr::Str(..), Expr::NamedArg(_, value, _)] => {
-                r.source == "exactGeometry" && matches!(**value, Expr::Number(..))
-            }
-            _ => false,
-        };
-    shared && r.placeholder.is_none() && r.each.is_none() && r.pages.is_none()
-}
-
-/// Whether `r` reads an ungated device fact, which every instance shares.
-/// A gated one is its instance's own: its gate reads the instance's props.
-pub fn reads_device(r: &ResourceDecl) -> bool {
-    device_fact(r) && r.gate.is_none()
-}
-
-/// The root's name for child `component`'s device-fact resource `name`:
-/// one for every instance, as the answer is. `@` cannot appear in an
-/// authored identifier.
-pub fn hoisted(component: &str, name: &str) -> String {
-    format!("{name}@{component}")
-}
+mod device;
+pub use device::{device_fact, hoisted, reads_device, DEVICE_FACTS};
 
 /// The root's view with every component use inlined.
 pub fn inline(file: &File) -> Result<Vec<Node>, SyntaxError> {
@@ -781,7 +757,10 @@ fn expand_once<'a>(
     ctx.begin_counts();
     let defaults = vnext::root_defaults(app_root, &mut root, &mut ctx);
     let default_names = defaults.keys().cloned().collect();
-    let mut subst = Subst::new(&defaults, &records).with_value_only(&default_names);
+    let requests = status::root(file, source);
+    let mut subst = Subst::new(&defaults, &records)
+        .with_value_only(&default_names)
+        .with_resources(&requests);
     use_node::root_providers(&mut ctx, &mut subst, app_root);
     root.view = inline_nodes(&renamed, &mut subst, &mut ctx);
     ctx.end_counts();

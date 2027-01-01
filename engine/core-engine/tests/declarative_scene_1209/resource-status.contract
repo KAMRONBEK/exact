@@ -1,0 +1,40 @@
+source load(id: string) -> string:
+  url "https://notes.example/{id}"
+
+component App:
+  state ids = ["a", "b"]
+  resource order = load("order") as shape string
+  resource docs = load("docs") as shape string
+  provide:
+    latest = docs
+  action retryOrder:
+    refresh order
+  action swap:
+    ids = ["b", "a"]
+  view:
+    column:
+      Status(id="order", value=order)
+      Details()
+      for id in ids key=(id == "a" ? id : "second-order-line"):
+        Item(id=id)
+      button "Retry" press=retryOrder testId="retry"
+      button "Swap" press=swap testId="swap"
+
+component Details:
+  inject:
+    latest: string
+  view:
+    Forward(id="docs", result=latest)
+
+component Item(id: string):
+  resource item = load(id) as shape string
+  view:
+    Forward(id=id, result=item)
+
+component Forward(id: string, result: string):
+  view:
+    Status(id=id, value=result)
+
+component Status(id: string, value: string):
+  view:
+    text `${pending(value)}|${failed(value)}|${failure(value)?.reason ?? ""}|${current(value)}|${value}` testId=id

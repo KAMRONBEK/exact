@@ -50,12 +50,23 @@ component Child:{OWNER}"#
     )
 }
 
-fn every_place() -> [String; 4] {
+fn every_place() -> [String; 5] {
     [
         root(),
         child("      Child()"),
         child("      if on:\n        Child()"),
         screen(),
+        screen().replace(
+            "      text status testId=\"status\"\n      text (failure(x)?.message ?? \"\") testId=\"why\"",
+            "      Status(answer=x)",
+        ) + r#"
+component Status(answer: string):
+  derive label = failed(answer) ? "failed" : pending(answer) ? "loading" : "ready"
+  view:
+    column:
+      text label testId="status"
+      text (failure(answer)?.message ?? "") testId="why"
+"#,
     ]
 }
 
@@ -293,4 +304,48 @@ component Row:
     deliver(&mut engine, to_a, reply("A"));
     assert_text(&mut engine, "value-a", "A");
     assert_text(&mut engine, "value-b", "B");
+}
+
+#[test]
+fn resource_status_follows_the_input_and_row_key() {
+    let mut engine = visit_engine(include_str!("resource-status.contract"));
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let asked = work(&mut engine);
+    let ids = ["a", "b", "docs", "order"];
+    assert_eq!(asked.iter().map(|w| w.0.as_str()).collect::<Vec<_>>(), ids);
+    let mut shown = std::array::from_fn(|_| "true|false||false|".to_owned());
+    let check = |engine: &mut CoreEngine, shown: &[String; 4]| {
+        for (id, status) in ids.into_iter().zip(shown) {
+            assert_text(engine, id, status);
+        }
+    };
+    check(&mut engine, &shown);
+    for i in [1, 3, 2, 0] {
+        let id = ids[i];
+        if i == 3 {
+            post(&mut engine, "swap", None);
+            check(&mut engine, &shown);
+            assert!(work(&mut engine).is_empty());
+        }
+        deliver(
+            &mut engine,
+            &asked[i].1,
+            Reply::Response {
+                status: 500,
+                headers: vec![],
+                body: format!(r#"{{"reason":"{id}"}}"#).into_bytes(),
+            },
+        );
+        shown[i] = format!("false|true|{id}|false|");
+        check(&mut engine, &shown);
+    }
+
+    post(&mut engine, "retry", None);
+    let retry = work(&mut engine);
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].0, "order");
+    deliver(&mut engine, &retry[0].1, reply("Ready"));
+    shown[3] = "false|false||true|Ready".into();
+    check(&mut engine, &shown);
 }

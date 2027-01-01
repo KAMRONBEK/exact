@@ -348,6 +348,7 @@ fn component_needs_normalization(c: &Component) -> bool {
         || has_infer
         || !c.resources.is_empty()
         || !c.mutations.is_empty()
+        || outcome::reads_input_status(c)
 }
 
 fn stmts_have_match_arms(stmts: &[Stmt]) -> bool {

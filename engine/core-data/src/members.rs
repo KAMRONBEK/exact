@@ -19,6 +19,18 @@ enum MemberKey {
 }
 
 impl MemberKey {
+    fn value(&self) -> Value {
+        match self {
+            Self::Number(bits) => Value::Number(f64::from_bits(*bits)),
+            Self::Bool(b) => Value::Bool(*b),
+            Self::Short(len, bytes) => {
+                let text = core::str::from_utf8(&bytes[..*len as usize]).expect("a text key");
+                Value::str(text)
+            }
+            Self::Long(text) => Value::from(text.clone()),
+        }
+    }
+
     fn from_value(keyed: Value, pc: usize) -> Result<Self, Trap> {
         match keyed {
             Value::Number(n) if n.is_finite() => {
@@ -155,7 +167,7 @@ impl ResourceRows<'_> {
         }
     }
 
-    /// What `question` leaves `status` for each visit of a route resource, in list order.
+    /// The keys of the visits or rows that have this status after `question`, in list order.
     pub fn visit_status(
         &self,
         resource: usize,
@@ -172,17 +184,13 @@ impl ResourceRows<'_> {
         };
         let (edit, land) = (change.get::<Edit>(), change.get::<Land>());
         let live = edit.map_or(&row.family()?.live, |edit| &edit.live);
-        let mut visits: Vec<_> = (live.keys.iter())
-            .filter_map(|(key, &id)| match key {
-                MemberKey::Number(bits) => {
-                    let visit = Value::Number(f64::from_bits(*bits));
-                    Some((live.positions[id].first(), id, visit))
-                }
-                _ => None,
-            })
+        let mut keys: Vec<_> = live
+            .keys
+            .iter()
+            .map(|(key, &id)| (live.positions[id].first(), id, key))
             .collect();
-        visits.small_sort_by_key(|&(position, ..)| position);
-        let listed = visits.into_iter().filter_map(|(_, id, visit)| {
+        keys.small_sort_by_key(|&(position, ..)| position);
+        let listed = keys.into_iter().filter_map(|(_, id, key)| {
             let member = live.by_id[id].as_deref()?;
             let update = land.and_then(|land| land.updates.get(&id));
             let failure = update.map_or(member.failure.as_ref(), |u| u.failure.as_ref());
@@ -202,7 +210,7 @@ impl ResourceRows<'_> {
                 VisitStatus::Failures => return failure?.report().cloned(),
                 VisitStatus::Asks => false,
             };
-            holds.then_some(visit)
+            holds.then(|| key.value())
         });
         Some(Value::List(listed.collect()))
     }

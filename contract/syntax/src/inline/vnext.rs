@@ -30,6 +30,7 @@ pub(super) fn root_defaults(
         root.span,
         ctx,
         typed,
+        None,
         |name, value| {
             defaults.insert(name, value);
         },
@@ -502,14 +503,22 @@ pub(super) fn inline_compiled_use(
         }
         // Lowering supplies the injects of a call that a shared body retains.
         if ctx.app_root {
-            super::use_node::bind_injects(c, span, ctx, true, |name, value| {
-                args.push(Attr {
-                    name,
-                    value,
-                    span,
-                    written: false,
-                });
-            });
+            let mut inputs = super::status::inputs(written, subst);
+            super::use_node::bind_injects(
+                c,
+                span,
+                ctx,
+                true,
+                inputs.as_deref_mut(),
+                |name, value| {
+                    args.push(Attr {
+                        name,
+                        value,
+                        span,
+                        written: false,
+                    });
+                },
+            );
         }
     }
     // A body that draws no `children` needs no fill, as in the inlined form.

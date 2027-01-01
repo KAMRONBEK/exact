@@ -943,6 +943,38 @@ component App:
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 | `on failed(e, id):` | Also receives the key of the send that failed, on a `parallel` mutation whose sends have `key=`. |
 
+Pass a resource by name to let a child read its status. The prop or `inject` keeps the answer’s type. Here `pending(value)` asks whether `order` is loading, even though `Details` passes it on under a different name.
+
+```contract
+source load() -> string:
+  url "https://example.invalid/order"
+
+component App:
+  resource order = load() as shape string
+  provide:
+    latest = order
+  view:
+    main:
+      Details()
+
+component Details:
+  inject:
+    latest: string
+  view:
+    Status(value=latest)
+
+component Status(value: string):
+  view:
+    if pending(value):
+      text "Loading"
+    elif failed(value):
+      text (failure(value)?.reason ?? "Try again")
+    else:
+      text value
+```
+
+You can also call `pending(latest)`, `failed(latest)`, `failure(latest)` or `current(latest)` in `Details`. A `slot` binding can supply the resource just as `provide` does. A state, a derive or a computed argument supplies only a value. To offer a retry, declare the action that calls `refresh order` in `App` and pass the action to the child.
+
 For a ticket order, `mutation bought as shape Order keep 5m closes shop.close within 30d` keeps the request of `send bought = shop.buy("ticket")` for five minutes. Both sources use `{operation}` in an address or a header. A source parameter named `operation` keeps its ordinary meaning; that source cannot serve or close a kept mutation. Otherwise `{operation}` is filled by the engine. When no authored declaration named `operation` is in scope, `operation(bought)` reads an option of `{id: string, since: number, attempts: number, state: enum<"waiting", "sending", "checking", "closing", "lost">}` from an ordinary hidden slot. An owner of `none` or `""` means nobody is signed in and is an owner of its own: its operations are not shown to a person who signs in, nor theirs to it. Every target currently refuses kept mutations with `lower-keep-target` until its runtime supports them.
 
 For a resource, the web, iOS, macOS and Android store the answers of `keep`. `exact check` accepts `keep` for Linux and Windows too, but an app without `partition account` stores no answers there. On the web only a release build (`exact build web --release`) stores them, and none in an app with an `auth` block.
@@ -1415,7 +1447,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | --- | --- |
 | `persist`, `restore`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`, `exactTime`) are also root-only or on a route screen rendered only through `outlet`. |
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
-| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). A screen drawn by `outlet` or by a direct `for e in stack(nav) key=e.id` can own one read per visit. In an explicit loop, use a router without tabs or guards. Mount the child throughout an `if` or `elif` arm that tests only route names, such as `e.name == "search" \|\| e.name == "pick"`. Earlier arms must test other route names. Each visit sees its own answer, `pending` and `failed`. On a route screen, the arguments and `when` can read the visit’s own state and the values of resources declared earlier on that screen. They cannot use `current`, `pending`, `failed` or `failure` on those resources. A screen resource cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
+| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). A screen drawn by `outlet` or by a direct `for e in stack(nav) key=e.id` can own one read per visit. In an explicit loop, use a router without tabs or guards. Mount the child throughout an `if` or `elif` arm that tests only route names, such as `e.name == "search" \|\| e.name == "pick"`. Earlier arms must test other route names. Each visit sees its own answer, `pending` and `failed`. On a route screen, the arguments and `when` can read the visit’s own state and the values and status of resources declared earlier on that screen. A screen resource cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=`, in a tab panel or on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`. |
 | A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list, or a non-virtualized one with `listStyle="none"`, accepts the call directly. If the non-virtualized list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux, Windows and the web, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. Outside a tab panel, a child on that screen can do the same if it has local state and no mutation or data resource. On tvOS, keep the task and its state in the root, and pass the state and actions with [`provide` and `inject`](contract.md#provide-and-inject). An option `match` arm outside a row or a page cannot hold a child with a task. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
@@ -1462,7 +1494,7 @@ The child must stay mounted for the whole row. Use one `for` outside other branc
 
 A row read starts with the shape's empty value. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and custom placeholders outside the row.
 
-Read the value directly. To show when a read is idle, test its `when` condition in the view. For shared status, outcome matching or refresh, declare a list resource in the root. Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
+`pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. To show when a read is idle, test its `when` condition in the view. For shared status, outcome matching or refresh, declare a list resource in the root. Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
 
 ### Accessible controls
 

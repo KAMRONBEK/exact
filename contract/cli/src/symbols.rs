@@ -5,6 +5,7 @@ use crate::{
     sources::{self, Sources},
     CompileError,
 };
+use contract_syntax::inline::status_input;
 use contract_syntax::scope::{dial_word, Kind};
 use contract_syntax::*;
 use contract_types::{Ref, Scope, Ty, Types};
@@ -1363,7 +1364,7 @@ impl<'a> Resolver<'a> {
         match expr {
             Expr::Ident(name, span) => match name.strip_prefix("@operation:") {
                 Some(mutation) => self.target(&["mutation"], mutation, *span),
-                None => self.name(name, *span),
+                None => self.name(status_input(name).unwrap_or(name), *span),
             },
             Expr::Member(base, field, span) => {
                 // Even when a query reuses an authored viewport, the field

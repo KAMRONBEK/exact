@@ -543,3 +543,29 @@ component Copied(name: string):
         }
     }
 }
+
+#[test]
+fn a_row_opens_pending_only_when_its_key_is_asked() {
+    let app = r#"
+component App:
+  state wanted = ""
+  view:
+    column:
+      for id in ["a", "b"] key=id:
+        Row(id=id, active=wanted)
+
+component Row(id: string, active: string):
+  resource item = read(id) when active == id as shape string
+  view:
+    Status(id=id, value=item)
+
+component Status(id: string, value: string):
+  view:
+    text value testId=`${id}-${pending(value)}`
+"#;
+    let ids = ["a-true", "b-false"];
+    assert_eq!(opening(app, "a", &ids), ids);
+    let saved = app.replace("state wanted = \"\"", "state wanted = \"\" persist");
+    let ids = ["a-true", "b-true"];
+    assert_eq!(opening(&saved, "a", &ids), ids);
+}

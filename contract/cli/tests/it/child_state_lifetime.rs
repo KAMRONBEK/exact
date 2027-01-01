@@ -319,7 +319,8 @@ component App:
   view:
     column:
       let id = 0
-      for id, i in [3, 4] key=id:
+      let base = 100
+      for id, i in [3, 4] key=(base + id):
         row:
           text i.toString()
           Group(id=id)
@@ -334,7 +335,7 @@ component Item(id: number):
   resource detail = load(id) when id != 4 as shape Detail else empty()
   derive title = detail.title
   action pin:
-    pinned = title
+    pinned = current(detail) ? title : "Waiting"
   view:
     column:
       text title testId=`item-${id}`
@@ -358,6 +359,8 @@ component Item(id: number):
     assert_eq!(text(&runner, "item-4"), "");
     press(&mut runner, "pin-13").unwrap();
     assert_eq!(text(&runner, "pinned-13"), "row 13");
+    press(&mut runner, "pin-4").unwrap();
+    assert_eq!(text(&runner, "pinned-4"), "Waiting");
     assert_eq!(text(&runner, "pinned-3"), "");
 }
 

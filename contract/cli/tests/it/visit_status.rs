@@ -165,3 +165,139 @@ component App:
         assert_eq!(refused.id, "type-refresh-not-resource", "{refused}");
     }
 }
+
+#[test]
+fn a_forwarded_read_keeps_only_the_requested_visit_status() {
+    let screen = SCREEN.replace("text hits", "Forward(answer=hits):\n        Status()");
+    let source = format!(
+        r#"{screen}
+component Forward(answer: string):
+  slot:
+    latest = answer
+  view:
+    children
+
+component Status:
+  inject:
+    latest: string
+  view:
+    text (current(latest) ? latest : "Waiting")
+"#
+    );
+    for app in [&source, &seconded(&source)] {
+        assert_eq!(slots(app), [VisitStatus::Current]);
+        assert!(slots(&app.replace("current(latest)", "true")).is_empty());
+    }
+}
+
+#[test]
+fn status_requires_a_resource_at_the_call_site() {
+    let source = r#"component App:
+  state draft = "a"
+  view:
+    Status(value=draft)
+
+component Status(value: string):
+  view:
+    text (pending(value) ? "Waiting" : value)
+"#;
+    let shadow = SCREEN.replace(
+        "text hits",
+        "for hits in [q] key=hits:\n        Status(value=hits)",
+    );
+    let shadow = format!("{shadow}\ncomponent Status(value: string):\n  view:\n    text (failed(value) ? \"Error\" : value)");
+    for (app, name, id) in [
+        (source, "draft", "type-pending-argument"),
+        (shadow.as_str(), "hits", "type-failed-argument"),
+    ] {
+        let err = contract::compile(app).unwrap_err();
+        assert_eq!(err.id, id, "{err}");
+        for part in ["`Status`", &format!("`{name}`"), "Pass a resource name"] {
+            assert!(err.message.contains(part), "{err}");
+        }
+    }
+
+    let missing = source.replace("Status(value=draft)", "Status()").replace(
+        "Status(value: string):",
+        "Status:\n  inject:\n    value: string",
+    );
+    let err = contract::compile(&missing).unwrap_err();
+    assert_eq!(err.id, "syntax-missing-provide", "{err}");
+}
+
+#[test]
+fn a_parent_page_that_reads_an_injected_status_still_provides() {
+    let app = |read: &str| {
+        format!(
+            r#"source lookup(term: string) -> string:
+  url "https://notes.example/search?q={{term}}"
+
+routes nav:
+  home "/" Home
+  edit "/edit" Editor:
+    meaning "/edit/meaning" Meaning
+
+component App:
+  resource note = lookup("a") as shape string
+  provide:
+    latest = note
+  view:
+    main:
+      outlet
+
+component Home:
+  view:
+    text "Home"
+
+component Editor:
+  inject:
+    latest: string
+  state draft = "a"
+  provide:
+    draft
+  view:
+    text {read}
+
+component Meaning:
+  inject:
+    draft: string
+  view:
+    text draft
+"#
+        )
+    };
+    for read in [
+        "latest",
+        "`${pending(latest)}`",
+        "(failure(latest)?.code ?? \"\")",
+    ] {
+        contract::compile(&app(read)).unwrap_or_else(|e| panic!("{read}: {e}"));
+    }
+}
+
+#[test]
+fn tools_show_a_status_read_as_a_read_of_the_input() {
+    let source = r#"component App:
+  view:
+    text "a"
+
+component Status(value: string):
+  inject:
+    latest: string
+  view:
+    text `${pending(value)}|${failed(latest)}`
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    let why = |query| contract::why_json(&file, query)["matches"][0].clone();
+    assert_eq!(why("Status")["injects"], serde_json::json!(["latest"]));
+    for input in ["Status.value", "Status.latest"] {
+        assert_eq!(why(input)["readBy"], serde_json::json!(["view"]), "{input}");
+    }
+    let asserted = source
+        .replace("  inject:\n    latest: string\n", "")
+        .replace("failed(latest)", "failed(value)")
+        + "\nassert Status(value=\"a\"):\n  expect true\n";
+    let err = contract::compile(&asserted).unwrap_err();
+    assert_eq!(err.id, "assert-component-impure", "{err}");
+    assert!(err.message.contains("status read of `value`"), "{err}");
+}

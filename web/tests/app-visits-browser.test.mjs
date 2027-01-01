@@ -273,3 +273,53 @@ ${placed === 'the root' ? 'component App:' : routes}${owner}`);
       expect(asked.sort()).toEqual(['first', 'first', 'second']);
     }), 30000);
 }
+
+test('resource status follows the input and row key', () =>
+  withBrowserApp('resource-status', async (app, browser) => {
+    const fixture = new URL('../../engine/core-engine/tests/declarative_scene_1209/resource-status.contract', import.meta.url);
+    writeFileSync(join(app, 'app.contract'), readFileSync(fixture));
+    writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.example.status', name: 'Orders'}}));
+    const requests = new Map();
+    const page = await publishedPage(app, join(app, 'site'), {
+      async newPage() {
+        const page = await browser.newPage();
+        await page.route('https://notes.example/**', route => {
+          requests.set(new URL(route.request().url()).pathname.slice(1), route);
+        });
+        return page;
+      },
+    });
+    const ids = ['a', 'b', 'docs', 'order'];
+    const expected = ids.map(() => 'true|false||false|');
+    const check = () => until(() => page.evaluate(({ids, expected}) =>
+      ids.every((id, i) => document.querySelector(`[data-testid="${id}"]`)?.textContent === expected[i]),
+    {ids, expected}), expected.join(', '));
+    await until(() => requests.size === ids.length, 'all four reads');
+    await check();
+    for (const id of ['b', 'order', 'docs', 'a']) {
+      if (id === 'order') {
+        await page.getByTestId('swap').click();
+        await until(() => page.evaluate(() =>
+          document.querySelector('[data-testid="b"]').compareDocumentPosition(
+            document.querySelector('[data-testid="a"]')) & Node.DOCUMENT_POSITION_FOLLOWING),
+        'row b before row a');
+        await check();
+      }
+      await requests.get(id).fulfill({
+        status: 500,
+        headers: {'access-control-allow-origin': '*', 'content-type': 'application/json'},
+        body: JSON.stringify({reason: id}),
+      });
+      expected[ids.indexOf(id)] = `false|true|${id}|false|`;
+      await check();
+    }
+    requests.delete('order');
+    await page.getByTestId('retry').click();
+    await until(() => requests.has('order'), 'the owner asks for the order again');
+    await requests.get('order').fulfill({
+      headers: {'access-control-allow-origin': '*', 'content-type': 'application/json'},
+      body: JSON.stringify('Ready'),
+    });
+    expected[ids.indexOf('order')] = 'false|false||true|Ready';
+    await check();
+  }), 30000);

@@ -47,13 +47,13 @@ impl SubstitutionValue for Expr {
     }
 }
 
-/// A `refresh all` addresses the whole lifted resource. The other operations and the status reads
-/// address the member of their visit.
-/// For a row use remember the first such reference, including through a slot fill.
+/// A status read addresses the request for one visit or row. Record other operations
+/// on a row, even through a slot fill, so expansion can refuse them at the use.
 #[derive(Clone, Default)]
 pub(super) struct Resources {
     pub names: BTreeMap<String, String>,
-    /// The visit that owns the request, for each resource of a route's screen.
+    pub inputs: Option<Box<super::status::Inputs>>,
+    /// The visit ID or row key that owns each request.
     pub visits: BTreeMap<String, Expr>,
     pub row_operation: Option<std::rc::Rc<OnceCell<String>>>,
 }
@@ -103,19 +103,22 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
     }
 
     pub(super) fn with_resources(mut self, resources: &'m Resources) -> Self {
-        if !resources.names.is_empty() {
+        if !resources.names.is_empty() || resources.inputs.is_some() {
             self.resources = Some(resources);
         }
         self
     }
 
-    fn resource_name(&self, name: &str) -> Option<&str> {
+    fn status_target(&self, name: &str) -> Option<&str> {
         if self.binders.iter().any(|(b, _)| b == name) {
             return None;
         }
-        let resources = self.resources?;
-        let root = resources.names.get(name)?;
-        if let Some(first) = &resources.row_operation {
+        self.resources?.names.get(name).map(String::as_str)
+    }
+
+    fn resource_name(&self, name: &str) -> Option<&str> {
+        let root = self.status_target(name)?;
+        if let Some(first) = &self.resources?.row_operation {
             first.get_or_init(|| name.to_owned());
         }
         Some(root)
@@ -307,7 +310,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
         Expr::Call(n, args, span) => {
             if s.resources.is_some() && crate::scope::STATUS_CALLS.contains(&n.as_str()) {
                 if let [Expr::Ident(target, target_span), rest @ ..] = args.as_slice() {
-                    if let Some(lifted) = s.resource_name(target) {
+                    if let Some(lifted) = s.status_target(target) {
                         let mut values = vec![Expr::Ident(lifted.to_owned(), *target_span)];
                         values.extend(rest.iter().map(|arg| subst_expr(arg, s)));
                         values.extend(s.visit(target, None));

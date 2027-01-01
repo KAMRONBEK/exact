@@ -286,22 +286,55 @@ impl EvalState {
         }
     }
 
-    /// Lists the open visits whose request is out, for the screens that read it (LLP 1212 D2).
-    fn list_pending_visits(&mut self) {
+    /// The same key and gate select pending requests for a row and for a visit (LLP 1212 D2).
+    fn list_pending_visits(&mut self) -> Result<(), String> {
         let plan = &self.index.plan;
         for (slot, resource, status) in plan.visit_status() {
             let waits = self.pending_resources[resource.0 as usize];
             if status != exact_plan::VisitStatus::Pending || !waits {
                 continue;
             }
-            let each = plan.resource_each(plan.resource(resource));
-            let visits = each.map(|(list, _)| self.eval_in(plan, list, &[]));
-            if let Some(Ok(Value::List(visits))) = visits {
-                let ids = visits.iter().filter_map(exact_core_eval::routes::visit_id);
-                let ids = ids.map(|id| Value::Number(id as f64)).collect();
-                self.slots[slot.0 as usize] = Value::List(ids);
+            let row = plan.resource(resource);
+            let Some((list, key)) = plan.resource_each(row) else {
+                continue;
+            };
+            let Value::List(items) = self.eval_in(plan, list, &[])? else {
+                continue;
+            };
+            let key = self.index.steps(key)?;
+            let gate = row
+                .gate
+                .iter()
+                .next()
+                .map(|g| plan.arg(g).expr)
+                .filter(|code| index::opens_alike(plan, *code))
+                .map(|code| self.index.steps(code))
+                .transpose()?;
+            let mut ids = Vec::new();
+            let mut extra_derives = HashMap::new();
+            for item in items.iter() {
+                let mut scope = DevScope {
+                    plan,
+                    state: self,
+                    frames: &[],
+                    extra_derives: &mut extra_derives,
+                    tracked_reads: None,
+                    param: Some(item),
+                };
+                let mut run = |steps: &[Step]| {
+                    self.run_steps(steps, plan, &mut scope)
+                        .map_err(|e| format!("{e:?}"))
+                };
+                if let Some(gate) = &gate {
+                    if run(gate) == Ok(Value::Bool(false)) {
+                        continue;
+                    }
+                }
+                ids.push(run(&key)?);
             }
+            self.slots[slot.0 as usize] = Value::List(ids.into());
         }
+        Ok(())
     }
 
     fn resource(&self, i: usize) -> Option<&Value> {
@@ -360,6 +393,7 @@ impl EvalState {
             frames,
             extra_derives: &mut extra_derives,
             tracked_reads,
+            param: None,
         };
         if scope.tracked_reads.is_none() {
             if let Some(value) = scope.direct(code).or_else(|| scope.lookup(code)) {
@@ -377,6 +411,7 @@ impl EvalState {
 }
 
 struct DevScope<'a> {
+    param: Option<&'a Value>,
     plan: &'a Plan,
     state: &'a EvalState,
     frames: &'a [Rc<DevFrame>],
@@ -427,6 +462,13 @@ impl DevScope<'_> {
 }
 
 impl Scope for DevScope<'_> {
+    fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
+        self.param
+            .filter(|_| index == 0)
+            .cloned()
+            .ok_or(Trap::BadParam { pc, index })
+    }
+
     fn component_prop(
         &mut self,
         _plan: &Plan,
@@ -1313,7 +1355,7 @@ pub fn project_document(
             row.late && !slot_overrides.iter().any(|(name, _)| overrides(row, name))
         });
     }
-    eval.list_pending_visits();
+    eval.list_pending_visits()?;
     build_snapshot(
         Arc::clone(plan),
         index,

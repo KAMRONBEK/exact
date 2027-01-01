@@ -6,6 +6,7 @@
 //!   readers of any declared state, derive/query, resource, prop, style, shape, or fn.
 
 use crate::CompileError;
+use contract_syntax::inline::status_input;
 use contract_syntax::scope::dial_word;
 use contract_syntax::{Component, Expr, File, Node, Span, Stmt};
 use contract_types::Types;
@@ -687,7 +688,7 @@ fn collect_why_matches(
                 "kind": "component",
                 "name": c.name,
                 "props": file.prop_names(c).collect::<Vec<_>>(),
-                "injects": c.injects.iter().map(|p| &p.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
+                "injects": c.injects.iter().filter(|p| p.is_authored()).map(|p| &p.name).collect::<Vec<_>>(),
                 "provides": c.provides.iter().map(|b| &b.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
                 "states": c.states.iter().map(|b| &b.name).filter(|n| authored_binding(n)).collect::<Vec<_>>(),
                 "derives": c.derives.iter().map(|b| &b.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
@@ -1239,7 +1240,7 @@ fn collect_ident_refs(expr: &Expr) -> Vec<String> {
     for sub in expr.walk() {
         match sub {
             Expr::Ident(n, _) => {
-                names.insert(n.clone());
+                names.insert(status_input(n).unwrap_or(n).into());
             }
             Expr::Call(n, _, _) => {
                 names.insert(n.clone());

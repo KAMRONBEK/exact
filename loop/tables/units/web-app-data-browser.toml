@@ -25,6 +25,7 @@ hourly_seconds = 90.0
 
 package = "exact-static-web"
 paths = [
+    "engine/core-engine/tests/declarative_scene_1209/resource-status.contract",
     "web", "cli", "apps/web-fixture/data", "tools/browser", "package.json", "bun.lock",
     "modules/packages/vision/tests/corners.png", "modules/packages/vision/tests/sideways.jpg", "modules/packages/vision/web/vision.mjs",
     "modules/registry/declarations/photos.json", "modules/registry/declarations/vision.json",

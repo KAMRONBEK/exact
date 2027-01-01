@@ -1,7 +1,7 @@
 //! `pending(r)`, `failed(r)`, `failure(r)` and `current(r)` of a resource (LLP 1212 D2).
 //!
-//! A route's screen names its visit in the read. The runner lists the visits that a status holds
-//! for in a root slot, which exists only for a status that some screen reads. The read asks the
+//! A screen or row names its key in the read. The runner lists the keys that a status holds
+//! for in a root slot, which exists only for a status that a component reads. The read asks the
 //! resource first, as a status that holds for one visit holds for the resource. So whatever looks
 //! for the reads of a resource finds this one.
 use crate::{expr, LowerError, Lowerer};
@@ -58,7 +58,13 @@ impl Lowerer<'_> {
             }
         };
         asm.jump_if_false(none);
-        let listed = self.visit_slot(index, status, visit.span())?;
+        let key =
+            contract_types::infer(visit, scope, &self.types.shapes).map_err(|e| LowerError {
+                id: e.id,
+                message: e.message,
+                span: e.span,
+            })?;
+        let listed = self.visit_slot(index, status, key, visit.span())?;
         asm.load_slot(listed);
         expr::compile(self, asm, visit, scope, locals)?;
         asm.call(Stdlib::Includes);
@@ -67,7 +73,12 @@ impl Lowerer<'_> {
             asm.bool(false).place(end);
             return Ok(Ty::Bool);
         }
-        let causes = self.visit_slot(index, VisitStatus::Failures, visit.span())?;
+        let causes = self.visit_slot(
+            index,
+            VisitStatus::Failures,
+            Ty::Record("Failure".into()),
+            visit.span(),
+        )?;
         let (other, own) = (asm.label(), asm.label());
         asm.jump_if_false(other);
         asm.load_slot(causes).load_slot(listed);
@@ -91,7 +102,7 @@ impl Lowerer<'_> {
         locals: &mut u16,
     ) -> Result<(), LowerError> {
         if let Some(visit) = visit {
-            let asks = self.visit_slot(index, VisitStatus::Asks, visit.span())?;
+            let asks = self.visit_slot(index, VisitStatus::Asks, Ty::Number, visit.span())?;
             expr::compile(self, asm, visit, scope, locals)?;
             asm.store_slot(asks);
         }
@@ -120,7 +131,7 @@ impl Lowerer<'_> {
             {
                 let index = root.resources.iter().position(|r| &r.name == target);
                 let index = index.expect("the type pass resolved it");
-                writes.push(self.visit_slot(index, VisitStatus::Asks, visit.span())?);
+                writes.push(self.visit_slot(index, VisitStatus::Asks, Ty::Number, visit.span())?);
             }
             for block in stmt.blocks() {
                 self.visit_asks(block, root, writes)?;
@@ -133,6 +144,7 @@ impl Lowerer<'_> {
         &mut self,
         index: usize,
         status: VisitStatus,
+        item: Ty,
         span: Span,
     ) -> Result<SlotsId, LowerError> {
         let resource = self.resources[index];
@@ -140,12 +152,8 @@ impl Lowerer<'_> {
             return Ok(slot);
         }
         let (ty, none) = match status {
-            VisitStatus::Asks => (Ty::Number, Value::Number(0.)),
-            VisitStatus::Failures => (
-                Ty::List(Box::new(Ty::Record("Failure".into()))),
-                Value::List([].into()),
-            ),
-            _ => (Ty::List(Box::new(Ty::Number)), Value::List([].into())),
+            VisitStatus::Asks => (item, Value::Number(0.)),
+            _ => (Ty::List(Box::new(item)), Value::List([].into())),
         };
         let ty = self.ty_id(&ty)?;
         let none = self.b.constant(&none);
