@@ -295,8 +295,9 @@ component Deck(visitId: string):
           text title
       column keydown=file:
         text fileKey
+        text chosen
         list virtualized=true listStyle="none" role="tree" aria-label="Files" height=120 estimated-item-height=40:
-          for i in range(500) key=i:
-            button (i == 401 ? "Zoom" : i == 402 ? "Zebra" : `Item ${i}`) id=`file-${i}` height=40 width=140 appearance="none" role="treeitem" disabled=(i == 499) press=add:
+          for i in range(1000) key=i:
+            button (i == 401 ? "Zoom" : i == 402 ? "Zebra" : `Item ${i}`) id=`file-${i}` height=40 width=140 appearance="none" role="treeitem" aria-disabled=(i == 997) disabled=(i == 999 || i > 402 && i < 997) press=choose(`File ${i}`):
               :focus-visible:
                 background-color="#00ff00"

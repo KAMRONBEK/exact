@@ -114,9 +114,12 @@ extension ExactMacAppDelegate {
     arrow(.downArrow, 125, "row1")
     wait("heard") { host.snapshot?.text(id("heard")!) == "ArrowDownrow1" }
     focus("row0")
+    let selection = host.snapshot!.text(id("selected")!)
+    if id("row998") != nil || id("row401") != nil { fatalError("mounted distant options") }
     for (chars, code, expected) in [
       ("\u{f72d}", 121, "row2"), ("\u{f72c}", 116, "row0"),
-      ("\u{f72b}", 119, "row498"), ("\u{f729}", 115, "row0"), ("z", 6, "row401"),
+      ("\u{f72b}", 119, "row998"), ("\u{f700}", 126, "row403"),
+      ("\u{f701}", 125, "row998"), ("\u{f729}", 115, "row0"), ("z", 6, "row401"),
       ("e", 14, "row402"),
     ] {
       window.sendEvent(event(chars, UInt16(code)))
@@ -130,6 +133,9 @@ extension ExactMacAppDelegate {
         failures.append("Missing keyboard look on \(expected)")
       }
     }
+    if host.snapshot!.text(id("selected")!) != selection { fatalError("focus selected an option") }
+    window.sendEvent(event(" ", 49))
+    wait("activate Zebra") { host.snapshot?.text(id("selected")!) == "Entry 402" }
     focus("row401")
     window.sendEvent(event("e", 14))
     wait("Fresh prefix after changing focus") {

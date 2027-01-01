@@ -35,8 +35,8 @@ component App:
       column keydown=listen:
         text heard testId="heard"
         list virtualized=true listStyle="none" role="listbox" aria-label="Log" height=96 estimated-item-height=32:
-          for n in range(500) key=n:
-            button (n == 400 || n == 401 ? "Zoom" : n == 402 ? "Zebra" : `Entry ${n}`) height=32 role="option" testId=`row${n}` id=`row${n}` tabindex=(n == 1 || n == 498 ? -1 : 0) disabled=(n == 499 || n == 400) press=toggle appearance="none":
+          for n in range(1000) key=n:
+            button (n == 400 || n == 401 ? "Zoom" : n == 402 ? "Zebra" : `Entry ${n}`) height=32 role="option" testId=`row${n}` id=`row${n}` tabindex=(n == 1 || n == 998 ? -1 : 0) aria-label="" aria-disabled=(n == 997) disabled=(n == 999 || n == 400 || n > 403 && n < 997) press=pick(`Entry ${n}`) appearance="none":
               :focus-visible:
                 opacity=0.6
       scroll role="listbox" height=64:

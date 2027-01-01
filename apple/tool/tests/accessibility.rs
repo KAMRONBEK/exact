@@ -1411,7 +1411,7 @@ fn keyboard_focus_on_ipad() -> Result<()> {
         app,
         &root().join("apple/tool/tests/accessibility/keyboard-focus.contract"),
     )?;
-    let mut device = Simulator::pad("f10-long-list-keys-ipad")?;
+    let mut device = Simulator::pad("f3-keyed-widgets-apple")?;
     device.install(&product)?;
     let report = device.launch_once(
         &product,
@@ -1421,7 +1421,7 @@ fn keyboard_focus_on_ipad() -> Result<()> {
     device.delete()?;
     eprintln!("{report}");
     assert_eq!(report["failures"], serde_json::json!([]));
-    assert_eq!(report["steps"].as_array().unwrap().len(), 71);
+    assert_eq!(report["steps"].as_array().unwrap().len(), 73);
     assert_eq!(report["steps"][0]["focused"], "Code");
     assert_eq!(report["announcements"], serde_json::json!([]));
     Ok(())

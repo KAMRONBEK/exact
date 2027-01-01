@@ -1203,7 +1203,7 @@ On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#te
 
 For a native listbox, put `role="listbox"` on a `list` with `virtualized=true`. Give the loop one root element, a focusable button or pressable box with `role="option"`. For a tree, use `role="tree"` and `role="treeitem"`. On macOS, iPad and Android, a choice nested inside another box participates only while mounted.
 
-With this row structure, Home and End reach the first and last available choices. Where supported, Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows and rows with a different role, even outside the window. The list scrolls the destination into view and gives it keyboard focus.
+With this row structure, Home and End reach the first and last available choices. On macOS and iPad, an arrow can cross a run of disabled rows even when the next available item is outside the window. Where supported, Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows and rows with a different role, even outside the window. The list scrolls the destination into view and gives it keyboard focus.
 
 For choices at the row root, typing starts at the next row and wraps once. The next letter of a longer prefix checks the current match first. The search by row index checks at most 4,096 rows per letter and stops at the first match. Use `aria-label`, a plain title or a single unconditional text child. Give conditional or compound titles an explicit label. The search skips a name it cannot read without mounting the row.
 
@@ -1214,11 +1214,14 @@ component App:
   state town = "Town 1"
   action pick(name: string):
     town = name
+  derive towns = range(1000).map(n => n == 700 ? "Zurich" : `Town ${n}`)
   view:
     list role="listbox" aria-label="Towns" virtualized=true height=240 estimated-item-height=32:
-      for n in range(1000) key=n:
-        button `Town ${n}` role="option" height=32 aria-selected=(town == `Town ${n}`) press=pick(`Town ${n}`)
+      for name, n in towns key=n:
+        button name role="option" tabindex=0 height=32 disabled=(n > 700 && n < 999) aria-selected=(town == name) press=pick(name)
 ```
+
+On macOS or iPad, press End to focus Town 999. Up skips the disabled rows and focuses Zurich. Typing Z from Town 999 reaches Zurich too. Press Space to select it.
 
 Write the keys yourself for virtualized trees on the web and for a flat tree that uses `aria-level` to describe its branches. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 

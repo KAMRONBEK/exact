@@ -137,8 +137,11 @@ import AppKit
     for (id, entry) in found {
       var group = entry.group
       let live = Set(group.stops)
+      // A window reached by End can contain only negative tab ranks.
+      // Keep the existing group so arrows can leave that window.
       if [.listbox, .tree].contains(scene.role(id)),
-        live.allSatisfy({ (macTabRank(scene, $0.id) ?? 0) < 0 })
+        live.allSatisfy({ (macTabRank(scene, $0.id) ?? 0) < 0 }),
+        last[id] == nil || !live.contains(where: { choiceList(scene, id, $0) })
       {
         for stop in live { owners.removeValue(forKey: stop) }
         continue

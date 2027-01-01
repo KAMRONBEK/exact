@@ -26,7 +26,7 @@ private final class GridPress: UIPress {
 
 extension AccessibilityChecks {
   func checkKeyboardFocus(_ host: SessionView, _ scene: Snapshot) {
-    if step == 40 {
+    if step == 43 {
       guard let titles = MainActor.assumeIsolated({ OpenMenu.of(host)?.items.map(\.title) })
       else { return poll() }
       if titles != ["Add"] { failures.append("Expected the Add menu") }
@@ -720,28 +720,46 @@ extension AccessibilityChecks {
       step += 1
       poll()
     case 36:
-      guard control("Item 498") != nil else { return poll() }
-      expect("Item 498")
-      paint("Item 498", [0, 255, 0])
-      send(UIKeyCommand.inputHome)
+      guard control("Item 998") != nil else { return poll() }
+      expect("Item 998")
+      paint("Item 998", [0, 255, 0])
+      send(UIKeyCommand.inputUpArrow)
       step += 1
       poll()
     case 37:
+      guard control("Zebra") != nil else { return poll() }
+      expect("Zebra")
+      send(UIKeyCommand.inputDownArrow)
+      step += 1
+      poll()
+    case 38:
+      guard control("Item 998") != nil else { return poll() }
+      expect("Item 998")
+      send(UIKeyCommand.inputHome)
+      step += 1
+      poll()
+    case 39:
       guard control("Item 0") != nil else { return poll() }
       expect("Item 0")
       typeLetter("z")
       step += 1
       poll()
-    case 38:
+    case 40:
       guard control("Zoom") != nil else { return poll() }
       expect("Zoom")
       paint("Zoom", [0, 255, 0])
       typeLetter("e")
       step += 1
       poll()
-    default:
+    case 41:
       guard system.focusedItem === control("Zebra") else { return poll() }
       expect("Zebra")
+      if scene.all.contains(where: { scene.text($0) == "File 402" }) {
+        failures.append("Focus selected Zebra")
+      }
+      press("Zebra", key: " ")
+    default:
+      guard scene.all.contains(where: { scene.text($0) == "File 402" }) else { return poll() }
       if control("Child")?.focusGroupIdentifier?.hasPrefix("exact.") != true
         || !individualStop("Tea")
       {

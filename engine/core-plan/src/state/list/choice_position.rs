@@ -294,6 +294,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 (start..len).chain(0..start).take(SEARCH_ROWS).find(accepts)
             } else {
                 match key {
+                    "Next" => (at + 1..len).find(accepts),
+                    "Previous" => (0..at).rev().find(accepts),
                     "Home" => (0..len).find(accepts),
                     "End" => (0..len).rev().find(accepts),
                     "PageDown" | "PageUp" => {
@@ -334,6 +336,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 fn each_choice_uses_its_own_arm() {
     use crate::IntoPlan;
     for (group, body, key, expected) in [
+        (
+            "listbox",
+            r#"button i.toString() testId=i.toString() height=40 role="option" disabled=(i > 0 && i < 497)"#,
+            "Next",
+            497,
+        ),
         (
             "tree",
             r#"match (i >= 497 ? some(i) : none):

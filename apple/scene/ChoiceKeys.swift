@@ -80,6 +80,21 @@ func choiceList(_ scene: Snapshot, _ root: UInt32, _ stop: FocusStop) -> Bool {
   }
   guard let id = UInt32(exactly: result), let node = scene.node(id) else { return false }
   let next = FocusStop(id: id, generation: node.generation)
+  // The scene has already rejected arrows on the wrong axis. Search beyond
+  // the window only when no mounted neighbour takes this arrow.
+  if next == stop, choiceList(scene, group.id, stop) {
+    let forward: Bool
+    switch key {
+    case "ArrowUp", "ArrowDown": forward = key == "ArrowDown"
+    case "ArrowLeft", "ArrowRight":
+      guard scene.role(group.id) == .listbox,
+        let row: ExactSceneAuthored = scene.row(group.id, .authored)
+      else { return true }
+      forward = (key == "ArrowRight") != (row.value & 1 != 0)
+    default: return true
+    }
+    return seekChoice(host, scene, stop, forward ? "choice Next" : "choice Previous")
+  }
   guard next == stop || focus(next) else { return false }
   if typing { prefix.target = next }
   return true
