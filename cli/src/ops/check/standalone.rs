@@ -194,6 +194,7 @@ pub(super) fn check_standalone(
                         && (m.json.get("auth").is_some()
                             || m.json.get("event_streams").is_some()
                             || m.launch_needs_standalone()
+                            || m.handles_background_url_sessions()
                             || m.maps_spotlight()
                             || lists(m, "widgets")
                             || lists(m, "live_activities")
@@ -221,6 +222,10 @@ pub(super) fn check_standalone(
             ("live_activities", lists(manifest, "live_activities")),
             ("host.ios.widgetBundle", bundle(manifest)),
             ("background_tasks", manifest.launch_needs_standalone()),
+            (
+                exact_module_schema::local::BACKGROUND_URL_SESSION,
+                manifest.handles_background_url_sessions(),
+            ),
             (
                 exact_module_schema::local::SPOTLIGHT,
                 manifest.maps_spotlight(),

@@ -49,7 +49,7 @@ pub use apple::{
     ios_background_audio, ios_calls_requested, ios_entitlements, ios_remote_notification,
     mounts_routes, refused_background_modes, requests_background_audio,
     requests_remote_notification, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
-    ALARMS, ALARM_PROVIDER, LAUNCH, REMOTE_NOTIFICATION, SPOTLIGHT,
+    ALARMS, ALARM_PROVIDER, BACKGROUND_URL_SESSION, LAUNCH, REMOTE_NOTIFICATION, SPOTLIGHT,
 };
 mod info_keys;
 pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};

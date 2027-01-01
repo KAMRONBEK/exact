@@ -57,6 +57,7 @@ impl SwiftHooks {
                 *registry += "]\n";
             }
         }
+        self.module_background_sessions = launches && manifest.handles_background_url_sessions();
         self.background_tasks = tasks;
         self.compiled_background_handlers = compiled;
         self.activity_presses = manifest

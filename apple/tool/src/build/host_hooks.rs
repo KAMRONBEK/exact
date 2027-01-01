@@ -673,9 +673,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             library_http && !library_transfers,
             crate::build::LIBRARY_TRANSFERS_STUB,
         );
-        out.when(
+        crate::build::http_links::background_session_delegate(
+            out,
             library_transfers,
-            crate::build::LIBRARY_TRANSFERS_APP_DELEGATE,
+            self.module_background_sessions,
         );
         out.when(
             library_transfers,

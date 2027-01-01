@@ -153,6 +153,14 @@ impl Manifest {
         exact_module_schema::local::approves(&self.json, exact_module_schema::local::SPOTLIGHT)
     }
 
+    /// Whether a Swift provider can claim an iOS background URLSession wake.
+    pub fn handles_background_url_sessions(&self) -> bool {
+        exact_module_schema::local::approves(
+            &self.json,
+            exact_module_schema::local::BACKGROUND_URL_SESSION,
+        )
+    }
+
     /// The module SDK can run launch callbacks but lacks the background task coordinator.
     pub fn launch_needs_standalone(&self) -> bool {
         self.runs_at_launch() && self.json["background_tasks"].get(0).is_some()
@@ -181,6 +189,7 @@ impl Manifest {
                             || m.json["live_activities"].get(0).is_some()
                             || m.json.pointer("/host/ios/widgetBundle").is_some()
                             || m.launch_needs_standalone()
+                            || m.handles_background_url_sessions()
                             || m.maps_spotlight()))
             }
             Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),

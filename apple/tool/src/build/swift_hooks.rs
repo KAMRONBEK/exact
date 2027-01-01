@@ -773,6 +773,7 @@ pub(super) struct SwiftHooks {
     pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
+    pub module_background_sessions: bool,
     pub app_upload: bool,
     pub app_download: bool,
     pub app_socket: bool,

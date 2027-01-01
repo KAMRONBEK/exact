@@ -114,6 +114,8 @@ pub(super) const NO_PUSH: &str =
 pub(super) const RECORDING: &str = "geolocation.background-updates";
 /// The provider runs at each start of the process, before a window opens.
 pub const LAUNCH: &str = "app.launch";
+/// The provider claims background URLSession wakes before a window opens.
+pub const BACKGROUND_URL_SESSION: &str = "app.background-url-session";
 /// A Swift provider maps a selected search result to a local route.
 pub const SPOTLIGHT: &str = "app.spotlight";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
@@ -146,6 +148,19 @@ pub(super) fn check_provider_requirements(
         if !requires(base) {
             return Err(format!(
                 "Declare requires {base} alongside requires {capability} in module.contract."
+            ));
+        }
+    }
+    if requires(BACKGROUND_URL_SESSION) {
+        if target != Target::Ios {
+            return Err(format!(
+                "{BACKGROUND_URL_SESSION} requires iOS. On {}, select a module without {BACKGROUND_URL_SESSION}.",
+                target.as_str()
+            ));
+        }
+        if !requires(LAUNCH) {
+            return Err(format!(
+                "Declare requires {LAUNCH} alongside requires {BACKGROUND_URL_SESSION} in module.contract."
             ));
         }
     }
@@ -575,7 +590,7 @@ pub(super) fn check_apple_grants(
         return Ok(());
     }
     location_keys(manifest)?;
-    for name in [RECORDING, LAUNCH, PUSH] {
+    for name in [RECORDING, LAUNCH, PUSH, BACKGROUND_URL_SESSION] {
         check(name, approves(manifest, name))?;
     }
     check(CALLS, ios_calls_requested(manifest)?)?;

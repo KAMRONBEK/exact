@@ -9447,6 +9447,47 @@ for a permission there: no window can show the prompt. A module that requires
 the grant and has no `launch()` does not compile. Adding the grant requires a
 new binary.
 
+**Finish a background URLSession wake on iOS.** In a standalone iOS build,
+declare both `requires app.launch` and `requires app.background-url-session`
+in the Swift module and approve both names in the app's `grants`. Rebuild
+the app. Register in `launch()` so the observer is ready even when iOS
+starts the process without opening a window.
+
+```swift
+private var finishWake: (@MainActor () -> Void)?
+
+func launch() {
+  NotificationCenter.default.addObserver(
+    self, selector: #selector(wake(_:)),
+    name: .init("ExactBackgroundURLSession"), object: nil)
+}
+
+@objc private func wake(_ note: Notification) {
+  guard note.object as? String == "org.example.photos",
+    let claim = note.userInfo?["claim"] as? @MainActor () -> (@MainActor () -> Void)?,
+    let finish = claim()
+  else { return }
+  finishWake = finish
+  reconnectUploads()
+}
+
+func uploadsFinished() {
+  let finish = finishWake
+  finishWake = nil
+  finish?()
+}
+```
+
+In this example, `reconnectUploads()` reuses the session or recreates it
+with the same identifier and delegate. Call `uploadsFinished()` on the main
+actor from `urlSessionDidFinishEvents(forBackgroundURLSession:)`. Finish
+also if reconnection fails. Remove the observer in `destroy()`.
+
+Claim only your own identifier, synchronously during the notification.
+Only the first claim succeeds. The host completes an unclaimed wake when
+the notification returns. Compiled transfers reserve the identifier
+`exact.app.transfers.<bundle identifier>` when linked.
+
 On macOS, a Swift module can use the same grant and `launch()` method to
 start a crash reporter before the first window opens. The method runs once
 per process, after any launch parts listed in the manifest. The first window
