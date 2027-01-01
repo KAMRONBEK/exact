@@ -403,3 +403,73 @@ fn the_crates_of_a_surface_are_watched_from_a_first_build_that_failed() {
         assert_eq!(built, vec![false; builds], "{file}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn workspace_alias_rebuilds_once_per_save_through_either_name() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let app = root.join("app");
+    let ui = root.join("ui");
+    let generated = ui.join(".generated");
+    let alias = ui.join("node_modules/words");
+    fs::create_dir_all(app.join("node_modules")).unwrap();
+    fs::create_dir_all(ui.join("node_modules")).unwrap();
+    fs::create_dir(&generated).unwrap();
+    symlink(&ui, app.join("node_modules/ui")).unwrap();
+    symlink(&generated, &alias).unwrap();
+    fs::write(root.join("package.json"), r#"{"workspaces":["app","ui"]}"#).unwrap();
+    fs::write(
+        app.join("package.json"),
+        r#"{"dependencies":{"ui":"workspace:*"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.words","name":"Words"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "use Label from \"ui\"\ncomponent App:\n  view:\n    Label()\n",
+    )
+    .unwrap();
+    fs::write(ui.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+    fs::write(
+        ui.join("index.contract"),
+        "use word from \"words\"\ncomponent Label:\n  view:\n    text word()\n",
+    )
+    .unwrap();
+    fs::write(generated.join("package.json"), r#"{"name":"words"}"#).unwrap();
+    let save = |dir: &Path, word: &str| {
+        fs::write(
+            dir.join("index.contract"),
+            format!("fn word() -> string = \"{word}\"\n"),
+        )
+        .unwrap();
+    };
+    save(&generated, "Hello");
+    let mut watch = InputWatch::new(&app);
+    let mut server = DevServer::bind(app, Some(0), false, false).unwrap();
+    assert_eq!(rebuild(&mut watch, &mut server, true), [true, true]);
+    for (dir, word) in [(&generated, "Changed"), (&alias, "Again")] {
+        save(dir, word);
+        assert_eq!(rebuild(&mut watch, &mut server, false), [true]);
+        assert!(rebuild(&mut watch, &mut server, false).is_empty());
+        assert!(crate::ops::dev::dev_tests::http_get(server.port(), "/")
+            .2
+            .contains(word));
+    }
+    for path in [
+        generated.join("index.contract"),
+        alias.join("index.contract"),
+        alias.join("package.json"),
+    ] {
+        assert!(
+            watch.readers.contains_key(&path),
+            "{path:?} {:?}",
+            watch.readers
+        );
+    }
+}

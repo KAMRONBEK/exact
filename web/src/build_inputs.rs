@@ -87,74 +87,190 @@ pub(super) fn admit<'a>(
     Ok((admitted, manifest_bytes, title))
 }
 
-/// Keep the compiler's canonical watch paths. Only the publication copy uses
-/// the installed names, for both receipt keys and development source ranges.
-pub(super) fn installed_sources(
-    app: &Path,
-    map: &contract::SourceMap,
-    graph: &mut contract::SourceGraph,
-) -> Result<Option<contract::SourceMap>, Box<Diagnostic>> {
-    let mut moves = Vec::new();
-    for package in &graph.packages {
-        if package.root.starts_with(app) {
-            continue;
-        }
-        let link = package.workspace_link(app).ok_or_else(|| invalid(
-            format!("Package `{}` is outside the app directory", package.name),
-            "Install it in the app or declare it as a direct dependency and symlink its directory under the app's node_modules to a member of the same workspace",
-        ))?;
-        moves.push((package.root.clone(), link));
-    }
-    if moves.is_empty() {
-        return Ok(None);
-    }
-    moves.sort_by_key(|(root, _)| std::cmp::Reverse(root.components().count()));
-    for path in graph
-        .sources
-        .iter_mut()
-        .map(|s| &mut s.path)
-        .chain(&mut graph.consulted)
-    {
-        if let Some((root, link)) = moves.iter().find(|(root, _)| path.starts_with(root)) {
-            // The resolver watches both the written and folded paths. A link
-            // before `..` can change which file the written path reaches.
-            if path
-                .components()
-                .any(|part| part == std::path::Component::ParentDir)
-            {
-                *path = resolve_input(path)
-                    .map_err(|e| invalid(e.to_string(), "Restore the linked package input"))?;
-            }
-            let relative = path.strip_prefix(root).map_err(|_| {
-                invalid(
-                    "Invalid workspace input path",
-                    "Keep package inputs inside the package",
-                )
-            })?;
-            *path = link.join(relative);
-        }
-    }
-    moves.push((app.to_owned(), app.to_owned()));
-    let mut published = map.clone();
-    published
-        .relocate_sources_through(&moves)
-        .map_err(input_error(
-            "Keep sources inside the app or a linked workspace dependency",
-        ))?;
-    Ok(Some(published))
+pub(super) struct Publication {
+    pub(super) graph: contract::SourceGraph,
+    members: Vec<(PathBuf, PathBuf)>,
+    aliases: Vec<(PathBuf, PathBuf)>,
 }
 
-fn resolve_input(path: &Path) -> std::io::Result<PathBuf> {
-    match path.canonicalize() {
-        // An absent platform sibling still has a parent to check for containment.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
-                return Err(e);
-            };
-            Ok(dir.canonicalize()?.join(file))
+impl Publication {
+    pub(super) fn new(map: &contract::SourceMap) -> Self {
+        Self {
+            graph: map.publication_graph(),
+            members: Vec::new(),
+            aliases: Vec::new(),
         }
-        result => result,
     }
+
+    fn verify(&self) -> Result<(), Box<Diagnostic>> {
+        for (root, link) in self.members.iter().chain(&self.aliases) {
+            if link.canonicalize().as_ref().ok() != Some(root) {
+                return Err(invalid(
+                    "Workspace link changed during publication",
+                    "Rebuild with the original package links",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn bytes(&self, path: &Path, name: &str) -> Result<Vec<u8>, Box<Diagnostic>> {
+        let Some((root, relative)) = self.members.iter().find_map(|(root, link)| {
+            path.strip_prefix(link)
+                .ok()
+                .map(|relative| (root, relative))
+        }) else {
+            return provenance::read_input(path, name);
+        };
+        // Open the canonical tree without following replacement links.
+        let read = || -> std::io::Result<Vec<u8>> {
+            let dir = exact_filesystem::Directory::root(
+                root.to_str()
+                    .ok_or_else(|| exact_filesystem::refuse("Invalid workspace path"))?,
+                false,
+            )?;
+            let (parent, leaf) = dir.parent(&provenance::key(relative), false)?;
+            parent.read(&leaf)
+        };
+        read().map_err(|e| {
+            invalid(
+                format!("Cannot read input {name}: {e}"),
+                "Restore the linked package input",
+            )
+        })
+    }
+
+    fn admit_alias(&mut self, index: usize) -> Result<(), Box<Diagnostic>> {
+        let package = &self.graph.packages[index];
+        let outside = || {
+            invalid(
+                format!("Package `{}` is outside the app directory", package.name),
+                "Install it in the app or declare it as a direct dependency and symlink its \
+                 directory under the app's node_modules to a member of the same workspace",
+            )
+        };
+        let (root, _) = member(&self.members, &package.root).ok_or_else(outside)?;
+        // Match the written install to the canonical package the compiler read.
+        let suffix = Path::new("node_modules").join(&package.name);
+        let mut found = false;
+        for dir in self
+            .graph
+            .consulted
+            .iter()
+            .filter(|path| path.ends_with("package.json"))
+            .filter_map(|path| path.parent())
+            .filter(|dir| dir.ends_with(&suffix))
+        {
+            // The resolver also watches nearer installs that do not exist yet.
+            if !dir.is_symlink() && matches!(dir.join("package.json").try_exists(), Ok(false)) {
+                continue;
+            }
+            let target = dir.canonicalize().map_err(|_| outside())?;
+            if target != package.root {
+                // A different importer can have its own copy under the same name.
+                if self
+                    .graph
+                    .packages
+                    .iter()
+                    .any(|other| other.name == package.name && other.root == target)
+                {
+                    continue;
+                }
+                return Err(outside());
+            }
+            if !dir.starts_with(root) {
+                return Err(outside());
+            }
+            self.aliases.push((package.root.clone(), dir.to_owned()));
+            found = true;
+        }
+        if !found {
+            return Err(outside());
+        }
+        Ok(())
+    }
+
+    /// Keep the compiler's canonical watch paths. Only the publication copy uses
+    /// the installed names, for both receipt keys and development source ranges.
+    pub(super) fn installed_sources(
+        &mut self,
+        app: &Path,
+        map: &contract::SourceMap,
+    ) -> Result<Option<contract::SourceMap>, Box<Diagnostic>> {
+        let mut nested = Vec::new();
+        for (index, package) in self.graph.packages.iter().enumerate() {
+            if package.root.starts_with(app) {
+                continue;
+            }
+            if let Some(link) = package.workspace_link(app) {
+                self.members.push((package.root.clone(), link));
+            } else {
+                nested.push(index);
+            }
+        }
+        self.members
+            .sort_by_key(|(root, _)| std::cmp::Reverse(root.components().count()));
+        for index in nested {
+            self.admit_alias(index)?;
+        }
+        if self.members.is_empty() {
+            return Ok(None);
+        }
+        let graph = &mut self.graph;
+        let package_aliases = self.aliases.len();
+        let mut install = |path: &mut PathBuf, optional: bool| -> Result<bool, Box<Diagnostic>> {
+            if member(&self.members, path).is_none() {
+                return Ok(true);
+            }
+            let resolved = match path.canonicalize() {
+                Ok(resolved) => resolved,
+                // Absent lookup candidates belong only to the compiler's watch list.
+                Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(e) => return Err(invalid(e.to_string(), "Restore the linked package input")),
+            };
+            let (root, link) = member(&self.members, &resolved)
+                .filter(|_| {
+                    self.aliases[..package_aliases]
+                        .iter()
+                        .all(|(target, alias)| {
+                            !path.starts_with(alias) || resolved.starts_with(target)
+                        })
+                })
+                .ok_or_else(|| {
+                    invalid(
+                        "Invalid workspace input path",
+                        "Keep package inputs inside a linked workspace dependency",
+                    )
+                })?;
+            let installed = link.join(resolved.strip_prefix(root).unwrap());
+            if resolved != *path {
+                self.aliases.push((resolved, path.clone()));
+            }
+            *path = installed;
+            Ok(true)
+        };
+        for source in &mut graph.sources {
+            install(&mut source.path, false)?;
+        }
+        for mut path in std::mem::take(&mut graph.consulted) {
+            if install(&mut path, true)? {
+                graph.consulted.push(path);
+            }
+        }
+        let mut moves = self.members.clone();
+        moves.push((app.to_owned(), app.to_owned()));
+        let mut published = map.clone();
+        published
+            .relocate_sources_through(&moves)
+            .map_err(input_error(
+                "Keep sources inside the app or a linked workspace dependency",
+            ))?;
+        Ok(Some(published))
+    }
+}
+
+fn member<'a>(members: &'a [(PathBuf, PathBuf)], path: &Path) -> Option<&'a (PathBuf, PathBuf)> {
+    members.iter().find(|(root, _)| path.starts_with(root))
 }
 
 pub(super) struct Sources<'a> {
@@ -167,9 +283,11 @@ pub(super) fn read<'a>(
     map: &'a contract::SourceMap,
     manifest_bytes: &[u8],
     compiled_text: &BTreeMap<&'a Path, &str>,
-    graph: &'a contract::SourceGraph,
+    publication: &'a Publication,
     editable: bool,
 ) -> Result<Sources<'a>, Box<Diagnostic>> {
+    publication.verify()?;
+    let graph = &publication.graph;
     if !graph.errors.is_empty() {
         return Err(invalid(
             "The compiler source graph did not resolve",
@@ -208,7 +326,7 @@ pub(super) fn read<'a>(
         if let std::collections::btree_map::Entry::Vacant(input) = inputs.entry(name) {
             let bytes = match compiled_text.get(path) {
                 Some(text) => text.as_bytes().to_vec(),
-                None => provenance::read_input(path, input.key())?,
+                None => publication.bytes(path, input.key())?,
             };
             input.insert(bytes);
         }
@@ -222,10 +340,11 @@ pub(super) fn read<'a>(
         }
         let name = provenance::key(name).into_owned();
         if let std::collections::btree_map::Entry::Vacant(input) = inputs.entry(name) {
-            let bytes = provenance::read_input(path, input.key())?;
+            let bytes = publication.bytes(path, input.key())?;
             input.insert(bytes);
         }
     }
+    publication.verify()?;
     Ok(Sources {
         inputs,
         editable_inputs,

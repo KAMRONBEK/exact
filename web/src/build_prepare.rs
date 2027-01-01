@@ -169,9 +169,10 @@ pub(crate) fn prepare_for(
     let (plan, map) = source;
     let reading = census.edit_only.then(edit_timing::start).flatten();
     let manifest = build_inputs::admit(options, census, map, reading).map_err(|d| vec![*d])?;
-    let mut graph = map.publication_graph();
+    let mut publication = build_inputs::Publication::new(map);
     // Report source refusals before an invalid install, as for an in-app package.
-    let links = build_inputs::installed_sources(&app, map, &mut graph)
+    let links = publication
+        .installed_sources(&app, map)
         .map(|published| *installed = published);
     let map = installed.as_ref().unwrap_or(map);
     admission::account_sources(plan, map, &app, &manifest.0.json).map_err(|d| vec![*d])?;
@@ -202,7 +203,7 @@ pub(crate) fn prepare_for(
             plan,
             map,
             manifest,
-            &graph,
+            &publication,
             &mut lookup,
         )
     };

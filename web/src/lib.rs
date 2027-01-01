@@ -246,7 +246,7 @@ fn prepare_inner(
     compiled: &exact_plan::Plan,
     map: &contract::SourceMap,
     (admitted, manifest_bytes, title): (&contract::Manifest, &[u8], &str),
-    graph: &contract::SourceGraph,
+    publication: &build_inputs::Publication,
     resolve: &mut ResolveInput,
 ) -> Result<Prepared, Box<Diagnostic>> {
     use diagnostic::{input_error, invalid, refusal, INPUT};
@@ -281,7 +281,7 @@ fn prepare_inner(
         map,
         manifest_bytes,
         &compiled_text,
-        graph,
+        publication,
         census.paint.is_some(),
     )?;
     finish_edit(
@@ -418,7 +418,8 @@ fn prepare_inner(
     plan.locations = Some(&locations);
     #[cfg(test)]
     census.observe_routes(&mut plan);
-    census.length_stops = bindings::stops::Stops::collect(&plan, map, &graph.sources[0].path);
+    census.length_stops =
+        bindings::stops::Stops::collect(&plan, map, &publication.graph.sources[0].path);
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
