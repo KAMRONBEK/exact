@@ -549,10 +549,44 @@ pub(crate) fn record_source(
             .or_insert((params, result));
         return Ok(());
     }
-    let Some((have_params, have_result)) = ct.sources.get(source) else {
-        ct.sources.insert(source.to_string(), (params, result));
-        return Ok(());
+    let used = (params, result);
+    // The optional copy of a source and the source are one to the author.
+    let other = contract_syntax::other_copy(source);
+    if let Some(have) = ct.sources.get(&other) {
+        unified(
+            contract_syntax::copied_source(source).unwrap_or(source),
+            &as_declared(&other, have),
+            &as_declared(source, &used),
+            span,
+        )?;
+    }
+    let used = match ct.sources.get(source) {
+        Some(have) => unified(source, have, &used, span)?,
+        None => used,
     };
+    ct.sources.insert(source.to_string(), used);
+    Ok(())
+}
+
+/// A source's parameters and its answer.
+type Signature = (Vec<Ty>, Ty);
+
+/// The signature that the author declares for `source`, which can be an optional copy.
+fn as_declared(source: &str, (params, result): &Signature) -> Signature {
+    let result = match result {
+        Ty::Option(answer) if contract_syntax::copied_source(source).is_some() => answer,
+        _ => result,
+    };
+    (params.clone(), result.clone())
+}
+
+/// What two uses of `source` agree on.
+fn unified(
+    source: &str,
+    (have_params, have_result): &Signature,
+    (params, result): &Signature,
+    span: Span,
+) -> Result<Signature, TypeError> {
     if have_params.len() != params.len() {
         return err(
             "type-source-signature",
@@ -565,7 +599,7 @@ pub(crate) fn record_source(
         );
     }
     let mut unified = Vec::with_capacity(params.len());
-    for (i, (a, b)) in have_params.iter().zip(&params).enumerate() {
+    for (i, (a, b)) in have_params.iter().zip(params).enumerate() {
         match a.unify(b) {
             Some(u) => unified.push(u),
             None => {
@@ -577,7 +611,7 @@ pub(crate) fn record_source(
             }
         }
     }
-    let result = match have_result.unify(&result) {
+    let result = match have_result.unify(result) {
         Some(u) => u,
         None => {
             return err(
@@ -587,8 +621,7 @@ pub(crate) fn record_source(
             )
         }
     };
-    ct.sources.insert(source.to_string(), (unified, result));
-    Ok(())
+    Ok((unified, result))
 }
 
 /// A checked component file and the exact expansion its types describe.

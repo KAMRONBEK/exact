@@ -209,6 +209,7 @@ impl CompileSession {
             contract_overlays: self.contract_overlays.clone(),
             design_overlay: self.design_overlay.clone(),
             preview: None,
+            as_written: false,
             design_app: None,
             policy: self
                 .workspace_policy

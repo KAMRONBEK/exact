@@ -986,7 +986,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .map_or_else(String::new, |failure| {
                             (failure.http_reason)(&self.plan, row, &body)
                         });
-                    let message = format!("{source}: HTTP {status} from {origin}");
+                    let named = exact_plan::authored_source(source);
+                    let message = format!("{named}: HTTP {status} from {origin}");
                     let code = if matches!(target, WorkTarget::Mutation { .. })
                         && matches!(status, 502 | 504)
                         && reason.is_empty()

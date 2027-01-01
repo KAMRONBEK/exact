@@ -146,8 +146,18 @@ impl Ctx<'_> {
 impl Row {
     /// The key owns the request. The index only selects its answer from
     /// the family in current view order. Leave other loops unchanged.
-    pub(super) fn answer(&mut self, name: &str, fallback: Expr, span: crate::Span) -> Expr {
+    pub(super) fn answer(
+        &mut self,
+        name: &str,
+        shape: &crate::TypeExpr,
+        fallback: Expr,
+        span: crate::Span,
+    ) -> Expr {
         let index = self.index.get_or_insert_with(|| "@rowIndex".into());
+        if matches!(shape, crate::TypeExpr::Option(..)) {
+            let index = Expr::Ident(index.clone(), span);
+            return super::routes::optional_row_answer(name, index, shape, span);
+        }
         let at = Expr::Call(
             "at".into(),
             vec![
@@ -702,7 +712,8 @@ pub(super) fn lift(
 }
 
 fn row_refusal(r: &ResourceDecl) -> Option<String> {
-    let name = &r.name;
+    // `x@else` is the second source of `x`, which every row would ask again.
+    let name = r.name.split('@').next().unwrap_or(&r.name);
     if device_fact(r) {
         return Some(format!(
             "`{}` is shared by every row. Remove `when` from `{name}` and test the condition in the view.",
@@ -726,6 +737,7 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
     }
     if r.keep
         || r.pages.is_some()
+        || r.name != name
         || r.placeholder
             .as_ref()
             .is_some_and(|p| p.source != "empty" || !p.args.is_empty())

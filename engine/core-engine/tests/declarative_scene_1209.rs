@@ -9,6 +9,7 @@ use exact_engine_api::{
 use exact_plan::Plan;
 use exact_scene::Presentation;
 
+mod second_source;
 mod visit_inputs;
 
 struct Measured;

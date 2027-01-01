@@ -632,3 +632,55 @@ component Note:
     find_node(&mut engine, "note");
     assert!(engine.armed_deadline().is_none());
 }
+
+/// Each beat of a component's timer also counts in the root, which outlives the visit.
+#[test]
+fn the_timer_of_a_component_on_a_page_ends_with_the_visit() {
+    let mut engine = open(
+        r#"
+routes nav:
+  home "/" Home
+  timed "/timed" Timed
+component App:
+  state all = 0
+  action count:
+    all = all + 1
+  provide:
+    count = count
+  view:
+    main:
+      text `${all}` testId="all"
+      outlet
+component Home:
+  action start:
+    nav = push(nav, "/timed")
+  view:
+    button "Open" press=start testId="open"
+component Timed:
+  view:
+    column:
+      Clock()
+component Clock:
+  inject:
+    count: action
+  state beats = 0
+  action beat:
+    beats = beats + 1
+    count()
+  task clock mount:
+    every(1000, beat)
+  view:
+    text `${beats}` testId="seen"
+"#,
+        "/",
+        500.,
+    );
+    press(&mut engine, "open");
+    assert_eq!(after(&mut engine, 2), [2, 2]);
+    send(&mut engine, Event::Back);
+    let by_ms = Some(5000.);
+    send(&mut engine, Event::Clock { by_ms });
+    // A new visit starts at zero, and the root has counted no beat in between.
+    press(&mut engine, "open");
+    assert_eq!(after(&mut engine, 1), [1, 3]);
+}

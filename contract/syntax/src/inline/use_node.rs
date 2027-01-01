@@ -2,6 +2,7 @@
 
 use super::derives::expr_mentions_free;
 use super::*;
+use crate::normalize_vnext::fallback;
 use std::borrow::Cow;
 
 mod refusals;
@@ -782,6 +783,7 @@ fn prepare_use<'a>(
                     "id".into(),
                     r.span,
                 ),
+                &r.shape,
                 super::routes::zero_expr_for_type(&r.shape, r.placeholder.as_ref(), file, r.span),
                 r.span,
             );
@@ -823,6 +825,13 @@ fn prepare_use<'a>(
                 ctx.refuse("syntax-child-request-place", format!(
                     "route resource `{}` owns one request per visit: declare it without `keep` or a second `for`", r.name
                 ), r.span);
+                continue;
+            }
+            let second = r.placeholder.as_ref().filter(|p| p.source != "empty");
+            if let Some(p) = second.filter(|_| !fallback::left_whole(r, file)) {
+                ctx.refuse("syntax-child-request-place", format!(
+                    "`{}` on a route screen can show the answer of `{}` first only if `{}` is a declared `source` with one plain reply. Declare it, or write `else empty()`.", r.name, p.source, r.source
+                ), p.span);
                 continue;
             }
             ctx.visits
@@ -870,6 +879,7 @@ fn prepare_use<'a>(
                 &visits_expr,
                 &lifted_name,
                 entry_id.clone(),
+                &r.shape,
                 fallback.clone(),
                 r.span,
             );
@@ -878,6 +888,7 @@ fn prepare_use<'a>(
                 &visits_expr,
                 &lifted_name,
                 captured_id.clone(),
+                &r.shape,
                 fallback,
                 r.span,
             );
@@ -898,7 +909,7 @@ fn prepare_use<'a>(
         lifted_resources.row_operation = Some(Default::default());
         for r in &data_resources {
             let fallback = super::routes::zero_expr_for_type(&r.shape, None, file, r.span);
-            let answer = row.answer(&owned[&r.name], fallback, r.span);
+            let answer = row.answer(&owned[&r.name], &r.shape, fallback, r.span);
             child_subst.insert(r.name.clone(), answer.clone());
             captures.push((
                 Param {

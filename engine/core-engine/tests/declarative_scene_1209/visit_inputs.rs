@@ -127,13 +127,13 @@ fn separate_route_arms_cannot_share_input_slots() {
     assert!(Plan::decode(&plan.encode()).is_err());
 }
 
-fn present(engine: &mut CoreEngine) {
+pub(super) fn present(engine: &mut CoreEngine) {
     if let Some(rev) = engine.take_revision().unwrap() {
         ack(engine, &rev);
     }
 }
 
-fn post(engine: &mut CoreEngine, id: &str, text: Option<&str>) {
+pub(super) fn post(engine: &mut CoreEngine, id: &str, text: Option<&str>) {
     dispatch(engine, id, text);
     present(engine);
 }
@@ -165,7 +165,7 @@ fn lookup(engine: &mut CoreEngine, term: &str) -> exact_core_engine::Capability 
     request.capability
 }
 
-fn reply(body: &str) -> Reply {
+pub(super) fn reply(body: &str) -> Reply {
     Reply::Response {
         status: 200,
         headers: vec![],
@@ -478,7 +478,7 @@ fn edit_one_visit(source: &str) {
 }
 
 #[track_caller]
-fn assert_text(engine: &mut CoreEngine, id: &str, value: &str) {
+pub(super) fn assert_text(engine: &mut CoreEngine, id: &str, value: &str) {
     let Answered::Node(Some(node)) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
     else {
         panic!("missing {id}")

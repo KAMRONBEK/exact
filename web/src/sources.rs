@@ -629,7 +629,8 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         use std::fmt::Write;
         runtime.push_str("const refusalFields={__proto__:null");
         for row in &plan.refusals {
-            let name = quote(plan.str(plan.sources[row.source.0 as usize].name));
+            let name = plan.str(plan.sources[row.source.0 as usize].name);
+            let name = quote(exact_plan::authored_source(name));
             write!(runtime, ",[{name}]:\"").unwrap();
             // Keep field names distinct from the hooks in the request templates.
             for unit in plan.str(row.field).encode_utf16() {
@@ -1364,7 +1365,7 @@ pub(crate) fn scalar_row(
             None,
             Marks::of(plan, plan.str(row.source)),
         )?,
-        quote(plan.str(row.source)),
+        quote(exact_plan::authored_source(plan.str(row.source))),
         quote(plan.str(plan.fetches[source].origin))
     ))
 }
@@ -1433,7 +1434,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             app_reply(plan, row),
             Marks::of(plan, plan.str(row.source)),
         )?,
-        quote(plan.str(row.source))
+        quote(exact_plan::authored_source(plan.str(row.source)))
     ))
 }
 

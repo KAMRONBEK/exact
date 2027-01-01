@@ -208,3 +208,68 @@ component Detail:
       expect([await shown('home'), await shown('detail')]).toEqual(['visible,false', '']);
     }), 30000);
 }
+
+for (const placed of ['the root', 'a route screen']) {
+  test(`a second source stands in on ${placed} when the first one fails`, () =>
+    withBrowserApp('second-source', async (app, browser) => {
+      const owner = `
+  resource x = first() as shape string else second()
+  action again:
+    refresh x
+  view:
+    column:
+      text x testId="value"
+      text (failed(x) ? "failed" : pending(x) ? "loading" : "ready") testId="status"
+      text (failure(x)?.message ?? "") testId="why"
+      button "Again" press=again
+`;
+      const routes = `routes nav:
+  home "/" Home
+  other "/other" Other
+
+component App:
+  view:
+    main:
+      outlet
+component Other:
+  view:
+    text "Other"
+component Home:`;
+      writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.example.second', name: 'Second source'}}));
+      writeFileSync(join(app, 'app.contract'), `source first() -> string:
+  url "https://notes.example/first"
+source second() -> string:
+  url "https://notes.example/second"
+${placed === 'the root' ? 'component App:' : routes}${owner}`);
+      let failFirst, status = 500;
+      const asked = [], held = new Promise(resolve => { failFirst = resolve; });
+      const page = await publishedPage(app, join(app, 'site'), {
+        async newPage() {
+          const page = await browser.newPage();
+          await page.route('https://notes.example/**', async route => {
+            const name = new URL(route.request().url()).pathname.slice(1);
+            asked.push(name);
+            if (name === 'first') await held;
+            await route.fulfill({
+              status: name === 'first' ? status : 200,
+              headers: {'access-control-allow-origin': '*', 'content-type': 'application/json'},
+              body: JSON.stringify(name === 'first' ? 'Fresh' : 'Cached'),
+            });
+          });
+          return page;
+        },
+      });
+      const shown = (value, state) => until(() => page.evaluate(([value, state]) => {
+        const text = id => document.querySelector(`[data-testid="${id}"]`)?.textContent;
+        return text('value') === value && text('status') === state;
+      }, [value, state]), value + ', ' + state);
+      await shown('Cached', 'loading');
+      failFirst();
+      await shown('Cached', 'failed');
+      expect(await page.getByTestId('why').textContent()).toBe('first: HTTP 500 from https://notes.example');
+      status = 200;
+      await page.getByRole('button', {name: 'Again'}).click();
+      await shown('Fresh', 'ready');
+      expect(asked.sort()).toEqual(['first', 'first', 'second']);
+    }), 30000);
+}

@@ -39,6 +39,12 @@ pub const PICTURE: &str = "image/*";
 /// The request-template marker filled with the operation id at send time.
 pub const OPERATION_MARKER: &str = "{operation}";
 
+/// The name that the author gave `source`, for a message. The compiler ends the name of a copy of
+/// a declared source with `@optional` (LLP 1212).
+pub fn authored_source(source: &str) -> &str {
+    source.strip_suffix("@optional").unwrap_or(source)
+}
+
 impl crate::Plan {
     /// Whether the plan declares operations that survive interruption.
     pub fn has_kept_mutations(&self) -> bool {

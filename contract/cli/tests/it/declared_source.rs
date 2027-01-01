@@ -613,3 +613,110 @@ fn a_host_that_cannot_show_the_picture_of_a_source_refuses_it() {
         assert!(refusal.contains("`terminal` cannot show"), "{refusal}");
     }
 }
+
+/// A resource with a second source gets the same diagnostics as one without: none more, and none
+/// with a name that the author did not write.
+#[test]
+fn a_second_source_leaves_the_diagnostics_of_the_first_as_they_are() {
+    const ROOT: &str = r#"
+component App:
+  resource x = first("a") as shape string ELSE
+  view:
+    text x
+"#;
+    let root = |from: &str, to: &str| ROOT.replace(from, to);
+    let second_read = "ELSE\n  resource y = first(1) as shape string ELSE\n";
+    let plain_read = "ELSE\n  resource y = first(1) as shape string\n";
+    let after_plain = "  resource y = first(1) as shape string\n  resource x";
+    let conditions = "ELSE\n  requires !failed(x)\n  action again(x: string):\n    refresh x\n  always \"settles\":\n    expect !pending(x)\n  after \"again\" \"changes\":\n    expect x != \"\"\n";
+    let reload = "ELSE\n  action reload(x: string):\n    refresh x\n";
+    let sources = |line: &str| {
+        format!(
+            r#"source first(id: string) -> string:
+  url "https://notes.example/{{id}}"{line}
+source second() -> string:
+  url "https://notes.example/second"
+"#
+        )
+    };
+    let row = |read: &str, shown: &str| {
+        format!(
+            r#"
+component App:
+  view:
+    column:
+      for id in ["a"] key=id:
+        Row(id=id)
+component Row:
+  props:
+    id: string
+  resource x = {read} as shape string ELSE
+  view:
+    text {shown}
+"#
+        )
+    };
+    let screen = r#"
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  resource y = first(x) as shape string
+  resource x = first("a") as shape string ELSE
+  view:
+    text `${x}${y}`
+"#;
+    let files = super::diagnostics::App::new();
+    for (line, app, expected) in [
+        ("", root("ELSE\n", reload), None),
+        ("", root("\"a\"", "1"), Some("type-source-declared")),
+        ("", root("\"a\"", ""), Some("type-source-declared")),
+        (
+            "",
+            root("ELSE\n", second_read),
+            Some("type-source-signature"),
+        ),
+        (
+            "",
+            root("ELSE\n", plain_read),
+            Some("type-source-signature"),
+        ),
+        (
+            "",
+            root("  resource x", after_plain),
+            Some("type-source-signature"),
+        ),
+        ("", root("ELSE\n", conditions), None),
+        (
+            "\n  header \"X-Key\" \"{nope}\"",
+            root("", ""),
+            Some("source-line"),
+        ),
+        ("", screen.into(), Some("syntax-child-request-state")),
+        (
+            "",
+            row("first(id) with \"e\"", "x"),
+            Some("syntax-child-request-place"),
+        ),
+        (
+            "",
+            row("first(id)", "(x is Idle ? \"\" : x)"),
+            Some("syntax-child-request-place"),
+        ),
+    ] {
+        let [without, with] = ["", "else second()"].map(|second| {
+            let source = sources(line) + &app.replace("ELSE", second);
+            let path = files.write("app.contract", &source);
+            let found = contract::check_path(&path).diagnostics.into_iter();
+            found
+                .map(|e| (e.error.id, e.error.message))
+                .collect::<Vec<_>>()
+        });
+        let ids: Vec<_> = without.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, Vec::from_iter(expected));
+        assert_eq!(with, without);
+    }
+}

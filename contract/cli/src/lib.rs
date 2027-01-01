@@ -401,7 +401,7 @@ macro_rules! from_pass {
                 CompileError {
                     pass: $pass,
                     id: e.id.to_string(),
-                    message: e.message,
+                    message: contract_syntax::authored_message(e.message),
                     span: e.span,
                     file: None,
                     related: Box::new([]),
@@ -417,7 +417,7 @@ impl From<contract_analyze::AnalyzeError> for CompileError {
         Self {
             pass: "analyze",
             id: error.id.into(),
-            message: error.message,
+            message: contract_syntax::authored_message(error.message),
             span: error.span,
             file: None,
             related: error
