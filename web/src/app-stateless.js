@@ -12,7 +12,7 @@ function start() {
         decodeURI decodeURIComponent encodeURI encodeURIComponent TextEncoder TextDecoder URL
         URLSearchParams atob btoa structuredClone queueMicrotask console`.split(/\s+/));
       const root = globalThis;
-      const constructors = [Function, (async()=>{}).constructor, (function*(){}).constructor, (async function*(){}).constructor];
+      const constructors = [(()=>{}).constructor, (async()=>{}).constructor, (function*(){}).constructor, (async function*(){}).constructor];
       for (const ctor of constructors) Object.defineProperty(ctor.prototype, 'constructor', {value: undefined});
       const entropy = random ? Object.freeze({
         randomUUID: crypto.randomUUID?.bind(crypto),
