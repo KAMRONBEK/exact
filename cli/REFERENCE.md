@@ -6075,6 +6075,13 @@ Its result, when it passes:
     "bootstrap": {
       "type": "string"
     },
+    "next_sequence": {
+      "description": "The first sequence of a release under new release keys. It assumes that the signing machine signed none above release/sequence in the keys folder. Null if the keys stay, if the root opens none above theirs, or if release/sequence is not above the targets_seq_floor in delivery.json, as before the first release.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "release_files": {
       "items": {
         "type": "string"
@@ -6088,7 +6095,8 @@ Its result, when it passes:
   "required": [
     "bootstrap",
     "root_version",
-    "release_files"
+    "release_files",
+    "next_sequence"
   ],
   "type": "object"
 }
@@ -6099,7 +6107,7 @@ Its result, when it passes:
 ```text
 exact sign: Sign an update manifest offline.
 
-Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> --sequence <integer> --commit <string>
+Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> [--sequence <integer>] --commit <string>
 
 Reserve the sequence. Write update.json beside the manifest.
 
@@ -6109,7 +6117,7 @@ Arguments:
   --keys <string>  required. Release keys folder.
   --bootstrap <path>  required. Bundled delivery.json.
   --sha256 <string>  required. Approved SHA-256 in lowercase hex.
-  --sequence <integer>  required. Above the last signed value.
+  --sequence <integer>  optional. Default: the next one.
   --commit <string>  required. Source revision.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -6153,7 +6161,7 @@ Target: none.
 Optional arguments:
   --against <string>  iOS --check RECORD_SHA256:EXECUTABLE or Mac .app.
   --keys <string>  Release keys folder.
-  --sequence <integer>  Next sequence.
+  --sequence <integer>  Default: the next.
   --commit <string>  Source revision.
   --set <path>  Release set JSON.
   --ios-build <string>  Prepared iOS update. Use RECORD_SHA256:EXECUTABLE.

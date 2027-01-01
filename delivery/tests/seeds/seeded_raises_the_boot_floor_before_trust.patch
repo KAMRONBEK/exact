@@ -1,0 +1,19 @@
+--- a/delivery/src/store.rs
++++ b/delivery/src/store.rs
+@@ -1007,13 +1007,13 @@
+         before: &TrustState,
+         next: &TrustState,
+     ) -> Result<()> {
+-        if before != next {
+-            self.write_trust(next)?;
+-        }
+         if boot.root_floor < next.root_version || boot.targets_floor < next.targets_seq_floor {
+             boot.root_floor = boot.root_floor.max(next.root_version);
+             boot.targets_floor = boot.targets_floor.max(next.targets_seq_floor);
+             self.write_boot(boot)?;
++        }
++        if before != next {
++            self.write_trust(next)?;
+         }
+         Ok(())
+     }

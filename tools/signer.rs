@@ -16,7 +16,7 @@ fn main() -> signing::Result<()> {
             roots::renew(Path::new(dir), Path::new(bootstrap), Default::default(), now).map(drop)
         }
         [op, dir, bootstrap, manifest, digest, seq, commit] if op == "sign" => {
-            sign(Path::new(dir), Path::new(bootstrap), Path::new(manifest), digest, seq.parse()?, commit, now).map(drop)
+            sign(Path::new(dir), Path::new(bootstrap), Path::new(manifest), digest, Some(seq.parse()?), commit, now).map(drop)
         }
         _ => Err("Use keys NEW_DIRECTORY CONFIG.json, renew DIRECTORY delivery.json or sign RELEASE_DIRECTORY delivery.json manifest.json SHA256 SEQUENCE COMMIT".into()),
     }

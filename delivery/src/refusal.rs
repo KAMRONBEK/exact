@@ -14,7 +14,7 @@ pub enum RefusedReason {
     Network,
     /// The metadata is not one the installed keys vouch for now.
     Signature,
-    /// The release is not newer than what is installed.
+    /// The release is not newer than what is installed, or the root does not open its sequence.
     Sequence,
     /// The release needs something this binary lacks.
     Incompatible,
@@ -65,6 +65,7 @@ impl Refusal {
             Error::Trust(error) => match error {
                 TrustError::TimestampRollback { .. }
                 | TrustError::TargetsRollback { .. }
+                | TrustError::SequenceRange { .. }
                 | TrustError::ImmutableConflict { .. } => Sequence,
                 TrustError::Oversized { .. }
                 | TrustError::Malformed { .. }
@@ -196,7 +197,9 @@ impl Delivery {
 
     fn refused_sequence(&self, error: &Error, metadata: &SignedUpdateMetadata) -> Option<u64> {
         match error {
-            Error::Trust(TrustError::TargetsRollback { seq, .. }) => Some(*seq),
+            Error::Trust(
+                TrustError::TargetsRollback { seq, .. } | TrustError::SequenceRange { seq, .. },
+            ) => Some(*seq),
             Error::Trust(
                 TrustError::TimestampRollback { seq, .. } | TrustError::ImmutableConflict { seq },
             ) => {

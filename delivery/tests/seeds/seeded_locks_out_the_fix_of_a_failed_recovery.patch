@@ -1,0 +1,11 @@
+--- a/delivery/src/store.rs
++++ b/delivery/src/store.rs
+@@ -1202,7 +1202,7 @@
+             }
+         }
+         // An active release that failed twice and could not be replaced will not become a recovery.
+-        let failed = !boot.stable && boot.failed_recovery.is_some();
++        let failed = false;
+         if older || failed || reads_both(self.embedded, current, candidate.writes) {
+             Ok(None)
+         } else {

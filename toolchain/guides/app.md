@@ -259,7 +259,7 @@ wrote, so the result builds again. Then:
    release keys that are in use, in case an earlier copy was missed.
 3. Publish a release with a higher sequence, even if the app did not change.
    If `exact sign` already signed under the old root, repeat step 2. Put the
-   manifest in a new output folder and sign again with a higher sequence.
+   manifest in a new output folder and sign again without `--sequence`.
    The first attempt wrote `update.json` and reserved its sequence.
 
 Keep passing the `delivery.json` of the shipped binary to `--bootstrap` or
@@ -276,7 +276,7 @@ commands so the check includes the previous release.
 exact push macos --check --against ../installed/Notes.app \
   --keys ../private/notes/release --out ../origin
 exact push macos --against ../installed/Notes.app \
-  --keys ../private/notes/release --sequence 4 --commit "$revision" --out ../origin
+  --keys ../private/notes/release --commit "$revision" --out ../origin
 ```
 
 These options to `exact keys renew` change what the root allows.
@@ -284,9 +284,8 @@ These options to `exact keys renew` change what the root allows.
 - `--new-root-key` replaces the root key. The new one is `root.<version>.pk8`.
   Keep it offline. Renewals no longer need the old key.
 - `--new-release-keys` replaces the keys in the release directory, for example
-  after one leaked. Releases under the new root need the new key files.
-  An app trusts the leaked key until it takes the renewal, so publish soon, with
-  a sequence above any that the other holder of the key used.
+  after one leaked. Releases under the new root need the new key files. See
+  [replace a stolen release key](#replace-a-stolen-release-key).
 - `--signed-head` changes to signing for up to 30 days, for a static origin.
 
 Back up `roots.json` with the root key. It lists every public root of the app,
@@ -303,11 +302,77 @@ names the apps that have fallen behind and need a new binary. If `roots.json`
 reaches 256 KiB, the command drops the oldest roots that have run out and that
 no release can lead on from, and says which.
 
+### Replace a stolen release key
+
+Whoever has a release key can sign an update with a sequence far above yours.
+The root limits how far: under root version `v`, an app takes no sequence from
+`(v + 1) × 2^40` on, so a stolen key cannot use up the sequences of the next
+root. On the machine with the root key, renew the root with new release keys:
+
+```sh
+exact keys renew ../my-app/delivery.json --keys ../private/notes --new-release-keys
+```
+
+Do the three steps of [the renewal](#renew-the-root). When you sign the release,
+leave out `--sequence`:
+
+```sh
+exact sign next/manifest.json --keys ../private/notes/release \
+  --bootstrap delivery.json --sha256 "$approved_sha256" --commit "$revision"
+```
+
+If this is root 2, the release gets sequence 2199023255552, which is `2 × 2^40`.
+That is above everything that the old key can sign for an app, so every
+installed app takes it at its next check. The renewal prints the number if the
+keys folder also has the `release/sequence` file of the signing machine.
+
+- Publish soon. An app trusts the old key until it takes this release.
+- An app that already runs an update from the stolen key starts yours at the
+  next launch, not while it is open.
+- An app never goes back from this release to an update with a lower range of
+  sequences, because the stolen key can have signed it. If this release fails
+  twice, the app starts the release in its binary. If that one cannot read the
+  saved data, the app has nothing to go back to. It keeps trying this release
+  and takes your next one from the third launch on. `exact sign` warns when it
+  signs the first release of a range, so test that one on the shipped binary.
+- Binaries built before this limit existed take the same release, but can go
+  back to the update from the stolen key if yours fails. If that key signed a
+  sequence above yours, they refuse yours and need a new binary with a `channel`
+  or `domain` of its own.
+
+### Choose a sequence
+
+Leave out `--sequence`. `exact sign` and `exact push macos` then take the number
+after the last one, or the first of a new range when the release keys were
+replaced. They refuse a number that installed apps would not take and say which
+ones are open. Small numbers and Unix milliseconds fit under root 1. Unix
+microseconds, and a date written as `20270101120000`, do not.
+
+If your stream already has such numbers, name the last one in the app's
+`delivery.json` and ship a new binary before the next update:
+
+```json
+"targets_seq_floor": 20270101120000
+```
+
+The binary is trusted to say this, so its apps take sequences up to the end of
+the range that holds the number, and the signer goes on from there. To sign for
+a binary that you shipped earlier, pass a copy of its `delivery.json` with the
+same line to `--bootstrap`. New release keys open no higher range for such a
+stream until the root version passes it. After a stolen key,
+`exact keys renew --new-release-keys` therefore prints the `targets_seq_floor`
+for a new binary.
+
+The signer takes no sequence above 9007199254740991, which is 2^53 − 1, because
+the web and the prepared updates for Linux take none. That is enough for 8,191
+root versions.
+
 ### Sign an update
 
 Prepare the manifest and blobs described below. Sign an initial recovery
-snapshot of the embedded generation with sequence 1. For a successor,
-use the digest approved by `exact push --check` and a higher sequence.
+snapshot of the embedded generation first. It gets sequence 1. For a successor,
+use the digest approved by `exact push --check`.
+The signer [chooses the sequence](#choose-a-sequence).
 Supply the source revision that produced the manifest and the build’s
 `delivery.json`. For the recovery snapshot, compute the SHA-256 of the
 reviewed manifest bytes and use it as `approved_sha256`.
@@ -315,7 +380,7 @@ reviewed manifest bytes and use it as `approved_sha256`.
 ```sh
 exact sign next/manifest.json --keys ../private/notes/release \
   --bootstrap delivery.json --sha256 "$approved_sha256" \
-  --sequence 2 --commit "$revision"
+  --commit "$revision"
 ```
 
 Both `exact sign` and `exact push macos` follow the newest root. By default,
@@ -325,8 +390,8 @@ expires no later than the root.
 
 The signer checks the manifest bytes, verifies the signed result against
 the build and writes `next/update.json` beside the manifest. It refuses
-to overwrite a file. If writing fails after reserving a sequence, use a
-higher one.
+to overwrite a file. If writing fails after a sequence was reserved, sign
+again. The release then gets the next one.
 Keep the private keys and sequence file together on the signing machine.
 Stage the update to check its blobs and compatibility before publishing.
 
@@ -411,7 +476,7 @@ has sequence 1. Use the revision that produced the edit for `revision`.
 ```sh
 exact push macos --against ../shipped/Acme.app --check
 exact push macos --against ../shipped/Acme.app \
-  --keys ../private/acme/release --sequence 2 --commit "$revision" --out ../origin
+  --keys ../private/acme/release --commit "$revision" --out ../origin
 ```
 
 After [renewing the root](#renew-the-root), add `--keys ../private/acme/release`

@@ -1,0 +1,11 @@
+--- a/trust/src/verify.rs
++++ b/trust/src/verify.rs
+@@ -518,7 +518,7 @@
+                                 .iter()
+                                 .all(|k| !epoch_keys.iter().any(|ek| ek == &k.key_id))
+                     });
+-            let effective_ts_floor = if disjoint_epoch {
++            let effective_ts_floor = if false && disjoint_epoch {
+                 0
+             } else {
+                 state.timestamp_seq_floor

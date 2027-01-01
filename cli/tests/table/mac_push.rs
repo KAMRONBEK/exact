@@ -40,6 +40,43 @@ fn serve_one(listener: &TcpListener, files: &BTreeMap<String, Vec<u8>>, corrupt:
     }
 }
 
+/// A published release that the release key of root 1 signed with a sequence root 1 does not open.
+fn beyond_the_range(dir: &std::path::Path, root: &exact_trust::RootMetadata) -> Vec<u8> {
+    use exact_trust::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let manifest = json!({
+        "target":"macos-arm64", "runtime_abi":1, "plan_format":7, "grants":[],
+        "linked_capabilities":[], "schema":{"min_read":1, "max_read":1, "writes":1}, "assets":{}
+    })
+    .to_string();
+    let targets = serialize_targets(&TargetsMetadata {
+        domain: root.domain.clone(),
+        channel: root.channel.clone(),
+        sequence: 3 << 40,
+        issued_at: root.issued_at,
+        expires_at: root.issued_at + 3600,
+        target: "macos-arm64".into(),
+        commit: "stolen".into(),
+        manifest_sha256: sha256_bytes(manifest.as_bytes()),
+        manifest_bytes: manifest.len() as u64,
+        core_sha256: None,
+        qualification_sha256: None,
+    });
+    let key = fs::read(dir.join("private/release/targets.pk8")).unwrap();
+    let key = Ed25519KeyPair::from_pkcs8(&key).unwrap();
+    let signature = SignatureEntry {
+        key_id: key_id(key.public_key().as_ref().try_into().unwrap()),
+        signature: key.sign(targets.as_bytes()).as_ref().try_into().unwrap(),
+    };
+    let targets = encode_envelope(&targets, &[signature]);
+    json!({"root_chain":[], "targets":targets, "manifest":manifest})
+        .to_string()
+        .into_bytes()
+}
+
+/// The first sequence of root 2, whose release keys are new.
+const FIRST: u64 = 2 << 40;
+
 #[test]
 #[ignore = "builds Mac releases and runs the installed app against a loopback origin"]
 fn mac_push() {
@@ -71,9 +108,9 @@ component App:
   resource reply = answer() as shape number
   view:
     column:
-      if release.refusedReason == "content" && release.refusedSeq == 2:
+      if release.refusedReason == "content" && release.refusedSeq == {FIRST}:
         text `Refused ${{release.refusedReason}} ${{release.refusedSeq}}` testId="refusal"
-      if release.refusedReason == "incompatible" && release.refusedSeq == 2:
+      if release.refusedReason == "incompatible" && release.refusedSeq == {FIRST}:
         text `Incompatible ${{release.refusedSeq}}` testId="incompatible"
       if release.staged:
         text `Selected ${{release.refusedReason}}-${{release.refusedSeq}}` testId="selected"
@@ -116,6 +153,7 @@ component App:
     let mut shipped: exact_delivery::DeliveryBootstrap =
         serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     shipped.root_text = old.root_text;
+    let (_, first_root) = exact_trust::parse_root(shipped.root_text.as_bytes()).unwrap();
     let installed = serde_json::to_vec(&shipped).unwrap();
     fs::write(&file, &installed).unwrap();
     assert!(Command::new("/usr/bin/python3")
@@ -145,11 +183,11 @@ component App:
     );
 
     let head = dir.join("origin/update.json");
-    let publish = |sequence: u32, against: &str| {
+    let publish = |sequence: u64, against: &str| {
         run(
             &format!(
                 "push macos --against {against} --keys private/release \
-                 --commit release-{sequence} --sequence {sequence} --out origin"
+                 --commit release-{sequence} --out origin"
             ),
             true,
         );
@@ -158,6 +196,7 @@ component App:
         assert!(update["timestamp"].is_null());
         let (_, targets) =
             exact_trust::parse_targets(update["targets"].as_str().unwrap().as_bytes()).unwrap();
+        assert_eq!(targets.sequence, sequence);
         assert_eq!(
             targets.expires_at - targets.issued_at,
             exact_trust::DEFAULT_SIGNED_HEAD_MAX_AGE
@@ -185,7 +224,9 @@ component App:
     let why = format!("{:?}", refused.findings);
     assert!(why.contains("padding-top") && why.contains("Text"), "{why}");
     run("build macos --release --out other", true);
-    let unlinked = publish(2, "other/Reader.app");
+    fs::create_dir_all(dir.join("origin/blobs")).unwrap();
+    fs::write(&head, beyond_the_range(dir, &first_root)).unwrap();
+    let unlinked = publish(FIRST, "other/Reader.app");
     assert_eq!(
         fs::read(resources.join("delivery.json")).unwrap(),
         installed
@@ -230,7 +271,7 @@ component App:
         failed
             .as_array()
             .unwrap()
-            .contains(&json!("Refused content 2")),
+            .contains(&json!(format!("Refused content {FIRST}"))),
         "{failed}"
     );
     let first = serve(
@@ -240,7 +281,10 @@ component App:
         false,
     );
     assert!(
-        first.as_array().unwrap().contains(&json!("Incompatible 2")),
+        first
+            .as_array()
+            .unwrap()
+            .contains(&json!(format!("Incompatible {FIRST}"))),
         "{first}"
     );
     assert!(first.as_array().unwrap().contains(&json!("Before 1")));
@@ -260,7 +304,7 @@ component App:
         );
     };
     check();
-    let valid = publish(3, "installed/Reader.app");
+    let valid = publish(FIRST + 1, "installed/Reader.app");
     let published = fs::read(&head).unwrap();
     let restored = serve(
         &valid,
@@ -296,7 +340,7 @@ component App:
     edit("Later", 4, r#" title="Tip""#);
     let refused = run(
         "push --against installed/Reader.app/Contents/Resources/delivery.json \
-         --keys private/release --commit fourth --sequence 4 --out origin",
+         --keys private/release --commit fourth --out origin",
         false,
     );
     let reason = format!("{:?}", refused.findings);
@@ -307,13 +351,13 @@ component App:
     assert_eq!(fs::read(&head).unwrap(), published);
     assert_eq!(
         fs::read_to_string(dir.join("private/release/sequence")).unwrap(),
-        "3"
+        (FIRST + 1).to_string()
     );
 
     renew("");
     edit("Renewed", 4, "");
     check();
-    let next = publish(4, "installed/Reader.app");
+    let next = publish(FIRST + 2, "installed/Reader.app");
     let update: Value = serde_json::from_slice(&fs::read(&head).unwrap()).unwrap();
     assert_eq!(update["root_chain"].as_array().unwrap().len(), 2);
     let staged = serve(
@@ -428,7 +472,7 @@ fn restart(cancel: bool) {
     run("check macos");
     run("build macos --release --out installed");
     fs::write(dir.join("app.contract"), source.replace("Before", "After")).unwrap();
-    run("push macos --against installed/Reader.app --keys private/release --commit second --sequence 2 --out origin");
+    run("push macos --against installed/Reader.app --keys private/release --commit second --out origin");
     let mut files = BTreeMap::from([(
         "/update.json".to_owned(),
         fs::read(dir.join("origin/update.json")).unwrap(),

@@ -1,8 +1,9 @@
 //! Pure zero-IO chained-root release trust verification state machine (LLP 1193 D1).
 use crate::{
-    parse_root, parse_targets, parse_timestamp, sha256_bytes, Ed25519Verifier, Envelope,
-    FreshnessPolicy, RoleKeys, RootMetadata, TargetsMetadata, TrustError, TrustState,
-    CLOCK_SKEW_SECS, DEFAULT_SIGNED_HEAD_MAX_AGE, MAX_ROOT_STEPS, MAX_SIGS_PER_ROLE,
+    last_range, parse_root, parse_targets, parse_timestamp, range_start, sequence_range,
+    sha256_bytes, Ed25519Verifier, Envelope, FreshnessPolicy, RoleKeys, RootMetadata,
+    TargetsMetadata, TrustError, TrustState, CLOCK_SKEW_SECS, DEFAULT_SIGNED_HEAD_MAX_AGE,
+    MAX_ROOT_STEPS, MAX_SIGS_PER_ROLE,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,12 +18,26 @@ pub struct VerificationCounts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VerifierPolicy {
     pub max_sig_checks_per_role: usize,
+    /// `targets_seq_floor` of the app's binary. With it, the root version limits the release
+    /// sequence ([`last_range`]). The toolchain's ledger counts without gaps and has no limit.
+    pub app_floor: Option<u64>,
+}
+
+impl VerifierPolicy {
+    /// The policy of app delivery.
+    pub fn app(embedded_floor: u64) -> Self {
+        Self {
+            app_floor: Some(embedded_floor),
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for VerifierPolicy {
     fn default() -> Self {
         Self {
             max_sig_checks_per_role: MAX_SIGS_PER_ROLE,
+            app_floor: None,
         }
     }
 }
@@ -617,6 +632,15 @@ fn verify_release_parts(
             seq: targets_meta.sequence,
             floor: state.targets_seq_floor,
         });
+    }
+    if let Some(embedded) = policy.app_floor {
+        let last = last_range(current_root.version, embedded);
+        if sequence_range(targets_meta.sequence) > last {
+            return Err(TrustError::SequenceRange {
+                seq: targets_meta.sequence,
+                end: range_start(last.saturating_add(1)).unwrap_or(u64::MAX),
+            });
+        }
     }
     let initialized = state.targets_seq_floor > 0 || state.targets_sha256 != [0u8; 32];
     if initialized

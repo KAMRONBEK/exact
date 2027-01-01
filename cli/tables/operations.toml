@@ -2790,7 +2790,7 @@ side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["sign.refused"]
-output = '''{"type":"object","required":["bootstrap","root_version","release_files"],"properties":{"bootstrap":{"type":"string"},"root_version":{"type":"integer"},"release_files":{"type":"array","items":{"type":"string"}}},"additionalProperties":false}'''
+output = '''{"type":"object","required":["bootstrap","root_version","release_files","next_sequence"],"properties":{"bootstrap":{"type":"string"},"root_version":{"type":"integer"},"release_files":{"type":"array","items":{"type":"string"}},"next_sequence":{"type":["integer","null"],"description":"The first sequence of a release under new release keys. It assumes that the signing machine signed none above release/sequence in the keys folder. Null if the keys stay, if the root opens none above theirs, or if release/sequence is not above the targets_seq_floor in delivery.json, as before the first release."}},"additionalProperties":false}'''
 
 [[operation]]
 verb = "sign"
@@ -2803,7 +2803,7 @@ args = [
   { name = "keys", type = "string", required = true, help = "Release keys folder." },
   { name = "bootstrap", type = "path", required = true, help = "Bundled delivery.json." },
   { name = "sha256", type = "string", required = true, help = "Approved SHA-256 in lowercase hex." },
-  { name = "sequence", type = "integer", required = true, min = 1, max = 9223372036854775807, help = "Above the last signed value." },
+  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Default: the next one." },
   { name = "commit", type = "string", required = true, help = "Source revision." },
 ]
 side_effects = ["writes-files"]
@@ -2828,7 +2828,7 @@ flags = [
 args = [
   { name = "against", type = "string", required = false, omit_if_absent = true, help = "iOS --check RECORD_SHA256:EXECUTABLE or Mac .app." },
   { name = "keys", type = "string", required = false, omit_if_absent = true, help = "Release keys folder." },
-  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Next sequence." },
+  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Default: the next." },
   { name = "commit", type = "string", required = false, omit_if_absent = true, help = "Source revision." },
   { name = "set", type = "path", required = false, help = "Release set JSON." },
   { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Prepared iOS update. Use RECORD_SHA256:EXECUTABLE." },

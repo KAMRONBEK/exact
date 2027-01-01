@@ -4,6 +4,7 @@
 
 mod origin;
 mod parse;
+mod range;
 mod verify;
 
 pub use origin::valid_origin_url;
@@ -11,6 +12,7 @@ pub use parse::{
     encode_envelope, parse_envelope, parse_root, parse_targets, parse_timestamp, serialize_root,
     serialize_targets, serialize_timestamp, Envelope, SignatureEntry,
 };
+pub use range::{last_range, range_start, sequence_range, MAX_SEQUENCE};
 pub use verify::{
     verify_embedded_root, verify_release, verify_root_chain, verify_root_self_signature,
     verify_update, UpdateError, VerificationCounts, VerifiedOutcome, VerifiedRoot, VerifierPolicy,
@@ -265,6 +267,11 @@ pub enum TrustError {
     TargetsRollback {
         seq: u64,
         floor: u64,
+    },
+    /// The root does not open this sequence yet. `end` is the first one that it does not open.
+    SequenceRange {
+        seq: u64,
+        end: u64,
     },
     ImmutableConflict {
         seq: u64,

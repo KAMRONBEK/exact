@@ -11,8 +11,8 @@ use crate::{
     Generation, QuarantinedRelease, ReleaseId, Result, Schema, SignedUpdate,
 };
 use exact_trust::{
-    sha256_bytes, verify_release, verify_root_chain, FreshnessPolicy, RingEd25519Verifier,
-    TrustState,
+    sequence_range, sha256_bytes, verify_release, verify_root_chain, FreshnessPolicy,
+    RingEd25519Verifier, TrustState, VerifierPolicy,
 };
 use std::fs;
 use std::io::{self, Read};
@@ -411,7 +411,7 @@ impl Delivery {
             update.timestamp,
             update.targets,
             &verifier,
-            Default::default(),
+            self.release_policy(),
         )
         .map_err(Error::Trust)?;
         // The disk can fill before the verified sequence reaches the trust record.
@@ -467,7 +467,7 @@ impl Delivery {
             }
             None
         } else {
-            self.check_migration(&before, schema, schema_version)?
+            self.check_migration(&before, id, schema, schema_version)?
         };
         let (_lock, boot, _) = self.lock_boot(Some(schema_version))?;
         if boot.quarantine != count || !boot.same_recovery(&before) {
@@ -689,7 +689,7 @@ impl Delivery {
         let fallback = if repair {
             None
         } else {
-            self.check_migration(&before, manifest.schema, schema_version)?
+            self.check_migration(&before, id, manifest.schema, schema_version)?
         };
         let (_lock, mut boot, _) = self.lock_boot(Some(schema_version))?;
         if boot.quarantine != count || !boot.same_recovery(&before) {
@@ -717,7 +717,7 @@ impl Delivery {
             signed.timestamp.as_deref(),
             &signed.targets,
             &RingEd25519Verifier,
-            Default::default(),
+            self.release_policy(),
         )
         .map_err(Error::Trust)?;
         if verified.next_state != trust {
@@ -870,6 +870,10 @@ impl Delivery {
         ))
     }
 
+    fn release_policy(&self) -> VerifierPolicy {
+        VerifierPolicy::app(self.bootstrap.targets_seq_floor)
+    }
+
     fn boot_record(&self) -> Result<BootRecord> {
         record::read_boot(&self.root, self.owner)?.ok_or(Error::LaunchRecord)
     }
@@ -907,9 +911,18 @@ impl Delivery {
                     got: root.version,
                 }));
             }
-            // A binary upgrade carries the timestamp floor into the embedded root's epoch.
-            if let Some(keys) = &mut trust.timestamp_floor_keys {
-                keys.extend(root.timestamp.keys.into_iter().map(|key| key.key_id));
+            // A root that shares a timestamp key with the floor's epoch joins it. After any other
+            // root the next release starts a new epoch, as it does when the root arrives online.
+            let joins = |held: &Vec<String>| {
+                let mut ids = root.timestamp.keys.iter().map(|key| &key.key_id);
+                ids.any(|id| held.contains(id))
+            };
+            if let Some(keys) = trust
+                .timestamp_floor_keys
+                .as_mut()
+                .filter(|held| joins(held))
+            {
+                keys.extend(root.timestamp.keys.iter().map(|key| key.key_id.clone()));
                 keys.sort_unstable();
                 keys.dedup();
                 if keys.len() > 4 * exact_trust::MAX_ROLE_KEYS {
@@ -1159,6 +1172,7 @@ impl Delivery {
     fn check_migration(
         &self,
         boot: &BootRecord,
+        id: ReleaseId,
         candidate: Schema,
         current: u32,
     ) -> Result<Option<(Release, record::Lock)>> {
@@ -1170,15 +1184,26 @@ impl Delivery {
                 "candidate must read current state and may not regress its schema",
             ));
         }
+        // A stolen key can have signed a release of another range, also the running one. The
+        // candidate never falls back to it, and is not refused for the lack of it either.
+        let range = sequence_range(id.sequence);
         let active = boot.active.filter(|_| boot.stable);
+        let mut older = false;
         for release in active.iter().chain(&boot.healthy) {
-            if reads_both(release.schema, current, candidate.writes) {
-                if let Ok(pin) = self.verify_recovery(*release) {
-                    return Ok(Some((*release, pin)));
-                }
+            if !reads_both(release.schema, current, candidate.writes) {
+                continue;
+            }
+            if release.range() != range {
+                // Its files are not checked. Nobody publishes that range any more, so a lost blob
+                // would lock the recovery release out for good.
+                older = true;
+            } else if let Ok(pin) = self.verify_recovery(*release) {
+                return Ok(Some((*release, pin)));
             }
         }
-        if reads_both(self.embedded, current, candidate.writes) {
+        // An active release that failed twice and could not be replaced will not become a recovery.
+        let failed = !boot.stable && boot.failed_recovery.is_some();
+        if older || failed || reads_both(self.embedded, current, candidate.writes) {
             Ok(None)
         } else {
             Err(Error::Schema(

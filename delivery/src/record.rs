@@ -1,5 +1,7 @@
 use crate::{ActiveRelease, BlobDigest, Error, ReleaseId, Result, Schema};
-use exact_trust::{TrustState, MAX_ROLE_KEYS, ROOT_LIMIT, TARGETS_LIMIT, TIMESTAMP_LIMIT};
+use exact_trust::{
+    sequence_range, TrustState, MAX_ROLE_KEYS, ROOT_LIMIT, TARGETS_LIMIT, TIMESTAMP_LIMIT,
+};
 use same_file::Handle;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
@@ -26,6 +28,12 @@ pub(crate) struct Release {
     pub envelope_bytes: u64,
     #[serde(rename = "ml")]
     pub manifest_bytes: u64,
+}
+
+impl Release {
+    pub fn range(&self) -> u64 {
+        sequence_range(self.id.sequence)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -294,6 +302,9 @@ pub(crate) fn read_boot(root: &Path, owner: [u8; 32]) -> Result<Option<BootRecor
     file.read_exact(&mut bytes)?;
     let mut boot: BootRecord = serde_json::from_slice(&bytes)?;
     boot.targets_floor = boot.targets_floor();
+    // A host without the rule for ranges can have kept a release of an older one.
+    let range = boot.active.map(|active| active.range());
+    boot.healthy = boot.healthy.filter(|held| Some(held.range()) == range);
     if boot.owner != owner {
         return Err(Error::StoreOwner);
     }
@@ -304,7 +315,18 @@ pub(crate) fn write(path: &Path, value: &impl Serialize) -> Result<()> {
     write_bytes(path, &serde_json::to_vec(value)?)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many more writes of this thread reach the disk before the process counts as stopped.
+    pub(crate) static WRITES_LEFT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
 pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    #[cfg(test)]
+    if let Some(left) = WRITES_LEFT.get() {
+        let left = left.checked_sub(1);
+        WRITES_LEFT.set(Some(left.ok_or(io::Error::other("stopped"))?));
+    }
     let dir = path.parent().expect("store file has a parent");
     let mut temp = NamedTempFile::new_in(dir)?;
     temp.write_all(bytes)?;

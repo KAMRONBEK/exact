@@ -520,7 +520,17 @@ function timestampAdvance(st, root, tsSeq, tsSha) {
   return { seq: tsSeq, sha: tsSha, keys: legacy ? null : unionKeys(base, ids) };
 }
 
-function checkTargetsFloor(st, seq, targetsSha) {
+// The range of 2^40 sequences that holds `seq`. Root version v opens range v and those below it,
+// so whoever steals a release key cannot use up the sequences of the next root. Sequences stay
+// below 2^53 here, so 8,191 root versions open one (LLP 1193 D1).
+const RANGE = 2 ** 40;
+const rangeOf = (seq) => Math.floor(seq / RANGE);
+
+// `embedded` is the floor in the app's own delivery.json. A stream that had higher sequences
+// before this rule names one there. The stored floor does not count: a stolen key can raise it.
+function checkTargetsFloor(st, seq, targetsSha, embedded) {
+  const last = Math.max(st.rootVersion, rangeOf(embedded));
+  if (rangeOf(seq) > last) throw new Error(`targets: root ${st.rootVersion} does not open sequence ${seq}`);
   if (seq < st.targetsSeqFloor) throw new Error('targets: sequence rollback refused');
   const initialized = st.targetsSeqFloor > 0 || Boolean(st.targetsSha256);
   if (initialized && seq === st.targetsSeqFloor && st.targetsSha256 !== targetsSha) {
@@ -637,6 +647,20 @@ function gcBlobs(st, live, self) {
   }
 }
 
+// Drops a fallback of another range than the active release, and notes that the range alone left
+// the active one without a fallback.
+function dropOlderRange(st) {
+  if (!st.fallback || (st.active && rangeOf(st.active.sequence) === rangeOf(st.fallback.sequence))) return;
+  st.fallback = null;
+  if (st.active) st.active.alone = true;
+}
+
+// The same bytes signed again in a later range are another release, so a failure does not bind it.
+function isQuarantined(st, rel) {
+  const held = st.quarantined[rel.manifest_sha256];
+  return Boolean(held) && rangeOf(held.sequence) >= rangeOf(rel.sequence);
+}
+
 function releaseView(rel) {
   return rel ? { kind: 'staged', sequence: rel.sequence, manifest_sha256: rel.manifest_sha256 } : null;
 }
@@ -711,15 +735,21 @@ export function createDeliveryClient({
       st.rootText = bootstrap.root_text;
       st.timestampFloorKeys = chainFloorKeys(st, timestampKeyIds(bootstrap.root_text));
     }
+    st.quarantined ??= {};
+    for (const [sha, held] of Object.entries(st.quarantined)) {
+      // An older client kept the reason alone. The release was no higher than the floor.
+      if (typeof held === 'string') st.quarantined[sha] = { reason: held, sequence: st.targetsSeqFloor || 0 };
+    }
     st.targetsSeqFloor = Math.max(st.targetsSeqFloor || 0, bootstrap.targets_seq_floor || 0);
     st.timeFloor = Math.max(st.timeFloor || 0, bootstrap.time_floor || 0);
     st.persistedSchema = Math.max(st.persistedSchema ?? 0, bootstrap.schema_version);
     st.activationEpoch ??= 0;
     st.timestampFloorKeys ??= null;
-    st.quarantined ??= {};
     st.releases ??= {};
     st.blobs ??= {};
     st.pins ??= {};
+    // A client without the rule for ranges can have kept a release of another one.
+    dropOlderRange(st);
     return st;
   }
 
@@ -754,7 +784,7 @@ export function createDeliveryClient({
   }
 
   function canUseRelease(st, rel) {
-    if (!rel || st.quarantined[rel.manifest_sha256]) return false;
+    if (!rel || isQuarantined(st, rel)) return false;
     const manifest = manifestOf(st, rel);
     if (!manifest) return false;
     try {
@@ -790,18 +820,33 @@ export function createDeliveryClient({
   }
 
   // A candidate reads the state as last written and never regresses it; the recovery it falls
-  // back to must be intact and read both the current and the migrated state.
-  async function chooseRecovery(st, schema) {
+  // back to must be intact and read both the current and the migrated state. A stolen key can
+  // have signed a release of another range, also the running one. The candidate never falls back
+  // to it, and is not refused for the lack of it either.
+  // Returns the fallback, null for the embedded release, or undefined when the candidate has to go
+  // without one.
+  async function chooseRecovery(st, schema, seq) {
     const current = st.persistedSchema;
     checkCandidateSchema(bootstrap, schema, current);
-    const found = await findRecovery(st, [st.stable ? st.active : null, st.fallback], current, schema.writes);
+    const sameRange = (rel) => rangeOf(rel.sequence) === rangeOf(seq);
+    const held = [st.stable ? st.active : null, st.fallback].filter(Boolean);
+    const found = await findRecovery(st, held.filter(sameRange), current, schema.writes);
     if (found !== undefined) return found;
+    // The blobs of an older range are not checked. Nobody publishes it any more, so a blob that
+    // the browser dropped would lock the recovery release out for good.
+    const older = held.filter((rel) => !sameRange(rel));
+    if (older.some((rel) => readsBoth(manifestOf(st, rel).schema, current, schema.writes))) return undefined;
+    // An active release that failed twice and could not be replaced will not become a recovery.
+    if (st.active?.failed && !st.stable) return undefined;
+    if (await nothingRuns(st)) return undefined;
     throw new Error('install intact recovery that reads the current and migrated state');
   }
 
   // Whether the active release may migrate the state to `writes` now: its recovery is checked
-  // again, since a blob can change between staging and the launch that migrates.
+  // again, since a blob can change between staging and the launch that migrates. Only a release
+  // that staging let go without one needs none.
   async function migrationRecoverable(st, writes) {
+    if (st.active.alone) return true;
     return (await findRecovery(st, [st.fallback], st.persistedSchema, writes)) !== undefined;
   }
 
@@ -816,6 +861,13 @@ export function createDeliveryClient({
     return true;
   }
 
+  // Whether the browser dropped the blobs of the active release and nothing else can read the
+  // persisted state. Only another release gets such a page running again.
+  async function nothingRuns(st) {
+    if (!st.active || (await cachedBlobsHeld(st, st.active))) return false;
+    return !(await releaseIntact(st, st.fallback)) && !schemaReads(embeddedSchema(bootstrap), st.persistedSchema);
+  }
+
   // Returns false, changing nothing, when no intact recovery can read the persisted state.
   // A null `reason` quarantines nothing. The caller collects blobs once this tab's pin names
   // what it now runs.
@@ -825,7 +877,7 @@ export function createDeliveryClient({
       st.fallback && st.fallback.manifest_sha256 !== release?.manifest_sha256 ? st.fallback : null;
     const fallback = candidate && (await releaseIntact(st, candidate)) ? candidate : null;
     if (!fallback && !schemaReads(embeddedSchema(bootstrap), st.persistedSchema)) return false;
-    if (release && reason) st.quarantined[release.manifest_sha256] = reason;
+    if (release && reason) st.quarantined[release.manifest_sha256] = { reason, sequence: release.sequence };
     st.active = fallback;
     st.stable = Boolean(fallback);
     st.fallback = null;
@@ -903,6 +955,7 @@ export function createDeliveryClient({
         }
         if (ownsLease && st.active && st.abnormal >= 2 && !(await demoteActive(st, 'abnormal-exits'))) {
           st.abnormal = 0;
+          st.active.failed = true;
         }
         const writes = st.active ? manifestOf(st, st.active).schema.writes : 0;
         if (renders && writes > st.persistedSchema && !(await migrationRecoverable(st, writes))) {
@@ -1174,7 +1227,7 @@ export function createDeliveryClient({
       st = await locked(async () => {
         const current = await loadState();
         checkTrustSnapshot(current, root, rootText);
-        checkTargetsFloor(current, seq, targetsSha);
+        checkTargetsFloor(current, seq, targetsSha, bootstrap.targets_seq_floor || 0);
         const tsNext = ts ? timestampAdvance(current, root, ts.timestampSeq, tsSha) : null;
         current.targetsSeqFloor = seq;
         current.targetsSha256 = targetsSha;
@@ -1194,7 +1247,8 @@ export function createDeliveryClient({
       if (manifestBytes.length !== targets.manifestBytes) throw new Error('manifest length mismatch');
       const manifestSha = await sha256Hex(manifestBytes);
       if (manifestSha !== targets.manifestSha256) throw new Error('manifest digest mismatch');
-      if (st.quarantined[manifestSha]) throw new Error('release was quarantined');
+      const result = { sequence: seq, manifest_sha256: manifestSha };
+      if (isQuarantined(st, result)) throw new Error('release was quarantined');
 
       const manifest = JSON.parse(manifestText);
       const lengths = checkManifestCompatibility(manifest, bootstrap);
@@ -1234,23 +1288,32 @@ export function createDeliveryClient({
         if (seq !== current.targetsSeqFloor || current.targetsSha256 !== targetsSha) {
           throw new Error('staged release predates newer accepted trust metadata');
         }
-        if (current.quarantined[manifestSha]) throw new Error('release was quarantined');
+        if (isQuarantined(current, result)) throw new Error('release was quarantined');
         for (const digestHex of lengths.keys()) {
           if (verifiedBlobs[digestHex] === undefined && current.blobs[digestHex] === undefined) {
             throw new Error(`blob ${digestHex} was removed during staging; retry the update`);
           }
         }
-        const result = { sequence: seq, manifest_sha256: manifestSha };
         const cached = blobStore ? Object.entries(verifiedBlobs) : [];
         for (const [digestHex, data] of Object.entries(verifiedBlobs)) {
           current.blobs[digestHex] = blobStore ? { cached: data.length } : data;
         }
         current.releases[manifestSha] = manifestText;
         if (current.active?.manifest_sha256 !== manifestSha) {
-          current.fallback = await chooseRecovery(current, manifest.schema);
-          current.active = result;
+          const recovery = await chooseRecovery(current, manifest.schema, seq);
+          current.fallback = recovery ?? null;
+          current.active = recovery === undefined ? { ...result, alone: true } : result;
           current.stable = false;
           nextActivation(current);
+        } else {
+          // These bytes keep the health that they showed. Failures and boot attempts under another
+          // range belong to its release and do not count for this one.
+          if (rangeOf(current.active.sequence) !== rangeOf(seq)) {
+            nextActivation(current);
+            delete current.active.failed;
+          }
+          current.active.sequence = seq;
+          dropOlderRange(current);
         }
         await collect(current);
         const fresh = () => {

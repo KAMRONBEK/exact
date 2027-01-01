@@ -1,6 +1,6 @@
 --- a/delivery/src/record.rs
 +++ b/delivery/src/record.rs
-@@ -78,8 +78,7 @@
+@@ -86,8 +86,7 @@
      }
  
      pub fn targets_floor(&self) -> u64 {

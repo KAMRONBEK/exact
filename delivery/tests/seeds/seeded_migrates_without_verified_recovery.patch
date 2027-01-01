@@ -1,11 +1,11 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -1173,7 +1173,7 @@
-         let active = boot.active.filter(|_| boot.stable);
-         for release in active.iter().chain(&boot.healthy) {
-             if reads_both(release.schema, current, candidate.writes) {
--                if let Ok(pin) = self.verify_recovery(*release) {
-+                if let Ok(pin) = self.release_directory(release.id.manifest_sha256).and_then(|directory| pin(&directory)) {
-                     return Ok(Some((*release, pin)));
-                 }
+@@ -1197,7 +1197,7 @@
+                 // Its files are not checked. Nobody publishes that range any more, so a lost blob
+                 // would lock the recovery release out for good.
+                 older = true;
+-            } else if let Ok(pin) = self.verify_recovery(*release) {
++            } else if let Ok(pin) = self.release_directory(release.id.manifest_sha256).and_then(|directory| pin(&directory)) {
+                 return Ok(Some((*release, pin)));
              }
+         }

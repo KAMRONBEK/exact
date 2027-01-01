@@ -47,11 +47,16 @@ impl Stream {
         renewal
     }
 
-    fn sign(&self, build: usize, seq: u64, now: u64) -> Result<SignedUpdateMetadata> {
+    /// Signs with the sequence that the signer chooses.
+    fn sign(&self, build: usize, now: u64) -> Result<SignedUpdateMetadata> {
+        self.sign_as(build, None, now)
+    }
+
+    fn sign_as(&self, build: usize, seq: Option<u64>, now: u64) -> Result<SignedUpdateMetadata> {
         let release = self.dir().join("release");
         let build = &self.builds[build];
-        let (bytes, _) = sign_manifest(&release, build, MANIFEST.into(), seq, "r", now, None)?;
-        Ok(serde_json::from_slice(&bytes)?)
+        let signed = sign_manifest(&release, build, MANIFEST.into(), seq, "r", now, None)?;
+        Ok(serde_json::from_slice(&signed.update)?)
     }
 
     /// A fresh install of the binary that holds this root.
@@ -108,6 +113,10 @@ fn change(text: &str) -> Change {
     }
 }
 
+fn sequence(update: &SignedUpdateMetadata) -> u64 {
+    parse_targets(update.targets.as_bytes()).unwrap().1.sequence
+}
+
 /// The text of a refusal, which a log can keep, so it must not say where the keys are.
 fn why<T>(result: Result<T>) -> String {
     match result {
@@ -136,7 +145,8 @@ fn every_installed_root_reaches_the_newest_after_any_change() {
             stream.renew(change(text), NOW + (n as u64 + 1) * 91 * DAY);
         }
         let now = NOW + 183 * DAY;
-        let update = stream.sign(0, 1, now).unwrap();
+        let update = stream.sign(0, now).unwrap();
+        let seq = sequence(&update);
         assert_eq!(update.root_chain, stream.record()[1..]);
         assert_eq!(
             update.timestamp.is_none(),
@@ -147,14 +157,14 @@ fn every_installed_root_reaches_the_newest_after_any_change() {
         for build in 0..3 {
             assert_eq!(
                 stream.install(build).take(&update, now),
-                Ok(1),
+                Ok(seq),
                 "{changes:?}"
             );
         }
-        assert_eq!(first.take(&update, now), Ok(1));
+        assert_eq!(first.take(&update, now), Ok(seq));
         // The app now holds root 3, and the next release repeats the chain.
-        let next = stream.sign(2, 2, now + 60).unwrap();
-        assert_eq!(first.take(&next, now + 60), Ok(2));
+        let next = stream.sign(2, now + 60).unwrap();
+        assert_eq!(first.take(&next, now + 60), Ok(seq + 1));
 
         let published = [
             serde_json::to_string(&update).unwrap(),
@@ -182,7 +192,7 @@ fn an_installed_app_refuses_a_broken_chain() {
         stream.renew(change(text), NOW + 60);
     }
     let now = NOW + 120;
-    let good = stream.sign(0, 1, now).unwrap();
+    let good = stream.sign(0, now).unwrap();
     let [two, three, four] = <[String; 3]>::try_from(good.root_chain.clone()).unwrap();
     // Root 2 of another stream with the same name, so the installed root did not sign it.
     let mut other = Stream::new(true);
@@ -201,7 +211,7 @@ fn an_installed_app_refuses_a_broken_chain() {
         if update.root_chain.is_empty() {
             // Nothing leads to the key that signed this release.
             stream.renew(change("release"), NOW + 60);
-            update = stream.sign(0, 2, now).unwrap();
+            update = stream.sign(0, now).unwrap();
             update.root_chain.clear();
         }
         let refusal = stream.install(build).take(&update, now).unwrap_err();
@@ -224,7 +234,7 @@ fn the_signer_refuses_what_an_installed_app_could_not_follow() {
     let release = stream.dir().join("release");
     let now = NOW + 120;
     let refused = |build: usize, now: u64, reason: &str| {
-        let error = why(stream.sign(build, 1, now));
+        let error = why(stream.sign(build, now));
         assert!(error.contains(reason), "{reason}: {error}");
     };
     stream.hand_over(&[record[0].clone(), record[2].clone()]);
@@ -249,7 +259,7 @@ fn the_signer_refuses_what_an_installed_app_could_not_follow() {
     refused(0, NOW + 60 + MAX_SIGNED_HEAD_AGE, "Root 3 has run out");
     refused(0, NOW - DAY, "FutureTimestamp");
     // No refusal used the sequence.
-    stream.sign(0, 1, now).unwrap();
+    stream.sign(0, now).unwrap();
 }
 
 #[test]
@@ -331,11 +341,10 @@ fn keys_without_a_record_renew_their_first_root() {
         fs::copy(stream.dir().join(file), signer.join(names(file))).unwrap();
     }
     let build = &stream.builds[0];
-    let (bytes, root) =
-        sign_manifest(&signer, build, MANIFEST.into(), 1, "r", NOW + 90, None).unwrap();
-    assert_eq!(parse_root(root.as_bytes()).unwrap().1.version, 2);
-    let update = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(stream.install(0).take(&update, NOW + 90), Ok(1));
+    let signed = sign_manifest(&signer, build, MANIFEST.into(), None, "r", NOW + 90, None).unwrap();
+    assert_eq!(parse_root(signed.root.as_bytes()).unwrap().1.version, 2);
+    let update = serde_json::from_slice(&signed.update).unwrap();
+    assert_eq!(stream.install(0).take(&update, NOW + 90), Ok(2 << 40));
 }
 
 #[test]
@@ -347,8 +356,8 @@ fn a_release_leads_back_as_many_roots_as_the_host_follows() {
     }
     assert_eq!(oldest[14..], [None, None, Some(2)]);
     let now = NOW + 60;
-    assert!(why(stream.sign(0, 1, now)).contains("Ship a new binary"));
-    let update = stream.sign(1, 1, now).unwrap();
+    assert!(why(stream.sign(0, now)).contains("Ship a new binary"));
+    let update = stream.sign(1, now).unwrap();
     assert_eq!(update.root_chain.len(), MAX_ROOT_STEPS);
     for build in [1, 2, 17] {
         assert_eq!(stream.install(build).take(&update, now), Ok(1));
@@ -428,10 +437,10 @@ fn only_the_key_files_of_a_role_are_read() {
     fs::create_dir(release.join("targets.7.pk8")).unwrap();
     // A damaged key that no root names any more does no harm.
     fs::write(release.join("targets.1.pk8"), "not a key").unwrap();
-    stream.sign(0, 1, NOW).unwrap();
+    stream.sign(0, NOW).unwrap();
     stream.renew(Change::default(), NOW + 60);
     fs::write(release.join("targets.pk8"), "not a key").unwrap();
-    let error = why(stream.sign(0, 2, NOW + 60));
+    let error = why(stream.sign(0, NOW + 60));
     assert!(
         error.contains("lacks a targets key") && error.contains("targets.pk8 cannot be used"),
         "{error}"
@@ -484,9 +493,9 @@ fn a_full_record_forgets_only_roots_that_no_app_can_follow_from() {
     // An older copy on the signing machine still agrees, and both can be read again.
     stream.hand_over(&before);
     stream.renew(Change::default(), last + 120);
-    let update = stream.sign(1, 1, last + 180).unwrap();
+    let update = stream.sign(1, last + 180).unwrap();
     assert_eq!(stream.install(1).take(&update, last + 180), Ok(1));
-    let error = why(stream.sign(0, 2, last + 180));
+    let error = why(stream.sign(0, last + 180));
     assert!(error.contains("Ship a new binary"), "{error}");
 }
 
@@ -516,7 +525,7 @@ fn a_stolen_old_root_key_has_no_hold_on_an_app_past_the_renewal() {
     let mut stream = Stream::new(true);
     stream.renew(change("root"), NOW + 60);
     let now = NOW + 120;
-    let good = stream.sign(0, 1, now).unwrap();
+    let good = stream.sign(0, now).unwrap();
     let mut app = stream.install(0);
     app.take(&good, now).unwrap();
     let parsed = |build: usize| {
@@ -535,7 +544,7 @@ fn a_stolen_old_root_key_has_no_hold_on_an_app_past_the_renewal() {
         root.version = 3;
         root
     });
-    let mut update = stream.sign(0, 2, now).unwrap();
+    let mut update = stream.sign(0, now).unwrap();
     update.root_chain = vec![second.clone(), third.clone()];
     assert!(app.take(&update, now).unwrap_err().contains("VersionJump"));
     update.root_chain = vec![good.root_chain[0].clone(), third];
@@ -550,45 +559,189 @@ fn a_stolen_old_root_key_has_no_hold_on_an_app_past_the_renewal() {
     assert!(error.contains("lacks a root key"), "{error}");
 }
 
-#[test]
-fn a_stolen_release_key_signs_nothing_for_an_app_past_the_renewal() {
-    let mut stream = Stream::new(true);
-    let genuine = stream.sign(0, 1, NOW + 60).unwrap();
-    let stolen = fs::read(stream.dir().join("release/targets.pk8")).unwrap();
-    let forge = |sequence: u64, chain: &[String]| {
+/// What a thief signs with the release key that `stream` has now.
+fn thief(stream: &Stream, genuine: &SignedUpdateMetadata) -> impl Fn(u64) -> SignedUpdateMetadata {
+    let key = fs::read(stream.dir().join("release/targets.pk8")).unwrap();
+    let genuine = genuine.clone();
+    move |sequence| {
         let (_, mut targets) = parse_targets(genuine.targets.as_bytes()).unwrap();
         targets.sequence = sequence;
         let mut update = genuine.clone();
-        let key = decode_key(&stolen).unwrap();
-        update.targets = envelope(&[key], &serialize_targets(&targets));
-        update.root_chain = chain.to_vec();
+        update.targets = envelope(&[decode_key(&key).unwrap()], &serialize_targets(&targets));
         update
-    };
-    let now = NOW + 120;
+    }
+}
+
+#[test]
+fn a_stolen_release_key_leaves_numbers_for_the_root_after_it() {
+    let mut stream = Stream::new(true);
+    let genuine = stream.sign(0, NOW + 60).unwrap();
+    let forge = thief(&stream, &genuine);
+    let (now, top) = (NOW + 120, (2 << 40) - 1);
     let mut app = stream.install(0);
+    for refused in [top + 1, u64::MAX] {
+        let refusal = app.take(&forge(refused), now).unwrap_err();
+        assert!(refusal.contains("SequenceRange"), "{refusal}");
+    }
     // Until the renewal reaches it, the app trusts the key.
-    assert_eq!(app.take(&forge(50, &[]), now), Ok(50));
-    stream.renew(change("release"), NOW + 60);
-    // The operator has to sign above the sequence that the thief used.
-    let low = stream.sign(0, 2, now).unwrap();
-    assert!(app.take(&low, now).unwrap_err().contains("Rollback"));
-    let high = stream.sign(0, 51, now).unwrap();
-    assert_eq!(app.take(&high, now), Ok(51));
-    for chain in [&[][..], &high.root_chain] {
-        let refusal = app.take(&forge(60, chain), now).unwrap_err();
+    assert_eq!(app.take(&forge(top), now), Ok(top));
+    let renewal = stream.renew(change("release"), NOW + 60);
+    assert_eq!(renewal.above_old_keys, Some((top + 1, true)));
+    for closed in [2, top, 3 << 40] {
+        let refusal = why(stream.sign_as(0, Some(closed), now));
+        assert!(
+            refusal.contains("Root 2 now opens 2199023255552 to 3298534883327"),
+            "{refusal}"
+        );
+    }
+    let recovery = stream.sign(0, now).unwrap();
+    assert_eq!(app.take(&recovery, now), Ok(top + 1));
+    assert_eq!(stream.install(0).take(&recovery, now), Ok(top + 1));
+    for chain in [&[][..], &recovery.root_chain] {
+        let mut update = forge(top);
+        update.root_chain = chain.to_vec();
+        let refusal = app.take(&update, now).unwrap_err();
         assert!(refusal.contains("InsufficientSignatures"), "{refusal}");
     }
+    // A renewal that keeps the keys goes on with the numbers.
+    assert_eq!(stream.renew(change("root"), now).above_old_keys, None);
+    assert_eq!(sequence(&stream.sign(0, now).unwrap()), top + 2);
+}
+
+#[test]
+fn a_renewal_names_the_next_number_only_beside_the_last_one() {
+    for absent in [false, true] {
+        let mut stream = Stream::new(true);
+        let release = stream.dir().join("release");
+        if absent {
+            fs::remove_file(release.join("sequence")).unwrap();
+        }
+        let renewal = stream.renew(change("release"), NOW);
+        assert_eq!(renewal.above_old_keys, None, "absent: {absent}");
+    }
+}
+
+#[test]
+fn a_release_is_compared_with_the_published_one_to_see_if_it_starts_a_range() {
+    let mut stream = Stream::new(true);
+    stream.sign(0, NOW).unwrap();
+    stream.renew(change("release"), NOW);
+    let (release, held) = (stream.dir().join("release"), stream.record()[0].clone());
+    // The second follows a first that was signed and never published.
+    for _ in 0..2 {
+        let before = Some((1, held.as_str()));
+        let build = &stream.builds[0];
+        let signed = sign_manifest(&release, build, MANIFEST.into(), None, "r", NOW, before);
+        assert!(signed.unwrap().new_range);
+    }
+}
+
+#[test]
+fn a_published_sequence_that_no_root_opens_leaves_the_range_warning() {
+    let mut stream = Stream::new(true);
+    stream.sign(0, NOW).unwrap();
+    stream.renew(change("release"), NOW);
+    let (release, held) = (stream.dir().join("release"), stream.record()[0].clone());
+    let before = Some((0, held.as_str()));
+    let build = &stream.builds[0];
+    let signed = sign_manifest(&release, build, MANIFEST.into(), None, "r", NOW, before).unwrap();
+    assert_eq!((signed.sequence, signed.new_range), (2 << 40, true));
+}
+
+#[test]
+fn no_sequence_is_signed_above_the_last_that_every_host_holds() {
+    let mut stream = Stream::new(true);
+    let (_, mut root) = DeliveryBootstrap::parse_for_launch(&stream.builds[0]).unwrap();
+    root.version = 8191;
+    let text = forge(&stream.dir(), &root);
+    let release = stream.dir().join("release");
+    for folder in [&stream.dir(), &release] {
+        fs::write(folder.join(RECORD), serde_json::to_vec(&[&text]).unwrap()).unwrap();
+    }
+    let build = edited(&stream, |app| {
+        app.root_version = 8191;
+        app.root_text = text;
+    });
+    stream.builds.push(build);
+    let last = (1 << 53) - 1;
+    fs::write(release.join("sequence"), (last - 2).to_string()).unwrap();
+    let refusal = why(stream.sign_as(1, Some(last + 1), NOW));
+    assert!(
+        refusal.contains("Root 8191 now opens 9007199254740990 to 9007199254740991"),
+        "{refusal}"
+    );
+    assert_eq!(sequence(&stream.sign_as(1, Some(last), NOW).unwrap()), last);
+    let ends = "the range of root 8191 ends at sequence 9007199254740991 at the latest";
+    let refusal = why(stream.sign(1, NOW));
+    assert!(refusal.contains(ends), "{refusal}");
+    // A later root opens none either, and no floor in a new binary helps.
+    let renewal = stream.try_renew(1, change("release"), NOW).unwrap();
+    assert_eq!(renewal.above_old_keys, None);
+    stream.keep();
+    let refusal = why(stream.sign(2, NOW));
+    assert!(
+        refusal.contains("the range of root 8192 ends at sequence 9007199254740991"),
+        "{refusal}"
+    );
+    // So does a stream that was above it before the limit.
+    let old = Stream::new(true);
+    let release = old.dir().join("release");
+    fs::write(release.join("sequence"), (1u64 << 60).to_string()).unwrap();
+    let refusal = why(old.sign(0, NOW));
+    assert!(
+        refusal.contains("`channel` or `domain` of its own"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn an_app_goes_from_the_first_root_to_the_fifth_past_a_thief() {
+    let mut stream = Stream::new(true);
+    let forge = thief(&stream, &stream.sign(0, NOW).unwrap());
+    let mut app = stream.install(0);
+    app.take(&forge((2 << 40) - 1), NOW).unwrap();
+    for text in ["release", "", "release", "root"] {
+        stream.renew(change(text), NOW + 60);
+    }
+    let update = stream.sign(0, NOW + 120).unwrap();
+    assert_eq!(app.take(&update, NOW + 120), Ok(4 << 40));
+}
+
+#[test]
+fn a_stream_above_its_range_goes_on_when_the_binary_names_its_numbers() {
+    let stream = Stream::new(true);
+    let (release, now) = (stream.dir().join("release"), NOW + 60);
+    let date = 20_270_101_120_000;
+    fs::write(release.join("sequence"), date.to_string()).unwrap();
+    let refusal = why(stream.sign(0, now));
+    assert!(
+        refusal.contains("\"targets_seq_floor\": 20270101120000"),
+        "{refusal}"
+    );
+    let mut stream = stream;
+    let file = edited(&stream, |app| app.targets_seq_floor = date);
+    stream.builds.push(file);
+    let update = stream.sign(1, now).unwrap();
+    assert_eq!(stream.install(1).take(&update, now), Ok(date + 1));
+    assert!(stream.install(0).take(&update, now).is_err());
+    // Root 2 opens nothing above what the old keys could sign. A binary with the next floor does.
+    let next = stream.renew(change("release"), now).above_old_keys;
+    assert_eq!(next, Some((19 << 40, false)));
+    let file = edited(&stream, |app| app.targets_seq_floor = 19 << 40);
+    stream.builds.push(file);
+    let update = stream.sign(3, now).unwrap();
+    assert_eq!(stream.install(3).take(&update, now), Ok((19 << 40) + 1));
 }
 
 #[test]
 fn a_mirror_cannot_take_an_app_back() {
     let mut stream = Stream::new(true);
-    let first = stream.sign(0, 1, NOW).unwrap();
+    let first = stream.sign(0, NOW).unwrap();
     stream.renew(Change::default(), NOW + 60);
-    let second = stream.sign(0, 2, NOW + 60).unwrap();
+    let second = stream.sign(0, NOW + 60).unwrap();
     stream.renew(Change::default(), NOW + 60);
     let now = NOW + 120;
-    let third = stream.sign(0, 3, now).unwrap();
+    let third = stream.sign(0, now).unwrap();
     let mut app = stream.install(0);
     app.take(&third, now).unwrap();
     // The keys are the same, so the sequence refuses the first and the chain the second.
@@ -616,24 +769,24 @@ fn of_two_renewals_from_one_root_an_app_follows_the_one_it_took() {
     stream.renew(Change::default(), NOW + 60);
     renew(&aside, &first, Change::default(), NOW + 61).unwrap();
     let now = NOW + 120;
-    let here = stream.sign(0, 1, now).unwrap();
+    let here = stream.sign(0, now).unwrap();
     let mut app = stream.install(0);
     app.take(&here, now).unwrap();
     let there = sign_manifest(
         &aside.join("release"),
         &stream.builds[0],
         MANIFEST.into(),
-        2,
+        None,
         "r",
         now,
         None,
     );
-    let there: SignedUpdateMetadata = serde_json::from_slice(&there.unwrap().0).unwrap();
+    let there: SignedUpdateMetadata = serde_json::from_slice(&there.unwrap().update).unwrap();
     assert!(app.take(&there, now).unwrap_err().contains("VersionJump"));
     assert_eq!(stream.install(0).take(&there, now), Ok(2));
     // The app goes on with the stream it took.
-    let next = stream.sign(0, 3, now).unwrap();
-    assert_eq!(app.take(&next, now), Ok(3));
+    let next = stream.sign(0, now).unwrap();
+    assert_eq!(app.take(&next, now), Ok(2));
 
     // The command sees the fork as soon as the two records meet.
     fs::copy(
@@ -643,7 +796,7 @@ fn of_two_renewals_from_one_root_an_app_follows_the_one_it_took() {
     .unwrap();
     let error = why(stream.try_renew(1, Change::default(), now));
     assert!(error.contains("name different roots"), "{error}");
-    let error = why(stream.sign(1, 4, now));
+    let error = why(stream.sign(1, now));
     assert!(error.contains("lacks root 2"), "{error}");
 }
 
@@ -715,7 +868,7 @@ fn a_later_key_file_without_a_record_is_refused() {
         }
         fs::copy(release.join("targets.pk8"), release.join(name)).unwrap();
         for error in [
-            why(stream.sign(0, 1, NOW + 60)),
+            why(stream.sign(0, NOW + 60)),
             why(stream.try_renew(0, Change::default(), NOW + 60)),
         ] {
             assert!(
@@ -774,6 +927,10 @@ fn no_root_follows_the_highest_version() {
     stream.builds.push(build);
     let error = why(stream.try_renew(1, Change::default(), NOW + 60));
     assert!(error.contains("highest version"), "{error}");
+    // It still signs.
+    let release = stream.dir().join("release");
+    fs::write(release.join("sequence"), (1u64 << 52).to_string()).unwrap();
+    assert_eq!(sequence(&stream.sign(1, NOW + 60).unwrap()), (1 << 52) + 1);
     assert_eq!(fs::read(dir.join(RECORD)).unwrap(), record);
 }
 
@@ -813,7 +970,15 @@ fn a_release_reaches_the_root_before_it_under_the_list_it_is_signed_with() {
     let sign = |before: &str| {
         let build = &stream.builds[17];
         let now = NOW + 60;
-        sign_manifest(&release, build, MANIFEST.into(), 1, "r", now, Some(before))
+        sign_manifest(
+            &release,
+            build,
+            MANIFEST.into(),
+            None,
+            "r",
+            now,
+            Some((0, before)),
+        )
     };
     // The list grew to 18 roots after the caller had read it with 17.
     assert!(why(sign(&record[0])).contains("Ship a new binary"));
@@ -821,7 +986,7 @@ fn a_release_reaches_the_root_before_it_under_the_list_it_is_signed_with() {
     other.renew(Change::default(), NOW + 60);
     assert!(why(sign(&other.record()[1])).contains("newest roots.json"));
     assert_eq!(fs::read_to_string(release.join("sequence")).unwrap(), "0");
-    assert_eq!(sign(&record[1]).unwrap().1, record[17]);
+    assert_eq!(sign(&record[1]).unwrap().root, record[17]);
 }
 
 #[test]
@@ -858,9 +1023,9 @@ fn a_renewal_lists_the_release_keys_that_an_interrupted_one_left() {
             fs::copy(dir.join(file), signer.join(file.file_name().unwrap())).unwrap();
         }
         let (build, now) = (&stream.builds[0], NOW + 180);
-        let (bytes, _) = sign_manifest(&signer, build, MANIFEST.into(), 1, "r", now, None).unwrap();
-        let update = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(stream.install(0).take(&update, now), Ok(1));
+        let signed = sign_manifest(&signer, build, MANIFEST.into(), None, "r", now, None).unwrap();
+        let update = serde_json::from_slice(&signed.update).unwrap();
+        assert_eq!(stream.install(0).take(&update, now), Ok(2 << 40));
 
         // A key that the newest root no longer names is not copied again.
         let renewal = stream.renew(change("release"), NOW + 240);

@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -1037,8 +1037,8 @@
+@@ -1050,8 +1050,8 @@
          if trust.owner != self.owner {
              return Err(Error::StoreOwner);
          }

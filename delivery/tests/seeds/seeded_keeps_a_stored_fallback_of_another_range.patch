@@ -1,0 +1,11 @@
+--- a/delivery/src/record.rs
++++ b/delivery/src/record.rs
+@@ -304,7 +304,7 @@
+     boot.targets_floor = boot.targets_floor();
+     // A host without the rule for ranges can have kept a release of an older one.
+     let range = boot.active.map(|active| active.range());
+-    boot.healthy = boot.healthy.filter(|held| Some(held.range()) == range);
++    boot.healthy = boot.healthy.filter(|held| range.is_some() || held.range() == 0);
+     if boot.owner != owner {
+         return Err(Error::StoreOwner);
+     }

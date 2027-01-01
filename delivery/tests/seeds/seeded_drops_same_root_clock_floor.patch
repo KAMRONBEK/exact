@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -932,7 +932,7 @@
+@@ -945,7 +945,7 @@
              trust.targets_sha256 = [0; 32];
          }
          let time_floor = boot.bootstrap_time_floor.max(self.bootstrap.time_floor);

@@ -811,3 +811,66 @@ fn refusing_a_download_quarantines_only_that_stage_and_keeps_the_running_release
     store.activate_at(next, SCHEMA, || Some(NOW)).unwrap();
     assert_eq!(store.select_launch().unwrap(), ActiveRelease::Staged(next));
 }
+
+#[test]
+fn a_recovery_after_a_stolen_key_survives_a_stop_after_each_write() {
+    let key = |seed| Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+    let top = (2 << 40) - 1;
+    let mut stops = 0;
+    for allowed in 0.. {
+        let mut fixture = Fixture::new();
+        let mut store = fixture.open();
+        let forged = fixture.signed(top, &fixture.manifest(&[]));
+        let thief = fixture.install(&mut store, top, &[]);
+        healthy(&mut store, thief);
+        drop(store);
+
+        let mut root = fixture.root.clone();
+        root.version = 2;
+        let public_key = key(8).public_key().as_ref().try_into().unwrap();
+        for role in [&mut root.targets, &mut root.timestamp] {
+            role.keys = vec![exact_trust::PublicKeyEntry {
+                key_id: exact_trust::key_id(&public_key),
+                public_key,
+            }];
+        }
+        let next = fixture.sign(&exact_trust::serialize_root(&root));
+        fixture.key = key(8);
+        let recovery = fixture.signed(top + 1, &fixture.manifest(&[]));
+        fixture.key = key(7);
+        let chain = [next.as_slice()];
+        let take = || {
+            let mut store = fixture.open();
+            let mut input = recovery.input();
+            input.root_chain = &chain;
+            let id = store.stage_published_update(input, SCHEMA)?;
+            store.activate_at(id, SCHEMA, || Some(NOW))?;
+            Ok::<_, Error>(id)
+        };
+        record::WRITES_LEFT.set(Some(allowed));
+        let first = take();
+        record::WRITES_LEFT.set(None);
+        let stopped = first.is_err();
+        if stopped {
+            stops += 1;
+            let selected = fixture.open().select_launch().unwrap();
+            assert!(
+                [ActiveRelease::Staged(thief), ActiveRelease::Embedded].contains(&selected),
+                "after {allowed} writes: {selected:?}"
+            );
+            let old = fixture.open().stage_update(forged.input(), SCHEMA);
+            assert!(old.is_ok() || allowed > 0, "{old:?}");
+        }
+        let id = take().unwrap_or_else(|e| {
+            panic!("a stop after {allowed} writes must allow a second try: {e:?}")
+        });
+        assert_eq!(
+            fixture.open().select_launch().unwrap(),
+            ActiveRelease::Staged(id)
+        );
+        if !stopped {
+            break;
+        }
+    }
+    assert!(stops >= 5, "only {stops} writes were interrupted");
+}

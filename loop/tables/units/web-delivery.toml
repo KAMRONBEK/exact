@@ -5,6 +5,6 @@ hourly_seconds = 44.5
 
 package = "exact-static-web"
 
-paths = ["web/src/delivery.rs", "web/src/delivery.js", "web/tests/delivery.rs", "web/tests/delivery.test.mjs", "delivery"]
+paths = ["web/src/delivery.rs", "web/src/delivery.js", "web/tests/delivery.rs", "web/tests/delivery.test.mjs", "web/tests/delivery-range.test.mjs", "web/tests/delivery-harness.mjs", "delivery"]
 
 reason = "Verifies opt-in WebCrypto signed delivery build integration, nested route paths, zero-byte hello opt-out, full TUF parity, and crash rollback."

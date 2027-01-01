@@ -579,7 +579,7 @@ component UpdateStatus:
 | `""` | No update was refused since one was last selected |
 | `"network"` | The update service did not answer, or a file was missing there |
 | `"signature"` | The app cannot trust the metadata: it is damaged, expired or signed with another key |
-| `"sequence"` | The update is not newer than what the device already has |
+| `"sequence"` | The update is not newer than what the device already has, or the trust root does not allow its number yet |
 | `"incompatible"` | The update needs a part that the installed app lacks |
 | `"content"` | A file does not match its signed digest |
 | `"storage"` | The device could not keep a file |

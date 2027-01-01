@@ -396,7 +396,7 @@ fn delivery_vectors(dir: &Path) -> (std::path::PathBuf, Arc<AtomicBool>, thread:
         "forged delivery.json root must refuse build"
     );
 
-    // 3. Spin up a non-blocking loopback HTTP server and run web/tests/delivery.test.mjs in bun.
+    // 3. Spin up a non-blocking loopback HTTP server and run DELIVERY_SUITE in bun.
     let v2 = build_signed_bundle(&keys, 2, base_now + 20, b"<h1>web-v2</h1>");
     let v3 = build_signed_bundle(&keys, 3, base_now + 40, b"<h1>web-v3-stale</h1>");
     let v5 = build_signed_bundle(&keys, 5, base_now + 70, b"<h1>web-v5-bad</h1>");
@@ -472,7 +472,13 @@ fn delivery_vectors(dir: &Path) -> (std::path::PathBuf, Arc<AtomicBool>, thread:
 
 /// The limit only stops a suite that hangs. Its longest test signs and checks more than a hundred
 /// root chains, which takes several seconds on a busy machine.
-const DELIVERY_SUITE: [&str; 4] = ["test", "--timeout", "60000", "web/tests/delivery.test.mjs"];
+const DELIVERY_SUITE: [&str; 5] = [
+    "test",
+    "--timeout",
+    "60000",
+    "web/tests/delivery.test.mjs",
+    "web/tests/delivery-range.test.mjs",
+];
 
 #[test]
 fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_suite() {
@@ -683,7 +689,7 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
         "clock read before recovery verification",
         &[
             ("        const fresh = () => {\n          const activateNow = nowSec();\n", "        const fresh = () => {\n"),
-            ("        const result = { sequence: seq, manifest_sha256: manifestSha };\n", "        const activateNow = nowSec();\n        const result = { sequence: seq, manifest_sha256: manifestSha };\n"),
+            ("        const cached = blobStore ?", "        const activateNow = nowSec();\n        const cached = blobStore ?"),
         ],
         "expires while the recovery is verified",
     ),
@@ -749,6 +755,154 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
             ("    if (!error?.evicted || !bootstrap.origin) throw error;\n", "    throw error;\n"),
         ],
         "fetches it from the origin again",
+    ),
+    (
+        "no cap under a root",
+        &[
+            ("  if (rangeOf(seq) > last) throw", "  if (false) throw"),
+        ],
+        "a renewal after a stolen key",
+    ),
+    (
+        "recovery of another range",
+        &[
+            ("    const sameRange = (rel) => rangeOf(rel.sequence) === rangeOf(seq);\n", "    const sameRange = () => true;\n"),
+            ("    dropOlderRange(st);\n    return st;\n", "    return st;\n"),
+        ],
+        "a renewal after a stolen key",
+    ),
+    (
+        "stored fallback of another range kept",
+        &[
+            ("    dropOlderRange(st);\n    return st;\n", "    return st;\n"),
+        ],
+        "a fallback of another range",
+    ),
+    (
+        "range alone refuses the recovery release",
+        &[
+            ("current, schema.writes))) return undefined;\n", "current, schema.writes))) {}\n"),
+        ],
+        "a recovery release starts without a fallback",
+    ),
+    (
+        "launch refuses the recovery release without a fallback",
+        &[
+            ("    if (st.active.alone) return true;\n", ""),
+        ],
+        "a recovery release starts without a fallback",
+    ),
+    (
+        "same bytes in a new range keep the old release",
+        &[
+            ("          current.active.sequence = seq;\n          dropOlderRange(current);\n", ""),
+        ],
+        "signed again under the next root are another release",
+    ),
+    (
+        "failures of an older range counted",
+        &[
+            ("            nextActivation(current);\n            delete current.active.failed;\n", "            delete current.active.failed;\n"),
+        ],
+        "the failures of a sequence do not count",
+    ),
+    (
+        "boot attempt of an older range kept",
+        &[
+            ("            nextActivation(current);\n            delete current.active.failed;\n", "            current.abnormal = 0;\n            delete current.active.failed;\n"),
+        ],
+        "signed again under the next root are another release",
+    ),
+    (
+        "mark of a failed release kept in a new range",
+        &[
+            ("            delete current.active.failed;\n", ""),
+        ],
+        "a release that failed without a recovery starts",
+    ),
+    (
+        "failures forgotten within a range",
+        &[
+            ("if (rangeOf(current.active.sequence) !== rangeOf(seq)) {", "if (true) {"),
+        ],
+        "failures count on within a range",
+    ),
+    (
+        "same bytes in a new range stay quarantined",
+        &[
+            ("return Boolean(held) && rangeOf(held.sequence) >= rangeOf(rel.sequence);", "return Boolean(held);"),
+        ],
+        "signed again under the next root are another release",
+    ),
+    (
+        "a quarantine without a sequence binds nothing",
+        &[
+            ("      if (typeof held === 'string') st.quarantined[sha] = { reason: held, sequence: st.targetsSeqFloor || 0 };\n", ""),
+        ],
+        "an older client quarantined",
+    ),
+    (
+        "dropped fallback not noted",
+        &[
+            ("  if (st.active) st.active.alone = true;\n", ""),
+        ],
+        "that have yet to migrate",
+    ),
+    (
+        "missing fallback allows a migration",
+        &[
+            ("    if (st.active.alone) return true;\n", "    if (!st.fallback) return true;\n"),
+        ],
+        "a release whose fallback is missing",
+    ),
+    (
+        "blobs of an older range checked",
+        &[
+            ("    const older = held.filter((rel) => !sameRange(rel));\n", "    const older = [];\n    for (const rel of held) if (!sameRange(rel) && (await releaseIntact(st, rel))) older.push(rel);\n"),
+        ],
+        "a lost blob of an older range",
+    ),
+    (
+        "recovery release without its blobs locks out its fix",
+        &[
+            ("    if (await nothingRuns(st)) return undefined;\n", ""),
+        ],
+        "lost its blobs before it was healthy",
+    ),
+    (
+        "lost blobs allow a migration that the embedded build cannot follow",
+        &[
+            ("return !(await releaseIntact(st, st.fallback)) && !schemaReads(embeddedSchema(bootstrap), st.persistedSchema);", "return !(await releaseIntact(st, st.fallback));"),
+        ],
+        "lost its blobs before it was healthy",
+    ),
+    (
+        "unproven release counted as a recovery",
+        &[
+            ("[st.stable ? st.active : null, st.fallback].filter(Boolean)", "[st.active, st.fallback].filter(Boolean)"),
+        ],
+        "never became healthy",
+    ),
+    (
+        "failed recovery release locks out its fix",
+        &[
+            ("    if (st.active?.failed && !st.stable) return undefined;\n", ""),
+        ],
+        "gives way in its third launch",
+    ),
+    (
+        "stored floor opens its range",
+        &[
+            ("rangeOf(embedded));", "rangeOf(st.targetsSeqFloor));"),
+        ],
+        "an embedded floor above the range",
+    ),
+    (
+        "timestamp floor survives new keys",
+        &[
+            ("  const floor = disjoint ? 0 : st.timestampSeqFloor;", "  const floor = st.timestampSeqFloor;"),
+        ],
+        "a renewal after a stolen key",
     ),
     (
         "collection drops pins of open sessions",

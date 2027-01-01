@@ -1,0 +1,11 @@
+--- a/trust/src/verify.rs
++++ b/trust/src/verify.rs
+@@ -634,7 +634,7 @@
+         });
+     }
+     if let Some(embedded) = policy.app_floor {
+-        let last = last_range(current_root.version, embedded);
++        let last = last_range(current_root.version, embedded.max(state.targets_seq_floor + 1));
+         if sequence_range(targets_meta.sequence) > last {
+             return Err(TrustError::SequenceRange {
+                 seq: targets_meta.sequence,

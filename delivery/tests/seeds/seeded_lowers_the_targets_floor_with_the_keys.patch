@@ -1,0 +1,11 @@
+--- a/trust/src/verify.rs
++++ b/trust/src/verify.rs
+@@ -627,7 +627,7 @@
+         }
+     }
+ 
+-    if targets_meta.sequence < state.targets_seq_floor {
++    if targets_meta.sequence < state.targets_seq_floor && current_root.version < 3 {
+         return Err(TrustError::TargetsRollback {
+             seq: targets_meta.sequence,
+             floor: state.targets_seq_floor,

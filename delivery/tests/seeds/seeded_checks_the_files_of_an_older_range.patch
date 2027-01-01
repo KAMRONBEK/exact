@@ -1,0 +1,11 @@
+--- a/delivery/src/store.rs
++++ b/delivery/src/store.rs
+@@ -1196,7 +1196,7 @@
+             if release.range() != range {
+                 // Its files are not checked. Nobody publishes that range any more, so a lost blob
+                 // would lock the recovery release out for good.
+-                older = true;
++                older |= self.verify_recovery(*release).is_ok();
+             } else if let Ok(pin) = self.verify_recovery(*release) {
+                 return Ok(Some((*release, pin)));
+             }

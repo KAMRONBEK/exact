@@ -92,6 +92,10 @@ fn a_refused_release_gives_its_reason_and_a_trusted_sequence() {
     stage(&mut store, &signed).unwrap_err();
     assert_eq!(refused(&store), Some((Content, 11)));
 
+    // Root 1 does not open this one.
+    stage(&mut store, &fixture.signed(2 << 40, &fixture.manifest(ONE))).unwrap_err();
+    assert_eq!(refused(&store), Some((Sequence, 2 << 40)));
+
     fixture.key = Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap();
     stage(&mut store, &fixture.signed(12, &fixture.manifest(ONE))).unwrap_err();
     assert_eq!(refused(&store), Some((Signature, 0)));

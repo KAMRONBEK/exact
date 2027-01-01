@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -927,7 +927,7 @@
+@@ -940,7 +940,7 @@
              && host.is_some_and(|host| host.starts_embedded)
              && trust.targets_seq_floor <= floor
              && (trust.targets_seq_floor, trust.targets_sha256) != (floor, [0; 32]);

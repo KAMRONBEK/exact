@@ -10,7 +10,7 @@
                  return Err(Error::StaleRelease);
 @@ -469,6 +468,7 @@
          } else {
-             self.check_migration(&before, schema, schema_version)?
+             self.check_migration(&before, id, schema, schema_version)?
          };
 +        drop(lock);
          let (_lock, boot, _) = self.lock_boot(Some(schema_version))?;

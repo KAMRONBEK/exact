@@ -87,6 +87,7 @@ fn round_robin_threshold_dedups_duplicates_and_avoids_bogus_starvation() {
     );
     let three_checks = VerifierPolicy {
         max_sig_checks_per_role: 3,
+        ..Default::default()
     };
     assert_eq!(
         verify_root_self_signature(
@@ -134,6 +135,7 @@ fn round_robin_threshold_dedups_duplicates_and_avoids_bogus_starvation() {
         &RingEd25519Verifier,
         VerifierPolicy {
             max_sig_checks_per_role: 4,
+            ..Default::default()
         },
     )
     .unwrap();

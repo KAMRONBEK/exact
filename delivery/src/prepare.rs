@@ -8,6 +8,7 @@ use crate::{
 };
 use exact_trust::{
     sha256_bytes, verify_update, RingEd25519Verifier, RootMetadata, TrustError, TrustState,
+    VerifierPolicy,
 };
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -251,7 +252,11 @@ fn admit(
     at: u64,
 ) -> Result<exact_trust::VerifiedOutcome> {
     check_reach(state.root_version, &metadata.root_chain)?;
-    authenticate(state, metadata, at).map_err(|error| match error {
+    let policy = VerifierPolicy::app(state.targets_seq_floor);
+    authenticate(state, metadata, at, policy).map_err(|error| match error {
+        Error::Trust(TrustError::SequenceRange { seq, end }) => Error::Envelope(format!(
+            "the candidate has sequence {seq}, and an installed app takes none from {end} until the root is renewed. Sign it again with exact sign, which chooses the sequence"
+        )),
         Error::Trust(TrustError::ChainTooLong { steps, max }) => Error::Envelope(format!(
             "the candidate names {steps} roots, and an installed app accepts no more than {max}. Sign it again with exact sign"
         )),
@@ -263,6 +268,7 @@ fn authenticate(
     state: &TrustState,
     metadata: &SignedUpdateMetadata,
     at: u64,
+    policy: VerifierPolicy,
 ) -> Result<exact_trust::VerifiedOutcome> {
     let chain: Vec<_> = metadata.root_chain.iter().map(String::as_bytes).collect();
     verify_update(
@@ -272,7 +278,7 @@ fn authenticate(
         metadata.timestamp.as_deref().map(str::as_bytes),
         metadata.targets.as_bytes(),
         &RingEd25519Verifier,
-        Default::default(),
+        policy,
     )
     .map_err(|e| Error::Trust(e.error))
 }
@@ -282,6 +288,14 @@ fn held_root(verified: &exact_trust::VerifiedOutcome) -> Result<String> {
     String::from_utf8(verified.next_state.root_bytes.clone()).map_err(|e| invalid(e.to_string()))
 }
 
+fn issued_at(meta: &SignedUpdateMetadata) -> Result<u64> {
+    match &meta.timestamp {
+        Some(ts) => exact_trust::parse_timestamp(ts.as_bytes()).map(|(_, t)| t.issued_at),
+        None => exact_trust::parse_targets(meta.targets.as_bytes()).map(|(_, t)| t.issued_at),
+    }
+    .map_err(Error::Trust)
+}
+
 // A recovery snapshot can outlive its short-lived timestamp. Authenticate it only
 // as historical evidence. A candidate always has to pass with the current clock.
 fn historical(
@@ -289,15 +303,18 @@ fn historical(
     meta: &SignedUpdateMetadata,
     now: u64,
 ) -> Result<exact_trust::VerifiedOutcome> {
-    let issued = match &meta.timestamp {
-        Some(ts) => exact_trust::parse_timestamp(ts.as_bytes()).map(|(_, t)| t.issued_at),
-        None => exact_trust::parse_targets(meta.targets.as_bytes()).map(|(_, t)| t.issued_at),
-    }
-    .map_err(Error::Trust)?;
+    let issued = issued_at(meta)?;
     if issued > now {
         return Err(Error::Schema("recovery snapshot is dated in the future"));
     }
-    authenticate(state, meta, issued)
+    // It can have any sequence, also the one that the binary names as its floor. Its successor has
+    // to pass the floor and the limit of the root.
+    let state = TrustState {
+        targets_seq_floor: 0,
+        targets_sha256: [0; 32],
+        ..state.clone()
+    };
+    authenticate(&state, meta, issued, Default::default())
 }
 
 fn content(
@@ -334,7 +351,7 @@ fn check_advance(
         return Err(Error::Schema("candidate must follow the recovery sequence"));
     }
     check_history(&prior.root_chain, &metadata.root_chain)?;
-    authenticate(&verified.next_state, metadata, now)?;
+    authenticate(&verified.next_state, metadata, now, Default::default())?;
     Ok(())
 }
 
@@ -477,7 +494,7 @@ pub fn compare_with(
     if linux {
         if std::iter::once(id)
             .chain(release)
-            .any(|r| !(1..(1u64 << 53)).contains(&r.sequence))
+            .any(|r| !(1..=exact_trust::MAX_SEQUENCE).contains(&r.sequence))
         {
             return Err(Error::Schema(
                 "Linux sequences must be positive and below 2^53",
@@ -537,7 +554,7 @@ pub fn compare_with(
         files = content(&src, &new, Some(temp.path()))?;
         record::sync_dir(&temp.path().join("blobs"))?;
         record::write_bytes(&temp.path().join("candidate.json"), &bytes)?;
-        authenticate(&state, signed.as_ref().unwrap(), clock()?)?;
+        admit(&state, signed.as_ref().unwrap(), clock()?)?;
         // create_dir reserves this exact destination even against a second writer.
         fs::create_dir(&out)?;
         if let Err(e) = fs::rename(temp.path().join("blobs"), out.join("blobs")) {

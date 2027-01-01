@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -924,7 +924,7 @@
+@@ -937,7 +937,7 @@
          let host = crate::feature_host(&self.envelope);
          let floor = self.bootstrap.targets_seq_floor;
          let upgrade_targets = floor > 0

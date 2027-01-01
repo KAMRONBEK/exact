@@ -952,6 +952,7 @@ fn w10_root_rotation_signature_work_is_bounded_at_1_and_8_steps() {
             &RingEd25519Verifier,
             VerifierPolicy {
                 max_sig_checks_per_role: max_per_role,
+                ..Default::default()
             },
         )
     };

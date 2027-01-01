@@ -1,4 +1,4 @@
-check = "bun test --timeout 60000 web/tests/control-input-caret.test.mjs web/tests/delivery.test.mjs web/tests/fetch-policy.test.mjs web/tests/route-loading/non-precommit-protocol.test.mjs web/tests/search-param-query.test.mjs web/tests/wave3-fidelity-runtime.test.mjs web/tests/web-audit-teardown-alloc.test.mjs"
+check = "bun test --timeout 60000 web/tests/control-input-caret.test.mjs web/tests/delivery.test.mjs web/tests/delivery-range.test.mjs web/tests/fetch-policy.test.mjs web/tests/route-loading/non-precommit-protocol.test.mjs web/tests/search-param-query.test.mjs web/tests/wave3-fidelity-runtime.test.mjs web/tests/web-audit-teardown-alloc.test.mjs"
 builds = "Bun checks the runtime sources without launching a browser."
 exclusive = ["build-directory"]
 
@@ -11,6 +11,8 @@ paths = [
     "web/src",
     "web/tests/control-input-caret.test.mjs",
     "web/tests/delivery.test.mjs",
+    "web/tests/delivery-range.test.mjs",
+    "web/tests/delivery-harness.mjs",
     "web/tests/fetch-policy.test.mjs",
     "web/tests/route-loading/non-precommit-protocol.test.mjs",
     "web/tests/search-param-query.test.mjs",

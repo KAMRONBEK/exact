@@ -3,6 +3,7 @@ mod common;
 #[cfg(unix)]
 mod fifo;
 mod repair;
+mod stolen_key;
 
 use common::*;
 use exact_delivery::*;
@@ -1095,11 +1096,9 @@ fn embedded_root_upgrade_revokes_old_keys_and_preserves_floors() {
             floor: 12
         }))
     ));
+    // The timestamp keys are new, so their numbers start again, as after an online root.
     let lower = fixture.signed_with(13, &manifest, |_| {}, |t| t.timestamp_seq = 11);
-    assert!(matches!(
-        store.stage_update(lower.input(), SCHEMA),
-        Err(Error::Trust(TrustError::TimestampRollback { .. }))
-    ));
+    store.stage_update(lower.input(), SCHEMA).unwrap();
     let next = fixture.signed(13, &manifest);
     let mut rolled_back = next.input();
     rolled_back.now = Some(NOW - CLOCK_SKEW_SECS - 2);

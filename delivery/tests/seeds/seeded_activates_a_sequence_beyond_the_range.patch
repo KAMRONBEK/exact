@@ -1,0 +1,11 @@
+--- a/delivery/src/store.rs
++++ b/delivery/src/store.rs
+@@ -717,7 +717,7 @@
+             signed.timestamp.as_deref(),
+             &signed.targets,
+             &RingEd25519Verifier,
+-            self.release_policy(),
++            Default::default(),
+         )
+         .map_err(Error::Trust)?;
+         if verified.next_state != trust {

@@ -1,0 +1,11 @@
+--- a/delivery/src/store.rs
++++ b/delivery/src/store.rs
+@@ -915,7 +915,7 @@
+             // root the next release starts a new epoch, as it does when the root arrives online.
+             let joins = |held: &Vec<String>| {
+                 let mut ids = root.timestamp.keys.iter().map(|key| &key.key_id);
+-                ids.any(|id| held.contains(id))
++                ids.any(|id| held.contains(id) || !held.is_empty())
+             };
+             if let Some(keys) = trust
+                 .timestamp_floor_keys

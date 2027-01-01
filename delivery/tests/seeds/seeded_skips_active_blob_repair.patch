@@ -10,5 +10,5 @@
 -            None
 +            return if existing.is_some() { Ok(id) } else { Err(Error::StaleRelease) };
          } else {
-             self.check_migration(&before, schema, schema_version)?
+             self.check_migration(&before, id, schema, schema_version)?
          };
