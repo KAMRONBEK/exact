@@ -50,7 +50,8 @@ function routeNext(op,live,raw,d,arrival,capture){
   if(cover===undefined){
 /*}else{*//*}cover*/  /*guard-reset{*/if(op!=='preview'){/*}else{*//*}guard-reset*/
   /*sheets{*/if(published)sheetShown.add(published.stack.at(-1)[0]);
-  /*}else{*//*}sheets*//*document-scroll{*/routePageLeave();
+  /*}else{*//*}sheets*//*modal-place{*/routePresenter=published?.stack.length>1&&r.querySelector('$presenter');
+  /*}else{*//*}modal-place*//*document-scroll{*/routePageLeave();
   /*}else{*//*}document-scroll*//*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*continuation{*//*}else{*//*route-scroll{*/d||(fresh=0);/*}else{*//*}route-scroll*//*}continuation*//*project-router{*/if(capture)/*}else{*//*}project-router*/routeCapture();
   /*guard-reset{*/}/*}else{*//*}guard-reset*//*cover{*/}/*}else{*//*}cover*/
   const out=/*tabs{*/routeShape({tabs:live.tabs.map(t=>[...t]),tab:live.tab,next:live.next})/*}else{*/{...live},routeRoot=/*fallback.root*//*}tabs*/;

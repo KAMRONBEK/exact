@@ -143,14 +143,16 @@ pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
 // dialog or popover at the origin (LLP 1172.007.000 D5).
 // Hoist what routeMove needs before publication, when nav stands in for published.
 // Under an overlay the last uncovered visit in routePagesSeen owns the page's position.
-// An embedder can scroll the window while a modal is open. When Back exposes the same page,
-// keep its last visible position in the entry too, so retries and reloads agree with Back.
+// The host can scroll under a modal. Save that position for retries and reloads.
+// Back can jump to the opening position after popstate. Correct the jump before a
+// wheel step builds on it, even if input has cancelled the rest of the frame.
 // backFrame lets a pane yield before the first placement without starting retries.
 pub(crate) const SCROLL_RUNTIME: &str = r#"
 /*scroll-peers{*/let movedPanes/*pending-panes{*/,backFrame/*}else{*//*}pending-panes*/;/*}else{*//*}scroll-peers*/let routeScrollEpoch=0,routeScrollWaiting=null;/*split-top{*/let routeScrollPreserved,scrollOutside/*split-placement{*/,routeScrollKeep/*}else{*//*}split-placement*/;/*}else{*//*}split-top*/const routeScrollObserver=new MutationObserver(retryScroll);
 const scrollWait=()=>routeScrollWaiting&&routeScrollWaiting===historyEntry().key;
 function retryScroll(){if(scrollWait())routeScrollRestore(true);}
-/*document-scroll{*/var routePagesLeft,routePagesSeen,routePageVisit;
+/*modal-place{*/var routePresenter;
+/*}else{*//*}modal-place*//*document-scroll{*/var routePagesLeft,routePagesSeen,routePageVisit;
 function routePages(){return [...r.querySelectorAll('$page')].filter(n=>n.getClientRects().length);}
 function routePageSeen(stack){
   const [page]=routePages();
@@ -192,9 +194,21 @@ function routeScrollers(/*capture-inert{*/skip,capture/*}else{*//*split-top{*/sk
   /*}single-scroller*/
 }
 function routeScrollRestore(restore/*scroll-task{*/,task/*}else{*//*}scroll-task*//*split-placement{*/,skip=routeScrollKeep/*}else{*//*}split-placement*/){/*startup{*/if(startupScroll!==undefined&&(!current().scroll||startupScroll))return;/*}else{*//*}startup*//*split-placement{*/routeScrollKeep=0;/*}else{*//*}split-placement*//*retained-scroll{*/const selection=routeScrollSelection;/*scroll-task{*//*}else{*/routeScrollSelection=undefined;/*}scroll-task*//*}else{*//*}retained-scroll*//*scroll-task{*/if(!task){/*}else{*//*}scroll-task*//*retained-scroll{*/routeScrollSelection=undefined;/*}else{*//*}retained-scroll*/routeScrollObserver.disconnect();if(!restore)routeScrollWaiting=null;/*native-pop{*/entry=historyEntry();/*}else{*//*}native-pop*//*scroll-task{*/}/*}else{*//*}scroll-task*//*embed-presenter{*/let/*}else{*/const/*}embed-presenter*/ epoch=/*scroll-task{*/task||/*}else{*//*}scroll-task*/++routeScrollEpoch,/*native-pop{*//*}else{*/key=/*scroll-task{*/task||/*}else{*//*}scroll-task*/historyEntry().key,/*}native-pop*/saved=restore&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().scroll,live=published;/*continuation{*/if(restore==='same'&&!saved){routeScrollWaiting=null;return;}/*}else{*//*}continuation*//*split-top{*//*split-placement{*/skip||=/*}else{*/const skip=/*}split-placement*/restore?(routeScrollWaiting===historyEntry().key?routeScrollPreserved:routeSplitRetained):routeSplitPane?.dataset.routeTop==='false'?routeSplitPane:undefined;/*}else{*//*}split-top*/
-/*embed-presenter{*/if(saved&&routePagesLeft?.position&&routeTop()[0]===routePageVisit&&routePagesLeft.has(routePages()[0])){
-  const position=routePagesLeft.position;
-  if(position.some((value,i)=>value!==saved.window[i])){
+/*modal-place{*/const uncovered=!restore&&live?.stack.at(-2)?.[0]===routeTop()[0]&&routePresenter;
+/*}else{*//*}modal-place*//*embed-presenter{*/let correct;
+if(saved&&routePagesLeft?.position&&routeTop()[0]===routePageVisit&&routePagesLeft.has(routePages()[0])){
+  const page=routePagesLeft,position=page.position,[x,y]=saved.window;
+  if(position[0]!==x||position[1]!==y){
+    const owner=historyEntry().key;
+    correct=event=>{
+      const jumped=scrollX===x&&scrollY===y;
+      if(event&&!jumped)return;
+      window.removeEventListener('scroll',correct);
+      correct=null;
+      if(jumped&&page===routePagesLeft&&r.isConnected&&owner===historyEntry().key)
+        window.scrollTo({left:position[0],top:position[1],behavior:'instant'});
+    };
+    addEventListener('scroll',correct);
     saved={...saved,window:position};
     /*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/({scroll:saved});
   }
@@ -210,7 +224,8 @@ function placeNow(apply){
 }
 /*}else{*//*}scroll-task*//*private-offsets{*/const filtered=saved&&!captures.get(historyEntry().key)?.scroll;
 /*}else{*//*}private-offsets*//*kept{*/const kept=r._kept=/*scroll-task{*/task||/*}else{*//*}scroll-task*/saved?null:Object.assign(new Map(),{visit:routeTop()[0],nodes:()=>[document.scrollingElement??r,...routeScrollers()]});
-/*}else{*//*}kept*//*holds-end{*/let recorded=saved;/*}else{*//*}holds-end*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*//*holds-end{*/if(node._endVisit?.(recorded))return;/*}else{*//*}holds-end*/
+/*}else{*//*}kept*//*holds-end{*/let recorded=saved;/*}else{*//*}holds-end*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*modal-place{*/if(uncovered&&node!==window&&uncovered.contains(node))return;
+ /*}else{*//*}modal-place*//*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*//*holds-end{*/if(node._endVisit?.(recorded))return;/*}else{*//*}holds-end*/
  /*private-offsets{*/if(left===undefined){
    let offsets=node._offsets;
    if(saved&&offsets&&(!filtered||publicPath(routePath(node))))offsets=null;
@@ -224,11 +239,12 @@ function placeNow(apply){
  if(/*scroll-task{*/task||/*}else{*/!restore&&node!==window||/*}scroll-task*/move(p.scrollLeft,left,p.scrollWidth-p.clientWidth)||move(p.scrollTop,top,p.scrollHeight-p.clientHeight))node.scrollTo({left,top,behavior:'instant'});
 }
 /*scroll-task{*/(task?placeNow:requestAnimationFrame)/*}else{*/requestAnimationFrame/*}scroll-task*/(()=>{/*kept{*/if(r._kept===kept)r._kept=null;
-/*}else{*//*}kept*/if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
+/*}else{*//*}kept*//*embed-presenter{*/correct?.();
+/*}else{*//*}embed-presenter*/if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
 const listPath=saved?.nodes?.length&&routeSplitShown?routePath(routeSplitPane):null;
 const waitAt=path=>{waiting=true;outside||=!listPath?.length||!listPath.every((key,i)=>key===path[i]);};
 /*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*split-decl{*/if(routeSplitLive(node))continue;/*}else{*//*}split-decl*//*}direct-scroll*//*control.restore-row*/place(node,x,y);if(Math.abs(node.scrollLeft-x)>=1||Math.abs(node.scrollTop-y)>=1)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*holds-end{*/recorded=0;/*}else{*//*}holds-end*//*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)/*split-decl{*/if(!routeSplitLive(node))/*}else{*//*}split-decl*/place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*//*document-scroll{*//*page-header{*/dispatchEvent(new Event('exact-page'));/*}else{*//*}page-header*/const page=saved||restore?null:routePages()[0],still=routePagesLeft?.has(page)&&page.closest('[inert]')&&nav.stack.some(([id])=>id===routePageVisit);
-if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top);routePageSeen(nav.stack);/*}else{*/if(saved||!restore)place(window,left,top);/*}document-scroll*//*stacked{*/if(restorePresenters(place))waiting=/*split-top{*/outside=/*}else{*//*}split-top*/true;/*}else{*//*}stacked*//*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*//*stack-hash{*//*}else{*//*embed{*//*}else{*//*no-parts{*//*}else{*/if(!saved&&location.hash/*continuation{*//*}else{*/&&(live||fresh)/*}continuation*/){
+if(saved||!restore&&!still/*modal-place{*/&&!(uncovered&&uncovered.contains(page))/*}else{*//*}modal-place*/)place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top);routePageSeen(nav.stack);/*}else{*/if(saved||!restore)place(window,left,top);/*}document-scroll*//*stacked{*/if(restorePresenters(place))waiting=/*split-top{*/outside=/*}else{*//*}split-top*/true;/*}else{*//*}stacked*//*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*//*stack-hash{*//*}else{*//*embed{*//*}else{*//*no-parts{*//*}else{*/if(!saved&&location.hash/*continuation{*//*}else{*/&&(live||fresh)/*}continuation*/){
   let part=location.hash.slice(1);
   try{part=decodeURIComponent(part);}catch{}
   const node=document.getElementById(part);
@@ -566,6 +582,8 @@ pub(crate) fn scroll_session(
     let pattern = private.then(|| private_pattern(plan)).flatten();
     // The choice of history writer sits inside the embedded page's placement.
     let runtime = select_template(&runtime, "private-rows", pattern.is_some());
+    let modal = !split && !kinds.is_empty() && crate::output::has_overlay(plan);
+    let runtime = select_template(&runtime, "modal-place", modal);
     let runtime = crate::page_scroll::session(plan, &runtime);
     let holds = crate::list_window::holds_end(plan);
     let runtime = select_template(&runtime, "holds-end", holds);
@@ -586,9 +604,19 @@ pub(crate) fn scroll_session(
     let shared = crate::routes::slide::shared(plan);
     let slide_script = crate::page_motion::script(plan);
     let slide_script = select_template(&slide_script, "shared", shared);
+    let session = crate::routes::session_template()?;
+    let mut session = select_template(&session, "modal-place", modal);
+    if modal {
+        let presenter = choose(
+            crate::page_scroll::modal_presenter(plan),
+            "[data-route-presenter]",
+            crate::output::MODAL_PRESENTER,
+        );
+        session = session.replace("$presenter", presenter);
+    }
     let source = [
         paths.as_deref().unwrap_or_default(),
-        &crate::page_scroll::session(plan, &crate::routes::session_template()?),
+        &crate::page_scroll::session(plan, &session),
         r#"function routeCapture(/*startup{*/event/*}else{*//*capture-event{*/event/*}else{*//*}capture-event*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*split-blur{*/||turn.waits?.arrival/*}else{*//*}split-blur*/||/*native-pop{*/pending&&event||!pending&&/*}else{*//*}native-pop*/routeAddress()!==routeTop()[2])return;
 "#,
         pick(slide, "if(slideUpdate?.arrival)return;"),
@@ -619,6 +647,7 @@ function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||
         // The slide gets its type after its own commit. A later move interrupts it.
         pick(slide, "if(changed&&slideAnimation?.types.size)slideCancel();"),
         &commit,
+        pick(modal, "routePresenter=null;"),
         &select_template(include_str!("route-receipt.js"), "slide", slide),
         &optional(shared, || {
             crate::events::compact_script(include_str!("route-shared.js"))

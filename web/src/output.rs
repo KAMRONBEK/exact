@@ -246,10 +246,24 @@ pub(crate) fn out_of_flow(plan: &Plan, covered: &str, sized: bool) -> String {
     format!("{covered}{{inset-inline:0;position:fixed!important}}{size}")
 }
 
+macro_rules! presents_modal {
+    () => {
+        ":has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen]))"
+    };
+}
+
+// Several sheets can be visible, but only the one just below the active modal regains input.
+pub(crate) const MODAL_PRESENTER: &str =
+    concat!(r#"[data-route-pane=""][inert]"#, presents_modal!());
+
 /// A page that another one hides. A modal leaves its immediate presenter inert but visible. A retained
 /// modal in another tab is itself inert and must reveal nothing.
 pub(crate) fn covered_under_modals(plan: &Plan) -> Cow<'static, str> {
-    const COVERED: &str = r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#;
+    const COVERED: &str = concat!(
+        r#"[data-route-pane=""][inert]:not("#,
+        presents_modal!(),
+        ")"
+    );
     if crate::routes::split::stacked_sheets(plan) {
         format!("{COVERED}:not(:has(+dialog[data-route-sheet]:modal))").into()
     } else {

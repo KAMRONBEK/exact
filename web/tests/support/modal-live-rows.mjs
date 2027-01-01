@@ -1,4 +1,5 @@
 import {expect} from 'bun:test';
+import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 
@@ -176,7 +177,7 @@ export function modalLiveRows({publish, published, test}) {
       expect(inert).toBe(true);
     }, [], {}, engine);
   }
-  const embedded = (title, engine, kind, app, check) => {
+  const embedded = (title, engine, kind, app, check, path = '/') => {
     test(`${title} in ${engine}`, async () => {
       const {site} = publish(`modal-embed-${kind}-${engine}`, app, '--embed', '--history', 'document');
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
@@ -189,7 +190,7 @@ export function modalLiveRows({publish, published, test}) {
           const page = await browser.newPage();
           const errors = [];
           page.on('pageerror', error => errors.push(error.message));
-          await page.goto(server.url.href);
+          await page.goto(new URL(path, server.url).href);
           const mount = () => page.evaluate(async shadow => {
             const {mount} = await import('/index.js');
             mount(document.getElementById('host'), {shadow});
@@ -206,20 +207,174 @@ export function modalLiveRows({publish, published, test}) {
     }, 60000);
   };
 
+  const guide = readFileSync(join(import.meta.dir, '../../../docs/site/pages/navigation.md'), 'utf8');
+  const [, inbox] = guide.match(/```contract\n(routes nav:\n  inbox "\/":\n    compose .*?\n)```/s);
+  const nested = source('', null).replace('Feed\n  viewer', 'Feed:\n    viewer');
+  const peers = nested.replace('text "Body"', `scroll height=40:
+          text "Panel" height=100
+        text "Body" testId="body"`);
+  const moveBehind = async page => {
+    await settle(page);
+    expect(await page.getByTestId('feed').evaluate(node => node.inert)).toBe(true);
+    await page.evaluate(() => scrollTo(0, 12020));
+    await settle(page);
+    expect(await page.evaluate(() => scrollY)).toBe(12020);
+  };
+  const uncovered = async page => {
+    expect(await page.getByTestId('feed').evaluate(node => node.inert)).toBe(false);
+    expect(await page.evaluate(() => scrollY)).toBe(12020);
+  };
+  const openViewer = async page => {
+    await settle(page);
+    await page.evaluate(() => scrollTo(0, 5020));
+    await press(page, 'Open Viewer');
+    expect(await page.evaluate(() => scrollY)).toBe(5020);
+    await moveBehind(page);
+  };
+  // Hold the app's frame while the browser restores history and handles input.
+  const holdPlacement = page => page.evaluate(() => {
+    const frame = requestAnimationFrame, pending = [];
+    window.requestAnimationFrame = f => pending.push(f);
+    window.painted = () => new Promise(resolve => frame(() => frame(resolve)));
+    window.release = () => {
+      window.requestAnimationFrame = frame;
+      for (const f of pending) frame(f);
+    };
+  });
+  const sheets = nested.replace('scroll document id="page"', 'scroll testId="bottom"')
+    .replace('"/viewer" Viewer', '"/viewer" modal Viewer')
+    .replace('"/second" Second', '"/second" modal Second')
+    .replaceAll('navigationPresentation="modal" ', '')
+    .replace('      button "Reprice"', `      scroll height=120 testId="box":
+        text "End" height=2000
+      button "Reprice"`);
   for (const engine of engines) {
+    published(`closing the top sheet without traverseTo keeps the first sheet in place in ${engine}`,
+      `modal-sheets-${engine}`, sheets, '/', async page => {
+        await page.evaluate(() => Object.defineProperty(navigation, 'traverseTo', {value: undefined}));
+        const bottom = page.getByTestId('bottom');
+        await bottom.evaluate(node => node.scrollTop = 240);
+        await press(page, 'Open Viewer');
+        const box = page.getByTestId('box');
+        const position = () => box.evaluate(node => [node.closest('dialog:modal')?.inert, node.scrollTop]);
+        await box.evaluate(node => node.scrollTop = 320);
+        await press(page, 'Open Second');
+        expect(await page.locator('dialog:modal').count()).toBe(2);
+        expect(await position()).toEqual([true, 320]);
+        // The page below both sheets still belongs at its saved position.
+        await bottom.evaluate(node => node.scrollTop = 640);
+        expect(await bottom.evaluate(node => node.scrollTop)).toBe(640);
+        await press(page, 'Close Second');
+        expect(await bottom.evaluate(node => node.scrollTop)).toBe(240);
+        expect(await position()).toEqual([false, 320]);
+      }, [], {}, engine);
+
+    embedded('a new host entry owns the window before the placement frame', engine, 'entry',
+      nested.replace(' navigate=open', ''), async page => {
+        await openViewer(page);
+        await holdPlacement(page);
+        // The host takes over the entry before the scroll event or the placement frame.
+        await page.evaluate(() => {
+          addEventListener('popstate', () => {
+            history.pushState({host: true}, '');
+            window.positions = [];
+            addEventListener('scroll', () => positions.push(scrollY));
+          }, {once: true});
+        });
+        await page.goBack();
+        await page.evaluate(async () => {
+          await painted();
+          scrollTo(0, 5020);
+          release();
+        });
+        await settle(page);
+        expect(await page.evaluate(() => positions)).not.toContain(12020);
+        expect(await page.evaluate(() => [history.state?.host, scrollY])).toEqual([true, 5020]);
+      });
+
+    for (const direct of [true, false]) {
+      const how = direct ? 'from its own address' : 'without traverseTo';
+      embedded(`closing a modal ${how} keeps the window in place`, engine, direct ? 'cold' : 'fallback', nested, async page => {
+        if (!direct) {
+          await page.evaluate(() => Object.defineProperty(navigation, 'traverseTo', {value: undefined}));
+          await press(page, 'Open Viewer');
+        }
+        await moveBehind(page);
+        await press(page, 'Close Viewer');
+        await uncovered(page);
+      }, direct ? '/viewer' : '/');
+    }
+
+    embedded('a wheel event during Back keeps the window in place', engine, 'wheel', nested, async page => {
+      await openViewer(page);
+      await page.evaluate(() => {
+        addEventListener('popstate', () => {
+          document.body.dispatchEvent(new WheelEvent('wheel', {deltaY: 100, bubbles: true}));
+        }, {once: true});
+      });
+      await page.goBack();
+      await settle(page);
+      await uncovered(page);
+    });
+
+    embedded('a wheel over the page during Close keeps its place alongside another box', engine, 'peers', peers, async page => {
+      await openViewer(page);
+      await page.getByTestId('body').evaluate(node => {
+        addEventListener('popstate', () => {
+          node.dispatchEvent(new WheelEvent('wheel', {deltaY: 100, bubbles: true, composed: true}));
+        }, {once: true});
+      });
+      await press(page, 'Close Viewer');
+      await uncovered(page);
+    });
+
+    embedded('a wheel step after Back moves the window from the last visible position', engine, 'step', nested, async page => {
+      await openViewer(page);
+      await page.mouse.move(300, 300);
+      await holdPlacement(page);
+      // A host can notify scroll listeners before the browser restores the opening position.
+      await page.evaluate(() => addEventListener('popstate', () => window.dispatchEvent(new Event('scroll')), {once: true}));
+      await page.goBack();
+      await page.evaluate(() => painted());
+      expect(await page.evaluate(() => scrollY)).toBe(12020);
+      await page.mouse.wheel(0, 100);
+      await page.waitForFunction(() => scrollY > 12020, undefined, {polling: 50, timeout: 5000});
+      await page.evaluate(() => release());
+      await settle(page);
+      expect(await page.evaluate(() => scrollY)).toBe(12120);
+    });
+
+    published(`closing a modal at its own address keeps the visible box in place in ${engine}`, `modal-direct-box-${engine}`,
+      nested.replace('scroll document', 'scroll').replace('id="page"', 'testId="box"'), '/viewer', async page => {
+        await settle(page);
+        const box = page.getByTestId('box');
+        const position = () => box.evaluate(node => [!!node.closest('[inert]'), node.scrollTop]);
+        await box.evaluate(node => node.scrollTo(0, 12020));
+        await settle(page);
+        expect(await position()).toEqual([true, 12020]);
+        await press(page, 'Close Viewer');
+        expect(await position()).toEqual([false, 12020]);
+      }, [], {}, engine);
+
+    published(`the inbox keeps its place under Compose in ${engine}`, `inbox-${engine}`, inbox, '/compose', async page => {
+      await settle(page);
+      const messages = page.locator('[aria-label=Messages]');
+      const position = () => messages.evaluate(node => [!!node.closest('[inert]'), node.scrollTop]);
+      await messages.evaluate(node => node.scrollTo(0, 12020));
+      await settle(page);
+      const before = await position();
+      expect(before[0]).toBe(true);
+      expect(before[1]).toBeGreaterThan(11000);
+      await press(page, 'Close');
+      expect(await position()).toEqual([false, before[1]]);
+    }, [], {}, engine);
+
     embedded('an embedded page without a list keeps the host scroll position after Back and reload',
       engine, 'plain', source('', null), async (page, _shadow, mount) => {
-        await settle(page);
-        await page.evaluate(() => scrollTo(0, 5020));
-        await press(page, 'Open Viewer');
-        expect(await page.evaluate(() => scrollY)).toBe(5020);
-        await page.evaluate(() => scrollTo(0, 12020));
-        await settle(page);
-        expect(await page.evaluate(() => scrollY)).toBe(12020);
+        await openViewer(page);
         await page.goBack();
         await settle(page);
-        expect(await page.getByTestId('feed').evaluate(node => node.inert)).toBe(false);
-        expect(await page.evaluate(() => scrollY)).toBe(12020);
+        await uncovered(page);
         expect(await page.evaluate(() => navigation.currentEntry.getState().scroll.window)).toEqual([0, 12020]);
         await page.reload();
         await mount();

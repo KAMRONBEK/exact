@@ -686,14 +686,16 @@ Back and Forward within the same document use the reader's saved position instea
 
 On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
 
-In a standalone web app, opening a screen with `navigationPresentation="modal"` over `scroll document` holds the window still. The modal is at most as high as the window and scrolls what does not fit. In an embedded app with `--history document`, the host can still scroll the window. Going back from the modal leaves the reader at the new position. A modal opened from its own address has no earlier visit to return to, so closing it shows the page from its start.
+In a standalone web app, opening a screen with `navigationPresentation="modal"` over `scroll document` holds the window still. The modal is at most as high as the window and scrolls what does not fit. In an embedded app with `--history document`, the host can still scroll the window. When Close reveals the same `scroll document` page, the window stays where the reader last saw it. A wheel step during Back starts there too.
+
+Open `/compose` directly in the example below. Because `compose` is a child of `inbox`, the inbox is visible behind the modal. It takes no input, but a script can still scroll the list. With no earlier history entry to restore, Close keeps the list where the script left it. This applies to stacks without a split layout. If the inbox uses `scroll document`, Close keeps the window in place too.
 
 A list directly under the modal keeps its measured row heights and continues to fetch pictures just beyond the visible rows when the browser is idle. This works whether the list scrolls with the window or in its own box. In a hand-written stack, give the root and each page a `navigationKey`. Scroll down the inbox, open Compose, press Send and then close it. The new message appears at the end of the list and the same message stays in view.
 
 ```contract
 routes nav:
-  inbox "/"
-  compose "/compose"
+  inbox "/":
+    compose "/compose"
 
 component App:
   state count = 400
@@ -709,7 +711,7 @@ component App:
         if e.name == "inbox":
           column navigationKey=`${e.id}`:
             button "Compose" press=open("/compose")
-            list virtualized=true height=400 estimated-item-height=40 overflow-y="auto":
+            list aria-label="Messages" virtualized=true height=400 estimated-item-height=40 overflow-y="auto":
               for i in range(count) key=i:
                 row:
                   text `Message ${i}` height=50
