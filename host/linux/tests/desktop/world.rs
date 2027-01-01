@@ -255,6 +255,7 @@ fn only_a_game_with_places_links_an_http_client() {
         let output = std::process::Command::new(env!("CARGO"))
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .args(["tree", "--offline", "--locked", "--edges", "normal"])
+            .args(["--target", "x86_64-unknown-linux-gnu"])
             .args(["--prefix", "none", "--format", "{p}", "--features", game])
             .output()
             .unwrap();
