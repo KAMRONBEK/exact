@@ -11,7 +11,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Condvar, Mutex,
     },
     thread::{self, JoinHandle},
@@ -107,6 +107,7 @@ impl ActiveState {
 }
 
 struct Publication {
+    ios_requested: Option<AtomicBool>,
     active: Mutex<Arc<ActiveState>>,
     changed: Condvar,
 }
@@ -133,7 +134,9 @@ pub struct DevServer {
     release: bool,
     generation: u64,
     session: exact_static_web::DevSession,
-    ios_compiler: Option<Box<contract::CompileSession>>,
+    ios: Option<Box<ios_preview::Worker>>,
+    ios_enabled: bool,
+    force_ios: bool,
     state: Arc<Publication>,
     warnings: Vec<String>,
     /// The last `app.rs` compile error kept off screen while a working build stayed up.
@@ -154,6 +157,17 @@ impl DevServer {
         requested_port: Option<u16>,
         lan: bool,
         release: bool,
+    ) -> Result<Self, String> {
+        let mode = std::env::var("EXACT_DEV_EMIT_IOS").ok();
+        Self::bind_with_ios(app, requested_port, lan, release, mode.as_deref())
+    }
+
+    fn bind_with_ios(
+        app: PathBuf,
+        requested_port: Option<u16>,
+        lan: bool,
+        release: bool,
+        mode: Option<&str>,
     ) -> Result<Self, String> {
         let address = if lan {
             Ipv4Addr::UNSPECIFIED
@@ -185,6 +199,11 @@ impl DevServer {
         }
 
         let state = Arc::new(Publication {
+            ios_requested: match mode {
+                Some("1") => Some(AtomicBool::new(true)),
+                Some("on-demand") => Some(AtomicBool::new(false)),
+                _ => None,
+            },
             changed: Condvar::new(),
             active: Mutex::new(Arc::new(ActiveState {
                 revision: format!("{run_id}-0"),
@@ -204,8 +223,9 @@ impl DevServer {
             release,
             generation: 0,
             session: exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile),
-            ios_compiler: (std::env::var_os("EXACT_DEV_EMIT_IOS").as_deref() == Some("1".as_ref()))
-                .then(|| Box::new(contract::CompileSession::new())),
+            ios: None,
+            ios_enabled: false,
+            force_ios: false,
             state,
             warnings: Vec::new(),
             last_app_code_error: None,
@@ -277,6 +297,13 @@ impl DevServer {
         self.generation
     }
 
+    pub fn initial_build(&mut self) -> BuildOutcome {
+        let mut first = self.refresh();
+        self.advance_ios(true);
+        first.repeated = false;
+        first
+    }
+
     /// Build again and reload every open page.
     #[cfg(test)]
     pub fn rebuild(&mut self) -> BuildOutcome {
@@ -306,6 +333,7 @@ impl DevServer {
         changed: Option<&Path>,
         superseded: impl FnOnce() -> bool,
     ) -> BuildOutcome {
+        self.ios_enabled = false;
         self.generation += 1;
         let gen = self.generation;
         let started = SystemTime::now();
@@ -324,7 +352,7 @@ impl DevServer {
                 self.session
                     .publish_translation(active.retained.last()?, &out, path)
             });
-        let (translation, mut source_paths, passed, app_code_error, mut warnings, mut summary) =
+        let (translation, source_paths, passed, app_code_error, mut warnings, mut summary) =
             if let Some((tag, paths)) = edit {
                 let summary = format!("Updated exact-texts/{tag}.json");
                 // A page that has shown the new words can still take a view that is saved later.
@@ -373,26 +401,6 @@ impl DevServer {
                     envelope.text,
                 )
             };
-        let ios_candidate = self
-            .ios_compiler
-            .as_deref_mut()
-            .filter(|_| passed)
-            .and_then(|compiler| {
-                let (candidate, paths) = compiler.observe_source_paths(|compiler| {
-                    compile_ios_revision(compiler, &self.app, &revision)
-                });
-                source_paths.extend(paths);
-                source_paths.extend(exact_js_ts_build::calls::watch_inputs(&self.app));
-                candidate
-            })
-            .filter(|candidate| {
-                force
-                    || active.ios_revisions.last().is_none_or(|prev| {
-                        prev.plan != candidate.plan
-                            || prev.ibc != candidate.ibc
-                            || prev.sites != candidate.sites
-                    })
-            });
         // A translation is written in a few milliseconds and reloads no page, so it never waits.
         if translation.is_none() && superseded() {
             // The next translation edit would start from this build instead of the published one.
@@ -475,7 +483,7 @@ impl DevServer {
         }
         let mut shown = active.retained.last().cloned();
         let learned = active.views.is_none() && next.views.is_some();
-        if publish_web || learned || ios_candidate.is_some() {
+        if publish_web || learned {
             next.revision.clone_from(&revision);
             if !publish_web {
                 next.routes.clone_from(&active.routes);
@@ -489,12 +497,6 @@ impl DevServer {
                 next.views = views;
                 next.retained.push(out);
             }
-            if let Some(ios) = ios_candidate {
-                next.ios_revisions.push(Arc::new(ios));
-                if next.ios_revisions.len() > 4 {
-                    next.ios_revisions.remove(0);
-                }
-            }
             let expired = (next.retained.len() > 2).then(|| next.retained.remove(0));
             shown = next.retained.last().cloned();
             *self.state.active.lock().unwrap() = Arc::new(next);
@@ -503,6 +505,8 @@ impl DevServer {
                 let _ = fs::remove_dir_all(dir);
             }
         }
+        self.ios_enabled = passed;
+        self.force_ios = force;
         if let Some(site) = shown.filter(|_| passed) {
             runs::keep(
                 &self.app,
@@ -531,6 +535,7 @@ impl DevServer {
     }
 
     pub fn shutdown(&mut self) {
+        self.stop_ios();
         for (wake, worker) in self.workers.drain(..) {
             // Closing the write end wakes poll.
             drop(wake);
@@ -913,6 +918,11 @@ fn handle_connection(
     let updates = previous.strip_suffix("&texts");
     let previous = updates.unwrap_or(previous);
     let ios = path == "/__exact_dev/ios/version";
+    if ios && !head && !previews {
+        if let Some(requested) = &state.ios_requested {
+            requested.store(true, Ordering::Relaxed);
+        }
+    }
     let version = ios || path == "/__exact_dev/version";
     let state = {
         let mut active = state.active.lock().unwrap();
@@ -999,51 +1009,10 @@ impl Resolved {
     }
 }
 
-fn compile_ios_revision(
-    compiler: &mut contract::CompileSession,
-    app: &Path,
-    revision: &str,
-) -> Option<IosRevision> {
-    let app_dir = app.canonicalize().ok()?;
-    let entry = app_dir.join("app.contract");
-    match compiler.compile_path_ported_for_target(&entry, "ios") {
-        Ok(contract::PortCompiled::Ordinary(ios_plan, ios_map)) => {
-            let (ios_plan, ios_map) =
-                exact_apple_tool::build::admit_ios_revision(&entry, ios_plan, ios_map)
-                    .inspect_err(|err| {
-                        eprintln!("exact dev: skipped iOS revision {revision} ({err})")
-                    })
-                    .ok()?;
-            let plan = ios_plan.encode();
-            let sites = ios_map
-                .development_table(&plan, &app_dir)
-                .inspect_err(|err| eprintln!("exact dev: skipped iOS revision {revision} ({err})"))
-                .ok()?;
-            match exact_apple_tool::build::resolve_app_bytecode(
-                &app_dir, &ios_plan, &ios_map, true, false,
-            ) {
-                Ok(ibc) => Some(IosRevision {
-                    revision: revision.to_owned(),
-                    plan,
-                    sites,
-                    ibc,
-                }),
-                Err(err) => {
-                    eprintln!("exact dev: skipped iOS revision {revision} ({err})");
-                    None
-                }
-            }
-        }
-        Ok(_) => None,
-        Err(errs) => {
-            eprintln!(
-                "exact dev: skipped iOS revision {revision} ({} errors)",
-                errs.len()
-            );
-            None
-        }
-    }
-}
+#[path = "ios_preview.rs"]
+mod ios_preview;
+#[cfg(test)]
+use ios_preview::compile_ios_revision;
 
 fn resolve_ios_revision(revisions: &[Arc<IosRevision>], raw_path: &str) -> Option<Resolved> {
     let rest = raw_path.strip_prefix("/__exact_dev/ios/")?;

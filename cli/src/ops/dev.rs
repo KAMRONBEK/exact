@@ -150,8 +150,7 @@ pub fn run(request: &Request) -> Outcome {
                 open_browser(server.url());
             }
         }
-        let mut first = server.refresh();
-        first.repeated = false;
+        let first = server.initial_build();
         if !warm {
             eprintln!("exact dev: serving {}", server.url());
         }
@@ -317,7 +316,10 @@ pub fn run(request: &Request) -> Outcome {
         if saved || manual || last_poll.elapsed() >= interval {
             last_poll = Instant::now();
             let mut scan = last_poll;
-            inputs.rebuild(manual, |inputs| {
+            if let Some(server) = &mut server {
+                server.collect_ios(&mut inputs);
+            }
+            let admitted = inputs.rebuild(manual, |inputs| {
                 // A save during the build that a person asked for starts another, which is a save's.
                 let manual = inputs.changed().is_none();
                 // A log of this output can be one of the watched files.
@@ -357,6 +359,9 @@ pub fn run(request: &Request) -> Outcome {
                 }
                 scan = Instant::now();
             });
+            if let Some(server) = &mut server {
+                server.advance_ios(admitted);
+            }
             interval = poll_interval(
                 server.is_some(),
                 macos.active || android.active || phone.is_some() || ios.active_sim.is_some(),
