@@ -1197,6 +1197,40 @@ action takes a `TapEvent`.
 cargo rustc --release --target wasm32-unknown-unknown -p exact-web-motion --lib --crate-type cdylib
 ```
 
+### Scroll events for one platform
+
+Keep `children` in one place when a shared scroller uses different events on Android and the web. This panel reads offsets on Android. On the web it watches the last pixel of the list. The web build leaves out the `scroll` listener and its frame callback because the only statement in `moved` runs on Android.
+
+```contract
+type Page = { platform: string }
+
+component App:
+  view:
+    ScrollPanel():
+      for n in range(20) key=n:
+        text `Note ${n + 1}` height=32 flex-shrink=0
+
+component ScrollPanel:
+  slot
+  resource page = exactPage() as shape Page
+  state more = true
+  action moved(x: number, y: number, e: ScrollEvent):
+    if page.platform == "android":
+      more = y + e.clientHeight < e.scrollHeight
+  action seen(e: IntersectionObserverEntry):
+    more = !e.isIntersecting
+  view:
+    column:
+      scroll height=160 scroll=moved:
+        children
+        if page.platform == "web":
+          view height=1 flex-shrink=0 intersect=seen
+      if more:
+        text "More below"
+```
+
+The same rule applies to `scrollend`, `scrollsnapchange`, `resize`, `intersect` and other events that only report a change. For an action prop, Exact checks every caller. If any caller supplies an action that can run on the web, the component keeps its listener. A condition that depends on state also keeps the listener. So does an explicit argument on the binding or the action prop, because evaluating it can fail.
+
 ### Authored data attributes
 
 Declare each `data-*` word in the manifest's `data` list. Contract accepts

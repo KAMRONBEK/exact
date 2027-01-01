@@ -2,6 +2,20 @@
 use super::{build_source, published_html};
 
 #[test]
+fn the_platform_scroller_of_the_reference_has_no_scroll_listener_on_the_web() {
+    let (_, text) = include_str!("../../REFERENCE.md")
+        .split_once("### Scroll events for one platform\n")
+        .unwrap();
+    let (_, text) = text.split_once("```contract\n").unwrap();
+    let (example, _) = text.split_once("```").unwrap();
+    let html = published_html(example);
+    assert!(html.contains(">Note 1<") && html.contains("IntersectionObserver"));
+    assert_eq!(html, published_html(&example.replace(" scroll=moved", "")));
+    let live = example.replace("\"android\"", "\"web\"");
+    assert!(published_html(&live).contains(r#"["scroll","Frame"]"#));
+}
+
+#[test]
 fn a_scroll_action_emptied_by_platform_selection_costs_no_web_bytes() {
     let source = r#"type Page = { platform: string }
 component App:
