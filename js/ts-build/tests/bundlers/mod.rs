@@ -343,6 +343,7 @@ fn page_answer(tools: &Tools, files: &[(&str, &str)]) -> Result<String, String> 
             req.contract_dts,
             req.expected_sources,
             &[],
+            &[],
             false,
             Some(Factory::Client),
             None,
@@ -442,4 +443,109 @@ fn a_file_that_is_half_commonjs_is_refused() {
             assert_eq!(page_answer(tools, &app(store)).unwrap(), "9");
         }
     }
+}
+
+#[test]
+fn a_page_preloads_only_the_files_of_the_named_lazy_import() {
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"import { size } from "./size";
+export async function countLetters(text: string) {
+  const { panel } = await import("./parts/panel");
+  return text.length + size + panel();
+}
+export const other = () => import("./other");
+"#;
+    write(
+        app.path(),
+        &[
+            ("app.ts", source),
+            // The bundlers remove `unused`, and list its import().
+            (
+                "size.ts",
+                "export const size = [...'SIZE'].length;\nexport const unused = () => import(\"./gone\");\n",
+            ),
+            ("gone.ts", "export const gone = 'GONE';\n"),
+            (
+                "parts/panel.ts",
+                "import { size } from \"../size\";\nimport { word } from \"./word\";\nexport const panel = () => size + word.length;\nexport const more = () => import(\"./more\");\nObject.assign(globalThis, { more });\n",
+            ),
+            ("parts/word.ts", "export const word = [...'WORD'].join('-');\n"),
+            (
+                "parts/more.ts",
+                "import { word } from \"./word\";\nexport const more = word + 'MORE';\n",
+            ),
+            (
+                "other.ts",
+                "import { word } from \"./parts/word\";\nexport const other = word + 'OTHER';\n",
+            ),
+        ],
+    );
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    // A development session keeps its last bundle.
+    let mut cache = exact_js_ts_build::AppBundleCache::default();
+    super::with_source(app.path(), source, |req| {
+        for tools in [&tools, &bun] {
+            let mut bundle = |preload: &[&str], factory| {
+                exact_js_ts_build::bundle_app_sources(
+                    tools,
+                    app.path(),
+                    "org.exact.page",
+                    &Default::default(),
+                    &Default::default(),
+                    req.contract_dts,
+                    req.expected_sources,
+                    &["other"],
+                    &preload
+                        .iter()
+                        .map(|name| name.to_string())
+                        .collect::<Vec<_>>(),
+                    false,
+                    factory,
+                    None,
+                    Some(&mut cache),
+                    |_| {},
+                )
+                .map_err(|error| error.to_string())
+            };
+            let plain = bundle(&[], None).unwrap();
+            // The text of the files that the end of the entry asks for.
+            let mut asked = |import: &str| {
+                let mut files = bundle(&[import], None).unwrap();
+                let entry = files.remove("index.mjs").unwrap();
+                let end = entry.strip_prefix(&*plain["index.mjs"]).unwrap();
+                let end = std::str::from_utf8(end).unwrap().to_owned();
+                assert!(end.contains("modulepreload"), "{end}");
+                let mut same = plain.clone();
+                same.remove("index.mjs");
+                assert_eq!(files, same, "the other files keep their bytes");
+                let asked = files.iter().filter(|(name, _)| end.contains(&**name));
+                asked
+                    .map(|(_, text)| String::from_utf8_lossy(text))
+                    .collect::<String>()
+            };
+            let has = |text: &str, marks: [bool; 4]| {
+                for (mark, expected) in ["SIZE", "WORD", "MORE", "OTHER"].iter().zip(marks) {
+                    assert_eq!(text.contains(mark), expected, "{mark} in {text}");
+                }
+            };
+            // The page has the file with SIZE already, as its entry imports it.
+            has(&asked("./parts/panel"), [false, true, false, false]);
+            has(&asked("./parts/panel.ts"), [false, true, false, false]);
+            has(&asked("./parts/more"), [false, true, true, false]);
+
+            for name in ["./panel", "./gone"] {
+                let error = bundle(&[name], None).unwrap_err();
+                let lazy = "are \"./other\", \"./parts/more\", \"./parts/panel\"";
+                assert!(
+                    error.contains(&format!("{name:?}")) && error.contains(lazy),
+                    "{error}"
+                );
+            }
+            let error = bundle(&["./other"], Some(Factory::Client)).unwrap_err();
+            assert!(error.contains("`dataActor`"), "{error}");
+        }
+    });
 }

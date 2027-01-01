@@ -41,6 +41,8 @@ macro_rules! package {
         ])
     };
 }
+/// The lazy imports of `app.ts` that a page downloads once it is idle.
+const PRELOAD: &str = "web_module_preload";
 /// The published files of the app's `modules/web`.
 const APP_FILES: &str = "exact-app-modules/";
 pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
@@ -181,6 +183,7 @@ impl Modules {
                 .any(|n| n.node_type == NodeType::NativeView as u8)
             && app_web_entry(app).is_none()
             && !app_sources(manifest)
+            && manifest[PRELOAD].is_null()
             && !plan
                 .handlers
                 .iter()
@@ -475,6 +478,11 @@ impl Modules {
         }
 
         let trusted = app_sources(manifest);
+        let preload = manifest[PRELOAD].as_array().into_iter().flatten();
+        let preload: Vec<_> = preload
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
         let file_drop = plan.view_nodes().any(|(_, node)| {
             crate::events::drops::DropTokens::on(plan, &node).files
                 && node.handlers.iter().map(|h| plan.handler(h)).any(|h| {
@@ -570,6 +578,7 @@ impl Modules {
                     &text,
                     &names,
                     &handlers,
+                    &preload,
                     crop,
                     factory,
                     rust.as_mut().map(|build| build as RustBuild<'_>),
@@ -593,6 +602,10 @@ impl Modules {
                 modules.bundled_app_ts = true;
                 loaders.insert("app".into(), "exact-app-modules/index.mjs".into());
             }
+        }
+
+        if !preload.is_empty() && !modules.bundled_app_ts {
+            return Err(format!("{PRELOAD} names lazy imports of an app.ts that the page bundles. Set \"modules\": [\"app-sources\"] in app.json and answer the sources from app.ts, without an entry in modules/web, or remove {PRELOAD}").into());
         }
 
         // A provider can address the files published above, so its own digest covers theirs.
