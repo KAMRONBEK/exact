@@ -153,6 +153,8 @@ pub fn splice(host: &mut Component, at: Splice, block: Component) {
     fn put<T>(into: &mut Vec<T>, at: usize, items: Vec<T>) {
         into.splice(at..at, items);
     }
+    // Provided names are unique and read by name, so they need no insertion point.
+    host.provides.extend(block.provides);
     put(&mut host.states, at.states, block.states);
     put(&mut host.persist, at.persist, block.persist);
     put(&mut host.derives, at.derives, block.derives);

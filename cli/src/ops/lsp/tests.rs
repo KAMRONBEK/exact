@@ -444,3 +444,94 @@ fn kept_mutation_navigation_uses_authored_names() {
         }
     }
 }
+
+#[test]
+fn a_bare_provide_in_a_members_file_reads_the_state_and_keeps_its_public_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let app = cwd.join("app.contract");
+    let part = cwd.join("domain.contract");
+    let source = r#"component App:
+  state x = 1
+  members "./domain.contract"
+  view:
+    Child()
+component Child:
+  inject:
+    x: number
+  view:
+    text x.toString()
+"#;
+    let mut server = Server::default();
+    server.edit(&message("didOpen", &app, 1, source)).unwrap();
+    server
+        .edit(&message(
+            "didOpen",
+            &part,
+            1,
+            "members App:\n  provide:\n    x\n",
+        ))
+        .unwrap();
+    let params = json!({"position":{"line":2,"character":4},"newName":"count"});
+    let definition = server
+        .feature("textDocument/definition", &params, &part, &cwd)
+        .unwrap();
+    let app_uri = server.uri(&app).unwrap();
+    assert_eq!(definition["uri"], app_uri);
+    assert_eq!(
+        definition["range"]["start"],
+        json!({"line":1,"character":8})
+    );
+    let edits = server
+        .feature("textDocument/rename", &params, &part, &cwd)
+        .unwrap();
+    assert_eq!(edits["changes"][&app_uri][0]["newText"], "count");
+    let part_uri = server.uri(&part).unwrap();
+    assert_eq!(edits["changes"][&part_uri][0]["newText"], "x = count");
+}
+
+#[test]
+fn a_bare_slot_binding_reads_the_state_and_keeps_its_public_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let app = cwd.join("app.contract");
+    let source = r#"component App:
+  view:
+    Group():
+      Child()
+component Group:
+  state x = 1
+  slot:
+    x
+  view:
+    children
+component Child:
+  inject:
+    x: number
+  view:
+    text x.toString()
+"#;
+    let mut server = Server::default();
+    server.edit(&message("didOpen", &app, 1, source)).unwrap();
+    let params = json!({"position":{"line":7,"character":4},"newName":"count"});
+    let definition = server
+        .feature("textDocument/definition", &params, &app, &cwd)
+        .unwrap();
+    assert_eq!(
+        definition["range"]["start"],
+        json!({"line":5,"character":8})
+    );
+    let edits = server
+        .feature("textDocument/rename", &params, &app, &cwd)
+        .unwrap();
+    let edits = edits["changes"][server.uri(&app).unwrap()]
+        .as_array()
+        .unwrap();
+    let text_at = |line: u32| {
+        let on_line = |edit: &&serde_json::Value| edit["range"]["start"]["line"] == line;
+        edits.iter().find(on_line).unwrap()["newText"].clone()
+    };
+    assert_eq!(edits.len(), 2, "{edits:?}");
+    assert_eq!(text_at(5), "count");
+    assert_eq!(text_at(7), "x = count");
+}

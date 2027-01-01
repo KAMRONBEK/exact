@@ -920,6 +920,39 @@ component Label(text: string):
 
 A bare name, as `dense` here, provides the value of that name. `name = expr` provides a computed value, and an action can be provided too.
 
+To keep a feature’s bindings beside its state and actions, put a `provide:` section in a [members file](contract-grammar.md#components-and-actions). Here `App` supplies the label and lists the file that supplies the counter.
+
+```text app.contract
+component App:
+  members "./counter.contract"
+  provide:
+    label = "Orders"
+  view:
+    Counter()
+
+component Counter:
+  inject:
+    label: string
+    count: number
+    add: action
+  view:
+    button `${label} ${count}` press=add
+```
+
+```text counter.contract
+members App:
+  state count = 0
+  action add:
+    count = count + 1
+  provide:
+    count
+    add
+```
+
+Pressing **Orders 0** changes it to **Orders 1**. `App` owns the state and action. Moving a binding between files leaves the owner and any resource it refreshes unchanged.
+
+Each file can have one `provide:` section for the component. Give each binding a unique name across those sections. A binding can read members from any of the component’s files. Import any other names it uses in the file where you write the binding.
+
 To provide several related values under one name, put them in a record. Each component reads the fields it needs:
 
 ```contract

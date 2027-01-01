@@ -541,7 +541,11 @@ impl DevServer {
                 let shown = active.retained.last().filter(|_| !force);
                 if let (Some(shown), Some(before), Some(views)) = (shown, &active.views, &mut views)
                 {
-                    views.follow(before, shown, &out);
+                    if active.policies == policies
+                        || !views.only_sites() && same_split_policy(&active.policies, &policies)
+                    {
+                        views.follow(before, shown, &out);
+                    }
                 }
                 next.views = views;
                 next.retained.push(out);
@@ -598,6 +602,32 @@ impl Drop for DevServer {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// A view edit changes the digest of the import map. Views::follow compares the
+/// scripts themselves. A change to the allowed origins still needs a new header.
+fn same_split_policy(before: &runs::Policies, after: &runs::Policies) -> bool {
+    let (Some(before), Some(after)) = (before, after) else {
+        return false;
+    };
+    fn script(policy: &str) -> Option<(&str, &str)> {
+        policy.strip_prefix("script-src ")?.split_once(';')
+    }
+    fn sources(script: &str) -> impl Iterator<Item = &str> {
+        script
+            .split_ascii_whitespace()
+            .filter(|word| !word.starts_with("'sha256-"))
+    }
+    before.len() == after.len()
+        && before.iter().all(|(file, old)| {
+            let Some(new) = after.get(file) else {
+                return false;
+            };
+            match (script(old), script(new)) {
+                (Some((a, rest)), Some((b, other))) => rest == other && sources(a).eq(sources(b)),
+                _ => old == new,
+            }
+        })
 }
 
 /// Whether two folders hold the same files with the same bytes.
@@ -1121,10 +1151,14 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
         return resolve_ios_revision(&state.ios_revisions, raw_path)
             .unwrap_or_else(|| Resolved::Inline(404, TEXT, b"Not Found".to_vec()));
     }
-    // A document can reach its development scripts after a rebuild. Only immutable
-    // scripts named by their own digest can come from a previous publication.
-    let retained_script = |dirs: &[PathBuf]| {
-        let hash = raw_path.strip_prefix("/regions/")?.strip_suffix(".js")?;
+    // A document can reach its scripts and inspector table after a rebuild.
+    // Only files named by their own digest can come from a previous publication.
+    let retained_asset = |dirs: &[PathBuf]| {
+        let name = raw_path.strip_prefix("/regions/")?;
+        let hash = name
+            .strip_suffix(".js")
+            .or_else(|| name.strip_suffix(".sites.json"))?;
+        let kind = content_type_for(Path::new(name));
         if hash.len() != 43
             || !hash
                 .bytes()
@@ -1134,18 +1168,18 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
         }
         dirs.iter().rev().find_map(|dir| {
             let (file, size) = open_confined_file(dir, &raw_path[1..])?;
-            // Only a retained script needs a verified snapshot before sending.
+            // Only a retained asset needs a verified snapshot before sending.
             if size > MAX_RETAINED_SCRIPT_BYTES {
                 return None;
             }
             let mut body = Vec::new();
             file.take(size).read_to_end(&mut body).ok()?;
             (exact_static_web::chunk_api::digest(&body) == hash)
-                .then_some(Resolved::Inline(200, JAVASCRIPT, body))
+                .then_some(Resolved::Inline(200, kind, body))
         })
     };
     if let Some(html) = &state.error_html {
-        return retained_script(&state.retained)
+        return retained_asset(&state.retained)
             .unwrap_or_else(|| Resolved::Inline(500, HTML, html.as_bytes().to_vec()));
     }
     let Some((dir, previous)) = state.retained.split_last() else {
@@ -1178,7 +1212,7 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     let rel = if path.is_empty() { "index.html" } else { &path };
     let ext = Path::new(rel).extension().unwrap_or_default();
     let html = ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm");
-    let direct = || file(rel, 200).or_else(|| retained_script(previous));
+    let direct = || file(rel, 200).or_else(|| retained_asset(previous));
     let pattern = || match_pattern(routes, raw_path).and_then(serve);
     // As in static publication, an escaped slash belongs to the parameter.
     if html || raw_path.contains("%2F") || raw_path.contains("%2f") {

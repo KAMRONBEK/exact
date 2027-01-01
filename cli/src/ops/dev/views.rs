@@ -28,19 +28,24 @@ impl Views {
     /// The views in the result of the build that published `revision`.
     pub(super) fn read(result: &serde_json::Value, revision: &str) -> Option<Self> {
         let regions = &result["regions"];
-        if regions["client_shell"] != true {
-            return None;
-        }
-        // The documents name a view as their import map resolves it, without the first slash.
-        let paths = regions["templates"]
-            .as_object()?
-            .iter()
-            .map(|(name, path)| {
-                let path = path.as_str()?.trim_start_matches('/');
-                Some((name.clone(), path.to_owned()))
-            });
+        let paths = if let Some(sites) = result["development_sites"].as_str() {
+            BTreeMap::from([("$sites".to_owned(), sites.to_owned())])
+        } else {
+            if regions["client_shell"] != true {
+                return None;
+            }
+            // The documents name a view as their import map resolves it, without the first slash.
+            regions["templates"]
+                .as_object()?
+                .iter()
+                .map(|(name, path)| {
+                    let path = path.as_str()?.trim_start_matches('/');
+                    Some((name.clone(), path.to_owned()))
+                })
+                .collect::<Option<_>>()?
+        };
         Some(Self {
-            paths: paths.collect::<Option<_>>()?,
+            paths,
             revision: revision.to_owned(),
             since: revision.to_owned(),
         })
@@ -53,6 +58,11 @@ impl Views {
             revision: revision.to_owned(),
             since: revision.to_owned(),
         }
+    }
+
+    /// Whether an open page can take nothing but new source positions.
+    pub(super) fn only_sites(&self) -> bool {
+        self.paths.len() == 1 && self.paths.contains_key("$sites")
     }
 
     /// Take over the open pages of `before` if the site at `to` differs from the one at `from` only
@@ -116,6 +126,15 @@ fn without_views((file, paths): Site<'_>) -> io::Result<String> {
     // A file of the app that names no view draws what it holds.
     if !paths.values().any(|path| page.contains(path)) {
         return Ok(page);
+    }
+    // A whole page can take new positions, but its opening markup must still match.
+    if paths.len() == 1 {
+        if let Some(sites) = paths.get("$sites") {
+            return Ok(page.replace(
+                &format!(r#"<meta name="exact-sites" content="{sites}">"#),
+                "",
+            ));
+        }
     }
     let end_of = |page: &str, start: &str, end: &str| {
         let from = page.find(start)? + start.len();

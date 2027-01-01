@@ -333,6 +333,57 @@ component App:
     }
   }, 60_000);
 
+  test(`${engine} keeps a page without separate views when a provided binding moves to another file`, async () => {
+    const app = join(work, 'provide-' + engine);
+    mkdirSync(app);
+    const members = `members App:
+  state count = 0
+  action add:
+    count = count + 1
+  provide:
+    add
+`;
+    const text = `component App:
+  members "./counter.contract"
+  view:
+    Counter()
+
+component Counter:
+  inject:
+    count: number
+    add: action
+  view:
+    button \`Count \${count}\` press=add testId="count"
+`;
+    writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'test.dev.provide', name: 'Provide'}}));
+    writeFileSync(join(app, 'app.contract'), text);
+    writeFileSync(join(app, 'counter.contract'), members + '    count\n');
+    writeFileSync(join(app, 'bare.contract'), members);
+    // One save moves the binding: the root names the file without it and provides it itself.
+    const moved = swap(text, '"./counter.contract"\n', '"./bare.contract"\n  provide:\n    count\n');
+    const server = await start(app);
+    try {
+      await open(engine, server, '/', async (page, seen) => {
+        const position = () => page.evaluate(() => document.body.sessionHost.inspect('count').site.source.start);
+        await press(page, 'Count 0');
+        await shows(page, 'Count 1');
+        assert.equal(await position(), text.indexOf('button'));
+        const before = await address(page, '$sites');
+        await server.save(moved);
+        await taken(page, '$sites', before);
+        assert.equal(await position(), moved.indexOf('button'));
+        await press(page, 'Count 1');
+        await shows(page, 'Count 2');
+        assert.equal(seen.loads, 1);
+        await server.save(swap(moved, '    count\n  view', '    count = count + 3\n  view'));
+        await shows(page, 'Count 3');
+        assert.equal(seen.loads, 2);
+      });
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+
   for (const pages of [7, 128]) {
     test(`${engine} keeps the open page of ${pages} when another view is saved`, async () => {
       const server = servers.get(pages);

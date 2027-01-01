@@ -6,6 +6,7 @@
 //! whole: without its view, later passes would refuse the component itself.
 
 use super::*;
+use crate::grammar_table::MEMBER_KINDS;
 use crate::members::MembersLine;
 
 impl Parser<'_> {
@@ -182,14 +183,31 @@ impl Parser<'_> {
                         "parts" => Some("parts"),
                         _ => None,
                     };
-                    if block && (section_kind.is_some() || w == "members") {
-                        let w = w.clone();
+                    // A word that is no section at all gets its own refusal below.
+                    let section = section_kind.is_some()
+                        || matches!(
+                            w.as_ref(),
+                            "slot"
+                                | "members"
+                                | "in"
+                                | "in-out"
+                                | "event"
+                                | "out"
+                                | "fragment"
+                                | "chrome"
+                                | "always"
+                                | "after"
+                                | "never"
+                                | "requires"
+                                | "tool"
+                        );
+                    if block && section && !MEMBER_KINDS.contains(&w.as_ref()) {
+                        let allowed = MEMBER_KINDS.join("`, `");
                         return self.err(
                             "syntax-members-section",
                             format!(
-                                "a `members` block holds `state`, `derive`, `resource`, \
-                                 `mutation`, `action`, `task` and `sequence`; write `{w}` in \
-                                 the component's own body"
+                                "a `members` block can hold only `{allowed}`. \
+                                 Write `{w}` in the component's own body"
                             ),
                         );
                     }

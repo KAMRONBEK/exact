@@ -27,6 +27,14 @@ struct Symbol {
 }
 
 impl Symbol {
+    fn provider(&self) -> bool {
+        matches!(self.kind.as_str(), "provide" | "slot")
+    }
+
+    fn site(&self) -> (&Path, u32, u32) {
+        (&self.file, self.line, self.col)
+    }
+
     fn offsets(&self, text: &str) -> Option<(usize, usize)> {
         contract::edits::span_byte_range(text, Span::at(self.line, self.col, self.end_col, 0))
     }
@@ -198,11 +206,13 @@ impl Server {
                 position(&loc["range"]["start"]) <= at && at < position(&loc["range"]["end"])
             })
         };
-        let index = symbols
-            .definitions
-            .iter()
-            .position(hit)
-            .or_else(|| symbols.references.iter().find(|s| hit(s))?.to);
+        // A bare provider both names the binding and reads its value.
+        // Follow the read as in an explicit `count = count` binding.
+        let declaration = symbols.definitions.iter().position(hit);
+        let index = declaration
+            .filter(|&i| !symbols.definitions[i].provider())
+            .or_else(|| symbols.references.iter().find(|s| hit(s))?.to)
+            .or(declaration);
         if index.is_none() && (hover || method == "textDocument/definition") {
             return self.vocabulary(file, &p["position"], hover);
         }
@@ -230,6 +240,14 @@ impl Server {
         if !matches!(lex_raw::scan_raw(new).as_slice(), [t] if t.kind == lex_raw::RawKind::Ident) {
             return None;
         }
+        // Preserve the name that children inject when renaming the value.
+        let providers: BTreeSet<_> = symbols
+            .definitions
+            .iter()
+            .filter(|s| s.provider() && s.name == def.name)
+            .map(Symbol::site)
+            .collect();
+        let explicit = format!("{} = {new}", def.name);
         let mut edits = BTreeMap::<_, Vec<_>>::new();
         for s in std::iter::once(def).chain(refs) {
             if !s.file.is_absolute() || !check::overlays::contract_path(&s.file) {
@@ -249,7 +267,8 @@ impl Server {
             for s in sites {
                 let (start, end) = s.offsets(&text)?;
                 if text.get(start..end)? == def.name {
-                    spans.insert((start, end));
+                    let bare = s.to.is_some() && providers.contains(&s.site());
+                    spans.insert((start, end, bare));
                 } else if s.to.is_none()
                     || hit(s)
                     || !matches!(def.kind.as_str(), "component" | "store" | "shape")
@@ -257,7 +276,8 @@ impl Server {
                     return None;
                 }
             }
-            for (start, end) in spans.into_iter().rev() {
+            for (start, end, bare) in spans.into_iter().rev() {
+                let new = if bare { explicit.as_str() } else { new };
                 let range = self.range(&text, start, end);
                 changes
                     .entry(self.uri(path)?)

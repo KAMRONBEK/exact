@@ -823,6 +823,10 @@ pub(crate) fn project(
                     page.host_head.push_str(&script);
                 }
             }
+            if let Some(path) = census.inspector.as_ref().and_then(|i| i.positions()) {
+                page.host_head
+                    .push_str(&format!(r#"<meta name="exact-sites" content="{path}">"#));
+            }
             output::open_document(
                 shared.title,
                 lang,

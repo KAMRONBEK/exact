@@ -189,56 +189,63 @@ impl Loader<'_, '_> {
         component: usize,
         parts: &[Part],
     ) -> Result<(), CompileError> {
-        // Each file's names: the component's own first, then each block's.
-        let mut files: Vec<Vec<(String, bool, Span)>> = Vec::new();
         let own = &self.units[host].file.components[component];
-        let owned = |(name, callable, span): (&str, bool, Span)| (name.to_owned(), callable, span);
-        files.push(declared(own).map(owned).collect());
-        for part in parts {
-            let block = self.units[part.unit].file.members.as_ref();
-            let block = block.expect("prepare_members checked every block");
-            files.push(declared(block).map(owned).collect());
-        }
-        let mut first: HashMap<&str, Span> = HashMap::new();
-        for (name, _, span) in files.iter().flatten() {
-            match first.get(name.as_str()) {
-                // One file's two declarations are the type checker's to refuse.
-                Some(prior) if prior.source_id != span.source_id => {
-                    let message = format!(
-                        "`{name}` is declared in {} and in {}: a component's members are one \
-                         set of names across its files; rename one",
-                        self.shown(prior.source_id as usize),
-                        self.shown(span.source_id as usize)
-                    );
-                    let mut error = name_error("contract-members-duplicate", message, *span);
-                    error.related = Box::new([RelatedLocation {
-                        span: *prior,
-                        file: None,
-                        note: format!("`{name}` is first declared here"),
-                    }]);
-                    return Err(error);
-                }
-                Some(_) => {}
-                None => {
-                    first.insert(name, *span);
-                }
+        let blocks = parts.iter().map(|part| {
+            self.units[part.unit]
+                .file
+                .members
+                .as_ref()
+                .expect("prepare_members checked every block")
+        });
+        // A bare `provide` reads a member of the same name. Check the two
+        // namespaces separately and share only the members with other files.
+        let mut first = HashMap::new();
+        let mut record = |name, span: Span, provided| {
+            let prior = *first.entry((name, provided)).or_insert(span);
+            // The parser and type checker handle duplicates within a file.
+            if prior.source_id == span.source_id {
+                return Ok(());
             }
+            let kind = if provided { "provided" } else { "declared" };
+            let message = format!(
+                "`{name}` is {kind} in {} and in {}. Rename one of the two bindings",
+                self.shown(prior.source_id as usize),
+                self.shown(span.source_id as usize)
+            );
+            let mut error = name_error("contract-members-duplicate", message, span);
+            error.related = Box::new([RelatedLocation {
+                span: prior,
+                file: None,
+                note: format!("`{name}` is first {kind} here"),
+            }]);
+            Err(error)
+        };
+        let mut files = Vec::new();
+        for c in std::iter::once(own).chain(blocks) {
+            let mut members = Vec::new();
+            for (name, callable, span) in declared(c) {
+                record(name, span, false)?;
+                members.push((name, callable));
+            }
+            for binding in &c.provides {
+                record(&binding.name, binding.span, true)?;
+            }
+            files.push(members);
         }
-        // A block's props are its component's; the rest of every other
-        // file's names are members it shares.
-        let own = &self.units[host].file.components[component];
-        let props: Vec<String> = own
+        let props: Vec<_> = own
             .props
             .iter()
             .chain(&own.injects)
             .map(|p| p.name.clone())
             .collect();
         let names = |skip: usize| -> Vec<(String, bool)> {
-            let others = files.iter().enumerate().filter(|(i, _)| *i != skip);
-            let names = others.flat_map(|(_, names)| names);
-            let members = names.filter(|(name, ..)| !props.contains(name));
-            members
-                .map(|(name, callable, _)| (name.clone(), *callable))
+            files
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != skip)
+                .flat_map(|(_, names)| names)
+                .filter(|(name, _)| !props.iter().any(|prop| prop == name))
+                .map(|&(name, callable)| (name.to_owned(), callable))
                 .collect()
         };
         let outer = names(0);

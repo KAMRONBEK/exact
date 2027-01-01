@@ -328,6 +328,13 @@ fn publish(
 ) -> Envelope {
     let (outcome, hash, wasm) = match prepared {
         Ok(mut prepared) => {
+            let sites = census.dev_site.as_ref().and_then(|_| {
+                prepared
+                    .files
+                    .keys()
+                    .find(|path| path.starts_with("regions/") && path.ends_with(".sites.json"))
+                    .cloned()
+            });
             #[cfg(test)]
             crate::unbound_tests::check(&prepared.files);
             let packing = contract_syntax::progress::phase("web_assets", || {
@@ -411,6 +418,9 @@ fn publish(
                         outcome.result["route_loading"] = json!(loading);
                     }
                     list_hint::attach(&mut outcome.result, &prepared.long_list_hints);
+                    if let Some(sites) = sites {
+                        outcome.result["development_sites"] = sites.into();
+                    }
                     if let Some(regions) = prepared.regions {
                         outcome.result["regions"] = regions;
                     }

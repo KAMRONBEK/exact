@@ -1007,12 +1007,14 @@ component App:
 ```contract
 members App:
   state step = 1
+  provide:
+    step
   view:
     text "x"
 ```
 
 ```text
-3:3 [syntax-members-section] a `members` block holds `state`, `derive`, `resource`, `mutation`, `action`, `task` and `sequence`; write `view` in the component's own body
+5:3 [syntax-members-section] a `members` block can hold only `state`, `derive`, `query`, `resource`, `mutation`, `action`, `task`, `sequence`, `provide`. Write `view` in the component's own body
 ```
 
 ### `syntax-method-call`
@@ -10644,7 +10646,7 @@ component A:
 ### `contract-members-duplicate`
 
 ```text
-`…` is declared in … and in …: a component's members are one set of names across its files; rename one
+`…` is … in … and in …. Rename one of the two bindings
 ```
 
 ### `contract-members-owner`

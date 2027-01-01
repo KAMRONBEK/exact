@@ -837,7 +837,20 @@ fn each_screen_save_refreshes_the_injected_list_once() {
         .replace("  provide:", "  slot:")
         .replace("    main:\n      text", "    column:\n      text")
         .replace("      outlet\ncomponent Editor:", "      children\ncomponent Editor:");
-    for mut r in [boot(PARENT), boot(&slot)] {
+    let dir = crate::folder::Folder::new();
+    let app = dir.join("app.contract");
+    let provide = "  provide:\n    entries = notes";
+    std::fs::write(
+        dir.join("notes.contract"),
+        format!("members App:\n{provide}\n"),
+    )
+    .unwrap();
+    let split = PARENT.replace(provide, "  members \"./notes.contract\"")
+        .replace("      text notes.slice(0, 100).join(\", \") testId=\"list\"\n", "")
+        .replace("    button \"Save\"", "    column:\n      text entries.slice(0, 100).join(\", \") testId=\"list\"\n      button \"Save\"");
+    std::fs::write(&app, split).unwrap();
+    let split = boot_plan(contract::compile_path(&app).unwrap());
+    for mut r in [boot(PARENT), boot(&slot), split] {
         for n in 0..=2 {
             let reads = r.take_requests();
             assert_eq!(reads.len(), 1);

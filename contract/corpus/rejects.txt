@@ -3240,6 +3240,8 @@ component App:
 == syntax-members-section
 members App:
   state step = 1
+  provide:
+    step
   view:
     text "x"
 ---

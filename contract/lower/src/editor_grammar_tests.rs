@@ -42,8 +42,8 @@ fn llp1223_single_table_editor_grammar() {
     assert!(!KEYWORDS.contains(&"not"));
     for kw in [
         "api", "app", "assert", "chrome", "do", "elif", "empty", "event", "expect", "fn",
-        "fragment", "from", "inject", "is", "let", "none", "preview", "provide", "query", "slot",
-        "some", "type", "use", "uses", "where", "with",
+        "fragment", "from", "inject", "is", "let", "members", "none", "preview", "provide",
+        "query", "slot", "some", "type", "use", "uses", "where", "with",
     ] {
         assert!(KEYWORDS.contains(&kw), "missing Slate v1 keyword `{kw}`");
     }

@@ -126,7 +126,7 @@ declaration = use | type | enum | fn | data
             | style | keyframes | theme | font | sound | timeline
             | decoration | atom | color-profile
             | app | routes | component | store | members | assert | preview ;
-members     = "members" NAME block(member) ;
+members     = "members" NAME block( member | provision ) ;
 ```
 
 To split a component across files, write its [members](#components-and-actions) in a separate file under `members Name:`, where `Name` is the component's name. Load the file with `members "./path.contract"` inside the component.
@@ -764,7 +764,7 @@ section    = "props" block( param [ "=" expr ] NL )
            | "event" NAME "(" [ action-param { "," action-param } [ "," ] ] ")" NL
            | "bind" NAME "=" NAME NL
            | "slot" ( [ NAME ] NL | block( NAME [ "=" expr ] NL ) )
-           | "provide" block( NAME [ "=" expr ] NL )
+           | provision
            | "collect" block( NAME ":" "bool" "=" "any" NL )
            | "report" block( NAME "=" expr NL )
            | "inject" block( NAME ":" type-expr [ "=" expr ] NL )
@@ -774,15 +774,19 @@ section    = "props" block( param [ "=" expr ] NL )
            | "chrome" block( chrome-row NL )
            | "parts" block( NAME ":" NAME { NAME } NL )
            | "params" block( NAME ":" NAME "=" STRING { NAME "=" ( STRING | NUMBER ) } NL )
+           | tool | store-use
            | "members" STRING NL
            | "requires" expr NL
            | ( "always" | "after" | "never" ) ...
            | "view" block( node ) ;
+provision  = "provide" block( NAME [ "=" expr ] NL ) ;
 frag-param = NAME [ ":" type-expr ] ;
 chrome-row = ( "title" | "tab-bar" | "bar" ) "=" expr | "scroll-edge" "=" "primary" ;
 member     = state | derive | query | resource | mutation
-           | task | sequence | tool | action | store-use ;
+           | task | sequence | action ;
 ```
+
+A component can have one [`provide:` section](contract.md#provide-and-inject) in its own body and one in each `members` block. All these sections supply one set of names to the component’s view. A duplicate name across files points to both entries (`contract-members-duplicate`). A second section in the same block is refused (`syntax-duplicate-declaration`).
 
 ### Props, events and slots
 

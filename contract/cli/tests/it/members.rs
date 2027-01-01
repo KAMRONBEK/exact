@@ -157,12 +157,121 @@ fn a_member_declared_in_two_of_a_components_files_names_both() {
     assert_eq!(error.related[0].span.line, 2);
 }
 
+const PROVIDING: &str = r#"component App:
+  members "./domain.contract"
+  view:
+    Child()
+
+component Child:
+  inject:
+    x: number
+  view:
+    text `${x}`
+"#;
+
+#[test]
+fn a_members_provide_is_the_components_own() {
+    let app = App::new();
+    let domain = "  state x = 1\n  provide:\n    x";
+    app.write("domain.contract", &format!("members App:\n{domain}\n"));
+    let root = app.write("app.contract", PROVIDING);
+    let flat = PROVIDING.replace(r#"  members "./domain.contract""#, domain);
+    assert_eq!(
+        contract::compile_path(&root).unwrap().encode(),
+        contract::compile(&flat).unwrap().encode()
+    );
+}
+
+#[test]
+fn provided_expressions_use_their_files_imports_in_either_order() {
+    let app = App::new();
+    let ty = "type Metric = { value: number }\n";
+    app.write("types.contract", ty);
+    app.write(
+        "domain.contract",
+        "use Metric from \"./types.contract\"\nmembers App:\n  provide:\n    x = Metric(value=n).value\n",
+    );
+    app.write(
+        "edit.contract",
+        "members App:\n  provide:\n    edit = bump\n",
+    );
+    let root = r#"component App:
+  state n = 1
+  action bump:
+    n = n + 1
+  FILES
+  provide:
+    label = "Count"
+  view:
+    Child()
+component Child:
+  inject:
+    x: number
+    label: string
+    edit: action
+  view:
+    button `${label} ${x}` press=edit
+"#;
+    let flat = root.replace("  FILES\n", "").replace(
+        "  provide:",
+        "  provide:\n    x = Metric(value=n).value\n    edit = bump",
+    );
+    let expected = contract::compile(&format!("{ty}{flat}")).unwrap().encode();
+    for (a, b) in [("domain", "edit"), ("edit", "domain")] {
+        let lines = format!("members \"./{a}.contract\"\n  members \"./{b}.contract\"");
+        let path = app.write("app.contract", &root.replace("FILES", &lines));
+        assert_eq!(contract::compile_path(&path).unwrap().encode(), expected);
+    }
+}
+
+#[test]
+fn a_repeated_provided_name_points_to_both_files() {
+    let app = App::new();
+    let more = app.write(
+        "domain.contract",
+        "members App:\n  state n = 2\n  provide:\n    x = n\n",
+    );
+    let binding = "  provide:\n    x = 1\n";
+    app.write("first.contract", &format!("members App:\n{binding}"));
+    for (first, file) in [
+        (binding, "app.contract"),
+        ("  members \"./first.contract\"\n", "first.contract"),
+    ] {
+        let err = app.refuse(&PROVIDING.replace("  members", &format!("{first}  members")));
+        assert_eq!(err.id, "contract-members-duplicate", "{err}");
+        assert!(
+            err.message.contains("provided") && err.message.contains("`x`"),
+            "{err}"
+        );
+        assert_eq!(
+            err.file.as_deref(),
+            Some(more.canonicalize().unwrap().as_path())
+        );
+        assert_eq!((err.span.line, err.span.col), (4, 5));
+        let [other] = &*err.related else {
+            panic!("expected the first binding")
+        };
+        assert!(other.file.as_ref().unwrap().ends_with(file));
+        assert_eq!((other.span.line, other.span.col), (3, 5));
+    }
+
+    let twice = format!("{binding}  provide:\n    y = 2\n");
+    app.write("domain.contract", &format!("members App:\n{twice}"));
+    assert_eq!(app.refuse(PROVIDING).id, "syntax-duplicate-declaration");
+    let root = PROVIDING.replace("  members \"./domain.contract\"\n", &twice);
+    assert_eq!(app.refuse(&root).id, "syntax-duplicate-declaration");
+}
+
 #[test]
 fn a_members_block_holds_members_only() {
     let app = App::new();
     for section in [
         "view\n    text \"x\"",
         "props\n    x: number",
+        "inject:\n    x: number",
+        "slot",
+        "slot title",
+        "tool mark reads \"Mark\" = mark",
         "members \"./other.contract\"",
     ] {
         app.write(
@@ -171,6 +280,23 @@ fn a_members_block_holds_members_only() {
         );
         let error = app.refuse(SMALL);
         assert_eq!(error.id, "syntax-members-section", "{section}: {error}");
+        assert!(error.message.contains("`provide`"), "{error}");
+    }
+    // A word that is no section anywhere keeps its own refusal and remedy.
+    for (section, id, remedy) in [
+        ("states x = 1", "syntax-unknown-section", "`state`"),
+        ("timer tick = 100", "syntax-unknown-section", "`task`"),
+        ("foo x = 1", "syntax-unknown-section", "`foo`"),
+        ("contract:", "syntax-contract-block", "app.test.contract"),
+    ] {
+        app.write(
+            "more.contract",
+            &format!("members App\n  state n = 0\n  {section}\n"),
+        );
+        let error = app.refuse(SMALL);
+        assert_eq!(error.id, id, "{section}: {error}");
+        assert!(error.message.contains(remedy), "{section}: {error}");
+        assert!(!error.message.contains("component's own body"), "{error}");
     }
 }
 
@@ -219,8 +345,17 @@ component Row
 
 #[test]
 fn a_members_file_formats_as_a_component_does() {
-    let src = "members App\n  state picked = 0\n  action pick(x: option<string>)\n    picked = 1\n";
-    let formatted = contract_syntax::fmt::format(src).unwrap();
+    let src = "members App
+  state picked = 0
+  action pick(x: option<string>)
+    picked = 1
+  provide:
+    picked
+    choose = pick
+";
+    let formatted =
+        contract_syntax::fmt::format(&src.replace("    picked\n", "    picked = picked\n"))
+            .unwrap();
     assert_eq!(formatted, src);
     let root = "component App\n  members \"./more.contract\"\n  view\n    text \"x\"\n";
     assert_eq!(contract_syntax::fmt::format(root).unwrap(), root);
