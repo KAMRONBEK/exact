@@ -54,8 +54,7 @@ pub(super) fn entry_tabs(plan: &Plan, id: RegionsId) -> Option<Option<RegionsId>
 
 type TabFrame = (RegionsId, u64);
 
-// A direct stack has no tab. For a tab stack, keep the same lexical depth
-// its subject uses, including any intervening loops or conditionals.
+// A direct stack has no tab. A tab stack keeps its subject's depth, with what lies between.
 pub(super) fn entry_frame(plan: &Plan, id: RegionsId) -> Option<Option<TabFrame>> {
     item_key(plan, plan.region(id).key).then_some(())?;
     visit_frame(plan, id, router_tabs)
@@ -143,9 +142,8 @@ pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
 // dialog or popover at the origin (LLP 1172.007.000 D5).
 // Hoist what routeMove needs before publication, when nav stands in for published.
 // Under an overlay the last uncovered visit in routePagesSeen owns the page's position.
-// The host can scroll under a modal. Save that position for retries and reloads.
-// Back can jump to the opening position after popstate. Correct the jump before a
-// wheel step builds on it, even if input has cancelled the rest of the frame.
+// Keep what the host scrolls under a modal for retries and reloads, and undo Back's late jump
+// to the opening position before a wheel step builds on it, also in a cancelled frame.
 // backFrame lets a pane yield before the first placement without starting retries.
 pub(crate) const SCROLL_RUNTIME: &str = r#"
 /*scroll-peers{*/let movedPanes/*pending-panes{*/,backFrame/*}else{*//*}pending-panes*/;/*}else{*//*}scroll-peers*/let routeScrollEpoch=0,routeScrollWaiting=null;/*split-top{*/let routeScrollPreserved,scrollOutside/*split-placement{*/,routeScrollKeep/*}else{*//*}split-placement*/;/*}else{*//*}split-top*/const routeScrollObserver=new MutationObserver(retryScroll);
@@ -328,8 +326,7 @@ pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow)
     scrolls(x.computed(y), PropId::ScrollLeft) || scrolls(y.computed(x), PropId::ScrollTop)
 }
 
-/// Who places the page that a first link opens. The browser goes to the part that the link names,
-/// unless the session has scroll boxes. It then goes there once it has placed them.
+/// The browser goes to the part that a first link names, or the session once it placed its boxes.
 pub(crate) fn link_scroll(plan: &Plan, url: &str) -> String {
     let part = format!("{url}.hash?undefined:");
     pick(!places(plan), part) + "'manual'"
@@ -428,8 +425,7 @@ fn shared_paths(plan: &Plan, (places, shown): (&[Place], usize)) -> bool {
 
 const MIN_SCROLL_GROUP: usize = 5;
 
-// Test a common prefix before the alternatives that imply it. The browser
-// can then reject a branch without trying every scroll box in that branch.
+// With a common prefix first, a browser rejects a branch without trying each scroll box in it.
 fn scroll_keys(keys: &[(String, String)], depth: usize) -> String {
     let mut selectors = Vec::new();
     for group in keys.chunk_by(|a, b| a.0.get(..depth) == b.0.get(..depth)) {

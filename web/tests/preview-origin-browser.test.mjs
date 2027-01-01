@@ -671,7 +671,7 @@ for (const [description, host, proxied] of [
     let read;
     const directLan = host !== 'localhost';
     ({dev, read} = serve(app, directLan ? ['--lan'] : [], {
-      EXACT_DEV_PUBLIC_URL:'', EXACT_DEV_PREVIEW_URL:proxy ? 'http://localhost:' + proxy.port : '',
+      EXACT_DEV_PUBLIC_URL:'', EXACT_DEV_PREVIEW_URL:proxy ? 'http://127.0.0.1:' + proxy.port : '',
     }));
     frames = await read(/serving previews on port (\d+)/);
     const main = await read(/serving http:\/\/127\.0\.0\.1:(\d+)/);

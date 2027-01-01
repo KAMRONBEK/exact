@@ -174,9 +174,11 @@ describe('LLP 1229 static policy & zero-release-bytes containment', () => {
     expect(kinds(changed(open, 'let app = load_entry(&newest())?;'))).toEqual(['library-path']);
     expect(kinds(changed('expected.map(|sha| verify_file(path, sha)).transpose()?', 'Some(File::open(path)?)'))).toEqual(['library-path']);
     expect(kinds(changed('if hash.finalize()[..] != expected {', 'if hash.finalize().is_empty() {'))).toEqual(['library-path']);
-    const windows = 'LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)';
+    const [windows] = loader.match(/LoadLibraryExW\(\s*wide[^)]*\)[^)]*\)[^)]*\)/);
     expect(kinds(changed(windows, `${windows}; ${windows}`))).toEqual(['second-library-load']);
-    expect(kinds(changed(windows, 'LoadLibraryExW(newest(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)'))).toEqual(['library-path']);
+    expect(kinds(changed(windows, windows.replace('wide.as_ptr()', 'newest()')))).toEqual(['library-path']);
+    expect(kinds(changed(windows, windows.replace('LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR', 'LOAD_WITH_ALTERED_SEARCH_PATH')))).toEqual(['library-path']);
+    expect(kinds(changed('std::path::absolute(path)', 'std::path::absolute(newest())'))).toEqual(['library-path']);
 
     // The window hands over the digest in the app's package.
     const caller = readFileSync(join(REPO, 'host/linux/src/desktop/activity.rs'), 'utf8');
