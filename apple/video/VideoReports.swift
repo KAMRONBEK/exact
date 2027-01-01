@@ -60,8 +60,11 @@ private final class PlayerObservers {
 
   /// Changing `loop` replaces the queued items on the same player. Keep the reports for that source.
   func watch(_ player: AVPlayer?, _ source: String, _ looper: AVPlayerLooper?) {
-    if self.player !== player || !self.source.utf8.elementsEqual(source.utf8) {
-      (running, ended, failed, length, time, speed) = (false, false, false, 0, 0, nil)
+    let sameFile = self.source.utf8.elementsEqual(source.utf8)
+    if self.player !== player || !sameFile {
+      // Replacing a playing preview does not start another playback.
+      running = running && sameFile && !failed && continuesCuts(self.player, player)
+      (ended, failed, length, time, speed) = (false, false, 0, 0, nil)
     }
     (self.player, self.source, self.looper) = (player, source, looper)
     placed = false
@@ -276,6 +279,7 @@ func watchVideo(
   VideoReports.of(view)?.moves(arrived: arrived, seeked: seeked)
 }
 
+private func continuesCuts<T>(_: T, _: T) -> Bool { false }
 @MainActor private func cutTime<T>(_: T, _ time: Double) -> Double { time }
 @MainActor private func cutDuration<T>(_: T, _ time: Double) -> Double { time }
 @MainActor private func cutReady<T>(_: T) {}

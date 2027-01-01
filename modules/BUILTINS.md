@@ -1496,31 +1496,43 @@ if the start is negative or the resulting part is empty.
   part is set by then, the video first pauses on the last frame. It goes
   on when you set a new part.
 
-If you know the cuts before playback starts, use `-exact-video-cuts`
-on the web, on Android, Linux or Windows, or in a standalone iOS or macOS app.
-The player prepares picture and sound together, so it can skip a section
-without stopping to seek. This preview plays seconds 1–5 and 7–10 of a local file.
+Use `-exact-video-cuts` to preview several parts of a local file on the web,
+on Android, Linux or Windows, or in a standalone iOS or macOS app. The player
+prepares picture and sound together so it can skip a section without stopping
+to seek.
+
+Bind the list to a string to edit the preview. Each pair gives a start and an
+exclusive end in seconds. Use increasing, non-overlapping parts within the file.
+Leave out `startTime`, `endTime`, `loop`, `controls`, `metadata` and
+`-exact-video-start`.
 
 ```contract
 component App:
+  state cuts = "0:1,2:4,5:6"
+  action trim:
+    cuts = "0:0.5,2:4,5:6"
+  action removeMiddle:
+    cuts = "0:0.5,5:6"
   view:
-    video "assets/character.mp4" -exact-video-cuts="1:5,7:10" autoplay=true width=320 height=180
+    column:
+      video "assets/character.mp4" -exact-video-cuts=cuts autoplay=true width=320 height=180
+      button "Trim first cut" press=trim
+      button "Remove middle cut" press=removeMiddle
 ```
 
-Each pair gives a start and an exclusive end in seconds. Use increasing,
-non-overlapping parts within the file. You can bind the list to a string.
-On iOS, macOS, Linux and Windows, a new list starts at `currentTime`
-or at the first cut if you omit `currentTime`. On Android and the web the video
-keeps its place, or goes to the next cut if that place is now in a gap.
-Leave out `startTime`, `endTime`, `loop`, `controls`, `metadata` and
-`-exact-video-start`.
+On the web, Android, iOS and macOS, editing the list keeps your place in the
+file. At 3 seconds, trimming the first cut leaves the picture at 3 seconds.
+Removing the middle cut moves it to the start of the next cut at 5 seconds.
+Changing `currentTime` in the same action chooses the new position.
+On [Linux](../docs/site/pages/platforms/linux.md#preview-a-list-of-cuts) and
+Windows, a new list starts at `currentTime` or at the first cut if you omit it.
 
 On [Windows](../docs/site/pages/platforms/windows.md#play-part-of-a-video),
 use an MP4 under `assets/`. The player keeps a temporary copy of that file
 while the preview is open.
 
 On Android, use a local MP4 without B-frames. Put a keyframe within
-one microsecond of each start, at 1 and 7 seconds in this example.
+one microsecond of each start, at 0, 2 and 5 seconds in this example.
 The player copies the selected samples before playback, so allow cache
 space for the preview. If an edit removes everything after the playhead,
 the player stops at the new end and reports it once the seek lands.
