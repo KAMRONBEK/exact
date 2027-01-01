@@ -250,7 +250,7 @@ const MODAL: &str = "[navigationpresentation=modal]";
 
 pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
     plan.router?;
-    if (0..plan.nodes.len()).any(|site| owns_stops(plan, site))
+    if (0..plan.nodes.len()).any(|site| pane(plan, site) && owns_stops(plan, site))
         || declared_sheets(plan) && !has_route_modal(plan)
     {
         Some(MODAL)
