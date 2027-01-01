@@ -12,8 +12,8 @@ use std::{
 };
 
 const DEFAULT_PERIOD_NS: u64 = 16_666_667;
-/// How often work in flight that announces nothing is polled.
-pub(super) const POLL_CADENCE_NS: u64 = 4_000_000;
+pub(super) const MIN_POLL_NS: u64 = 4_000_000;
+const MAX_POLL_NS: u64 = 16_000_000;
 const PRESENTATION_EXPIRY_NS: u64 = 2_050_000_000;
 /// How long recovery waits for a lost generation's link to let go of its layer:
 /// past the pacing thread's 250 ms grace for a first update and the invalidation.
@@ -526,7 +526,8 @@ impl FrameExecutor<MetalDevice> for MetalFrameExecutor {
     }
 
     fn poll_by(&self, d: &MetalDevice) -> Option<u64> {
-        d.poll_deadline()
+        let cadence = (self.min_period_ns / 5).clamp(MIN_POLL_NS, MAX_POLL_NS);
+        d.poll_deadline(cadence)
     }
 
     fn expires(&self, d: &MetalDevice, id: SubmissionId, began: u64) -> u64 {
@@ -765,7 +766,7 @@ mod tests {
         let start = ffi::host_time_ns();
         let mut first = None;
         for _ in 0..60 {
-            let deadline = ffi::host_time_ns().saturating_add(POLL_CADENCE_NS);
+            let deadline = ffi::host_time_ns().saturating_add(MIN_POLL_NS);
             let waited = exec.wait(&wake.arm(), Some(deadline), u64::MAX).unwrap();
             if let Wait::Update {
                 target, binding, ..
@@ -872,6 +873,36 @@ mod tests {
         d.submit(SubmissionId(2), &upload(2));
         let read = MetalFrameExecutor::new(SURFACE).poll_by(&d);
         [submitted, polled, read]
+    }
+
+    #[test]
+    fn pending_upload_poll_tracks_the_requested_rate() {
+        let mut d = MetalDevice::new(Capabilities::default()).unwrap();
+        let mut exec = MetalFrameExecutor::new(SURFACE);
+        assert_eq!(exec.poll_by(&d), None);
+        d.hold_completion_at(Some(0));
+        d.submit(SubmissionId(1), &upload(1));
+        for (hz, interval) in [
+            (10, 16_000_000),
+            (30, 6_666_666),
+            (60, 4_000_000),
+            (120, 4_000_000),
+            (1, 16_000_000),
+        ] {
+            exec.rate(&mut d, SURFACE, NonZeroU32::new(hz).unwrap())
+                .unwrap();
+            let before = ffi::host_time_ns();
+            let due = exec.poll_by(&d).unwrap();
+            let after = ffi::host_time_ns();
+            assert!(
+                (before + interval..=after + interval).contains(&due),
+                "{hz} Hz"
+            );
+            assert_eq!(exec.poll_by(&d), Some(due));
+            drop(d.poll());
+            assert_eq!(d.commands_in_flight(), 1);
+        }
+        d.hold_completion_at(None);
     }
 
     #[test]

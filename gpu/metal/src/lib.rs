@@ -625,7 +625,7 @@ impl MetalDevice {
     /// The absolute host time by which pending work is polled: one cadence
     /// after the first reading while work is pending, and unmoved until the
     /// device is polled. Only an executor reads it.
-    pub(crate) fn poll_deadline(&self) -> Option<u64> {
+    pub(crate) fn poll_deadline(&self, cadence_ns: u64) -> Option<u64> {
         if !self.has_pending_work() {
             self.next_poll.set(None);
             return None;
@@ -633,7 +633,7 @@ impl MetalDevice {
         let due = self
             .next_poll
             .get()
-            .unwrap_or_else(|| ffi::host_time_ns().saturating_add(frame_executor::POLL_CADENCE_NS));
+            .unwrap_or_else(|| ffi::host_time_ns().saturating_add(cadence_ns));
         self.next_poll.set(Some(due));
         Some(due)
     }
@@ -761,7 +761,7 @@ impl MetalDevice {
         self.submit_outcome(id, cleanup.into_inner(), outcome);
         #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
         if self.seed == tests::Seed::EagerPollDeadline && self.has_pending_work() {
-            let _ = self.poll_deadline();
+            let _ = self.poll_deadline(frame_executor::MIN_POLL_NS);
         }
         #[cfg(debug_assertions)]
         {
