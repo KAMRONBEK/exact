@@ -284,12 +284,41 @@ impl ComputedStyle {
         }
     }
 
+    /// Content height in layout units for fitting before the parent sizes the text.
+    pub fn text_fit_height(&self) -> Option<i32> {
+        if self.height != V::Auto {
+            return None;
+        }
+        let minimum = self.limits[0][1];
+        if !matches!(minimum, V::Length(_) | V::Points(_)) {
+            return None;
+        }
+        let mut height = minimum.length(0).ok()??;
+        if height <= 0 {
+            return None;
+        }
+        if self.border_box {
+            let border = self.layout_border();
+            let uniform = self.border.length(0).ok()??;
+            for side in [0, 2] {
+                let padding = self.padding[side].length(0).ok()??;
+                let edge = crate::layout_seam::point_units(border[side]).ok()?;
+                height = height
+                    .saturating_sub(padding)
+                    .saturating_sub(uniform)
+                    .saturating_sub(edge);
+            }
+        }
+        Some(height.max(0))
+    }
+
     /// Whether both styles measure a text of the same font alike.
     pub fn measures_text_as(&self, other: &Self) -> bool {
         self.measurement_typography() == other.measurement_typography()
             && self.text_fit() == other.text_fit()
             // Two line heights that agree at the authored size can differ at a smaller one.
-            && (self.text_fit().is_none() || self.text.start == other.text.start)
+            && (self.text_fit().is_none()
+                || self.text.start == other.text.start && self.text_fit_height() == other.text_fit_height())
     }
 
     #[cfg(exact_typography)]

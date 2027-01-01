@@ -47,6 +47,8 @@ struct FittingLeaf {
     start: FontStart,
     /// The limit, in 1/64 px.
     least: i32,
+    /// Fit to the minimum height before the solver sizes the box from the resulting lines.
+    target: i32,
     /// The answers for the last width alone, and for the last width and height.
     shrunk: RefCell<[Option<(Room, Smaller)>; 2]>,
 }
@@ -180,6 +182,15 @@ impl FittingLeaf {
     /// and one more where the longest word is too wide at the authored size.
     fn shrunk_lines(&self, own: i32, room: Room) -> Result<Smaller, LeafFailure> {
         let width = room[0];
+        // When the lines at the limit made the box taller, fitting to their own
+        // height could enlarge the font again without changing the line count.
+        if room[1] != ANY && room[1] > self.target {
+            if let Some(text) = self.shrunk([width, self.target])? {
+                if text.drawn.units() == self.least && lines_at(&text.drawn, width)? >= room[1] {
+                    return Ok(Some(text));
+                }
+            }
+        }
         // A line at its own size may use the extra unit of `line_offer`. One at a smaller size
         // stays inside the box, so a host never breaks it again where it draws the text.
         let inside = (width - 1).max(0);
@@ -269,8 +280,8 @@ impl MeasureLeaf for FittingLeaf {
     }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let asked = &self.own.drawn.base.asked;
-        // The solver decides the height from the width alone. The settled box has both.
-        let height = asked.height.take().unwrap_or(ANY);
+        // The settled box can be taller when the parent assigns extra space.
+        let height = asked.height.take().unwrap_or(self.target);
         let shrunk = match known[0] {
             Some(width) => self.shrunk([width.raw(), height])?,
             None => None,
@@ -329,6 +340,7 @@ pub(super) fn shrinking(
         own: SizedText::new(base, typography, runs),
         start: style.text.start,
         least: grid_size(least),
+        target: style.text_fit_height().unwrap_or(ANY),
         shrunk: Default::default(),
     }))
 }

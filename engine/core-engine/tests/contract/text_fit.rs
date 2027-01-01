@@ -46,6 +46,12 @@ impl StyledPlatform for Lines {
             AxisOffer::MinContent => (0., 1.),
             _ => (all, 1.),
         };
+        let breaks = r
+            .runs
+            .iter()
+            .map(|run| run.text.matches('\n').count())
+            .sum::<usize>();
+        let lines = lines.max(1. + breaks as f32);
         let shown = match r.paragraph.line_clamp {
             0 => lines,
             most => lines.min(most as f32),
@@ -699,4 +705,86 @@ fn only_a_named_look_links_a_shrinking_title() {
         assert_eq!(buttons, native, "{view}");
         assert_eq!(exact_core_plan::shrinking_titles(&plan), links, "{view}");
     }
+}
+
+#[test]
+fn scroll_reaches_the_last_line_at_the_fit_limit() {
+    let (mut engine, mut scene) = open_ios(
+        r#"component App:
+  state high = 48
+  action grow:
+    high = 144
+  view:
+    column:
+      button "Grow" testId="grow" press=grow
+      scroll testId="panel" height=high:
+        text "abcdefghi-abcdefghi-abcdefghi-abcdefghij" testId="card" font-size=24 min-height=high flex-shrink=0 text-fit="shrink 75%"
+"#,
+    )
+    .unwrap();
+    let panel = find(&mut engine, "panel").unwrap();
+    let card = find(&mut engine, "card").unwrap();
+    // Forty characters take four lines at 18 in 90 points, or two at 24 in 320.
+    for (width, size, height) in [(90., 18., 72.), (320., 24., 48.), (90., 18., 72.)] {
+        assert_eq!(
+            engine.resize(super::super::sample(width)),
+            Verdict::Accepted
+        );
+        present(&mut engine, &mut scene);
+        assert_eq!(find(&mut engine, "card"), Some(card));
+        assert_eq!(drawn(&mut engine, &scene, "card"), (size, [width, height]));
+        let extent = scene
+            .row::<exact_scene::ScrollExtent>(panel)
+            .map_or(0., |row| row.0.height);
+        assert_eq!(extent, if height > 48. { height } else { 0. });
+    }
+    super::assert_scroll_end(&mut engine, panel, 24.);
+    let node = find(&mut engine, "grow").unwrap();
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    assert_eq!(drawn(&mut engine, &scene, "card"), (24., [90., 144.]));
+}
+
+#[test]
+fn fitting_uses_the_content_height_and_respects_a_larger_box() {
+    for (style, expected) in [
+        ("min-height=40 height=160", 24.),
+        ("min-height=40 flex-grow=1", 24.),
+        ("min-height=48.1", 18.),
+        (r#"min-height=48 line-height="22px" width=100"#, 18.),
+        ("min-height=96 padding-top=16 padding-bottom=16", 19.203125),
+        (
+            r#"min-height=96 box-sizing="border-box" padding-top=16 padding-bottom=16"#,
+            18.,
+        ),
+        (
+            r#"min-height=96 box-sizing="border-box" border-top-width=32 border-style="solid""#,
+            18.,
+        ),
+        ("min-height=\"3rem\"", 18.),
+        ("min-height=\"25%\"", 24.),
+        ("min-height=\"2lh\"", 24.),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column height=160 width=90:
+      text "abcdefghi-abcdefghi-abcdefghi-abcdefghij" testId="card" font-size=24 {style} flex-shrink=0 text-fit="shrink 75%"
+"#
+        );
+        let (mut engine, scene) = open_ios(&source).unwrap();
+        let card = drawn(&mut engine, &scene, "card");
+        assert_eq!(card.0, expected, "{style} {card:?}");
+    }
+}
+
+#[test]
+fn four_lines_in_a_fixed_box() {
+    let (mut engine, scene) = open_ios(r#"component App:
+  view:
+    scroll width=120 height=96:
+      text "a\nb\nc\nd" white-space="pre-wrap" testId="card" font-size=24 min-height=48 height=96 line-height="24px" text-fit="shrink 75%"
+"#).unwrap();
+    assert_eq!(drawn(&mut engine, &scene, "card"), (24., [120., 96.]));
 }

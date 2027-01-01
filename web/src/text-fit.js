@@ -12,8 +12,8 @@ const holder=text=>text.parentElement??text;
 // What the size depends on: the box, and what the text inherits.
 function room(text){
   if(!text.getClientRects().length)return '';
-  const {width,height}=getComputedStyle(text),around=getComputedStyle(holder(text));
-  return [width,height,around.width,around.height,around.fontFamily,around.fontSize,around.fontWeight,
+  const {width,height,minHeight}=getComputedStyle(text),around=getComputedStyle(holder(text));
+  return [width,height,minHeight,around.width,around.height,around.fontFamily,around.fontSize,around.fontWeight,
     around.fontStyle,around.lineHeight,around.letterSpacing,around.whiteSpace,around.overflowWrap,limit(around)].join();
 }
 const limit=style=>style.getPropertyValue('--exact-text-fit');
@@ -53,9 +53,19 @@ function fit(text){
       animation:'none',padding,width,height:'auto',minWidth:0,maxWidth:'none',minHeight:0,maxHeight:'none'},more);
     return copy;
   });
+  // A minimum in lh depends on the lines themselves. The word copy needs only
+  // its width, so use a zero line height there to detect that dependency.
+  copies[2].style.minHeight=text.style.minHeight;
+  // A hidden copy reports the cascaded height before layout turns auto into pixels.
+  copies[2].style.height=text.style.height;
+  copies[2].style.display='none';
+  copies[2].style.lineHeight=0;
   text.after(...copies);
   const copied=copies.map(copy=>[copy,...copy.querySelectorAll('*')]);
   const [shown,all,word]=copies.map(copy=>getComputedStyle(copy));
+  const automatic=word.height==='auto';
+  copies[2].style.display='block';
+  copies[2].style.height='auto';
   const over=(length,room)=>parseFloat(length)>parseFloat(room)+.02;
   const fits=(size,height)=>{
     for(const nodes of copied)nodes.forEach((node,i)=>node.style.fontSize=points[i]*pixels(size)/points[0]+'px');
@@ -75,8 +85,18 @@ function fit(text){
     if(size<most)parts.forEach((part,i)=>write(part,'font-size',points[i]*pixels(size)/points[0]+'px'));
     return size;
   };
-  // The parent sizes the box by the text that fits its width. Then the height of the box counts.
-  draw(largest(draw(largest(most,'Infinity')),style.height));
+  // Size an automatic box from the lines that fit its minimum. A fixed or stretched
+  // box can have more room once the parent has laid it out.
+  const target=automatic&&style.minHeight.endsWith('px')&&word.minHeight===style.minHeight&&parseFloat(style.minHeight);
+  const wide=largest(most,'Infinity');
+  const initial=draw(target?largest(wide,target):wide);
+  const height=style.height;
+  // At the limit the lines themselves can account for all the extra height.
+  if(!target||over(height,target)&&(initial!==least||over(height,shown.height))){
+    const final=largest(wide,height);
+    if(final===most&&initial<most)for(const part of parts)write(part,'font-size');
+    else draw(final);
+  }
   for(const copy of copies)copy.remove();
 }
 function refit(texts){
@@ -94,11 +114,12 @@ function observe(){
     sizes.observe(holder(text));
   }else known.delete(text);
 }
-function find(){
+// A function declaration in a classic script would replace window.find.
+const find=()=>{
   const added=[...root.querySelectorAll('[data-exact-text-fit]')].filter(text=>!known.has(text));
   for(const text of added)known.set(text,'');
   refit(added);
-}
+};
 function change(rows){
   const texts=new Set();
   for(const {type,target} of rows){
