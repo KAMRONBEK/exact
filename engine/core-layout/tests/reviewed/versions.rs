@@ -607,6 +607,39 @@ fn insets_that_change_each_other_settle_without_another_layout() {
     assert!(work <= 5 * once, "{work} against {once} without an inset");
 }
 
+/// The margin moves the box out of its inset, and without the inset it is back. The same two rounds
+/// follow each other until the limit, so they are laid out once.
+#[test]
+fn a_box_that_goes_to_and_fro_settles_in_a_few_layouts() {
+    let works = |safe: i32| {
+        let mut s = session_with_inset();
+        let mut env = LayoutEnv {
+            safe_area: [0., 0., 0., safe as f32],
+            viewport: [200., 400.],
+            ..Default::default()
+        };
+        s.turn(|t| t.set_layout_env(env)).unwrap();
+        let ids = s.turn(|t| {
+            let root = t.layout_node("", None, LayoutKind::Container, window(200), site(&[]))?;
+            let margin = [(StylePropId::MARGIN_LEFT, INSET), height(10)];
+            let id = t.layout_node("", Some(root), LayoutKind::Container, NONE, site(&margin))?;
+            Ok([root, id])
+        });
+        let [root, id] = ids.unwrap();
+        let new = s.layout_counters().solver_work;
+        env.viewport[0] = 210.;
+        s.turn(|t| {
+            t.set_layout_env(env)?;
+            t.constrain_root(root, window(210))
+        })
+        .unwrap();
+        assert_eq!(rect(&s, id).x, safe * 64);
+        [new, s.layout_counters().solver_work]
+    };
+    let ([new_once, kept_once], [new, kept]) = (works(0), works(50));
+    assert!(new <= 6 * new_once && kept <= 11 * kept_once);
+}
+
 /// The first version grows to its inset, is too wide with it, is hidden and measured without it, and
 /// grows again. That ends when it is as wide as before. A kept page begins with the hidden version and
 /// a new one without insets, so an end must be found as early in both.
