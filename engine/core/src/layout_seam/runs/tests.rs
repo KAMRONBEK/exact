@@ -193,6 +193,13 @@ fn a_host_measures_the_room_in_front_of_the_text() {
     };
     let texts = measure(&[("a ", [0., 0.]), ("b", [2.5, 4.]), ("", [1., 1.])]);
     assert_eq!(texts, ["a ", "\u{FDD0}2.5 4\u{FDD0}b", ""]);
+    for (room, shown) in [
+        ([0., 0.], "a"),
+        ([3., 0.], "\u{FDD0}3 0\u{FDD0}a"),
+        ([0., 5.], "\u{FDD0}0 5\u{FDD0}a"),
+    ] {
+        assert_eq!(measure(&[("b", [0., 0.]), ("a", room)]), ["b", shown]);
+    }
     // Room alone is a line too, which a sign without width gives its height.
     for (padded, beside) in [("", ""), (" ", " "), ("", " "), (" ", "")] {
         for at in [0, 1] {

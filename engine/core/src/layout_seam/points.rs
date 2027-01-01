@@ -208,8 +208,11 @@ impl PlatformText {
         let displayed: &[alloc::string::String] = &[];
         #[cfg(exact_run_room)]
         let with_room: Vec<alloc::string::String>;
+        // Every question looks through all pieces of its paragraph.
         #[cfg(exact_run_room)]
-        let displayed: &[alloc::string::String] = if runs.iter().any(|r| r.room != [0.; 2]) {
+        let room = (runs.iter()).fold(0, |any, r| any | r.room[0].to_bits() | r.room[1].to_bits());
+        #[cfg(exact_run_room)]
+        let displayed: &[alloc::string::String] = if room != 0 {
             let no_words = runs.iter().all(|r| collapses(&r.text, r.whitespace));
             let shown = |(i, r): (usize, &OwnedTextRun)| {
                 let text = displayed.get(i).unwrap_or(&r.text);
