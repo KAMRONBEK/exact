@@ -765,6 +765,68 @@ fn a_failed_canvas_releases_the_press_and_cannot_take_focus_again() {
     assert_eq!(page.host.focus(), Some(page.host.find("next").unwrap()));
 }
 
+#[cfg(feature = "authored-tests")]
+#[test]
+fn a_report_outlives_the_canvas_that_failed() {
+    let (mut page, outputs) = mount(
+        r#"component App:
+  state broken = false
+  action failed(message: string):
+    broken = true
+  view:
+    column:
+      if broken:
+        text "No canvas"
+      else:
+        canvas surface=ink() error=failed width=60 height=20
+"#,
+    );
+    let adapter = || thread::Report {
+        adapter: "SwiftShader".into(),
+        ..Default::default()
+    };
+    let told = |page: &Display| page.view.surfaces.reports();
+    assert_eq!(told(&page), serde_json::json!([]));
+    outputs[0].report(adapter());
+    send(&mut page, Input::Tick);
+    let row = |step: &str, reason: &str| {
+        serde_json::json!([
+            {"name": "ink", "adapter": "SwiftShader", "step": step, "reason": reason}
+        ])
+    };
+    assert_eq!(told(&page), row("", ""));
+    assert_eq!(page.view.surfaces.ended().count(), 0);
+
+    outputs[0].report(thread::Report {
+        adapter: adapter().adapter,
+        ..thread::Report::failed("fixture", "denied")
+    });
+    outputs[0].say(Said::Failed(r"cannot open C:\Users\me\notes.png".into()));
+    send(&mut page, Input::Tick);
+    send(&mut page, Input::Tick);
+    assert!(page.view.surfaces.live.is_empty());
+    assert_eq!(told(&page), row("fixture", "denied"));
+}
+
+#[cfg(feature = "authored-tests")]
+#[test]
+fn a_program_without_its_library_names_the_step() {
+    let plan =
+        contract::compile("component App:\n  view:\n    canvas surface=ink() width=60 height=20\n")
+            .unwrap();
+    let mut page = Display::boot(plan, (100, 100), 96).unwrap();
+    for _ in 0..3 {
+        send(&mut page, Input::Expose);
+    }
+    let canvases = &page.view.surfaces;
+    let told = &canvases.reports()[0];
+    assert_eq!(
+        (&told["step"], &told["reason"]),
+        (&"module".into(), &"missing".into())
+    );
+    assert_eq!(canvases.ended().count(), 1);
+}
+
 #[cfg(feature = "forms")]
 fn editor(source: &str) -> (Display<impl Sources>, Vec<Out>) {
     struct Page;

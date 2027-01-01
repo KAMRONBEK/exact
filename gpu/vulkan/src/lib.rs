@@ -35,7 +35,7 @@ pub use ffi::pacing::{AndroidUpdateSource, AndroidWindow};
 #[cfg(feature = "runtime-creation")]
 pub use ffi::provider::VulkanProvider;
 mod mesh;
-pub use ffi::{VulkanAdapter, clock::monotonic_ns};
+pub use ffi::{NoAdapter, VulkanAdapter, clock::monotonic_ns};
 pub use mesh::{MeshArray, MeshProgram, MeshStage, MeshStorage, MeshWindow};
 mod generation;
 mod hazards;

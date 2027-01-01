@@ -404,3 +404,103 @@ fn a_panic_ends_the_surface_and_gives_its_reason() {
     assert_eq!(run("terminal", "fell"), [undeclared]);
     assert_eq!(released.load(SeqCst), 2);
 }
+
+/// Draws nothing, and gives up where `GIVE_UP` says.
+struct Quitter;
+static GIVE_UP: Mutex<&str> = Mutex::new("");
+impl Surface for Quitter {
+    const PIPELINES: &'static [Pipeline] = &[];
+    fn new(_: &mut Cx) -> Result<Self, Refusal> {
+        match *GIVE_UP.lock().unwrap() {
+            "new" => Err("cannot open /srv/notes.png".into()),
+            _ => Ok(Self),
+        }
+    }
+    fn device(&mut self, _: &mut Gpu<'_>) -> Result<(), Refusal> {
+        Ok(())
+    }
+    fn input(&mut self, _: Input<'_>, _: &mut Cx) {}
+    fn draw(&mut self, _: &View, gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        let at = *GIVE_UP.lock().unwrap();
+        match at {
+            "panic" => panic!("cannot open /srv/notes.png"),
+            "draw" => return Err("cannot open /srv/notes.png".into()),
+            _ => gpu.pass([0.0; 4], |_| {})?,
+        }
+        Ok(Next::Frame)
+    }
+}
+
+/// The adapter, the step and the reason after a frame for each place in `give_up`.
+#[cfg(not(windows))]
+fn report(rows: &'static [Row], name: &str, give_up: &[&'static str]) -> [String; 3] {
+    use exact_linux_surface::ffi::*;
+    extern "C" fn nothing(_: *mut std::ffi::c_void) {}
+    let host = Host {
+        context: std::ptr::null_mut(),
+        signal: nothing,
+        release: nothing,
+    };
+    *GIVE_UP.lock().unwrap() = give_up[0];
+    let (mut ptr, mut len, mut rgba) = (std::ptr::null(), 0, std::ptr::null());
+    // SAFETY: One thread makes each call between the open and the close.
+    let text = unsafe {
+        let session = open(rows, name.as_ptr(), name.len(), host);
+        exact_linux_surface_pass_v1(session, 0, 0, std::ptr::null(), 0);
+        for (at, place) in give_up.iter().enumerate() {
+            *GIVE_UP.lock().unwrap() = place;
+            let at = at as u64 * PERIOD;
+            exact_linux_surface_frame_v1(session, 8, 4, 1.0, at, PERIOD, &mut rgba);
+        }
+        assert!(exact_linux_surface_take_v1(session, 5, &mut ptr, &mut len));
+        let text = std::slice::from_raw_parts(ptr, len).to_vec();
+        exact_linux_surface_close_v1(session);
+        String::from_utf8(text).unwrap()
+    };
+    let lines: Vec<_> = text.split('\n').map(String::from).collect();
+    lines.try_into().unwrap()
+}
+
+#[cfg(not(windows))]
+#[test]
+#[ignore = "requires a Vulkan device"]
+fn each_end_of_a_canvas_names_its_step_and_reason_alone() {
+    let rows = rows::<Quitter>();
+    let ends = |name, give_up: &[&'static str]| report(rows, name, give_up);
+    assert_eq!(ends("other", &[""]), ["", "module", "no-drawer"]);
+    assert_eq!(ends("probe", &["new"]), ["", "module", "refused"]);
+    let [adapter, step, reason] = ends("probe", &["", ""]);
+    assert!(!adapter.is_empty());
+    assert_eq!([step, reason], ["", ""]);
+    let adapter = adapter.as_str();
+    let first = |reason| [adapter, "first-frame", reason].map(String::from);
+    assert_eq!(ends("probe", &["draw"]), first("refused"));
+    assert_eq!(ends("probe", &["panic"]), first("panic"));
+    let later = [adapter, "later-frame", "refused"];
+    assert_eq!(ends("probe", &["", "draw"]), later);
+}
+
+/// Another process, since the loader reads its variables from the environment.
+#[cfg(not(windows))]
+#[test]
+#[ignore = "requires a Vulkan loader"]
+fn without_a_driver_a_canvas_names_the_adapter_step() {
+    const CHILD: &str = "EXACT_SURFACE_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let found = report(rows::<Quitter>(), "probe", &[""]);
+        assert_eq!(found, ["", "adapter", "no-driver"]);
+        return;
+    }
+    let test = "without_a_driver_a_canvas_names_the_adapter_step";
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--ignored"])
+        .env(CHILD, "1")
+        .env("VK_DRIVER_FILES", "/none.json")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && said.contains("1 passed"),
+        "{said}"
+    );
+}

@@ -5006,6 +5006,45 @@ Its result, when it passes:
       "items": {
         "additionalProperties": false,
         "properties": {
+          "canvases": {
+            "description": "The Rust canvases of a Windows test, each with the adapter that drew it.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "adapter": {
+                  "type": "string"
+                },
+                "failed": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "step",
+                    "reason",
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "carrier_asks": {
             "type": "integer"
           },
@@ -5075,6 +5114,10 @@ Its result, when it passes:
               "type": "object"
             },
             "type": "array"
+          },
+          "stderr": {
+            "description": "The file with the app's last errors, after a Windows test that did not pass.",
+            "type": "string"
           },
           "unknown": {
             "description": "Why the test could not run.",

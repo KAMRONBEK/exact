@@ -18,6 +18,8 @@ enum Reply {
     Caret([f32; 3]),
     Words(Said),
     Picture(Picture),
+    #[cfg(feature = "authored-tests")]
+    Report(thread::Report),
 }
 
 struct Out {
@@ -40,6 +42,11 @@ impl Output for Out {
 
     fn say(&self, said: Said) {
         self.send(Reply::Words(said));
+    }
+
+    #[cfg(feature = "authored-tests")]
+    fn report(&self, report: thread::Report) {
+        self.send(Reply::Report(report));
     }
 
     fn picture(&self, width: u32, height: u32, rgba: &[u8]) {
@@ -128,6 +135,10 @@ pub(super) struct Canvases {
     /// The flags of [`Input::Pointing`].
     pointing: u8,
     live: Vec<Live>,
+    /// What each canvas of the case reported last, by its mount. It outlives the canvas, which
+    /// the page can take away when it fails.
+    #[cfg(feature = "authored-tests")]
+    reports: Vec<((u32, u32), String, thread::Report)>,
     #[cfg(feature = "canvas-capture")]
     pub(super) writer: super::canvas_capture::Writer,
     wake: Wake,
@@ -147,6 +158,8 @@ impl Canvases {
             minimized: false,
             pointing: 0,
             live: Vec::new(),
+            #[cfg(feature = "authored-tests")]
+            reports: Vec::new(),
             #[cfg(feature = "canvas-capture")]
             writer: super::canvas_capture::Writer::new(calls.capture_files(), wake.clone()),
             wake,
@@ -228,6 +241,11 @@ impl Canvases {
                         live.text.get_or_insert_with(Default::default).caret = place;
                         continue;
                     }
+                    #[cfg(feature = "authored-tests")]
+                    Reply::Report(report) => {
+                        keep(&mut self.reports, (node, generation), &live.name, report);
+                        continue;
+                    }
                     Reply::Picture(picture) => {
                         host.surface_picture(node, generation, Some(picture));
                         live.pending = true;
@@ -302,6 +320,8 @@ impl Canvases {
                 let (live, out) = self.mount(node, generation, name, args, pans);
                 let worker = live.inbox.clone();
                 if self.live.iter().filter(|l| !l.ended).count() >= 4 {
+                    #[cfg(feature = "authored-tests")]
+                    out.report(thread::Report::failed("module", "limit"));
                     out.say(Said::Failed(format!(
                         "At most 4 app surfaces can be mounted at a time. Remove one before showing {:?}.",
                         live.name
@@ -314,6 +334,8 @@ impl Canvases {
                         })
                         .map_err(|e| e.to_string())?;
                 } else {
+                    #[cfg(feature = "authored-tests")]
+                    out.report(thread::Report::failed("module", "missing"));
                     out.say(Said::Failed(
                         "The program has no verified surface.dll.".into(),
                     ));
@@ -396,6 +418,22 @@ impl Canvases {
         let live = self.live.iter();
         live.filter(|l| l.shown && !l.ended && !l.inbox.resting())
             .map(|l| l.node)
+    }
+
+    /// The canvases that stopped drawing and are still on the page.
+    #[cfg(feature = "authored-tests")]
+    pub fn ended(&self) -> impl Iterator<Item = u32> + '_ {
+        self.live.iter().filter(|l| l.ended).map(|l| l.node)
+    }
+
+    #[cfg(feature = "authored-tests")]
+    pub fn reports(&self) -> serde_json::Value {
+        let rows = self.reports.iter().map(|(_, name, report)| {
+            serde_json::json!({
+                "name": name, "adapter": report.adapter, "step": report.step, "reason": report.reason
+            })
+        });
+        rows.collect()
     }
 
     pub fn post<C: Sources>(&mut self, host: &mut Host<C>) {
@@ -557,6 +595,21 @@ impl Canvases {
         live.inbox.push(Pass::Point(point));
         // A pointer also goes to the page's handlers. A scroll has just one owner.
         delta.is_some()
+    }
+}
+
+#[cfg(feature = "authored-tests")]
+fn keep(
+    reports: &mut Vec<((u32, u32), String, thread::Report)>,
+    mount: (u32, u32),
+    name: &str,
+    report: thread::Report,
+) {
+    const MOST: usize = 32;
+    if let Some((.., last)) = reports.iter_mut().find(|(at, ..)| *at == mount) {
+        *last = report;
+    } else if reports.len() < MOST {
+        reports.push((mount, name.into(), report));
     }
 }
 

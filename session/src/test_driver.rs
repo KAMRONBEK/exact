@@ -490,6 +490,10 @@ pub struct TestResult {
     pub request_mismatches: Vec<(u32, Vec<Request>)>,
     pub turns: Vec<Recorded>,
     pub checkpoint: Option<String>,
+    /// What an app's window said of its Rust canvases.
+    pub canvases: Vec<serde_json::Value>,
+    /// The file with the last errors that the app itself printed.
+    pub stderr: Option<String>,
     pub(crate) watch: unarranged::Unarranged,
 }
 

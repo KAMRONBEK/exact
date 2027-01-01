@@ -464,7 +464,45 @@ pub struct VulkanAdapter {
     timeline: bool,
 }
 
+/// Why [`VulkanAdapter::select`] found no adapter.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NoAdapter {
+    /// The system has no Vulkan loader.
+    Loader,
+    /// The loader found no driver, or none that starts.
+    Driver,
+    /// These adapters lack something that was requested.
+    Unsuitable(Vec<String>),
+}
+
 impl VulkanAdapter {
+    /// Asks the loader again after [`Self::select`] failed.
+    pub fn absence() -> NoAdapter {
+        // SAFETY: The loader is dropped before anything else is called on it.
+        if unsafe { Entry::load() }.is_err() {
+            return NoAdapter::Loader;
+        }
+        let opened = Instance::open(
+            false,
+            None,
+            #[cfg(feature = "runtime-creation")]
+            None,
+        );
+        let Ok(instance) = opened else {
+            return NoAdapter::Driver;
+        };
+        let found = instance.physical_devices().unwrap_or_default();
+        if found.is_empty() {
+            return NoAdapter::Driver;
+        }
+        let name = |physical| {
+            // SAFETY: The adapter belongs to this live instance.
+            let properties = unsafe { instance.raw.get_physical_device_properties(physical) };
+            crate::host::name(&properties)
+        };
+        NoAdapter::Unsuitable(found.into_iter().map(name).collect())
+    }
+
     pub fn select(
         requested: Capabilities,
         platform: Option<SurfacePlatform>,

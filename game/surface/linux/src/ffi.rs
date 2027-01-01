@@ -4,7 +4,7 @@
 //!
 //! A failure or a panic ends the surface and not the app: later calls do nothing, and the
 //! reason waits at [`exact_linux_surface_take_v1`].
-use super::{Again, Canvas, Make, Mounted};
+use super::{Again, Canvas, Make, Mounted, Report};
 use exact_gpu_device::NoticeWake;
 use exact_gpu_surface::{
     Edit, Input, Key, Link, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel,
@@ -80,6 +80,8 @@ pub struct Session {
     link: Option<Link>,
     /// Why the surface ended, until the window takes it.
     error: Option<String>,
+    /// What the surface was doing when it ended.
+    ended: Option<Box<Report>>,
     /// The text that the last take gave.
     taken: String,
     /// The text cursor that the window has.
@@ -88,10 +90,17 @@ pub struct Session {
 impl Session {
     fn run<T>(&mut self, call: impl FnOnce(&mut Canvas) -> Result<T, String>) -> Option<T> {
         let canvas = self.canvas.as_mut()?;
-        match guard(|| call(canvas)) {
+        let mut answered = false;
+        let ran = guard(|| {
+            let answer = call(canvas);
+            answered = true;
+            answer
+        });
+        match ran {
             Ok(value) => Some(value),
             Err(why) => {
                 self.error = Some(why);
+                self.ended = Some(ended(canvas.report.clone(), answered));
                 // The surface's own code runs when it drops.
                 let canvas = self.canvas.take();
                 let _ = guard(|| {
@@ -102,6 +111,13 @@ impl Session {
             }
         }
     }
+}
+
+fn ended(mut report: Report, answered: bool) -> Box<Report> {
+    if !answered {
+        report.reason = "panic";
+    }
+    Box::new(report)
 }
 
 fn guard<T>(call: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
@@ -152,15 +168,21 @@ pub unsafe fn open(rows: &'static [Row], name: *const u8, len: usize, host: Host
             (files.open_file)(files.context, name, len)
         })
     };
-    let opened = guard(|| Canvas::open_link(rows, utf8(name)?, link, signal));
-    let (canvas, error) = match opened {
-        Ok(canvas) => (Some(canvas), None),
-        Err(why) => (None, Some(why)),
+    let (mut report, mut answered) = (Report::default(), false);
+    let opened = guard(|| {
+        let canvas = Canvas::open_link(rows, utf8(name)?, link, signal, &mut report);
+        answered = true;
+        canvas
+    });
+    let (canvas, error, ended) = match opened {
+        Ok(canvas) => (Some(canvas), None, None),
+        Err(why) => (None, Some(why), Some(ended(report, answered))),
     };
     Box::into_raw(Box::new(Session {
         link: canvas.as_ref().map(|canvas| canvas.link.clone()),
         canvas,
         error,
+        ended,
         taken: String::new(),
         cursor: None,
     }))
@@ -369,7 +391,8 @@ pub unsafe extern "C" fn exact_linux_surface_frame_v1(
 
 /// Takes the oldest message (0), the newest record (1), the newest description (2), the reason why
 /// the surface ended (3), or the left edge, the top and the height of the text cursor (4), with a
-/// space between two of them. The text is readable until the next take.
+/// space between two of them. A test also asks for the names (5) of the adapter and, after the end, of
+/// the step that failed and the reason, each on a line. The text is readable until the next take.
 ///
 /// # Safety
 /// The session is open and this is its thread. `ptr` and `len` are writable.
@@ -393,6 +416,13 @@ pub unsafe extern "C" fn exact_linux_surface_take_v1(
             session.cursor = cursor;
             moved.map(|[x, y, height]| format!("{x} {y} {height}"))
         }
+        5 => Some(match (&session.ended, &session.canvas) {
+            (Some(ended), _) => lines(&ended.adapter, ended.step, ended.reason),
+            (None, canvas) => {
+                let adapter = canvas.as_ref().map(|c| c.report.adapter.as_str());
+                lines(adapter.unwrap_or_default(), "", "")
+            }
+        }),
         _ => session.error.take(),
     };
     let Some(text) = told else {
@@ -401,6 +431,11 @@ pub unsafe extern "C" fn exact_linux_surface_take_v1(
     // SAFETY: The caller lends two writable places.
     unsafe { give(session, text, ptr, len) };
     true
+}
+
+fn lines(adapter: &str, step: &str, reason: &str) -> String {
+    let adapter = adapter.replace(char::is_control, " ");
+    format!("{adapter}\n{step}\n{reason}")
 }
 
 /// # Safety

@@ -1,6 +1,6 @@
 //! What the window last presented on the private desktop.
 use contract_syntax::Step;
-use exact_session::cli::{web_test::Problem, WindowsInput};
+use exact_session::cli::{web_test::Problem, Canvas, WindowsInput};
 use serde::Deserialize;
 use std::{
     fs, io,
@@ -97,6 +97,8 @@ enum Cover {
     Password,
     Document,
     Drawing,
+    /// A canvas that stopped drawing.
+    Ended,
 }
 
 /// The test program writes one of these after it presents.
@@ -125,6 +127,8 @@ pub(super) struct Frame {
     passwords: Vec<String>,
     covers: Vec<(Cover, Edges)>,
     page: Option<Page>,
+    #[serde(default)]
+    canvases: Vec<Drawn>,
     #[serde(skip)]
     pub since: usize,
 }
@@ -140,6 +144,141 @@ struct Page {
     mounted: usize,
     texts: Vec<String>,
     changes: Vec<[u32; 3]>,
+}
+
+/// What a Rust canvas reported. The step and the reason are empty while it draws.
+#[derive(Clone, Deserialize)]
+struct Drawn {
+    name: String,
+    adapter: String,
+    step: String,
+    reason: String,
+}
+
+const STEPS: [&str; 6] = [
+    "module",
+    "adapter",
+    "device",
+    "fixture",
+    "first-frame",
+    "later-frame",
+];
+
+/// Every reason that a receipt can give. Anything else is `unknown`, so no text of the app passes.
+const REASONS: [(&str, &str); 18] = [
+    ("missing", "The test program has no verified surface.dll."),
+    ("load", "Windows could not load surface.dll."),
+    ("limit", "The window already had four canvases."),
+    (
+        "no-drawer",
+        "`surfaces` in app.json names no Rust type for it.",
+    ),
+    ("refused", "The app's drawing code returned an error."),
+    ("panic", "The app's drawing code panicked."),
+    (
+        "no-loader",
+        "Windows has no Vulkan loader (vulkan-1.dll). Install a graphics driver.",
+    ),
+    (
+        "no-driver",
+        "The Vulkan loader found no driver that works. Install a graphics driver or register a software driver.",
+    ),
+    (
+        IGNORED,
+        "The Vulkan loader found no driver. It ignores VK_DRIVER_FILES and VK_ICD_FILENAMES because this process is elevated. Register the driver's manifest under HKLM\\SOFTWARE\\Khronos\\Vulkan\\Drivers.",
+    ),
+    (
+        "unsuitable",
+        "No adapter has the Vulkan 1.1 features that a canvas needs.",
+    ),
+    ("not-opened", "The driver did not open a device."),
+    ("shaders", "The device did not accept the canvas's shaders."),
+    (
+        "denied",
+        "No fs.read grant in app.json covers the last file that it asked for.",
+    ),
+    (
+        "unavailable",
+        "The last file that it asked for did not open.",
+    ),
+    ("no-room", "The canvas has no room to draw."),
+    ("gpu-refused", "The driver refused a command."),
+    ("gpu-fault", "The driver reported a fault."),
+    ("gpu-timeout", "The driver did not finish in time."),
+];
+const IGNORED: &str = "driver-variables-ignored";
+
+impl Drawn {
+    /// `ignored` says that the loader ignores a variable which names a driver.
+    fn told(&self, ignored: bool) -> Canvas {
+        let code = match self.reason.as_str() {
+            "no-driver" if ignored => IGNORED,
+            code => code,
+        };
+        let failed = (!self.step.is_empty()).then(|| {
+            let step = STEPS.into_iter().find(|step| *step == self.step);
+            let (reason, words) = REASONS.into_iter().find(|row| row.0 == code).unwrap_or((
+                "unknown",
+                "The reason is unknown. Rebuild with matching Windows host source.",
+            ));
+            (step.unwrap_or("unknown"), reason, words.to_owned())
+        });
+        Canvas {
+            name: format!("{:.80}", self.name),
+            adapter: format!("{:.200}", self.adapter),
+            failed,
+        }
+    }
+}
+
+/// The canvases in the last frame that the window wrote, each once.
+pub(super) fn canvases(shown: &Path, ignored: bool) -> Vec<Canvas> {
+    let read = || fs::read(shown).map_err(|e| retry(&e) && shown.exists());
+    let mut bytes = read();
+    for _ in 0..50 {
+        if !matches!(bytes, Err(true)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        bytes = read();
+    }
+    let frame = bytes.ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let drawn = frame.map_or(Vec::new(), |frame: Frame| frame.canvases);
+    let mut told = Vec::new();
+    for canvas in drawn.iter().map(|canvas| canvas.told(ignored)) {
+        let reported = canvas.failed.is_some() || !canvas.adapter.is_empty();
+        if reported && !told.contains(&canvas) {
+            told.push(canvas);
+        }
+    }
+    told
+}
+
+/// Keep the last lines that the app printed as errors. False if it printed none.
+pub(super) fn keep_errors(from: &Path, to: &Path) -> io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    const LINES: usize = 20;
+    const BYTES: u64 = 64 * 1024;
+    let mut file = match fs::File::open(from) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let start = file.metadata()?.len().saturating_sub(BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(BYTES).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<_> = text.trim_end().lines().collect();
+    if lines.is_empty() {
+        return Ok(false);
+    }
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let last = &lines[lines.len().saturating_sub(LINES)..];
+    fs::write(to, last.join("\n") + "\n")?;
+    Ok(true)
 }
 
 #[derive(Clone, Deserialize)]
@@ -492,6 +631,11 @@ pub(super) fn region(
     if covered(Cover::Document) {
         return unknown("Windows gives no picture of an `iframe` on the private desktop of a test. Keep it outside the screenshot region.");
     }
+    if covered(Cover::Ended) {
+        return Err(missed(format!(
+            "A canvas in the screenshot region of {id:?} has stopped drawing."
+        )));
+    }
     if covered(Cover::Drawing) {
         return Ok(Region::Drawing);
     }
@@ -598,6 +742,10 @@ mod tests {
     use super::*;
 
     fn frame(change: impl FnOnce(&mut serde_json::Value)) -> Frame {
+        serde_json::from_value(frame_json(change)).unwrap()
+    }
+
+    fn frame_json(change: impl FnOnce(&mut serde_json::Value)) -> serde_json::Value {
         let mut frame = serde_json::json!({
             "window": 1, "delivered": 0, "hold": 2, "keyboard": 4, "held": null, "version": 3, "bitmap": true,
             "scale": [1.0, 1.0],
@@ -609,7 +757,7 @@ mod tests {
             "covers": [],
         });
         change(&mut frame);
-        serde_json::from_value(frame).unwrap()
+        frame
     }
 
     #[test]
@@ -933,6 +1081,7 @@ mod tests {
             |kind: &str, edges: Edges| frame(|f| f["covers"] = serde_json::json!([[kind, edges]]));
         let meter = [24, 40, 344, 88];
         assert_eq!(read(&cover("drawing", meter), CROP), "drawing");
+        assert!(read(&cover("ended", meter), CROP).contains("stopped drawing"));
         assert!(read(&cover("password", meter), CROP).starts_with("unknown: Keep password"));
         assert!(read(&cover("document", meter), CROP).contains("`iframe`"));
         // One that only touches the crop is not in it.
@@ -946,6 +1095,72 @@ mod tests {
         });
         assert!(read(&password, CROP).starts_with("unknown: Keep password"));
         assert!(point(&password, "meter").is_err());
+    }
+
+    #[test]
+    fn each_step_of_a_canvas_gives_its_own_reason_and_no_text_of_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let shown = dir.path().join("shown");
+        let told = |rows: serde_json::Value, ignored| {
+            let bytes = frame_json(|f| f["canvases"] = rows).to_string();
+            fs::write(&shown, bytes).unwrap();
+            canvases(&shown, ignored)
+        };
+        let one = |step: &str, reason: &str, ignored| {
+            let row =
+                serde_json::json!([{"name": "ink", "adapter": "", "step": step, "reason": reason}]);
+            let [canvas] = &told(row, ignored)[..] else {
+                panic!("one canvas");
+            };
+            canvas.failed.clone().unwrap()
+        };
+        let mut words = std::collections::BTreeSet::new();
+        for (step, reason) in [
+            ("module", "load"),
+            ("adapter", "no-driver"),
+            ("device", "not-opened"),
+            ("fixture", "unavailable"),
+            ("first-frame", "gpu-fault"),
+        ] {
+            let failed = one(step, reason, false);
+            assert_eq!((failed.0, failed.1), (step, reason));
+            assert!(words.insert(failed.2));
+        }
+        let ignored = one("adapter", "no-driver", true);
+        assert_eq!(ignored.1, IGNORED);
+        assert!(ignored.2.contains("VK_DRIVER_FILES") && ignored.2.contains("elevated"));
+        assert_eq!(one("adapter", "no-loader", true).1, "no-loader");
+
+        let path = r"cannot open C:\Users\me\notes.png";
+        let failed = one(path, path, false);
+        assert_eq!((failed.0, failed.1), ("unknown", "unknown"));
+        assert!(!format!("{failed:?}").contains("Users"));
+
+        // A canvas that came twice, and one that has yet to open.
+        let row = |adapter: &str| serde_json::json!({"name": "ink", "adapter": adapter, "step": "", "reason": ""});
+        let drew = told(serde_json::json!([row("GPU"), row("GPU"), row("")]), false);
+        assert_eq!(drew.len(), 1);
+        assert_eq!((drew[0].adapter.as_str(), &drew[0].failed), ("GPU", &None));
+        fs::write(&shown, frame_json(|_| ()).to_string()).unwrap();
+        assert!(canvases(&shown, false).is_empty());
+        assert!(canvases(&dir.path().join("none"), false).is_empty());
+    }
+
+    #[test]
+    fn the_last_twenty_lines_of_the_apps_errors_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (
+            dir.path().join("stderr"),
+            dir.path().join("kept/case-1.txt"),
+        );
+        assert!(!keep_errors(&from, &to).unwrap());
+        fs::write(&from, "\n").unwrap();
+        assert!(!keep_errors(&from, &to).unwrap() && !to.exists());
+        let lines: Vec<_> = (0..9000).map(|n| format!("line {n}")).collect();
+        fs::write(&from, lines.join("\n")).unwrap();
+        assert!(keep_errors(&from, &to).unwrap());
+        let kept = fs::read_to_string(&to).unwrap();
+        assert_eq!(kept.lines().collect::<Vec<_>>(), lines[8980..]);
     }
 
     #[test]

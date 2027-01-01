@@ -22,7 +22,10 @@ mod answers;
 mod frames;
 mod ios_test;
 mod windows_test;
-pub use windows_test::{windows_test, Shot, Start as WindowsStart, WindowsInput, WindowsTestHost};
+pub use windows_test::{
+    windows_test, Canvas, Ended as WindowsEnded, Shot, Start as WindowsStart, WindowsInput,
+    WindowsTestHost,
+};
 mod selection;
 mod test_files;
 mod unsaved;

@@ -2121,6 +2121,12 @@ output = """
         "items":{"type":"object","additionalProperties":false,"required":["line","on"],
           "properties":{"line":{"type":"integer"},"on":{"type":"array","items":{"type":"string"}}}}},
       "injected":{"type":"array","items":{"type":"object"}},"carrier_asks":{"type":"integer"},
+      "canvases":{"type":"array","description":"The Rust canvases of a Windows test, each with the adapter that drew it.",
+        "items":{"type":"object","additionalProperties":false,"required":["name"],
+          "properties":{"name":{"type":"string"},"adapter":{"type":"string"},
+            "failed":{"type":"object","additionalProperties":false,"required":["step","reason","message"],
+              "properties":{"step":{"type":"string"},"reason":{"type":"string"},"message":{"type":"string"}}}}}},
+      "stderr":{"type":"string","description":"The file with the app's last errors, after a Windows test that did not pass."},
       "held_sends":{"type":"object","description":"Pending reply counts by clock settle line and mutation slot.",
         "additionalProperties":{"type":"object","additionalProperties":{"type":"integer"}}},
       "inputs":{"type":"array","items":{"type":"string"}},"checkpoint":{"type":["string","null"]}}

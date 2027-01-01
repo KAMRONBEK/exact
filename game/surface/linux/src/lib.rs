@@ -21,7 +21,7 @@ use exact_gpu_device::{
     Capabilities, Command, Device, NoticeWake, ReadbackId, ReplyBody, SubmissionId,
 };
 use exact_gpu_surface::{self as surface, Edit, Link, Phase, Pointer, Surface, Typed};
-use exact_gpu_vulkan::VulkanDevice;
+use exact_gpu_vulkan::{NoAdapter, VulkanAdapter, VulkanDevice};
 use ffi::Row;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -87,7 +87,22 @@ pub enum Again {
     At(u64),
 }
 
+/// What a canvas does now and on which adapter. It names a failure without the error's text,
+/// which can hold paths and words of the app.
+#[derive(Clone, Default)]
+pub(crate) struct Report {
+    pub adapter: String,
+    pub step: &'static str,
+    pub reason: &'static str,
+}
+impl Report {
+    fn at(&mut self, step: &'static str, reason: &'static str) {
+        (self.step, self.reason) = (step, reason);
+    }
+}
+
 pub struct Canvas {
+    pub(crate) report: Report,
     world: Box<dyn World<DeviceEvent>>,
     gpu: VulkanDevice,
     /// Holds the messages and the description for the app.
@@ -113,7 +128,8 @@ impl Canvas {
         name: &str,
         signal: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self, String> {
-        Self::open_link(rows, name, Link::new(signal.clone()), signal)
+        let link = Link::new(signal.clone());
+        Self::open_link(rows, name, link, signal, &mut Report::default())
     }
 
     fn open_link(
@@ -121,23 +137,43 @@ impl Canvas {
         name: &str,
         link: Link,
         signal: Arc<dyn Fn() + Send + Sync>,
+        report: &mut Report,
     ) -> Result<Self, String> {
+        report.at("module", "no-drawer");
         let row = rows.iter().find(|row| row.name() == name).ok_or_else(|| {
             format!("surface {name:?} has no drawer. Name its Rust type under \"surfaces\" in app.json.")
         })?;
+        report.reason = "refused";
         let wake = NoticeWake::with_signal(move || signal());
         let made = row.make(wake, link.clone()).map_err(why)?;
         let (Made::Ready { mut world, .. }
         | Made::SetAside {
             fresh: mut world, ..
         }) = made;
-        let mut gpu = VulkanDevice::for_readback(Capabilities::default())?;
+        let adapter = VulkanAdapter::select(Capabilities::default(), None).inspect_err(|_| {
+            let reason = match VulkanAdapter::absence() {
+                NoAdapter::Loader => "no-loader",
+                NoAdapter::Driver => "no-driver",
+                NoAdapter::Unsuitable(names) => {
+                    report.adapter = names.join(", ");
+                    "unsuitable"
+                }
+            };
+            report.at("adapter", reason);
+        })?;
+        report.adapter = adapter.name();
+        report.at("device", "not-opened");
+        let mut gpu = adapter.open()?;
+        gpu.prefer_readback();
+        report.reason = "shaders";
         world
             .shaders(Format::Rgba8Unorm, gpu.generation(), &mut |bytes| {
                 row.register(&mut gpu, bytes)
             })
             .map_err(why)?;
+        report.at("first-frame", "refused");
         Ok(Self {
+            report: report.clone(),
             world,
             gpu,
             link,
@@ -204,6 +240,7 @@ impl Canvas {
                 safe,
             };
             if self.world.view(facts).map_err(why)? != size {
+                self.report.reason = "no-room";
                 return Err("The window has no room for this canvas.".into());
             }
             self.view = (size, scale);
@@ -231,6 +268,7 @@ impl Canvas {
             if let Some(pixels) = self.submit(&frame, read)? {
                 self.pixels = pixels;
                 self.copies += 1;
+                self.report.step = "later-frame";
             }
         }
         self.frame = frame;
@@ -280,13 +318,18 @@ impl Canvas {
                         pixels = Some(bytes);
                     }
                     ReplyBody::Refused(why) => {
+                        self.report.reason = "gpu-refused";
                         return Err(format!("command {}: {}", why.command_index, why.reason));
                     }
-                    ReplyBody::Fault { reason, .. } => return Err(reason),
+                    ReplyBody::Fault { reason, .. } => {
+                        self.report.reason = "gpu-fault";
+                        return Err(reason);
+                    }
                     _ => {}
                 }
             }
             if Instant::now() >= deadline {
+                self.report.reason = "gpu-timeout";
                 return Err("The GPU did not finish a frame in time.".into());
             }
             if idle {

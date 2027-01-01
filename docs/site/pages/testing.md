@@ -1248,6 +1248,35 @@ test "Enter keeps the lettering in place" on windows:
 
 Measure both at the display scale that runs the test, because the share changes with the scale.
 
+If a Rust canvas fails, each failure line of the test says where and why. Suppose the page replaces a canvas named `ink` after its `error` event, and a screenshot then finds no `stage`:
+
+```text
+No painted element has testId "stage". … Canvas "ink" failed at the adapter step. The Vulkan loader found no driver that works. Install a graphics driver or register a software driver. The app's last errors are in target/exact-windows/tests/case-1.stderr.txt.
+```
+
+The step is one of these:
+
+- `module`: loading the app's drawing code.
+- `adapter`: finding a Vulkan adapter.
+- `device`: opening it and its shaders.
+- `fixture`: opening a file that the canvas asked for. The canvas then returned an error of its own.
+- `first-frame` and `later-frame`: drawing.
+
+The reason comes from a fixed list, so it holds no path and no text of the app. The file it names has the last 20 lines that the app printed as errors. That text is the app's own and can hold paths, so look at it before you share it. A screenshot over a canvas that has stopped drawing fails.
+
+With `--json`, a test that showed a canvas has `canvases`, each with its name, its adapter and any failure. Without `--json`, a line such as `Canvas adapter: SwiftShader Device` names each adapter that drew one.
+
+A hosted runner often has no graphics driver. Chrome comes with a software driver, SwiftShader, and its manifest `vk_swiftshader_icd.json`. The Vulkan loader [ignores `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` in an elevated process](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderDriverInterface.md), and hosted Windows runners are elevated. Register the manifest before the tests instead:
+
+```powershell
+$manifest = (Get-ChildItem "$env:ProgramFiles\Google\Chrome\Application\*\vk_swiftshader_icd.json")[0].FullName
+$drivers = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+if (!(Test-Path $drivers)) { New-Item $drivers -Force | Out-Null }
+New-ItemProperty $drivers -Name $manifest -Value 0 -PropertyType DWord -Force | Out-Null
+```
+
+If one of those variables is set in an elevated process and the loader finds no driver, the failure line says that the variable was ignored.
+
 The Windows driver supports these steps. It reports a test for other hosts or a test with an unsupported step as `unknown` before opening the window. Use `exact test --target windows` to exercise Windows branches without opening a window.
 
 ### Run the tests as another platform

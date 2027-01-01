@@ -119,6 +119,8 @@ pub(super) enum Told {
     Description = 2,
     Error = 3,
     Caret = 4,
+    #[cfg(feature = "test-receipts")]
+    Report = 5,
 }
 
 /// When to ask for the next frame.
@@ -263,6 +265,10 @@ impl Session {
         let len = width as usize * height as usize * 4;
         let picture = (!rgba.is_null()).then(|| unsafe { std::slice::from_raw_parts(rgba, len) });
         (picture, again)
+    }
+    #[cfg(feature = "test-receipts")]
+    pub fn report(&mut self, file: Option<&str>) -> super::Report {
+        super::Report::read(&self.take(Told::Report).unwrap_or_default(), file)
     }
     pub fn take(&mut self, told: Told) -> Option<String> {
         let (mut ptr, mut len) = (ptr::null(), 0);

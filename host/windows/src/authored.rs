@@ -205,8 +205,13 @@ pub(super) fn page<C: Sources>(
                         .item(n)
                         .is_some_and(|i| Kind::of(i.node.kind) == Some(Kind::Field))
             })
-            || covers.iter().any(|(_, [l, t, r, b])| {
-                shown.x < *r && shown.y < *b && shown.x + shown.w > *l && shown.y + shown.h > *t
+            || covers.iter().any(|(kind, [l, t, r, b])| {
+                // A canvas that ended shows nothing, and the page can say so over it.
+                *kind != "ended"
+                    && shown.x < *r
+                    && shown.y < *b
+                    && shown.x + shown.w > *l
+                    && shown.y + shown.h > *t
             })
         {
             continue;

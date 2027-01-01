@@ -84,7 +84,7 @@ app-code-services = ["app-code", "display/app-code-services"]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
 app-code-direct = ["app-code", "script-http", "display/app-code-direct"]
 app-code-direct-http = ["app-code-direct", "app-code-http"]
-authored-tests = ["semantics", "display/surface-rest", "display/test-receipts", "dep:serde_json"]
+authored-tests = ["semantics", "display/surface-rest", "display/test-receipts", "dep:serde_json", "windows-sys/Win32_System_Console"]
 surfaces = ["windows-sys/Win32_UI_Input_Ime", "pointers", "display/app-surfaces", "exact-core-link/desktop"]
 canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]

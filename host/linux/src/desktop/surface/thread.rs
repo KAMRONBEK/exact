@@ -28,7 +28,66 @@ pub fn report_record(name: &str, verdict: exact_engine_api::Verdict, mut log: im
     }
 }
 
+/// The adapter that draws a surface and, after its end, the step that failed and the reason.
+/// These are names of the library and of [`draw`], never the text of an error.
+#[cfg(feature = "test-receipts")]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Report {
+    pub adapter: String,
+    pub step: String,
+    pub reason: String,
+}
+#[cfg(feature = "test-receipts")]
+impl Report {
+    pub fn failed(step: &str, reason: &str) -> Self {
+        Self {
+            step: step.into(),
+            reason: reason.into(),
+            ..Self::default()
+        }
+    }
+    /// Reads the library's three lines. A surface that gave up after `file` did not open failed
+    /// there, whatever its own error says.
+    fn read(lines: &str, file: Option<&str>) -> Self {
+        let mut lines = lines.split('\n').map(String::from);
+        let mut next = || lines.next().unwrap_or_default();
+        let (adapter, step, reason) = (next(), next(), next());
+        match file {
+            Some(file) if reason == "refused" || reason == "panic" => Self {
+                adapter,
+                ..Self::failed("fixture", file)
+            },
+            _ => Self {
+                adapter,
+                step,
+                reason,
+            },
+        }
+    }
+}
+#[cfg(all(test, feature = "test-receipts"))]
+#[test]
+fn a_file_that_did_not_open_explains_only_the_surfaces_own_error() {
+    let read = |lines, file| {
+        let Report {
+            adapter,
+            step,
+            reason,
+        } = Report::read(lines, file);
+        [adapter, step, reason].join("/")
+    };
+    let refused = "GPU\nfirst-frame\nrefused";
+    assert_eq!(read(refused, None), "GPU/first-frame/refused");
+    assert_eq!(read(refused, Some("denied")), "GPU/fixture/denied");
+    let fault = "GPU\nlater-frame\ngpu-fault";
+    assert_eq!(read(fault, Some("denied")), "GPU/later-frame/gpu-fault");
+    assert_eq!(read("GPU\n\n", Some("denied")), "GPU//");
+}
+
 pub trait Output {
+    /// Called when the surface has opened, and again before its failure.
+    #[cfg(feature = "test-receipts")]
+    fn report(&self, _report: Report) {}
     fn name(&self) -> &str;
     fn say(&self, said: Said);
     fn picture(&self, width: u32, height: u32, rgba: &[u8]);
@@ -100,6 +159,9 @@ struct State {
     due: Option<u64>,
     /// Messages that the app has yet to hear.
     said: usize,
+    /// Why the last file that the surface asked for did not open.
+    #[cfg(feature = "test-receipts")]
+    file: Option<&'static str>,
 }
 
 #[cfg(feature = "app-surfaces")]
@@ -195,6 +257,13 @@ impl Inbox {
                 state.reads = Reads::default();
             }
             state.inputs.clear();
+        });
+    }
+    #[cfg(all(feature = "app-surfaces", feature = "test-receipts"))]
+    pub fn asked_file(&self, error: Option<&FileError>) {
+        self.state().file = error.map(|error| match error {
+            FileError::Denied => "denied",
+            FileError::Unavailable => "unavailable",
         });
     }
     pub fn closed(&self) -> bool {
@@ -349,7 +418,15 @@ fn draw(
     inbox: &Arc<Inbox>,
     out: &impl Output,
 ) -> Result<(), String> {
-    let mut session = sha().and_then(|()| Session::open(file, out.name(), inbox.clone()))?;
+    let opened = sha().and_then(|()| Session::open(file, out.name(), inbox.clone()));
+    #[cfg(feature = "test-receipts")]
+    let opened = opened.inspect_err(|_| out.report(Report::failed("module", "load")));
+    let mut session = opened?;
+    #[cfg(feature = "test-receipts")]
+    out.report(Report {
+        adapter: session.report(None).adapter,
+        ..Report::default()
+    });
     let mut due = Some(0);
     while let Some(turn) = inbox.wait(due) {
         for (at, input) in turn.inputs {
@@ -393,7 +470,13 @@ fn draw(
             }
         }
         tell(|kind| session.take(kind), out);
-        messages(inbox, |kind| session.take(kind), |said| out.say(said))?;
+        let ended = messages(inbox, |kind| session.take(kind), |said| out.say(said));
+        #[cfg(feature = "test-receipts")]
+        if ended.is_err() {
+            let file = inbox.state().file;
+            out.report(session.report(file));
+        }
+        ended?;
         #[cfg(feature = "surface-snapshots")]
         if let Some((size, picture)) = completed {
             inbox.complete(size, picture);

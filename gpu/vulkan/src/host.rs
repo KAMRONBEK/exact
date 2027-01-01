@@ -71,7 +71,7 @@ fn a_build_admits_each_manifest_that_it_names() {
     assert!(!admits(&other) && !admits(&pin[1..]) && !admits(""));
 }
 
-fn name(properties: &vk::PhysicalDeviceProperties) -> String {
+pub(crate) fn name(properties: &vk::PhysicalDeviceProperties) -> String {
     properties
         .device_name_as_c_str()
         .map(|name| name.to_string_lossy().into_owned())

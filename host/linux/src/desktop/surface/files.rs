@@ -35,7 +35,11 @@ extern "C" fn open_file(context: *mut c_void, name: *const u8, len: usize) -> *m
             )
         };
         let name = std::str::from_utf8(bytes).map_err(|_| FileError::Unavailable)?;
-        inbox.open_file.as_ref().ok_or(FileError::Denied)?(name)
+        let open = inbox.open_file.as_ref().ok_or(FileError::Denied);
+        let file = open.and_then(|open| open(name));
+        #[cfg(feature = "test-receipts")]
+        inbox.asked_file(file.as_ref().err());
+        file
     };
     match catch_unwind(AssertUnwindSafe(read)) {
         Ok(Ok(file)) => {

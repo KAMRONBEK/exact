@@ -149,6 +149,8 @@ pub fn main(
     embedded_app_code: Option<&[u8]>,
     link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
 ) {
+    #[cfg(feature = "authored-tests")]
+    exact_windows::keep_errors();
     let request = request(std::env::args_os().skip(1));
     let person = request == Ok((Request::Open, None));
     if let Err(error) =
