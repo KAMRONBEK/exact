@@ -296,7 +296,7 @@ export function count() { return new WebSocket("wss://api.example.test").readySt
         if cfg!(windows) {
             continue;
         }
-        assert_eq!(findings(dir, &["check", "android"]), [""; 0], "{grant}");
+        assert_eq!(android(dir), [""; 0], "{grant}");
         for verb in ["check", "build"] {
             let release = findings(dir, &[verb, "android", "--release"]);
             let named = |why: &String| why.contains("release APK") && why.contains(grant);

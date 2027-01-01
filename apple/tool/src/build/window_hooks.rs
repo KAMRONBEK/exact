@@ -751,6 +751,8 @@ extension RouteStack {
 }
 "#];
         hooks.route_zoom => [include_str!("../../../swift/RouteZoom.swift")];
+        // `DragLinks.swift` has the same line, in the same file.
+        hooks.route_zoom && !drag => ["@MainActor private func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}\n"];
         hooks.shared_elements => [include_str!("../../../motion/SharedElements.swift")];
         hooks.route_motion => [include_str!("../../../motion/RouteMotion.swift")];
         hooks.shared_elements && hooks.images => [r#"

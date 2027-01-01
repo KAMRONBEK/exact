@@ -33,9 +33,9 @@ seeds = [
     ("ledger.rs", "self.counts.skipped += 1;\n                p.successor.clone()",
      "self.counts.skipped += 1; Some(Presentation::Presented { at: 0 })", ledger),
     ("ledger.rs", "self.counts.not_reported += 1;", "self.counts.presented += 1;", ledger),
-    ("lib.rs", "self.ledger.picture(id, update, present, self.surface);",
-     "self.ledger.picture(id, update, present, self.surface); self.ledger.commit(id, |_| 0); "
-     "self.presentation(id, Presentation::Presented { at: update.clock.began.0 });",
+    ("lib.rs", "        let batch = d.poll();",
+     "        let batch = d.poll(); if answer.picture.is_some() { let id = id.unwrap(); self.ledger.commit(id, |_| 0); "
+     "self.presentation(id, Presentation::Presented { at: update.clock.began.0 }); }",
      review + "loss_settles_the_whole_batch_then_carries_only_unanswered_stamps"),
     ("lib.rs", "if owed {", "if false && owed {", quiet),
     ("lib.rs", "lost |= *generation == self.generation",
