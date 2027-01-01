@@ -106,6 +106,9 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         build_release(&keys, 8, base_now + 110, b"new plan", Some(b"throws")),
         build_signed_bundle(&keys, 9, base_now + 110, b"without its file"),
         build_signed_bundle(&keys, 11, base_now + 110, b"unsupported"),
+        build_release(&keys, 12, base_now + 110, b"new plan", Some(b"throws")),
+        build_signed_bundle(&keys, 13, base_now + 110, b"missing script"),
+        build_release(&keys, 14, base_now + 110, b"linked", Some(b"good")),
     ]
     .map(|update| {
         format!(
@@ -401,6 +404,9 @@ func exact_session_error(_ plan: Data, _ count: Int) -> String {
 func stringBytes(_ read: (Int) -> String) -> String { read(0) }
 func exact_session_free(_ session: Data) {}
 nonisolated(unsafe) var planFiles: [String] = []
+var deliveryStageFiles: (script: Bool, vectors: Bool) {
+  (planFiles.contains("app.ibc"), planFiles.contains("vectors.bin"))
+}
 func deliveryScriptRefusal(_ plan: Data, _ script: () -> Data?) -> String? {
   script() == Data("throws".utf8) ? "failed at load" : nil
 }
@@ -625,6 +631,7 @@ public func exactSwiftVerifyDelivery(
   guard DeliveryHost.loadPlan(attachedTo: drawn, name: "app.plan") == Data("linked".utf8),
     DeliveryHost.planFile("app.ibc", attachedTo: drawn) == Data("good".utf8)
   else { return -66 }
+  planFiles = []
   let refusedURL = url.deletingLastPathComponent().appendingPathComponent("refused.json")
   guard let check = try? DeliveryHost(configJSON: cfg) else { return -70 }
   defer { check.close() }
@@ -650,6 +657,15 @@ public func exactSwiftVerifyDelivery(
     try? check.applyUpdate(bundleJSON: updates[7], nowUnixSeconds: nowSec + 10)
     guard check.refusal() == ("incompatible", 11) else { return -74 }
   #endif
+  planFiles = ["app.ibc"]
+  for (offset, update) in updates[8...].enumerated() {
+    if offset == 2 { planFiles.append("vectors.bin") }
+    guard (try? check.applyUpdate(bundleJSON: update, nowUnixSeconds: nowSec + 10)) == nil
+    else { return -78 }
+    #if EXACT_UPDATE_REFUSALS
+      guard check.refusal() == ("incompatible", UInt64(12 + offset)) else { return -79 }
+    #endif
+  }
   guard let kept = try? DeliveryHost(configJSON: cfg),
     (try? kept.openAsset("app.plan")) == Data("linked".utf8)
   else { return -75 }

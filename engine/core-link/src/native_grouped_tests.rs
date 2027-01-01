@@ -122,7 +122,7 @@ fn grouped_footer_records_its_named_font_reader() {
     )
     .unwrap();
     let mut named = false;
-    each_uikit_style(&plan, &mut |id, key| {
+    each_uikit_style(&plan, &mut |id, key, _| {
         if key == "named font" {
             let value = exact_core_plan::literal_value(&plan, &plan.binding(id)).unwrap();
             named |= value.as_str() == Some("-exact-grouped-footer-font");

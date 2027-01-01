@@ -130,11 +130,28 @@ impl Keys {
         capabilities: &[&str],
         extra: Option<(&str, &[u8])>,
     ) -> Release {
+        self.release_named(
+            sequence,
+            issued_at,
+            ("hello.plan", plan),
+            capabilities,
+            extra,
+        )
+    }
+
+    fn release_named(
+        &self,
+        sequence: u64,
+        issued_at: u64,
+        (name, plan): (&str, &[u8]),
+        capabilities: &[&str],
+        extra: Option<(&str, &[u8])>,
+    ) -> Release {
         let blob = |bytes: &[u8]| Blob {
             sha256: sha256(bytes),
             bytes: bytes.len() as u64,
         };
-        let mut assets = BTreeMap::from([("hello.plan".to_string(), blob(plan))]);
+        let mut assets = BTreeMap::from([(name.to_string(), blob(plan))]);
         assets.extend(extra.map(|(name, bytes)| (name.to_owned(), blob(bytes))));
         let manifest = serde_json::to_string(&BundleManifest {
             target: TARGET.into(),
@@ -462,19 +479,9 @@ impl Journey {
         }
         let output = format!("--stdout={}", stdout.display());
         let errors = format!("--stderr={}", stderr.display());
-        let mut command = vec![
-            "launch",
-            &output,
-            &errors,
-            &self.device.id,
-            &self.app.identifier,
-            "--tree",
-            &name,
-        ];
-        command.extend_from_slice(args);
-        let answer = simctl(&command).unwrap();
-        let pid: i32 = answer.rsplit(':').next().unwrap().trim().parse().unwrap();
-        self.device.adopt(pid);
+        let mut arguments = vec!["--tree", &name];
+        arguments.extend_from_slice(args);
+        let pid = self.start(&[&output, &errors], &arguments);
         let tree = self.device.tree_in(&documents, &name, pid).unwrap();
         let proxy = tree["launchProxyMs"].as_f64().unwrap_or(f64::NAN);
         eprintln!(
@@ -490,9 +497,23 @@ impl Journey {
         }
     }
 
+    fn start(&mut self, options: &[&str], arguments: &[&str]) -> i32 {
+        let mut command = vec!["launch"];
+        command.extend_from_slice(options);
+        command.extend_from_slice(&[&self.device.id, &self.app.identifier]);
+        command.extend_from_slice(arguments);
+        let answer = simctl(&command).unwrap();
+        let pid = answer.rsplit(':').next().unwrap().trim().parse().unwrap();
+        self.device.adopt(pid);
+        pid
+    }
+
     /// The lines with `text` that the app sent to the system log.
     fn logged(&self, launch: &Launch, text: &str) -> String {
-        let pid = launch.pid;
+        self.logged_pid(launch.pid, text)
+    }
+
+    fn logged_pid(&self, pid: i32, text: &str) -> String {
         let lines = format!("processIdentifier == {pid} AND eventMessage CONTAINS '{text}'");
         let show = ["log", "show", "--style", "compact", "--last", "1m"];
         let args = [
@@ -504,11 +525,15 @@ impl Journey {
     }
 
     fn stop(&mut self, launch: &Launch) {
-        self.device.stop(launch.pid).unwrap();
+        self.stop_pid(launch.pid);
+    }
+
+    fn stop_pid(&mut self, pid: i32) {
+        self.device.stop(pid).unwrap();
         // The next launch must find this process gone, its locks released.
         let until = Instant::now() + Duration::from_secs(10);
-        while alive(launch.pid) {
-            assert!(Instant::now() < until, "PID {} did not end", launch.pid);
+        while alive(pid) {
+            assert!(Instant::now() < until, "PID {pid} did not end");
             thread::sleep(Duration::from_millis(50));
         }
     }

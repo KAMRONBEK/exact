@@ -65,7 +65,7 @@ impl SwiftHooks {
             .filter_map(|activity| Some((activity.kind, activity.press?)))
             .collect();
         needs_launch(&self.background_tasks, launches)?;
-        let ibex_bg_http = self.app_http && (self.ibex_carrier || !self.app_code);
+        let ibex_bg_http = self.ibex_http();
         if ibex_bg_http && self.has_script_background_tasks() {
             *header += super::super::http_links::WAKE_HTTP_HEADER;
             sources.swift(true, "background/WakeHTTP");

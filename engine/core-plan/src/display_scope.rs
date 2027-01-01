@@ -330,7 +330,11 @@ fn input_order(p: &Plan, callers: Option<&Callers>) -> Vec<usize> {
 /// Select the smallest reader that checks every filter in every frame.
 /// A component argument or a local initializer may be the only read of a row.
 #[cfg(not(exact_core_no_std))]
-pub fn filter_row_reader(plan: &Plan, filters: &BTreeSet<exact_plan::BindingsId>) -> u8 {
+pub fn filter_row_reader(
+    plan: &Plan,
+    filters: &BTreeSet<exact_plan::BindingsId>,
+    mut need: impl FnMut(exact_plan::BindingsId, u8),
+) -> u8 {
     let Ok(order) = crate::derive_evaluation_order(plan) else {
         return 2;
     };
@@ -343,13 +347,16 @@ pub fn filter_row_reader(plan: &Plan, filters: &BTreeSet<exact_plan::BindingsId>
                 continue;
             }
             let binding = plan.binding(id);
-            if rows == 0 && style_in_scope::<true, false, 0>(&mut scope, &node, &binding) {
+            if style_in_scope::<true, false, 0>(&mut scope, &node, &binding) {
                 continue;
             }
-            if !style_in_scope::<true, false, 1>(&mut scope, &node, &binding) {
-                return 2;
-            }
-            rows = 1;
+            let level = if style_in_scope::<true, false, 1>(&mut scope, &node, &binding) {
+                1
+            } else {
+                2
+            };
+            need(id, level);
+            rows = rows.max(level);
         }
     }
     rows

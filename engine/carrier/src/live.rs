@@ -244,8 +244,10 @@ pub fn admit(app: &Path, package: &str, origin: bool) -> Result<Selection, Strin
     if app.join("app.ibc").is_dir() {
         return Err(refusal("needs the app.ibc directory removed"));
     }
-    if app.join("delivery.json").exists() {
-        return Err(refusal("needs a build without delivery.json"));
+    let updates = exact_module_schema::local::variant::delivery_file(app);
+    if updates.exists() {
+        let name = updates.file_name().unwrap_or_default().to_string_lossy();
+        return Err(refusal(&format!("needs a build without {name}")));
     }
     let selected = selection(app, package)
         .map_err(|why| refusal(&format!("needs a live data crate. {why}")))?;

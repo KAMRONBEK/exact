@@ -3,8 +3,7 @@ import Foundation
 
 // Products with a synchronous session constructor supply the concrete hook in Links.swift.
 @inline(__always) private func deliverySessionRefusal<T>(_ plan: T) -> String? { nil }
-@inline(__always) private func deliveryScriptRefusal<T>(_ plan: T, _ script: () -> Data?) -> String?
-{ nil }
+@inline(__always) func deliveryScriptRefusal<T>(_ plan: T, _ script: () -> Data?) -> String? { nil }
 @inline(__always) private func deliveryAdmitsStage<T>(
   _ host: T, _ sequence: UInt64, _ digest: UnsafeBufferPointer<UInt8>
 ) -> Bool { true }

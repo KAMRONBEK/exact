@@ -455,7 +455,16 @@ impl Simulator {
 
     /// UI tests can start once SpringBoard runs, while a cold device finishes migration.
     pub fn named_for_automation(session: &str) -> Result<Self> {
-        let mut simulator = Self::unbooted(session, true, pin())?;
+        Self::automation(session, true)
+    }
+
+    /// Delivery needs an empty store even when a test device is available.
+    pub fn fresh_for_automation(session: &str) -> Result<Self> {
+        Self::automation(session, false)
+    }
+
+    fn automation(session: &str, allow_borrowed: bool) -> Result<Self> {
+        let mut simulator = Self::unbooted(session, allow_borrowed, pin())?;
         if simulator.id.is_empty() {
             simulator.fresh_boot(1, Self::boot_for_automation)?;
         }

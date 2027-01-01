@@ -5,13 +5,23 @@ use exact_delivery::prepare::{open_input, PlanCheck};
 use exact_delivery::{encode_hex, BOOTSTRAP_LIMIT};
 use exact_trust::sha256_bytes;
 use sha2::{Digest, Sha256};
-use std::{cell::Cell, io::Read};
+use std::{
+    cell::{Cell, RefCell},
+    io::Read,
+};
 
 pub(super) struct Build {
     record: BuildRecord,
     bundle: PathBuf,
     digest: [u8; 32],
     coverage: Cell<Coverage>,
+    notes: RefCell<Notes>,
+}
+
+#[derive(Default)]
+struct Notes {
+    unrecorded: Vec<String>,
+    unknown_http: Vec<Option<String>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -65,6 +75,7 @@ impl Build {
             bundle: bundle.to_owned(),
             digest,
             coverage: Cell::default(),
+            notes: RefCell::default(),
         })
     }
 
@@ -87,7 +98,8 @@ impl Build {
             return Err("Use prepared updates for an app with an origin collection.".into());
         };
         // Only a prepared update has a verified recovery plan for older records.
-        self.verify(&bootstrap, &[], &plan.encode())?;
+        // It also brings app.ibc, which the source check cannot see.
+        self.verify_plan(None, &bootstrap, &[], ("hello.plan", &plan.encode()))?;
         let installed: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Restore delivery.json from the selected build ({e})."))?;
         let needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
@@ -110,7 +122,31 @@ impl Build {
         Ok(out)
     }
 
-    pub fn receipt(&self, mut out: Outcome) -> Outcome {
+    pub fn receipt(&self, out: Outcome) -> Outcome {
+        let mut out = self.coverage(out);
+        let notes = self.notes.borrow();
+        if !notes.unrecorded.is_empty() {
+            out.result["ios_styles"]["unrecorded"] = json!(notes.unrecorded);
+            out.text.push_str(&format!(
+                " This older record cannot confirm support for {}. A new store build records these style readers.",
+                notes.unrecorded.join("; ")
+            ));
+        }
+        if !notes.unknown_http.is_empty() {
+            out.result["ios_http"] = json!({"status":"not checked"});
+            let routes: Vec<_> = notes.unknown_http.iter().flatten().collect();
+            if !routes.is_empty() {
+                out.result["ios_http"]["routes"] = json!(routes);
+            }
+            for route in &notes.unknown_http {
+                let prefix = route_prefix(route.as_deref());
+                out.text.push_str(&format!(" {prefix}This older record cannot confirm support for exact:http. Test the signed update on that build before publication."));
+            }
+        }
+        out
+    }
+
+    fn coverage(&self, mut out: Outcome) -> Outcome {
         let (bodies, styles, kinds) = match self.coverage.get() {
             // An identical publication retry reuses the approval bound to this record.
             Coverage::Unchecked if out.result["state"] == "unchanged" => (0, 0, 0),
@@ -133,7 +169,6 @@ impl Build {
         let expressions_status = if bodies == 0 { "checked" } else { "refused" };
         let style_status = if styles == 0 { "partial" } else { "refused" };
         let exclusions = [
-            "other style readers, including display scope and paint options",
             "runtime results of open style expressions, animation playback and layout admission",
             "native providers",
             "imported modules",
@@ -167,7 +202,7 @@ impl Build {
         out.result["ios_kinds"] = native;
         coverage["status"] = json!(style_status);
         coverage["scope"] =
-            json!("hello.plan generated UIKit style cases and selected reader keys");
+            json!("hello.plan generated UIKit style cases, display scope and paint readers");
         coverage["missing_bindings"] = json!(styles);
         out.result["ios_styles"] = coverage;
         out.text.push_str(&format!(" iOS hello.plan expressions {expressions_status}, style coverage {style_status} for one build ({exe}) using the supplied build digest. The check excludes {}.", exclusions.join(", ")));
@@ -175,17 +210,59 @@ impl Build {
     }
 }
 
+fn route_prefix(route: Option<&str>) -> String {
+    route.map_or_else(String::new, |name| format!("route {name}: "))
+}
+
 impl PlanCheck for Build {
     fn record_sha256(&self) -> [u8; 32] {
         self.digest
     }
 
-    fn verify(&self, bootstrap_sha256: &str, prior: &[u8], bytes: &[u8]) -> Result<(), String> {
+    fn verify(
+        &self,
+        route: Option<&str>,
+        bootstrap_sha256: &str,
+        prior: &[u8],
+        plan: (&str, &[u8]),
+        script: Option<&[u8]>,
+    ) -> Result<(), String> {
+        let compared = self.verify_plan(route, bootstrap_sha256, prior, plan);
+        let sends = exact_apple_tool::build::app_http(script);
+        // A refusal of this build's plan leaves the transport just as uncertain.
+        let same_build = !matches!(self.coverage.get(), Coverage::Unchecked);
+        if sends && same_build && self.record.app_http.is_none() {
+            let mut notes = self.notes.borrow_mut();
+            notes.unknown_http.push(route.map(String::from));
+        }
+        compared?;
+        if self.record.reads_script && script.is_none() {
+            return Err("The selected build opens app.ibc of every update, also when no call is left, but the manifest omits it. Include the app.ibc of the earlier release.".into());
+        }
+        if sends && self.record.app_http == Some(false) {
+            return Err("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts.".into());
+        }
+        Ok(())
+    }
+}
+
+impl Build {
+    fn verify_plan(
+        &self,
+        route: Option<&str>,
+        bootstrap_sha256: &str,
+        prior: &[u8],
+        (name, bytes): (&str, &[u8]),
+    ) -> Result<(), String> {
         self.coverage.set(Coverage::Unchecked);
         if self.record.bootstrap_sha256.as_deref() != Some(bootstrap_sha256) {
             return Err(
                 "iOS expressions and styles not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
             );
+        }
+        // A build writes a record only for an app that opens hello.plan.
+        if name != "hello.plan" {
+            return Err(format!("The selected build does not open {name}. Remove it from the manifest, or check an app with an origin collection without --ios-build."));
         }
         let plan = exact_plan::Plan::decode(bytes)
             .map_err(|e| format!("Cannot read hello.plan ({e:?}). Rebuild the candidate."))?;
@@ -205,31 +282,34 @@ impl PlanCheck for Build {
                 offsets.push(offset);
             }
         })?;
-        let mut names = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        self.record
-            .each_missing_style_binding(&plan, |id| {
-                use exact_core_plan::{AdmissionSite, BindingKey};
-                let row = plan.binding(id);
-                let name = row.style_id().map_or("style", |id| id.name());
-                let offset = row.expr.offset;
-                let site = AdmissionSite::Binding(id).style_element(&plan);
-                if seen.insert((site.clone(), name)) {
-                    use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
-                    let property = STYLE_NAMES
-                        .iter()
-                        .find_map(|&(attr, _, ref target)| {
-                            matches!(target, AttrTarget::Styles([id]) if id.name() == name)
-                                .then_some(attr)
-                        })
-                        .unwrap_or(name);
-                    names.push(match site {
-                        Some(site) => format!("{site}, {property} at offset {offset}"),
-                        None => format!("{property} at offset {offset}"),
-                    });
-                }
-            })
+        use exact_core_plan::AdmissionSite;
+        let gaps = self
+            .record
+            .style_gaps(&plan)
             .map_err(|e| format!("iOS expressions and styles not checked. {e}"))?;
+        let locations = |ids: Vec<exact_plan::BindingsId>| {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut out = Vec::new();
+            for id in ids {
+                match AdmissionSite::Binding(id).style_property(&plan) {
+                    Some((property, offset)) if seen.insert(property.clone()) => {
+                        out.push(format!("{property} at offset {offset}"));
+                    }
+                    Some(_) => {}
+                    None => out.push(format!("binding {}", id.0)),
+                }
+            }
+            out
+        };
+        let names: Vec<_> = locations(gaps.missing)
+            .iter()
+            .map(|location| AdmissionSite::update_style_refusal(location))
+            .collect();
+        self.notes.borrow_mut().unrecorded.extend(
+            locations(gaps.unrecorded)
+                .into_iter()
+                .map(|location| format!("{}{location}", route_prefix(route))),
+        );
         self.coverage.set(Coverage::Compared {
             bodies: missing,
             styles: names.len(),
@@ -242,10 +322,11 @@ impl PlanCheck for Build {
         }
         let count = names.len();
         if count != 0 {
-            let names = names.join(", ");
+            let names = names.join(" ");
+            let names = names.trim_end_matches('.');
             let noun = if count == 1 { "binding" } else { "bindings" };
             gaps.push(format!(
-                "style.value-unlinked: {count} {noun} in hello.plan ({names})"
+                "style.value-unlinked: {count} {noun} in hello.plan. {names}"
             ));
         }
         if !kinds.is_empty() {
@@ -258,7 +339,7 @@ impl PlanCheck for Build {
         }
         if !gaps.is_empty() {
             return Err(format!(
-                "{} for executable {}. Ship a new binary or revert the edit.",
+                "{}. Ship a new binary or revert the edit for executable {}.",
                 gaps.join(". "),
                 self.record.executable_sha256
             ));
@@ -279,6 +360,7 @@ pub(super) fn unchecked(mut out: Outcome) -> Outcome {
 
 #[test]
 fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() {
+    use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
     use exact_apple_tool::build::delivery::LinkedValues;
     use exact_schema::StyleId;
     let plan = |value| {
@@ -296,8 +378,11 @@ fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() 
         bundle: PathBuf::new(),
         digest: [0; 32],
         coverage: Cell::default(),
+        notes: RefCell::default(),
     };
-    let check = |p: &exact_plan::Plan| build.verify(&bootstrap, &[], &p.encode());
+    let check = |p: &exact_plan::Plan| {
+        build.verify_plan(None, &bootstrap, &[], ("hello.plan", &p.encode()))
+    };
     check(&plan(r#""-21474836.47%""#)).unwrap();
     let mut refused = 0;
     for value in [r#""-33.333%""#, "-1e38", "1e38"] {
@@ -314,8 +399,15 @@ fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() 
                 .is_empty()
             {
                 let why = check(&wire).unwrap_err();
+                let property = STYLE_NAMES
+                    .iter()
+                    .find_map(|&(name, _, ref target)| {
+                        matches!(target, AttrTarget::Styles([row]) if *row == id).then_some(name)
+                    })
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| id.name().replace('_', "-"));
                 assert!(
-                    why.contains(&id.name().replace('_', "-")) && why.contains("View element"),
+                    why.contains(&format!("View element 0, {property} at offset ")),
                     "{id:?}: {why}"
                 );
                 refused += 1;

@@ -209,3 +209,122 @@ fn an_ios_update_needs_model_calls_in_the_installed_game() {
         assert_eq!(stage(&needed, &after, needed.clone()), "staged");
     }
 }
+
+#[test]
+fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
+    use core_product::{Own, Selected};
+    let plan =
+        contract::compile("component App:\n  state n = 1\n  view:\n    text \"Count\" padding-top=\"env(safe-area-inset-top)\"\n").unwrap();
+    let mut linked = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    linked
+        .register(
+            &plan,
+            None,
+            false,
+            false,
+            false,
+            false,
+            &mut String::new(),
+            &mut String::new(),
+        )
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("App.app");
+    fs::create_dir(&bundle).unwrap();
+    let executable = bundle.join("App");
+    fs::write(&executable, b"release").unwrap();
+    let product = Product {
+        bundle,
+        executable,
+        identifier: "app".into(),
+        executable_bytes: 7,
+        bundle_bytes: 7,
+        ledger: BTreeMap::new(),
+    };
+    let path = dir.path().join(EXPRESSION_RECORD);
+    fs::hard_link(&product.executable, &path).unwrap();
+    let mut hooks = swift_hooks::SwiftHooks {
+        delivery: swift_hooks::DeliveryHooks::View,
+        ..Default::default()
+    };
+    for (code, script, sends) in [
+        (true, false, true),
+        (true, true, true),
+        (false, true, true),
+        (false, true, false),
+    ] {
+        hooks.app_code = code;
+        hooks.ibex_carrier = script;
+        hooks.app_http = sends;
+        let mut swift = String::new();
+        hooks.emit(&mut swift);
+        record_links(
+            &product,
+            Some(b"bootstrap"),
+            linked.delivery.as_ref(),
+            &hooks,
+        )
+        .unwrap();
+        let record: BuildRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(record.reads_script, script);
+        assert_eq!(record.app_http, Some(script && sends));
+        assert_eq!(swift.contains(APP_HTTP_STUB), !(script && sends));
+    }
+    let record: BuildRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(!record.links.bodies.is_empty());
+    assert!(!record.links.styles.is_empty());
+    record
+        .each_missing_style(&plan, |name, _| panic!("missing {name}"))
+        .unwrap();
+    assert_eq!(
+        record.executable_sha256,
+        format!("{:x}", Sha256::digest(b"release"))
+    );
+    assert_eq!(
+        record.bootstrap_sha256.unwrap(),
+        format!("{:x}", Sha256::digest(b"bootstrap"))
+    );
+    assert_eq!(fs::read(&product.executable).unwrap(), b"release");
+    assert!(!product.bundle.join(EXPRESSION_RECORD).exists());
+    record_links(&product, None, None, &hooks).unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+fn delivery_links_only_the_lookups_the_app_uses() {
+    for (script, vectors) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut swift = String::new();
+        let mut hooks = swift_hooks::SwiftHooks {
+            delivery: swift_hooks::DeliveryHooks::Account { script },
+            vectors,
+            ..Default::default()
+        };
+        hooks.emit(&mut swift);
+        assert_eq!(
+            swift.contains("exact_delivery_check_stage("),
+            script || vectors
+        );
+        let archive = |hooks: &swift_hooks::SwiftHooks| {
+            let stage = Stage::of(hooks, false);
+            let target = catalogue::target(false);
+            archive_variant(target, "delivery", None, false, stage)
+                .unwrap()
+                .1
+        };
+        let args = archive(&hooks);
+        assert!(args.iter().any(|a| a == "--no-default-features"));
+        assert_eq!(args.iter().any(|a| a == "script"), script);
+        assert_eq!(args.iter().any(|a| a == "vectors"), vectors);
+        // Only an app with a collection looks for its plan under that name.
+        assert!(args.iter().any(|a| a == "origin"));
+        hooks.delivery = swift_hooks::DeliveryHooks::View;
+        let view = archive(&hooks);
+        assert!(!view.iter().any(|a| a == "origin"));
+        // Two builds at a time must not replace each other's archive.
+        let folder = |args: &[String]| {
+            let at = args.iter().position(|a| a == "--target-dir").unwrap();
+            args[at + 1].clone()
+        };
+        assert_ne!(folder(&args), folder(&view));
+    }
+}

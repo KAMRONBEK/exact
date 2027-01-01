@@ -3,9 +3,10 @@
 
 use crate::preflight::{segment, Issues};
 use serde_json::{Map, Value};
-use std::path::{Path, PathBuf};
+#[cfg(feature = "exact-delivery")]
+use std::path::Path;
 
-pub use exact_module_schema::local::variant::{apply_variant, variant, VARIANT};
+pub use exact_module_schema::local::variant::{apply_variant, delivery_file, variant, VARIANT};
 
 /// `name`, or a name of its own for the output of the chosen variant.
 pub fn for_variant(name: &str) -> String {
@@ -13,14 +14,6 @@ pub fn for_variant(name: &str) -> String {
         Some(variant) => format!("{name}-{variant}"),
         None => name.to_owned(),
     }
-}
-
-/// Where the app declares its signed updates: `delivery.json`, or `delivery.<variant>.json`.
-pub fn delivery_file(app: &Path) -> PathBuf {
-    app.join(match variant() {
-        Some(variant) => format!("delivery.{variant}.json"),
-        None => "delivery.json".to_owned(),
-    })
 }
 
 /// Check the signed root against the identities and keys of the other builds.

@@ -79,10 +79,12 @@ pub mod reader;
 mod returned_lengths;
 mod style;
 mod style_entries;
+mod style_reader;
 pub use lengths::{loaded_input, record_texts};
 pub use open_colours::follows_view;
 pub use style::{accent_follows_dial, app_accent, font_stack};
 use style_entries::style_entries;
+pub use style_reader::StyleReader;
 mod terminal;
 pub mod tier2;
 
@@ -737,7 +739,7 @@ fn link_product<const EMIT: bool>(
         style_links,
         host,
         &mut sites.paint,
-        |_, _, _| Some(()),
+        |_, _, _, _| Some(()),
     )
     .unwrap_or_else(|| ("None".into(), false, false));
     if any || pane_queries {

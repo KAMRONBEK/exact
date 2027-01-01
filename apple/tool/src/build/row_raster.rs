@@ -313,8 +313,7 @@ impl SwiftHooks {
         header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, bool, const void **);\n\
             bool exact_secret_set(const void *, const uint8_t *, size_t, bool, const void *, void (*)(const void *), const void **);\n");
         sources.swift(self.secret_unlocks, "native-views/SecretUnlocks");
-        let ibex_http =
-            !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
+        let ibex_http = self.ibex_http();
         let library_http = self.app_http && self.app_code;
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;

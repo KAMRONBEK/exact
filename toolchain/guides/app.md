@@ -759,7 +759,7 @@ the element and `padding-top` when the build lacks that calculation.
 
 UIKit checks the plan first. If it refuses a style, the message gives the
 first location it can identify. For example, build this app, then change
-both margins to `margin-top="-21474836.48%"` and run the check again.
+both margins to `margin-top="-33.333%"` and run the check again.
 
 ```contract
 component App:
@@ -780,8 +780,16 @@ or ship a new binary. A capability refusal preserves the results of the
 three build comparisons.
 
 Check the prepared files with the recovery plan before publication. This
-step also checks bytecode grants that the source check cannot see. Use the
-bundled bootstrap, which can differ from the source file.
+step also checks bytecode grants that the source check cannot see. When
+TypeScript supplies all the app sources, the check requires `app.ibc` and
+verifies that it exports each function the plan calls. If the check names
+a missing function, compile `app.ts` with the updated plan and include the
+resulting `app.ibc` in the manifest. If the recovery release has no
+`app.ibc`, the check takes the functions that its plan calls as part of
+the installed binary. In a mixed app, only the installed
+binary knows which functions the compiled code supplies. It checks the
+remaining exports before selection. Use the bundled bootstrap, which can
+differ from the source file.
 
 ```sh
 exact push --check --ios-build "$record_sha256:App.app/App" \
@@ -789,13 +797,49 @@ exact push --check --ios-build "$record_sha256:App.app/App" \
   --candidate next/manifest.json --json
 ```
 
+With `--ios-build`, the prepared check refuses an `app.ibc` that needs
+`exact:http` if the selected build lacks the TypeScript HTTP transport.
+Remove the request or ship a new build. For an older record that omits
+this field, `ios_http.status` reads `not checked`. Test the signed update
+on that build before publication.
+
+Without `--ios-build`, the check cannot compare transports. It checks
+TypeScript exports for plans named `hello.plan` and `origin.plan` when
+TypeScript supplies all the sources. It does not establish that a plan
+named `origin.plan` has the collection format the app needs. Other
+`.plan` files are refused. A build with a record opens only `hello.plan`,
+so `--ios-build` also refuses `origin.plan`.
+
+An installed app that loads TypeScript opens `app.ibc` from every update.
+Removing the last call from your source does not change that. The app
+quarantines an update without the file. Include the `app.ibc` of the
+earlier release. Its unused functions do no harm. With `--ios-build`, the
+check refuses a manifest without the file when the record says that the
+build loads TypeScript. Older records do not say it, and a check without
+`--ios-build` cannot know it.
+
 Run the check for each installed build. When the recorded keys match,
 `result.ios_expressions.status` reads `checked` and `result.ios_styles.status`
-reads `partial`. The check covers generated style cases and selected readers.
-The check also applies UIKit admission. Other readers in the installed build,
-including display scope and paint options, can still prevent
-the app from opening the plan. Test the signed update on each build through
-an isolated feed before rollout.
+reads `partial`. The check applies UIKit admission and compares generated
+style cases and readers, including the ones that evaluate display and paint
+conditions inside components and list rows.
+
+For example, build this app with `"expressions": "any"`.
+
+```contract
+component App:
+  state shown = true
+  view:
+    view display=(shown ? "block" : "none"):
+      text "Today"
+```
+
+Move `display=(shown ? "block" : "none")` from the view to the text and run
+the source check again. Both values are unchanged, but the text needs a
+different reader. The check reports “The installed app cannot read Text
+element 1, display at offset 11.” Keep the condition on the view or ship
+a build that includes the text reader. Test the signed update on each
+build through an isolated feed before rollout.
 
 Pass the same option and bootstrap to `--stage`. For a local set, supply
 the option to both `--check` and `--publish`. A missing key stops the
@@ -805,6 +849,13 @@ earlier check.
 
 Use a version 2 record. A missing, mismatched or expression-only record
 stops the command with `not checked`.
+
+An older record can leave some style readers unknown. The check lists
+each affected element, property and offset in `ios_styles.unrecorded`.
+This alone does not block an update. A new store build records those
+readers. For `--set`, each note names its route, even if a later route
+fails the check.
+
 Dynamic world products and separate Canvas archives have no fixed record.
 A build with [`"expressions": "any"`](#let-updates-use-new-expressions)
 records the instructions and functions of its evaluator and the kinds of
@@ -845,14 +896,26 @@ On iOS, macOS and Android, a build that bundles `delivery.json` checks for
 updates after the first frame and applies a staged release on the next
 launch without an app command.
 
-On iOS, the installed host checks the staged plan before opening it.
-If the host refuses the plan, it quarantines the release and tries the
-last good release on the same launch. If that release is unavailable or
-also fails the check, the app opens the embedded build.
+Before selecting an update, a standalone iOS view checks the verified
+`hello.plan` against its installed engine. An account collection skips
+that engine check. On either host, an app that loads TypeScript checks
+`app.ibc` against the staged plan. It loads the module without network or
+secret access and verifies each export that compiled code does not supply.
+It never calls those functions during the check. A build that uses
+vector drawings opens `vectors.bin` from the same release.
 
-The iOS host skips this check for apps that declare an `origin`
-collection, use a Rust data crate (`data/Cargo.toml`) to draw a `canvas`
-or run the engine off the main thread.
+For example, changing a resource from `label()` to `heading()` requires a
+matching export in `app.ts`. If the signed update still supplies only
+`label`, the app quarantines that release and keeps its current selection.
+Publish the corrected pair at a higher sequence. It takes effect on the
+first launch after selection.
+
+The launch check also covers releases selected by older builds. If the
+host reads the plan and script but refuses to load them, it tries the
+last good release on the same launch, then the embedded build. If the
+selected release lacks a required `app.ibc`, the host runs the embedded
+build on that launch. An origin collection has its own plan loader.
+A canvas or worker checks its plan without starting its renderer.
 
 On iOS and macOS, a Check Now button can call `deliveryCheck()` with the same
 configuration. Read `checkStatus`, `staged` and the running `seq`

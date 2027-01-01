@@ -140,40 +140,22 @@ fn check_update_kinds(canvas: bool) {
 }
 
 fn check_release((mut journey, origin, [bad, good]): (Journey, Origin, [Release; 2]), kind: &str) {
-    let scripted = journey.app.bundle.join("app.ibc").is_file();
-    let launch = |journey: &mut Journey, label: &str| {
-        if scripted {
-            journey.launch_with(&["--main-stall-probe", label])
-        } else {
-            journey.launch()
-        }
-    };
     origin.serve(bad.json());
-    let first = launch(&mut journey, "Embedded");
+    let first = journey.launch();
     first.screen("Embedded");
-    let check = |journey: &Journey, launch: &Launch| {
-        let refusal = journey.logged(launch, "refused the update");
-        assert!(refusal.contains(kind), "{refusal}");
-    };
-    if scripted {
-        journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
-    } else {
-        journey.refused(1, None);
-        check(&journey, &first);
-    }
+    journey.refused(1, None);
+    let refusal = journey.logged(&first, "refused the update");
+    assert!(refusal.contains(kind), "{refusal}");
     journey.stop(&first);
     origin.serve(good.json());
-    let kept = launch(&mut journey, "Embedded");
-    if scripted {
-        check(&journey, &kept);
-    }
+    let kept = journey.launch();
     kept.screen("Embedded");
     journey.until("sequence 3 staged", 30, |r| sequence(&r["a"]) == Some(3));
     let violations = journey.logged(&kept, "off the main thread");
     assert!(!violations.contains("UIKit:Assert"), "{violations}");
     journey.stop(&kept);
     origin.serve(Vec::new());
-    let updated = launch(&mut journey, "Updated");
+    let updated = journey.launch();
     updated.screen("Updated");
     journey.stop(&updated);
 }
@@ -279,7 +261,7 @@ fn install_with<const N: usize>(
         !link::live(&link::link_map(&app), entry).is_empty(),
         "missing {entry}"
     );
-    let device = Simulator::fresh_named(name).unwrap();
+    let device = Simulator::fresh_for_automation(name).unwrap();
     device.install(&app).unwrap();
     let journey = Journey {
         device,
@@ -325,13 +307,21 @@ fn an_update_can_add_a_row_toggle_when_another_row_reports_swipes() {
 
 #[test]
 #[ignore = "runs signed TypeScript updates on a Simulator"]
-fn a_script_cannot_add_an_unlisted_keychain_store() {
+fn a_script_must_supply_the_staged_sources_and_use_only_installed_services() {
     use exact_js_ibex_compile::{compile_bundle, compile_module, BundleInput};
     let dir = tempfile::tempdir().unwrap();
     let page = "component App:\n  resource title = label() as shape string else empty()\n  view:\n    text title\n";
+    // The app links the transport. Neither staging nor the first launch sends the request.
+    let installed = page.replace(
+        "  view:",
+        "  mutation reply as shape string\n  action refresh:\n    send reply = request()\n  view:",
+    );
     fs::write(
         dir.path().join("app.ts"),
-        "export function label(): string { return 'Embedded' }",
+        r#"import { fetch } from "exact:http"
+export const grants = "net.fetch https://api.example.test"
+export function label(): string { return 'Embedded' }
+export function request(): string { return fetch("https://api.example.test") }"#,
     )
     .unwrap();
     let source = r#"import { read } from "exact:secrets"
@@ -345,16 +335,71 @@ export { label };"#;
     let kept = compile_bundle("app.mjs", &input, Some(range))
         .unwrap()
         .with_secret_grants(&["secret.keep example".into()]);
-    let good = compile_module("app.ts", "export function label() { return 'Updated' }").unwrap();
-    let app = install(
+    let staged = page.replace("label()", "heading()");
+    let source = r#"import { fetch } from "exact:http"
+function heading() { return 'Updated' }
+function request() { return fetch("https://api.example.test") }
+export { heading, request };"#;
+    let range = source.find("export {").unwrap()..source.len();
+    let bindings = ["heading", "request"].map(|name| (name.to_owned(), name.to_owned()));
+    let input = BundleInput::admit(source, range.clone(), &bindings)
+        .unwrap()
+        .with_http();
+    let good = compile_bundle("app.mjs", &input, Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.fetch https://api.example.test".into()]);
+    let other = compile_module("app.ts", "export function label() { return 'Wrong' }").unwrap();
+    let plain = |text| format!("component App:\n  view:\n    text \"{text}\"\n");
+    let (bare, last) = (plain("Bare"), plain("Last"));
+    let (mut journey, origin, [wrong, secrets, bare, good, last]) = install(
         dir.path(),
-        "script-updates",
-        page,
-        [(page, Some(&kept.bytes)), (page, Some(&good.bytes))],
+        "f3-update-check-behaviour",
+        &installed,
+        [
+            (&staged, Some(&other.bytes)),
+            (page, Some(&kept.bytes)),
+            (&bare, None),
+            (&staged, Some(&good.bytes)),
+            (&last, Some(&other.bytes)),
+        ],
         "exact_ibex_update_loads",
         ProductKind::Core,
     );
-    check_release(app, "exact:secrets");
+    let record = journey.app.bundle.with_file_name("linked-expressions.json");
+    let record: Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+    assert_eq!(record["reads_script"], true);
+    assert_eq!(record["app_http"], true);
+    let launch =
+        |journey: &mut Journey, label: &str| journey.launch_with(&["--main-stall-probe", label]);
+    for (count, release, reason) in [(1, wrong, "heading"), (2, secrets, "exact:secrets")] {
+        origin.serve(release.json());
+        let running = launch(&mut journey, "Embedded");
+        running.screen("Embedded");
+        journey.refused(count, None);
+        let refusal = journey.logged(&running, "refused the update");
+        assert!(refusal.contains(reason), "{refusal}");
+        journey.stop(&running);
+    }
+    // The installed app opens the file even when the plan has no call left.
+    origin.serve(bare.json());
+    let running = launch(&mut journey, "Embedded");
+    running.screen("Embedded");
+    journey.refused(3, None);
+    journey.stop(&running);
+    origin.serve(good.json());
+    let kept = launch(&mut journey, "Embedded");
+    kept.screen("Embedded");
+    journey.until("sequence 5 staged", 30, |r| sequence(&r["a"]) == Some(5));
+    journey.stop(&kept);
+    origin.serve(last.json());
+    let updated = launch(&mut journey, "Updated");
+    updated.screen("Updated");
+    journey.until("sequence 6 staged", 30, |r| sequence(&r["a"]) == Some(6));
+    journey.stop(&updated);
+    origin.serve(Vec::new());
+    let updated = launch(&mut journey, "Last");
+    updated.screen("Last");
+    journey.stop(&updated);
 }
 
 fn label_top(launch: &Launch, text: &str) -> f64 {
@@ -365,10 +410,6 @@ fn label_top(launch: &Launch, text: &str) -> f64 {
         .iter()
         .find(|n| n["text"] == text)
         .unwrap();
-    eprintln!(
-        "content area {}, label {}",
-        launch.tree["contentArea"], label["sceneFrame"]
-    );
     label["sceneFrame"][1].as_f64().unwrap()
 }
 
@@ -389,14 +430,19 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     let overflow = next
         .replace("padding-top", "margin-top")
         .replace("env(safe-area-inset-top)", "-33.333%");
-    let (mut journey, origin, [damaged, unlinked, outside, good]) = install_with(
+    let position = next.replace(
+        r#"padding-top="env(safe-area-inset-top)""#,
+        r#"position=(count == 1 ? "absolute" : "relative")"#,
+    );
+    let (mut journey, origin, [damaged, unlinked, outside, moved, good]) = install_with(
         dir.path(),
-        "f3-update-lengths",
+        "f3-update-check-behaviour-inset",
         installed,
         [
             (&next, None),
             (&calc, None),
             (&overflow, None),
+            (&position, None),
             (&next, None),
         ],
         "exact_delivery_is_staged",
@@ -413,15 +459,17 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
         (1, damaged, "padding-top"),
         (2, unlinked, "padding-top"),
         (3, outside, "margin-top"),
+        (4, moved, "position"),
     ] {
         origin.serve(release.json());
         let running = journey.launch();
         assert_eq!(label_top(&running, "Today"), 24.);
         journey.refused(count, None);
         let refusal = journey.logged(&running, "refused the update");
-        eprintln!("{refusal}");
         assert!(
-            refusal.contains(&format!("View element 0, {property} at offset")),
+            refusal.contains(&format!(
+                "The installed app cannot read View element 0, {property} at offset 24."
+            )),
             "{refusal}"
         );
         if count == 1 {
@@ -432,7 +480,7 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     origin.serve(good.json());
     let kept = journey.launch();
     assert_eq!(label_top(&kept, "Today"), 24.);
-    journey.until("sequence 5 staged", 30, |r| sequence(&r["a"]) == Some(5));
+    journey.until("sequence 6 staged", 30, |r| sequence(&r["a"]) == Some(6));
     journey.stop(&kept);
 
     origin.serve(Vec::new());
@@ -440,7 +488,7 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     // The default viewport already starts below the safe area.
     assert!(updated.tree["contentArea"][1].as_f64().unwrap() > 0.);
     assert_eq!(label_top(&updated, "Today"), 0.);
-    assert_eq!(sequence(&journey.record()["a"]), Some(5));
+    assert_eq!(sequence(&journey.record()["a"]), Some(6));
     journey.stop(&updated);
 }
 
@@ -460,7 +508,7 @@ fn a_covering_scroll_credits_updated_padding_once() {
         .replace("Embedded", "Updated");
     let (mut journey, origin, [update]) = install(
         dir.path(),
-        "f3-update-lengths-scroll",
+        "f3-update-check-behaviour-scroll",
         installed,
         [(&next, None)],
         "exact_delivery_is_staged",
@@ -484,7 +532,6 @@ fn a_covering_scroll_credits_updated_padding_once() {
     loop {
         let bands = drawn(&journey.device, "delivery-scroll.png");
         if bands.first() == Some(&((top * scale).round() as usize, RED)) {
-            eprintln!("top inset {top} pt at {scale}x, painted bands {bands:?}");
             break;
         }
         assert!(
@@ -494,4 +541,175 @@ fn a_covering_scroll_credits_updated_padding_once() {
         thread::sleep(Duration::from_millis(100));
     }
     journey.stop(&updated);
+}
+
+#[test]
+#[ignore = "runs signed display updates on a Simulator"]
+fn moving_display_to_text_needs_the_scope_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = r#"component App:
+  state shown = true
+  view:
+    view display=(shown ? "block" : "none"):
+      text "Embedded"
+"#;
+    let changed = r#"component App:
+  state shown = true
+  view:
+    view:
+      text "Updated" display=(shown ? "block" : "none")
+"#;
+    let good = installed.replace("Embedded", "Updated");
+    let app = install(
+        dir.path(),
+        "f3-update-check-behaviour-display",
+        installed,
+        [(changed, None), (&good, None)],
+        "exact_apple_check_update",
+        ProductKind::Core,
+    );
+    check_release(
+        app,
+        "The installed app cannot read Text element 1, display at offset 11.",
+    );
+}
+
+#[test]
+#[ignore = "runs signed account updates on a Simulator"]
+fn an_account_update_checks_the_exports_of_its_collection() {
+    account_updates(true);
+}
+
+#[test]
+#[ignore = "runs signed account updates on a Simulator"]
+fn an_account_without_a_script_requires_its_drawings_before_selection() {
+    account_updates(false);
+}
+
+fn account_updates(script: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = exact_apple_tool::root().join("contract/tests/fixtures/account");
+    fs::copy(fixture.join("app.json"), dir.path().join("app.json")).unwrap();
+    let source = dir.path().join("app.contract");
+    let page = fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let installed = if script {
+        page.replace(
+            "  resource account =",
+            "  resource title = label() as shape string else empty()\n  resource account =",
+        )
+        .replace("    column:", "    column:\n      text title")
+    } else {
+        page.replace(
+            "    column:",
+            r#"    column:
+      svg width=20 height=20 viewBox="0 0 10 10":
+        rect x=0 y=0 width=10 height=10 fill="red""#,
+        )
+    };
+    fs::write(&source, installed.replace("label()", "heading()")).unwrap();
+    let contract::PortCompiled::Collection(next) =
+        contract::compile_path_ported_for_target(&source, "ios").unwrap()
+    else {
+        panic!("expected an account collection");
+    };
+    assert!(next.plan.account_partition().is_some());
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 120;
+    let keys = Keys::new();
+    let mut blobs = BTreeMap::new();
+    let [missing, matching] = [2, 3].map(|seq| {
+        let (file, bytes) = if script {
+            let function = if seq == 2 { "label" } else { "heading" };
+            let module = format!("export function {function}() {{return 'Updated'}}");
+            let bytes = exact_js_ibex_compile::compile_module("app.ts", &module)
+                .unwrap()
+                .bytes;
+            ("app.ibc", bytes)
+        } else {
+            (
+                "vectors.bin",
+                exact_apple_stamp::vectors::bake(next.plan.plan()).unwrap(),
+            )
+        };
+        let plan = if !script && seq == 2 {
+            "hello.plan"
+        } else {
+            "origin.plan"
+        };
+        let release = keys.release_named(
+            seq,
+            base + 10 * seq,
+            (plan, &next.envelope),
+            &[],
+            Some((file, &bytes)),
+        );
+        blobs.insert(encode_hex(sha256(&bytes)), bytes);
+        release
+    });
+    let (digest, bytes) = missing.blob.clone();
+    blobs.insert(digest, bytes);
+    let origin = Origin::start(blobs);
+    write_bootstrap(
+        dir.path(),
+        &keys.root(base),
+        &format!("http://127.0.0.1:{}/metadata.json", origin.port),
+        base,
+    );
+    fs::write(&source, installed).unwrap();
+    if script {
+        fs::write(
+            dir.path().join("app.ts"),
+            "export function label() { return 'Embedded' }",
+        )
+        .unwrap();
+    }
+    let name = if script {
+        "f3-update-check-behaviour-account"
+    } else {
+        "f3-update-check-behaviour-drawings"
+    };
+    let app = build::build_path(OPTIONS, name, &source, false).unwrap();
+    let device = Simulator::fresh_for_automation(name).unwrap();
+    device.install(&app).unwrap();
+    let mut journey = Journey {
+        device,
+        app,
+        evidence: dir.path().to_owned(),
+        launches: 0,
+    };
+    // Account views publish their first pixel to the store without writing a tree.
+    if !script {
+        // The installed vector capability requires its file before a download.
+        // With the drawings present, only the stage check requires origin.plan.
+        let bare = keys.release_named(1, base + 10, ("origin.plan", &next.envelope), &[], None);
+        origin.serve(bare.json());
+        let pid = journey.start(&[], &[]);
+        let record = journey.until("vector manifest checked", 30, |r| r["tv"] == 1);
+        assert_eq!(sequence(&record["a"]), None, "{record}");
+        journey.stop_pid(pid);
+        assert_eq!(origin.requests(), ["/metadata.json"]);
+    }
+    origin.serve(missing.json());
+    let first = journey.start(&[], &[]);
+    journey.refused(1, None);
+    if script {
+        let refusal = journey.logged_pid(first, "refused the update");
+        assert!(refusal.contains("export `heading` not found"), "{refusal}");
+    }
+    journey.stop_pid(first);
+    origin.serve(matching.json());
+    let second = journey.start(&[], &[]);
+    journey.until("account update selected", 30, |r| {
+        sequence(&r["a"]) == Some(3)
+    });
+    journey.stop_pid(second);
+    origin.serve(Vec::new());
+    let last = journey.start(&[], &[]);
+    journey.until("account update healthy", 60, |r| {
+        sequence(&r["a"]) == Some(3) && blessed(r)
+    });
+    journey.stop_pid(last);
 }

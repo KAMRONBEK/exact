@@ -6283,6 +6283,27 @@ Its result, when it passes:
       ],
       "type": "object"
     },
+    "ios_http": {
+      "description": "An older record cannot establish whether this build supplies exact:http.",
+      "properties": {
+        "routes": {
+          "description": "Routes whose HTTP transport the record cannot confirm.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
     "ios_kinds": {
       "properties": {
         "status": {
@@ -6309,6 +6330,13 @@ Its result, when it passes:
             "partial",
             "not checked"
           ]
+        },
+        "unrecorded": {
+          "description": "Styles the record cannot confirm, with their route in a release set.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

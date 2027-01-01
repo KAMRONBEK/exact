@@ -38,6 +38,18 @@ fn ios_against_checks_the_source_with_the_pinned_release_links() {
         why.contains("element") && why.contains("padding-top at offset"),
         "{why}"
     );
+    let out = check(
+        r#"position=(count == 1 ? "absolute" : "relative")"#,
+        &pin,
+        "",
+        &bootstrap,
+    );
+    assert!(
+        out.findings[0]
+            .message
+            .contains("The installed app cannot read View element 0, position at offset 24."),
+        "{out:?}"
+    );
     let out = check(r#"margin-top="-33.333%""#, &pin, "", &bootstrap);
     assert_eq!(out.result["ios_admission"]["status"], "refused", "{out:?}");
     assert!(out.findings[0].message.contains("margin-top"));
@@ -238,6 +250,42 @@ fn ios_against_reports_one_site_when_uikit_refuses_the_guide_example() {
         next.findings[0].message.contains("element 1, margin-top"),
         "{next:?}"
     );
+}
+
+#[test]
+fn ios_against_checks_readers_even_when_style_alternatives_are_unchanged() {
+    let (_, bootstrap) = ios_fixture();
+    let panel = r#"component App:
+  state shown = true
+  view:
+    view display=(shown ? "block" : "none"):
+      text "Today"
+"#;
+    let text = panel.replace(
+        "view display=(shown ? \"block\" : \"none\"):\n      text \"Today\"",
+        "view:\n      text \"Today\" display=(shown ? \"block\" : \"none\")",
+    );
+    let direct = r#"component App:
+  state query = " "
+  view:
+    column display=(query.trim().isEmpty() ? "flex" : "none"):
+      text "Today" filter=(query == " " ? "none" : "blur(4px)")
+"#;
+    let call = direct.replace(r#"query == " ""#, "query.trim().isEmpty()");
+    for (installed, candidate, property, offset) in
+        [(direct, call, "filter", 56), (panel, text, "display", 11)]
+    {
+        let refused = source_check(installed, &candidate, &bootstrap);
+        assert_eq!(
+            refused.result["ios_styles"]["missing_bindings"], 1,
+            "{refused:?}"
+        );
+        assert!(refused.findings[0].message.contains(&format!(
+            "The installed app cannot read Text element 1, {property} at offset {offset}."
+        )));
+        let matched = source_check(&candidate, &candidate, &bootstrap);
+        assert_eq!(matched.verdict, Verdict::Pass, "{matched:?}");
+    }
 }
 
 #[test]

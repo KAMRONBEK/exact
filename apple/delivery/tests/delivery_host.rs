@@ -485,29 +485,33 @@ fn apple_c_abi_handles_null_and_empty_inputs_without_ub() {
         assert!(last_error_string(h).contains("null pointer"));
 
         {
-            use exact_apple_delivery::exact_delivery_check_plan;
-            extern "C" fn accept(_: *const u8, _: usize) -> bool {
+            use exact_apple_delivery::exact_delivery_check_stage;
+            extern "C" fn accept(_: *const u8, _: usize, _: *const u8, _: usize) -> bool {
                 true
             }
             let failed = exact_delivery_open(std::ptr::null(), 0);
             let reason = last_error_string(failed);
             let digest = [b'0'; 64];
             for handle in [std::ptr::null_mut(), failed] {
-                assert!(!exact_delivery_check_plan(
+                assert!(!exact_delivery_check_stage(
                     handle,
                     1,
                     digest.as_ptr(),
                     64,
+                    false,
+                    false,
                     accept
                 ));
             }
             assert_eq!(last_error_string(failed), reason);
             exact_delivery_close(failed);
-            assert!(!exact_delivery_check_plan(
+            assert!(!exact_delivery_check_stage(
                 h,
                 1,
                 digest.as_ptr(),
                 63,
+                false,
+                false,
                 accept
             ));
             assert!(last_error_string(h).contains("invalid manifest_sha256 hex"));

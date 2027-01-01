@@ -274,13 +274,33 @@ impl IbexAppCarrier {
     pub fn verify_update_load<const HTTP: bool, const SECRETS: bool>(
         ibc_bytes: &[u8],
     ) -> Result<(), String> {
-        let plan = Plan::default();
-        match (HTTP, SECRETS) {
-            (false, false) => Self::verify_plan_exports(&plan, ibc_bytes),
-            (true, false) => Self::verify_sending(&plan, ibc_bytes, &[]),
-            (false, true) => Self::verify_keeping(&plan, ibc_bytes, &[]),
-            (true, true) => Self::verify_sending_and_keeping(&plan, ibc_bytes, &[]),
+        Self::verify_update_pair::<HTTP, SECRETS, false>(Plan::default(), ibc_bytes, &[])
+    }
+
+    /// Load the module with the installed services disabled and check the staged plan's
+    /// callable exports. Compiled app code owns the names in `native`.
+    pub fn verify_update_pair<const HTTP: bool, const SECRETS: bool, const DIRECT: bool>(
+        plan: Plan,
+        ibc_bytes: &[u8],
+        native: &[String],
+    ) -> Result<(), String> {
+        let mut carrier = Self::from_plan(plan, ibc_bytes.to_vec(), EngineConfig::default())?;
+        if HTTP {
+            carrier = carrier.with_http_transport(std::sync::Arc::new(Unsent))?;
         }
+        if SECRETS {
+            carrier = carrier.with_secret_store(std::sync::Arc::new(Unkept))?;
+        }
+        #[cfg(not(feature = "direct"))]
+        if DIRECT {
+            return Err("Rebuild with compiled app code support.".into());
+        }
+        #[cfg(feature = "direct")]
+        if DIRECT {
+            carrier.services.direct = Some(DirectBinding::Stub);
+            carrier.install_services(None)?;
+        }
+        carrier.verify_exports(native)
     }
 
     /// Verify bytecode structure, plan source shapes, and that `ibc_bytes` exports every
@@ -295,23 +315,18 @@ impl IbexAppCarrier {
         ibc_bytes: &[u8],
         native: &[String],
     ) -> Result<(), String> {
-        let carrier = Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
-        carrier.verify_exports(native)
+        Self::verify_update_pair::<false, false, false>(plan.clone(), ibc_bytes, native)
     }
 
     /// As [`Self::verify_partition`], for a host that gives `exact:http` a transport.
     pub fn verify_sending(plan: &Plan, ibc_bytes: &[u8], native: &[String]) -> Result<(), String> {
-        let carrier = Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
-        let carrier = carrier.with_http_transport(std::sync::Arc::new(Unsent))?;
-        carrier.verify_exports(native)
+        Self::verify_update_pair::<true, false, false>(plan.clone(), ibc_bytes, native)
     }
 
     /// As [`Self::verify_partition`], for a host that gives `exact:secrets` a store and
     /// `exact:http` no transport.
     pub fn verify_keeping(plan: &Plan, ibc_bytes: &[u8], native: &[String]) -> Result<(), String> {
-        let carrier = Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
-        let carrier = carrier.with_secret_store(std::sync::Arc::new(Unkept))?;
-        carrier.verify_exports(native)
+        Self::verify_update_pair::<false, true, false>(plan.clone(), ibc_bytes, native)
     }
 
     /// As [`Self::verify_sending`], for a host that also gives `exact:secrets` a store.
@@ -320,10 +335,7 @@ impl IbexAppCarrier {
         ibc_bytes: &[u8],
         native: &[String],
     ) -> Result<(), String> {
-        let carrier = Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
-        let carrier = carrier.with_http_transport(std::sync::Arc::new(Unsent))?;
-        let carrier = carrier.with_secret_store(std::sync::Arc::new(Unkept))?;
-        carrier.verify_exports(native)
+        Self::verify_update_pair::<true, true, false>(plan.clone(), ibc_bytes, native)
     }
 
     /// As [`Self::verify_sending_and_keeping`], for a host with compiled app code (`exact:app` and
@@ -335,15 +347,11 @@ impl IbexAppCarrier {
         native: &[String],
         keeps: bool,
     ) -> Result<(), String> {
-        let mut carrier =
-            Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
-        carrier = carrier.with_http_transport(std::sync::Arc::new(Unsent))?;
         if keeps {
-            carrier = carrier.with_secret_store(std::sync::Arc::new(Unkept))?;
+            Self::verify_update_pair::<true, true, true>(plan.clone(), ibc_bytes, native)
+        } else {
+            Self::verify_update_pair::<true, false, true>(plan.clone(), ibc_bytes, native)
         }
-        carrier.services.direct = Some(DirectBinding::Stub);
-        carrier.install_services(None)?;
-        carrier.verify_exports(native)
     }
 
     fn verify_exports(self, native: &[String]) -> Result<(), String> {

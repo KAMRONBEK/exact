@@ -204,7 +204,14 @@ fn saved_states(
     needs: PlanNeeds,
     roots: &RootList,
 ) -> Result<(String, Option<(u64, String)>)> {
-    (needs.installed)(candidate.0, shipped, candidate.1, None, None).map_err(invalid)?;
+    (needs.installed)(
+        candidate.0,
+        (shipped, false),
+        ("plan.bin", candidate.1),
+        None,
+        None,
+    )
+    .map_err(invalid)?;
     let mut newest = None;
     let mut published_release = None;
     let mut sequence = 0;

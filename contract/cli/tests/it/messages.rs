@@ -26,7 +26,7 @@ type Undo = Vec<(String, Option<Binding>)>;
 pub type Messages = BTreeMap<String, BTreeSet<String>>;
 
 const CRATES: &[&str] = &["syntax", "types", "analyze", "lower", "cli", "../forma"];
-const STYLE_NAMES: &str = "style_names.rs";
+const STYLE_NAMES: &[&str] = &["style_names.rs", "style_rows.rs"];
 const FORMAT_COMBINATIONS_CAP: usize = 16;
 
 pub fn read() -> Messages {
@@ -94,7 +94,10 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
         let name = path.file_name().unwrap().to_string_lossy();
         if path.is_dir() && name != "tests" {
             sources(&path, out);
-        } else if name.ends_with(".rs") && !name.ends_with("tests.rs") && name != STYLE_NAMES {
+        } else if name.ends_with(".rs")
+            && !name.ends_with("tests.rs")
+            && !STYLE_NAMES.contains(&name.as_ref())
+        {
             out.push(path);
         }
     }

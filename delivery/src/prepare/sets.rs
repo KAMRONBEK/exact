@@ -428,7 +428,7 @@ pub fn release_set(
                 (&installed, &first),
                 (&src, &new),
                 needs,
-                build.map(|build| (build, boot_hash.as_str())),
+                build.map(|build| (build, boot_hash.as_str(), Some(name.as_str()))),
                 newest,
             )?;
             saved_states.set(saved_states.get() && saved);

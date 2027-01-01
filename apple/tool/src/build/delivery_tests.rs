@@ -625,66 +625,12 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
     assert_eq!(assets["vectors.bin"], blob(b"shapes"));
 
     let mut args = vec!["libexact_apple_session.a".to_string()];
-    link(&mut args, false, true, false).unwrap();
+    link(&mut args, None, true, false).unwrap();
     assert_eq!(
         args,
         ["libexact_apple_session.a"],
         "no delivery, no link unit"
     );
-}
-
-#[test]
-fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
-    use core_product::{Own, Selected};
-    let plan =
-        contract::compile("component App:\n  state n = 1\n  view:\n    text \"Count\" padding-top=\"env(safe-area-inset-top)\"\n").unwrap();
-    let mut linked = Selected::of(&BuildAction::LinkOwn(Own::Core));
-    linked
-        .register(
-            &plan,
-            None,
-            false,
-            false,
-            false,
-            false,
-            &mut String::new(),
-            &mut String::new(),
-        )
-        .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let bundle = dir.path().join("App.app");
-    fs::create_dir(&bundle).unwrap();
-    let executable = bundle.join("App");
-    fs::write(&executable, b"release").unwrap();
-    let product = Product {
-        bundle,
-        executable,
-        identifier: "app".into(),
-        executable_bytes: 7,
-        bundle_bytes: 7,
-        ledger: BTreeMap::new(),
-    };
-    let path = dir.path().join(EXPRESSION_RECORD);
-    fs::hard_link(&product.executable, &path).unwrap();
-    record_links(&product, Some(b"bootstrap"), linked.delivery.as_ref()).unwrap();
-    let record: BuildRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert!(!record.links.bodies.is_empty());
-    assert!(!record.links.styles.is_empty());
-    record
-        .each_missing_style(&plan, |name, _| panic!("missing {name}"))
-        .unwrap();
-    assert_eq!(
-        record.executable_sha256,
-        format!("{:x}", Sha256::digest(b"release"))
-    );
-    assert_eq!(
-        record.bootstrap_sha256.unwrap(),
-        format!("{:x}", Sha256::digest(b"bootstrap"))
-    );
-    assert_eq!(fs::read(&product.executable).unwrap(), b"release");
-    assert!(!product.bundle.join(EXPRESSION_RECORD).exists());
-    record_links(&product, None, None).unwrap();
-    assert!(!path.exists());
 }
 
 #[test]

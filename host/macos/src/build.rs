@@ -984,9 +984,13 @@ fn build_compiled(
 
     // 2. Write matching Scene.h / Scene.swift, Links.h / Links.swift, and Bridge.h.
     let ws = root();
-    let update = delivery_json
-        .as_ref()
-        .map(|_| delivery::target_archive(&selected.archive_plan));
+    let update = delivery_json.as_ref().map(|_| {
+        delivery::target_archive(
+            &selected.archive_plan,
+            ibex,
+            selected.vectors || selected.template_icons,
+        )
+    });
     let update_archive = apple_tool!("build Mac update archive" => update.transpose());
     write_host_headers(work_dir, &selected, (links_h, links_swift), false)?;
 

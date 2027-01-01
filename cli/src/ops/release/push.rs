@@ -193,8 +193,8 @@ pub(super) fn persisted_pair(
 
 fn plan_needs(
     manifest: &exact_delivery::BundleManifest,
-    prior: &[u8],
-    plan: &[u8],
+    (prior, scripted): (&[u8], bool),
+    (name, plan): (&str, &[u8]),
     ibc: Option<&[u8]>,
     newest: Option<&[u8]>,
 ) -> Result<(), String> {
@@ -209,20 +209,29 @@ fn plan_needs(
     if manifest.target != "ios-arm64" {
         return Ok(());
     }
-    if let Some(bytes) = ibc {
-        exact_apple_tool::build::delivery::check_ios_bytecode(manifest, bytes)?;
+    let candidate = read_plan(plan)?;
+    // A lone plan stays pending. A module or a second plan would pass with no check at all.
+    let alone = ibc.is_none() && exact_delivery::plan_asset_names(manifest).count() < 2;
+    if candidate.is_none() && !name.is_empty() && !alone {
+        return Err(format!("Cannot read {name}. Rebuild the candidate with this version of Exact, or check it with the version that built it."));
     }
-    let origin = manifest
-        .assets
-        .get("origin.plan")
-        .is_some_and(|blob| blob.sha256 == exact_trust::sha256_bytes(plan));
     let prior = read_plan(prior)?;
+    exact_apple_tool::build::delivery::check_ios_bytecode(
+        manifest,
+        candidate.as_ref(),
+        ibc,
+        prior.as_ref().filter(|_| !scripted),
+    )
+    .map_err(|why| match name {
+        "" => why,
+        _ => format!("{name}: {why}"),
+    })?;
     let newest = newest.map(read_plan).transpose()?.flatten();
-    read_plan(plan)?.map_or(Ok(()), |plan| {
+    candidate.map_or(Ok(()), |plan| {
         let stores = |plan: &Option<exact_plan::Plan>| {
             plan.as_ref().map(exact_plan::Plan::root_settings_required)
         };
-        if origin
+        if name == "origin.plan"
             && plan.root_settings_required()
             && stores(&prior) == Some(false)
             && stores(&newest) != Some(true)
@@ -353,7 +362,15 @@ mod tests {
             }},
         }))
         .unwrap();
-        let check = |newest| super::plan_needs(&manifest, &without, &with, None, newest);
+        let check = |newest| {
+            super::plan_needs(
+                &manifest,
+                (&without, false),
+                ("origin.plan", &with),
+                None,
+                newest,
+            )
+        };
         for newest in [None, Some(without.as_slice())] {
             assert!(check(newest).unwrap_err().contains("settings store"));
         }

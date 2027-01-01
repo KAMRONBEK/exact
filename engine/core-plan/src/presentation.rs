@@ -135,25 +135,36 @@ impl crate::paint::PaintUnit {
 
 /// AppKit can take a settled Boolean directly. Other presenters also check
 /// its inputs at the mount. Select only the readers each presenter needs.
-pub fn rotation_guards(p: &Plan, host: AdmissionHost) -> u32 {
+pub fn rotation_guards(
+    p: &Plan,
+    host: AdmissionHost,
+    mut need: impl FnMut(BindingsId, u32),
+) -> u32 {
     let mut guards = BOUND_STYLE;
     for node in p.nodes.iter() {
-        for b in node_bindings(p, &node).filter(|b| b.is_style(StyleId::Rotate)) {
+        for id in node.bindings.iter() {
+            let b = p.binding(id);
+            if !b.is_style(StyleId::Rotate) {
+                continue;
+            }
+            let mut selected = 0;
             let degrees = angles::<ROTATION_GUARDS>(p, &b, false) == Some(Angles::Degrees);
             if degrees {
-                guards |= DEGREES;
+                selected |= DEGREES;
             } else if host == AdmissionHost::AppKit && !crate::computed::inline_guard_calls(p, &b) {
                 continue;
             }
             // Omit each reader in turn so a derive can require either or both.
             if !scalar_choice::<VIEWPORT_GUARD>(p, node.arm, &b, false, degrees) {
-                guards |= GUARD_CALLS;
+                selected |= GUARD_CALLS;
             }
             if !p.resources.is_empty()
                 && !scalar_choice::<GUARD_CALLS>(p, node.arm, &b, true, degrees)
             {
-                guards |= VIEWPORT_GUARD;
+                selected |= VIEWPORT_GUARD;
             }
+            need(id, selected);
+            guards |= selected;
         }
     }
     guards

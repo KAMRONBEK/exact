@@ -7,6 +7,12 @@ publish = false
 description = "Opt-in signed OTA delivery link unit for Apple hosts, linked beside the app's archive (LLP 1172.014)"
 
 [features]
+# The general host can check either file. An app links just the files it opens.
+default = ["script", "vectors"]
+script = []
+vectors = []
+# An app with a collection opens origin.plan.
+origin = []
 refusals = ["exact-delivery/refusals"]
 
 [dependencies]

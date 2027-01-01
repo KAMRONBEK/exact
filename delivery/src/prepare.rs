@@ -46,11 +46,14 @@ pub struct Comparison {
 /// evaluator accepts the verified candidate bytes.
 pub trait PlanCheck {
     fn record_sha256(&self) -> [u8; 32];
+    /// The verified `app.ibc` carries the grants that the installed app must support.
     fn verify(
         &self,
+        route: Option<&str>,
         bootstrap_sha256: &str,
         prior: &[u8],
-        plan: &[u8],
+        plan: (&str, &[u8]),
+        script: Option<&[u8]>,
     ) -> std::result::Result<(), String>;
 }
 
@@ -58,11 +61,12 @@ pub trait PlanCheck {
 /// the embedded plan; persisted-state admission also compares every rollback candidate.
 #[derive(Clone, Copy)]
 pub struct PlanNeeds {
-    /// The candidate, the installed plan, its own plan, its bytecode, and the newest release's plan.
+    /// The candidate, the installed plan and whether its release brought `app.ibc`, one of the
+    /// candidate's plans by name, its bytecode, and the newest release's plan.
     pub installed: fn(
         &BundleManifest,
-        &[u8],
-        &[u8],
+        (&[u8], bool),
+        (&str, &[u8]),
         Option<&[u8]>,
         Option<&[u8]>,
     ) -> std::result::Result<(), String>,
@@ -98,7 +102,7 @@ fn check_plan_needs(
     prior: (&Directory, &BundleManifest),
     next: (&Directory, &BundleManifest),
     needs: PlanNeeds,
-    build: Option<(&dyn PlanCheck, &str)>,
+    build: Option<(&dyn PlanCheck, &str, Option<&str>)>,
     newest: Option<(&Directory, &BundleManifest)>,
 ) -> Result<bool> {
     let ibc = next
@@ -107,40 +111,44 @@ fn check_plan_needs(
         .contains_key("app.ibc")
         .then(|| asset(next.0, next.1, "app.ibc"))
         .transpose()?;
-    if let Some((build, base)) = build {
-        let old = prior
-            .1
-            .assets
-            .contains_key("hello.plan")
-            .then(|| asset(prior.0, prior.1, "hello.plan"))
-            .transpose()?
-            .unwrap_or_default();
-        build
-            .verify(base, &old, &asset(next.0, next.1, "hello.plan")?)
-            .map_err(invalid)?;
+    let plans: Vec<_> = crate::plan_asset_names(next.1).collect();
+    // An iOS app opens one of these plans. The manifest does not tell which.
+    let unread = |name: &&String| name.ends_with(".plan") && !plans.contains(&name.as_str());
+    let mut files = next.1.assets.keys();
+    if let Some(name) = files.find(unread).filter(|_| next.1.target == "ios-arm64") {
+        return Err(invalid(format!(
+            "No iOS app opens {name} and no check covers it. Remove it from the manifest."
+        )));
     }
-    if let Some(name) = crate::plan_asset_names(next.1).next() {
-        let old = prior
-            .1
-            .assets
-            .contains_key(name)
-            .then(|| asset(prior.0, prior.1, name))
-            .transpose()?
-            .unwrap_or_default();
-        let latest = newest
-            .filter(|(_, m)| m.assets.contains_key(name))
-            .map(|(dir, m)| asset(dir, m, name))
-            .transpose()?;
+    if build.is_some() && plans.is_empty() {
+        return Err(Error::MissingAsset("hello.plan".into()));
+    }
+    for &name in &plans {
+        let read = |(dir, m): (&Directory, &BundleManifest)| {
+            (m.assets.contains_key(name))
+                .then(|| asset(dir, m, name))
+                .transpose()
+        };
+        let old = read(prior)?.unwrap_or_default();
+        let latest = newest.map(read).transpose()?.flatten();
+        let plan = asset(next.0, next.1, name)?;
+        if let Some((build, base, route)) = build {
+            build
+                .verify(route, base, &old, (name, &plan), ibc.as_deref())
+                .map_err(invalid)?;
+        }
         (needs.installed)(
             next.1,
-            &old,
-            &asset(next.0, next.1, name)?,
+            (&old, prior.1.assets.contains_key("app.ibc")),
+            (name, &plan),
             ibc.as_deref(),
             latest.as_deref(),
         )
         .map_err(invalid)?;
-    } else if ibc.is_some() {
-        (needs.installed)(next.1, &[], &[], ibc.as_deref(), None).map_err(invalid)?;
+    }
+    if plans.is_empty() && ibc.is_some() {
+        (needs.installed)(next.1, (&[], false), ("", &[]), ibc.as_deref(), None)
+            .map_err(invalid)?;
     }
     check_saved_states(prior, next, newest, needs)
 }
@@ -528,7 +536,7 @@ pub fn compare_with(
         (&source, &old),
         (&src, &new),
         needs,
-        ios.map(|build| (build, bootstrap_sha256.as_str())),
+        ios.map(|build| (build, bootstrap_sha256.as_str(), None)),
         None,
     )?;
 

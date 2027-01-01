@@ -1,6 +1,7 @@
 //! `variants` in `app.json`: the app under another identity, installed beside the released one.
 
 use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
 
 /// The variant that this process builds. The command line sets it before the first thread starts,
 /// and the tools of a build inherit it.
@@ -51,6 +52,14 @@ const NAMES_THE_APP: [&str; 6] = [
 /// The name in [`VARIANT`], if any.
 pub fn variant() -> Option<String> {
     std::env::var(VARIANT).ok().filter(|name| !name.is_empty())
+}
+
+/// Where the app declares its signed updates: `delivery.json`, or `delivery.<variant>.json`.
+pub fn delivery_file(app: &Path) -> PathBuf {
+    app.join(match variant() {
+        Some(variant) => format!("delivery.{variant}.json"),
+        None => "delivery.json".to_owned(),
+    })
 }
 
 /// Gives `json`, a parsed `app.json`, the identity of the chosen variant.

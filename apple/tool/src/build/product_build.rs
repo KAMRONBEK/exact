@@ -1114,7 +1114,7 @@ pub(super) fn link(
             &mut sources,
             &mut registry,
         );
-        if app_http && (ibex_carrier || !app_code) {
+        if hooks.ibex_http() {
             registry += http_reader_link(!own.config.data_actor.is_empty());
         }
         hooks.attach_optional_bridges(
@@ -1228,7 +1228,8 @@ pub(super) fn link(
             reject_if!(worker_engine || piece != "inputs" => "Phone saves require the direct clock and shown-input session.");
         }
         if hooks.checks_script() {
-            header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
+            header += "bool exact_ibex_update_loads(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
+            hooks.link_script_sources(app_dir, &mut registry)?;
         }
         hooks.link_control_focus(&mut sources, &mut header, &mut registry);
         hooks.emit(&mut registry);
@@ -1290,8 +1291,7 @@ pub(super) fn link(
         let live_reads = reloadable || plan.has_live_sources();
         let account_live = live_reads && account;
         sources.swift(
-            origin.as_ref().is_some_and(|o| !o.account_actor.is_empty())
-                && super::app_http(app_bytecode.as_deref()),
+            origin.as_ref().is_some_and(|o| o.actor_http),
             "account-origin/swift/ActorHTTP",
         );
         sources.swift(account_live, "transport/ReplyProtocol");

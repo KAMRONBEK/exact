@@ -699,7 +699,6 @@ fn seeded_ios_expression_coverage_follows_the_release_linker() {
             assert_eq!(
                 detail["not_checked"],
                 json!([
-                    "other style readers, including display scope and paint options",
                     "runtime results of open style expressions, animation playback and layout admission",
                     "native providers",
                     "imported modules",

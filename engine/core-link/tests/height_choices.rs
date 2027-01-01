@@ -110,7 +110,7 @@ fn optional_prefixes_join_each_suffix_only_when_present() {
         }
         let linked = exact_core_link::emit(&plan).unwrap();
         let mut recorded = Vec::new();
-        exact_core_link::each_uikit_style(&plan, &mut |_, key| recorded.push(key.to_owned()))
+        exact_core_link::each_uikit_style(&plan, &mut |_, key, _| recorded.push(key.to_owned()))
             .unwrap();
         for rem in [2, 3] {
             for px in [4, 6] {
@@ -162,7 +162,8 @@ fn a_written_suffix_completes_a_calculation_in_the_host_column() {
     )
     .unwrap();
     let mut recorded = Vec::new();
-    exact_core_link::each_uikit_style(&plan, &mut |_, key| recorded.push(key.to_owned())).unwrap();
+    exact_core_link::each_uikit_style(&plan, &mut |_, key, _| recorded.push(key.to_owned()))
+        .unwrap();
     assert!(
         recorded.iter().any(|k| k.contains("calc(2rem + space.md)")
             && k.contains("Ios")
