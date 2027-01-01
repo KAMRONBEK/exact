@@ -1,4 +1,4 @@
-{
+(()=>{
   const root = /*root*/null, mark = 'data-exact-closing', leaving = new WeakMap();
   /*popover{*/const held = ['display', 'left', 'top', 'width', 'height'];/*}else{*//*}popover*/
   // Runs `close` when the marked element's exit ends. Returns whether an exit is playing.
@@ -97,4 +97,4 @@
     if (event.newState === 'closed' && node.matches?.(`[popover][${mark}]`)) play(node);
   }, true);
   /*}else{*//*}popover*/
-}
+})();

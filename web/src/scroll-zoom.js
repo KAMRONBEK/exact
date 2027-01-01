@@ -2,7 +2,7 @@
 // The browser scrolls the box. This script scales the box's child from its top left corner, so the
 // browser gives the box the extent of what it shows, and answers the pinch, Control with the wheel
 // and the double tap.
-const root=/*root*/null,zooms=new Map(),sizes=new ResizeObserver(rows=>{
+const zooms=new Map(),sizes=new ResizeObserver(rows=>{
   for(const row of rows){
     const box=zooms.has(row.target)?row.target:row.target.parentElement;
     if(zooms.has(box))draw(box,zooms.get(box));

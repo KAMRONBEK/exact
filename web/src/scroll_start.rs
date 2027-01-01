@@ -28,8 +28,8 @@ pub(crate) fn opens_at_end(plan: &Plan, site: usize, node: &NodesRow) -> bool {
 }
 
 /// A script for the boxes with an attribute, on the pages that have or can come to have one.
-/// Its source has the page's element at `/*root*/null`, and can name the pages that another one hides
-/// at `/*covered*/`.
+/// The source is a function body. It receives the page's element as `root` and can name the pages
+/// that another one hides at `/*covered*/`.
 pub(crate) struct BoxScript {
     pub attribute: &'static str,
     pub source: &'static str,
@@ -53,10 +53,11 @@ impl BoxScript {
             crate::routes::split::selected(plan),
         );
         let source = source
-            .replace("/*root*/null", root)
             .replace("/*covered*/", &crate::output::covered_under_modals(plan))
             .replace("/*added*/", &(pick(live, self.added).to_owned() + more));
-        crate::events::compact_script(&source)
+        // In a classic script even a function declared inside a block can replace a window property.
+        let body = crate::events::compact_script(&source);
+        format!("(root=>{body})({root});")
     }
 
     pub(crate) fn embedded(&self, plan: &Plan) -> String {

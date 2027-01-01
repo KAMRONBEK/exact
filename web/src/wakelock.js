@@ -1,5 +1,6 @@
-if(navigator.wakeLock){
-  const root=/*root*/null,holder='[data-exact-wakelock="screen"]';
+{
+  if(!navigator.wakeLock)return;
+  const holder='[data-exact-wakelock="screen"]';
   let request;
   async function take(){
     const attempt=request={};

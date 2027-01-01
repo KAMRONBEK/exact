@@ -1,7 +1,7 @@
 {
 // A text that wraps takes the largest size that fits its box, in steps of 1/64 px, down to its limit.
 // The rule is that of `leaf/fit.rs` in the layout engine.
-const root=/*root*/null,known=new Map(),own=new WeakMap(),sizes=new ResizeObserver(rows=>{
+const known=new Map(),own=new WeakMap(),sizes=new ResizeObserver(rows=>{
   const changed=new Set(rows.map(row=>row.target));
   refit([...known.keys()].filter(text=>(changed.has(text)||changed.has(holder(text)))&&moved(text)));
 });

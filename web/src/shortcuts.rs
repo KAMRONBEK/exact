@@ -165,5 +165,5 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
         use crate::projection::props::idref::field;
         source = field::read_authored(field::authored(plan), &source);
     }
-    page.run_once(&format!("{{const policy={flags};{source}}}"));
+    page.run_once(&format!("(()=>{{const policy={flags};{source}}})();"));
 }

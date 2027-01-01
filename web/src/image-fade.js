@@ -1,7 +1,7 @@
 {
 // Shows an image's stand-in as its background until the picture has loaded, then fades from one to
 // the other. Animations hold both, so a style that the page writes meanwhile stays the image's own.
-const root=/*root*/null,shown=new WeakMap();
+const shown=new WeakMap();
 const BLANK='url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)';
 // Firefox cannot blend two pictures.
 const blends=CSS.supports('background-image',`-webkit-cross-fade(${BLANK},${BLANK},50%)`);

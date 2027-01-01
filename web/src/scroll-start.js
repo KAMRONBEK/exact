@@ -1,7 +1,7 @@
 {
 // A box opens at its end when its content comes to outgrow it. Later content leaves the reader in
 // place. Native hosts do the same.
-const root=/*root*/null,known=new WeakSet(),opened=new WeakSet(),sizes=new ResizeObserver(open);
+const watched=new WeakSet(),opened=new WeakSet(),sizes=new ResizeObserver(open);
 function open(){
   for(const box of root.querySelectorAll('[data-exact-scroll-start]')){
     if(!box.clientWidth)continue;
@@ -17,9 +17,9 @@ function open(){
 }
 function find(){
   let added;
-  for(const node of root.querySelectorAll('[data-exact-scroll-start],[data-exact-scroll-start]>*'))if(!known.has(node)){
-    known.add(added=node);
-    sizes.observe(node);
+  for(const target of root.querySelectorAll('[data-exact-scroll-start],[data-exact-scroll-start]>*'))if(!watched.has(target)){
+    watched.add(added=target);
+    sizes.observe(target);
   }
   if(added)open();
 }

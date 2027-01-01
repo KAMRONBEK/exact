@@ -2,7 +2,7 @@
 // Shows a picture that the browser cannot read once a decoder of the app has read it. The script runs
 // before the page's images, so it hears every `error` first.
 // The images of one address share a job, which has the largest picture that one of them needs.
-const root=/*root*/null,shared=new Map(),jobs=new WeakMap(),told=new WeakSet();
+const shared=new Map(),jobs=new WeakMap(),told=new WeakSet();
 // The jobs that have a picture and no image, the oldest first. An image can come back to its address.
 const kept=new Set();
 const reason=error=>String(error?.message??error);

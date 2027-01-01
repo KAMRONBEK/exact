@@ -1142,3 +1142,52 @@ component App:`).replace('        image shot', '        if top(nav).name == "det
     await close();
   }
 }, 60_000);
+
+test('page scripts keep their helpers off window', async () => {
+  const source = `use name from "local/dots"
+keyframes fade:
+  from opacity=1
+  to opacity=0
+component App:
+  resource label = name() as shape string else empty()
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column height="100%" orientationlock="portrait" wakelock="screen":
+      header height=40:
+        button "Help" interestfor="tip" aria-keyshortcuts="Control+K" press=add
+        text "Tip" id="tip" role="tooltip" popover="hint"
+      scroll document flex=1 min-height=0:
+        text label
+        text count.toString() font-size=28 text-fit="shrink 25%"
+        view -exact-view-that-fits="horizontal":
+          text "Details"
+          text "More"
+        scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end" width=200 height=80:
+          box width=600 height=40 animation="fade 2s linear" -exact-animation-start-time=0
+        scroll height=100 -exact-max-zoom=3:
+          image "/photos/blue.dot" width=100 height=100 alt="Photo" fadeDuration=100
+        scroll swipeContent="word" swipeTrailing=SwipeActions(ids=["archive"]):
+          button "Word" id="word" press=add
+          button "Archive" id="archive" press=add
+        dialog id="panel" aria-label="Panel" -exact-exit-animation="fade 400ms linear":
+          text "Panel"
+`;
+  const site = publish('globals', {
+    'app.json': JSON.stringify({...JSON.parse(files['app.json']), web_shortcuts: {}}),
+    'app.contract': source, 'app.ts': null,
+  });
+  const app = await open(site, page => page.addInitScript(() => {
+    // Save data properties without invoking browser getters on the empty page.
+    const before = Object.getOwnPropertyDescriptors(window);
+    document.changedNames = () => Object.getOwnPropertyNames(window).filter(key =>
+      !Object.hasOwn(before, key) || !Object.is(before[key].value, Object.getOwnPropertyDescriptor(window, key).value));
+  }));
+  try {
+    expect(await app.page.evaluate(() => document.changedNames())).toEqual([]);
+    expect(app.logs.filter(line => line.startsWith('pageerror'))).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});

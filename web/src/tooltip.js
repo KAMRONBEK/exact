@@ -1,4 +1,4 @@
-{
+(()=>{
   const root = document.currentScript.parentElement;
   let current, timer;
   const observer = new MutationObserver(() => {
@@ -167,4 +167,4 @@
   for (const type of ['blur', 'pagehide', 'scroll']) window.addEventListener(type, dismiss);
   window.addEventListener('resize', /*follow{*/follow/*}else{*/dismiss/*}follow*/);
   /*follow{*/window.visualViewport?.addEventListener('resize', follow);/*}else{*//*}follow*/
-}
+})();

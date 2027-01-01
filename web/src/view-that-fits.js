@@ -1,7 +1,7 @@
 {
 // A box shows the first of its children that fits, or else the last one. Its own natural
 // width is that of the first child, so its width never depends on the choice.
-const root=/*root*/null,name='data-exact-view-that-fits',shown='data-exact-fits',apart='dialog,[popover]',known=new Map(),
+const name='data-exact-view-that-fits',shown='data-exact-fits',apart='dialog,[popover]',known=new Map(),
   // What a turn writes to a box, its attributes and its style, holds nothing of this script: the
   // script has attributes of its own, and each box has a rule for its natural width.
   settled='data-exact-fit',measuring='data-exact-fit-measure',intrinsic='contain-intrinsic-inline-size',

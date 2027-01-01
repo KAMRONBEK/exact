@@ -1,6 +1,6 @@
 {
 // A browser turns only a page in full screen, so the page asks when it enters and lets go when it leaves.
-const root=/*root*/null,KINDS=['portrait-primary','portrait-secondary','landscape-primary','landscape-secondary'];
+const KINDS=['portrait-primary','portrait-secondary','landscape-primary','landscape-secondary'];
 const FAMILIES={portrait:3,landscape:12,any:15};
 // Where each request for the current orientation began.
 const began=new Map();

@@ -1,4 +1,4 @@
-{
+(()=>{
 const root=document.documentElement,name='--exact-page-bar',sizes=new ResizeObserver(later);
 let frame=0,seen=[];
 function later(){frame||=requestAnimationFrame(inset);}
@@ -15,4 +15,4 @@ function inset(){
 /*added*/
 addEventListener('exact-page',inset);
 inset();
-}
+})();

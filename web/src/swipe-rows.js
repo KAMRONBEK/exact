@@ -1,7 +1,7 @@
 {
 // The browser scrolls a row to its actions and rests it open or closed. This script closes an open row for
 // a tap, a choice, a focus elsewhere or the drag of another row, and tells a row where it came to rest.
-const root=/*root*/null,open=new Map(),boxes=new MutationObserver(moved),end=new AbortController();
+const open=new Map(),boxes=new MutationObserver(moved),end=new AbortController();
 const on=(type,run,at=root)=>at.addEventListener(type,run,{capture:true,passive:true,signal:end.signal});
 const swipe=node=>node?.closest?.('[data-exact-swipe]');
 const key=node=>node._k??node.dataset.k;

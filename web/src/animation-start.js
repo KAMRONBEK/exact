@@ -1,6 +1,6 @@
 {
 // An observer runs before the page paints, so no frame shows an animation at another time.
-const root=/*root*/null,known=new WeakMap();
+const known=new WeakMap();
 const now=()=>globalThis.exactClock?.now()??document.timeline.currentTime??performance.now();
 function place(node){
   const start=node.getAttribute('data-exact-start');

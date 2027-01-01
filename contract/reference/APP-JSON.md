@@ -1786,6 +1786,12 @@ Use `host.web.head` in `app.json` for tags shared by all web pages, including th
 
 Serve the feed at `/feed.xml` separately. Use an absolute HTTP or HTTPS URL for a remote script or stylesheet. Exact fingerprints local files such as `assets/setup.js` and `assets/site.css`. Put one import map before all module scripts. Use `imports` and `scopes` for site modules. Exact supplies module integrity and reserves names starting with `regions/` for page navigation. On split pages the build combines both sets of imports in the same tag.
 
+The scripts that fit text, scroll a box or play an animation keep their helpers off `window`. Your script can still call the browser’s own functions. For example, to select the first “Details” on load in browsers that support `find`, add `{"script":{"src":"assets/setup.js"}}` to `host.web.head` and put this in `assets/setup.js`.
+
+```js
+addEventListener("load", () => window.find?.("Details"))
+```
+
 Write inline JavaScript or CSS as a `text` string. Avoid `<!--` and `</script` in strings and `</style` in CSS. For JSON-LD or an import map, pass the object directly. Exact writes each `<` as `\u003C` so a value containing `</script>` survives the HTML parser.
 
 The [publication server](../../web/AUTHORING.md#serve-and-deploy) sends the policy the build records. Exact adds remote script origins from `host.web.head` and hashes inline scripts and import maps. Linking a stylesheet leaves styles unrestricted, and JSON-LD needs no hash.
