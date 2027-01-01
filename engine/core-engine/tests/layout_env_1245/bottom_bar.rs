@@ -12,14 +12,16 @@ component App:
     main height="100%" interactive-widget="resizes-content":
       button "Change" testId="next" press=next
       row height=330:
-        scroll id="rail" testId="rail" width="28%":
+        scroll id=(step == 0 ? "books" : "detail-books") testId="rail" width="28%":
           text "Shelf" height=500
         column position="relative" flex=1 min-width=0:
-          list id=(step == 0 ? "books" : "detail-books") testId="books" listStyle="inset-grouped" flex=1 min-height=0:
-            section:
-              for n in range(20) key=n:
-                row:
-                  text `Book ${n}`
+          row flex=1 min-height=0:
+            list id=(step == 0 ? "books" : "detail-books") testId="books" listStyle="inset-grouped" min-width=1 flex=1 min-height=0:
+              section:
+                for n in range(20) key=n:
+                  row:
+                    text `Book ${n}`
+            text "A–Z"
           if step != 4:
             column testId="review" position="absolute" left=0 right=0 bottom=0 padding=12 display=(step == 3 ? "none" : "flex"):
               -exact-scroll-content-inset=(step == 0 ? "bottom #books 8px" : "bottom #detail-books 8px")
@@ -118,7 +120,8 @@ component App:
             row testId="bar" position="absolute" left=0 right=0 bottom=0 height=48 -exact-scroll-content-inset="bottom #list":
               text "Done"
         else:
-          column navigationKey=`${e.id}` position="absolute" inset=0
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            scroll id="list" testId="covered" flex=1
 "##,
     );
     let mut engine = CoreEngine::new(&plan, 1, host(sample_at(951., 669.).viewport())).unwrap();
@@ -127,6 +130,7 @@ component App:
     sync_snapshot(&mut engine, &mut scene);
     let sheet = mounted(&mut engine, &scene, "sheet");
     let list = node_id(&mut engine, "list");
+    let covered = node_id(&mut engine, "covered");
     let report = OwnerSample {
         width: 402.,
         height: 470.,
@@ -150,6 +154,7 @@ component App:
             node_frame(&mut engine, &scene, "bar"),
             (0., edge - 48., 402., 48.)
         );
+        assert!(scene.row::<ScrollPolicy>(covered).is_none());
         let (policy, _) = scene.row::<ScrollPolicy>(list).unwrap();
         assert_eq!((policy.content_bottom, policy.vertical_bottom), (48., 48.));
         let terms = engine.scroll_terms(scene.header.revision, list).unwrap();
@@ -198,5 +203,89 @@ component App:
             Some(if compact { (51., 40.) } else { (3., 0.) })
         );
         assert_eq!(edges(detail), (!compact).then_some((48., 40.)));
+    }
+}
+
+#[test]
+fn a_duplicate_inside_the_pane_suspends_the_reservation() {
+    let plan = compile(
+        r##"
+component App:
+  state duplicate = false
+  action toggle:
+    duplicate = !duplicate
+  view:
+    column position="relative" height=320:
+      button "Toggle" press=toggle testId="toggle"
+      row flex=1:
+        column flex=1:
+          scroll id="results" testId="results" flex=1
+        if duplicate:
+          scroll id="results" testId="other" width=50
+      row position="absolute" bottom=0 height=40 -exact-scroll-content-inset="bottom #results 8px"
+"##,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let port = node_id(&mut engine, "results");
+    let node = node_id(&mut engine, "toggle");
+    for duplicate in [true, false] {
+        engine.post(exact_engine_api::Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        let policy = scene.row::<ScrollPolicy>(port);
+        if duplicate {
+            assert!(policy.is_none());
+            let other = node_id(&mut engine, "other");
+            assert!(scene.row::<ScrollPolicy>(other).is_none());
+        } else {
+            let (p, _) = policy.unwrap();
+            assert_eq!((p.content_bottom, p.vertical_bottom), (48., 40.));
+        }
+    }
+}
+
+#[test]
+fn a_nested_visit_neither_claims_nor_blocks_the_reservation() {
+    let plan = compile(
+        r##"
+component App:
+  state duplicate = false
+  action toggle:
+    duplicate = !duplicate
+  view:
+    column position="relative" height=320:
+      button "Toggle" press=toggle testId="toggle"
+      scroll id="books" testId="books" flex=1
+      column display="none" id=(duplicate ? "books" : "")
+      column navigationKey="2":
+        scroll id="books" testId="inner" height=40
+        scroll id="detail" testId="inside" height=40
+      row position="absolute" bottom=0 height=40 -exact-scroll-content-inset="bottom #books 8px"
+      row position="absolute" bottom=0 height=40 -exact-scroll-content-inset="bottom #detail 8px"
+"##,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let books = node_id(&mut engine, "books");
+    let inner = node_id(&mut engine, "inner");
+    let inside = node_id(&mut engine, "inside");
+    let node = node_id(&mut engine, "toggle");
+    for step in 0..3 {
+        if step > 0 {
+            engine.post(exact_engine_api::Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        assert!(scene.row::<ScrollPolicy>(inside).is_none());
+        assert!(scene.row::<ScrollPolicy>(inner).is_none());
+        let edges = scene
+            .row::<ScrollPolicy>(books)
+            .map(|(p, _)| (p.content_bottom, p.vertical_bottom));
+        assert_eq!(edges, (step != 1).then_some((48., 40.)));
     }
 }

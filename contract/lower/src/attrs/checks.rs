@@ -3,7 +3,7 @@
 use crate::{err, values, LowerError};
 use contract_syntax::{Attr, Expr};
 
-/// The bottom bar names a sibling scroll target in every branch of its value.
+/// The bottom bar names a scroll target in every branch of its value.
 pub(super) fn names_scroll_target(value: &Expr) -> bool {
     match value {
         Expr::Str(word, _) => exact_kernel_style::safe_area::bottom_bar(word).is_some(),

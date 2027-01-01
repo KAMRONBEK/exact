@@ -142,7 +142,7 @@ pub struct Archive {
     pub confirm_leave: bool,
     /// Run one action's body for several others.
     pub action_calls: bool,
-    /// A bottom bar reserves space on a sibling scroller.
+    /// A bottom bar reserves space on a named scroller.
     pub bottom_bar: bool,
     /// Read bodies that share a shape.
     pub code_shapes: bool,
@@ -298,7 +298,7 @@ pub const ACTION_CALLS: &str = "op::call_action_prop";
 
 /// Cell insets follow the content of an authored swipe group.
 pub const SWIPE_GROUPS: &str = "// swipe groups\n";
-/// Add the bar’s measured height to its sibling’s scroll policy.
+/// Add the bar’s measured height to the target’s scroll policy.
 pub const BOTTOM_BAR: &str = "// bottom bar\n";
 
 /// A replaceable plan or one with a direction-dependent edge needs the inline cascade.

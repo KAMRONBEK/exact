@@ -1312,17 +1312,19 @@ component App:
   view:
     main height="100%" interactive-widget="resizes-content":
       column position="relative" height="100%":
-        list id="books" listStyle="inset-grouped" flex=1 min-height=0:
-          section:
-            for n in range(40) key=n:
-              row:
-                text `Book ${n}`
+        row flex=1 min-height=0:
+          list id="books" listStyle="inset-grouped" flex=1 min-width=1 min-height=0:
+            section:
+              for n in range(40) key=n:
+                row:
+                  text `Book ${n}`
+          text "A–Z"
         column position="absolute" left=0 right=0 bottom=0 padding=12 background-color="-exact-secondary-background":
           -exact-scroll-content-inset="bottom #books 8px"
           text "Review your selection before checking out"
 ```
 
-Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. Keep the bar and its target as siblings. When the label wraps, the list and indicator clear the new height in the same layout. Removing the bar releases the gap too.
+Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. The target ID must be unique under the bar’s parent in the same navigation visit. You can wrap the list in a row to put an index beside it. Set `min-width=1` on the list so it has a positive width even when the index takes up most of the row. When the label wraps, the list and indicator clear the new height in the same layout. Removing the bar releases the gap too.
 
 Leave the safe area and docked keyboard to the pane. With `resizes-content`, the pane already ends above the keyboard. Remove any [geometry](geometry.md) binding that adds the bar’s height to the list’s insets. Explicit margins on the list still add space.
 

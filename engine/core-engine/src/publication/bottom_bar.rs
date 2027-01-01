@@ -1,4 +1,4 @@
-//! A bottom bar and its scroller share a layout parent, even inside a sheet.
+//! A bottom bar names a scroller under the bar’s layout parent in the same visit.
 use super::*;
 #[cfg(exact_native)]
 use exact_core::scene_delta::PendingChange;
@@ -15,14 +15,56 @@ fn bar<R>(row: &TextNode, read: impl FnOnce(&str, f32) -> R) -> Option<R> {
     })
 }
 
-fn siblings(reader: &ReaderProjection, row: &TextNode) -> impl Iterator<Item = SlotId> {
-    let order = row
-        .layout
-        .and_then(|l| l.parent)
-        .map(|p| reader.child_order(p))
-        .unwrap_or_default();
-    let id = row.id;
-    (0..order.len()).filter_map(move |i| order.get(i).filter(|&s| s != id))
+fn parent(row: &TextNode) -> Option<SlotId> {
+    if row
+        .properties
+        .string(StringProperty::NavigationKey)
+        .is_some()
+    {
+        return None;
+    }
+    row.layout?.parent
+}
+
+fn scopes<'a>(reader: &'a ReaderProjection, row: &TextNode) -> impl Iterator<Item = SlotId> + 'a {
+    core::iter::successors(parent(row), |&id| reader.with_row(id, parent).flatten())
+}
+
+fn matching_bars<'a>(
+    reader: &'a ReaderProjection,
+    scope: SlotId,
+    id: &'a str,
+) -> impl Iterator<Item = (f32, f32)> + 'a {
+    let order = reader.child_order(scope);
+    (0..order.len()).filter_map(move |i| {
+        reader.with_row(order.get(i)?, |row| {
+            if row.layout?.display == Display::None {
+                return None;
+            }
+            bar(row, |target, gap| {
+                (id == target).then(|| (row.frame()[3], gap))
+            })?
+        })?
+    })
+}
+
+// Consult the ID index only after a bar matches. Walking the subtree would
+// visit every mounted list row on each change of the bar’s height.
+fn unique(reader: &ReaderProjection, scope: SlotId, port: SlotId, target: &str) -> bool {
+    let mut unique = true;
+    reader.visit_named(|other| {
+        if other.id != port
+            && other
+                .properties
+                .string(StringProperty::Id)
+                .is_some_and(|id| id == target)
+            && scopes(reader, other).any(|id| id == scope)
+        {
+            unique = false;
+        }
+        unique
+    });
+    unique
 }
 
 /// Overlapping bars occupy one band. Only the document needs the gap after
@@ -31,27 +73,22 @@ pub(crate) fn reservation(reader: &ReaderProjection, port: &TextNode) -> (f32, f
     let Some(id) = port.properties.string(StringProperty::Id) else {
         return (0., 0.);
     };
-    let (mut content, mut track) = (0f32, 0f32);
-    for slot in siblings(reader, port) {
-        reader.with_row(slot, |row| {
-            if row
-                .layout
-                .is_none_or(|layout| layout.display == Display::None)
-            {
-                return;
+    id.with_str(|id| {
+        let (mut content, mut track) = (0f32, 0f32);
+        for scope in scopes(reader, port) {
+            let mut bars = matching_bars(reader, scope, id).peekable();
+            if bars.peek().is_none() || !unique(reader, scope, port.id, id) {
+                continue;
             }
-            bar(row, |target, gap| {
-                if id == target {
-                    let height = row.frame()[3];
-                    if height > 0. {
-                        content = content.max(height + gap);
-                        track = track.max(height);
-                    }
+            for (height, gap) in bars {
+                if height > 0. {
+                    content = content.max(height + gap);
+                    track = track.max(height);
                 }
-            });
-        });
-    }
-    (content, track)
+            }
+        }
+        (content, track)
+    })
 }
 
 #[cfg(exact_native)]
@@ -86,42 +123,61 @@ pub(crate) fn refresh(
     last: &Projection,
     change: &mut PendingChange,
 ) {
-    let mut ports = BTreeSet::new();
+    let mut dirty = BTreeSet::new();
+    let mut candidates = BTreeSet::new();
     let mut include = |row: &TextNode| {
-        bar(row, |target, _| {
-            for id in siblings(reader, row) {
-                let Some(at) = last.rows.index(id) else {
-                    continue;
-                };
-                let node = last.tables.items[at].node.node;
-                if last.tables.sides.scroll_policies.contains_key(&node.into())
-                    || reader.with_row(id, |sibling| {
-                        sibling
-                            .properties
-                            .string(StringProperty::Id)
-                            .is_some_and(|name| name == target)
-                    }) == Some(true)
-                {
-                    ports.insert(id);
-                }
-            }
-        });
+        if bar(row, |_, _| ()).is_some() {
+            dirty.extend(parent(row));
+        }
+        // Adding or renaming a second target can change the first one's inset.
+        if row.properties.string(StringProperty::Id).is_some() {
+            candidates.extend(scopes(reader, row));
+        }
     };
     change.updated.iter().for_each(&mut include);
     for &id in &change.created {
         reader.with_row(id, &mut include);
     }
+    let mut ports = BTreeSet::new();
     if !change.removed.is_empty() {
+        for &id in &change.parents {
+            candidates.insert(id);
+            reader.with_row(id, |row| candidates.extend(scopes(reader, row)));
+        }
+        // A removed bar is absent from the current reader.
         for (policy, _) in last.tables.sides.scroll_policies.values() {
             let Some(id) = numbers.id(policy.node) else {
                 continue;
             };
-            if let Some(Some(parent)) = reader.with_row(id, |row| row.layout?.parent) {
-                if change.parents.contains(&parent) {
+            reader.with_row(id, |row| {
+                if scopes(reader, row).any(|scope| change.parents.contains(&scope)) {
                     ports.insert(id);
                 }
-            }
+            });
         }
+    }
+    if !dirty.is_empty() || !candidates.is_empty() {
+        reader.for_each_named(|row| {
+            let Some(at) = last.rows.index(row.id) else {
+                return;
+            };
+            if last.tables.items[at].node.kind != Kind::Scroll as u32 {
+                return;
+            }
+            // Only inspect parents on a port's path. A changed list can
+            // itself have thousands of children.
+            let Some(id) = row.properties.string(StringProperty::Id) else {
+                return;
+            };
+            let affected = scopes(reader, row).any(|scope| {
+                dirty.contains(&scope)
+                    || candidates.contains(&scope)
+                        && id.with_str(|name| matching_bars(reader, scope, name).next().is_some())
+            });
+            if affected {
+                ports.insert(row.id);
+            }
+        });
     }
     for id in ports {
         if let Err(at) = change.updated.binary_search_by_key(&id, |row| row.id) {
