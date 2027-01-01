@@ -367,6 +367,11 @@ impl Handles {
             false
         });
     }
+    pub fn refuse_waits(&mut self, why: &str) {
+        for wait in self.waiting.drain(..) {
+            let _ = wait.tell.send(crate::refused(wait.seq, Code::Closed, why));
+        }
+    }
     pub fn join(&mut self) {
         self.stop_walk();
         self.walks = None;
@@ -380,11 +385,7 @@ impl Drop for Handles {
         for work in self.work.values() {
             stage::remove(&work.dir);
         }
-        for wait in self.waiting.drain(..) {
-            let _ = wait
-                .tell
-                .send(crate::refused(wait.seq, Code::Closed, crate::CLOSED));
-        }
+        self.refuse_waits(crate::CLOSED);
     }
 }
 

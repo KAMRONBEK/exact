@@ -208,7 +208,13 @@ pub(super) fn internal(message: &str) -> Diagnostic {
 
 fn refused(r: Refused) -> Diagnostic {
     let id = match r.code {
-        Code::Closed => return not_running(),
+        Code::Closed => {
+            let mut finding = not_running();
+            if r.message == crate::serve::FOLDER_MISSING {
+                finding.message = r.message;
+            }
+            return finding;
+        }
         Code::Missed => ids::SESSION_WAIT_MISSED,
         Code::UnknownCheckpoint => ids::SESSION_UNKNOWN_CHECKPOINT,
         Code::NotReproduced => ids::SESSION_NOT_REPRODUCED,
@@ -1303,3 +1309,11 @@ pub(crate) fn open_host(
 
 #[path = "style.rs"]
 mod style_reader;
+
+#[test]
+fn folder_refusal_keeps_the_reason_and_open_command() {
+    let message = crate::serve::FOLDER_MISSING;
+    let finding = refused(Refused::new(Code::Closed, message));
+    assert_eq!(finding.message, message);
+    assert_eq!(finding.fixes, not_running().fixes);
+}

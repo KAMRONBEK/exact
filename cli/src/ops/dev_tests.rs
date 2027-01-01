@@ -1187,3 +1187,38 @@ func threeWords(_ folder: URL) throws {
     )
     .unwrap();
 }
+
+#[test]
+fn dev_watch_pauses_rebuilds_then_stops_the_server() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    let away = root.path().join("away");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("app.json"), SAMPLE_MANIFEST).unwrap();
+    let source = app.join("app.contract");
+    fs::write(&source, "component Hello:\n  view:\n    text \"Hello\"\n").unwrap();
+    let args = ["dev", "--port", "0", "--no-interactive"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &args, &app).unwrap();
+    let start = Instant::now();
+    let mut times = [0, 59, 60, 119, 120].into_iter();
+    let outcome = run_with(&request, |_, _| {
+        let second = times.next().expect("the preview should have ended");
+        match second {
+            0 | 60 => fs::rename(&app, &away).unwrap(),
+            59 => {
+                assert!(!app.exists());
+                fs::rename(&away, &app).unwrap();
+                fs::write(
+                    &source,
+                    "component Hello:\n  view:\n    text \"Returned\"\n",
+                )
+                .unwrap();
+            }
+            _ => assert!(!app.exists()),
+        }
+        (Input::Saved, start + Duration::from_secs(second))
+    });
+    assert_eq!(times.next(), None);
+    assert_eq!(outcome.result["rebuilds"], 2, "{:?}", outcome.findings);
+    assert!(!app.exists());
+}

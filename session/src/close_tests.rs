@@ -13,7 +13,7 @@ pub(super) fn before_write(stream: &mut UnixStream) {
     };
     println!("close write");
     match mode.as_str() {
-        "delay" | "detached" | "abort" => thread::sleep(Duration::from_millis(100)),
+        "removed" | "delay" | "detached" | "abort" => thread::sleep(Duration::from_millis(100)),
         "stalled" | "overlong" => fill(stream),
         _ => {}
     }
@@ -298,4 +298,144 @@ fn a_client_that_aborts_its_accepted_close_releases_the_wait() {
     drop(send_close(&mut resident));
     let stdout = resident.finish(EXIT_BOUND).expect("aborted close must end");
     check_work(1, &stdout, "close wait Err(Disconnected) 250ms", 0);
+}
+
+#[test]
+fn resident_closes_only_after_a_folder_stays_missing() {
+    for remove_app in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let tree = root.path().join("tree");
+        let dir = tree.join("session");
+        let away = root.path().join("away");
+        std::fs::create_dir(&app).unwrap();
+        std::fs::write(
+            app.join("app.contract"),
+            "component Hello:\n  view:\n    text \"Hello\"\n",
+        )
+        .unwrap();
+        let Started::New(handle) =
+            start_app(&dir, &app, Hosts::default(), built_carrier()).unwrap()
+        else {
+            panic!("fresh session");
+        };
+        let socket = socket(&dir);
+        let client = client::Client::connect(&dir).unwrap();
+        let start = Instant::now();
+        let check = |seconds| {
+            handle
+                .inbox
+                .send(Msg::CheckFolders(start + Duration::from_secs(seconds)))
+                .unwrap();
+        };
+        let folder = if remove_app { &app } else { &tree };
+        std::fs::rename(folder, &away).unwrap();
+        check(10);
+        client.call(Op::Handles).unwrap();
+        std::fs::rename(&away, folder).unwrap();
+        check(60);
+        client.call(Op::Handles).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        check(70);
+        if !remove_app {
+            std::fs::rename(&app, &away).unwrap();
+            check(90);
+        }
+        check(129);
+        client.call(Op::Handles).unwrap();
+
+        let (tell, answer) = mpsc::channel();
+        let wait = Op::Wait {
+            host: None,
+            until: api::Until::Presented(Some(1000000)),
+            within_ms: 120000,
+        };
+        handle.inbox.send(Msg::Call(1, Ok(wait), tell)).unwrap();
+        check(130);
+        let refusal = answer.recv_timeout(WATCHDOG).unwrap().result.unwrap_err();
+        assert_eq!(refusal.code, Code::Closed);
+        assert!(refusal.message.contains("folder"));
+        handle.join();
+        assert!(!socket.exists());
+        assert!(!dir.exists());
+        assert!(!app.exists());
+    }
+}
+
+pub(super) fn remove_before_poll(dir: &Path) -> bool {
+    if std::env::var(MODE).as_deref() != Ok("removed") {
+        return false;
+    }
+    assert_eq!(dir, directory(std::process::id()).canonicalize().unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+    true
+}
+
+#[test]
+fn folder_timeout_flushes_the_pending_socket_reply() {
+    let mut resident = Resident::spawn("removed");
+    let client = client::Client::over(resident.connect()).unwrap();
+    let error = client
+        .call(Op::Wait {
+            host: None,
+            until: api::Until::Presented(Some(1000000)),
+            within_ms: 120000,
+        })
+        .unwrap_err();
+    assert!(error.message.contains("folder"), "{error:?}");
+    resident.finish(EXIT_BOUND).expect("resident exits");
+    assert!(!resident.dir.exists());
+}
+
+#[test]
+fn folder_removal_refuses_handle_waits_before_joining_workers() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("session");
+    let app = root.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        "component Hello:\n  view:\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    let (started, ready) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    let verify: Verifier = Arc::new(move |_, _, _| {
+        started.send(()).unwrap();
+        let _ = wait.lock().unwrap().recv_timeout(WATCHDOG * 2);
+        api::OpenVerdict {
+            result: serde_json::Value::Null,
+            text: String::new(),
+            findings: vec![],
+        }
+    });
+    let Started::New(session) =
+        start_app_verifying(&dir, &app, Hosts::default(), built_carrier(), Some(verify)).unwrap()
+    else {
+        panic!("fresh session")
+    };
+    let client = client::Client::connect(&dir).unwrap();
+    let api::Answer::Handle(info) = client.call(Op::StartVerify(Default::default())).unwrap()
+    else {
+        panic!("verify handle")
+    };
+    ready.recv_timeout(WATCHDOG).unwrap();
+    let (tell, answer) = mpsc::channel();
+    let op = Op::WaitHandle {
+        handle: info.handle,
+        within_ms: 120000,
+    };
+    session.inbox.send(Msg::Call(2, Ok(op), tell)).unwrap();
+    std::fs::remove_dir_all(&app).unwrap();
+    let now = Instant::now();
+    for at in [now, now + Duration::from_secs(60)] {
+        session.inbox.send(Msg::CheckFolders(at)).unwrap();
+    }
+    let reply = answer.recv_timeout(WATCHDOG);
+    release.send(()).unwrap();
+    session.join();
+    let error = reply.unwrap().result.unwrap_err();
+    assert_eq!(error.code, Code::Closed);
+    assert!(error.message.contains("folder"));
 }

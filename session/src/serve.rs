@@ -1,6 +1,9 @@
 //! The loop that answers a session's requests on the one thread that touches the engine.
 use super::*;
 
+pub(super) const FOLDER_MISSING: &str =
+    "The app or session folder has been missing for a minute. Restore the app and run exact open again.";
+
 /// How long a reply waits for the carrier to answer the calls its request released.
 pub(super) const HOLD: Duration = Duration::from_secs(30);
 
@@ -48,13 +51,35 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
         checkpoint,
         result,
     };
+    let (mut app_missing, mut dir_missing) = (None, None);
+    let mut gone = |now| {
+        begun
+            .app
+            .as_ref()
+            .is_some_and(|app| folder_gone(app, &mut app_missing, now))
+            || folder_gone(&begun.dir, &mut dir_missing, now)
+    };
+    #[cfg(unix)]
+    let mut check_at = begun.ending.as_ref().map(|_| Instant::now());
+    #[cfg(not(unix))]
+    let mut check_at: Option<Instant> = None;
+    let mut removed = false;
     loop {
+        let now = Instant::now();
+        if check_at.is_some_and(|at| now >= at) {
+            if gone(now) {
+                removed = true;
+                break;
+            }
+            check_at = Some(now + Duration::from_secs(10));
+        }
         let waits = !waiting.is_empty() || !held.is_empty();
         let quiet_at = (local.as_ref().filter(|_| waits)).and_then(|s| s.next_quiet());
         let soonest = (waiting.iter().map(|w| w.next))
             .chain(held.iter().map(|h| h.by))
             .chain(quiet_at)
             .chain(handles.deadline())
+            .chain(check_at)
             .min();
         let before = (turns(&local), hosts.sent);
         let mut response = None;
@@ -121,6 +146,13 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
         };
         let withheld = |op: &Op| handles.blocked(op).or_else(|| hosts.withheld(op));
         match msg {
+            #[cfg(test)]
+            Ok(Msg::CheckFolders(now)) => {
+                if gone(now) {
+                    removed = true;
+                    break;
+                }
+            }
             Ok(Msg::Opened(handle, task, verdict, finished)) => {
                 hosts.adopt(*task);
                 handles.finish(&handle, verdict, finished)
@@ -237,6 +269,12 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
                                 .as_mut()
                                 .expect("test engine")
                                 .release_data(&until, faults);
+                        }
+                        #[cfg(all(test, unix))]
+                        if close_tests::remove_before_poll(&begun.dir) {
+                            let now = Instant::now();
+                            gone(now - Duration::from_secs(60));
+                            check_at = Some(now + Duration::from_millis(1));
                         }
                         waiting.push(Waiting {
                             seq,
@@ -422,9 +460,23 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
             observed = current;
         }
     }
+    if removed {
+        let why = FOLDER_MISSING;
+        handles.refuse_waits(why);
+        for w in waiting.drain(..) {
+            let _ = w.tell.send(refused(w.seq, Code::Closed, why));
+        }
+        for h in held.drain(..) {
+            let _ = h.tell.send(refused(h.seq, Code::Closed, why));
+        }
+    }
     handles.join();
     for msg in inbox.try_iter() {
         match msg {
+            #[cfg(unix)]
+            Msg::Detach(id, _) => {
+                streams.remove(&id);
+            }
             Msg::Opened(handle, task, verdict, finished) => {
                 hosts.adopt(*task);
                 handles.finish(&handle, verdict, finished);
@@ -450,6 +502,20 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
     for stream in streams.values() {
         let _ = stream.shutdown(std::net::Shutdown::Read);
     }
+    #[cfg(unix)]
+    if removed {
+        // Detach follows the last write. Give all writers one shared close bound.
+        let until = Instant::now() + connection::CLOSE_WRITE_BOUND;
+        while !streams.is_empty() && Instant::now() < until {
+            match inbox.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(Msg::Detach(id, _)) => {
+                    streams.remove(&id);
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    }
     // A request arriving from here on is refused at once, and a client waiting on a
     // handle is answered `Closed`, neither left to wait out the end.
     drop(begun.inbox);
@@ -468,8 +534,10 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
     let checkpoint = local.map(|s| s.checkpoint()).unwrap_or_default();
     #[cfg(unix)]
     drop(begun.ending);
-    if let Some(close) = closing {
+    if removed || closing.is_some() {
         let _ = std::fs::remove_dir(&begun.dir);
+    }
+    if let Some(close) = closing {
         let reply = reply(checkpoint, close.seq, Ok(result));
         close.answer(reply);
     }

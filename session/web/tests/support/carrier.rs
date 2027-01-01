@@ -1132,10 +1132,12 @@ fn stop_closes_servers_on_quit_failure_and_allows_retry_or_drop() {
         let _ = done_tx.send(());
     });
     let dropped = done_rx.recv_timeout(Duration::from_secs(5)).is_ok();
-    // Terminate the test's own Chromium process whose quitBrowser was deliberately stubbed.
-    let _ = Command::new("kill")
-        .args(["-9", &browser_pid.to_string()])
-        .status();
+    if !dropped && alive(browser_pid) {
+        let _ = Command::new("kill")
+            .args(["-9", &browser_pid.to_string()])
+            .status();
+    }
     assert!(dropped, "Drop for Web hung after quitBrowser failure");
     handle.join().unwrap();
+    assert!(!alive(browser_pid));
 }

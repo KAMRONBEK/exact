@@ -257,9 +257,24 @@ struct Shown<P> {
 pub(super) fn develop<P: Product>(
     root: &Path,
     host: &str,
+    inputs: InputWatch,
+    current: P,
+    build: impl Fn() -> Result<P, String>,
+) -> Result<u64, String> {
+    let idle = watch::idle(root);
+    develop_with(root, host, inputs, current, build, || {
+        idle(Duration::from_millis(180));
+        Instant::now()
+    })
+}
+
+fn develop_with<P: Product>(
+    root: &Path,
+    host: &str,
     mut inputs: InputWatch,
     current: P,
     build: impl Fn() -> Result<P, String>,
+    mut tick: impl FnMut() -> Instant,
 ) -> Result<u64, String> {
     inputs.built(current.read());
     let mut shown = Shown {
@@ -268,12 +283,20 @@ pub(super) fn develop<P: Product>(
         builds: 1,
         refused: None,
     };
-    let idle = watch::idle(root);
+    let mut missing = None;
     loop {
-        idle(Duration::from_millis(180));
-        let build = |_: &mut Child| build();
-        let open = |next: &P, _: &mut Child| next.launch(root);
-        let status = shown.follow(host, &mut inputs, build, open, |line| eprintln!("{line}"))?;
+        let now = tick();
+        let status = if exact_session::folder_gone(root, &mut missing, now) {
+            Some(close(&mut shown.child, LIMIT)?.ok_or_else(|| {
+                format!("{host} window did not close after the app folder disappeared")
+            })?)
+        } else if missing.is_some() {
+            shown.child.try_wait().map_err(|e| e.to_string())?
+        } else {
+            let build = |_: &mut Child| build();
+            let open = |next: &P, _: &mut Child| next.launch(root);
+            shown.follow(host, &mut inputs, build, open, |line| eprintln!("{line}"))?
+        };
         if let Some(status) = status {
             return if status.success() {
                 Ok(shown.builds)
@@ -424,6 +447,44 @@ mod tests {
         fn read(&self) -> BTreeSet<PathBuf> {
             BTreeSet::from([self.2.clone()])
         }
+    }
+
+    #[test]
+    fn a_missing_app_pauses_builds_then_closes_the_window() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let entry = app.join("app.contract");
+        fs::create_dir(&app).unwrap();
+        fs::write(&entry, "one").unwrap();
+        let mut inputs = InputWatch::new(&app);
+        inputs.watch_data(|_| Ok(BTreeSet::new()));
+        let opened = Cell::new(0);
+        let first = Page("one".into(), &opened, entry.clone());
+        let build = || {
+            Ok(Page(
+                fs::read_to_string(&entry).unwrap(),
+                &opened,
+                entry.clone(),
+            ))
+        };
+        let start = Instant::now();
+        let mut times = [0, 59, 60, 119, 120].into_iter();
+        let tick = || {
+            let second = times.next().expect("the preview should have ended");
+            match second {
+                0 | 60 => fs::remove_dir_all(&app).unwrap(),
+                59 => {
+                    fs::create_dir(&app).unwrap();
+                    fs::write(&entry, "second").unwrap();
+                }
+                _ => {}
+            }
+            start + Duration::from_secs(second)
+        };
+        let builds = develop_with(&app, "desktop", inputs, first, build, tick).unwrap();
+        assert_eq!(times.next(), None);
+        assert_eq!((builds, opened.get()), (2, 2));
+        assert!(!app.exists());
     }
 
     #[test]

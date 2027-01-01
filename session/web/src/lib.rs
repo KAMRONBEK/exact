@@ -8,6 +8,7 @@ use exact_session_host::{
     Record, Revisions, SiteRead,
 };
 use std::io::{BufReader, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{
@@ -23,6 +24,7 @@ pub struct Web {
     opened: bool,
     about: About,
     helper: PathBuf,
+    profiles: Option<tempfile::TempDir>,
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -128,7 +130,7 @@ impl Web {
             .ok_or("the web copy needs a name")?;
         Self::launch(app, parent, id)
     }
-    /// `scratch/session_id` is an exclusive lease containing publication, profile and port.
+    /// `scratch/session_id` is an exclusive lease for the publication and browser.
     /// The browser starts blank; the first Open boots the app, as the engine host does.
     pub fn launch(app: &Path, scratch: &Path, session_id: &str) -> Result<Self, String> {
         Self::start(app, scratch, session_id, &installed_helper()?)
@@ -168,6 +170,12 @@ impl Web {
         {
             return Err("Use a nonempty session id containing letters, digits, - or _".into());
         }
+        // The host can remove the profile even if the helper dies.
+        let profiles = test
+            .is_none()
+            .then(tempfile::tempdir)
+            .transpose()
+            .map_err(|e| e.to_string())?;
         let dir = scratch.join(session_id);
         let registry = exact_session_host::lease::Registry::machine()?;
         let holder = exact_session_host::lease::Holder::current(
@@ -212,7 +220,7 @@ impl Web {
             session_id,
             sources.revision(),
             "publication",
-            test.is_some(),
+            profiles.as_ref(),
         )
         .inspect_err(|_| {
             let _ = std::fs::remove_dir_all(&dir);
@@ -229,6 +237,7 @@ impl Web {
             build,
             about,
             helper: helper.into(),
+            profiles,
             child,
             input,
             output,
@@ -270,7 +279,7 @@ impl Web {
         session: &str,
         revision: &str,
         site: &str,
-        test: bool,
+        profiles: Option<&tempfile::TempDir>,
     ) -> Result<(Child, ChildStdin, BufReader<ChildStdout>), String> {
         let mut command = Command::new("bun");
         command
@@ -279,9 +288,11 @@ impl Web {
             .arg(session)
             .arg(revision)
             .arg(site);
-        if test {
-            use std::os::unix::process::CommandExt;
-            command.arg("test").process_group(0);
+        command.process_group(0);
+        if let Some(profiles) = profiles {
+            command.arg("interactive").arg(profiles.path());
+        } else {
+            command.arg("test");
         }
         let mut child = command
             .stdin(Stdio::piped())
@@ -310,15 +321,13 @@ impl Web {
             name,
             self.launched_sources.revision(),
             launch,
-            false,
+            self.profiles.as_ref(),
         )?;
         drop(std::mem::replace(&mut self.input, input));
         self.output = output;
         self.pipe_failed = false;
         let mut previous = std::mem::replace(&mut self.child, child);
-        previous
-            .wait()
-            .map_err(|error| format!("Reap the retired web helper: {error}"))?;
+        authored::stop_group(&mut previous, false)?;
         let ready = self.read()?;
         let port = self.claim_port(ready["port"].as_u64())?;
         self.replace_port(port);
@@ -1312,12 +1321,17 @@ impl Web {
                             format!("Reap web helper: {e}"),
                         );
                     }
-                    if let Err(e) = std::fs::remove_dir_all(&self.dir) {
-                        return self.refused(
-                            exact_diag::ids::CLI_INTERNAL,
-                            format!("Release session lease: {e}"),
-                        );
+                    match std::fs::remove_dir_all(&self.dir) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => {
+                            return self.refused(
+                                exact_diag::ids::CLI_INTERNAL,
+                                format!("Release session lease: {e}"),
+                            )
+                        }
                     }
+                    self.profiles.take();
                     self.leases.clear();
                 }
                 if self.offer.is_none() && !matches!(record, Record::SelectNode(_)) {
@@ -1356,18 +1370,16 @@ impl Drop for Web {
         if !self.closed && self.test.is_some() {
             let _ = self.release_test(false);
         } else if !self.closed {
-            if self
+            let closed = self
                 .exchange(
                     &Record::Close,
                     Candidate::Replay,
                     false,
                     &mut JournalDisposition::Keep,
                 )
-                .is_err()
-            {
-                let _ = self.child.kill();
-            }
-            let _ = self.child.wait();
+                .is_ok_and(|answer| matches!(answer.result, Ok(Answered::Closed)));
+            // An orphaned browser can write its profile back after the helper dies.
+            let _ = authored::stop_group(&mut self.child, closed);
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }

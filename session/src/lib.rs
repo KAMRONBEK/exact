@@ -81,7 +81,7 @@ pub use carried::{
 };
 use connection::{refused, Closing, CLOSED};
 use directories::{canonical_destination, ignore_session_root, under_session_root};
-pub use directories::{default_dir, id, socket};
+pub use directories::{default_dir, folder_gone, id, socket};
 pub use hosts::Hosts;
 use serve::serve;
 pub use start_deferred as start_web;
@@ -1016,6 +1016,8 @@ impl Drop for Ending {
 }
 
 enum Msg {
+    #[cfg(test)]
+    CheckFolders(Instant),
     Opened(String, Box<hosts::Running>, api::OpenVerdict, Instant),
     /// A verify's handle, and its receipt as the handle's verdict.
     Verified(String, api::OpenVerdict, Instant),

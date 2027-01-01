@@ -1,6 +1,23 @@
 use super::digest;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Keep serving through a short rename. An unreadable volume is no evidence of deletion.
+pub fn folder_gone(path: &Path, missing_since: &mut Option<Instant>, now: Instant) -> bool {
+    let missing = match path.metadata() {
+        Ok(meta) => !meta.is_dir(),
+        Err(error) => matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ),
+    };
+    if !missing {
+        *missing_since = None;
+        return false;
+    }
+    now.duration_since(*missing_since.get_or_insert(now)) >= Duration::from_secs(60)
+}
 
 /// The socket of the session kept under `dir`. A socket's path is at most 103 bytes on
 /// Darwin (`sun_path`), so it is not under `dir`, which an app's path can make any length:

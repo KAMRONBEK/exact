@@ -29,8 +29,34 @@ pub(super) enum Input {
 }
 
 impl Input {
+    pub(super) fn for_app(
+        self,
+        app: &Path,
+        missing: &mut Option<Instant>,
+        now: Instant,
+    ) -> Option<Self> {
+        if matches!(self, Self::Closed | Self::Key(b'q' | 0x03)) {
+            return Some(self);
+        }
+        if exact_session::folder_gone(app, missing, now) {
+            eprintln!("exact dev: the app folder has been missing for a minute");
+            return Some(Self::Closed);
+        }
+        missing.is_none().then_some(self)
+    }
+
     pub(super) fn scan_due(self, last: Instant, interval: Duration) -> bool {
         self == Self::Saved || last.elapsed() >= interval
+    }
+}
+
+// Keep the normal cadence on large trees. InputWatch finishes each
+// rebuild with a clean scan, so compiler time never sets the interval.
+pub(super) fn poll_interval(web: bool, native: bool, scan: Duration) -> Duration {
+    if (web || native) && scan <= Duration::from_millis(1) {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_millis(300)
     }
 }
 

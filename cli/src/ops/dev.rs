@@ -42,11 +42,18 @@ use server::DevServer;
 use sharing::Sharing;
 use simulators::{resolve_simulator, simulator_json, simulator_label};
 use terminal::TerminalGuard;
-use watch::{Input, InputWatch, SourceTarget};
+use watch::{poll_interval, Input, InputWatch, SourceTarget};
 
 const DEV_SESSION: &str = "dev-interactive";
 
 pub fn run(request: &Request) -> Outcome {
+    run_with(request, |wait, delay| (wait(delay), Instant::now()))
+}
+
+fn run_with(
+    request: &Request,
+    mut tick: impl FnMut(&dyn Fn(Duration) -> Input, Duration) -> (Input, Instant),
+) -> Outcome {
     let app = request.cwd.clone();
     if !app.join("app.contract").is_file() {
         return Outcome::refused(vec![Diagnostic::new(
@@ -237,14 +244,25 @@ pub fn run(request: &Request) -> Outcome {
         print_keybar(phone.is_some());
     }
 
+    let mut missing = None;
     let wait = watch::input(&app, interactive, macos.data_dir.as_deref());
     loop {
         let mut manual = false;
-        let input = if interactive {
-            wait(Duration::from_millis(100))
+        let delay = if interactive {
+            Duration::from_millis(100)
         } else {
-            let left = interval.saturating_sub(last_poll.elapsed());
-            wait(left.min(Duration::from_millis(200)))
+            interval
+                .saturating_sub(last_poll.elapsed())
+                .min(Duration::from_millis(200))
+        };
+        let (input, now) = tick(&wait, delay);
+        let due = input.scan_due(last_poll, interval);
+        if input == Input::Timeout && !due {
+            continue;
+        }
+        let Some(input) = input.for_app(&app, &mut missing, now) else {
+            last_poll = now;
+            continue;
         };
         if input == Input::Closed {
             break;
@@ -308,7 +326,7 @@ pub fn run(request: &Request) -> Outcome {
             }
         }
 
-        if manual || input.scan_due(last_poll, interval) {
+        if manual || due {
             last_poll = Instant::now();
             let mut scan = last_poll;
             if let Some(server) = &mut server {
@@ -402,16 +420,6 @@ fn dev_result(
         "interactive": interactive,
     });
     Outcome::new(result, text)
-}
-
-// Keep the normal cadence on large trees. InputWatch finishes each
-// rebuild with a clean scan, so compiler time never sets the interval.
-fn poll_interval(web: bool, native: bool, scan: Duration) -> Duration {
-    if (web || native) && scan <= Duration::from_millis(1) {
-        Duration::from_millis(100)
-    } else {
-        Duration::from_millis(300)
-    }
 }
 
 /// A change of host changes the bundle's name. Leave no earlier build for a script to open.

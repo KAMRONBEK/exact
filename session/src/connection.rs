@@ -82,6 +82,10 @@ fn connection(
         }
         let op = op.map_err(|(code, message)| Refused { code, message });
         let reply = dispatch(calls, seq, op, paint);
+        #[cfg(test)]
+        if matches!(&reply.result, Err(e) if e.code == Code::Closed) {
+            close_tests::before_write(&mut out);
+        }
         if send(&mut out, &reply).is_err() {
             return owner;
         }
@@ -114,7 +118,7 @@ pub(super) fn dispatch(
 }
 
 #[cfg(unix)]
-const CLOSE_WRITE_BOUND: Duration = Duration::from_millis(250);
+pub(super) const CLOSE_WRITE_BOUND: Duration = Duration::from_millis(250);
 
 pub(super) struct Closing {
     pub(super) seq: u64,

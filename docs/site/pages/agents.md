@@ -45,6 +45,8 @@ exact close
 - **Explain:** [`why`](../../@main/cli/REFERENCE.md#why) names the turn and source line that set a state, node, request or style. [`record`](../../@main/cli/REFERENCE.md#record) prints what turns did, and [`inspect`](../../@main/cli/REFERENCE.md#inspect), [`provenance`](../../@main/cli/REFERENCE.md#provenance) and [`lookup`](../../@main/cli/REFERENCE.md#lookup) map nodes to source.
 - **Return to a checkpoint:** [`checkpoint`](../../@main/cli/REFERENCE.md#checkpoint) prints where the session stands, and [`reopen`](../../@main/cli/REFERENCE.md#reopen) replays a fresh engine to an earlier checkpoint. A function in `app.ts` that was waiting for a reply there starts again, so answer its first request again.
 
+For a temporary app, run `exact close` before deleting the folder to release the session and its browser immediately. If the app or session folder disappears, Exact checks periodically and closes the session after a minute of observed absence. `exact dev` pauses rebuilds while the app folder is missing and stops after the same grace period. Moving the folder back within a minute lets you keep working.
+
 A session keeps the app it compiled at its first `open`. After you edit the source or change a setting, run `exact close` and open it again.
 
 While a person has the app open from `exact dev ios`, `show`, `inspect`, `style`, `lookup`, `requests` and `wait` can read it from the same folder when you name `ios`, as in `exact show ios`. They are refused when `exact dev ios` links a build for the app, for example to add its own Swift code.

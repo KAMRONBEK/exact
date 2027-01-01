@@ -2,6 +2,21 @@ use super::*;
 use crate::ops::dev::server::DevServer;
 
 #[test]
+fn dev_watch_pauses_launches_but_allows_quit() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let start = Instant::now();
+    let mut missing = None;
+    let mut next = |input: Input, seconds| {
+        input.for_app(&app, &mut missing, start + Duration::from_secs(seconds))
+    };
+    for key in b"wmiIr" {
+        assert_eq!(next(Input::Key(*key), 0), None);
+    }
+    assert_eq!(next(Input::Key(b'q'), 1), Some(Input::Key(b'q')));
+}
+
+#[test]
 fn seeded_macos_dev_watch_tracks_only_reachable_package_inputs() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("apps/notes");

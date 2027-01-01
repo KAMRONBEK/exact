@@ -25,6 +25,11 @@ struct Wake {
 
 impl Events {
     pub(super) fn start(app: &Path, data_dir: Option<&Path>) -> Option<Self> {
+        // Include saves made while the service is registering the stream.
+        Self::since(app, data_dir, unsafe { FSEventsGetCurrentEventId() })
+    }
+
+    fn since(app: &Path, data_dir: Option<&Path>, since: u64) -> Option<Self> {
         let app = app.canonicalize().ok()?;
         let path = CString::new(app.as_os_str().as_bytes()).ok()?;
         let (sender, pending) = UnixStream::pair().ok()?;
@@ -58,15 +63,17 @@ impl Events {
                 description: ptr::null(),
             };
             const NO_DEFER: u32 = 2;
+            const WATCH_ROOT: u32 = 4;
             const FILE_EVENTS: u32 = 16;
+
             let stream = FSEventStreamCreate(
                 ptr::null(),
                 changed,
                 &context,
                 paths,
-                u64::MAX,
+                since,
                 0.01,
-                NO_DEFER | FILE_EVENTS,
+                NO_DEFER | WATCH_ROOT | FILE_EVENTS,
             );
             release(context.info);
             CFRelease(paths);
@@ -167,7 +174,8 @@ unsafe extern "C" fn changed(
         let path = Path::new(OsStr::from_bytes(path.to_bytes()));
         let flags = unsafe { *flags.add(i) };
         const MUST_SCAN_SUBDIRS: u32 = 1;
-        if flags & MUST_SCAN_SUBDIRS != 0 || wake.saved(path) {
+        const ITEM_IS_DIR: u32 = 0x20000;
+        if flags & MUST_SCAN_SUBDIRS != 0 || wake.saved(path, flags & ITEM_IS_DIR != 0) {
             let _ = (&wake.sender).write(&[1]);
             break;
         }
@@ -175,7 +183,7 @@ unsafe extern "C" fn changed(
 }
 
 impl Wake {
-    fn saved(&self, path: &Path) -> bool {
+    fn saved(&self, path: &Path, directory: bool) -> bool {
         let Ok(relative) = path.strip_prefix(&self.app) else {
             return false;
         };
@@ -191,8 +199,11 @@ impl Wake {
             return false;
         }
         // Editors can move the old file away before writing the new one.
-        path.symlink_metadata()
-            .is_ok_and(|meta| Some((meta.dev(), meta.ino())) != self.stderr)
+        // A directory rename can report only the old path. Scan the tree for its new name.
+        match path.symlink_metadata() {
+            Ok(meta) => Some((meta.dev(), meta.ino())) != self.stderr,
+            Err(e) => (directory || path == self.app) && e.kind() == io::ErrorKind::NotFound,
+        }
     }
 }
 
@@ -223,6 +234,7 @@ unsafe extern "C" {
     ) -> Handle;
     fn CFRelease(value: Handle);
     fn dispatch_get_global_queue(priority: isize, flags: usize) -> Handle;
+    fn FSEventsGetCurrentEventId() -> u64;
     fn FSEventStreamCreate(
         allocator: Handle,
         callback: Callback,
@@ -243,6 +255,45 @@ unsafe extern "C" {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn dev_watch_wakes_for_missing_events_during_registration() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let observer = Events::start(app, None).unwrap();
+        let since = unsafe { FSEventsGetCurrentEventId() };
+        fs::write(app.join("item.ts"), "new").unwrap();
+        let saved = |events: &Events| {
+            assert_eq!(
+                events.wait(Duration::from_secs(10), false).unwrap(),
+                Input::Saved
+            );
+        };
+        saved(&observer);
+        saved(&Events::since(app, None, since).unwrap());
+    }
+
+    #[test]
+    fn dev_watch_wakes_for_missing_directories_and_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        fs::create_dir(&app).unwrap();
+        let events = Events::start(&app, None).unwrap();
+        fs::rename(&app, dir.path().join("away")).unwrap();
+        let wake = Wake {
+            app: app.clone(),
+            sender: UnixStream::pair().unwrap().0,
+            data_dir: None,
+            stderr: None,
+        };
+        assert!(wake.saved(&app, false));
+        assert!(wake.saved(&app.join("src"), true));
+        assert!(!wake.saved(&app.join("file.ts"), false));
+        assert_eq!(
+            events.wait(Duration::from_secs(10), false).unwrap(),
+            Input::Saved
+        );
+    }
 
     #[test]
     fn dev_watch_waits_for_keys_and_saves_together() {
@@ -291,8 +342,8 @@ mod tests {
             stderr: Some((meta.dev(), meta.ino())),
             sender: UnixStream::pair().unwrap().0,
         };
-        assert!(wake.saved(&source));
-        assert!(!wake.saved(&db));
-        assert!(!wake.saved(&log));
+        assert!(wake.saved(&source, false));
+        assert!(!wake.saved(&db, false));
+        assert!(!wake.saved(&log, false));
     }
 }
