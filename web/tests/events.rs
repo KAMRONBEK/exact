@@ -274,6 +274,68 @@ fn native_scroll_drags_leave_no_script_or_listeners_on_the_web() {
 }
 
 #[test]
+fn a_scroll_action_emptied_by_platform_selection_costs_no_web_bytes() {
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  state hidden = false
+  action moved(x: number, y: number, e: ScrollEvent):
+    if page.platform == "android":
+      hidden = y + e.clientHeight < e.scrollHeight
+  action seen(e: IntersectionObserverEntry):
+    hidden = !e.isIntersecting
+  view:
+    column height=100 overflow-y="auto" scroll=moved:
+      text (hidden ? "More" : "End") height=300
+      view height=1 intersect=seen
+"#;
+    let plain = published_html(&source.replace(" scroll=moved", ""));
+    assert!(plain.contains("IntersectionObserver"));
+    assert_eq!(published_html(source), plain);
+
+    let guard = r#"page.platform == "android""#;
+    let bound = source
+        .replace("moved(x:", "moved(limit: number, x:")
+        .replace("scroll=moved", "scroll=moved(1 / (hidden ? 0 : 1))");
+    for live in [
+        source.replace(guard, r#"page.platform == "web""#),
+        source.replace(guard, "hidden"),
+        bound,
+    ] {
+        assert!(
+            published_html(&live).contains(r#"["scroll","Frame"]"#),
+            "{live}"
+        );
+    }
+}
+
+#[test]
+fn a_scroll_action_that_the_caller_supplies_keeps_its_listener() {
+    let html = published_html(
+        r#"component App:
+  state moves = 0
+  action moved(x: number, y: number, e: ScrollEvent):
+    moves = moves + 1
+  view:
+    column:
+      text moves.toString()
+      Scroller(moved=moved)
+      Scroller(moved=moved)
+
+component Scroller(moved: action(number, number, ScrollEvent)):
+  state shown = false
+  action toggle:
+    shown = !shown
+  view:
+    column height=100 overflow-y="auto" scroll=moved:
+      button (shown ? "Less" : "More") press=toggle
+      text "Tall" height=300
+"#,
+    );
+    assert!(html.contains(r#"["scroll","Frame"]"#), "{html}");
+}
+
+#[test]
 fn a_refusal_after_native_scroll_drags_names_its_own_element() {
     let source = r#"component App:
   state moving = false

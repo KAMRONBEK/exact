@@ -246,19 +246,32 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
     }
 }
 pub(crate) fn omit_inert(plan: &mut Plan) {
-    let inert = |h: &HandlersRow| matches!(disposition(h.event), Disposition::Inert);
-    if !plan.handlers.iter().any(inert) {
+    fn inert(plan: &Plan, h: &HandlersRow) -> bool {
+        if h.event != EventKind::Scroll {
+            return matches!(disposition(h.event), Disposition::Inert);
+        }
+        // Platform selection can leave only Return. Evaluating a bound argument
+        // can still fail, and an action prop runs the caller's action.
+        let body = plan.action(h.action).body;
+        h.args.len == 0
+            && body.len == 1
+            && plan.code_at(body) == [exact_plan::Opcode::Return as u8]
+            && plan.component_action_prop(h.action).is_none()
+    }
+    if !plan.handlers.iter().any(|h| inert(plan, h)) {
         return;
     }
     // Map both ends of each node's handler range into the compacted table.
     let mut offsets = Vec::with_capacity(plan.handlers.len() + 1);
     let mut kept = 0;
-    plan.handlers.retain(|h| {
+    let mut handlers = std::mem::take(&mut plan.handlers);
+    handlers.retain(|h| {
         offsets.push(kept);
-        let keep = !inert(h);
+        let keep = !inert(plan, h);
         kept += u32::from(keep);
         keep
     });
+    plan.handlers = handlers;
     offsets.push(kept);
     for node in plan.nodes.to_mut() {
         let range = &mut node.handlers;
