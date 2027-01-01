@@ -192,10 +192,26 @@ fn sites<'a>(plan: &'a exact_plan::Plan) -> impl Iterator<Item = (usize, NodesRo
 pub(crate) type Facts = (bool, bool);
 
 pub(crate) fn facts(plan: &Plan) -> Facts {
-    *plan.facts.view.page_scroll.get_or_init(|| {
-        let headed = |(site, node)| header(plan, site, &node).is_some();
-        (sites(plan).next().is_some(), sites(plan).any(headed))
-    })
+    *plan
+        .facts
+        .view
+        .page_scroll
+        .get_or_init(|| detect(plan, &Sheet::default()))
+}
+
+fn detect(plan: &Plan, pointer: &Sheet) -> Facts {
+    let headed = |(site, node)| header(plan, pointer, site, &node).is_some();
+    (sites(plan).next().is_some(), sites(plan).any(headed))
+}
+
+/// A media rule can show a header even when the plan's default hides it.
+pub(crate) fn media_headers(plan: &Plan, pointer: &Sheet) {
+    if !pointer.css.is_empty() {
+        plan.facts
+            .view
+            .page_scroll
+            .get_or_init(|| detect(plan, pointer));
+    }
 }
 
 pub(crate) fn selected(plan: &Plan) -> bool {
@@ -324,15 +340,14 @@ fn blocks(plan: &Plan) -> bool {
 
 /// The values that a box's `display` can have, or none when the build cannot list them.
 fn displays(plan: &Plan, at: usize) -> Option<Vec<String>> {
-    let Some(binding) = first_style(plan, &plan.node(NodesId(at as u32)), StyleId::Display) else {
+    let node = plan.node(NodesId(at as u32));
+    let Some(binding) = crate::mode::style(plan, &node, StyleId::Display) else {
         return Some(Vec::new());
     };
     let mut found = Vec::new();
-    let mut read = |value: &Value| Some(found.push(value.as_str()?.to_owned()));
-    match scalar_literal(plan, binding.expr) {
-        Some(value) => read(&value)?,
-        None => exact_core_plan::binding_closed_values(plan, &binding, |value| read(&value))?,
-    }
+    exact_core_plan::binding_closed_values(plan, &binding, |value| {
+        Some(found.push(value.as_str()?.to_owned()))
+    })?;
     Some(found)
 }
 
@@ -393,11 +408,41 @@ pub(crate) fn embed_bar(plan: &Plan) -> String {
     optional(headed(plan), || presented(plan, bar))
 }
 
-/// A box that is always fixed to the window. It takes no space beside the page.
-fn pinned(plan: &Plan, node: &NodesRow) -> bool {
-    first_style(plan, node, StyleId::PositionType)
-        .and_then(|b| scalar_literal(plan, b.expr))
-        .is_some_and(|v| v.as_str() == Some("fixed"))
+/// A media rule can override the value baked into the plan. Otherwise the last
+/// binding includes both the class and any override on the element.
+fn always(
+    plan: &Plan,
+    pointer: &Sheet,
+    site: usize,
+    node: &NodesRow,
+    id: StyleId,
+    words: &[&str],
+) -> bool {
+    if pointer.style(site as u32, id) {
+        return false;
+    }
+    let Some(binding) = crate::mode::style(plan, node, id) else {
+        return false;
+    };
+    exact_core_plan::binding_closed_values(plan, &binding, |v| {
+        words.contains(&v.as_str()?).then_some(())
+    })
+    .is_some()
+}
+
+fn hidden(plan: &Plan, pointer: &Sheet, site: usize, node: &NodesRow) -> bool {
+    always(plan, pointer, site, node, StyleId::Display, &["none"])
+}
+
+fn out_of_flow(plan: &Plan, pointer: &Sheet, site: usize, node: &NodesRow) -> bool {
+    always(
+        plan,
+        pointer,
+        site,
+        node,
+        StyleId::PositionType,
+        &["absolute", "fixed"],
+    )
 }
 
 fn says_header(plan: &Plan, node: &NodesRow) -> bool {
@@ -437,11 +482,7 @@ pub(crate) fn events(
     })
 }
 
-fn is_header(plan: &Plan, node: &NodesRow) -> bool {
-    !pinned(plan, node) && says_header(plan, node)
-}
-
-fn header(plan: &Plan, site: usize, node: &NodesRow) -> Option<usize> {
+fn header(plan: &Plan, pointer: &Sheet, site: usize, node: &NodesRow) -> Option<usize> {
     let owner = parent(plan, node)?;
     plan.nodes
         .iter()
@@ -449,7 +490,9 @@ fn header(plan: &Plan, site: usize, node: &NodesRow) -> Option<usize> {
         .take(site)
         .find_map(|(at, bar)| {
             (parent(plan, &bar) == Some(owner)
-                && is_header(plan, &bar)
+                && says_header(plan, &bar)
+                && !hidden(plan, pointer, at, &bar)
+                && !out_of_flow(plan, pointer, at, &bar)
                 && !exclusive(plan, node.arm, bar.arm))
             .then_some(at)
         })
@@ -525,61 +568,137 @@ pub(crate) fn admit(plan: &Plan, census: &mut Census, standalone: bool, snapshot
     }
 }
 
-/// The styles of a box around the page whose value `check` reads.
-const READ: [StyleId; 12] = [
-    StyleId::Width,
-    StyleId::Height,
-    StyleId::MaxHeight,
-    StyleId::Display,
-    StyleId::FlexDirection,
-    StyleId::OverflowX,
-    StyleId::OverflowY,
-    StyleId::PositionType,
-    StyleId::Top,
-    StyleId::Right,
-    StyleId::Bottom,
-    StyleId::Left,
-];
+enum AncestorStyle {
+    Allowed,
+    ZeroOrCentred,
+    Keyframes,
+    Refused,
+}
 
-/// The styles that a box around the page can have with any value: they change neither the page's
-/// height nor where a bar can stay.
-fn free(id: StyleId) -> bool {
+/// Classify every style in the schema. Text can reflow inside the page, but the boxes
+/// around it must grow with it and leave fixed descendants relative to the viewport.
+fn ancestor_style(id: StyleId) -> AncestorStyle {
+    use AncestorStyle::*;
     use StyleId::*;
-    matches!(
-        id,
-        MaxWidth
-            | MinHeight
-            | FlexGrow
-            | FlexShrink
-            | FlexBasis
-            | BoxSizing
-            | PaddingLeft
-            | PaddingRight
-            | RowGap
-            | ColumnGap
-            | JustifyContent
-            | AlignItems
-            | AlignSelf
-            | Direction
-            | ZIndex
-            | PointerEvents
-            | BackgroundColor
-            | BackgroundImage
-            | TextColor
-            | Opacity
-            | ColorScheme
-            | AccentColor
-            | FontFamily
-            | FontSize
-            | FontStyle
-            | FontWeight
-            | LetterSpacing
-            | LineHeight
-            | TextAlign
-            | Transition
-            | Animation
-            | Mode
-    )
+    match id {
+        // Checked by value in `check`.
+        Width | Height | MaxHeight | Display | FlexDirection | OverflowX | OverflowY
+        | PositionType | Top | Right | Bottom | Left => Allowed,
+
+        // A zero margin takes no space. A zero scale still transforms the box.
+        Order | MinWidth | PaddingTop | PaddingBottom | MarginLeft | MarginRight | MarginTop
+        | MarginBottom | MarginInlineStart | MarginInlineEnd | BorderWidthTop
+        | BorderWidthRight | BorderWidthBottom | BorderWidthLeft => ZeroOrCentred,
+
+        // A solid border with no declared width still gets the browser's medium width.
+        BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft => Refused,
+        FlexWrap | AspectRatio | WritingMode | Resize | Zoom => Refused,
+        ColumnCount
+        | ColumnWidth
+        | LineClamp
+        | ContentVisibility
+        | ContainIntrinsicHeight
+        | ViewThatFits => Refused,
+        InsetBlockStart | InsetBlockEnd | InsetInlineStart | InsetInlineEnd | PositionArea
+        | PositionTryFallbacks | WrapFlow | ShapeOutside | ShapeMargin | LocalInsetTop
+        | LocalInsetRight | LocalInsetBottom | LocalInsetLeft => Refused,
+        ClipPath | MaskImage | SvgMask | Filter | BackdropFilter | Perspective => Refused,
+        Transform | Translate | TranslatePercent | TranslateZ | Rotate | RotateAxis | Scale
+        | PressScale | TranslateVelocity | LayoutTransition => Refused,
+
+        // The page rules set the box size and flex. Inline padding stays inside its width.
+        MinHeight | MaxWidth | BoxSizing | FlexGrow | FlexShrink | FlexBasis | PaddingLeft
+        | PaddingRight | PaddingInlineStart | PaddingInlineEnd => Allowed,
+        RowGap | ColumnGap | JustifyContent | AlignItems | AlignSelf | AlignContent
+        | JustifyItems | Direction => Allowed,
+        GridAutoFlow | GridTemplateColumns | GridTemplateRows | GridColumn | GridRow => Allowed,
+
+        BackgroundColor | BackgroundImage | BackgroundClip | BackgroundAttachment => Allowed,
+        BoxShadow => Allowed,
+        BorderRadiusTopLeft
+        | BorderRadiusTopRight
+        | BorderRadiusBottomRight
+        | BorderRadiusBottomLeft => Allowed,
+        BorderColorTop | BorderColorRight | BorderColorBottom | BorderColorLeft | CornerShape => {
+            Allowed
+        }
+        OutlineStyle | OutlineWidth | OutlineColor | OutlineOffset => Allowed,
+        ColorScheme | AccentColor | Opacity | Visibility | ZIndex | MixBlendMode | Isolation
+        | ImageRendering | DynamicRangeLimit | ObjectFit => Allowed,
+        TransformOrigin | TransformBox | PerspectiveOrigin | BackfaceVisibility => Allowed,
+
+        TextColor | FontSize | FontWeight | FontStyle | FontFamily | FontStretch
+        | FontSmoothing => Allowed,
+        FontVariantNumeric
+        | FontVariantLigatures
+        | FontVariantCaps
+        | FontFeatureSettings
+        | FontVariationSettings
+        | FontOpticalSizing => Allowed,
+        TextAlign | LineHeight | LetterSpacing => Allowed,
+        TextDecorationLine | TextDecorationColor | TextUnderlineOffset | TextStrokeWidth
+        | TextStrokeColor | TextShadow | TextTransform | TextIndent | TextOverflow
+        | TextWrapStyle => Allowed,
+        WhiteSpace | OverflowWrap | Hyphens | TextBoxTrim | TextBoxEdge | VerticalAlign
+        | BaselineShift | Fit => Allowed,
+        Widows | Orphans | BreakBefore | BreakAfter | BreakInside => Allowed,
+        ColumnFill | ColumnRuleWidth | ColumnRuleStyle | ColumnRuleColor | BorderSpacing => Allowed,
+
+        Animation | ExitAnimation => Keyframes,
+        Transition | AnimationStartTime | AnimationTimeline | AnimationRange | AnimationTrigger
+        | DragTimeline | TimelineScope | InterpolateSize => Allowed,
+        ScrollTimelineName | ScrollTimelineAxis | ViewTimelineName | ViewTimelineAxis
+        | ViewTimelineInset => Allowed,
+        ScrollBehavior | ScrollbarWidth => Allowed,
+        ScrollSnapType | ScrollSnapAlign | ScrollSnapStop => Allowed,
+        ScrollPaddingTop | ScrollPaddingRight | ScrollPaddingBottom | ScrollPaddingLeft => Allowed,
+        ScrollMarginTop | ScrollMarginRight | ScrollMarginBottom | ScrollMarginLeft
+        | OverscrollBehaviorX | OverscrollBehaviorY => Allowed,
+
+        Cursor | PointerEvents | UserSelect | TouchAction | TouchCallout | CaretColor
+        | PlaceholderColor | FieldSizing | Appearance => Allowed,
+        PressOpacity | PressOpacityTo | PressBackgroundColor | PressColor | PressCursor => Allowed,
+        HitSlopTop | HitSlopRight | HitSlopBottom | HitSlopLeft => Allowed,
+
+        Fill | Stroke | StrokeWidth | StrokeLinecap | StrokeLinejoin | StrokeMiterlimit
+        | StrokeDasharray | StrokeDashoffset | FillOpacity | StrokeOpacity | FillRule => Allowed,
+        Cx | Cy | R | X | Y | Rx | Ry => Allowed,
+        VectorEffect | StopColor | StopOpacity | PaintOrder => Allowed,
+        ClipRule | TextAnchor | DominantBaseline | MarkerStart | MarkerMid | MarkerEnd => Allowed,
+        MaskType | FloodColor | FloodOpacity | LightingColor | ColorInterpolationFilters => Allowed,
+
+        Mode | SafeArea | TintColor | TintAdjustment | GlassTint | ControlSize
+        | ControlCornerStyle => Allowed,
+        PressHaptic
+        | ContentTransition
+        | ScrollEdgeEffect
+        | ScrollEdgeEffectHidden
+        | HoverEffect => Allowed,
+        SmartInvert | AllowsTightening | MaxTextSize => Allowed,
+        SymbolRendering | SymbolPalette | SymbolValue | SymbolEffect | SymbolVariant
+        | SymbolScale => Allowed,
+        SymbolVariableValueMode | SymbolColorRenderingMode => Allowed,
+    }
+}
+
+/// An animation can give even an otherwise plain box a transform.
+fn paint_only(plan: &Plan, binding: &BindingsRow) -> bool {
+    use exact_motion::Property::*;
+    let frames = exact_plan_kernel_helpers::bridge::keyframes(plan);
+    exact_core_plan::binding_closed_values(plan, binding, |value| {
+        let mut list = exact_motion::Animations::parse(value.as_str()?).ok()?;
+        frames.resolve(&mut list);
+        let transformed = list
+            .0
+            .iter()
+            .any(|a| a.keyframes.transforms().next().is_some());
+        let moves = list
+            .properties()
+            .iter()
+            .any(|p| matches!(p, Translate | Scale | Rotate | Height));
+        (!transformed && !moves).then_some(())
+    })
+    .is_some()
 }
 
 fn percent(plan: &Plan, binding: &BindingsRow) -> bool {
@@ -626,12 +745,76 @@ fn within(
     calls.any(|call| within(plan, site, call.parent, call.arm, deep))
 }
 
+fn check_siblings(
+    plan: &Plan,
+    pointer: &Sheet,
+    id: NodesId,
+    child: &(usize, NodesRow),
+    bar: Option<usize>,
+) -> Result<(), (usize, String)> {
+    let check_sibling = |other: usize, sibling: &NodesRow, separate: bool| {
+        if hidden(plan, pointer, other, sibling)
+            || crate::routes::dialog_or_popover(plan, other)
+            || sibling.node_type == NodeType::Head as u8
+        {
+            return Ok(());
+        }
+        let outside = out_of_flow(plan, pointer, other, sibling);
+        if !outside && !separate {
+            return Err((other, BESIDE.to_owned()));
+        }
+        if outside && headed(plan) && says_header(plan, sibling) {
+            return Err((other, "one rule keeps the headers of all pages at the top. Write `position=\"fixed\"` on the `header` of each page, or on none".to_owned()));
+        }
+        Ok(())
+    };
+    for (other, sibling) in plan.nodes.iter().enumerate() {
+        if other == child.0 || Some(other) == bar || parent(plan, &sibling) != Some(id) {
+            continue;
+        }
+        let separate = exclusive(plan, child.1.arm, sibling.arm)
+            || crate::routes::split::pane(plan, other) && crate::routes::split::pane(plan, child.0)
+            || crate::output::is_tabpanel(plan, other) && crate::output::is_tabpanel(plan, child.0);
+        check_sibling(other, &sibling, separate)?;
+    }
+    // A call has no box. Check every root a shared body can put beside the page.
+    let mut arms: Vec<_> = plan
+        .component_uses
+        .iter()
+        .filter(|call| {
+            dom_parent(plan, call.parent, call.arm) == Some(id)
+                && !exclusive(plan, child.1.arm, call.arm)
+        })
+        .map(|call| plan.component_def(call.def).arm)
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(arm) = arms.pop() {
+        if !seen.insert(arm) {
+            continue;
+        }
+        let arm = Some(arm);
+        for (other, sibling) in plan.nodes_at(None, arm) {
+            check_sibling(other, &sibling, false)?;
+        }
+        for (_, region) in plan.regions_at(None, arm) {
+            arms.extend(region.arms.iter());
+        }
+        for (_, call) in plan.uses_at(None, arm) {
+            arms.push(plan.component_def(call.def).arm);
+        }
+        if plan.slots_at(None, arm).next().is_some() {
+            return Err((id.0 as usize, BESIDE.to_owned()));
+        }
+    }
+    Ok(())
+}
+
 fn check(plan: &Plan, pointer: &Sheet, site: usize) -> Result<(), (usize, String)> {
     use StyleId::*;
     let node = &plan.node(NodesId(site as u32));
     // A style that depends on the pointer has a media rule and no single value.
     let style = |at: usize, id| {
-        first_style(plan, &plan.node(NodesId(at as u32)), id)
+        crate::mode::style(plan, &plan.node(NodesId(at as u32)), id)
             .map(|b| scalar_literal(plan, b.expr).filter(|_| !pointer.style(at as u32, id)))
     };
     let word = |at: usize, id, words: &[&str]| match style(at, id) {
@@ -722,7 +905,7 @@ fn check(plan: &Plan, pointer: &Sheet, site: usize) -> Result<(), (usize, String
     {
         return refuse(site, "a `modal` route, `navigationSplit` or `navigationDetent` can show two visits at once. The window can scroll only one. Write `document=false` to scroll each box");
     }
-    let bar = header(plan, site, node);
+    let bar = header(plan, pointer, site, node);
     if let Some(at) = bar.filter(|&at| placed(at, &[Order])) {
         return refuse(
             at,
@@ -762,39 +945,40 @@ fn check(plan: &Plan, pointer: &Sheet, site: usize) -> Result<(), (usize, String
                 "a box around the page's scroller stacks its header and the page: write `column`",
             );
         }
-        let bare = bindings(plan, &owner)
+        let looks = plan
+            .looks
+            .iter()
+            .filter(|look| look.node == id)
+            .flat_map(|look| look.bindings.iter().map(|binding| plan.binding(binding)));
+        let blocked = bindings(plan, &owner)
+            .chain(looks)
             .filter(|b| b.kind == BindingKind::Style)
-            .filter_map(|b| StyleId::from_bit(b.id.into()))
-            .all(|id| free(id) || READ.contains(&id) || centred(at, id) || zero(at, id));
-        if !bare || !word(at, OverflowX, &["visible"]) || !word(at, OverflowY, &["visible"]) {
-            return refuse(at, "a box around the page's scroller has only width, colour, text style, inline padding and `auto` margins, and no block padding, border, overflow or transform: move the other styles into the scroller");
+            .find_map(|b| {
+                let id = StyleId::from_bit(b.id.into()).expect("validated style");
+                let allowed = match ancestor_style(id) {
+                    AncestorStyle::Allowed => true,
+                    AncestorStyle::ZeroOrCentred => centred(at, id) || zero(at, id),
+                    AncestorStyle::Keyframes => {
+                        !pointer.style(at as u32, id) && paint_only(plan, &b)
+                    }
+                    AncestorStyle::Refused => false,
+                };
+                (!allowed).then_some(id)
+            });
+        let overflow = [OverflowX, OverflowY]
+            .into_iter()
+            .find(|&id| !word(at, id, &["visible"]));
+        if let Some(id) = blocked.or(overflow) {
+            use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
+            let name = STYLE_NAMES
+                .iter()
+                .find_map(|(name, _, target)| {
+                    matches!(target, AttrTarget::Styles([row]) if *row == id).then_some(*name)
+                })
+                .unwrap_or_else(|| id.name());
+            return refuse(at, &format!("a box around the page's scroller must grow with it and keep its bars in place. Remove `{name}` from that box or move it into the scroller"));
         }
-        for (other, sibling) in plan.nodes.iter().enumerate() {
-            if other == child.0 || Some(other) == bar || parent(plan, &sibling) != Some(id) {
-                continue;
-            }
-            let fixed = pinned(plan, &sibling);
-            if fixed && headed(plan) && says_header(plan, &sibling) {
-                return refuse(other, "one rule keeps the headers of all pages at the top: write `position=\"fixed\"` on the `header` of each page, or on none");
-            }
-            let apart = fixed
-                || exclusive(plan, child.1.arm, sibling.arm)
-                || pane(other) && pane(child.0)
-                || panel(other) && panel(child.0)
-                || crate::routes::dialog_or_popover(plan, other)
-                || sibling.node_type == NodeType::Head as u8;
-            if !apart {
-                return refuse(other, BESIDE);
-            }
-        }
-        // A header is never in a body that calls share.
-        let mut calls = plan.component_uses.iter();
-        if calls.any(|call| {
-            dom_parent(plan, call.parent, call.arm) == Some(id)
-                && !exclusive(plan, child.1.arm, call.arm)
-        }) {
-            return refuse(at, BESIDE);
-        }
+        check_siblings(plan, pointer, id, &child, bar)?;
         child = (at, owner);
     }
     // The covered one of two mounted visits may not stay in the flow, so the build must know them.
@@ -817,8 +1001,11 @@ fn check(plan: &Plan, pointer: &Sheet, site: usize) -> Result<(), (usize, String
             return refuse(at, "the page is as tall as its content, so a height in percent has nothing to measure: use `100dvh` or no height");
         }
         let stuck = bar.is_some()
-            && !pinned(plan, &inner)
-            && !word(at, PositionType, &["static", "relative", "absolute"])
+            && !word(
+                at,
+                PositionType,
+                &["static", "relative", "absolute", "fixed"],
+            )
             && placed(at, &[Top, InsetBlockStart])
             && within(plan, site, inner.parent, inner.arm, true);
         if stuck {

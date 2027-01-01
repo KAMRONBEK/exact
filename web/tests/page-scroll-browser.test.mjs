@@ -10,6 +10,62 @@ modalLiveRows({publish, published, test});
 const frames = page => page.evaluate(() => new Promise(done =>
   requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
 
+const shell = `routes nav:
+  home "/" render=build
+  detail "/detail" render=build
+  notfound render=build
+
+style Hidden:
+  display="none"
+
+keyframes grow:
+  from scale=0.5
+  to scale=1
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    view navigationKey=\`\${top(nav).id}\` navigate=follow:
+      view width="100%" position="relative" outline="none" -webkit-font-smoothing="antialiased" timeline-scope="--drawer":
+        row role="tablist" class=Hidden testId="tabs"
+        if top(nav).name == "home":
+          scroll document width="100%" height="100dvh" testId="page":
+            link "Detail" href="/detail" position="sticky" top=0 testId="pin"
+            scroll width=100 height=100 scroll-timeline-name="--drawer" testId="drawer":
+              view height=400
+            view height=2800
+          view position="fixed" bottom=0 width=100 height=10 animation="grow 1s linear both" animation-timeline="--drawer" testId="bar"
+        else:
+          scroll document width="100%" height="100dvh":
+            text "Detail page"
+`;
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`document scrolling preserves a scoped timeline and a sticky link in ${engine}`,
+    'page-shell', shell, '/', async page => {
+      expect(await page.getByTestId('tabs').evaluate(node => node.getClientRects().length)).toBe(0);
+      // Only the scope on the outer box connects the drawer to the bar beside the page.
+      for (const [y, width] of [[0, 50], [150, 75], [300, 100]]) {
+        await page.getByTestId('drawer').evaluate((node, y) => { node.scrollTop = y; }, y);
+        await frames(page);
+        expect((await page.getByTestId('bar').boundingBox()).width).toBeCloseTo(width, 1);
+      }
+      const atHome = async () => {
+        await page.waitForFunction(() => scrollY === 900);
+        expect(await page.getByTestId('page').evaluate(node => node.scrollTop)).toBe(0);
+        expect((await page.getByTestId('pin').boundingBox()).y).toBe(0);
+      };
+      await page.evaluate(() => scrollTo(0, 900));
+      await atHome();
+      await page.getByTestId('pin').click();
+      await page.getByText('Detail page').waitFor();
+      await page.waitForFunction(() => scrollY === 0);
+      await page.goBack();
+      await atHome();
+    }, [], {}, engine);
+}
+
 // The rows that the page shows, the ones it holds, and what the window shows by its own numbers.
 const reading = page => page.evaluate(() => {
   const root = document.querySelector('#host')?.shadowRoot ?? document;

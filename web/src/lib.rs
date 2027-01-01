@@ -377,6 +377,7 @@ fn prepare_inner(
     let locations = routes::CheckedLocations::new(&location_rows);
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
+    page_scroll::media_headers(&plan, &census.pointer);
     plan.event_fields = Some(map.event_fields());
     plan.expansions = Some(&expansions);
     plan.moved = Some(&moved);

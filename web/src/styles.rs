@@ -846,6 +846,11 @@ pub(crate) fn own_declaration(
         return Ok(format!("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:{text};"));
     }
     let mut css = format!("{}:{text};", css_name(id));
+    // A sticky box stays in view at many offsets. Restoring its child as a scroll
+    // anchor on Back can take the window to the box's original place in the page.
+    if id == StyleId::PositionType && text == "sticky" && crate::page_scroll::selected(plan) {
+        css.push_str("overflow-anchor:none;");
+    }
     crate::motion::drags::declare(plan, style, id, &mut css);
     if id == StyleId::PositionArea && crate::css_sheet::named_positions(plan) {
         css.push_str(&format!("--exact-area:{text};"));
