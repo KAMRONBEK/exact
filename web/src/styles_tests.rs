@@ -337,7 +337,7 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
                     _ => "circle",
                 };
                 if matches!(case.style, StyleId::StopColor | StyleId::StopOpacity) {
-                    source.push_str(&format!("      svg width=200 height=120\n        defs\n          linearGradient id=\"target\"\n            {tag} {attr} testId=\"c{index}\"\n"));
+                    source.push_str(&format!("      svg width=200 height=120\n        defs\n          linearGradient\n            {tag} {attr} testId=\"c{index}\"\n"));
                 } else {
                     source.push_str(&format!("      svg width=200 height=120\n        {tag} {attr} testId=\"c{index}\"\n"));
                 }
