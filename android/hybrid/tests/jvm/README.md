@@ -13,6 +13,12 @@ cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --ex
 
 The native thread must find `AppOnlySecret` through the app class loader. Keep its classes off the system class path. The Rust pan tests check which code the build selects and which event numbers it sends. The full Kotlin test checks which node receives each movement, release and cancellation.
 
+## Image cache after a scroll
+
+The full Kotlin command above runs `ImageRoomTest`. Its page has 20 pictures and room for eight decoded images. With four pictures per screen, the cache starts with pictures 1 through 8. After a jump to the last picture it must hold 13 through 20 without another download.
+
+When debugging a partial set, check which requests are still in flight. A batch reports the pictures that just arrived. Other decoders may still be working. The test drains the batches and waits for the requests to finish before checking the cache.
+
 ## Socket tests
 
 Run the compiled app code and declared stream tests from the repository root with JDK 17 or newer, Kotlin and the Android SDK installed.
