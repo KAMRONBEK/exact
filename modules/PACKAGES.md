@@ -2653,8 +2653,10 @@ To talk to a device that you found, call a function in `app.ts` that requests
 a device on the local
 network](../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network).
 A device that speaks something other than HTTP needs an [app-owned
-module](AUTHORING.md). On Linux every device does, because an app there cannot
-use `exact:http` beside a package.
+module](AUTHORING.md). On Linux, `app.ts` can use `exact:http` beside a package
+only in an app with
+[`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux). Without
+it, every device needs an app-owned module there.
 
 In `app.test.contract`, send the services with `answer events`.
 

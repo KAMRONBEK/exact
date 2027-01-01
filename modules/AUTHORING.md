@@ -5070,9 +5070,16 @@ adds it. Declare this one in the manifest of the module `glance` and in the app'
 </service>
 ```
 
-A library can write `tools:node="merge"`, which is the default, and
-`tools:ignore` and `tools:targetApi`, which only lint reads. The build refuses
-any other `tools:` attribute of a library and names its element.
+On an element that needs your approval, a library can write
+`tools:node="merge"`, which is the default, and `tools:ignore` and
+`tools:targetApi`, which only lint reads. A library can also mark a permission
+for removal with a `<uses-permission>` that has only `android:name` and
+`tools:node="remove"`, besides those lint attributes. Exact ignores that
+marker. If another library requests the same permission, you still approve or
+remove that request.
+
+If you keep an element with any other `tools:` attribute, the build refuses it
+and names the element.
 
 AndroidX declares a permission under `${applicationId}` with the protection
 level `signature`. Only your app can hold it. Copy the `<permission>` element.

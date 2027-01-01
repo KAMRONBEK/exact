@@ -975,7 +975,11 @@ component Status(value: string):
 
 You can also call `pending(latest)`, `failed(latest)`, `failure(latest)` or `current(latest)` in `Details`. A `slot` binding can supply the resource just as `provide` does. A state, a derive or a computed argument supplies only a value. To offer a retry, declare the action that calls `refresh order` in `App` and pass the action to the child.
 
-For a ticket order, `mutation bought as shape Order keep 5m closes shop.close within 30d` keeps the request of `send bought = shop.buy("ticket")` for five minutes. Both sources use `{operation}` in an address or a header. A source parameter named `operation` keeps its ordinary meaning; that source cannot serve or close a kept mutation. Otherwise `{operation}` is filled by the engine. When no authored declaration named `operation` is in scope, `operation(bought)` reads an option of `{id: string, since: number, attempts: number, state: enum<"waiting", "sending", "checking", "closing", "lost">}` from an ordinary hidden slot. An owner of `none` or `""` means nobody is signed in and is an owner of its own: its operations are not shown to a person who signs in, nor theirs to it. Every target currently refuses kept mutations with `lower-keep-target` until its runtime supports them.
+For a ticket order, `mutation bought as shape Order keep 5m closes shop.close within 30d` keeps the request of `send bought = shop.buy("ticket")` for five minutes. Both sources use `{operation}` in an address or a header. A source parameter named `operation` keeps its ordinary meaning; that source cannot serve or close a kept mutation. Otherwise `{operation}` is filled by the engine. When no authored declaration named `operation` is in scope, `operation(bought)` reads an option of `{id: string, since: number, attempts: number, state: enum<"waiting", "sending", "checking", "closing", "lost">}` from an ordinary hidden slot. An owner of `none` or `""` means nobody is signed in and is an owner of its own: its operations are not shown to a person who signs in, nor theirs to it.
+
+The web, iOS, macOS, Android, Linux and Windows accept kept mutations, and so does `exact test`. On Linux, an app whose collection has `partition account keep-sealed` cannot use them.
+
+tvOS and terminal apps refuse them with `lower-keep-target`. To clear that refusal, remove `keep` from the mutation and use a source without `{operation}`. A watch app cannot send to a declared source, with or without `keep` (`watch-unanswered`). [Send an order once](orders.md) builds a complete example and explains what `exact dev ios` needs.
 
 For a resource, the web, iOS, macOS and Android store the answers of `keep`. `exact check` accepts `keep` for Linux and Windows too, but an app without `partition account` stores no answers there. On the web only a release build (`exact build web --release`) stores them, and none in an app with an `auth` block.
 
@@ -2084,7 +2088,7 @@ A browser offers Undo only while the field has an edit of its own to undo. When 
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `focus`, `blur` | The control itself | | `FocusEvent` | All five and Windows. On Android, Linux and Windows, only text fields send these events. |
+| `focus`, `blur` | The control itself | | `FocusEvent` | All five and Windows. On Linux and Windows, only text fields send these events. On Android, text fields and a `canvas` or box that takes keys send them. |
 | `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On Android and Linux, listen for focus on text fields. |
 | `accessibilityfocuschange` | Any element | `within: bool` | | iOS. See [when it runs](accessibility.md#know-when-voiceover-is-in-a-group). |
 
@@ -2111,7 +2115,7 @@ On the web, only the nearest listener to the focused control hears `focusin` or 
 
 `target` is the focused control's ID, or `""` if it has none. `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
 
-On Android and Linux, text fields send the focus events. On Linux, the other element can also be a button or another control that has the focus. On Android, it can be a `canvas` or `view` with `tabindex` and `keydown` or `keyup`, an `iframe` or a module’s view.
+On Linux, text fields send the focus events, and the other element can also be a button or another control that has the focus. On Android, text fields send the focus events. A `canvas` or `view` with `tabindex` and a `keydown` or `keyup` handler also sends `focus` and `blur`. A `scroll` does not. The other element can be a text field, a canvas or box that takes keys, an `iframe` or a module’s view.
 
 On Android, a press on a button leaves the focus in the field. [Tab also reaches the buttons and other controls](accessibility.md#focus). When Tab moves the focus between a field and a button or slider, `relatedTarget` is `none`. A tab of a tab bar that Android draws itself is the exception: `relatedTarget` then holds the ID of the tab, if it has one.
 

@@ -88,7 +88,7 @@ component App:
 
 Exact saves the request without encryption: in IndexedDB on the web, and in the app’s private folder on native hosts. Pass a card as the token that the payment provider gives you, never as its number.
 
-`keep` is accepted on web, iOS, macOS, Android, Linux and Windows. All other targets, including tvOS, watchOS and terminal, refuse it. The prebuilt host of `exact dev ios` cannot run it. From a source checkout, `exact dev ios` builds a host for the app; otherwise run `exact build ios`. For a simulator, run `exact build ios --sdk simulator --profile direct`, then install and launch the resulting app with `xcrun simctl`.
+`keep` is accepted on web, iOS, macOS, Android, Linux and Windows. On Linux, an app whose collection has `partition account keep-sealed` cannot use kept mutations. All other targets, including tvOS, watchOS and terminal, refuse `keep`. The prebuilt host of `exact dev ios` cannot run it. From a source checkout, `exact dev ios` builds a host for the app; otherwise run `exact build ios`. For a simulator, run `exact build ios --sdk simulator --profile direct`, then install and launch the resulting app with `xcrun simctl`.
 
 ## What the server does
 

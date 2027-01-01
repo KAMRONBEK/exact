@@ -403,6 +403,16 @@ component App:
       input bind=name placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
 ```
 
+On iOS, a single-line `input` can take a list of placeholders, with the longest first. The field shows the first one that fits its width, or the last one if none fits. It chooses again when its width changes.
+
+```text
+input bind=query aria-label="Search books" placeholder=["Search by title or author", "Search by title", "Search"]
+```
+
+- Write each placeholder as a nonempty string literal without a line break.
+- Use the list on a text `input` in the page, which can have `type="search"`. A `textarea`, an input with `field-sizing="content"`, and a field in a `header`, directly in a bottom toolbar or in an alert dialog take one string.
+- On the web, macOS, Android, Linux and Windows, `exact check` refuses the list, also under `if page.platform == "ios":`. For an app that also runs there, put the field in a component of its own. Write the list in that component's `.ios.contract` file and one string in its `.contract` file, and load it with [`by platform`](contract.md#use-another-file-on-one-platform). A terminal app takes one string too.
+
 Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its top edge, also in a `modal` route, so a row of buttons below the `scroll` stands just above the keys. In an app that reads `keyboardHeight` from `exactViewport()`, a `modal` route keeps its height, and you make that room yourself. The `scroll` moves the focused field up to the middle of the space that is left, or until the form ends. The next field and the button after it then show above the keys, as they do in a phone's browser. In a sheet that grows when its keyboard opens, the field takes its place in the larger space. On Android the `scroll` moves only until the field itself shows, so give the field a `scroll-margin-bottom` as tall as what must stay in view below it. Outside a `scroll`, content that does not fit above the keyboard stays covered.
 
 On iOS, give each editing role a stable name so UIKit can remember the keyboard the user chose. For example, use `input -exact-keyboard-context="word"` and `textarea -exact-keyboard-context="definition"` on every card. Use a nonempty string literal. Keep card text out of the name. Omit the attribute to use the system default. Only text editors on the page can supply a role. Leave it off controls such as date pickers, alert prompts and search fields in system bars.

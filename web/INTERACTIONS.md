@@ -169,7 +169,9 @@ Otherwise, removing or disabling the focused tab moves focus to the next enabled
 
 On the web, macOS, Linux, Windows and Android, a `role="toolbar"` and a `role="grid"` each get [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids). All of them move focus within the group when the focused control is removed or disabled. In a web toolbar with built-in keys, focus moves to the next available control in the previous order, or the preceding one at the end. A new button gets focus only if no previous member is available.
 
-On iPad with a keyboard, a `role="grid"` also gets one Tab stop, arrow keys and focus recovery. Put each line of cells in a `role="row"` and give each cell `role="gridcell"`. iOS refuses `role="toolbar"` unless it has `toolbarPlacement="bottom"`. For a row of buttons in the page, use `role="group"` there. Exact adds no arrow keys to that group.
+On iPad with a keyboard, a `role="toolbar"` and a `role="grid"` also get one Tab stop, arrow keys and focus recovery. In a grid, put each line of cells in a `role="row"` and give each cell `role="gridcell"`.
+
+For a toolbar in the page on iOS, put `role="toolbar"` on a row or column without `toolbarPlacement`, and the press action on each button. The only placement that iOS accepts on a `role="toolbar"` is `toolbarPlacement="bottom"`, for the [native bar at the bottom of a page](../docs/site/pages/navigation.md#put-actions-and-search-at-the-bottom). For a row of buttons without the toolbar keys, use `role="group"`. Exact adds no arrow keys to that group.
 
 On the web, macOS, Linux, Windows and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it other than a text field, turns those keys off. A text field in the group keeps its own keys and Tab stop.
 
