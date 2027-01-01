@@ -308,11 +308,7 @@ pub fn check_ios_bytecode(
         }
         return Ok(());
     };
-    let grants = exact_js_ibex::secret_grants(bytes)
-        .map_err(|e| format!("Cannot verify app.ibc ({e:?}). Recompile the app's TypeScript."))?;
-    if !grants.is_empty() && !manifest.linked_capabilities.contains(SECRET_STORE) {
-        return Err(format!("app.ibc needs exact:secrets. Ship a binary with the Keychain store and copy {SECRET_STORE} from its delivery.json into the update."));
-    }
+    check_ios_secret_store(bytes, &manifest.linked_capabilities)?;
     if let Some(plan) = script_plan {
         check_exports(
             plan,
@@ -320,6 +316,19 @@ pub fn check_ios_bytecode(
             &[],
             manifest.linked_capabilities.contains(SECRET_STORE),
         )?;
+    }
+    Ok(())
+}
+
+/// Check the grants against the archived bootstrap or the signed update manifest.
+pub fn check_ios_secret_store(
+    bytes: &[u8],
+    capabilities: &std::collections::BTreeSet<String>,
+) -> std::result::Result<(), String> {
+    let grants = exact_js_ibex::secret_grants(bytes)
+        .map_err(|e| format!("Cannot verify app.ibc ({e:?}). Recompile the app's TypeScript."))?;
+    if !grants.is_empty() && !capabilities.contains(SECRET_STORE) {
+        return Err(format!("app.ibc needs exact:secrets. Ship a binary with the Keychain store and copy {SECRET_STORE} from its delivery.json into the update."));
     }
     Ok(())
 }

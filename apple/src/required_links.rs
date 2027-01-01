@@ -139,20 +139,58 @@ pub(crate) fn registry_kinds(plan: &Plan) -> impl Iterator<Item = String> {
         .map(|row| format!("registry.{row}"))
 }
 
-/// An account evaluator accepts new bodies, but the archive can omit their readers.
-/// Shared derives only cache results and never change what the plan can run.
+/// Delivery always links paged code, shapes, HTTP rereads and shared answers.
+/// Sharing derives only caches results. Match every field so a new archive
+/// switch requires a decision here, for both the installed app and the record.
+pub(crate) fn account_flags(
+    code: exact_plan::code_links::Archive,
+) -> impl Iterator<Item = (&'static str, bool)> {
+    macro_rules! readers {
+        ($($field:ident => $name:literal),+ $(,)?) => {{
+            let exact_plan::code_links::Archive {
+                paged: _, code_shapes: _, rereads: _, shared_answers: _, shared_derives: _,
+                $($field,)+
+            } = code;
+            [$( (concat!("archive.", $name), $field) ),+].into_iter()
+        }};
+    }
+    readers! {
+        scalars => "scalars",
+        dates => "dates",
+        full_dates => "full-dates",
+        file_sizes => "file-sizes",
+        first_day => "first-day",
+        send_keys => "send-keys",
+        action_calls => "action-calls",
+        resource_pages => "resource-pages",
+        defaults => "defaults",
+        functions => "functions",
+        live => "live",
+        timeouts => "timeouts",
+        locale_choice => "locale-choice",
+        route_results => "route-results",
+        skipped_lists => "skipped-lists",
+        run_room => "run-room",
+        font_leading => "font-leading",
+        text_language => "text-language",
+        text_size_limit => "text-size-limit",
+        decoration_ink => "decoration-ink",
+        numerals => "numerals",
+        accent_roles => "accent-roles",
+        theme_modes => "theme-modes",
+        dials => "dials",
+        confirm_leave => "confirm-leave",
+        visit_visible => "visit-visible",
+        visit_status => "visit-status",
+        swipe_groups => "swipe-groups",
+        pointer_capture => "pointer-capture",
+        bottom_bar => "bottom-bar",
+        fenced_sends => "fenced-sends",
+    }
+}
+
 pub(crate) fn account_readers(
     code: exact_plan::code_links::Archive,
-) -> impl Iterator<Item = String> {
-    [
-        (code.scalars, "scalars"),
-        (code.dates, "dates"),
-        (code.full_dates, "full-dates"),
-        (code.file_sizes, "file-sizes"),
-        (code.first_day, "first-day"),
-        (code.send_keys, "send-keys"),
-        (code.action_calls, "action-calls"),
-    ]
-    .into_iter()
-    .filter_map(|(needed, name)| needed.then(|| format!("archive.{name}")))
+) -> impl Iterator<Item = &'static str> {
+    account_flags(code).filter_map(|(name, needed)| needed.then_some(name))
 }

@@ -15,7 +15,7 @@ pub struct LinkedValues {
     #[serde(default)]
     pub native_controls: bool,
     pub styles: Vec<String>,
-    /// The names of the style readers that the recording linker knew. Older records omit them.
+    /// The style or account archive readers the linker knew how to name.
     #[serde(default)]
     pub readers: Vec<String>,
     /// A fixed evaluator records these beside its bodies. Older records omit the list.
@@ -41,11 +41,14 @@ fn account_kinds(plan: &exact_plan::Plan, any: bool) -> std::result::Result<Vec<
     let mut kinds = exact_core_link::kinds(plan)?;
     kinds.extend(crate::selection::registry_kinds(plan));
     let code = exact_core_link::archive_code(plan);
-    kinds.extend(crate::selection::account_readers(if any {
-        code.with_any_expression()
-    } else {
-        code
-    }));
+    kinds.extend(
+        crate::selection::account_readers(if any {
+            code.with_any_expression()
+        } else {
+            code
+        })
+        .map(String::from),
+    );
     kinds.sort_unstable();
     Ok(kinds)
 }
@@ -57,7 +60,9 @@ impl LinkedValues {
             native_controls: true,
             bodies: Vec::new(),
             styles: Vec::new(),
-            readers: Vec::new(),
+            readers: crate::selection::account_flags(Default::default())
+                .map(|(name, _)| name.to_owned())
+                .collect(),
             kinds: None,
             any_expression: Some(AnyExpression {
                 instructions: exact_core_link::Reach::instructions(plan),
@@ -384,6 +389,20 @@ impl BuildRecord {
             exact_core_link::kinds(plan)?
         };
         kinds.retain(|kind| own.binary_search(kind).is_err());
+        if self.links.account && !kinds.is_empty() {
+            // The first account records listed only expression readers.
+            let legacy = exact_plan::code_links::Archive::default().with_any_expression();
+            let known = |kind: &String| {
+                !kind.starts_with("archive.")
+                    || self.links.readers.contains(kind)
+                    || (self.links.readers.is_empty()
+                        && crate::selection::account_readers(legacy).any(|name| name == kind))
+            };
+            if !kinds.iter().any(known) {
+                return Err(format!("iOS plan kinds not checked. This older build record cannot establish support for {}. Test the update on that build before publication.",kinds.join(", ")));
+            }
+            kinds.retain(known);
+        }
         if !self.links.native_controls && !kinds.is_empty() {
             let recovered: Vec<_> = recovery
                 .into_iter()

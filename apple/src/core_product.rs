@@ -470,6 +470,20 @@ fn shared_delivery_admits_every_kind_in_the_account_build() {
             .into_iter()
             .map(|row| format!("registry.{row}")))
     );
+
+    use exact_plan::code_links::Archive;
+    let record = exact_apple_tool::build::delivery::LinkedValues::account(&plan, false).unwrap();
+    assert!(record.readers.iter().any(|name| name == "archive.numerals"));
+    for kind in record.readers {
+        let flag = kind.strip_prefix("archive.").unwrap();
+        let code = Archive::parse(&format!("flat+{flag}")).unwrap();
+        assert_eq!(
+            required_links::account_readers(code).collect::<Vec<_>>(),
+            [kind]
+        );
+    }
+    let fixed = Archive::parse("paged+rereads+answers+shared+code-shapes").unwrap();
+    assert_eq!(required_links::account_readers(fixed).next(), None);
 }
 
 #[cfg(all(test, not(exact_core_product)))]
@@ -546,31 +560,41 @@ pub unsafe extern "C" fn exact_apple_check_update(
         } else {
             exact_core_plan::AdmissionHost::UIKit
         };
-        let admitted = links.admit_update::<SESSION_DATA, SESSION_SELECTION>(host, plan)?;
         // Shared archives rely on the Swift host to select views and registry rows.
         if cfg!(all(exact_delivery_check, not(exact_core_product))) && count == 0 {
             return Err("Missing the installed view’s kinds. Rebuild the app.".into());
         }
+        let own = if count == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(kinds, count)
+        };
+        let require = |kind: &str| -> Result<(), String> {
+            if own
+                .split(|&b| b == b' ')
+                .any(|name| name == kind.as_bytes())
+            {
+                Ok(())
+            } else {
+                Err(alloc::format!(
+                    "missing {kind}. Rebuild the app with this feature."
+                ))
+            }
+        };
+        // A compact admission table can omit the name of an unlinked style.
+        #[cfg(all(exact_delivery_check, exact_update_collection))]
+        for kind in required_links::account_readers(exact_core_link::archive_code(plan)) {
+            require(kind)?;
+        }
+        let admitted = links.admit_update::<SESSION_DATA, SESSION_SELECTION>(host, plan)?;
         if !cfg!(exact_check_update) && count != 0 {
-            let own = core::slice::from_raw_parts(kinds, count);
             let needed = exact_core_plan::kinds(plan, &admitted.used);
             #[cfg(all(any(test, exact_delivery_check), not(exact_core_product)))]
             let needed = needed
                 .into_iter()
                 .chain(required_links::registry_kinds(plan));
-            #[cfg(all(exact_delivery_check, exact_update_collection))]
-            let needed = needed.chain(required_links::account_readers(
-                exact_core_link::archive_code(plan),
-            ));
             for kind in needed {
-                if !own
-                    .split(|&b| b == b' ')
-                    .any(|name| name == kind.as_bytes())
-                {
-                    return Err(alloc::format!(
-                        "missing {kind}. Rebuild the app with this feature."
-                    ));
-                }
+                require(&kind)?;
             }
         }
         Ok(())

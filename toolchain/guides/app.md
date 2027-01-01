@@ -828,19 +828,22 @@ named `origin.plan` has the collection format the app needs. Other
 `.plan` files are refused. With `--ios-build`, use `hello.plan` for a
 standalone view and `origin.plan` for an account collection. The account
 check opens the envelope and compares the view, registry entries and
-expression readers with those in the build. For example, an app that
+archive readers with those in the build. For example, an app that
 formats decimal numbers may lack the file size formatter. Build with
 `"expressions": "any"` to include it. Account views read style values
-dynamically.
+dynamically, but a first numeric text transition still needs the
+`archive.numerals` reader. If an older record cannot establish support,
+`ios_kinds.status` reads `not checked` and the message names the reader.
 
 An installed app that loads TypeScript opens `app.ibc` from every update.
 Removing the last call from your source does not change that. The app
 quarantines an update without the file. Include the `app.ibc` of the
-earlier release. Put it beside `app.contract` to have the source check
-verify its imports. With `--ios-build`, the prepared check refuses a
-manifest without the file when the record says that the build loads
-TypeScript. Older records do not say it, and a check without `--ios-build`
-cannot know it.
+earlier release. Put it beside `app.contract` for the source check and
+include it in the update manifest. Both checks require the file when the
+record says the build loads TypeScript. Older records omit that fact.
+For a script that keeps secrets, both checks require
+`host.ios.v1.exact:secrets`. The source check reads the archived
+`delivery.json` and the prepared check reads the manifest.
 
 Run the check for each installed build. When the recorded keys match,
 `result.ios_expressions.status` reads `checked` and `result.ios_styles.status`

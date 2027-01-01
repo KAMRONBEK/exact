@@ -123,9 +123,15 @@ impl Build {
             None
         };
         self.check_script_links(None, script.as_deref())?;
-        self.record.check_sources(&plan, script.as_deref())?;
         let installed: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Restore delivery.json from the selected build ({e})."))?;
+        if let Some(bytes) = script.as_deref() {
+            exact_apple_tool::build::delivery::check_ios_secret_store(
+                bytes,
+                &installed.linked_capabilities,
+            )?;
+        }
+        self.record.check_sources(&plan, script.as_deref())?;
         let needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
         let missing: Vec<_> =
             exact_delivery::missing_capabilities(&needs, &installed.linked_capabilities)
@@ -270,9 +276,6 @@ impl PlanCheck for Build {
         let links = self.check_script_links(route, script);
         let candidate = compared?;
         links?;
-        if self.record.reads_script && script.is_none() {
-            return Err("The selected build opens app.ibc of every update, also when no call is left, but the manifest omits it. Include the app.ibc of the earlier release.".into());
-        }
         self.record.check_sources(&candidate, script)
     }
 }
@@ -281,6 +284,9 @@ impl Build {
     fn check_script_links(&self, route: Option<&str>, script: Option<&[u8]>) -> Result<(), String> {
         if matches!(self.coverage.get(), Coverage::Unchecked) {
             return Ok(());
+        }
+        if self.record.reads_script && script.is_none() {
+            return Err("The selected build opens app.ibc even after the last scripted call is removed. Put the previous release’s app.ibc beside app.contract and include it in the update.".into());
         }
         if self.record.compiled_sources.is_none() && exact_apple_tool::build::app_direct(script) {
             let mut notes = self.notes.borrow_mut();

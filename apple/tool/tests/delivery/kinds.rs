@@ -627,6 +627,14 @@ fn account_updates(script: bool) {
         "    column:",
         "    column:\n      input aria-label=\"Name\"",
     ));
+    let tinted = compile(&good.replace(
+        "    column:",
+        "    column:\n      text \"Tint\" accent-color=\"red\" color=\"AccentColor\"",
+    ));
+    let numeric = compile(&good.replace(
+        "    column:",
+        "    column:\n      text \"123\" -exact-content-transition=\"numeric\"",
+    ));
     let base = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -634,7 +642,7 @@ fn account_updates(script: bool) {
         - 120;
     let keys = Keys::new();
     let mut blobs = BTreeMap::new();
-    let [missing, unsupported, matching] = [2, 3, 4].map(|seq| {
+    let [missing, unsupported, tint, digits, matching] = [2, 3, 4, 5, 6].map(|seq| {
         let (file, bytes) = if script {
             let function = if seq == 2 { "label" } else { "heading" };
             let module = format!("export function {function}() {{return 'Updated'}}");
@@ -653,7 +661,12 @@ fn account_updates(script: bool) {
         } else {
             "origin.plan"
         };
-        let candidate = if seq == 3 { &unlinked } else { &next };
+        let candidate = match seq {
+            3 => &unlinked,
+            4 => &tinted,
+            5 => &numeric,
+            _ => &next,
+        };
         let release = keys.release_named(
             seq,
             base + 10 * seq,
@@ -730,22 +743,28 @@ fn account_updates(script: bool) {
         assert!(refusal.contains("export `heading` not found"), "{refusal}");
     }
     journey.stop_pid(first);
-    origin.serve(unsupported.json());
-    let pid = journey.start(&[], &[]);
-    journey.refused(2, None);
-    let refusal = journey.logged_pid(pid, "refused the update");
-    assert!(refusal.contains("node.TextInput"), "{refusal}");
-    journey.stop_pid(pid);
+    for (count, release, reason) in [
+        (2, unsupported, "node.TextInput"),
+        (3, tint, "archive.accent-roles"),
+        (4, digits, "archive.numerals"),
+    ] {
+        origin.serve(release.json());
+        let pid = journey.start(&[], &[]);
+        journey.refused(count, None);
+        let refusal = journey.logged_pid(pid, "refused the update");
+        assert!(refusal.contains(reason), "{refusal}");
+        journey.stop_pid(pid);
+    }
     origin.serve(matching.json());
     let second = journey.start(&[], &[]);
     journey.until("account update selected", 30, |r| {
-        sequence(&r["a"]) == Some(4)
+        sequence(&r["a"]) == Some(6)
     });
     journey.stop_pid(second);
     origin.serve(Vec::new());
     let last = journey.start(&[], &[]);
     journey.until("account update healthy", 60, |r| {
-        sequence(&r["a"]) == Some(4) && blessed(r)
+        sequence(&r["a"]) == Some(6) && blessed(r)
     });
     journey.stop_pid(last);
 }

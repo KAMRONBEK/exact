@@ -43,11 +43,8 @@ export { label };"#;
         .with_secret_grants(&["secret.keep example".into()])
         .bytes;
     let plain = module(&["label"]);
-    let plan = contract::compile(
-        "component App:\n  resource title = label() as shape string\n  view:\n    text title\n",
-    )
-    .unwrap()
-    .encode();
+    let contract = titled_source("label");
+    let plan = titled("label");
     let (mut f, bootstrap) = ios_fixture();
     for (linked, bytes) in [(false, &plain), (false, &kept), (true, &kept)] {
         let mut boot: serde_json::Value = serde_json::from_slice(&bootstrap).unwrap();
@@ -64,22 +61,51 @@ export { label };"#;
                 ("app.ibc", ibc),
             ]
         };
+        let boot = boot.to_string();
         let pair = signed(
             &f,
-            boot.to_string().as_bytes(),
+            boot.as_bytes(),
             &assets(if linked { &kept } else { &plain }),
             &assets(bytes),
         );
-        let out = check(&pair, None);
-        if !linked && bytes == &kept {
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|d| d.message.contains("exact:secrets")),
-                "{out:?}"
-            );
-        } else {
-            assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+        let mut record = release_record(&plan, boot.as_bytes(), true);
+        record.reads_script = true;
+        record.compiled_sources = Some(vec![]);
+        let raw = serde_json::to_vec(&record).unwrap();
+        let verify = |file| {
+            source_check(
+                &raw,
+                boot.as_bytes(),
+                &[
+                    ("app.contract", contract.as_bytes()),
+                    (
+                        "app.json",
+                        br#"{"app":{"id":"org.example.test","name":"Test"}}"#,
+                    ),
+                    file,
+                ],
+            )
+        };
+        let mut checks = vec![check(&pair, None), verify(("app.ibc", bytes.as_slice()))];
+        if bytes == &kept {
+            checks.push(verify((
+                "app.ts",
+                br#"import { read } from "exact:secrets";
+export const grants = "secret.keep example";
+export async function label() { return (await read("example")) ?? ""; }"#,
+            )));
+        }
+        for out in checks {
+            if !linked && bytes == &kept {
+                assert!(
+                    out.findings
+                        .iter()
+                        .any(|d| d.message.contains("exact:secrets")),
+                    "{out:?}"
+                );
+            } else {
+                assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            }
         }
     }
 }
@@ -336,9 +362,8 @@ fn ios_preparation_checks_exports_for_both_plan_names() {
 fn a_build_that_reads_app_ibc_needs_it_after_the_last_call_is_gone() {
     let (f, bootstrap) = ios_fixture();
     let prior = titled("label");
-    let plain = contract::compile("component App:\n  view:\n    text \"Today\"\n")
-        .unwrap()
-        .encode();
+    let source = "component App:\n  view:\n    text \"Today\"\n";
+    let plain = contract::compile(source).unwrap().encode();
     let code = module(&["label"]);
     let mut record = release_record(&prior, &bootstrap, true);
     for (reads, brings) in [(true, false), (true, true), (false, false)] {
@@ -354,12 +379,22 @@ fn a_build_that_reads_app_ibc_needs_it_after_the_last_call_is_gone() {
             ("app.ibc", &code),
         ];
         let pair = signed(&f, &bootstrap, &first, &next);
-        let out = check(&pair, Some(&raw));
+        let mut files = vec![("app.contract", source.as_bytes())];
+        if brings {
+            files.push(("app.ibc", &code));
+        }
+        let prepared = check(&pair, Some(&raw));
+        let from_source = source_check(&raw, &bootstrap, &files);
         if reads && !brings {
-            assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
-            assert!(out.findings[0].message.contains("app.ibc"), "{out:?}");
+            assert_eq!(from_source.verdict, Verdict::Findings, "{from_source:?}");
+            assert_eq!(prepared.verdict, Verdict::Findings, "{prepared:?}");
+            let why = &from_source.findings[0].message;
+            assert!(why.contains("app.ibc beside app.contract"), "{why}");
+            assert!(prepared.findings[0].message.ends_with(why), "{prepared:?}");
         } else {
-            assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            for out in [prepared, from_source] {
+                assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            }
         }
     }
 }
@@ -776,6 +811,18 @@ fn an_account_build_checks_the_plan_inside_the_signed_envelope() {
     let prior = [("evolution.json", STATE), ("origin.plan", &base.envelope)];
     for (element, missing) in [
         ("text \"Updated\"", None),
+        (
+            r#"text "123" -exact-content-transition="numeric""#,
+            Some("archive.numerals"),
+        ),
+        (
+            r#"text "Title" -exact-max-text-size="large""#,
+            Some("archive.text-size-limit"),
+        ),
+        (
+            r#"text "Tint" accent-color="red" color="AccentColor""#,
+            Some("archive.accent-roles"),
+        ),
         ("input aria-label=\"Name\"", Some("node.TextInput")),
         (r#"text formatDate(count, 0, "month")"#, Some("dates")),
         (r#"text formatNumber(count, "file")"#, Some("file-sizes")),
@@ -784,18 +831,38 @@ fn an_account_build_checks_the_plan_inside_the_signed_envelope() {
         let next = compile(&candidate);
         let assets = [("evolution.json", STATE), ("origin.plan", &next.envelope)];
         let pair = signed(&f, &boot, &prior, &assets);
+        let both = |raw: &[u8]| {
+            [
+                check(&pair, Some(raw)),
+                source_check(
+                    raw,
+                    &boot,
+                    &[
+                        ("app.contract", candidate.as_bytes()),
+                        ("app.json", &manifest),
+                    ],
+                ),
+            ]
+        };
+        if missing == Some("archive.numerals") {
+            let mut old: serde_json::Value = serde_json::from_slice(&records[0]).unwrap();
+            old["links"].as_object_mut().unwrap().remove("readers");
+            for out in both(&serde_json::to_vec(&old).unwrap()) {
+                assert_eq!(out.result["ios_kinds"]["status"], "not checked", "{out:?}");
+                assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+                let why = &out.findings[0].message;
+                assert!(
+                    why.contains("not checked") && why.contains("archive.numerals"),
+                    "{why}"
+                );
+                assert!(!why.contains("kind-unlinked"), "{why}");
+            }
+        }
         for (any, raw) in [false, true].into_iter().zip(&records) {
-            let prepared = check(&pair, Some(raw));
-            let from_source = source_check(
-                raw,
-                &boot,
-                &[
-                    ("app.contract", candidate.as_bytes()),
-                    ("app.json", &manifest),
-                ],
-            );
-            for out in [prepared, from_source] {
-                if let Some(kind) = missing.filter(|kind| !any || *kind == "node.TextInput") {
+            for out in both(raw) {
+                if let Some(kind) =
+                    missing.filter(|kind| !any || !matches!(*kind, "dates" | "file-sizes"))
+                {
                     assert_eq!(out.verdict, Verdict::Findings, "{kind}: {out:?}");
                     assert!(out.findings[0].message.contains(kind), "{out:?}");
                 } else {
@@ -875,6 +942,22 @@ export async function label() { return String(cost() + (await fetch("https://api
     let native = source
         .replace("  resource title = label() as shape string\n", "")
         .replace("      text title\n", "");
+    let removed = source_check(
+        &serde_json::to_vec(&record).unwrap(),
+        boot,
+        &[
+            ("app.contract", native.as_bytes()),
+            ("app.rs", library),
+            ("app.ts", ts),
+        ],
+    );
+    assert!(
+        removed
+            .findings
+            .iter()
+            .any(|f| f.message.contains("app.ibc")),
+        "{removed:?}"
+    );
     for (contract, file, body) in [
         (source, "app.ts", ts.as_slice()),
         (&native, "app.ibc", &bytes),
