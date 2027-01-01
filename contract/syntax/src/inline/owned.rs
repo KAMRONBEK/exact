@@ -839,10 +839,23 @@ pub(super) fn lift(
             gate,
             ..r.clone()
         };
+        let mut mounts = shown.clone();
         if let Some(row) = &row {
-            if let Some(message) = row_refusal(r) {
+            if let Some(message) = row_refusal(r, ctx.file) {
                 ctx.refuse("syntax-child-request-place", message, r.span);
                 return None;
+            }
+            // Refresh clears the failure, but only closing the authored gate drops
+            // the second answer. A closed first request has no failure.
+            mounts = lifted.gate.clone();
+            if let Some(name) = r.name.strip_suffix("@else") {
+                let first = &owned[&format!("{name}@first")];
+                lifted.gate = Some(status::status_call(
+                    "failed",
+                    first,
+                    row.each.key.as_ref(),
+                    r.span,
+                ));
             }
             lifted.each = Some(row.each.clone());
             lifted.placeholder = None;
@@ -874,15 +887,15 @@ pub(super) fn lift(
             }
             continue;
         }
-        resources.push(lifted);
+        resources.push((lifted, mounts));
     }
     // A refusal drops the whole use, including its earlier reads.
-    for lifted in resources {
+    for (lifted, mounts) in resources {
         ctx.owned.push(OwnedRow {
             name: lifted.name.clone(),
             component: name.clone(),
             span,
-            shown: shown.clone(),
+            shown: mounts,
         });
         ctx.extra_resources.push(lifted);
     }
@@ -955,8 +968,7 @@ pub(super) fn lift(
     Some(wrappers)
 }
 
-fn row_refusal(r: &ResourceDecl) -> Option<String> {
-    // `x@else` is the second source of `x`, which every row would ask again.
+fn row_refusal(r: &ResourceDecl, file: &File) -> Option<String> {
     let name = r.name.split('@').next().unwrap_or(&r.name);
     if device_fact(r) {
         return Some(format!(
@@ -969,18 +981,26 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
             "Row resource `{name}` cannot use `with`. Pass the context in the source call so it identifies the answer."
         ));
     }
-    if r.keep
-        || r.pages.is_some()
-        || r.name != name
-        || r.placeholder
-            .as_ref()
-            .is_some_and(|p| p.source != "empty" || !p.args.is_empty())
-    {
+    if r.keep {
         return Some(format!(
-            "Declare row resource `{name}` without `keep`, `pages` or a custom placeholder. Each key starts with the shape's empty value."
+            "Remove `keep` from row resource `{name}`. Each key starts a fresh read."
         ));
     }
-    None
+    if r.pages.is_some() {
+        return Some(format!(
+            "Move paginated resource `{name}` to the root and pass its pages to the row."
+        ));
+    }
+    let p = r.placeholder.as_ref()?;
+    if p.source == "empty" {
+        return (!p.args.is_empty()).then(|| format!(
+            "Row resource `{name}` starts with the shape's empty value. Use `else empty()` without field overrides."
+        ));
+    }
+    (!crate::normalize_vnext::fallback::left_whole(r, file)).then(|| format!(
+        "Row resource `{name}` needs a declared `source` for `{}`. Use two sources that each return one reply of the same type, or replace `else {}(…)` with `else empty()`.",
+        r.source, p.source
+    ))
 }
 
 /// A lifted action takes its captured props before any argument from the

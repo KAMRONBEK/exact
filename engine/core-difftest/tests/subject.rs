@@ -1065,3 +1065,79 @@ fn review_mirror_reads_typography_and_pointer_events_before_the_next_row() {
     assert_eq!(mirror.test_id(order[4].0), Some("scroll"));
     assert_eq!(mirror.test_id(order[5].0), Some("next"));
 }
+
+/// Check the changes the portable session publishes while two rows have pending requests.
+#[test]
+fn a_second_source_belongs_to_the_failed_key() {
+    let source = include_str!("fixtures/row-second-source.contract");
+    let plan = contract::compile(source).unwrap();
+    let mut session = exact_core_link::boot(
+        &plan,
+        1,
+        Default::default(),
+        exact_core_plan::StyleColumn::Web,
+    )
+    .unwrap();
+    let mut mirror = mirror::Mirror::default();
+    let mut rows = |session: &mut exact_core_plan::Session, expected: [(&str, &str); 3]| {
+        observe::publish_now(session, &mut mirror);
+        let shown: Vec<_> = mirror
+            .preorder()
+            .unwrap()
+            .into_iter()
+            .filter_map(|(id, text)| {
+                let key = mirror.test_id(id)?;
+                (key != "replace" && !key.starts_with("again-")).then_some((key, text))
+            })
+            .collect();
+        assert_eq!(shown, expected);
+    };
+    let waiting = "true|false|";
+    rows(
+        &mut session,
+        [("a", waiting), ("b", waiting), ("c", waiting)],
+    );
+    let [a, b, c] = session
+        .take_http()
+        .try_into()
+        .ok()
+        .expect("three first requests");
+    let answer = session.decode_http(a.capability, br#""A""#).unwrap();
+    session.settle_work(a.capability, Some(answer)).unwrap();
+    session.settle_work(b.capability, None).unwrap();
+    let [second] = session
+        .take_http()
+        .try_into()
+        .ok()
+        .expect("one second request");
+    assert_eq!(second.work.request.url, "https://notes.example/second/b");
+    let ready = "false|false|A";
+    rows(
+        &mut session,
+        [("a", ready), ("b", "false|true|"), ("c", waiting)],
+    );
+    session
+        .dispatch_at(
+            session.target("replace").unwrap(),
+            exact_plan::EventKind::Press,
+            None,
+            None,
+        )
+        .unwrap();
+    assert!(matches!(
+        session.work_state(c.capability),
+        exact_core_plan::TicketState::Cancelled
+    ));
+    let [new] = session.take_http().try_into().ok().expect("one new key");
+    assert_eq!(new.work.request.url, "https://notes.example/first/d");
+    let cached = session
+        .decode_http(second.capability, br#""Cached""#)
+        .unwrap();
+    session
+        .settle_work(second.capability, Some(cached))
+        .unwrap();
+    rows(
+        &mut session,
+        [("b", "false|true|Cached"), ("a", ready), ("d", waiting)],
+    );
+}

@@ -93,6 +93,7 @@ fn a_request_of_a_screen_reads_the_status_of_an_earlier_one() {
     for (next, declared) in [
         ("resource more = detail(hits) when !pending(hits) as shape string", &[Pending][..]),
         ("resource more = detail(failed(hits) ? \"none\" : hits) as shape string", &[Failed]),
+        ("resource more = detail(q) as shape string else detail(failed(hits) ? q : hits)", &[Failed]),
         ("resource more = detail(failure(hits)?.code ?? \"\") as shape string", &[Failed, Failures]),
         ("resource more = detail(hits) when current(hits) as shape string", &[Current]),
         ("resource more = detail(hits) when hits is Ok as shape string", &[Pending, Failed]),

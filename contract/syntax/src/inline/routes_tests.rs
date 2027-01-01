@@ -317,17 +317,12 @@ fn a_screen_or_a_row_refuses_a_second_source_it_cannot_ask() {
     let row = r#"for id in ["a"] key=id:
         Row(id=id)"#;
     let screen = "resource x = first() as shape string else second()";
-    for (load, root, home, reason) in [
-        (screen, "outlet", "text x", "a declared `source`"),
-        ("", row, r#"text "Home""#, "a custom placeholder"),
-    ] {
+    for (load, root, home) in [(screen, "outlet", "text x"), ("", row, r#"text "Home""#)] {
         let file = crate::parse(&format!(
             r#"routes nav:
   home "/" Home
 source second() -> string:
   url "https://menu.example/standard"
-source one(id: string) -> string:
-  url "https://menu.example/{{id}}"
 component App:
   view:
     main:
@@ -339,7 +334,7 @@ component Home:
 component Row:
   props:
     id: string
-  resource x = one(id) as shape string else second()
+  resource x = undeclared(id) as shape string else second()
   view:
     text x
 "#
@@ -349,7 +344,9 @@ component Row:
         let error = errors.first().expect("a refusal");
         assert_eq!(error.id, "syntax-child-request-place");
         assert!(
-            error.message.contains("`x`") && error.message.contains(reason),
+            error.message.contains("`x`")
+                && error.message.contains("a declared `source`")
+                && error.message.contains("`else empty()`"),
             "{errors:?}"
         );
         assert!(

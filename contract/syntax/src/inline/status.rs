@@ -94,15 +94,7 @@ pub(super) fn read(
     let (input, _) = input.split_once(':')?;
     let request = inputs.and_then(|inputs| inputs.get(input));
     if let Some(Request::Read(name, key)) = request {
-        let mut args = vec![Expr::Ident(name.clone(), p.span)];
-        if let Some(key) = key {
-            args.push(Expr::Call(
-                crate::ast::VISIT.into(),
-                vec![key.clone()].into(),
-                p.span,
-            ));
-        }
-        return Some(Expr::Call(call.into(), args.into(), p.span));
+        return Some(status_call(call, name, key.as_ref(), p.span));
     }
     let (value, at) = match request {
         Some(Request::Value(value, at)) => (value.as_str(), *at),
@@ -123,4 +115,16 @@ pub(super) fn read(
         at,
     );
     Some(absent(span))
+}
+
+pub(super) fn status_call(call: &str, name: &str, key: Option<&Expr>, span: Span) -> Expr {
+    let mut args = vec![Expr::Ident(name.into(), span)];
+    if let Some(key) = key {
+        args.push(Expr::Call(
+            crate::ast::VISIT.into(),
+            vec![key.clone()].into(),
+            span,
+        ));
+    }
+    Expr::Call(call.into(), args.into(), span)
 }

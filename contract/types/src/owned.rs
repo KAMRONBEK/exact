@@ -190,7 +190,7 @@ fn a_refused_keyed_child_leaves_no_partial_requests() {
     for read in [
         "getName(id) with 1 as shape string",
         "getName(id) as shape string keep",
-        "getName(id) as shape string else fallback()",
+        "getName(id) as shape string else fallback(id)",
         "getName(id, cursor)\n    pages cursor: string\n    next page => none\n    limit 3\n    as shape string",
     ] {
         let app = two.replace("getName(id) as shape string", read);
@@ -201,6 +201,10 @@ fn a_refused_keyed_child_leaves_no_partial_requests() {
         };
         assert_eq!(error.id, "syntax-child-request-place");
         assert_eq!(error.span, file.components[1].resources[1].span);
+        if read.contains("fallback") {
+            assert!(error.message.contains("`else empty()`"), "{error:?}");
+            assert_eq!(diagnostics(&app), [("syntax-child-request-place", error.span.line, error.span.col)]);
+        }
         assert!(expanded.owned.is_empty(), "{:?}", expanded.owned);
         assert!(expanded.root.resources.is_empty());
     }

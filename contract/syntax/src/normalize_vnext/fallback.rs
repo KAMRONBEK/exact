@@ -59,11 +59,10 @@ pub(crate) fn left_whole(r: &ResourceDecl, file: &File) -> bool {
     stands_in(r, declared)
 }
 
-/// The checks of a placeholder refuse `empty`, a shape, a `live` source and an argument that is
-/// not a constant, so those stay as they are written.
+/// Leave `empty`, shapes, pure functions and streams to the placeholder checks.
+/// A second request evaluates its arguments in the same scope as the first.
 fn asks(p: &Placeholder, file: Declared<'_>) -> bool {
     p.source != "empty"
-        && !(p.args.iter().flat_map(Expr::walk)).any(|e| matches!(e, Expr::Ident(..)))
         && !file.shapes.iter().any(|s| s.name == p.source)
         && !file.fns.iter().any(|f| f.name == p.source)
         && !file.sources.iter().any(|s| s.name == p.source && !plain(s))

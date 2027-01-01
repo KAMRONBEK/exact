@@ -15,6 +15,7 @@ This page covers the data. For a web app that also opens without a connection, a
 Data from elsewhere has its own guides:
 
 - A server's answers: [Data on the web](../../@main/web/DATA.md) declares a `source` and reads it with a `resource`.
+- If a read fails in one row of a list, [ask a second source for that key](contract.md#show-another-source-until-the-first-answer) with `else second(row.id)`.
 - A calculation in TypeScript: [Write app logic in TypeScript](typescript.md).
 - Native or WebAssembly app logic without a JS engine: [Compiled app code](compiled-app-code.md) (`app.rs`, `app.c`, `app.swift`, `app.kt`, and more).
 - Records that belong to a signed-in account: [Sign-in and secrets](sign-in.md).

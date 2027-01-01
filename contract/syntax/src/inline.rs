@@ -209,7 +209,7 @@ pub struct OwnedRow {
     /// The use that owns it.
     pub span: crate::Span,
     /// What shows that use, in the root's scope (the conjunction of the
-    /// `if` arms around it); `None` outside every region.
+    /// `if` arms around it, or the authored `when` on a row read).
     pub shown: Option<Expr>,
 }
 

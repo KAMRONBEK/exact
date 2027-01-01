@@ -378,16 +378,79 @@ component App
     compare_items(source, &steps);
 }
 
+#[test]
+fn a_second_source_follows_only_the_failed_key() {
+    let source =
+        include_str!("../../engine/core-difftest/tests/fixtures/row-second-source.contract");
+    let steps = json!([
+        {"reply":0,"body":"A"},
+        {"reply":1,"status":500},
+        {"press":"replace"},
+        {"reply":2,"status":500,"late":true},
+        {"reply":3,"body":"Cached"},
+        {"press":"again-b"},
+        {"reply":5,"body":"B"},
+        {"reply":4,"body":"D"}
+    ]);
+    compare_rows(source, &steps, &["a", "b", "c", "d"]);
+}
+
+#[test]
+fn closing_the_row_gate_drops_the_second_answer_and_cancels_its_request() {
+    let source = r#"
+source first(id: string) -> string:
+  url "https://notes.example/first/{id}"
+source second() -> string:
+  url "https://notes.example/second"
+
+component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    column:
+      for id in ["a"] key=id:
+        Row(id=id, active=on)
+      button "Toggle" press=toggle testId="toggle"
+
+component Row(id: string, active: bool):
+  resource note = first(id) when active as shape string else second()
+  view:
+    text note testId=id
+"#;
+    let steps = json!([
+        {"reply":0,"status":500},
+        {"reply":1,"body":"Cached"},
+        {"press":"toggle"},
+        {"press":"toggle"},
+        {"reply":2,"status":500},
+        {"press":"toggle"},
+        {"reply":3,"body":"Late","late":true}
+    ]);
+    let result = compare_rows(source, &steps, &["a"]);
+    assert_eq!(result["frames"][2]["a"], "Cached");
+    for frame in &result["frames"].as_array().unwrap()[3..] {
+        assert_eq!(frame["a"], "");
+    }
+    assert_eq!(result["cancellations"], 1);
+}
+
 #[track_caller]
 fn compare_items(source: &str, steps: &Value) {
-    let want = item_journey(source, steps);
+    compare_rows(source, steps, ITEM_IDS);
+}
+
+#[track_caller]
+fn compare_rows(source: &str, steps: &Value, ids: &[&str]) -> Value {
+    let want = journey(source, steps, ids);
     let (temp, result) = publication_source("items", source, false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
     assert_eq!(
-        hostless(&json!({"html":html,"steps":steps,"ids":ITEM_IDS})).unwrap(),
+        hostless(&json!({"html":html,"steps":steps,"ids":ids})).unwrap(),
         want
     );
+    want
 }
 
 const CONSTRUCTOR_IDS: &[&str] = &["draft", "selected"];

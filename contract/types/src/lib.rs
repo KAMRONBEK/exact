@@ -1242,6 +1242,22 @@ fn check_with_sites(
         return (Err(Vec::new()), sink.holes);
     }
     for e in refused {
+        // Only the expanded view knows this is a row. Its refusal explains how
+        // to use a second source, so drop the earlier placeholder diagnosis.
+        if e.id == "syntax-child-request-place" {
+            sink.errors.retain(|error| {
+                error.id != "type-placeholder-reads"
+                    || !called
+                        .components
+                        .iter()
+                        .flat_map(|c| &c.resources)
+                        .filter(|r| r.span == e.span)
+                        .filter_map(|r| r.placeholder.as_ref())
+                        .flat_map(|p| &p.args)
+                        .flat_map(Expr::walk)
+                        .any(|arg| arg.span() == error.span)
+            });
+        }
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
     // The checks would visit every copy.

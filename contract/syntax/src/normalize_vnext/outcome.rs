@@ -136,7 +136,12 @@ pub(super) fn rewrite_component_outcomes(
             ctx.shadowed.clear();
             ctx.shadowed.insert(pages.cursor.clone());
         }
-        for a in &mut r.args {
+        let second = r
+            .placeholder
+            .iter_mut()
+            .filter(|_| requests.contains_key(&r.name))
+            .flat_map(|p| &mut p.args);
+        for a in r.args.iter_mut().chain(second) {
             rewrite_outcome_expr(a, &mut ctx);
         }
         ctx.shadowed.clear();

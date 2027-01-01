@@ -117,18 +117,25 @@ impl Lowerer<'_> {
             if let Some(gate) = &r.gate {
                 let gate_scope = if r.pages.is_some() { scope } else { &inner };
                 let code = self.expr_code(gate, gate_scope, 0)?;
-                // @ref LLP 1161.002 D2 — a closed gate drops an answer, so the next question never
-                // reads it, also in a page of a route or a row of a list. A host's own reading,
-                // such as the time, stays. Pages reset by themselves.
+                // @ref LLP 1161.002 D2 — a closed gate drops the answer. A host fact
+                // survives a closed gate and pages reset themselves.
                 let stays = r.pages.is_some()
                     || exact_plan::runner_owned_source(&r.source)
                     || exact_plan::host_owned_source(&r.source);
-                // @ref LLP 1191 S4b — and what mounts its owning instance.
-                let shown = owned.iter().find(|o| o.name == r.name);
-                match shown.and_then(|o| o.shown.as_ref()) {
-                    _ if !stays => self.b.set_resource_mount(self.resources[i], code, code),
-                    Some(mounts) => {
-                        let mounts = self.expr_code(mounts, gate_scope, 0)?;
+                // @ref LLP 1191 S4b — a row keeps both answers while its authored
+                // `when` holds, even when a retry closes the second request's gate.
+                let owner = owned.iter().find(|o| o.name == r.name);
+                let mount = if stays || r.each.is_some() && owner.is_some() {
+                    owner.and_then(|o| o.shown.as_ref())
+                } else {
+                    Some(gate)
+                };
+                match mount {
+                    Some(m) if m == gate => {
+                        self.b.set_resource_mount(self.resources[i], code, code)
+                    }
+                    Some(m) => {
+                        let mounts = self.expr_code(m, gate_scope, 0)?;
                         self.b.set_resource_mount(self.resources[i], code, mounts);
                     }
                     None => self.b.set_resource_gate(self.resources[i], code),

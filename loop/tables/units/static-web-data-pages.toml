@@ -36,6 +36,7 @@ paths = [
   "contract/reference/docs/patterns/site/app.contract",
   "contract/reference/docs/recipes/corner-overlay.md",
   "contract/tests/fixtures/account/app.json",
+  "engine/core-difftest/tests/fixtures/row-second-source.contract",
   "engine/core-engine/tests/support/pages.rs",
   "engine/stdlib/src/language_tags.tsv",
   "gpu/bake",

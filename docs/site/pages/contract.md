@@ -1769,11 +1769,43 @@ component About:
     text "Open every day"
 ```
 
-- Exact sends both requests at the same time, also when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
+- Outside a keyed row, Exact sends both requests at the same time, even when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
 - `pending`, `failed`, `failure`, `match` and `refresh` mean the first source. To show that the second one failed too, declare it as a resource of its own.
 - After the first answer, the second source’s answer never shows again while the resource stays open. A `null` from the first source counts as no answer.
 - Declare the first source with `source`. In `app.ts`, call the second function where the first one fails. The second source can be either. `exact check linux` refuses an `app.ts` function in a window that also reads a declared `source`, so declare both there.
-- The arguments of the second source are constants. A resource in a `for` row and a stream in `event_streams` can use only `else empty()`.
+- Both calls can take arguments from the component. A stream in `event_streams` can use only `else empty()`.
+
+In a [keyed row](contract-grammar.md#a-read-per-keyed-row), Exact asks the second source only when the first request fails for that key. If the read for `b` fails, the app asks `second("b")` and leaves `a` and `c` alone.
+
+```contract
+source first(id: string) -> string:
+  url "https://notes.example/first/{id}"
+source second(id: string) -> string:
+  url "https://notes.example/second/{id}"
+
+type Note = {
+  id: string,
+}
+
+component App:
+  state notes = [Note(id="a"), Note(id="b"), Note(id="c")]
+  view:
+    scroll width="100%" height="100%":
+      for row in notes key=row.id:
+        Card(row=row)
+
+component Card(row: Note):
+  resource note = first(row.id) as shape string else second(row.id)
+  action again:
+    refresh note
+  view:
+    column:
+      text note testId=row.id
+      if failed(note):
+        button "Try again" press=again testId=`again-${row.id}`
+```
+
+The retry button stays visible while the second answer shows. Pressing it asks `first` again and keeps that answer on screen while `pending(note)` is true. Moving a row keeps its requests and answers. Removing the key or closing the row’s `when` cancels outstanding requests and clears both answers.
 
 ### Keep what loaded when a request fails
 

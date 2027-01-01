@@ -99,6 +99,22 @@ fn work(engine: &mut CoreEngine) -> Vec<(String, exact_core_engine::Capability)>
     work
 }
 
+#[track_caller]
+fn asks(engine: &mut CoreEngine, urls: &[&str]) -> Vec<exact_core_engine::Capability> {
+    let asked = work(engine);
+    let found: Vec<_> = asked.iter().map(|w| w.0.as_str()).collect();
+    assert_eq!(found, urls);
+    asked.into_iter().map(|w| w.1).collect()
+}
+
+fn refused() -> Reply {
+    Reply::Response {
+        status: 500,
+        headers: vec![],
+        body: vec![],
+    }
+}
+
 fn deliver(engine: &mut CoreEngine, to: &exact_core_engine::Capability, answer: Reply) {
     assert_eq!(engine.deliver(to, answer), Verdict::Accepted);
     present(engine);
@@ -131,12 +147,7 @@ fn a_second_source_stands_in_until_the_first_answers() {
         let (mut engine, [first, second]) = opened(&source);
         deliver(&mut engine, &second, reply("Cached"));
         assert_shown(&mut engine, ["Cached", "loading", "Pending"]);
-        let refused = Reply::Response {
-            status: 500,
-            headers: vec![],
-            body: vec![],
-        };
-        deliver(&mut engine, &first, refused);
+        deliver(&mut engine, &first, refused());
         assert_shown(&mut engine, ["Cached", "failed", "Failed"]);
         // The message names the source as it is declared.
         assert_text(
@@ -217,12 +228,6 @@ component Page:
       button "Push" press=another testId=`push-${{visitId}}`
 "#
     );
-    let asks = |engine: &mut CoreEngine, urls: &[&str]| {
-        let asked = work(engine);
-        let found: Vec<_> = asked.iter().map(|w| w.0.as_str()).collect();
-        assert_eq!(found, urls);
-        asked.into_iter().map(|w| w.1).collect::<Vec<_>>()
-    };
     let mut engine = visit_engine(&source);
     engine.open("/").unwrap();
     present(&mut engine);
@@ -362,4 +367,38 @@ fn resource_status_follows_the_input_and_row_key() {
     check(&mut engine, &shown);
     assert_text(&mut engine, "answer-b", "Second");
     assert_text(&mut engine, "again-a", "a");
+}
+
+#[test]
+fn only_the_failed_row_asks_the_second_source() {
+    let mut engine = visit_engine(include_str!(
+        "../../../core-difftest/tests/fixtures/row-second-source.contract"
+    ));
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let first = asks(&mut engine, &["first/a", "first/b", "first/c"]);
+    deliver(&mut engine, &first[0], reply("A"));
+    deliver(&mut engine, &first[1], refused());
+    let second = asks(&mut engine, &["second/b"]);
+    assert_text(&mut engine, "b", "false|true|");
+    assert_text(&mut engine, "c", "true|false|");
+    post(&mut engine, "replace", None);
+    let new = asks(&mut engine, &["first/d"]);
+    assert_eq!(engine.deliver(&first[2], refused()), Verdict::Cancelled);
+    deliver(&mut engine, &second[0], reply("Cached"));
+    assert_text(&mut engine, "b", "false|true|Cached");
+    assert_text(&mut engine, "d", "true|false|");
+    post(&mut engine, "again-b", None);
+    let retry = asks(&mut engine, &["first/b"]);
+    assert_text(&mut engine, "b", "true|false|Cached");
+    deliver(&mut engine, &retry[0], reply("B"));
+    deliver(&mut engine, &new[0], reply("D"));
+    for id in ["a", "b", "d"] {
+        assert_text(
+            &mut engine,
+            id,
+            &format!("false|false|{}", id.to_uppercase()),
+        );
+    }
+    asks(&mut engine, &[]);
 }
