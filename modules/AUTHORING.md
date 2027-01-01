@@ -3977,8 +3977,11 @@ gives and pass its name. An operation or a stream in `linux/lib.rs` or
 [read a stream of `bytes`](#read-a-stream-in-appts).
 
 A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
-Android, Linux and Windows, and not on the web. Views, published values and
-`present` operations need a provider in the host’s own folder on every host.
+Android, Linux and Windows. On the web it has no threads, but
+[its calls can send](#add-a-stream). Views, published values and `present`
+operations need a provider in the host’s own folder. Linux refuses published
+values there too. Windows refuses all three, except for `startListening()` of the
+installed `global-pointer` module.
 
 The build needs [Rust](https://rustup.rs) and the target
 `aarch64-apple-ios`, `aarch64-apple-ios-sim` for the simulator,
@@ -4242,10 +4245,11 @@ export function implementation() {
 #### Add a stream
 
 A module with a `stream` can run in Rust on the web too. The provider has no
-threads there, so it sends only while one of its calls runs: from the function
-that opens the stream, or from a later call through a `Sender` that it kept. The
-page gets the values when that call returns. This module counts, and tells each
-reader the new total:
+threads there, so its calls send the values: the function that opens the
+stream, or a later call through a `Sender` that the provider kept. When the page
+closes a stream, its `on_close` hook can also send to another open stream. The
+page gets the values when that call or close returns. This module counts, and
+tells each reader the new total:
 
 ```text
 module:

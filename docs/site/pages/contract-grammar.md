@@ -654,6 +654,7 @@ A route line takes these fields:
 | `activate` | `idle`, `never`, `interaction` | When the web page starts its script. |
 | `paint` | `settled`, `boot` | Defaults to `settled`. `boot` requires `render=cached` or `render=request`. Neither option enables server rendering. |
 | `pages` | A `string[]` expression or external `source` call | The parameter values to make pages for. Requires a route with exactly one path parameter (`type-route-pages`); needed for `render=build` and refused on `render=client`. |
+| `lang` | The name of a text parameter in the path, as in `lang=tag` for `/:tag/terms` | The parameter whose value selects the strings table for a built page. Use it only on a static website with a strings table and `render=build` on every route, and give `pages` a `string[]` expression, not a `source` call. See [An address for each language](contract.md#an-address-for-each-language). |
 | `scroll` | A string or template (referencing `id`) | The ID of the element that scrolls for the screen. |
 | `restore` | A resource declared in the route's component | The local resource whose answer a returning window waits for on iOS and iPadOS 27 and later. |
 | `window` | `current`, `reuse`, `single`, `new` | The window that opens the route. |

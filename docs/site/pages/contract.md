@@ -528,7 +528,7 @@ component App:
 
 ### Keep a setting across launches
 
-Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
+Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Saved records read their fields by name](data.md#save-a-small-value), so reordered fields keep their values and removed fields are ignored. The whole state starts from its declared value if the saved value does not fit the new type, for example when a number field becomes a string, or when a new field has no default and is not an option or a list. [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
 
 ```contract
 component App:
@@ -2805,7 +2805,7 @@ component LegalPage(tag: string):
 
 The build sets the document language and direction and formats dates and numbers in that language. A listed tag such as `de-AT` tries `de-AT`, then `de`, then the base table. Only listed tags get a file. On a route with `lang=`, the table sets the document language even when the build falls back to the base and `app.json` declares another language.
 
-Links on this site open separate documents. Routes without `lang=` use the base text even when a slug matches a language. Use `render=build` on every route, including `notfound render=build` for a navigation stack. The site must have no handlers, timers or resources. Omit `lang=` on native hosts, live sites, fragments, embeds and builds with `web.snapshots`.
+Links on this site open separate documents. Routes without `lang=` use the base text even when a slug matches a language. Use `render=build` on every route, including `notfound render=build` for a navigation stack. The site must have no handlers, timers or resources. Omit `lang=` on native hosts, live sites, fragments, embeds and builds with `web.snapshots` or `web_routes.client_shell`.
 
 #### The language of a section
 

@@ -161,13 +161,13 @@ test "Retry and hide completed tasks":
 
 ## Move your logic
 
-Keep short calculations in a `derive`. Move parsing, formatting and validation to [`app.ts`](typescript.md), where each exported function takes its input as arguments and returns a value. On iOS, Android, macOS, Linux and in `exact test`, the ibex engine runs it.
+Keep short calculations in a `derive`. Move parsing, formatting and validation to [`app.ts`](typescript.md), where each exported function takes its input as arguments and returns a value. On iOS, Android, macOS, Linux and Windows, and in `exact test`, the ibex engine runs it.
 
 Check these limits as you move each function.
 
 - **No request in a function.** `fetch` and `setTimeout` aren't available as globals in an ordinary source. Declare the request as a Contract `source` and pass the reply to your function.
-- **No state between calls.** Without `dataActor` or [`app-sources`](typescript.md#keep-a-client-on-the-web), the web refuses a top-level `let`. Keep the value in Contract state, or see [Share TypeScript state across calls](typescript.md#share-typescript-state-across-calls) for the web, Linux, iOS and macOS.
-- **Not every package loads.** Without [`app-sources`](typescript.md#keep-a-client-on-the-web), the web refuses imports from `node_modules`. Copy the function you need into a file beside `app.ts`. ibex has no `Intl`, so format dates and numbers with [Contract's functions](contract.md#the-date).
+- **No state between calls.** Without `dataActor` or [`app-sources`](typescript.md#keep-a-client-on-the-web), the web refuses a top-level `let`. Keep the value in Contract state, or see [Share TypeScript state across calls](typescript.md#share-typescript-state-across-calls) for the web, Linux, Android, iOS and macOS.
+- **Not every package loads.** Without [`app-sources`](typescript.md#keep-a-client-on-the-web), the web refuses imports from `node_modules`. Copy the function you need into a file beside `app.ts`. Native builds refuse `Intl.DateTimeFormat` and `Intl.NumberFormat`, so format dates and numbers with [Contract's functions](contract.md#the-date). On iOS, macOS, Android and Windows, `app.ts` can use `Intl.Locale` and `Intl.DisplayNames` to [name languages and regions](swift.md#localize-a-language-picker). Linux builds refuse both.
 
 [What a function can use](typescript.md#what-a-function-can-use) lists the globals on each host.
 
