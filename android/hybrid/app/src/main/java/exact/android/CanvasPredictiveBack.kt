@@ -222,6 +222,8 @@ internal fun ExactCanvasView.keepLeavingPage(removed: IntArray) {
     val pb = predictiveBack ?: return
     val page = pb.leavingPage(scene, removed, density) ?: return
     if (isOutOfPlace(page.id)) return pb.forgetLeavingPage()
+    val flies = SHARED_ELEMENTS && scene.shared.flies(scene, page.id, pb.leavesTo)
+    if (UNIFORM && !pb.leavesOver && !flies && scene.uniform.keeps(this, page.id)) return leaveRipple(page.id)
     if (SHARED_ELEMENTS) scene.shared.without(scene, page.id, pb.leavesTo) { record(page, pb.leavesOver) } else record(page, pb.leavesOver)
     leaveRipple(page.id)
 }

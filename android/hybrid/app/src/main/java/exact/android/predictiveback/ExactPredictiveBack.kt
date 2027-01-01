@@ -100,6 +100,9 @@ internal object ExactPredictiveBack {
         val over: Boolean = false,
     ) : PageTurn()
 
+    /** The upper page in its place, over the other. */
+    val STILL = StackFrame(0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 1f, incomingAlpha = 0f, slides = true)
+
     /** Clamp raw progress to `[0, 1]`, treating `NaN` or non-finite inputs as `0`. */
     fun clampProgress(rawProgress: Float): Float =
         if (rawProgress.isFinite()) rawProgress.coerceIn(0f, 1f) else 0f
@@ -692,6 +695,14 @@ internal class PredictiveBackController : RouteZoom() {
 
     fun isIncomingNode(nodeId: Int): Boolean =
         isActive && (target?.containsIncoming(nodeId) == true)
+
+    /** Whether Back began and no page has moved, as for a Back key. */
+    val holdsStill
+        get() = progress == 0f && !slide.holdsPage &&
+            (phase == ExactPredictiveBack.Phase.SCRUBBING || phase == ExactPredictiveBack.Phase.COMMITTING)
+
+    /** Whether it is one of the two pages that move now. */
+    fun moves(nodeId: Int): Boolean = isIncomingNode(nodeId) || nodeId == outgoingNodeId
 
     fun anyIncomingMatches(predicate: (Int) -> Boolean): Boolean {
         if (isActive && target != null) {

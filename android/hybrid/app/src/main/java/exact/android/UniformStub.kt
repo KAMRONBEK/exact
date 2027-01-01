@@ -41,5 +41,6 @@ internal fun UniformPage.draw(view: ExactCanvasView, canvas: Canvas, ground: Int
 internal fun UniformPage.beneath(view: ExactCanvasView, parent: ViewGroup) {}
 internal fun UniformPage.redraws(view: ExactCanvasView) = false
 internal fun UniformPage.shows(view: ExactCanvasView?) = false
+internal fun UniformPage.keeps(view: ExactCanvasView, page: Int) = false
 internal fun UniformPage.body(view: ExactCanvasView, canvas: Canvas, node: SceneNode, width: Float, height: Float) = false
 internal fun UniformPage.inside(view: ExactCanvasView, canvas: Canvas, node: SceneNode) = false

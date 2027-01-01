@@ -104,7 +104,7 @@ class FieldPicturesTest {
     fun whatIsSelectedOfATextIsBesideItsWords() {
         val words = node(3, port.id, KIND_TEXT).apply { flags = FLAG_SELECTABLE; text = "Ada Lovelace" }
         port.children = intArrayOf(name.id, words.id)
-        fun apart() = scene.uniform.moves(canvas).toList().chunked(4).map { it[0] }
+        fun apart() = scene.uniform.moves(canvas).toList().chunked(5).map { it[0] }
         assertFalse(words.id in apart())
         val some = Bundle().apply {
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)

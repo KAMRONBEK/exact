@@ -131,3 +131,25 @@ fn a_part_between_what_a_pulled_scroller_holds_is_held_too() {
     assert_eq!(drawn(&boxes, &[(1, 0)], true), (vec![4, 1], vec![0]));
     assert_eq!(drawn(&[0, 0], &[(1, 1)], true).1, [0]);
 }
+
+#[test]
+fn what_fades_has_the_colour_that_covers_the_screen_behind_it() {
+    const BLUE: [u8; 4] = [0, 0, 200, 255];
+    let mut page = page_of(&[0, 0], &[(0, 1), (0, 2)]);
+    // The layout's units end it above the screen's last edge.
+    page.quads[0].outer.edges = [0., 0., 64., 63.99];
+    page.quads[0].colour = BLUE;
+    let mut tiles = Tiles::new(Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1));
+    tiles.show(&page).unwrap();
+    let mut whole = Whole::new(SIZE, [255; 3], &mut tiles);
+    let (mut spans, _) = tiles.whole(&mut whole, [0; 2], [0, 0, 64, 64], |_| [0; 2]);
+    let mut plain = |over| {
+        tiles.draw(&mut whole, &mut spans, over);
+        let veil = Page::veil(&whole, [0, 16, 64, 64], 40);
+        assert_eq!(veil.quads[0].colour, [0, 0, 200, 40]);
+        [0, 8, 16].map(|top| whole.is_plain([0, top, 64, top + 8]))
+    };
+    assert_eq!(plain(0), [true; 3]);
+    // The second box is from 8 to 16.
+    assert_eq!(plain(1), [true, false, true]);
+}

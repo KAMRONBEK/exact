@@ -1,10 +1,11 @@
 //! One frame that shows a page and the boxes in it that have pages of their own, each in its place
 //! among what the page draws (LLP 1172.023.007 D17).
 use crate::{
-    Page, Posed, RasterKey,
+    Group, Page, Posed, Quad, RasterKey, Shape,
     again::Again,
     copy::{Copier, Pull},
     lower::{Placed, base, placed_in},
+    parts::{Edges, meet},
     quick::QuickSet,
     render::{Chunk, Draws, Renderer, Shown},
     tiles::{Place, Port, SPARE, Tiles},
@@ -25,6 +26,8 @@ pub struct Whole {
     frame: Frame,
     /// Red, green, blue and alpha, premultiplied.
     clear: [u8; 4],
+    /// The boxes in which anything is drawn over that.
+    touched: Vec<Edges>,
     /// What is drawn in each box of the frame: in all of it, or in those around what is copied.
     drawn: Vec<([i32; 4], Drawn)>,
     /// The scroller that is stretched, what is drawn of it, and how much of `drawn` is under it.
@@ -53,6 +56,7 @@ impl Whole {
             size,
             frame,
             clear: [0; 4],
+            touched: vec![],
             drawn: vec![(all(size), Drawn::default())],
             pull: None,
             again: None,
@@ -60,6 +64,12 @@ impl Whole {
             under: 0,
             holds: false,
         }
+    }
+
+    /// Whether nothing in `clip` has another colour than [`Page::veil`] yet.
+    pub fn is_plain(&self, clip: [i32; 4]) -> bool {
+        let clip = clip.map(|edge| edge as f32);
+        !self.touched.iter().any(|touched| meet(*touched, clip))
     }
 
     /// What is done before anything of it is drawn.
@@ -87,6 +97,7 @@ impl Whole {
 
     /// Draws, in what is stretched if they are `held`, and otherwise in each box that they touch.
     fn add(&mut self, renderer: &Renderer, draws: &Draws, held: bool) {
+        self.touched.extend(draws.iter().map(|draw| draw.3));
         if !held && !self.holds {
             for (edges, Drawn { commands, reads }) in &mut self.drawn {
                 let edges = edges.map(|edge| edge as f32);
@@ -207,6 +218,24 @@ impl Spans {
 }
 
 impl Page {
+    /// The colour that is under all of a frame, in a box on the screen.
+    pub fn veil(whole: &Whole, clip: [i32; 4], opaque: u8) -> Self {
+        let [red, green, blue, _] = whole.clear;
+        let mut page = Self {
+            groups: vec![Group::PAGE],
+            ..Self::default()
+        };
+        page.push_quad(Quad {
+            outer: Shape {
+                edges: clip.map(|edge| edge as f32),
+                ..Shape::default()
+            },
+            colour: [red, green, blue, opaque],
+            ..Quad::default()
+        });
+        page
+    }
+
     /// How far a turned box of the page is moved, and what of the screen it can show in, when the page is
     /// placed as [`Tiles::places`] says.
     pub fn place(
@@ -380,6 +409,7 @@ impl Tiles {
                 *drawn = Drawn::default();
             }
             whole.held = Drawn::default();
+            whole.touched.clear();
             let [red, green, blue] = colour;
             whole.clear = [red, green, blue, 255];
         }

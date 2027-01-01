@@ -276,6 +276,9 @@ internal class SharedElements {
         pb.fades = pairs.isNotEmpty() && top != null && scene.isDrawn(top)
     }
 
+    /** Whether an element will fly from the page `above` to the page `beneath`. */
+    fun flies(scene: SceneState, above: Int, beneath: Int) = between(scene, above, intArrayOf(beneath)).isNotEmpty()
+
     /** Take a picture of the page `above` without the elements that will fly from it to the page `beneath`. */
     fun without(scene: SceneState, above: Int, beneath: Int, picture: () -> Unit) {
         val fly = between(scene, above, intArrayOf(beneath)).keys

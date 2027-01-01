@@ -333,8 +333,8 @@ public final class PixelGridTest {
         page.view.getAccessibilityNodeProvider().createAccessibilityNodeInfo(GROUP).getBoundsInScreen(bounds);
         near(0, bounds.top, "the pinned accessibility frame");
         var uniform = scene.getUniform$main();
-        var moves = uniform.moves$main(page.view);
-        if (moves.length != 4 || moves[0] != GROUP) throw new AssertionError("missing uniform header");
+        var moves = uniform.moves$main(page.view, false);
+        if (moves.length != 5 || moves[0] != GROUP) throw new AssertionError("missing uniform header");
         near(round(port.getScrollY() * density) - 24, moves[2], "uniform displacement");
         var held = page.draw(false);
         near(round(6.5f * density), only(held, "drawBitmap").t, "the pinned picture");
@@ -351,7 +351,7 @@ public final class PixelGridTest {
             draws.setBoolean(uniform, true);
             float dy = scene.getTransforms$main().dy(group, density, page.view) * density;
             draws.setBoolean(uniform, false);
-            near(uniform.moves$main(page.view)[2], dy, "uniform and its canvas agree during a drag");
+            near(uniform.moves$main(page.view, false)[2], dy, "uniform and its canvas agree during a drag");
         }
         sticky(page, false);
         near(0, scene.getTransforms$main().dy(group), "unpin the mounted box");

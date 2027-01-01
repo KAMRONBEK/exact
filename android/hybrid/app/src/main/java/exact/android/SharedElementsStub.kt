@@ -21,6 +21,7 @@ internal object SharedElementsStub {
     fun settle(scene: SceneState) {}
     fun prune(scene: SceneState) {}
     fun follow(canvas: ExactCanvasView, renewed: Boolean) {}
+    fun flies(scene: SceneState, above: Int, beneath: Int) = false
     fun without(scene: SceneState, above: Int, beneath: Int, picture: () -> Unit) = picture()
     fun hides(node: SceneNode) = false
     fun forEachHidden(scene: SceneState, visit: (Int) -> Unit) {}

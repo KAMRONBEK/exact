@@ -249,11 +249,11 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     }
 
     /** Whether the renderer can draw all that the page shows. It cannot stretch or fade what the host does. */
-    private fun isPlain(): Boolean {
+    fun isPlain(): Boolean {
         val scene = host.scene
         return (!host.edges.active || host.edges.stretches(host.activeScrollId)) &&
             host.gestures.hiddenReorderRowId == 0 &&
-            !(ExactPredictiveBack.ENABLED && host.predictiveBack?.isActive == true) &&
+            !(ExactPredictiveBack.ENABLED && host.predictiveBack?.isActive == true && scene.uniform.slide(host) == null) &&
             !(EXIT_MOTION && scene.exits.running) &&
             !(SHARED_ELEMENTS && scene.shared.flying) &&
             !(TEXT_SELECTION && scene.isSelecting) &&

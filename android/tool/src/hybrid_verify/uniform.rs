@@ -6,9 +6,9 @@ use contract::Manifest;
 
 pub(crate) const LIB: &str = "lib/arm64-v8a/libexact_uniform.so";
 pub(crate) const CLASS: &str = "UniformNative";
-pub(crate) const METHODS: [&str; 34] = [
+pub(crate) const METHODS: [&str; 35] = [
     "apply", "close", "colours", "compiled", "controls", "course", "drawings", "drop", "edges",
-    "end", "face", "field", "fields", "font", "forget", "gone", "lacks", "letGo", "letter",
+    "end", "face", "field", "fields", "font", "forget", "gone", "keep", "lacks", "letGo", "letter",
     "looks", "missing", "open", "picture", "place", "prepare", "refresh", "rest", "scroll",
     "shown", "still", "tile", "wanted", "whole", "window",
 ];

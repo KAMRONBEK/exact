@@ -43,6 +43,8 @@ internal object ExactPredictiveBack {
         val over: Boolean = false,
     )
 
+    val STILL = StackFrame()
+
     fun isReducedMotion(): Boolean = false
 
     fun absOriginPx(
@@ -96,7 +98,9 @@ internal class PredictiveBackController {
     val swipeEdge: Int = ExactPredictiveBack.EDGE_LEFT
     val commitExitProgress: Float = 0f
 
+    val holdsStill get() = false
     fun isIncomingNode(nodeId: Int): Boolean = false
+    fun moves(nodeId: Int): Boolean = false
     fun isBypassCacheNode(nodeId: Int): Boolean = false
     fun anyIncomingMatches(predicate: (Int) -> Boolean): Boolean = false
 

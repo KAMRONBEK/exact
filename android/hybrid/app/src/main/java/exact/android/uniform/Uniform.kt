@@ -95,6 +95,7 @@ internal object UniformNative {
     @JvmStatic external fun letGo(view: Long): String?
     @JvmStatic external fun missing(view: Long): String?
     @JvmStatic external fun still(view: Long, node: Int, width: Int, height: Int): Boolean
+    @JvmStatic external fun keep(view: Long, node: Int): Boolean
     @JvmStatic external fun shown(view: Long, node: Int, into: IntArray): Int
     @JvmStatic external fun gone(view: Long): IntArray
     @JvmStatic external fun tile(view: Long, texture: Int): HardwareBuffer?
@@ -249,6 +250,8 @@ internal class UniformPage {
     /** Whether words are black or white. */
     private var contrasts = false
     private val controls = ControlPictures()
+    /** A page that whole frames show after it has left the scene, or 0. */
+    private var left = 0
     /** The boxes that the renderer has between two layouts. */
     private var placed = emptySet<Int>()
     /** Whether what is painted now can show aslant. */
@@ -477,9 +480,9 @@ internal class UniformPage {
         val top = host.renderRootOverride
         if (begun.add(top)) begin(host, top)
         if (KEYBOARD_MOTION) place(scene)
-        val moves = moves(host)
-        if (HOVER_LOOK) giveLooks(host, top)
         val isWhole = screen?.takes(canvas) == true
+        val moves = moves(host, isWhole)
+        if (HOVER_LOOK) giveLooks(host, top)
         controls.renew(host, view, ids, isWhole && ids.size == still.size + slid)
         if (BOUND_DASHES) {
             val still = MOTION_TRANSACTION && scene.still || !ValueAnimator.areAnimatorsEnabled()
@@ -500,6 +503,30 @@ internal class UniformPage {
         if (EXIT_MOTION) scene.exits.drawOver(host, canvas)
         direct = null
         return true
+    }
+
+    /**
+     * Has whole frames show a page after it has left the scene. False if they do not show it now, or something that
+     * goes on will end them.
+     */
+    fun keeps(host: ExactCanvasView, page: Int): Boolean {
+        val keeps = shows(host) && screen?.isPlain() == true && UniformNative.keep(view, page)
+        left = if (keeps) page else 0
+        return keeps
+    }
+
+    /**
+     * Where both pages are if each only slides and fades while the other does not show, and whole frames have both. A
+     * page that has left the scene is in a recording of the host's unless they [keeps] it.
+     */
+    fun slide(host: ExactCanvasView): ExactPredictiveBack.StackFrame? {
+        val back = host.predictiveBack
+        return when {
+            back == null || back.slidesOver -> null
+            back.sliding -> if (back.outgoingNodeId == 0 && left == 0) null else host.currentPredictiveBackFrame()?.takeIf { !it.plays }
+            back.holdsStill -> ExactPredictiveBack.STILL
+            else -> null
+        }
     }
 
     /** Takes the canvas of the page, and puts the view that shows whole frames beneath it, unless a game is there. */
@@ -615,7 +642,8 @@ internal class UniformPage {
         if (IMAGE_FADES && host.scene.showsStandIn(node, known::shows)) return false
         // The host draws an app's canvas, and this what is [inside] it.
         if (APP_SURFACES && node.kind == KIND_SURFACE) return false
-        if (node.isHosts) return false
+        // While whole frames show the page there are no tiles to record.
+        if (node.isHosts || host.recordsPage && shows(host)) return false
         val leaves = EXIT_MOTION && host.scene.exits.records(node)
         val shares = canvas.isSharePicture
         // The host refuses such a picture.
@@ -860,9 +888,10 @@ internal class UniformPage {
 
     /**
      * The boxes that move now, whose place the host leaves empty because it draws them over the page, or whose picture
-     * it may take at any time: for each its node, how far it is moved and its colour, which a press can change.
+     * it may take at any time: for each its node, how far it is moved, its colour, which a press can change, and of 255
+     * how opaque it is, which is less only for a page that slides in whole frames.
      */
-    internal fun moves(host: ExactCanvasView): IntArray {
+    internal fun moves(host: ExactCanvasView, isWhole: Boolean = false): IntArray {
         val scene = host.scene
         ids.clear()
         still.clear()
@@ -899,26 +928,39 @@ internal class UniformPage {
         if (KEYFRAMES) for (id in scene.motionIds) if (scene.nodes[id]?.hasKeyframes == true) slides(id)
         if (EXIT_MOTION) scene.exits.forEachReturning(slides)
         host.gestures.forEachMoved(slides)
+        val back = host.predictiveBack?.takeIf { ExactPredictiveBack.ENABLED && host.renderRootOverride == 0 && it.isActive }
+        val slide = if (isWhole && back != null) slide(host) else null
+        // A page that opens now, or goes back with a finger, is over the one that was beneath the page that left.
+        if (slide == null || back?.outgoingNodeId != 0) left = 0
         if (ExactPredictiveBack.ENABLED && host.renderRootOverride == 0) {
-            val back = host.predictiveBack?.takeIf { it.isActive }
-            for (entry in scene.entries) {
-                val page = scene.nodes[entry.nodeId]?.takeIf { !it.isCovered } ?: continue
-                if (ids.add(page.id) && back == null && host.gestureTransform(page.id) == null && page.opacity >= 1f &&
+            val add = { page: SceneNode ->
+                if (ids.add(page.id) && (back == null || slide != null) && host.gestureTransform(page.id) == null && page.opacity >= 1f &&
                     !(SHARED_ELEMENTS && scene.shared.hides(page)) && !(EXIT_MOTION && scene.exits.holds(page.id))
-                ) still.add(page.id)
+                ) if (back?.moves(page.id) == true) slid++ else still.add(page.id)
             }
-            back?.incomingNodeIds?.forEach { ids.add(it) }
+            for (entry in scene.entries) scene.nodes[entry.nodeId]?.takeIf { !it.isCovered }?.let(add)
+            back?.incomingNodeIds?.forEach { scene.nodes[it]?.let(add) }
         }
         if (ids.any { scene.nodes[it] == null }) ids.removeAll { scene.nodes[it] == null }
-        val moves = IntArray(ids.size * 4)
+        val moves = IntArray((ids.size + if (left == 0) 0 else 1) * 5)
         var at = 0
         for (id in ids) {
             val node = scene.nodes.getValue(id)
             val moved = host.gestureTransform(id)
+            val page = slide?.takeIf { back?.moves(id) == true }
+            val beneath = back?.isIncomingNode(id) == true
+            val slid = if (page == null) 0f else if (beneath) page.incomingTxPx else page.outgoingTxPx
+            val shown = if (page == null) 1f else if (beneath) page.incomingAlpha else page.outgoingAlpha
             moves[at++] = id
-            moves[at++] = ((node.shownX - node.x + scene.transforms.dx(node) + (moved?.tx ?: 0f)) * density).roundToInt()
+            moves[at++] = ((node.shownX - node.x + scene.transforms.dx(node) + (moved?.tx ?: 0f)) * density + slid).roundToInt()
             moves[at++] = ((node.shownY - node.y + scene.transforms.dy(node, density) + (moved?.ty ?: 0f)) * density).roundToInt()
             moves[at++] = if (MATERIAL_BACKDROPS && id in blurred) 0 else node.bgColor
+            moves[at++] = (shown * 255f).roundToInt()
+        }
+        if (left != 0 && slide != null) {
+            moves[at++] = left
+            moves[at++] = slide.outgoingTxPx.roundToInt()
+            moves[at + 2] = (slide.outgoingAlpha * 255f).roundToInt()
         }
         return moves
     }

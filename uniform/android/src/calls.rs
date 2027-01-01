@@ -676,9 +676,9 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_course(
 
 /// Plans and draws what the page for 0, or the open dialog `top`, shows at a revision. Gives 1 if it is
 /// to be called again for the next refresh, and with that 2 if [`Java_exact_android_UniformNative_missing`]
-/// has a picture and 4 if [`Java_exact_android_UniformNative_gone`] has textures. `moves` has four numbers
-/// for each box in it that the host moves: its node, how far right and down in device pixels, and its
-/// colour as 0xAARRGGBB.
+/// has a picture and 4 if [`Java_exact_android_UniformNative_gone`] has textures. `moves` has five numbers
+/// for each box in it that the host moves: its node, how far right and down in device pixels, its
+/// colour as 0xAARRGGBB, and how opaque it is, of 255.
 ///
 /// # Safety
 /// The view is open.
@@ -786,11 +786,12 @@ fn numbers(mut env: EnvUnowned, array: &JIntArray) -> Vec<jint> {
 
 fn moved(env: EnvUnowned, moves: &JIntArray) -> Vec<Moved> {
     let moves = numbers(env, moves);
-    let moves = moves.as_chunks::<4>().0.iter();
-    let moves = moves.map(|&[node, x, y, fill]| Moved {
+    let moves = moves.as_chunks::<5>().0.iter();
+    let moves = moves.map(|&[node, x, y, fill, shown]| Moved {
         node: node as u32,
         by: [x, y],
         fill: (fill as u32).rotate_left(8),
+        shown: shown as u8,
     });
     moves.collect()
 }
@@ -838,6 +839,21 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_still(
         height: height as u32,
     };
     unsafe { held(view) }.still(node as u32, size)
+}
+
+/// Keeps a page that is about to leave the scene for the whole frames that name it among what moves. False if the last
+/// one did not show it.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_keep(
+    _: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    node: jint,
+) -> jboolean {
+    unsafe { held(view) }.keep(node as u32)
 }
 
 /// The nodes of the controls that show and that the host is to draw with
