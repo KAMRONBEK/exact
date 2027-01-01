@@ -1019,3 +1019,46 @@ fn a_row_that_stretches_a_column_breaks_a_wrapping_column_in_it() {
     let widths = [180., 320.].map(|width| Edit::Style(0, row(width)));
     assert_fresh(node(row(320.), vec![item]), &widths);
 }
+
+/// A maximum height around gives the middle column a height, but no definite one. That shrinks the
+/// wrapping column, which then breaks and is as wide as its lines.
+#[test]
+fn a_height_that_is_not_definite_breaks_a_column_that_it_shrinks() {
+    let limited = |max| BoxStyle {
+        max_size: [LengthValue::Auto, px(max)],
+        ..column()
+    };
+    let wraps = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        align_self: AlignSelf::FlexStart,
+        min_size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        ..column()
+    };
+    let page = |max, middle, items| {
+        let inside = node(middle, vec![node(wraps.clone(), items)]);
+        node(
+            style(Display::Block),
+            vec![node(limited(max), vec![inside])],
+        )
+    };
+    let low = BoxStyle {
+        min_size: [LengthValue::Auto, px(0.)],
+        ..column()
+    };
+    let none = BoxStyle {
+        size: [LengthValue::Auto, px(0.)],
+        flex_basis: LengthValue::Percent(0.),
+        ..column()
+    };
+    let pages = [
+        page(30., low, vec![rigid(55., 20.), rigid(40., 20.)]),
+        page(0., none, vec![rigid(40., 0.), rigid(55., 20.)]),
+    ];
+    for page in pages {
+        assert_fresh(page.clone(), &[Edit::Window(300)]);
+        let width = turns(&in_width(320), &page, &[], Lay::Fresh).0[0][3]
+            .2
+            .width;
+        assert_eq!(width, units(95));
+    }
+}

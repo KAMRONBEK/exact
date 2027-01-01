@@ -1005,7 +1005,7 @@ pub(super) fn height_sets_width(
     cold: &ColdContext<'_>,
     item: NodeKey,
 ) -> bool {
-    (m.c_definite[1] || m.c_max[1].is_some())
+    (m.c_inner[1].is_some() || m.c_max[1].is_some())
         && holds_wrapping_column(ctx.tree, ctx.arena, item)
         && (!keeps_content_height(m, ctx, cold)
             || breaks_at_content_height(ctx.tree, ctx.arena, item))
