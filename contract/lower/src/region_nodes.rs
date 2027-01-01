@@ -177,7 +177,7 @@ impl Lowerer<'_> {
         let (arm0, arm1, inner, prev_arm) = self.prepare_when(
             tag, cond, span, parent, arm, order, scope, locals, svg_limit,
         )?;
-        let view = self.selects_view(cond).then(|| self.view_start());
+        let view = self.conditional_view(cond, prev_arm.is_some());
         self.nodes_ordered(then, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
         if let Some(old) = prev_arm {
             self.route_arm_name = old;

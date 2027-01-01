@@ -859,18 +859,25 @@ named by its contents. Let browsers keep it for a year with
 not download it again. Send the file as the build wrote it: the page names its
 integrity, and the browser refuses a changed file.
 
-`exact dev web` splits the same shells, and its first page leaves out the same
-views. A save that changes only views with files of their own, none of which the
-open page has loaded, leaves the page alone: state, typed text and scroll
-position stay, and the next visit draws the saved view. For example, with
-`/scores` open, you can add the marked line to the help page before it and keep
-what you are doing, if each view has a file of its own:
+`exact dev web` splits the same shells. If a save changes only view files the
+open page hasn't loaded, the page keeps its state, typed text and scroll
+position. The next visit draws the saved view.
+
+For example, suppose Help and Scores each have a file and you've opened only
+`/scores`. The route `help "/help" ?keys: string = "" render=client` shows
+keyboard shortcuts at `/help?keys=yes`. Add the marked line and save. The score
+stays on screen.
 
 ```text
+derive page = top(nav).name
+derive showKeys = searchParam(top(nav), "keys") == "yes"
+// In the view
 if page == "help":
   column:
     text "Press Bump to count"
-    text "Press Reset to start again" padding=4   # the new line
+    if showKeys:
+      text "B adds a point"
+      text "R resets the score" padding=4   // Add this line.
 if page == "scores":
   column:
     text `Score ${score}`
@@ -881,10 +888,14 @@ first script, such as state, an action, the navigation around the views, a view
 too small for a file of its own or one in the `else` of a test for a route. To
 give that view a file, name its route in an `if` or `elif`. The page also reloads
 if the edited view is the first to use something that the first script must bring,
-such as the first text field of the app. Elements are numbered through the whole
-app, and each view has free numbers for new ones. An edit that uses up the free
-numbers of a view gives it more and renumbers the views after it in the source, so
-a page that has loaded one of them reloads once. An app whose views were too small
+such as the first text field of the app.
+
+Elements are numbered through the whole app. In development each view has spare
+numbers for new elements. Edits before, inside and after `if showKeys` use the
+same numbers reserved for Help. This also works when a screen in an `outlet`
+reads the flag through `inject`. A child route keeps its own spare numbers.
+If a view outgrows its space, the views after it get new numbers and a page
+that has loaded one of them reloads once. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.
 
 In the output of `exact --static-web build APP --out dist --json`,

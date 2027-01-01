@@ -122,8 +122,17 @@ fn without_views((file, paths): Site<'_>) -> io::Result<String> {
         Some(from..from + page[from..].find(end)?)
     };
     if let Some(tag) = end_of(&page, "<body", ">") {
-        if let Some(length) = page[tag.end..].find("<script") {
-            page.replace_range(tag.end..tag.end + length, "");
+        // A shell can install its input listener before the opening markup.
+        // Keep that script in the comparison along with the scripts after it.
+        let mut start = tag.end + 1;
+        while page[start..].starts_with("<script") {
+            let Some(end) = page[start..].find("</script>") else {
+                break;
+            };
+            start += end + "</script>".len();
+        }
+        if let Some(length) = page[start..].find("<script") {
+            page.replace_range(start..start + length, "");
         }
     }
     // The map lists the digests in the order of the addresses, which an edit changes.

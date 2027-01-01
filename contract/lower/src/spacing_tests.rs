@@ -147,3 +147,102 @@ fn a_large_view_gets_more_room() {
     let nodes = |spaced| lowered(&source(&rows(2000), select), spaced).nodes.len();
     assert!(nodes(true) - nodes(false) < 400);
 }
+
+#[test]
+fn repeated_tests_of_a_provided_flag_share_the_outlet_views_room() {
+    for pages in [2, 12, 48] {
+        let mut app = String::from("routes nav:\n  p0 \"/\" render=client Page0\n");
+        for i in 1..pages {
+            app += &format!("  p{i} \"/p{i}\" render=client Page{i}\n");
+        }
+        app += r#"
+component App:
+  derive here = top(nav)
+  provide:
+    flag = here.name == "p0"
+  view:
+    main:
+      outlet
+"#;
+        for i in 0..pages {
+            app += &format!(
+                "component Page{i}:\n  inject:\n    flag: bool\n  view:\n    column:\n      text \"Page {i}\"\n"
+            );
+            for j in 0..12 {
+                app += &format!("      if flag:\n        text \"detail {j}\"\n");
+            }
+        }
+        let local = app
+            .replace("  provide:", "  state local = true\n  provide:")
+            .replace("here.name == \"p0\"", "local");
+        let sizes = |source: &str| {
+            let plan = lowered(source, true);
+            (plan.nodes.len(), plan.bindings.len(), plan.regions.len())
+        };
+        assert_eq!(sizes(&app), sizes(&local), "{pages} routes");
+    }
+}
+
+#[test]
+fn a_child_route_keeps_its_numbers_when_its_parent_grows() {
+    let app = r#"routes nav:
+  parent "/" Parent:
+    child "/child" Child
+component App:
+  view:
+    main:
+      outlet
+component Parent:
+  state n = 0
+  provide:
+    n
+  view:
+    column:
+      text "Parent"
+component Child:
+  inject:
+    n: number
+  view:
+    column testId="child":
+      text `Child ${n}`
+"#;
+    let edited = app.replace(
+        "      text \"Parent\"",
+        "      text \"Parent\"\n      text \"More\"",
+    );
+    let places = |spaced| [app, &edited].map(|s| numbers(&lowered(s, spaced), "child"));
+    let [before, after] = places(true);
+    assert_eq!(before, after);
+    let [before, after] = places(false);
+    assert_ne!(before, after);
+}
+
+#[test]
+fn a_match_and_its_nested_conditions_share_one_set_of_rows() {
+    let app = r#"routes nav:
+  home "/"
+  other "/other"
+enum Page = Home | Other
+component App:
+  derive home = top(nav).name == "home"
+  derive page = home ? Page.Home : Page.Other
+  view:
+    main:
+      match page:
+        Home:
+          if home:
+            text "Welcome"
+        Other:
+          text "Other"
+      if home:
+        if top(nav).name == "home":
+          text "Welcome back"
+        match page:
+          Home:
+            text "Here"
+          Other:
+            text "Away"
+"#;
+    // The main element, two outer match arms and one outer condition.
+    assert_eq!(lowered(app, true).nodes.len(), 1 + 3 * super::NODES);
+}

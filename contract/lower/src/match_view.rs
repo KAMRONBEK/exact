@@ -726,7 +726,7 @@ impl Lowerer<'_> {
         }
         self.arm_scopes
             .insert((tag, arm_index as u8), (arm_id, inner.clone()));
-        let start = self.view_start();
+        let view = self.match_view(subject);
         self.nodes(
             &view_arm.body,
             None,
@@ -735,7 +735,7 @@ impl Lowerer<'_> {
             locals,
             parent_tag,
         );
-        if self.selects_view(subject) {
+        if let Some(start) = view {
             self.space_view(start, view_arm.span);
         }
         Ok(())

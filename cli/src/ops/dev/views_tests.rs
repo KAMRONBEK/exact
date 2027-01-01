@@ -19,11 +19,14 @@ fn page(revision: &str, paths: [(&str, &str); 2], runtime: &str, opening: &str) 
     // A page with a head of its own has a document in a folder, and a site can give its map an id.
     let entry = dir.path().join("docs/regions");
     fs::create_dir_all(&entry).unwrap();
-    for (folder, id) in [(dir.path(), ""), (&entry, "id=\"map\" ")] {
+    for (folder, id, capture) in [
+        (dir.path(), "", ""),
+        (&entry, "id=\"map\" ", "<script>capture()</script>"),
+    ] {
         fs::write(
             folder.join("index.html"),
             format!(
-                "<html><body class=page>{opening}<script {id}type=\"importmap\">{map}</script><script>{} import('{runtime}')</script></body></html>",
+                "<html><body class=page>{capture}{opening}<script {id}type=\"importmap\">{map}</script><script>{} import('{runtime}')</script></body></html>",
                 json!(table)
             ),
         )
@@ -78,6 +81,10 @@ fn a_page_reloads_when_anything_but_its_views_changes() {
     refused(
         page("r-2", EDITED, "regions/new.js", ""),
         "the shared script",
+    );
+    refused(
+        page("r-2", EDITED, "regions/run.js", "<script>listen()</script>"),
+        "the script before the opening markup",
     );
     refused(
         page(

@@ -410,6 +410,40 @@ component App:
     });
   }, 60_000);
 
+  test(`${engine} keeps a later view open through edits around a nested route flag`, async () => {
+    const server = servers.get(7);
+    // First also has its own opening document. A sixteenth detail would
+    // outgrow a separate set of rows for the flag.
+    const details = Array.from({length: 15}, (_, i) => `                text "Extra ${i}"\n`).join('');
+    const flag = '              if flag:\n' + details;
+    const panel = '              text `First 2';
+    const text = swap(source(7), panel, flag + panel)
+      .replace('  state min', '  derive flag = page == "first"\n  state min');
+    await server.save(text);
+    await open(engine, server, '/', async (page, seen) => {
+      await press(page, 'Min 0');
+      await press(page, 'Page 7');
+      await shows(page, 'Page 7 panel 1: 2 matching');
+      await press(page, 'Second');
+      await shows(page, 'Second 1 3');
+      const added = '              text "More"\n';
+      for (const change of [added + flag, flag + '  ' + added, flag + added]) {
+        for (const saved of [swap(text, flag, change), text]) {
+          const before = await address(page, 'first');
+          await server.save(saved);
+          await taken(page, 'first', before);
+          assert.equal(seen.loads, 1);
+          await shows(page, 'Second 1 3');
+        }
+      }
+      await press(page, 'Page 7');
+      await shows(page, 'Page 7 panel 1: 2 matching');
+      await press(page, 'First');
+      await shows(page, 'Extra 14');
+      assert.equal(await page.getByText('More', {exact: true}).count(), 0);
+    });
+  }, 60_000);
+
   test(`${engine} splits a page inside a page and reloads for what every page draws`, async () => {
     const server = servers.get(7);
     const text = source(7);
