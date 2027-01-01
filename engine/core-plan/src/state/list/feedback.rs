@@ -17,7 +17,7 @@ const APPKIT_OPENING_RESERVE: f64 = 0.125;
 const APPKIT_OPENING_TRAVEL: f64 = 1200.;
 const APPKIT_OPENING_ROWS: usize = 24;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum JumpBuffer {
     Fixed,
     // Nearest alignment moves a measured window within its existing row budget.
@@ -1297,8 +1297,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         FeedbackChange::Window(patch) => &mut patch.list,
                         FeedbackChange::Windows(changes, _) => changes.edited_list(id),
                     };
-                    let feedback =
-                        list.feedback(height, before, bands, handles_start, handles_end)?;
+                    let stands = report && confirmed && step == 0. && list.stands_as(old);
+                    let handles = (handles_start, handles_end);
+                    let feedback = list.feedback(height, before, stands, bands, handles)?;
                     let mut journal = core::mem::take(&mut image.turn.journal);
                     if let Some(columns) = state.columns::<SELECT>() {
                         (columns.store.lines)(turn, &mut journal);

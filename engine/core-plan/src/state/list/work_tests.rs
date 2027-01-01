@@ -137,6 +137,29 @@ fn window_work_at_three_logical_lengths() {
     }
 }
 
+/// Scrolling down, the first pass mounts the rows that come in and the second measures them.
+/// Above the reader a height that differs from the estimate moves the rows, and takes one more.
+#[test]
+fn new_heights_below_the_reader_settle_in_the_pass_that_measures_them() {
+    let p = Plan::decode(&contract::compile(DOC).unwrap().encode()).unwrap();
+    let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 96 * 64)).unwrap();
+    let id = s.target("list").unwrap();
+    s.action(ActionsId(0), &[numbers(0..1_000)]).unwrap();
+    s.action(ActionsId(1), &[]).unwrap();
+    settle(&mut s, id, 0.);
+    for at in [200., 400., 600.] {
+        let before = rows(&s, id);
+        assert!(!s.report_window(id, at).unwrap().measured);
+        let mounted = rows(&s, id);
+        assert!(!mounted.is_subset(&before));
+        let measured = s.report_window(id, at).unwrap();
+        assert!(measured.measured && measured.offset == at);
+        let again = s.report_window(id, at).unwrap();
+        assert!(again.measured && again.offset == at && again.maximum == measured.maximum);
+        assert_eq!(rows(&s, id), mounted);
+    }
+}
+
 #[test]
 fn the_bounds_reject_an_eager_mount_and_a_whole_window_relayout() {
     // Removing the option still renders exactly the same item bodies.

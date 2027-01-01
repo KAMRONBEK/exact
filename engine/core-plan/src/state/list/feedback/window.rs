@@ -451,13 +451,28 @@ impl List {
         }
     }
 
+    /// Whether this pass left as it was all that the next one at the same offset reads, but for
+    /// the rows' heights. That pass would find the same heights again.
+    pub(super) fn stands_as(&self, old: &Self) -> bool {
+        self.offset == old.offset
+            && self.lead_mult == old.lead_mult
+            && self.jump_buffer == old.jump_buffer
+            && self.opening_reserve == old.opening_reserve
+            && self.retain_rows == old.retain_rows
+            && self.quiet_origin == old.quiet_origin
+            && self.placement.shown.is_none()
+            && self.placement.goal.is_none()
+    }
+
+    /// `before` is the extent at the start of the pass. New heights below the offset do not
+    /// unsettle a pass that `stands`.
     pub(super) fn feedback(
         &mut self,
         height: f64,
         before: (f64, f64),
+        stands: bool,
         bands: [Range<usize>; 4],
-        handles_start: bool,
-        handles_end: bool,
+        (handles_start, handles_end): (bool, bool),
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
         let measured = index.bands_measured(bands) && self.sections_measured();
@@ -491,7 +506,7 @@ impl List {
         Ok(WindowFeedback {
             offset: (self.offset + index.leading()).max(0.0),
             maximum: index.max_offset(height) + index.leading(),
-            measured: measured && extent == before,
+            measured: measured && (extent == before || stands && extent.0 == before.0),
             edge,
         })
     }
