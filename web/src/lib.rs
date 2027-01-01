@@ -1082,7 +1082,7 @@ fn prepare_inner(
     } = out;
     for (idx, (selected, node)) in local_sites.into_iter().zip(plan.nodes.iter()).enumerate() {
         if !selected {
-            census.unshown(exact_plan::NodesId(idx as u32), &node);
+            census.unshown(&plan, exact_plan::NodesId(idx as u32), &node);
         }
     }
     census.cold_documents = colds;

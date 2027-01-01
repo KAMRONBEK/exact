@@ -740,7 +740,7 @@ fn nodes_sharing_a_binding_range_settle_apart() {
                 continue;
             }
             if site == hidden {
-                census.unshown(id, &node);
+                census.unshown(&plan, id, &node);
                 continue;
             }
             for key in crate::census::sites(id, &node) {

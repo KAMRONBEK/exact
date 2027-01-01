@@ -77,6 +77,8 @@ pub(crate) struct Census {
     pub(crate) data_regions: bool,
     /// `exact dev` splits the views of a client shell as the release does (LLP 1243.001 D6).
     pub(crate) dev_split: bool,
+    /// The last split of a session of `exact dev`.
+    pub(crate) kept_split: Option<crate::regions::kept::Kept>,
     /// A split client shell shares the opening URL reader with its activation.
     pub(crate) shell_codec: Option<String>,
     /// A release shell names this entry on the script tag so editing a module
@@ -873,9 +875,12 @@ impl Census {
     pub fn plan(&mut self, plan: &Plan) {
         for (idx, node) in plan.nodes.iter().enumerate() {
             let node_id = exact_plan::NodesId(idx as u32);
+            if self.spare(plan, &node) {
+                continue;
+            }
             self.expected.extend(sites(node_id, &node));
             if !crate::regions::emitted_node(plan, &node) {
-                self.unshown(node_id, &node);
+                self.unshown(plan, node_id, &node);
             }
         }
         self.expected
@@ -887,8 +892,21 @@ impl Census {
         self.mixed = true;
         self.expected.retain(|key| !key.starts_with("resource "));
     }
+    /// Whether the row only keeps a number free in a view of `exact dev` (LLP 1243.001 D6). It is no
+    /// part of the app, so nothing accounts for it.
+    fn spare(&self, plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+        self.dev_split && node.arm.is_some_and(|arm| !plan.baked_arm(arm))
+    }
     /// Settle only sites absent from every document and template.
-    pub(crate) fn unshown(&mut self, node_id: exact_plan::NodesId, node: &exact_plan::NodesRow) {
+    pub(crate) fn unshown(
+        &mut self,
+        plan: &Plan,
+        node_id: exact_plan::NodesId,
+        node: &exact_plan::NodesRow,
+    ) {
+        if self.spare(plan, node) {
+            return;
+        }
         for key in sites(node_id, node) {
             if !self.emitted.contains_key(&key) && !self.drops(&key) {
                 self.record(key, "build");
@@ -917,7 +935,7 @@ impl Census {
                 continue;
             }
             if !shows(&node) || !crate::regions::included(plan, node.parent, node.arm) {
-                self.unshown(node_id, &node);
+                self.unshown(plan, node_id, &node);
             } else if !live || self.mixed {
                 for id in node.bindings.iter() {
                     let key = binding_key(node_id, id);
@@ -952,7 +970,7 @@ impl Census {
                     .filter(|(_, (view, _))| crate::regions::included(view, node.parent, node.arm))
                     .collect();
                 if pages.is_empty() {
-                    self.unshown(node_id, &node);
+                    self.unshown(plan, node_id, &node);
                 } else if apart && !pages.iter().any(|(route, _)| self.scripted.contains(route)) {
                     for id in node.bindings.iter() {
                         let key = binding_key(node_id, id);

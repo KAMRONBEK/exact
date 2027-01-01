@@ -17,9 +17,16 @@ const FACTORY: &str = "$df";
 pub(super) const APART: &str = "var [d";
 
 /// Where a table's text stands: from the names to the first row, and each row.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(super) struct Table {
     pub(super) head: Range<usize>,
     pub(super) rows: Vec<Range<usize>>,
+}
+
+impl Table {
+    pub(super) fn ranges(&mut self) -> impl Iterator<Item = &mut Range<usize>> {
+        std::iter::once(&mut self.head).chain(&mut self.rows)
+    }
 }
 
 /// The functions that a script declares at its top, with their parameters.
@@ -30,13 +37,16 @@ pub(super) fn functions<'a>(body: &'a [ast::Statement<'a>]) -> Functions<'a> {
         let ast::Statement::FunctionDeclaration(f) = statement else {
             return None;
         };
-        let parameters = f.params.items.iter().map(|item| match &item.pattern {
-            ast::BindingPattern::BindingIdentifier(id) => id.name.as_str(),
-            _ => "",
-        });
-        Some((f.id.as_ref()?.name.as_str(), parameters.collect()))
+        Some((f.id.as_ref()?.name.as_str(), parameters(f).collect()))
     });
     functions.collect()
+}
+
+pub(super) fn parameters<'a>(f: &'a ast::Function<'a>) -> impl Iterator<Item = &'a str> {
+    f.params.items.iter().map(|item| match &item.pattern {
+        ast::BindingPattern::BindingIdentifier(id) => id.name.as_str(),
+        _ => "",
+    })
 }
 
 fn range(span: oxc_span::Span) -> Range<usize> {

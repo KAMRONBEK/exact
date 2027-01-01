@@ -200,6 +200,40 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     }, 60_000);
   }
 
+  test(`${engine} keeps a page with a later view open when a view before it gets elements`, async () => {
+    const server = servers.get(7);
+    let edited = source(7);
+    await server.save(edited);
+    await open(engine, server, '/', async (page, seen) => {
+      await press(page, 'Min 0');
+      for (const name of ['Page 2', 'Page 7']) {
+        await press(page, name);
+        await shows(page, `${name} panel 1: 2 matching`);
+      }
+      // One element, then a condition with an element inside, each in a view that the page lacks.
+      for (const [view, added] of [
+        [3, '          text `Added ${min}` padding=4\n'],
+        [5, '          if min > 0:\n            text "Above zero"\n'],
+      ]) {
+        const before = await address(page, `page${view}`);
+        const first = `          text \`Page ${view} panel 1:`;
+        edited = swap(edited, first, added + first);
+        await server.save(edited);
+        await taken(page, `page${view}`, before);
+      }
+      await shows(page, 'Page 7 panel 1: 2 matching');
+      await press(page, 'Page 3');
+      await shows(page, 'Added 3');
+      await press(page, 'Page 5');
+      await shows(page, 'Above zero');
+      await press(page, 'Min 3');
+      await shows(page, 'Page 5 panel 1: 1 matching');
+      await press(page, 'Page 7');
+      await shows(page, 'Page 7 panel 1: 1 matching');
+      assert.equal(seen.loads, 1);
+    });
+  }, 60_000);
+
   test(`${engine} splits a page inside a page and reloads for what every page draws`, async () => {
     const server = servers.get(7);
     const text = source(7);

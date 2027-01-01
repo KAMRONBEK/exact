@@ -42,6 +42,9 @@ pub struct Face<'a> {
     pub optical: [u16; 2],
 }
 
+/// The names of the derives that carry a settled false and true ([`PlanBuilder::guard`]).
+pub const GUARDS: [&str; 2] = ["#app-data-guard-false", "#app-data-guard-true"];
+
 /// A plan under construction.
 #[derive(Debug, Default)]
 pub struct PlanBuilder {
@@ -646,6 +649,17 @@ impl PlanBuilder {
             unsettled: false,
         });
         DerivesId(self.plan.derives.len() as u32 - 1)
+    }
+
+    /// The subject of a `When` region whose condition is settled as `test`. A publisher finds it by
+    /// the derive's name ([`GUARDS`]) and leaves the other arm out.
+    pub fn guard(&mut self, test: bool) -> Code {
+        let ty = self.primitive(TypeKind::Bool);
+        let body = self.constant(&Value::Bool(test));
+        let guard = self.derive(GUARDS[usize::from(test)], ty, body);
+        let mut asm = Asm::new();
+        asm.load_derive(guard);
+        self.code(asm)
     }
 
     /// Mark an executable derive row that evaluates at each read in its owner's frame.

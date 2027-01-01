@@ -29,6 +29,12 @@ file of their own, `$sites` among the views, which the page reads when a call to
 `sessionHost` first needs one. Sessions, `exact test` and `exact open` build the
 page whole, and only they replace the style table.
 
+Each view of a route has free rows in the plan in these builds, so the number in
+`data-site` can skip some, and the plan has filler rows that no page includes.
+The session also keeps the parsed scripts of the last split. A change to how
+`regions/data_library.rs` reads a script must also hold for `regions/kept.rs`,
+which joins the reading of an edited part with the rest.
+
 `build(&Build)` returns `exact_op::Envelope`. The verdict and exit status
 come from `exact-diag` findings. The builder measures Brotli at quality 11
 and window 22. Tests measure the same files with the `brotli` dev dependency.

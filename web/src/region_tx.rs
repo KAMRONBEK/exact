@@ -560,7 +560,7 @@ fn split_tx(
         raw_templates.insert(name, emitted?);
     }
     for (idx, node) in unshown {
-        census.unshown(exact_plan::NodesId(idx as u32), &node);
+        census.unshown(plan, exact_plan::NodesId(idx as u32), &node);
     }
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";

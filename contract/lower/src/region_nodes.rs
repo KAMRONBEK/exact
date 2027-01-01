@@ -177,9 +177,13 @@ impl Lowerer<'_> {
         let (arm0, arm1, inner, prev_arm) = self.prepare_when(
             tag, cond, span, parent, arm, order, scope, locals, svg_limit,
         )?;
+        let view = self.selects_view(cond).then(|| self.view_start());
         self.nodes_ordered(then, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
         if let Some(old) = prev_arm {
             self.route_arm_name = old;
+        }
+        if let Some(start) = view {
+            self.space_view(start, span);
         }
         self.nodes_ordered(
             otherwise,
@@ -221,7 +225,11 @@ impl Lowerer<'_> {
         {
             self.list_actions.row = Some((arm0, key.clone()));
         }
+        let entries = self.enter_entries(var, list);
         self.nodes_ordered(body, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
+        if entries {
+            self.leave_entries(var);
+        }
         self.list_actions.row = outer;
         if let Some(old) = prev_entry {
             self.route_entry_var = old;

@@ -168,6 +168,11 @@ fn function_name(by_content: bool, at: usize, content: &[&str]) -> String {
     format!("j{}", &digest[..12])
 }
 
+/// Where `interned` has the name of a constant. No function has an empty body, so the two differ.
+fn constant_key(value: &str) -> (String, String) {
+    (value.to_owned(), String::new())
+}
+
 const FLAG_FACTORY: &str = "(k,$slot)=>";
 /// With fewer uses, a page with the shared handler is larger once compressed.
 const FLAG_USES: usize = 16;
@@ -203,9 +208,24 @@ impl ViewFunctions {
             Some((_, factory)) => (uses[factory] >= FLAG_USES).then_some(factory),
             None => Some(part),
         });
-        let (declarations, names) = shared_constants(literals, |at, value| {
+        let declared =
+            |value: &&str| self.by_content && self.interned.contains_key(&constant_key(value));
+        let (known, literals): (Vec<_>, Vec<_>) = literals.partition(declared);
+        let (declarations, mut names) = shared_constants(literals.into_iter(), |at, value| {
             self.name(self.bodies.len() + at, &["const", value])
         });
+        if self.by_content {
+            let known = known.into_iter().map(|value| {
+                let name = self.interned[&constant_key(value)].clone();
+                (value.to_owned(), name)
+            });
+            let known: Vec<_> = known.collect();
+            let shared = names
+                .iter()
+                .map(|(v, name)| (constant_key(v), name.clone()));
+            self.interned.extend(shared);
+            names.extend(known);
+        }
         for body in self.bodies.iter_mut().chain([view]) {
             if body.contains('\0') {
                 let mut text = String::with_capacity(body.len());
@@ -272,8 +292,11 @@ impl ViewFunctions {
             None => self.name(at, &["const", value]),
         };
         if self.by_content && template.is_none() {
-            let key = (String::new(), value.to_owned());
-            if self.interned.insert(key, name.clone()).is_some() {
+            if self
+                .interned
+                .insert(constant_key(value), name.clone())
+                .is_some()
+            {
                 return name;
             }
         }

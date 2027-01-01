@@ -152,6 +152,7 @@ mod shorthands;
 mod sites;
 mod skipped_lists;
 mod sounds;
+mod spacing;
 mod spelling;
 mod state_looks;
 mod states;
@@ -437,6 +438,8 @@ pub(crate) struct Lowerer<'a> {
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
     route_arm_name: Option<String>,
+    /// Set when each view of a route gets room to grow.
+    pub(crate) spacing: Option<spacing::Spacing>,
     anchors: values::Anchors,
     hint_ids: menu_rows::HintIds,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
@@ -596,6 +599,7 @@ fn lower_with_sites(
         fills: Vec::new(),
         route_entry_var: None,
         route_arm_name: None,
+        spacing: None,
         anchors: Default::default(),
         hint_ids: Default::default(),
         host_transforms: Default::default(),
@@ -1073,6 +1077,9 @@ fn lower_body<'a>(
             &ex.owners,
             &prep.keyed,
         )?;
+    }
+    if let Some(routes) = file.routes.as_ref().filter(|_| l.cx.spaced_views) {
+        l.spacing = Some(spacing::Spacing::new(&routes.slot, root));
     }
     let view = l.scene_view(view);
     l.list_menus(&view, &scope)?;

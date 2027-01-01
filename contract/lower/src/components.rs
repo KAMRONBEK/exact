@@ -878,7 +878,9 @@ impl<'a> Lowerer<'a> {
                 std::rc::Rc::new((Expr::Ident(DIRECTION.into(), c.span), scope.clone()))
             });
             let outer = std::mem::replace(&mut self.shortcut_direction, inherited);
+            let start = self.view_start();
             self.nodes(&view, None, Some(def.arm), &scope, 0, parent_tag);
+            self.space_view(start, c.span);
             self.shortcut_direction = outer;
             self.sharing.svg_arm_owners = outer_arm_owners;
             self.swap_mappings(&mut tables);

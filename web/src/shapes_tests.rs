@@ -863,3 +863,32 @@ fn a_flag_handler_with_few_uses_keeps_its_slots_inline() {
         assert_eq!(view.take().is_empty(), !shared);
     }
 }
+
+#[test]
+fn a_constant_and_a_shared_literal_of_one_value_have_one_name_when_it_follows_the_value() {
+    let value = format!("{{color:\"{}\"}}", "a".repeat(80));
+    let mut view = ViewFunctions {
+        by_content: true,
+        ..Default::default()
+    };
+    let constant = view.constant(&value, None);
+    let literal = view.literal(&value);
+    let mut page = format!("[{literal},{literal}]");
+    view.share_literals(&mut page);
+    assert_eq!(page, format!("[{constant},{constant}]"));
+
+    // A later body of the same page, and a constant after the literals.
+    let other = value.replace('a', "b");
+    let shared = |view: &mut ViewFunctions| {
+        let literal = view.literal(&other);
+        let mut page = format!("[{literal},{literal}]");
+        view.share_literals(&mut page);
+        page
+    };
+    let (first, second) = (shared(&mut view), shared(&mut view));
+    assert_eq!(first, second);
+    assert_eq!(first, format!("[{0},{0}]", view.constant(&other, None)));
+
+    let script = view.take();
+    assert_eq!(script.matches("const ").count(), 2, "{script}");
+}

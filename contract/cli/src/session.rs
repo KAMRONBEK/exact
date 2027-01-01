@@ -45,6 +45,9 @@ pub struct CompileSession {
     /// Whether an admission since this was cleared took the whole program instead.
     pub took_whole: bool,
     target_warnings: Vec<CompileError>,
+    /// Number the elements of a web client shell so that an element added to one view leaves the
+    /// numbers of the other views alone, for a page that keeps the views it has loaded.
+    pub spaced_views: bool,
     /// The program runs without a host.
     hostless: bool,
     authored_test: bool,
@@ -219,6 +222,7 @@ impl CompileSession {
             retention: None,
             authored_test: self.authored_test,
             hostless: self.hostless,
+            spaced_views: self.spaced_views,
             verification_entry: None,
             page_target: self.target.clone(),
             publishing: false,

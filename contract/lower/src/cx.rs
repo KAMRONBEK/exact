@@ -53,6 +53,9 @@ pub struct LowerOptions {
     /// The page finds the element of each ID reference in the browser (`web_mounted_references`),
     /// so a `dialog` can hold a shared body that has an `id`. Takes effect with `web_target`.
     pub web_mounted_references: bool,
+    /// Give each view of a route room to grow ([`crate::spacing`]), for a page that keeps the
+    /// views it has loaded.
+    pub spaced_views: bool,
     /// The routes to check a named path against, if a path can open another one of them.
     pub reserved_routes: Option<exact_route::Table>,
     /// Declared package views for this compilation, keyed by tag.
@@ -166,6 +169,8 @@ pub(crate) struct LowerCx {
     pub ios_target: bool,
     pub web_target: bool,
     pub native_scene: bool,
+    /// [`LowerOptions::spaced_views`].
+    pub spaced_views: bool,
     pub reserved_routes: Option<exact_route::Table>,
     /// The alerts whose first text is their name on this target.
     pub titled_alerts: std::collections::BTreeSet<Span>,
@@ -257,6 +262,7 @@ impl LowerCx {
             android_target: options.android_target,
             ios_target: options.ios_target,
             web_target: options.web_target,
+            spaced_views: options.spaced_views,
             reserved_routes: options.reserved_routes,
             icon_paths: options.observe_icon_paths.then(Vec::new),
             reads: options.record_reads.then(LowerReads::default),

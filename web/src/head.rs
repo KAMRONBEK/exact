@@ -196,7 +196,7 @@ pub(crate) fn settle_hidden(plan: &Plan, census: &mut Census) {
         if node.node_type == NodeType::Head as u8
             && !crate::regions::included(&fixed, node.parent, node.arm)
         {
-            census.unshown(exact_plan::NodesId(idx as u32), &node);
+            census.unshown(plan, exact_plan::NodesId(idx as u32), &node);
         }
     }
 }

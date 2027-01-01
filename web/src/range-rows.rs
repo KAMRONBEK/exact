@@ -590,11 +590,11 @@ type Owners<'a> = std::cell::LazyCell<
 
 fn owners<'a>(plan: &'a Plan) -> Owners<'a> {
     Owners::new(Box::new(|| {
-        let ruled_out = crate::list_window::enabled(plan)
+        let ruled_out = plan.facts.development
+            || crate::list_window::enabled(plan)
             || !crate::leaf_updates::slots(plan).is_empty()
             || crate::mode::retained(plan)
-            || crate::projection::nodes::scoped_ids(plan)
-            || plan.facts.development;
+            || crate::projection::nodes::scoped_ids(plan);
         let regions = plan.regions.iter().filter_map(|r| r.arm);
         let slots = plan.slots.iter().filter_map(|s| s.owner);
         let derives = plan.derives.iter().filter_map(|d| d.owner);

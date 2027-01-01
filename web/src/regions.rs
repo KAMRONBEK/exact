@@ -25,6 +25,7 @@ pub(crate) mod data_library;
 pub(crate) mod data_split;
 mod derive_tables;
 mod eligibility;
+pub(crate) mod kept;
 mod loader;
 mod name_guards;
 #[cfg(test)]

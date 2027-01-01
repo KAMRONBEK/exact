@@ -71,6 +71,7 @@ struct DevCache {
     /// The last client shell had no view worth a file of its own, so the next build does not try
     /// to split it first.
     whole_shell: bool,
+    split: crate::regions::kept::Kept,
     surfaces: Option<crate::world::Compile>,
 }
 
@@ -192,9 +193,12 @@ fn build_cached_in(
     mut cache: Option<&mut DevCache>,
     census: &mut census::Census,
 ) -> Envelope {
+    // All builds of the session number the elements alike, also those of a shell that stays whole.
+    session.spaced_views = options.development && cache.is_some();
     if let Some(cache) = &mut cache {
         census.dev_previews = true;
         census.dev_split = options.development && !cache.whole_shell;
+        census.kept_split = (census.dev_split).then(|| std::mem::take(&mut cache.split));
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
         census.app_code = Some(std::mem::take(&mut cache.app_code));
@@ -219,6 +223,7 @@ fn build_cached_in(
     );
     let result = publish(options, census, measure, start, prepared);
     if let Some(cache) = cache {
+        cache.split = census.kept_split.take().unwrap_or_default();
         cache.app_code = census.app_code.take().unwrap_or_default();
         cache.site = census.dev_site.take().unwrap_or_default();
         cache.app_bundle = census.app_bundle.take().unwrap_or_default();

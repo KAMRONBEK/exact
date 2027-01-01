@@ -1,8 +1,9 @@
 //! A boolean field known at publication can select a view arm.
 use crate::plan::{direct, pair};
-use exact_plan::{asm::Asm, builder::PlanBuilder, Code, Opcode, Plan, RegionKind, Value};
-
-const GUARDS: [&str; 2] = ["#app-data-guard-false", "#app-data-guard-true"];
+use exact_plan::{
+    builder::{PlanBuilder, GUARDS},
+    Code, Opcode, Plan, RegionKind, Value,
+};
 
 // Component properties compile to chains of derive reads. Follow just those
 // aliases, then require one field of a resource whose lifetime was proved fixed.
@@ -65,15 +66,7 @@ pub(crate) fn guards(b: &mut PlanBuilder, decided: Vec<(usize, bool)>) -> Vec<(u
     decided
         .into_iter()
         .map(|(id, test)| {
-            let index = usize::from(test);
-            let code = codes[index].get_or_insert_with(|| {
-                let ty = b.primitive(exact_plan::TypeKind::Bool);
-                let body = b.constant(&Value::Bool(test));
-                let guard = b.derive(GUARDS[index], ty, body);
-                let mut asm = Asm::new();
-                asm.load_derive(guard);
-                b.code(asm)
-            });
+            let code = codes[usize::from(test)].get_or_insert_with(|| b.guard(test));
             (id, *code)
         })
         .collect()

@@ -525,3 +525,32 @@ fn stateless_refusals_name_only_the_reached_imports() {
         "{error}"
     );
 }
+
+/// A save changes the file of its view alone, and the session writes what a whole build does.
+#[test]
+fn a_save_of_one_view_keeps_the_files_of_the_others() {
+    let manifest = r#"{"app":{"id":"org.exact.fixture.edit","name":"Edit"},"web_routes":{"client_shell":true}}"#;
+    let contract = shell(12);
+    let mut app = App::new(manifest, &contract, &greet("Hello"));
+    let scripts = |app: &mut App| {
+        let (files, _) = app.build();
+        let scripts = files.into_keys().filter(|name| name.ends_with(".js"));
+        scripts.collect::<std::collections::BTreeSet<_>>()
+    };
+    let row = "          text `Page 3 row 4 ${n + 4}`\n";
+    let mut last = scripts(&mut app);
+    for edited in [
+        "          text `Page 3 saved ${n}`\n",
+        "          text `Page 3 row 4 ${n + 4}`\n          text \"Added\" padding=4\n",
+        "          if n > 2:\n            row:\n              text `Above ${n}`\n",
+        "",
+        row,
+    ] {
+        app.write("app.contract", &contract.replace(row, edited));
+        let next = scripts(&mut app);
+        let changed: Vec<_> = next.difference(&last).collect();
+        // The view and the table of source positions.
+        assert_eq!(changed.len(), 2, "{edited}: {changed:?}");
+        last = next;
+    }
+}

@@ -140,7 +140,7 @@ fn entries_stay_together_when_a_document_keeps_what_they_need() {
     };
     let library = |second: String| {
         let modules = BTreeMap::from([("a", module("k", "$c0(k)", "")), ("b", second)]);
-        let shared = super::super::super::data_library::share(&modules, &[], true);
+        let shared = super::super::super::data_library::share(&modules, &[], true, None);
         shared.unwrap().unwrap().0
     };
     let apart = library(module("k", "$c0(k)", ""));

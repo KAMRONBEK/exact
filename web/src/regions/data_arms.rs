@@ -18,8 +18,9 @@
 //! A change of login does not wait for a view: the old login's page and requests end at once. The
 //! page then draws without the view (`turn.bare`) until it arrives, and tries a failed fetch
 //! again each second (`view-late.js`).
-use super::data_library::{read, splice, through};
+use super::data_library::{splice, through};
 use super::derive_tables::join;
+use super::kept::Kept;
 use crate::control_emission::{choose, pick};
 use crate::output_measure::in_parallel;
 use crate::{census::Census, plan::Plan};
@@ -33,6 +34,8 @@ pub(super) const ARM_EXPORT: &str = "export function regionArm($a){";
 /// The least view code worth a fetch of its own.
 pub(super) const ARM_BYTES: usize = 1_024;
 const HEAD: &str = "function regionLibrary($c){";
+/// The library among the scripts that a session keeps. No route has such a name.
+const LIBRARY: &str = "$library";
 /// The names the moved views add to the library and read from the runtime module.
 const NAMES: [&str; 16] = [
     "regionTurn",
@@ -357,25 +360,26 @@ pub(super) fn split(
     views: &mut BTreeMap<String, String>,
     plan: &Plan,
     census: &Census,
+    mut kept: Option<&mut Kept>,
 ) -> Result<Option<String>, String> {
     let body = library
         .strip_prefix(HEAD)
         .and_then(|rest| rest.strip_suffix('}'))
         .ok_or("The shared library does not open as one function")?;
-    let mut a = read(&format!("export default function($c){{{body}}}"))?;
+    let module = format!("export default function($c){{{body}}}");
+    let mut a = Kept::read(kept.as_deref_mut(), LIBRARY, &module)?;
     for entry in a.statements.iter_mut().filter(|s| s.table.is_some()) {
         entry.settle();
     }
     let a = a;
-    let taken = |name: &str| a.symbols.contains(name) || a.globals.iter().any(|(g, _)| g == name);
     let turn = a
         .statements
         .iter()
         .position(|s| s.hoisted && s.names == ["turn"]);
     let Some(turn) = turn.filter(|_| {
-        !a.bound["turn"].iter().any(|u| u.write)
+        !a.bound["turn"].uses.iter().any(|u| u.write)
             && a.statements.iter().any(|s| s.names == ["routeTop"])
-            && !NAMES.iter().chain([&ARMS]).any(|n| taken(n))
+            && !NAMES.iter().chain([&ARMS]).any(|n| a.takes(n))
     }) else {
         return Ok(None);
     };
@@ -394,7 +398,7 @@ pub(super) fn split(
     }
     // Move a function only when every call selects the same route set.
     let mut sites = BTreeMap::<&str, Vec<String>>::new();
-    for pair in &a.dispatches {
+    for (pair, _) in &a.dispatches {
         if let Some(&id) = census.route_selectors.get(pair) {
             if let Some(route) = census.route_targets.target(id, plan.routes.len()) {
                 sites.entry(&pair.1).or_default().push(route);
@@ -409,7 +413,7 @@ pub(super) fn split(
             continue;
         };
         // Each dispatch is a distinct reference bound in the library's scope.
-        if uses.len() == a.bound[*callee].len()
+        if uses.len() == a.bound[*callee].uses.len()
             && uses.iter().all(|r| r == route)
             && a.statements[at].hoisted
             && at != turn
@@ -441,6 +445,8 @@ pub(super) fn split(
     }
     let (mut moved, mut stubs, mut context) = (BTreeSet::new(), BTreeMap::new(), BTreeMap::new());
     let separate = &plan.facts.route_options.separate;
+    let parsed = kept.as_mut().map(|kept| std::mem::take(&mut kept.views));
+    let parsed = parsed.unwrap_or_default();
     // The view of a route with what it reads of the library and the statements that it takes.
     let view = |route: &str, at: &[usize]| -> Result<Option<View>, String> {
         let own: BTreeSet<usize> = reached[route]
@@ -495,7 +501,9 @@ pub(super) fn split(
             .map(|&i| a.statements[i].names[0].as_str())
             .collect();
         text.push_str(&format!("return{{{}}}}}", names.join(",")));
-        parses(&text)?;
+        if parsed.get(route) != Some(&text) {
+            parses(&text)?;
+        }
         Ok(Some(View { text, reads, own }))
     };
     // An app with many routes waits for this at each save, and no view depends on another.
@@ -619,5 +627,9 @@ pub(super) fn split(
     }
     out.push('}');
     parses(&out)?;
+    if let Some(kept) = kept {
+        kept.views.clone_from(views);
+        kept.scripts.insert(LIBRARY.into(), a);
+    }
     Ok(Some(out))
 }
