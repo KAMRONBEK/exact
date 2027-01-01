@@ -1,5 +1,5 @@
 use super::measure_points;
-use exact_core::layout_seam::{TextRequest, TextRunSpan};
+use exact_core::layout_seam::{OwnedTextRun, TextRequest};
 use exact_core::style_ir::{TextFace, TypographyRows};
 use exact_core_layout::root_margins;
 use exact_scene::text::{Measurement, StyledPlatform};
@@ -74,6 +74,7 @@ fn measure_points_forwards_multi_run_styled_spans_to_styled_platform() {
     let single = TextRequest {
         text: "Hello",
         runs: &[],
+        displayed: &[],
         size: 16.0,
         weight: 400,
         direction: exact_core_plan::Direction::Ltr,
@@ -129,8 +130,8 @@ fn measure_points_forwards_multi_run_styled_spans_to_styled_platform() {
     assert_eq!(log.borrow().runs[0].0, markup.text);
 
     let spans = [
-        TextRunSpan {
-            text: "Bold ",
+        OwnedTextRun {
+            text: "Bold ".into(),
             size: 24.0,
             weight: 700,
             face: TextFace::default(),
@@ -138,8 +139,8 @@ fn measure_points_forwards_multi_run_styled_spans_to_styled_platform() {
             letter_spacing: 1.5,
             ..Default::default()
         },
-        TextRunSpan {
-            text: "plain",
+        OwnedTextRun {
+            text: "plain".into(),
             size: 12.0,
             weight: 400,
             face: TextFace::default(),
@@ -162,6 +163,15 @@ fn measure_points_forwards_multi_run_styled_spans_to_styled_platform() {
             ("plain".into(), 12.0, 400, 0.0),
         ]
     );
+
+    // The host lays out the texts that stand in for the runs' own.
+    f(&TextRequest {
+        displayed: &["Bold".into(), " plain".into()],
+        ..multi
+    });
+    let log = log.borrow();
+    let texts = log.runs.iter().map(|run| (run.0.as_str(), run.1));
+    assert!(texts.eq([("Bold", 24.0), (" plain", 12.0)]));
 }
 
 #[cfg(exact_host_appkit)]

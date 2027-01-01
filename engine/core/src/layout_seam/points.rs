@@ -46,22 +46,6 @@ fn without_system_border(style: &ComputedStyle) -> bool {
     cfg!(exact_host_appkit) && (style.appearance == PLAIN || style.content_sized_field())
 }
 
-/// One styled run inside a multi-run Tier-1 `TextRequest` (LLP 1186.005 D1).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct TextRunSpan<'a> {
-    pub text: &'a str,
-    pub size: f32,
-    pub weight: u16,
-    pub face: crate::style_ir::TextFace,
-    pub leading: Option<f32>,
-    pub letter_spacing: f32,
-    /// Optional packed `0xRRGGBBAA` ink color (`0` = inherit paragraph ink).
-    pub color_rgba: u32,
-    /// Optional decoration bitmask (`1` = underline, `2` = line-through).
-    pub decorations: u8,
-    pub language: crate::style_ir::Language,
-}
-
 /// Owned styled run stored on a multi-run Tier-1 measured leaf (LLP 1186.005 D1).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OwnedTextRun {
@@ -122,11 +106,13 @@ pub fn collapses(text: &str, white_space: u8) -> bool {
 
 /// What a point-space host measures: the text, its resolved style and the offered width,
 /// infinite for an unwrapped measurement. When `runs` is non-empty, each entry carries an
-/// inline run's text and style override over the paragraph defaults.
+/// inline run's style over the paragraph defaults, and [`TextRequest::run_text`] its text.
 #[cfg_attr(any(not(exact_core_product), exact_host_appkit), derive(Default))]
 pub struct TextRequest<'a> {
     pub text: &'a str,
-    pub runs: &'a [TextRunSpan<'a>],
+    pub runs: &'a [OwnedTextRun],
+    /// The texts of the runs as the host lays them out. Empty where they are the runs' own.
+    pub displayed: &'a [alloc::string::String],
     pub size: f32,
     pub weight: u16,
     pub direction: Direction,
@@ -153,6 +139,12 @@ pub struct TextRequest<'a> {
     pub slider: bool,
     #[cfg(exact_host_appkit)]
     pub control: Option<(LayoutKind, u32)>,
+}
+impl TextRequest<'_> {
+    /// The text of `run`, which is the one at `at` in `runs`.
+    pub fn run_text<'r>(&'r self, at: usize, run: &'r OwnedTextRun) -> &'r str {
+        self.displayed.get(at).unwrap_or(&run.text)
+    }
 }
 pub type MeasurePoints = Rc<dyn Fn(&TextRequest<'_>) -> [f32; 3]>;
 
@@ -210,10 +202,14 @@ impl PlatformText {
         let runs = font.runs.unwrap_or_default();
         #[cfg(exact_host_appkit)]
         let (typography, displayed) = runs::mac_measure_text(runs, typography);
+        #[cfg(exact_host_appkit)]
+        let displayed = &displayed[..];
         #[cfg(not(exact_host_appkit))]
         let displayed: &[alloc::string::String] = &[];
         #[cfg(exact_run_room)]
-        let displayed = if runs.iter().any(|r| r.room != [0.; 2]) {
+        let with_room: Vec<alloc::string::String>;
+        #[cfg(exact_run_room)]
+        let displayed: &[alloc::string::String] = if runs.iter().any(|r| r.room != [0.; 2]) {
             let no_words = runs.iter().all(|r| collapses(&r.text, r.whitespace));
             let shown = |(i, r): (usize, &OwnedTextRun)| {
                 let text = displayed.get(i).unwrap_or(&r.text);
@@ -224,45 +220,15 @@ impl PlatformText {
                     runs::with_room(r.room, text)
                 }
             };
-            runs.iter().enumerate().map(shown).collect()
+            with_room = runs.iter().enumerate().map(shown).collect();
+            &with_room
         } else {
-            Vec::from(displayed)
-        };
-        fn span<'a>(
-            r: &'a OwnedTextRun,
-            displayed: &'a [alloc::string::String],
-            i: usize,
-        ) -> TextRunSpan<'a> {
-            TextRunSpan {
-                text: displayed.get(i).unwrap_or(&r.text).as_str(),
-                size: r.size,
-                weight: r.weight,
-                face: r.face,
-                leading: r.leading,
-                letter_spacing: r.letter_spacing,
-                color_rgba: r.color_rgba,
-                decorations: r.decorations,
-                language: r.language,
-            }
-        }
-        let (mut inline, mut heap);
-        let run_spans: &[TextRunSpan<'_>] = if runs.is_empty() {
-            &[]
-        } else if runs.len() <= 8 {
-            inline = [TextRunSpan::default(); 8];
-            for (i, (dst, r)) in inline.iter_mut().zip(runs).enumerate() {
-                *dst = span(r, &displayed, i);
-            }
-            &inline[..runs.len()]
-        } else {
-            heap = Vec::new();
-            heap.try_reserve_exact(runs.len())?;
-            heap.extend(runs.iter().enumerate().map(|(i, r)| span(r, &displayed, i)));
-            &heap
+            displayed
         };
         let mut p = (self.0)(&TextRequest {
             text,
-            runs: run_spans,
+            runs,
+            displayed,
             size: size.points(),
             weight: size.weight,
             direction: size.direction,

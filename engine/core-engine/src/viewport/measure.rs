@@ -160,7 +160,9 @@ pub(crate) fn measure_points<const SELECT: u32>(
             multi_runs = r
                 .runs
                 .iter()
-                .map(|run| {
+                .enumerate()
+                .map(|(at, run)| {
+                    let text = r.run_text(at, run);
                     let run_style = TextStyle {
                         font_size: run.size,
                         font_weight: run.weight,
@@ -175,14 +177,12 @@ pub(crate) fn measure_points<const SELECT: u32>(
                     };
                     #[cfg(target_os = "linux")]
                     let text = if platform.measures_room() {
-                        run.text
+                        text
                     } else {
-                        let marked = run.text.strip_prefix('\u{fdd0}');
+                        let marked = text.strip_prefix('\u{fdd0}');
                         let body = marked.and_then(|text| text.split_once('\u{fdd0}'));
-                        body.map_or(run.text, |(_, body)| body)
+                        body.map_or(text, |(_, body)| body)
                     };
-                    #[cfg(not(target_os = "linux"))]
-                    let text = run.text;
                     let shown = hyphens.shown(alloc::borrow::Cow::Borrowed(text));
                     TextRun::new(shown, run_style)
                 })
@@ -264,9 +264,10 @@ pub(crate) fn measure_points<const SELECT: u32>(
             multi_runs = r
                 .runs
                 .iter()
-                .map(|run| {
+                .enumerate()
+                .map(|(at, run)| {
                     TextRun::new(
-                        run.text,
+                        r.run_text(at, run),
                         ResolvedStyle {
                             font_size: run.size,
                         },

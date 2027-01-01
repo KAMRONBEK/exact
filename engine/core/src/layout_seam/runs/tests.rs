@@ -167,9 +167,13 @@ fn a_host_measures_the_room_in_front_of_the_text() {
     let seen = alloc::rc::Rc::new(core::cell::RefCell::new(Vec::new()));
     let texts = seen.clone();
     let platform = points::PlatformText(alloc::rc::Rc::new(move |request| {
-        texts
-            .borrow_mut()
-            .extend(request.runs.iter().map(|r| String::from(r.text)));
+        texts.borrow_mut().extend(
+            request
+                .runs
+                .iter()
+                .enumerate()
+                .map(|(at, r)| String::from(request.run_text(at, r))),
+        );
         [10., 20., 15.]
     }));
     let measure = |texts: &[(&str, [f32; 2])]| {
@@ -258,7 +262,13 @@ fn a_host_that_places_no_room_gets_what_it_gets_without_padding() {
         let measured = texts.clone();
         let platform = points::PlatformText(alloc::rc::Rc::new(move |request| {
             let mut texts = measured.borrow_mut();
-            texts.extend(request.runs.iter().map(|r| String::from(r.text)));
+            texts.extend(
+                request
+                    .runs
+                    .iter()
+                    .enumerate()
+                    .map(|(at, r)| String::from(request.run_text(at, r))),
+            );
             [10., 20., 15.]
         }));
         let font = MeasureFont {

@@ -29,7 +29,7 @@ pub use output::{Extended, LayoutOutput, ScrollPort, FIELD_MARGINS};
 use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};
 mod points;
 use points::{points, GridLines};
-pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest, TextRunSpan};
+pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest};
 mod runs;
 #[cfg(exact_markdown_runs)]
 pub use runs::run_decorations;
