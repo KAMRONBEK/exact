@@ -511,7 +511,16 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_before_unload)");
-    println!("cargo:rustc-check-cfg=cfg(exact_mac_reports)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mounted_reports)");
+    println!("cargo:rerun-if-env-changed=EXACT_DESKTOP_REPORTS");
+    // A shared runner has no plan at build time. An app link knows whether
+    // its close listener can read a mounted report.
+    if env::var_os("CARGO_CFG_EXACT_MAC_REPORTS").is_some()
+        || (env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+            && env::var("EXACT_DESKTOP_REPORTS").as_deref() != Ok("0"))
+    {
+        println!("cargo:rustc-cfg=exact_mounted_reports");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_mac_relaunch)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_meter)");

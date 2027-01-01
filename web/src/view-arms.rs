@@ -33,6 +33,9 @@ pub(super) fn initializers(
         if locals.len() >= 32
             && plan.repeated(Some(owner))
             && plan.direct_local_defaults()
+            && !locals
+                .iter()
+                .any(|&(_, id)| crate::active::reached(plan).reports.contains_key(&id))
             && plan.router.is_none()
             && plan.component_def_timers.is_empty()
             && plan.conditional_mutations().is_empty()
@@ -50,6 +53,10 @@ pub(super) fn initializers(
         for &(i, id) in locals {
             let slot = &plan.slots[id as usize];
             let mutation = plan.conditional_mutations().get(&id);
+            if let Some(report) = crate::reports::mount(plan, census, scope, id, i) {
+                initializers.push(report);
+                continue;
+            }
             initializers.push(if let Some(&index) = mutation {
                 if plan.mutation_status(index).is_some() {
                     let args = environment(plan, scope).join(",");

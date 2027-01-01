@@ -888,6 +888,9 @@ impl<'a> NodeContext<'a> {
                 && !crate::control::gesture_values::slots(plan).is_empty();
             let (mut body, captures_row) =
                 crate::commands::handler_body(plan, census, &action_scope, id, node_id, &site);
+            if h.event == EventKind::Beforeunload {
+                body.insert_str(0, &crate::reports::snapshot(plan, census, &site));
+            }
             let routed_input =
                 scope.instances && plan.facts.route_inputs.contains(&(id.0 as usize));
             // A lowered input runs as a press. Its action still takes the control's value.

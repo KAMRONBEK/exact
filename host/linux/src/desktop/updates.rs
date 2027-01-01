@@ -78,6 +78,10 @@ fn decode(bytes: &[u8], presenter: api::Provider, id: &str) -> Result<Content, S
     })
 }
 
+fn replaces(plan: &exact_plan::Plan) -> Result<(), String> {
+    exact_core_plan::native_tables::admit_replacement(plan).map_err(|e| format!("Linux {e}"))
+}
+
 fn detail(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -168,6 +172,7 @@ impl Installation {
             return self.drawing(bytes).map(drop);
         }
         let content = self.content(bytes)?;
+        replaces(&content.plan)?;
         // An update brings no files, so its videos play the installed ones.
         api::videos::held(&self.config.embedded_dir, &content.plan).map_err(Into::into)
     }
@@ -358,6 +363,9 @@ impl Installation {
 
     fn mounted(&self, bytes: &[u8], release: ActiveRelease) -> Result<Content, String> {
         let mut content = self.content(bytes)?;
+        if release != ActiveRelease::Embedded {
+            replaces(&content.plan)?;
+        }
         content.facts = self.release_facts(release);
         Ok(content)
     }

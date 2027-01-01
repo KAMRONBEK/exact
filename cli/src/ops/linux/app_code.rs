@@ -288,7 +288,7 @@ pub(super) fn link_app_code_host(
     }
     let (features, entry_call) = app_code_host(&bound, plan, updates.is_some())?;
     let main = format!("exact_linux::desktop_main!({entry_call});\n");
-    link_window(root, features, main.into(), release, output)?;
+    link_window(root, plan, features, main.into(), release, output)?;
     if let Some(updates) = updates {
         updates.bind_app_code(output, &bound, plan)?;
     } else {

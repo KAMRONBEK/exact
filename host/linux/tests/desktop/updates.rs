@@ -161,6 +161,44 @@ fn seeded_before_unload_keeps_the_window_of_a_signed_release() {
     );
 }
 
+#[test]
+fn seeded_an_update_cannot_add_reports_to_a_program_without_their_reader() {
+    let source = |report: &str| {
+        let text = format!(
+            r#"component App:
+  collect:
+    saving: bool = any
+  action leave:
+    if saving:
+      preventDefault()
+  view:
+    column beforeunload=leave:
+      Editor()
+component Editor:
+{report}  view:
+    text "Draft"
+"#
+        );
+        bytes_from_source("test.app", "Draft", false, &text)
+    };
+    let (f, install) = app(api::Provider::Plain, source(""));
+    let held = select(&f, &install, 1, &source(""));
+    let reports = source("  report:\n    saving = true\n");
+    let missing = option_env!("EXACT_DESKTOP_REPORTS") == Some("0");
+    let meta = signed(&f, 2, &reports);
+    let installed = install.install_at(&meta, &reports, || Some(NOW));
+    let opened = install.mounted(&reports, held);
+    for refusal in [
+        installed.err().map(|e| e.detail),
+        opened.err().map(|e| e.to_string()),
+    ] {
+        assert_eq!(refusal.is_some(), missing, "{refusal:?}");
+        assert!(refusal.is_none_or(|e| e.contains("mounted report reader")));
+    }
+    // The link checked the installed plan, so its launch does not look for reports again.
+    assert!(install.mounted(&reports, ActiveRelease::Embedded).is_ok());
+}
+
 fn select(f: &Fixture, install: &Installation, seq: u64, data: &[u8]) -> ActiveRelease {
     let meta = signed(f, seq, data);
     ActiveRelease::Staged(install.install_at(&meta, data, || Some(NOW)).unwrap())

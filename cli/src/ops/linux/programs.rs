@@ -9,6 +9,7 @@ const NATIVE_FLAGS: &str = "--cfg exact_native --cfg exact_scene_admission";
 /// Links the installed program `runner` for one app, with the Cargo features `parts`.
 pub(super) fn link_runner(
     root: &Path,
+    plan: &exact_plan::Plan,
     runner: &str,
     parts: impl Iterator<Item = &'static str>,
     release: bool,
@@ -29,12 +30,13 @@ pub(super) fn link_runner(
     let mut features: Vec<&str> = needs.collect();
     parts.for_each(|part| features.push(part));
     let main = read(program["path"].as_str().unwrap_or_default())?;
-    link_window(root, features, main.into(), release, output)
+    link_window(root, plan, features, main.into(), release, output)
 }
 
 /// Compiles a window of the host whose program is `main` alone.
 pub(super) fn link_window(
     root: &Path,
+    plan: &exact_plan::Plan,
     mut features: Vec<&str>,
     main: Vec<u8>,
     release: bool,
@@ -66,6 +68,7 @@ pub(super) fn link_window(
         root: &sdk,
         lock: &lock,
         manifest: &manifest,
+        plan,
         builds: &root.join("target/exact-linux/modules/v1"),
         key: sdk_key(&sdk)?,
     };

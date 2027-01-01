@@ -274,6 +274,8 @@ In a dialog with `bind`, a `button` with a `value` and `command="close"` gives t
 
 ## Ask before leaving a page
 
+For several editors, bind `beforeunload` on the root and [collect their pending saves](../docs/site/pages/windows.md#finish-work-before-a-window-closes). Each mounted editor can report `saving = pending(saved)`. An editor under a sheet still counts. Popping its page removes the report when navigation commits.
+
 Bind `beforeunload=leave` on the editor and call `preventDefault()` in `leave` only while edits are unsaved. The listener goes away when the editor unmounts. The [browser decides whether to ask for confirmation](https://html.spec.whatwg.org/multipage/browsing-the-web.html#steps-to-fire-beforeunload) and can skip the prompt if the user has yet to interact with the page.
 
 ## Show a tooltip

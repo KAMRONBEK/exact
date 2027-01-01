@@ -6,6 +6,7 @@ pub(crate) struct Reached {
     /// Every code body that the page can evaluate.
     pub(crate) codes: Vec<Code>,
     pub(crate) slots: Vec<u32>,
+    pub(crate) reports: BTreeMap<u32, (u32, exact_plan::ActionsId)>,
     pub(crate) top: bool,
     pub(crate) alias_top: bool,
     pub(crate) stack: bool,
@@ -165,6 +166,13 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
         _ => true,
     };
     let mut codes = Vec::new();
+    result.reports = crate::reports::readers(plan);
+    codes.extend(
+        result
+            .reports
+            .values()
+            .map(|&(_, action)| plan.action(action).body),
+    );
     codes.extend(plan.kept_mutations.iter().map(|row| row.owner));
     let mut hidden = Vec::new();
     for (_, node) in plan.view_nodes() {

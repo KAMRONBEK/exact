@@ -743,6 +743,8 @@ section    = "props" block( param [ "=" expr ] NL )
            | "bind" NAME "=" NAME NL
            | "slot" ( [ NAME ] NL | block( NAME [ "=" expr ] NL ) )
            | "provide" block( NAME [ "=" expr ] NL )
+           | "collect" block( NAME ":" "bool" "=" "any" NL )
+           | "report" block( NAME "=" expr NL )
            | "inject" block( NAME ":" type-expr [ "=" expr ] NL )
            | "fragment" NAME [ "(" [ frag-param { "," frag-param } [ "," ] ] ")" ] block( node )
            | "chrome" block( chrome-row NL )
@@ -851,6 +853,8 @@ Write the type of a state when its first value does not say it, as in `state ite
 `restore` accepts a number, string, bool, string enum or ID, or one option or list of those. It refuses a record, a list of lists and an optional list (`type-persist-type`).
 
 `exact check windows` refuses `restore` (`lower-window-restore`), and so do a tvOS build and the Contract of a watch app. Use an ordinary state there.
+
+To [check for pending saves before leaving](windows.md#finish-work-before-a-window-closes), declare `saving: bool = any` under `collect:` in the root. In each editor, write `saving = pending(saved)` under `report:`. The root's `beforeunload` action sees true if any mounted editor reports true. With no reports it sees false.
 
 ### Resources and mutations
 

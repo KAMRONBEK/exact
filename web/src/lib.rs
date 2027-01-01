@@ -127,6 +127,7 @@ mod read_atoms;
 pub(crate) mod recorded;
 pub(crate) mod region_tx;
 pub(crate) mod regions;
+mod reports;
 pub mod request;
 mod request_answers;
 pub(crate) mod resource;

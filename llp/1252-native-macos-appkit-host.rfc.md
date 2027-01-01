@@ -2634,7 +2634,9 @@ object or a live session on the worker.
 
 Each standalone window can put one `beforeunload` listener on a
 permanent root view. Close consults only that window's session. Quit reviews
-live sessions in creation order, including hidden windows. Approval advances
+the sessions live at the start of review in creation order, including hidden
+windows. Skip retired sessions and leave windows opened during a deferred
+review out of that attempt. Approval advances
 to the next session without closing a window. Cancellation ends the review.
 A second Quit cannot restart a pending review. While a window decides,
 ignore Close and `close()` in other windows. Dismiss sheets on all windows

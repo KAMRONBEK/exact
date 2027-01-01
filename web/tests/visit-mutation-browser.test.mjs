@@ -208,3 +208,207 @@ test('retired row and visit saves drain their queues and refresh live reads', as
     }
   });
 }, 30000);
+
+function collecting(source) {
+  return source.replace('component App:', `component App:
+  collect:
+    saving: bool = any
+  action before:
+    if saving:
+      preventDefault()`).replace('    main', '    main beforeunload=before')
+    .replace('  state note', '  report:\n    saving = id != "ignore" && pending(saved)\n  state note');
+}
+
+function reports(name, source, run, files) {
+  test('mounted reports ' + name, async () => {
+    await exerciseSource(source, [[], ['--dev']], async (page, {click, serve}) => {
+      await page.goto('https://app.test/');
+      const blocked = async (expected, tab = page) => {
+        const cancelled = await tab.evaluate(() => !dispatchEvent(new Event('beforeunload', {cancelable:true})));
+        expect(cancelled).toBe(expected);
+      };
+      await run(page, click, blocked, serve);
+    }, undefined, files);
+  }, 30000);
+}
+
+const covered = collecting(visits).replace('component App:', `  cover "/cover" modal Cover
+component App:
+  provide:
+    dismiss = close
+    finish = finish
+  state finished = false
+  action finish:
+    finished = true
+  action middle:
+    nav = push(nav, path("home"))
+  action cover:
+    nav = push(nav, path("cover"))`)
+  .replace('  action done:', '  inject:\n    finish: action\n  action done:\n    finish()')
+  .replace('      outlet', '      if finished:\n        text "Saved"\n      button "Middle" press=middle\n      button "Cover" press=cover\n      outlet')
+  + `component Cover:
+  inject:
+    dismiss: action
+  view:
+    column:
+      button "Dismiss" press=dismiss
+`;
+
+reports('count two visits to one address under a sheet', covered, async (page, click, blocked, serve) => {
+  await blocked(false);
+  const start = async () => {
+    await click('First');
+    const sent = Promise.withResolvers();
+    await page.route('https://save.example/one', route => { sent.resolve(route); }, {times:1});
+    await page.getByRole('button', {name:'Save'}).click();
+    return sent.promise;
+  };
+  const first = await start();
+  await click('Middle');
+  await blocked(true);
+  const second = await start();
+  await first.fulfill({json:'first'});
+  await page.getByText('Saved', {exact:true}).waitFor();
+  await blocked(true);
+  await click('Cover');
+  await page.locator('dialog:modal').getByText('Dismiss').waitFor();
+  await blocked(true);
+  const other = await page.context().newPage();
+  try {
+    await other.route('https://app.test/**', serve);
+    await other.goto('https://app.test/');
+    await other.getByRole('button', {name:'First'}).click();
+    await blocked(false, other);
+  } finally {
+    await other.close();
+  }
+  await page.getByText('Dismiss').click();
+  await click('Close');
+  await blocked(false);
+  const next = await start();
+  await second.fulfill({json:'old'});
+  await (await second.request().response()).finished();
+  await blocked(true);
+  await next.fulfill({json:'new'});
+  await shows(page, 'one', 'false|false|new|one');
+  await blocked(false);
+});
+
+for (const [name, source] of [['an outlet', visits], ['a stack', editor('stack')], ['a tab panel', tabs]]) {
+  reports('retire a save on pop in ' + name, collecting(source), async (page, click, blocked) => {
+    await click('First');
+    const old = await save(page, 'one');
+    await blocked(true);
+    await click('Close');
+    await blocked(false);
+    await click('First');
+    const next = await save(page, 'one');
+    await old.fulfill({status:500});
+    await (await old.request().response()).finished();
+    await blocked(true);
+    await next.fulfill({status:500});
+    await shows(page, 'one', 'false|true||retry');
+    await blocked(false);
+  });
+}
+
+const conditionalTabs = tabs.replace('  action open', '  state shown = true\n  action open')
+  .replace(/      for t in[^]*?(?=component Editor)/, loop =>
+    '      if shown:\n' + loop.replace(/^ +/gm, spaces => '  ' + spaces));
+for (const [name, source] of [['a tab', tabs], ['a tab inside a condition', conditionalTabs]]) {
+  reports('keep ' + name + ' until a hidden reply', collecting(source), async (page, click, blocked) => {
+    await click('First');
+    const request = await save(page, 'one');
+    await page.getByTestId('tab-draft').click();
+    await blocked(true);
+    await request.fulfill({json:'done'});
+    await shows(page, 'one', 'false|false|done|one');
+    await blocked(false);
+  });
+}
+
+reports('skip an unrelated save and a send that pops its editor', collecting(visits)
+  .replace('  action open', `  mutation other as shape string
+  action unrelated:
+    send other = save("other")
+  provide:
+    dismiss = close
+  action open`)
+  .replace('      outlet', '      button "Other" press=unrelated\n      outlet')
+  .replace('  state note', '  inject:\n    dismiss: action\n  state note')
+  .replace('send saved = save(id)', 'send saved = save(id)\n    dismiss()'), async (page, click, blocked) => {
+  await page.route('https://save.example/**', () => {});
+  await click('Other');
+  await blocked(false);
+  await click('First');
+  await click('Save');
+  await page.getByText('Home').waitFor();
+  await blocked(false);
+});
+
+const panels = `component App:
+  collect:
+    saving: bool = any
+  state open = true
+  state blocked = false
+  action before:
+    blocked = saving
+    if saving:
+      preventDefault()
+  action toggle:
+    open = !open
+  view:
+    column beforeunload=before:
+      button "Toggle" press=toggle
+      text \`\${blocked}\` testId="blocked"
+      Editor(report=false)
+      if open:
+        Editor(report=true)
+component Editor(report: bool):
+  state dirty = true
+  report:
+    saving = dirty && report
+  view:
+    text "Editor"
+`;
+
+async function toggleReport(page, click, blocked) {
+  await blocked(true);
+  await click('Toggle');
+  await blocked(false);
+  await click('Toggle');
+  await blocked(true);
+}
+
+reports('follow props and the current arm', panels, toggleReport);
+reports('bind a called listener', panels.replace('=before:', '=before():'), toggleReport);
+reports('shadow unimported data in a members file', panels
+  .replace('component App:', 'use one from "./lib.contract"\ncomponent App:\n  state num = one()')
+  .replace(/  action before:[^]*?(?=  action toggle)/, '  members "./before.contract"\n'),
+  toggleReport, {
+    'flag.json':'false',
+    'lib.contract':'data saving: bool from "./flag.json"\nfn one() -> number = 1\n',
+    'before.contract':'members App\n  action before:\n    if saving:\n      preventDefault()\n',
+  });
+reports('default to false without editors', panels.replace(/      Editor[^]*?(?=component Editor)/, ''),
+  async (_, click, blocked) => blocked(false));
+reports('read only at unload', panels.replace('      Editor(report=false)', '      button "Try" press=before'),
+  async (page, click, blocked) => {
+    await blocked(true);
+    await click('Try');
+    expect(await page.getByTestId('blocked').textContent()).toBe('false');
+    await blocked(true);
+  });
+
+const timed = panels.replace('  state dirty', '  action ring:\n    dirty = false\n  task bell mount:\n    after(60000, ring)\n  state dirty');
+reports('follow a condition beside a task', timed, toggleReport);
+reports('follow a match beside a task', timed.replace('if open:\n        Editor(report=true)',
+  'match (open ? "open" : "closed"):\n        case "open":\n          Editor(report=true)\n        case _:\n          text "Closed"'), toggleReport);
+
+for (const [name, child, extra] of [
+  ['editors', 'Editor(report=true)', ''],
+  ['cards', 'Card()', 'component Card:\n  view:\n    column:\n      Editor(report=true)\n'],
+]) {
+  reports('include repeated ' + name, panels.replace(/      Editor[^]*?(?=component Editor)/,
+    ('      ' + child + '\n').repeat(8)) + extra, async (_, click, blocked) => blocked(true));
+}

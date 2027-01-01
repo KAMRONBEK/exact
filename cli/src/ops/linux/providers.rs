@@ -1314,6 +1314,7 @@ pub(super) fn link(
         root: &sdk,
         lock: &lock,
         manifest: &manifest,
+        plan,
         builds: &root.join("target/exact-linux/modules/v1"),
         key: version,
     };

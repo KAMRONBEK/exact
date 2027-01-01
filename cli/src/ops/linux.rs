@@ -862,7 +862,7 @@ fn stamp(
             Host::Installed(path) => fs::copy(path, dir.path().join("app")).map(drop),
             Host::Linked(runner, parts) => {
                 let parts = parts.iter().map(feature);
-                programs::link_runner(root, runner, parts, release.is_some(), dir.path())
+                programs::link_runner(root, plan, runner, parts, release.is_some(), dir.path())
                     .map_err(std::io::Error::other)
             }
         }?;
