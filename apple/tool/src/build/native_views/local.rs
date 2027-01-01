@@ -142,11 +142,11 @@ pub fn has_calls(plan: &Plan) -> bool {
     calls(plan).next().is_some()
 }
 
-/// Whether a Mac app with a collection can answer every call.
+/// Whether a Mac app with an account collection can answer every call.
 pub fn runs_beside_collection(plan: &Plan) -> bool {
     calls(plan).all(|row| {
         let package = local::provider_interface(plan.str(row.package));
-        local::runs_beside_collection(package, "macos")
+        package == local::login_item::PACKAGE_ID
     })
 }
 

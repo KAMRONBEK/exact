@@ -228,6 +228,12 @@ pub fn build_target_origin_archive_with_options(
         if plan.app_modules {
             args.extend(strings(&["--features", "app-modules"]));
         }
+        if plan.clipboard_writer {
+            args.extend(strings(&[
+                "--features",
+                "exact-apple-session/clipboard-writer",
+            ]));
+        }
         if plan.app_module_views {
             args.extend(strings(&[
                 "--features",

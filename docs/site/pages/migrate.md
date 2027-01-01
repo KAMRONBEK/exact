@@ -265,11 +265,44 @@ Define `component RoomList:` in `list.contract` for hostless tests, in `list.web
 | --- | --- |
 | Authenticated requests | A static site can use a [public OAuth client](sign-in.md#sign-in-from-a-static-site). For a cookie session, set [`auth.web.origin`](sign-in.md#sign-in-on-the-web) to a separate account server. The iOS and macOS account builds can fill a `{secret:name}` header from the data protection Keychain. On an iPad and on macOS, the windows of an account app [share the sign-in](windows.md#share-an-account-between-windows). macOS sign-in is unverified for distribution. Besides streams, a Linux account app can only `GET` one address at the issuer. After sign-in, [Android](sign-in.md#sign-in-on-android) can send a bearer header to the HTTPS origin of `auth.resource`. If the provider issues a refresh token, Android renews an expired access token and can restore the sign-in after the app restarts. Without one, the person must sign in again after the access token expires or the activity is recreated. For two APIs, see [paired Apple clients](sign-in.md#sign-in-to-two-apis-on-apple-hosts) or [browser PKCE](sign-in.md#sign-in-from-a-static-site). |
 | A live feed | The web, iOS, macOS, Android, Linux and Windows support [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream), [NDJSON](../../@main/web/DATA.md#read-a-json-value-from-each-line) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can send JSON messages. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. On the web, on Linux, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a [session actor](typescript.md#share-typescript-state-across-calls) in `app.ts` can open a `WebSocket` of its own. iOS release builds and Windows refuse session actors, and a session actor on Android cannot open a `WebSocket`, so use a declared WebSocket stream there. |
+| Mac message attachments | With a local collection, use [file transfers](typescript.md#send-an-app-file), [`resizeImage`](../../@main/modules/PACKAGES.md#make-a-photo-small-enough-to-upload), [`copyImage`](../../@main/modules/BUILTINS.md#copy-a-picture) and [`DataTransfer`](interactions.md#drag-and-drop). |
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
 | A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS, Linux and Windows can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
 | `persist window`, or a choice kept for one tab | Declare [root state with `restore`](data.md#keep-a-value-with-its-window). |
 | Durable rows | Android, standalone iOS, macOS and Linux support local collections. iOS, Linux and macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. The web and Windows refuse both forms, and Android refuses account collections. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
 | `pinch` and `pinchrelease` on a container | Keep both handlers and add `gesture="pinch(min-delta=0.05)"` to the element. The actions get the scale and the midpoint, as before. They run on the web, Android, iOS and macOS. See [Pinch a grid or a map](motion.md#pinch-a-grid-or-a-map). |
+
+For a Mac chat app with a local collection, save each attachment once. The host creates missing directories and replaces the file when the whole successful reply has arrived. Send a separate mutation for each part. Use the returned end offset as progress so retrying a part never counts it twice.
+
+```ts
+import { fetch } from "exact:http"
+export const grants = `net.fetch https://files.example.org
+fs.write app:/data/mail
+fs.read app:/data/mail
+fs.read app:/tmp/picked`
+const path = "app:/data/mail/photo.jpg"
+
+export function download(): number {
+  const reply = fetch("https://files.example.org/photo", { exactBodyTo: path })
+  if (!reply.exactBodyTo) throw new Error("Download failed")
+  return reply.exactBodyTo.bytes
+}
+
+export function sendPart(start: number, end: number): number {
+  const url = "https://files.example.org/part/" + start
+  const options = { method: "PUT", exactBodyFrom: { path, start, end } }
+  let reply = fetch(url, options)
+  if (reply.status === 503) reply = fetch(url, options)
+  if (reply.status !== 200) throw new Error("Upload failed")
+  return end
+}
+```
+
+For 10 MiB parts, set `end` to the smaller of `start + 10485760` and the file size. The host reads the range. For progress within a part, `uploadProgress()` requires a data actor, which a local Mac collection cannot use.
+
+In `app.json`, list `@exact/vision` in `packages` and add `fs.read app:/data/mail` and `clipboard.write` to `grants`. Call `resizeImage(image="app:/data/mail/photo.jpg", maxSide=80)` for a JPEG preview. To copy the displayed picture, give the mounted `image` the ID `photo` and call `copyImage("#photo")` from a button. To drag the original, wrap the image in a link with `draggable=true` and `dataTransfer=DataTransfer(files=["app:/data/mail/photo.jpg"], names=["Photo.jpg"])`.
+
+For a range you need to inspect, use `FileHandle.seek(toOffset:)` and `read(upToCount:)` in an [app-owned Swift module](../../@main/modules/AUTHORING.md). Use `Data.write(to:options:)` with `.atomic` for replacement, `URL.resourceValues` for size and `FileManager` for directories, copies and removal. The [Mac attachment example](../../@main/host/macos/tests/ibex/crop.rs) includes the provider and its grants.
 
 For an app that scans labels, [port the image source](../../@main/modules/AUTHORING.md#port-a-label-scanner) with `exact module install scanner` on iOS and macOS.
 

@@ -1109,3 +1109,39 @@ fn back_follows_a_push_waiting_for_the_same_run() {
         exact_origin_view_free(raw);
     }
 }
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn collection_copy_names_the_mounted_picture_once() {
+    type Items = Vec<(bool, u32, u32)>;
+    extern "C" fn capture(
+        context: *mut c_void,
+        text: *const u8,
+        _: usize,
+        node: u32,
+        generation: u32,
+    ) {
+        unsafe { &mut *context.cast::<Items>() }.push((text.is_null(), node, generation));
+    }
+    let app = timed_view(
+        "  action copy:\n    copyText(\"Photo\")\n    copyImage(\"#photo\")\n",
+        "      button \"Copy\" press=copy testId=\"copy\"\n      column id=\"photo\" testId=\"photo\" width=40 height=40\n",
+    );
+    let (raw, _directory) = mounted(&app);
+    let mut items = Items::new();
+    let context = std::ptr::from_mut(&mut items).cast();
+    host_clock!(now, 0., 0.);
+    unsafe {
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, true);
+        let revision = Box::from_raw(exact_origin_view_take(raw).cast::<Revision>());
+        let photo = target(raw, &revision, "photo");
+        let copy = target(raw, &revision, "copy");
+        assert!(exact_origin_view_press(raw, &copy));
+        assert!(exact_origin_view_run(raw));
+        exact_origin_view_take_clipboard(raw, context, Some(capture));
+        exact_origin_view_take_clipboard(raw, context, Some(capture));
+        exact_origin_view_free(raw);
+        assert_eq!(items, [(false, 0, 0), (true, photo.node, photo.generation)]);
+    }
+}

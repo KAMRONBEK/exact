@@ -755,9 +755,9 @@ pub(super) fn plan_refusals(
         } else {
             "copyText"
         };
-        let result = if is_origin {
+        let result = if account {
             Err(format!(
-                "{command} requires a standalone AppKit product with the clipboard writer linked"
+                "Use {command} in a Mac app with a local collection or without collections."
             ))
         } else {
             contract::Manifest::read(app_dir)

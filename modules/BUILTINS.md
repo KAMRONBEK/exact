@@ -22,8 +22,8 @@ nothing.
 | `openURL` | Yes | Yes | Standalone only | Yes | [Not with every window](../docs/site/pages/platforms/linux.md#show-a-page-in-an-iframe) | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | Yes |
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
-| `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
-| [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
+| `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with an account collection | [Not with every window](#copy-text) | Yes |
+| [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with an account collection | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -928,8 +928,8 @@ send `writeHtml` to a string mutation and check `failed` on that mutation.
 Clipboard reads are unavailable on account pages.
 
 iOS refuses `copyText` with
-`worlds` or a `canvas` drawer, and macOS refuses it with a
-`collection`. On Linux, an app that uses `copyText` can have
+`worlds` or a `canvas` drawer, and macOS refuses it with an
+account collection. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
 `local/*` modules, [live Rust queries](https://exact.expo.dev/docs/learn/rust-data),
 reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
@@ -968,8 +968,8 @@ To copy an image file on any of the six hosts, use
 On iOS and macOS, `copyImage("#chart")` copies the same picture as
 `share(files=["#chart"])` without opening the share sheet. Add
 `"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
-iOS and macOS apps with a `collection` refuse it, as do iOS apps with
-`worlds` or a `canvas` drawer.
+On macOS, use a local collection or omit collections. On iOS, omit
+collections, `worlds` and `canvas` drawers.
 
 ```contract
 component App:
