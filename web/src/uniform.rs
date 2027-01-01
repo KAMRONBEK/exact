@@ -140,7 +140,11 @@ impl Paint {
         true
     }
 
-    pub(crate) fn assets(&self, files: &mut BTreeMap<String, Vec<u8>>) -> (String, String) {
+    pub(crate) fn assets(
+        &self,
+        files: &mut BTreeMap<String, Vec<u8>>,
+        initial_owner: bool,
+    ) -> (String, String) {
         let (css, script, attributes) = match self {
             Self::Solid(_) => (SOLID_CSS, SOLID_SCRIPT, ""),
             Self::Rounded => (ROUNDED_CSS, ROUNDED_SCRIPT, " data-exact-uniform-style"),
@@ -150,8 +154,16 @@ impl Paint {
         files
             .entry(name.clone())
             .or_insert_with(|| script.as_bytes().to_vec());
+        let mut head = format!("<style{attributes}>{css}</style>");
+        if initial_owner && self.routed() {
+            write!(
+                head,
+                r#"<link rel="preload" as="script" crossorigin fetchpriority="low" href="/{name}">"#
+            )
+            .expect("writing into a string");
+        }
         (
-            format!("<style{attributes}>{css}</style>"),
+            head,
             format!("<script type=\"module\" src=\"/{name}\"></script>"),
         )
     }

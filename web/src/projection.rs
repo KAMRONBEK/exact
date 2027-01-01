@@ -94,6 +94,7 @@ pub(crate) struct Page {
     /// The page holds a script that needs nothing from the app (`run_fixed`).
     pub(crate) fixed_script: bool,
     pub(crate) uniform_paint: bool,
+    pub(crate) initial_uniform_owner: bool,
     pub(crate) bound_scroll: bool,
     pub(crate) press_haptic: bool,
     pub(crate) file_symbol: Option<props::artwork::Retry>,

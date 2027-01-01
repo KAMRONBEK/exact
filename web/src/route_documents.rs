@@ -795,10 +795,10 @@ pub(crate) fn project(
                 .as_ref()
                 .filter(|_| page.uniform_paint || routed_paint && page.turns)
             {
-                let (style, script) = paint.assets(&mut out.files);
-                page.host_head.push_str(&style);
+                let (head, script) = paint.assets(&mut out.files, page.initial_uniform_owner);
+                page.host_head.push_str(&head);
                 if routed_paint {
-                    // A route's import map must come before the browser starts loading a module.
+                    // Keep the route's import map ahead of module scripts.
                     page.fixed_script = true;
                     paint_tail = script;
                 } else {
