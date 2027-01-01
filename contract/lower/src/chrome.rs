@@ -169,7 +169,11 @@ fn wire_route_chrome(
             }
             other => {
                 for (list, _) in other.scoped_child_lists_mut() {
-                    wire_route_chrome(list, route_slot, entry_var, route_chrome, errors);
+                    if !list.would_copy()
+                        || Node::walk(list).any(|n| matches!(n, Node::When { .. }))
+                    {
+                        wire_route_chrome(list, route_slot, entry_var, route_chrome, errors);
+                    }
                 }
             }
         }
@@ -312,6 +316,13 @@ fn find_or_synth_vertical_scroller_id(
                 });
                 return Some(id_expr);
             }
+            if children.would_copy()
+                && !Node::walk(children).any(
+                    |n| matches!(n, Node::Element { tag, .. } if tag == "list" || tag == "scroll"),
+                )
+            {
+                return None;
+            }
             for child in children {
                 if let Some(found) =
                     find_or_synth_vertical_scroller_id(child, entry_var, chrome_span)
@@ -414,7 +425,9 @@ fn wire_root_tablists(
                         written: false,
                     });
                     wired += 1;
-                } else {
+                } else if !children.would_copy() || Node::walk(children).any(|n| {
+                    matches!(n, Node::Element { instance: 0, attrs, .. } if attrs.iter().any(|a| a.name == "role"))
+                }) {
                     wired += wire_root_tablists(children, route_slot, hide_routes, span, errors);
                 }
             }

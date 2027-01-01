@@ -238,3 +238,97 @@ fn only_a_large_page_leaves_its_thunks_out_of_the_checks() {
         assert_eq!(own.root.view, checked.root.view);
     }
 }
+
+/// Changing which calls share a body leaves their siblings' source spans, owners and values
+/// alone. A selection reads those siblings from the checked view, even on a later pass.
+#[test]
+fn selections_read_unchanged_children_from_the_checked_view() {
+    use crate::Node;
+    let file = crate::parse(
+        r#"routes nav:
+  tab home "/" Home
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    column:
+      Card(label="First")
+      Badge()
+      Card(label="Last")
+      Badge()
+component Card(label: string):
+  view:
+    column role="group" aria-label=label:
+      row:
+        text label
+        text "Details"
+component Badge:
+  view:
+    column:
+      text "Badge"
+"#,
+    )
+    .unwrap();
+    let (checked, errors) = expand_checked(&file, true);
+    assert!(errors.is_empty(), "{errors:?}");
+    let cards = |ex: &Expanded| {
+        Node::walk(&ex.root.view)
+            .filter_map(|node| match node {
+                Node::Element { tag, children, .. } if tag == "row" => Some(children.as_ptr()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let original = cards(&checked);
+    assert_eq!(original.len(), 2);
+    let keep = BTreeSet::from(["Badge".to_owned()]);
+    let first = checked
+        .instances
+        .iter()
+        .find(|i| i.component == "Badge")
+        .unwrap()
+        .call;
+    let mut empty = checked.clone();
+    empty.root.view.clear();
+    for limit in [2, 1] {
+        let filter = |_: &str, span: crate::Span, _: bool, _: &[super::Instance], _: u32| {
+            limit == 2 || span == first
+        };
+        let select = |ex| super::expand_selective_sites(&file, &keep, Some(&filter), true, ex);
+        let (ex, bodies, errors) = select(&checked);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(ex.use_parents.len(), limit);
+        assert_eq!(cards(&ex), original);
+        assert_eq!(select(&empty), (ex, bodies, errors));
+    }
+}
+
+#[test]
+fn selection_keeps_the_sign_of_zero() {
+    use crate::{Expr, Node, Nodes};
+    let file = crate::parse("component App\n  view\n    row\n      text 0\n").unwrap();
+    let (mut checked, errors) = expand_checked(&file, true);
+    assert!(errors.is_empty(), "{errors:?}");
+    Nodes::change_once(&mut checked.root.view, &mut |node| {
+        if let Node::Element { positional, .. } = node {
+            if let [Expr::Number(n, _)] = positional.as_mut_slice() {
+                *n = -0.0;
+            }
+        }
+    });
+    let sign = |ex: &Expanded| {
+        Node::walk(&ex.root.view)
+            .flat_map(Node::exprs)
+            .find_map(|e| match e {
+                Expr::Number(n, _) => Some(n.is_sign_negative()),
+                _ => None,
+            })
+    };
+    assert_eq!(sign(&checked), Some(true));
+    let (ex, _, errors) =
+        super::expand_selective_sites(&file, &BTreeSet::new(), None, true, &checked);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(sign(&ex), Some(false));
+}

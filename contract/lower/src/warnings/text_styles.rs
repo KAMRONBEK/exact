@@ -9,7 +9,7 @@ pub(crate) type TextStyles = std::collections::BTreeMap<(Span, u32, String), Opt
 pub(crate) struct TextStyle {
     pub(crate) native: Option<bool>,
     pub(crate) implicit_heading: bool,
-    pub(crate) font: Option<Attr>,
+    pub(crate) font: Option<Box<Attr>>,
     pub(crate) layout: Vec<Attr>,
     /// The lowered parent includes list cards and swipe scrollers absent from the source.
     pub(crate) parent_horizontal_flex: Option<bool>,
@@ -34,7 +34,7 @@ impl crate::Lowerer<'_> {
                     .iter()
                     .rev()
                     .find(|a| matches!(a.name.as_str(), "font" | "font-size"))
-                    .cloned(),
+                    .map(|a| Box::new(a.clone())),
                 layout: expanded
                     .iter()
                     .filter(|a| {
@@ -72,4 +72,14 @@ impl crate::Lowerer<'_> {
                 .or_insert(Some(style));
         }
     }
+}
+
+/// Lowering keeps one entry per element through the warnings, even without a font row.
+#[test]
+fn a_text_style_does_not_reserve_a_whole_attribute() {
+    let bytes = std::mem::size_of::<Option<TextStyle>>();
+    assert!(
+        bytes < std::mem::size_of::<Attr>(),
+        "{bytes} bytes per element"
+    );
 }

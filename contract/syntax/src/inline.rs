@@ -441,8 +441,13 @@ pub fn expand_selective_sites_with_guards(
     };
     let flags = (capture_callers, mode);
     // Inlining a prepared body would substitute caller actions into nested defaults.
-    let (mut expanded, root_errors) =
-        owned::expand_prepared(&called, flags, Some(compiled), sites, Root::App);
+    let (mut expanded, root_errors) = owned::expand_prepared(
+        &called,
+        flags,
+        Some(compiled),
+        sites,
+        Root::Selection(&checked.root.view),
+    );
     if !dead_empty_guards.is_empty() {
         for c in called.components.iter_mut().skip(1) {
             if compiled.contains(&c.name) {
@@ -484,7 +489,6 @@ pub fn expand_selective_sites_with_guards(
     }
     expanded.body_instances = body_instances;
     expanded.body_use_parents = body_use_parents;
-    ascribe_use_args(&mut expanded.root.view, file, &declarations);
     calls::hygiene(&mut expanded.root.actions, &records);
     errors.extend(body_errors);
     errors.extend(root_errors);
@@ -552,6 +556,8 @@ fn expand_with_sites(
 #[derive(Clone, Copy)]
 enum Root<'a> {
     App,
+    /// The checked view beside which this selection is built.
+    Selection(&'a [Node]),
     /// The body of a shared component, in a page with this router.
     Body(Option<&'a str>),
 }
@@ -611,7 +617,7 @@ fn expand_once<'a>(
         members: Default::default(),
         span: source.span,
     };
-    let app_root = matches!(root_kind, Root::App);
+    let app_root = !matches!(root_kind, Root::Body(_));
     let visit_visible = file.components.iter().find_map(visit_visible::asked);
     // Only the app owns the device facts shared by all instances.
     if app_root {
@@ -670,6 +676,10 @@ fn expand_once<'a>(
     let mut ctx = Ctx {
         file,
         view: &renamed,
+        checked: match root_kind {
+            Root::Selection(view) => Some(view),
+            _ => None,
+        },
         certain: false,
         string_inputs: BTreeMap::new(),
         clock_readers: std::cell::OnceCell::new(),
@@ -677,7 +687,7 @@ fn expand_once<'a>(
         app_root,
         hidden_router: match root_kind {
             Root::Body(router) => router.filter(|name| source.declares(name)),
-            Root::App => None,
+            Root::App | Root::Selection(_) => None,
         },
         component_index,
         resolved_derives_cache: HashMap::new(),
@@ -856,6 +866,9 @@ struct Ctx<'a> {
     file: &'a File,
     /// The view that this expands.
     view: &'a [Node],
+    /// In a selection, the checked siblings starting at the next output position. A call can
+    /// take a different number of positions, so this is only a candidate for reuse.
+    checked: Option<&'a [Node]>,
     /// See [`Expanded::certain`].
     certain: bool,
     /// First-declared component index by name for O(1) lookups during inlining.
@@ -1020,7 +1033,18 @@ struct Fill {
     path: Vec<String>,
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    fn checked_children(&self, arm: usize) -> Option<&'a [Node]> {
+        self.checked.map(|view| {
+            view.first()
+                .and_then(|n| match n {
+                    Node::MatchArms { arms, .. } => arms.get(arm).map(|a| a.body.as_slice()),
+                    _ => n.child_lists().nth(arm),
+                })
+                .unwrap_or_default()
+        })
+    }
+
     fn retained(&self, name: &str, span: crate::Span, popover: bool) -> bool {
         self.compiled.is_some_and(|set| set.contains(name))
             && !self.unshared.contains(&span)
@@ -1089,11 +1113,30 @@ impl Ctx<'_> {
     }
 }
 
+/// Descend the same edge in the checked view. Expanded calls and fills put their output
+/// directly among the caller's siblings, so they use [`inline_nodes`] instead.
+fn inline_children(
+    nodes: &[Node],
+    arm: usize,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+) -> Vec<Node> {
+    let outer = ctx.checked;
+    ctx.checked = ctx.checked_children(arm);
+    let out = inline_nodes(nodes, subst, ctx);
+    ctx.checked = outer;
+    out
+}
+
 /// Inline each of `nodes`. The stack holds this frame under every view site,
 /// so what makes a node is in functions of its own.
 fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> Vec<Node> {
+    let checked = ctx.checked;
     let mut out = Vec::with_capacity(nodes.len());
     for n in nodes {
+        if let Some(view) = checked {
+            ctx.checked = Some(view.get(out.len()..).unwrap_or_default());
+        }
         let is_site = !matches!(
             n,
             Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
@@ -1205,6 +1248,7 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         }
         ctx.site_depth -= usize::from(is_site);
     }
+    ctx.checked = checked;
     out
 }
 

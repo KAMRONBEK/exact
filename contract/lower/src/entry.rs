@@ -1277,3 +1277,78 @@ component Label
     assert_eq!(next.types.components[0].actions, [vec![Ty::String]]);
     assert_eq!(next.types.components.as_ptr(), table);
 }
+
+#[test]
+fn rewrites_leave_unaffected_children_on_the_checked_view() {
+    use contract_syntax::{inline::expand_selective_sites, Node};
+    let file = contract_syntax::parse(
+        r##"theme
+  ink = "#123456"
+routes nav:
+  start "/" Start
+  home "/home" Home
+component App:
+  view:
+    main:
+      outlet
+component Start:
+  view:
+    text "Start"
+component Home:
+  chrome:
+    title = "Home"
+  view:
+    column:
+      row:
+        text "Keep"
+      row a11y-merge=true:
+        text "one"
+        text "two"
+      Ink(ink="var(--ink)")
+      Badge()
+      Badge()
+component Ink(ink: string):
+  view:
+    text "three" color=ink
+component Badge:
+  view:
+    column:
+      text "Badge"
+"##,
+    )
+    .unwrap();
+    let mut app = contract_types::check(&file, crate::tags::style).unwrap();
+    let rewritten = rewritten(Program::Spent(&mut app)).unwrap();
+    let checked = &rewritten.program.checked().expanded;
+    let keep = ["Badge".into()].into();
+    let (mut selected, _, errors) = expand_selective_sites(&file, &keep, None, true, checked);
+    assert!(errors.is_empty(), "{errors:?}");
+    let row = |nodes: &[Node]| {
+        Node::walk(nodes)
+            .find_map(|node| match node {
+                Node::Element { tag, children, .. } if tag == "row" => Some(children.as_ptr()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let has_head = |nodes: &[Node]| {
+        Node::walk(nodes).any(|n| matches!(n, Node::Element { tag, .. } if tag == "head"))
+    };
+    assert!(has_head(&checked.root.view));
+    let original = row(&checked.root.view);
+    let view = &mut selected.root.view;
+    assert_eq!(row(view), original);
+    assert!(!rewritten.tokens.carried_rows().is_empty());
+    crate::var_tokens::carry_view(view, &rewritten.tokens);
+    assert!(!crate::var_tokens::carries(
+        Node::walk(view),
+        &rewritten.tokens
+    ));
+    assert_eq!(row(view), original, "var");
+    crate::chrome::lower_chrome(view, &file).unwrap();
+    assert!(has_head(view));
+    assert_eq!(row(view), original, "chrome");
+    crate::a11y_merge::lower_a11y_merge(view).unwrap();
+    assert!(!crate::a11y_merge::needs_pass(Node::walk(view)));
+    assert_eq!(row(view), original, "a11y");
+}

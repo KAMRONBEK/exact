@@ -115,7 +115,7 @@ pub(super) fn inline_each(
         });
         Gate::Row { tabs }
     };
-    let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
+    let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_children(body, 0, subst, ctx));
     if receiver {
         ctx.slot_keys.pop();
     }

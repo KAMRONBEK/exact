@@ -9,25 +9,29 @@ pub(super) fn ascribe_use_args(
     Nodes::change_once(nodes, &mut |node| {
         if let Node::Use { name, args, .. } = node {
             if let Some(c) = declarations.get(name.as_str()) {
-                use_node::fill_prop_defaults(file, c, args);
-                for arg in args {
-                    let prop = c.props.iter().find(|p| p.name == arg.name);
-                    let Some(ty) = prop.and_then(|p| p.ty.as_ref()) else {
-                        continue;
-                    };
-                    let defaulted = file.prop_default(name, &arg.name).is_some();
-                    if !is_action(ty)
-                        && !matches!(arg.value, Expr::Typed(..))
-                        && (defaulted || untyped_leaf(&arg.value) || ty.contains_enum())
-                    {
-                        let span = arg.value.span();
-                        let v = std::mem::replace(&mut arg.value, Expr::None(span));
-                        arg.value = ascribe_input(v, ty, defaulted);
-                    }
-                }
+                ascribe_args(file, c, args);
             }
         }
     });
+}
+
+pub(super) fn ascribe_args(file: &File, c: &Component, args: &mut Vec<crate::Attr>) {
+    use_node::fill_prop_defaults(file, c, args);
+    for arg in args {
+        let prop = c.props.iter().find(|p| p.name == arg.name);
+        let Some(ty) = prop.and_then(|p| p.ty.as_ref()) else {
+            continue;
+        };
+        let defaulted = file.prop_default(&c.name, &arg.name).is_some();
+        if !is_action(ty)
+            && !matches!(arg.value, Expr::Typed(..))
+            && (defaulted || untyped_leaf(&arg.value) || ty.contains_enum())
+        {
+            let span = arg.value.span();
+            let v = std::mem::replace(&mut arg.value, Expr::None(span));
+            arg.value = ascribe_input(v, ty, defaulted);
+        }
+    }
 }
 
 /// Keep matching scalar literals visible to lowering.

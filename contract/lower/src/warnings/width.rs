@@ -969,7 +969,7 @@ impl<'a> Texts<'a, '_> {
                         base
                     };
                     let font_row = match effective {
-                        Some(Some(style)) => style.font.as_ref(),
+                        Some(Some(style)) => style.font.as_deref(),
                         _ => all.find_last(|a| matches!(a.name.as_str(), "font" | "font-size")),
                     };
                     let font = if matches!(effective, Some(None)) {

@@ -136,7 +136,9 @@ fn walk_nodes(
                 ..
             } => {
                 // First process nested elements bottom-up so inner merges resolve cleanly.
-                walk_nodes(children, templates, errors);
+                if !children.would_copy() || needs_pass(Node::walk(children)) {
+                    walk_nodes(children, templates, errors);
+                }
 
                 let Some(pos) = attrs.iter().position(|a| a.name == "a11y-merge") else {
                     continue;
@@ -189,7 +191,9 @@ fn walk_nodes(
             }
             other => {
                 for (list, _) in other.scoped_child_lists_mut() {
-                    walk_nodes(list, templates, errors);
+                    if !list.would_copy() || needs_pass(Node::walk(list)) {
+                        walk_nodes(list, templates, errors);
+                    }
                 }
             }
         }

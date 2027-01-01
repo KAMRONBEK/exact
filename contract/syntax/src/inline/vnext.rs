@@ -3,8 +3,8 @@
 //! within small debug-thread stack budgets (`stack_depth`).
 
 use super::{
-    inline_nodes, map_attr_value, map_positional, rename_nodes, renamed_locals, subst_expr, Ctx,
-    Instance, Subst,
+    inline_children, inline_nodes, map_attr_value, map_positional, rename_nodes, renamed_locals,
+    subst_expr, Ctx, Instance, Subst,
 };
 use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
 use crate::normalize_vnext::sizing;
@@ -252,13 +252,17 @@ pub(super) fn inline_element(
     // owns child state unless a root request or timer needs it.
     let children = if panel {
         let tag = ctx.tag();
+        // The checked panel already has the synthetic condition around its contents.
+        let outer = ctx.checked;
+        ctx.checked = ctx.checked_children(0);
         let then = ctx.in_arm(tag, 0, super::Gate::Panel, |ctx| {
-            inline_nodes(children, subst, ctx)
+            inline_children(children, 0, subst, ctx)
         });
+        ctx.checked = outer;
         panel_arm(tag, then, span)
     } else {
         let in_element = std::mem::replace(&mut ctx.in_element, true);
-        let children = inline_nodes(children, subst, ctx);
+        let children = inline_children(children, 0, subst, ctx);
         ctx.in_element = in_element;
         children
     };
@@ -381,14 +385,40 @@ fn push_element(
             .map(|e| map_positional(tag, e, |e| subst_expr(e, subst)))
             .collect()
     };
+    let children = match ctx.checked.and_then(|view| view.first()) {
+        Some(Node::Element { children: old, .. }) if same_children(&children, old) => old.clone(),
+        _ => children.into(),
+    };
     out.push(Node::Element {
         tag: tag.to_owned(),
         positional,
         attrs: made.attrs,
-        children: children.into(),
+        children,
         span,
         instance: ctx.instance,
     });
+}
+
+/// Compare one level only. A child list below this one has already been compared, so a
+/// changed list ends the search. In particular, renumbered instances and different argument
+/// spans must stay apart even when they draw the same thing.
+fn same_children(children: &[Node], old: &Nodes) -> bool {
+    // Numeric equality alone would also accept the opposite sign of zero.
+    fn numbers(node: &Node) -> impl Iterator<Item = u64> + '_ {
+        node.exprs().flat_map(Expr::walk).filter_map(|e| match e {
+            Expr::Number(n, _) => Some(n.to_bits()),
+            _ => None,
+        })
+    }
+    !children.is_empty()
+        && children.len() == old.len()
+        && children.iter().zip(old).all(|(a, b)| {
+            a.child_lists()
+                .zip(b.child_lists())
+                .all(|(x, y)| std::ptr::eq(x, y))
+                && a == b
+                && numbers(a).eq(numbers(b))
+        })
 }
 
 /// Inline a default `children` or named `@slot` fill in its own stack frame so
@@ -520,13 +550,18 @@ pub(super) fn inline_compiled_use(
                 },
             );
         }
+        // Finish the arguments here. A later mutable walk of the root would detach the
+        // child lists that the selection and the checked view share.
+        if ctx.checked.is_some() {
+            super::ascribe::ascribe_args(ctx.file, c, &mut args);
+        }
     }
     // A body that draws no `children` needs no fill, as in the inlined form.
     let mut children = if children.is_empty() || ctx.discarded_slots.contains(name) {
         Vec::new()
     } else {
         let before = ctx.lifted_work();
-        let fill = inline_nodes(children, subst, ctx);
+        let fill = inline_children(children, 0, subst, ctx);
         ctx.check_fill(name, span, before);
         fill
     };
@@ -563,7 +598,7 @@ pub(super) fn inline_let(
     let value = subst_expr(value, subst);
     ctx.binders.push(name.to_owned());
     ctx.lets.push((name.to_owned(), value));
-    let body = inline_nodes(body, subst, ctx);
+    let body = inline_children(body, 0, subst, ctx);
     ctx.binders.pop();
     let (_, value) = ctx.lets.pop().expect("pushed above");
     out.push(Node::Let {
@@ -592,7 +627,7 @@ pub(super) fn inline_with_style(
             written: a.written,
         })
         .collect();
-    let body = inline_nodes(body, subst, ctx);
+    let body = inline_children(body, 0, subst, ctx);
     out.push(Node::WithStyle {
         attrs,
         body: body.into(),
@@ -624,7 +659,7 @@ pub(super) fn inline_section(
     let when = when.map(|w| subst_expr(w, subst));
     let blocked = ctx.row_blocked;
     ctx.row_blocked |= when.is_some();
-    let body = inline_nodes(body, subst, ctx);
+    let body = inline_children(body, 0, subst, ctx);
     ctx.row_blocked = blocked;
     out.push(Node::Section {
         name: name.to_owned(),
@@ -672,7 +707,7 @@ pub(super) fn inline_match_arms(
             ctx.binders.extend(bound.cloned());
             let gate = gate.map_or(super::Gate::Local, super::Gate::Shown);
             let body = ctx.in_arm(tag, i as u8, gate, |ctx| {
-                inline_nodes(&arm.body, subst, ctx)
+                inline_children(&arm.body, i, subst, ctx)
             });
             ctx.binders.truncate(depth);
             ViewMatchArm {

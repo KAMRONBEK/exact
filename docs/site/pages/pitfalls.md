@@ -548,7 +548,7 @@ Each `size` line gives the nodes and bytes stored for a root, shared body or set
 Add `--progress` to see how far a build gets:
 
 ```sh
-contract build app.contract --target web --json --progress 2> progress.txt
+contract build app.contract --target web --dev --json -o output.plan --progress 2> progress.txt
 ```
 
 `contract check` takes the flag too. The compiler writes each line to stderr as it works, so if you stop the build, the file still has the lines up to that point:
@@ -574,7 +574,7 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 | `rewrite` | Changes the view for `chrome`, `a11y-merge` or a `var(--token)` that a component passes on. |
 | `admit` | Decides which components share one body. |
 | `inputs` | Checks the values that each call passes. |
-| `select` | Copies the view again, with the shared bodies left out. In a pass with `"places":0`, branches share one copy of `children` where they can. One with `"places":1` gives every place its own copy, for the plan. |
+| `select` | Leaves out the shared bodies and reuses unchanged children of elements from the checked view. In a pass with `"places":0`, branches share one copy of `children` where they can. One with `"places":1` gives every place its own copy, for the plan. |
 | `lower` | Writes the plan. |
 | `warnings` | Looks for warnings in the full view. `kept` is how many nodes of the last `select` stay in memory for the compile after `prune`. It is 0 when there are more than 16,384. |
 | `prune` | Leaves out branches that a constant rules out, and compiles again. |
@@ -603,6 +603,8 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"expanded":"App","sites":78,"held":15
 `sites` counts the places on the page and `held` those with nodes of their own. `components` has the components with the most places, and `fills` the lines that were drawn most often. If `sites` is far more than your source has, later phases can need that many copies. A line with `site_product`, before `check`, names the nested calls that multiply.
 
 When `held` is much smaller than `sites`, several branches share the same content. The compiler checks its types once where the names and types in scope agree. It also checks each shared style input once. A plan can still grow with `sites` because each branch can mount its own state and actions. Compare `nodes` after `check` and after `lower` to see the difference.
+
+When `held` is close to `sites`, most places already need their own nodes. Compare `rss_mib` at the end of `check`, `select` and `lower`. The same children can count toward `nodes` in both `check` and `select` while taking space only once. For example, if one row gets a merged label, the text in a sibling row can still use the checked nodes.
 
 When only the padding changes and the content should keep its state, put the condition on the column. This keeps one place for the button in the plan.
 

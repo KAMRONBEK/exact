@@ -39,6 +39,14 @@ impl<T: Clone> Shared<T> {
 }
 
 impl Nodes {
+    /// Would visiting this list mutably copy its nodes? A rewrite can first check whether
+    /// anything below it needs changing.
+    pub fn would_copy(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|list| Arc::strong_count(list) > 1)
+    }
+
     /// Change each node here and below with `change`, which does the same to a node wherever it
     /// stands. Lists that several places share are changed once and stay shared.
     pub fn change_once(nodes: &mut [Node], change: &mut impl FnMut(&mut Node)) {

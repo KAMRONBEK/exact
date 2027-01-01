@@ -222,7 +222,9 @@ pub fn rewrite_rows(file: &mut File, tokens: &Tokens) -> Rewritten {
     }
     bindings::rewrite(file, tokens, &mut out);
     for c in file.components.iter_mut().chain(file.members.as_mut()) {
-        rewrite_element_attrs(&mut c.view, &mut |attrs| rows(attrs, tokens, &mut out));
+        rewrite_element_attrs(&mut c.view, None, &mut |attrs| {
+            rows(attrs, tokens, &mut out)
+        });
     }
     out
 }
@@ -325,13 +327,19 @@ impl<'a> FileTokens<'a> {
     }
 }
 
-fn rewrite_element_attrs(nodes: &mut [Node], write_attrs: &mut impl FnMut(&mut Vec<Attr>)) {
+fn rewrite_element_attrs(
+    nodes: &mut [Node],
+    carried: Option<&FileTokens<'_>>,
+    write_attrs: &mut impl FnMut(&mut Vec<Attr>),
+) {
     for node in nodes {
         if let Node::Element { attrs, .. } = node {
             write_attrs(attrs);
         }
-        for list in node.child_lists_mut() {
-            rewrite_element_attrs(list, write_attrs);
+        for (list, _) in node.scoped_child_lists_mut() {
+            if !list.would_copy() || carried.is_none_or(|file| carries(Node::walk(list), file)) {
+                rewrite_element_attrs(list, carried, write_attrs);
+            }
         }
     }
 }
@@ -390,7 +398,7 @@ fn carried_value(a: &Attr, file: &FileTokens<'_>) -> Option<(Expr, Rewritten)> {
 /// Rewrite carried `var(--token)` calls on an already-expanded view in place
 /// (used for selective expansion after `components::prepare_with_expanded_tier`).
 pub(crate) fn carry_view(view: &mut [Node], file: &FileTokens<'_>) {
-    rewrite_element_attrs(view, &mut |attrs| {
+    rewrite_element_attrs(view, Some(file), &mut |attrs| {
         for a in attrs {
             if let Some((written, _)) = carried_value(a, file) {
                 a.value = written;
@@ -416,7 +424,7 @@ pub(crate) fn carry(view: &mut [Node], file: &mut FileTokens<'_>) -> Vec<(Span, 
     let (mut carried_rows, mut fallbacks) = (Vec::new(), Vec::new());
     let mut said = std::collections::BTreeSet::new();
     let own = file.own_literals();
-    rewrite_element_attrs(view, &mut |attrs| {
+    rewrite_element_attrs(view, Some(file), &mut |attrs| {
         for a in attrs {
             let Some((written, out)) = carried_value(a, file) else {
                 continue;
