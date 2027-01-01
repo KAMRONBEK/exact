@@ -1039,6 +1039,54 @@ component App:
     }
 }
 
+#[test]
+fn a_tool_needs_an_answer_only_when_called() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |name: &str, text: &str| std::fs::write(app.join(name), text).unwrap();
+    let source = r#"component App:
+  mutation reply as shape string
+  derive room = match reply { case some(r) => r, case none => "" }
+  tool joinRoom writes "Join a room" = join
+    returns room
+  action join(name: string):
+    send reply = book(name)
+  view:
+    text room
+"#;
+    let http = r#"source book(name: string) -> string:
+  url "https://example.test/rooms"
+  method POST
+  body json
+"#;
+    for (declaration, answer, missing) in [
+        (
+            http,
+            r#"answer fetch "https://example.test/rooms" with 200 "\"Tea\"""#,
+            "POST https://example.test/rooms",
+        ),
+        ("", r#"answer call "book" with "Tea""#, "book"),
+    ] {
+        write("app.contract", &format!("{declaration}{source}"));
+        write(
+            "app.test.contract",
+            &format!(
+                r#"test "book":
+  {answer}
+  call tool "joinRoom" with {{"name":"Tea"}} returns "Tea"
+test "missing":
+  call tool "joinRoom" with {{"name":"Tea"}}
+"#
+            ),
+        );
+        let carrier = std::sync::Arc::new(|_: &Path| panic!("started a data program"));
+        let r = verify(app, &Options::default(), carrier, None).unwrap();
+        assert_eq!(r.properties()[0].verdict(), "held", "{r}");
+        let Outcome::Unknown { obligation } = r.properties()[1].outcome() else { panic!("{r}") };
+        assert!(obligation.contains(missing), "{r}");
+    }
+}
+
 /// A command that only a host runs leaves one claim open and the rest of the walk whole.
 #[test]
 fn a_host_command_is_listed_and_does_not_stop_the_walk() {

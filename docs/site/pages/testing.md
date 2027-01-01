@@ -1744,6 +1744,39 @@ A false or unknown claim makes the command exit with status 1. Otherwise the ver
 
 `exact verify` also reports a claim for each test in `app.test.contract`. Each test starts in a fresh session with request counts at zero. It runs the same steps and fixtures as `exact test`, even when the walk has a lower depth limit. A test that needs a host is `unknown`.
 
+The generated walk lists the [tools your app declares](agents.md#declare-tools-in-your-app) in `world` and never calls them. It can still press a button that runs the same action. If the app declares tools and has a data program or compiled app code, the walk leaves app calls pending. Only a `request` step in an authored test uses the [test server](#set-up-a-test-server).
+
+`exact verify` still checks the hosts in `app.json`. If you configure both web and macOS, the macOS check refuses `table.tools`. Run `exact verify --target web` to check just the web app.
+
+To exercise a tool, give its action a reply and check what it returns. Save this app as `app.contract`.
+
+```contract
+source book(name: string) -> string:
+  url "https://example.test/rooms"
+  method POST
+  body json
+
+component App:
+  mutation reply as shape string
+  derive room = match reply { case some(r) => r, case none => "" }
+  tool joinRoom writes "Join a room" = join
+    returns room
+  action join(name: string):
+    send reply = book(name)
+  view:
+    text room
+```
+
+Save the test as `app.test.contract` and run `exact verify`. The walk lists `joinRoom` as uncalled and the test `Join the tea room` passes. The response body is a JSON string, including its quotes.
+
+```contract-test
+test "Join the tea room":
+  answer fetch "https://example.test/rooms" with 200 "\"Tea\""
+  call tool "joinRoom" with {"name":"Tea"} returns "Tea"
+```
+
+Remove the `answer fetch` line and both `exact test` and `exact verify` name the unanswered POST, even if you omit `returns`. For a native operation, use [`answer call`](#answer-a-source-or-module).
+
 The walk does not run native modules, neither your own nor the `@exact/` packages. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `not proven` and names the operations. When a function in `app.ts` calls a module, that call fails instead, and the function decides what follows. The `native-calls` claim does not name it. In both cases `protocol-coverage` is `not proven` and names each module the app uses that has no model for the walk. A module imported only for its types is not one of them. An app cannot supply such a model. Separate runs fail each call. Show that failure, or `requests` can stay `unknown`. Use `if failed(reply)`, where `reply` is the mutation, or let `on failed` set a state that changes something on the screen. A handler that only sets a waiting flag back shows no failure. An operation that answers nothing needs no such view. Cover the replies of a module with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
 
 Each run compiles the app again with the settings of the command you run: its environment first, then `.env.local` and `.env`. You can change a setting without closing the session.

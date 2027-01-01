@@ -125,6 +125,9 @@ pub const UIKIT_MODEL: &str =
 pub const PARTIAL_MODEL: &str =
     "the session's own engine without the commands that need a host, at a 390 x 844 viewport, text measured monospace";
 
+/// The portable preview refuses the tools table even when the walk needs no tool input.
+pub const TOOLS_SCOPE: &str = "the generated walk did not call these tools";
+
 /// Each seeded failure the checks refuse (LLP 1177.010 W1).
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,7 +357,7 @@ fn walked(
         return Err(Refusal::Failed("a host's build of an engine with app calls is not walked: walk it as the session builds it".into()));
     }
     let journal = child::Journal::from_env()?;
-    let call_scope = match &provider {
+    let mut call_scope = match &provider {
         Provider::Native(..) => "Each fork, authored example and replay starts with a fresh native model for package calls from app.ts. The walk and its replays also offer the model the local sends that Contract makes itself.",
         Provider::App(Some(_)) => "The walk uses supplied app answers. Authored examples cannot reuse them.",
         Provider::App(None) => "The walk reuses carrier replies for repeated calls with the same source, arguments and target.",
@@ -382,6 +385,10 @@ fn walked(
         (true, Provider::App(Some(answers))) => World::new(Some(answers)),
         (true, Provider::App(None)) => match suite.module_worker(app).map_err(Refusal::NoApp)? {
             Some(worker) => World::new(Some(Box::new(world::Module(worker)))),
+            None if !plan.tools.is_empty() => {
+                call_scope = "The walk leaves app calls pending because it runs no external program for an app with tools.";
+                World::new(None)
+            }
             None => {
                 let starts = carrying(app).map_err(Refusal::NoApp)?;
                 World::new(Some(Box::new(Process::start(starts())?)))
@@ -521,6 +528,13 @@ fn walked(
         },
         scene_checks::HOSTLESS_SCENE_SCOPE.into(),
     ];
+    if !plan.tools.is_empty() {
+        let names = plan.tools.iter().map(|tool| plan.str(tool.name)).collect::<Vec<_>>();
+        world.push(format!(
+            "{TOOLS_SCOPE} ({}). Use `call tool` in app.test.contract",
+            names.join(", ")
+        ));
+    }
     if streams {
         world.push("the generated walk omits stream events. Authored tests deliver the schedules in `answer events`".into());
     }

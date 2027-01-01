@@ -102,6 +102,7 @@ pub(super) fn run_lines(
                 break;
             }
             table.active_step = step.span();
+            table.calling_tool = matches!(step, Step::CallTool { .. });
             if table.arm(step) {
                 drop(table);
                 // A socket that is open hears the new schedule from now on.

@@ -951,6 +951,11 @@ impl Links {
         let authored = host == AdmissionHost::UIKit
             && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit);
         move |key| {
+            // Only an authored input can call a tool in either hostless model.
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            if key == "table.tools" && (authored || self.native.is_some_and(|t| t.unpainted)) {
+                return Some(Lower::Metadata);
+            }
             // A build tool can inspect a UIKit target. A running session needs the reader.
             if authored
                 && !cfg!(all(exact_native, exact_field_decorations))

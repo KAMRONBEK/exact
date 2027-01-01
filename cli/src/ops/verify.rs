@@ -113,8 +113,12 @@ fn replay_argv(input: &str, platform: Option<&str>) -> Option<Vec<String>> {
 
 /// A counterexample gets replay commands only when every input can be repeated by name.
 fn replays(result: &Value) -> Vec<exact_op::Next> {
-    use exact_session_verify::{PARTIAL_MODEL, UIKIT_MODEL};
-    let unpreviewed = |model: &Value| model == UIKIT_MODEL || model == PARTIAL_MODEL;
+    use exact_session_verify::{PARTIAL_MODEL, TOOLS_SCOPE, UIKIT_MODEL};
+    let unpreviewed = |model: &Value| {
+        model == UIKIT_MODEL
+            || model == PARTIAL_MODEL
+            || model.as_str().is_some_and(|s| s.starts_with(TOOLS_SCOPE))
+    };
     if result["world"]
         .as_array()
         .is_some_and(|world| world.iter().any(unpreviewed))

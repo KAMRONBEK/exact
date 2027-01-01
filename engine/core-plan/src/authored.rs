@@ -46,14 +46,13 @@ fn inert(key: &str) -> bool {
         "animation.",
         "background-image.",
     ];
-    const KEYS: [&str; 9] = [
+    const KEYS: [&str; 8] = [
         "stdlib.elementFromPoint",
         "stdlib.elementsFromPoint",
         "stdlib.rangeFrame",
         "stdlib.scrollMetrics",
         "nodes.boot-budget",
         "table.sounds",
-        "table.tools",
         "regions.style-binding.computed",
         "navigation.tab-panel-role",
     ];

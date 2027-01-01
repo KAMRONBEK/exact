@@ -116,6 +116,101 @@ fn verify_reports_a_style_with_unknown_layout_as_incomplete() {
 }
 
 #[test]
+fn only_authored_tests_call_declared_tools() {
+    let app = Copy::of("tests/apps/unnamed", "declared-tools");
+    let write = |name: &str, text: &str| {
+        std::fs::write(app.0.join(name), text.replace("{scope}", "@exact")).unwrap()
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.links","name":"Links"},"packages":["{scope}/in-app-browser"],
+            "commands":{"server":["unused-server"]}}"#,
+    );
+    write(
+        "app.contract",
+        r#"use { openBrowser, BrowserResult } from "{scope}/in-app-browser"
+component App:
+  mutation reply as shape BrowserResult
+  derive closed = match reply { case some(r) => r.dismissed, case none => false }
+  tool visit writes "Open the guide" = visit
+    returns closed
+  tool status reads "Was the guide closed?" = read
+    returns closed
+  action read
+  action visit:
+    send reply = openBrowser(url="https://example.test/guide")
+  view:
+    text "Guide"
+"#,
+    );
+    let walk = |receipt: &Value| {
+        assert_eq!(receipt["exit_code"], 0, "{receipt}");
+        let runtime = fact(receipt, "no-runtime-error");
+        assert_eq!(runtime["evidence"]["walk"]["states"], 1, "{runtime}");
+        let world = receipt["result"]["world"].as_array().unwrap();
+        assert!(
+            world.iter().filter_map(Value::as_str).any(|line| {
+                line.contains("did not call") && line.contains("visit") && line.contains("status")
+            }),
+            "{world:?}"
+        );
+        assert!(!receipt.to_string().contains("native-calls"), "{receipt}");
+    };
+    walk(&run(&app.0, &["verify"]));
+    let test = r#"test "close the guide":
+  answer call "openBrowser" with {"dismissed":true}
+  call tool "visit" with {} returns true
+  call tool "status" with {} returns true
+"#;
+    write("app.test.contract", test);
+    let answered = run(&app.0, &["verify"]);
+    walk(&answered);
+    let case = &answered["result"]["properties"][0];
+    assert_eq!(case["fact"], "close the guide");
+    assert_eq!(case["verdict"], "held", "{case}");
+
+    write("app.test.contract", "test \"missing answer\":\n  call tool \"visit\" with {}\n");
+    let missing = run(&app.0, &["verify"]);
+    assert_eq!(missing["exit_code"], 1, "{missing}");
+    let case = &missing["result"]["properties"][0];
+    assert_eq!(case["fact"], "missing answer");
+    assert_eq!(case["verdict"], "unknown", "{case}");
+    assert!(case["obligation"].as_str().unwrap().contains("openBrowser"), "{case}");
+}
+
+#[test]
+fn a_button_can_run_a_tool_action_and_replay_without_preview_commands() {
+    let app = Copy::of("tests/apps/unnamed", "tool-replay");
+    std::fs::create_dir(app.0.join("data")).unwrap();
+    std::fs::write(app.0.join("data/Cargo.toml"), "invalid data program").unwrap();
+    let source = r#"component App:
+  state label = "Clear"
+  mutation reply as shape string
+  tool clearLabel writes "Clear the label" = clear
+  action clear:
+    send reply = clearRemote()
+    label = ""
+  view:
+    column:
+      button press=clear testId="clear":
+        text label
+      if failed(reply):
+        text "Try again"
+"#;
+    for (button, uikit) in
+        [("button press", false), (r#"button -exact-press-haptic="selection" press"#, true)]
+    {
+        std::fs::write(app.0.join("app.contract"), source.replace("button press", button)).unwrap();
+        let receipt = run(&app.0, &["verify"]);
+        assert_eq!(receipt["result"]["world"][0] == exact_session_verify::UIKIT_MODEL, uikit);
+        let pending = &receipt["result"]["properties"][0];
+        assert_eq!(pending["verdict"], "not-proven", "{pending}");
+        assert!(pending["reason"].as_str().unwrap().contains("clearRemote"), "{pending}");
+        assert_clear_replays_without_preview(&receipt);
+    }
+}
+
+#[test]
 fn verification_walks_selection_styles_without_changing_the_portable_preview() {
     let app = Copy::of("tests/apps/selection", "selection");
     let verified = run(&app.0, &["verify"]);
@@ -174,8 +269,11 @@ fn a_uikit_counterexample_replays_without_offering_portable_preview_commands() {
     let source = include_str!("apps/unnamed/app.contract")
         .replace("button press", r#"button -exact-press-haptic="selection" press"#);
     std::fs::write(app.0.join("app.contract"), source).unwrap();
-    let envelope = run(&app.0, &["verify"]);
-    let controls = fact(&envelope, "controls");
+    assert_clear_replays_without_preview(&run(&app.0, &["verify"]));
+}
+
+fn assert_clear_replays_without_preview(envelope: &Value) {
+    let controls = fact(envelope, "controls");
     assert_eq!(controls["verdict"], "false", "{controls}");
     assert_eq!(controls["counterexample"]["inputs"], serde_json::json!(["open /", "press clear"]));
     let next = envelope["next"].as_array().unwrap();
