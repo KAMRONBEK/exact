@@ -69,7 +69,7 @@ app-modules = ["exact-core-plan/app-modules"]
 clipboard-order = ["exact-core-plan/clipboard-order"]
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
 ssr = ["dep:exact-core-eval", "dep:exact-kernel-style", "dep:exact-plan-analysis", "dep:exact-plan-kernel-helpers", "dep:serde_json"]
-development = ["ssr", "dep:serde", "dep:contract", "dep:exact-motion", "dep:exact-plan-observe", "app-modules"]
+development = ["ssr", "dep:serde", "dep:contract", "dep:exact-plan-observe", "app-modules"]
 state-schema = ["development"]
 document-reader = []
 # The streams that `event_streams` declares, for a general engine whose host reads the rows from
@@ -113,7 +113,6 @@ exact-plan-observe = { path = "../../plan/observe", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 exact-canvas = { path = "../../canvas", optional = true }
-exact-motion = { path = "../../motion", optional = true }
 exact-vector = { path = "../../vector", optional = true }
 
 [target.'cfg(exact_field_decorations)'.dependencies]

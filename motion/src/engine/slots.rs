@@ -17,7 +17,7 @@ use std::hash::BuildHasherDefault;
 type Key = (u64, Property);
 type Map<K, V> = HashMap<K, V, BuildHasherDefault<SlotHasher>>;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Slots {
     /// The slots a bit cannot stand for.
     entries: Map<Key, Slot>,

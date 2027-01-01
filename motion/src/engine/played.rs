@@ -67,12 +67,6 @@ impl Engine {
         self.running.iter().copied()
     }
 
-    /// When the transition on `property` of `node` ends, in seconds on the clock.
-    pub fn transition_end(&self, node: u64, property: Property) -> Option<f64> {
-        let slot = self.slots.get(&(node, property))?;
-        Some(slot.running()?.end_time())
-    }
-
     /// The transitions the host plays now.
     pub fn played_transitions(&self) -> impl Iterator<Item = (u64, Property)> + '_ {
         self.played.iter().copied()

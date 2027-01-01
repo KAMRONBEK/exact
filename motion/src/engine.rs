@@ -257,7 +257,7 @@ impl Hasher for SlotHasher {
 }
 
 /// The motion state of every node the host has told it about.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Engine {
     // The input clock: inputs, holds, releases and timer receipts move it.
     now: f64,

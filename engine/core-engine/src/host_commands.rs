@@ -691,7 +691,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_motion_transaction)]
             "motion" => n == 1,
             #[cfg(exact_motion_results)]
-            name if name.starts_with(exact_plan::MOTION_THEN) => !authored,
+            name if name.starts_with(exact_plan::MOTION_THEN) => true,
             "close" => n == 0 && appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,

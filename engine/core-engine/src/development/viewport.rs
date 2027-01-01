@@ -229,8 +229,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 && !self.settle_focus(writes)?
             {
                 self.hold_captures();
-                #[cfg(exact_motion_results)]
-                self.play_motions();
                 return Ok(());
             }
             self.reveal_elements(commands, &mut followed, writes)?;

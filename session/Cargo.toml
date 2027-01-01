@@ -51,7 +51,7 @@ exact-session-host = { path = "host" }
 exact-studio = { path = "../studio" }
 exact-collection-api = { path = "../store/collection-api" }
 exact-collection-door = { path = "../engine/api/collections" }
-exact-core-engine = { path = "../engine/core-engine", features = ["development", "motion-results", "state-schema"] }
+exact-core-engine = { path = "../engine/core-engine", features = ["development", "state-schema"] }
 exact-core-plan = { path = "../engine/core-plan" }
 exact-engine-origin = { path = "../engine/origin", features = ["state-schema"] }
 exact-engine-origin-development = { path = "../engine/origin/development" }
@@ -70,6 +70,8 @@ exact-store-file-host = { path = "../store/file-host" }
 exact-store-sqlite = { path = "../store/sqlite" }
 
 [dev-dependencies]
+# A build that contains a painted desktop has this feature too.
+exact-core-engine = { path = "../engine/core-engine", features = ["motion-results"] }
 exact-core-link = { path = "../engine/core-link" }
 rustix = { version = "1", features = ["process"] }
 exact-auth-door = { path = "../auth/door" }

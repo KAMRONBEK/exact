@@ -86,11 +86,6 @@ impl TransformTrack {
         self.running.as_ref().map(|_| &self.target)
     }
 
-    /// When the transition under way ends, in seconds on the clock.
-    pub fn end(&self) -> Option<f64> {
-        self.running.as_ref().map(Running::end_time)
-    }
-
     /// Finish the transition at once.
     pub fn snap(&mut self) {
         self.running = None;

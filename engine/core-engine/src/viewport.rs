@@ -666,10 +666,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .env
             .as_deref()
             .map_or(0., |b| b.env.keyboard_gap);
-        let verdict = self.resize_placed(sample_in, gap);
-        #[cfg(all(exact_engine_development, exact_motion_results))]
-        self.play_motions();
-        verdict
+        self.resize_placed(sample_in, gap)
     }
 
     /// A pane changes the page constraints without changing the window that

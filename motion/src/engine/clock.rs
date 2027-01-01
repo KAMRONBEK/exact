@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Each node's clock timeline, each timeline's origin, and the plays that
 /// join at the end of the commit.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(super) struct Clocks {
     of: BTreeMap<u64, String>,
     origins: BTreeMap<String, f64>,
@@ -34,7 +34,7 @@ pub(super) struct Clocks {
 }
 
 /// What of a node joins its clock.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 enum Joining {
     /// These plays (row indices), started or resumed by its row. A resumed
     /// one was a member all along (paused, it held the clock busy), so it

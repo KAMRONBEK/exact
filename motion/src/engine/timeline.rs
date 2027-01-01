@@ -73,7 +73,7 @@ pub fn named_drag(
 
 /// The timelines, in declaration order. A page has a handful; a scan is
 /// cheaper, in code and time, than a map.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(super) struct Timelines {
     /// Each drag source node, and whether it reads the `x` axis.
     sources: Vec<(u64, bool)>,
