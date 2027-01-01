@@ -818,10 +818,15 @@ impl CoreLayoutDriver {
         };
         let mut from = 0;
         let mut around = above(meta);
-        if POSITION[usize::from(meta.style.position)] == Position::Fixed {
+        let fixed = |meta: &NodeMeta| POSITION[usize::from(meta.style.position)] == Position::Fixed;
+        if fixed(meta) {
             // Only the box that contains a fixed one scrolls it. The host adds up the offsets of
             // the boxes between them, so this one takes back what those have moved.
             while let Some(up) = around.filter(|up| !contains_fixed(up.kind, &up.style)) {
+                // A fixed box and those around it together move by the container's own travel.
+                if fixed(up) {
+                    return -from;
+                }
                 from += self.moved_right(up);
                 around = above(up);
             }

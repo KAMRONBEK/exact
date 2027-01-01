@@ -689,9 +689,13 @@ fn a_right_to_left_scroller_does_not_move_a_fixed_box() {
             (P::HEIGHT, V::Length(64)),
         ])
     };
-    // `s` is a scroller, `b` a box, and a capital letter one that contains fixed boxes.
+    // `s` is a scroller, `b` a box, `f` a fixed box, and a capital letter one that contains fixed
+    // boxes. The last chain ends only if the work does not double with each fixed box.
+    let many = "sf".repeat(30);
     for chain in [
-        "s", "sb", "sbb", "ss", "bsbsb", "S", "Sb", "sB", "sBb", "Bs", "Bsb", "sSb", "Ssb",
+        "s", "sb", "sbb", "ss", "bsbsb", "S", "Sb", "sB", "sBb", "Bs", "Bsb", "sSb", "Ssb", "sf",
+        "fs", "sff", "fsf", "sfbsf", "fsfsfs", "Sf", "Sff", "Sbfbf", "sfSf", "Ssfsf", "sBff",
+        "BsfSfsf", "sF", "sFf", "fsFsf", "SFsff", "fsbf", "sfsbf", "Sfsbfsbf", "sFsbfbf", &many,
     ] {
         let (mut session, _) = generated::session(Seed::None, 0);
         let bounds = Constraints::new(200 * 64, 200 * 64);
@@ -704,6 +708,9 @@ fn a_right_to_left_scroller_does_not_move_a_fixed_box() {
                     let scrolls = letter.eq_ignore_ascii_case(&'s');
                     let mut style = if scrolls { port.to_vec() } else { vec![] };
                     style.extend(letter.is_uppercase().then_some(holds));
+                    if letter.eq_ignore_ascii_case(&'f') {
+                        style.extend([(P::POSITION, V::Keyword(4)), (P::LEFT, V::Length(1280))]);
+                    }
                     let kind = if scrolls { Scroll } else { Container };
                     let next = node(boxes.last().copied(), kind, generated::site(&style))?;
                     boxes.push(next);
