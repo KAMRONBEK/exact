@@ -77,6 +77,8 @@ pub(crate) struct Window {
     images: bool,
     /// The page around the list can be covered while the window scrolls another one.
     covered: bool,
+    /// A modal visit can leave the page around the list in view. The list then stays up to date.
+    presented: bool,
     pub row_root: usize,
 }
 
@@ -582,6 +584,7 @@ fn admit(
         _ => None,
     };
     let options = role.as_deref() == Some("listbox");
+    let covered = document && crate::page_scroll::selected(plan) && crate::routes::layered(plan);
     Some(Window {
         widget,
         options,
@@ -623,7 +626,8 @@ fn admit(
         recycle,
         item_only_key,
         images: lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image)),
-        covered: document && crate::page_scroll::selected(plan) && crate::routes::layered(plan),
+        covered,
+        presented: covered && crate::page_scroll::modal_presenter(plan),
         row_root: root,
     })
 }
@@ -1326,6 +1330,7 @@ window_flags! {
     fragment_children => window.fragment_children,
     images => window.images,
     covered => window.covered,
+    presented => window.presented,
     no_images => !window.images,
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,

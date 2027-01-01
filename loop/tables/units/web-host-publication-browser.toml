@@ -135,6 +135,8 @@ paths = [
     "web/tests/support/browser.mjs",
     "web/tests/support/maplibre.js",
     "web/tests/support/media-apps.mjs",
+    "web/tests/support/modal-live-rows.mjs",
+    "web/tests/support/modal-presenter.mjs",
     "web/tests/support/foreign-forms.mjs",
     "web/tests/support/published-pages.mjs",
     "web/tests/support/tone.mjs",

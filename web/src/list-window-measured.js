@@ -3,8 +3,10 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*resize-pitch{*/let/*}else{*/const/*}resize-pitch*/ {rail,pitch,queue,port,node}=state;
   let rows=[],width,invalid=false,anchor;
   /*window-kept{*/let visit,heights;
-  function useVisit(){
-    visit=routeTop()[0];
+  /*presented{*/// The page below a modal is not the top visit.
+  const owner=()=>(node.closest('[data-route-presenter]')?.inert&&nav.stack.at(-2)||routeTop())[0];
+  /*}else{*//*}presented*/function useVisit(){
+    visit=/*presented{*/owner()/*}else{*/routeTop()[0]/*}presented*/;
     const key=JSON.stringify([visit,node.dataset.k]);
     state.heights=heights=windowHeights.get(key)??new Map();
     windowHeights.delete(key);
@@ -194,7 +196,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     /*resize-pitch{*/if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}/*}else{*//*}resize-pitch*//*row-content{*/
     const rendered=rows!==next;/*}else{*//*}row-content*//*window-kept{*/
     let reuse;
-    if(rows!==next&&visit!==routeTop()[0]){
+    if(rows!==next&&visit!==/*presented{*/owner()/*}else{*/routeTop()[0]/*}presented*/){
       useVisit();reuse=!invalid&&heights.width===width;
       rows=next;pending.clear();dirty.clear();invalid=true;
     }/*}else{*//*}window-kept*/

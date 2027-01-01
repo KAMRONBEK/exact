@@ -185,7 +185,14 @@ function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measur
   /*held-rows{*/if(state.refused)windowRows(node,state.refused);/*}else{*//*}held-rows*/
   const {rail,port,slots,next:rows,rowAt,offsetAt}=state;
   if(!node.isConnected/*keep{*/&&!state.requestPins/*}else{*//*}keep*/)return;
-  /*covered{*/if(state.covered=node.closest('[data-route-pane=""][inert]'))return;/*}else{*//*}covered*/
+  /*covered{*//*presented{*/const rested=state.covered;/*}else{*//*}presented*/if(state.covered=node.closest('[data-route-pane=""][inert]/*presented{*/:not([data-route-presenter])/*}else{*//*}presented*/'))return;/*presented{*/
+  // A page that shows again under a modal gets its scroll position back within a few frames, from
+  // the browser and then from the router. Rows that change before that would not keep their place.
+  if(rested&&rested!==1&&node.closest('[data-route-presenter]')){
+    state.covered=Math.abs(scrollY-state.at)<1?1:rested>1?rested-1:20;
+    return state.queue();
+  }
+  state.at=scrollY;/*}else{*//*}presented*//*}else{*//*}covered*/
   const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=/*loose{*/(state.slip||0)+(/*}else{*//*}loose*/state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0/*loose{*/)/*}else{*//*}loose*/;/*}else{*//*}padded*/
   /*holds-end{*/if(state.hold)windowMoved(state);/*}else{*//*}holds-end*/let actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/rect?-rect.top:port.scrollTop/*}else{*//*document-port{*/-rect.top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;/*snaps{*/if(state.was!==undefined){actual=state.was-(state.inset??0);state.was=undefined;}/*}else{*//*}snaps*//*exact{*/
   // The browser has already moved the offset to a place in the old layout. The item at rest keeps its place.

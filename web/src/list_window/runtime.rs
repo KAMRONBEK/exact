@@ -183,6 +183,7 @@ pub(crate) fn runtime(
             ("row-content", selection.row_content),
             ("pages", selection.pages),
             ("discovers", !development && selection.lazy),
+            ("presented", selection.presented),
             ("covered", selection.covered),
             ("document-port", selection.document),
             ("either-port", either_port),

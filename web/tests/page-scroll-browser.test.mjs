@@ -2,9 +2,11 @@ import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {modalLiveRows} from './support/modal-live-rows.mjs';
 import {press, publishedPages, text} from './support/published-pages.mjs';
 
 const {newPage, publish, published} = publishedPages();
+modalLiveRows({publish, published, test});
 const frames = page => page.evaluate(() => new Promise(done =>
   requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
 

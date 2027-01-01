@@ -283,4 +283,52 @@ component FullScreen(entry: Entry):
     expect(cold.feedVis).toBe('visible');
     expect(cold.scrollHeight).toBe(before.scrollHeight);
   });
+
+  // The modal is part of a page that stands around the visits, so the window scrolls to its end.
+  published('a modal in a page around the visits scrolls with the window', 'page-around-modal', `routes nav:
+  tab home "/" render=build Home:
+    sheet "/sheet" render=build Sheet
+  tab other "/other" render=build Other
+  notfound render=build Home
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  action open(url: string):
+    nav = push(nav, url)
+  provide:
+    open
+  view:
+    view navigationKey=\`\${top(nav).id}\` navigate=open:
+      header:
+        row role="tablist":
+          for t in nav.tabs key=t.name:
+            button t.name role="tab" aria-controls=\`panel-\${t.name}\` aria-selected=(nav.tab == t.name) press=pick(t.name)
+      scroll document width="100%" height="100dvh":
+        outlet
+
+component Home(entry: Entry):
+  inject:
+    open: action(string)
+  view:
+    column width="100%" min-height="100dvh":
+      button "Open Sheet" press=open("/sheet")
+
+component Sheet(entry: Entry):
+  view:
+    column navigationPresentation="modal" position="absolute" top=0 width="100%" testId="sheet":
+      for i in range(60) key=i:
+        text \`Sheet \${i}\` height=40
+
+component Other(entry: Entry):
+  view:
+    text "Other"
+`, '/', async page => {
+    await page.getByRole('button', {name: 'Open Sheet'}).evaluate(node => node.click());
+    await page.waitForSelector('[data-testid=sheet]');
+    await page.mouse.move(300, 300);
+    await page.mouse.wheel(0, 5000);
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid=sheet]').getBoundingClientRect().bottom <= innerHeight + 1);
+  });
 }
