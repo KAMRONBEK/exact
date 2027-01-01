@@ -21,6 +21,8 @@ mod edits;
 mod focus;
 mod headers;
 mod menus;
+#[cfg(exact_motion_results)]
+pub(crate) mod motions;
 mod mounts;
 mod named;
 mod offline_images;
@@ -310,6 +312,9 @@ pub(super) struct DevState {
     list_error: Option<String>,
     offline_images: Option<Box<offline_images::Images>>,
     sizes: Option<Box<viewport::Sizes>>,
+    /// Held only by an authored test engine whose plan awaits a motion.
+    #[cfg(exact_motion_results)]
+    motions: Option<Box<motions::Motions>>,
     regions: BTreeMap<Mount, Rc<[exact_core_plan::ReservedRegion]>>,
     /// What this test ignores and a layout step cannot measure around.
     unlaid: Rc<[unlaid::Unlaid]>,
@@ -344,6 +349,8 @@ impl DevState {
             list_error: None,
             offline_images: None,
             sizes: None,
+            #[cfg(exact_motion_results)]
+            motions: None,
             regions: BTreeMap::new(),
             unlaid: Rc::default(),
             #[cfg(debug_assertions)]
@@ -367,6 +374,10 @@ impl DevState {
         }
         if let Some(sizes) = self.sizes.as_mut() {
             **sizes = Default::default();
+        }
+        #[cfg(exact_motion_results)]
+        if let Some(motions) = self.motions.as_mut() {
+            motions.restart();
         }
         self.drag_axes.clear();
         if let Some(requests) = self.scroll_requests.as_mut() {
@@ -651,6 +662,11 @@ impl CoreEngine {
             let measured = [EventKind::Resize, EventKind::Truncationchange];
             if plan.handlers.iter().any(|h| measured.contains(&h.event)) {
                 dev.sizes = Some(Box::default());
+            }
+            #[cfg(exact_motion_results)]
+            if exact_core_plan::uses_motion_results(plan) {
+                let browser = app.map.tested().is_none_or(|host| host == "web");
+                dev.motions = Some(Box::new(motions::Motions::new(browser)));
             }
         }
         engine.inspect.dev = Some(Box::new(dev));

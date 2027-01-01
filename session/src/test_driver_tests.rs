@@ -58,6 +58,8 @@ mod inert_dialog_tests;
 mod live_read_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
 mod menu_tests;
+#[path = "test_driver_tests/motion_tests.rs"]
+mod motion_tests;
 #[path = "test_driver_tests/mutation_guide_tests.rs"]
 mod mutation_guide_tests;
 #[path = "test_driver_tests/off_screen_tests.rs"]

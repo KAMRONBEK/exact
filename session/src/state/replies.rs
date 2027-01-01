@@ -271,7 +271,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
         self.subscribe_asked(faults);
         let mut table = faults.lock();
-        served | self.serve_stream(&mut table) | self.show_reminder(&mut table)
+        served | self.serve_stream(&mut table) | self.show_reminder(&mut table) | self.end_motion()
     }
 
     /// Start the schedules of the streams that the engine asked for, and leave other calls. An
