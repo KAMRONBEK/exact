@@ -18,9 +18,19 @@ field ends them without it.
 
 The hourly unit `android-hybrid-jvm` runs the first command, then the field, window and known-picture tests of the second.
 
-To exercise keyboard recovery with the painted buttons that ship, run the same command with
-`-PpaintedFocus`. Set `EXACT_ANDROID_JNI` to the absolute path of the desktop library built with
-`--cfg exact_android_open_url --cfg exact_focus_groups`. This run uses the engine's recovery order on API 36.
+To exercise keyboard recovery and the keys of listboxes and trees with the painted buttons that
+ship, build the page of `ChoiceKeysTest` and a desktop library, then run with `-PpaintedFocus`:
+
+```sh
+cargo run -p contract -- build host/linux/tests/desktop/choices.contract \
+    --target android -o target/android/choices.plan
+RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_focus_groups --cfg exact_choice_keys' \
+    cargo build -p exact-android --lib --target-dir target/jni
+EXACT_ANDROID_JNI="$PWD/target/jni/debug/libexact_android.so" gradle -p android/hybrid/tests/material \
+    --project-cache-dir "$PWD/target/android/gradle" testDebugUnitTest -PpaintedFocus
+```
+
+On macOS the library is `libexact_android.dylib`. This run uses the engine's rules on API 36.
 The hourly unit builds that library and runs both button hosts.
 
 On API 29, `WindowEdgesTest` changes the mode of a paused activity. Both hosts wait for the

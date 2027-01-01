@@ -125,17 +125,27 @@ pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
     })
 }
 
-fn focus_group(p: &Plan, node: &NodesRow) -> bool {
+fn has_role(p: &Plan, node: &NodesRow, roles: &[&str]) -> bool {
     node_bindings(p, node).any(|b| {
         b.is_prop(PropId::AccessibilityRole)
             && any_word(p, &b, |words| {
-                words.split_ascii_whitespace().any(|role| {
-                    role.eq_ignore_ascii_case("toolbar")
-                        || role.eq_ignore_ascii_case("grid")
-                        || role.eq_ignore_ascii_case("tablist")
-                })
+                words
+                    .split_ascii_whitespace()
+                    .any(|word| roles.iter().any(|role| role.eq_ignore_ascii_case(word)))
             })
     })
+}
+
+fn focus_group(p: &Plan, node: &NodesRow) -> bool {
+    has_role(p, node, &["toolbar", "grid", "tablist", "listbox", "tree"])
+}
+
+/// A listbox or a tree also reads the labels and branches of its items.
+pub fn plan_uses_choice_keys(p: &Plan) -> bool {
+    exact_core_plan::has_focus_stops(p)
+        && p.nodes
+            .iter()
+            .any(|n| has_role(p, &n, &["listbox", "tree"]))
 }
 
 /// Only pages with a keyboard group need to remember a former row of controls.

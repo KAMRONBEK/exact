@@ -132,6 +132,11 @@ echo "$f"
             "press/EventFacts.kt",
         ),
         (
+            "ChoiceKeysStub.kt",
+            "has_choice_keys",
+            "keyboard/ChoiceKeys.kt",
+        ),
+        (
             "FocusGroupsStub.kt",
             "has_focus_groups",
             "keyboard/FocusGroups.kt",

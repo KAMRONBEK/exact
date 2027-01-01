@@ -92,10 +92,17 @@ impl Session {
         if (ax & state::VERTICAL != 0 || n.flags & flag::KEYCAPTURE != 0)
             && match self.snapshot.role(id) {
                 Some(Role::Toolbar | Role::Tablist) => ax & state::VERTICAL != 0,
+                #[cfg(exact_choice_keys)]
+                Some(Role::Listbox | Role::Tree) => false,
                 _ => n.flags & flag::KEYCAPTURE != 0,
             }
         {
             wire_flags |= FLAG_FIELD_BARE;
+        }
+        #[cfg(exact_choice_keys)]
+        {
+            wire_flags |=
+                crate::focus::published::choice_flags(&self.snapshot, id, n.flags, ax, ax_value);
         }
         for &(src_bit, dst_bit) in &[
             (state::SELECTED, FLAG_AX_SELECTED),

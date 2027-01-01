@@ -1180,6 +1180,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/PinchesStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeySurfaceStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/EventFactsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ChoiceKeysStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FocusGroupsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FocusPairsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FocusStopsStub.kt"))

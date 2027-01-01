@@ -39,6 +39,7 @@ pub(crate) struct Features {
     event_facts: bool,
     key_routes: bool,
     focus_groups: bool,
+    choice_keys: bool,
     focus_stops: bool,
     key_shortcuts: bool,
     tap_positions: bool,
@@ -230,6 +231,8 @@ impl Features {
         flags.extend(pointer_events.then_some("--cfg=exact_pointer_events"));
         let focus_groups = link::plan_uses_focus_groups(plan);
         flags.extend(focus_groups.then_some("--cfg=exact_focus_groups"));
+        let choice_keys = link::plan_uses_choice_keys(plan);
+        flags.extend(choice_keys.then_some("--cfg=exact_choice_keys"));
         let key_routes = link::android_key_routes(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         let field_sizing = link::plan_uses_growing_textarea(plan);
@@ -255,6 +258,7 @@ impl Features {
             pointer_facts,
             event_facts,
             focus_groups,
+            choice_keys,
             key_routes,
             focus_stops: exact_core_plan::has_focus_stops(plan),
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
@@ -397,6 +401,9 @@ impl Features {
         }
         if self.focus_groups {
             map.push_str(" Java_exact_android_FocusNative_order;");
+        }
+        if self.choice_keys {
+            map.push_str(" Java_exact_android_ChoiceNative_choose;");
         }
         if self.key_routes {
             map.push_str(" Java_exact_android_KeyNative_send;");
@@ -542,6 +549,7 @@ impl Features {
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),
             (self.focus_groups, "keyboard", "FocusGroups"),
+            (self.choice_keys, "keyboard", "ChoiceKeys"),
             (self.focus_stops, "keyboard", "FocusStops"),
             (self.key_shortcuts, "keyboard", "Shortcuts"),
             (

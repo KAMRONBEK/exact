@@ -335,6 +335,13 @@ impl Session {
                 mark_rows!(snapareas, MASK_GEOM);
             }
             mark_rows!(roles, MASK_GEOM);
+            // Another element can take or leave the keys of a listbox or a tree.
+            #[cfg(exact_choice_keys)]
+            if crate::focus::published::references_changed(rev) {
+                for (row, _) in snapshot.rows::<exact_scene::ComboReference>().values() {
+                    add_mask(row.node, MASK_GEOM);
+                }
+            }
             #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
             mark_rows!(refreshes, MASK_GEOM | MASK_TEXT_STYLE);
             #[cfg(exact_native)]
@@ -668,6 +675,8 @@ impl Session {
                     Some(Table::ScrollClip) => MASK_CLIP,
                     Some(Table::Text) => MASK_TEXT_STR,
                     Some(Table::Label) => MASK_META_STR,
+                    #[cfg(exact_choice_keys)]
+                    Some(Table::ComboReference) => MASK_GEOM,
                     #[cfg(exact_native)]
                     Some(Table::FieldHints) => MASK_META_STR,
                     #[cfg(exact_native)]

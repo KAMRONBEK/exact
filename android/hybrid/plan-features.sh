@@ -22,6 +22,7 @@ read_plan_features() {
         has_catalogs:--has-catalogs \
         has_clipboard:--has-clipboard-writer= \
         has_clock:--has-clock \
+        has_choice_keys:--has-choice-keys \
         has_color_scheme:--has-color-scheme \
         has_colour_roles:--has-colour-roles \
         has_composition:--has-composition \

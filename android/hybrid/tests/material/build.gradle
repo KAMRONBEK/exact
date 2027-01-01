@@ -77,8 +77,8 @@ android {
         "$repo/android/hybrid/tests/fixtures/slots/modules/card/android",
     ]
     if (painted) {
-        sourceSets.test.kotlin.exclude { !it.directory && !(it.name in ['FocusStopsTest.kt', 'PaintedFocusTest.kt']) }
-    } else sourceSets.test.kotlin.exclude '**/PaintedFocusTest.kt'
+        sourceSets.test.kotlin.exclude { !it.directory && !(it.name in ['ChoiceKeysTest.kt', 'FocusStopsTest.kt', 'PaintedFocusTest.kt']) }
+    } else sourceSets.test.kotlin.exclude '**/ChoiceKeysTest.kt', '**/PaintedFocusTest.kt'
     // CameraReviewTest supplies a lens that has a frame ready at once.
     sourceSets.test.kotlin.exclude '**/Capture.kt'
     // It sets a `maxlength`.
@@ -87,8 +87,14 @@ android {
         includeAndroidResources = true
         all {
             if (painted) {
-                include '**/PaintedFocusTest.class'
+                include '**/ChoiceKeysTest.class', '**/PaintedFocusTest.class'
                 inputs.file(System.getenv('EXACT_ANDROID_JNI'))
+                // The page and the keys of the Linux and Windows windows.
+                def plan = "$repo/target/android/choices.plan"
+                def steps = "$repo/host/linux/tests/desktop/choices.json"
+                inputs.files(plan, steps)
+                systemProperty 'exact.choices.plan', plan
+                systemProperty 'exact.choices.steps', steps
             }
             maxHeapSize = '2400m'
             // DocumentsTest passes a pipe channel’s file descriptor to Android.

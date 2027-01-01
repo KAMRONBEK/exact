@@ -145,16 +145,20 @@ fn only_focus_groups_link_recovery() {
 "#,
     );
     assert!(flags.iter().any(|f| f == "--has-key-routes"));
-    for (role, linked) in [
-        ("group", false),
-        ("grid", true),
-        ("toolbar", true),
-        ("tablist", true),
+    for (role, linked, choices) in [
+        ("group", false, false),
+        ("grid", true, false),
+        ("toolbar", true, false),
+        ("tablist", true, false),
+        ("listbox", true, true),
+        ("tree", true, true),
     ] {
         let flags = features(&format!(
             "column role=\"{role}\" aria-label=\"Tools\":\n        button \"Cut\" press=go"
         ));
-        assert_eq!(flags.iter().any(|f| f == "--has-focus-groups"), linked);
+        let has = |flag: &str| flags.iter().any(|f| f == flag);
+        assert_eq!(has("--has-focus-groups"), linked, "{role}");
+        assert_eq!(has("--has-choice-keys"), choices, "{role}");
     }
 }
 

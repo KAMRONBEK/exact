@@ -146,6 +146,24 @@ pub unsafe extern "C" fn Java_exact_android_FocusNative_order(
     )
 }
 
+/// What a key does in a listbox or a tree: the index of the element that takes the focus,
+/// -1 to press the focused one, or -2 to leave the key alone.
+#[cfg(exact_choice_keys)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_ChoiceNative_choose(
+    env: JNIEnv,
+    _: JClass,
+    group: JByteArray,
+    focused: JInt,
+    key: JByteArray,
+    options: JInt,
+) -> JInt {
+    let (Some(group), Some(key)) = (read_byte_array(env, group), read_byte_array(env, key)) else {
+        return crate::focus::choice::IGNORE;
+    };
+    crate::focus::choice::choose(&group, focused, &key, options)
+}
+
 #[cfg(all(exact_native, exact_key_routes))]
 session_jni!(Java_exact_android_KeyNative_send(
     env, session: &mut Session,
