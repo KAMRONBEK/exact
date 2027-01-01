@@ -191,7 +191,19 @@ fn migration_agrees_with_check_about_data() {
             &["ios", "macos", "linux"],
         ),
         (
-            "On macOS and iPad, an account app can open several windows",
+            "On macOS and iPad, an app can open several windows over local or account rows.",
+            &plain,
+            rows(
+                "routes nav:\n  home \"/\"\n",
+                "",
+                "  action another:\n    openWindow(path(\"home\"))\n",
+                "      button \"Another\" press=another\n",
+            ),
+            // Android opens the second window, which then closes.
+            &["ios", "macos", "android"],
+        ),
+        (
+            "On macOS and iPad, an app can open several windows over local or account rows.",
             &auth,
             rows(
                 &format!("routes nav:\n  home \"/\"\n{account}"),

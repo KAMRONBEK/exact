@@ -95,7 +95,7 @@ a host that cannot link these providers.
 - Linux and macOS apps, also those with collections, can
   [open at login](#exactlogin-item) with `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
-  Use Contract for buttons and text replies.
+  Use Contract for `at`, `daily`, `tapUrl`, buttons and text replies.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
 with MapKit, embed a [browser tab](#exactwebview) and
@@ -115,8 +115,10 @@ with `writeImage`. A button press can [paste one](#paste-a-picture) with `readIm
 and standalone apps without collections can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
-`scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder)
-while the app runs. A Contract action can also
+`scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder).
+When a Contract action passes `at` or `daily`, Windows can show the reminder
+[at a set time](#remind-at-a-set-time), even after the app has closed. A
+Contract action can also
 [show a number on the taskbar button](#show-a-number-on-the-apps-icon).
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
@@ -3755,12 +3757,12 @@ even if the tap starts the app. The destination component receives `id`.
     scheduleLocal(id=id, title="Cards ready", tapUrl=path("batch", id))
 ```
 
-On iOS, macOS, Android, installed Linux apps and the web, a reminder with
-a path belongs to the app and survives the session. Keep secrets out of
-paths. Use a distinct id for each outstanding reminder. On the web the
-browser needs service worker notifications over HTTPS. A tap focuses a
-window at the destination or opens it under the publication root. Serve
-the app at that path too. These reminders have no page `notificationshow`
+On iOS, macOS, Android, installed Linux apps, built Windows apps and the web,
+a reminder with a path belongs to the app and survives the session. Keep
+secrets out of paths. Use a distinct id for each outstanding reminder. On
+the web the browser needs service worker notifications over HTTPS. A tap
+focuses a window at the destination or opens it under the publication root.
+Serve the app at that path too. These reminders have no page `notificationshow`
 event and the web has no `cancelLocal`.
 
 #### Remind at a set time
@@ -3867,12 +3869,16 @@ A reminder shows a bell beside its title. To show your own icon, set
 [Use a white shape on a transparent background](../contract/reference/APP-JSON.md#identity-and-install),
 because Android draws the opaque parts in one color.
 
-On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declared route when the
-person taps the reminder. The path reaches the running app as an external
-navigation, or starts the app there. If the installed version no longer has
-the route, the app starts at its start page. Without `tapUrl`, a tap opens the app and can
-[run an action](#hear-a-reminder-tap). On iOS, macOS, Android and Linux the path can end in a section of
-the page, as in `tapUrl="/notes/1#tasks"`.
+On iOS, macOS, Android, Linux and Windows, pass
+`tapUrl=path("note", note.id)` to open a declared route when the person taps
+the reminder. The path can end in a section of the page, as in
+`tapUrl="/notes/1#tasks"`. Without `tapUrl`, a tap opens the app and can
+[run an action](#hear-a-reminder-tap).
+
+The path reaches the running app as an external navigation, or starts the app
+there. Starting the app after exit needs the installed Debian package on Linux
+and a built app on Windows. If the installed version no longer has the route,
+the app starts at its start page.
 
 On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
 uses `tapUrl=path("batch", id)` to open the same page on launch and while
@@ -4031,11 +4037,11 @@ action post:
   scheduleLocal(id="gate", title="Visitor", requestPermission=true, actions=[ReminderAction(action="reply", title="Reply", placeholder=some("Where did you find it?"), textInputButtonTitle=some("Send"))])
 ```
 
-Read `e.action` and `e.reply` in the root handler. On iOS and macOS a reply can
-open the app after it ends. Use `textInputButtonTitle=none` to repeat the action title.
-For a button without a field, write `placeholder=none` and
-`textInputButtonTitle=none`. A submit title needs a field and cannot be
-blank. Omit `at`, `daily` and `tapUrl` when adding buttons.
+Read `e.action` and `e.reply` in the root handler. On iOS and macOS, and in
+a built Windows app, a reply can open the app after it ends. Use
+`textInputButtonTitle=none` to repeat the action title. For a button without a
+field, write `placeholder=none` and `textInputButtonTitle=none`. A submit
+title needs a field and cannot be blank. Omit `at`, `daily` and `tapUrl` when adding buttons.
 `actions=none`, `actions=[]` and `actions=some([])` leave the reminder without buttons.
 Android and the web do not accept local reminder buttons.
 
@@ -5155,8 +5161,9 @@ component App:
 
 For early cleanup, see [how to release a picked file](AUTHORING.md#read-a-picked-file-in-place).
 
-On iOS, if the images are in Files, use
-`input type="file" accept="image/*" multiple change=picked aria-label="Choose images"`.
+On iOS, `accept="image/*"` alone opens the photo picker. If the images are in
+Files, add an extension to the list, as in
+`input type="file" accept="image/*, .png" multiple change=picked aria-label="Choose images"`.
 The document picker passes the selected files to
 `action picked(files: Picked[])`. To respond when a person cancels the
 picker, add `cancel=stop` to the input and declare `action stop` without

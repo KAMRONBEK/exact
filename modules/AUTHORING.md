@@ -8609,7 +8609,9 @@ macOS, build from an Exact checkout.
 
 On Linux, use `scheduleLocal` with the same grant in an app that meets its
 [Linux requirements](PACKAGES.md#exactnotifications). [Windows](https://exact.expo.dev/docs/platforms/windows#show-a-reminder)
-needs the same grant. `exact check` refuses a set time on both.
+needs the same grant. Linux and Windows also accept a
+[set time](PACKAGES.md#remind-at-a-set-time). On Linux the app must run to
+show the reminder.
 
 On iOS and macOS, your own provider can instead request authorization directly
 from `UNUserNotificationCenter`. To post from your own Android provider,
@@ -9602,11 +9604,18 @@ the prompt if the person has already granted or denied access to sleep data.
   seconds, or when iOS ends the app's time, pending calls are cancelled and
   the result is `false`.
 - The handler has no access to the app's state. It can await the `async`
-  operations of `local/*` packages, but not `fetch`. They run on a new instance
-  of the module, so keep what both need outside it, such as in `UserDefaults`,
-  or in an App Group for a widget.
+  operations of `local/*` packages. They run on a new instance of the module,
+  so keep what both need outside it, such as in `UserDefaults`, or in an App
+  Group for a widget.
+- The handler can also call `fetch` from `exact:http` under the app's
+  `net.fetch` grants.
+- To update an iPhone widget that `widgets` in `app.json` declares without
+  opening a window, the handler can
+  [return the widget's dated entries](https://exact.expo.dev/docs/reference/app-json/system-integration#background-tasks-on-ios).
+  It must be the source of the root resource that the widget names in
+  `refresh`.
 - Only the module object whose `launch()` ran can run a task. The build
-  refuses the task when no module requires `app.launch`, and refuses all
+  refuses the task when no module requires `app.launch`, and refuses `app.ts`
   background tasks in an app with `delivery.json`.
 
 ## Open a link in the app

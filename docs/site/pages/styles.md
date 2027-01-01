@@ -607,6 +607,7 @@ component App:
 - Both pictures have the same box and `object-fit`. Give a small copy the proportions of the picture. On the web, a stand-in with `none` or `scale-down` fits inside the box until the size of the picture is known.
 - A picture in memory shows at once. On iOS and macOS it skips the stand-in request. A picture that arrives within 50 ms skips the fade. So does any picture when the viewer prefers reduced motion.
 - `load` runs for the picture, not for the stand-in. If the picture fails, the stand-in stays and `error` runs.
+- On iOS, macOS and Android, the address of an `image` or its `placeholder` can redirect up to five times, each time to an `https:` address. A sixth redirect, or one to an `http:` address, stops that picture from loading. Linux and Windows follow no redirect for a picture. There, or if the server redirects more often, use the final address.
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
